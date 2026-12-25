@@ -32,6 +32,7 @@ from pcc.backend.self_backend_cache_identity import (
     self_backend_emitter_source_identity,
 )
 from pcc.driver import source_closure
+from pcc.frontends.python.pipeline_targets import host_target_triple
 from pcc.driver.source_closure import SourceTree, import_closure, loaded_modules
 
 _SOURCE_SUFFIXES = (".py", ".c", ".h", ".sh")
@@ -169,6 +170,14 @@ RUNTIME_OUTSIDE = (
     "pcc.gpu_runtime",
     # The table of the compiler's own IR-builder classes, for self-hosting.
     "pcc.frontends.c.codegen.c_codegen",
+    # What compiles of programs keep for the next compile. A runtime build has
+    # records of its own (runtime_step_records).
+    _PYTHON_FRONTEND + "compile_cache",
+    _PYTHON_FRONTEND + "direct_object_cache",
+    _PYTHON_FRONTEND + "module_export_cache",
+    _PYTHON_FRONTEND + "module_object_cache",
+    _PYTHON_FRONTEND + "source_answers",
+    "pcc.tools.compiler_cache_retention",
 )
 
 
@@ -351,12 +360,33 @@ def current_runtime_compiler_sha256(root: str | Path | None = None, record_direc
     return value
 
 
-def bootstrap_object_cache_identity(root: str | Path | None = None) -> str:
-    """Self-backend object cache namespace: emitter source identity."""
+# What a codegen worker calls to turn an indexed module into a Darwin arm64
+# object (pipeline_frontend_worker_execution), and the codec behind its key.
+_DARWIN_ARM64_EMITTER_ROOTS = (
+    "pcc.backend.self_backend_aarch64_darwin",
+    "pcc.backend.native_object",
+    "pcc.backend.self_backend_indexed_codec",
+)
 
-    return self_backend_emitter_source_identity(
-        repo_root() if root is None else root
-    )
+
+def darwin_arm64_emitter_files(tree: SourceTree) -> list[str]:
+    """Sources that can change the object of an indexed Darwin arm64 module."""
+    return import_closure(tree, _DARWIN_ARM64_EMITTER_ROOTS)
+
+
+def bootstrap_object_cache_identity(root: str | Path | None = None, host: str = "") -> str:
+    """Self-backend object cache namespace: the sources behind an object.
+
+    Only a Darwin arm64 host reuses worker objects by this identity
+    (direct_object_cache), so there it covers what that emitter can load: an
+    edit of the x86-64, ELF or PE backend leaves those objects valid. The
+    cache of the IR text route hashes every emitter into its own keys.
+    """
+    base = repo_root() if root is None else Path(root).resolve()
+    if (host or host_target_triple()) != "arm64-apple-darwin":
+        return self_backend_emitter_source_identity(base)
+    tree = SourceTree(base)
+    return tree.framed_sha256(darwin_arm64_emitter_files(tree))
 
 
 def main() -> int:

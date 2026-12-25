@@ -175,6 +175,7 @@ class CDeclarationLoweringMixin:
         ir_type = binding[0] if isinstance(binding, tuple) else None
         if odr_data:
             aggregate = writable or isinstance(node.type, c_ast.ArrayDecl) or isinstance(node.type.type, c_ast.Struct)
+            aggregate = aggregate or isinstance(ir_type, (ir.FloatType, ir.DoubleType))
             initializer = storage.initializer if isinstance(storage, ir.GlobalVariable) else None
             # The address of an object, a function or an element is no ir.Constant.
             if (initializer is None or not pointer and not isinstance(initializer, ir.Constant) or

@@ -129,9 +129,8 @@ def _same_lookups(pattern):
 
 
 def _parameter_kinds(pattern):
-    from pcc.frontends.cpp.templates import TypeParameter, type_key
-    return [None if isinstance(parameter, TypeParameter) else type_key(parameter.dtype)
-            for parameter in pattern.parameters]
+    from pcc.frontends.cpp.templates import parameter_kind
+    return list(map(parameter_kind, pattern.parameters))
 
 
 def _named_by_position(pattern):

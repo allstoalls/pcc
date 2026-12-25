@@ -21,9 +21,10 @@ Original implementation; no upstream compiler source is copied.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp import floating_constants
-from pcc.frontends.cpp.constants import KNOWN, converted_fact, not_constant
+from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact, not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.dynamic_initialization import Elements, NotStatic, initialize, not_static
+from pcc.frontends.cpp.lowered_unit import full_expression, required_fact
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
     ConstType, array_type, is_enum_type, member_pointer_type, pointer_type, unqualified,
@@ -108,19 +109,28 @@ def static_value(parser, expression, dtype, coord):
         return converted, None
     if pointer_type(dtype):
         from pcc.frontends.cpp.function_pointers import names_function
+        proof = converted_fact(required_fact(parser, expression), dtype, parser.types, coord)
+        proof = proof if proof.status == POINTER else None
         if (expression.null_pointer or expression.static_address is not None
                 or names_function(parser, expression, dtype, coord)):
             # A null pointer is a target pointer constant, not a host int.
-            return converted, None
+            return converted, proof
+        if proof is not None and proof.value is None:  # the result of a constexpr function
+            typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(dtype), coord), coord)
+            return c_ast.Cast(typename, c_ast.Constant("int", "0", coord), coord), proof
         node = expression.node
         if isinstance(node, c_ast.Constant) and node.type in ("string", "wstring"):
             # The literal's array object has static storage; its decayed
             # address is an address constant ([expr.const]/6).
             return converted, None
+        from pcc.frontends.cpp.constant_objects import scalar_initializer
+        evaluated = scalar_initializer(parser, expression, dtype, coord)
+        if evaluated is not None:
+            return evaluated, proof
         raise not_static(parser, expression, converted, "cpp.unsupported.static-initialization-analysis",
                          "pointer static initializer requires a null constant, a string literal or a namespace object address", coord)
     if parser.types.integral(dtype) or is_enum_type(dtype):
-        proof = converted_fact(parser._constant_fact(expression), dtype, parser.types, coord)
+        proof = converted_fact(required_fact(parser, expression), dtype, parser.types, coord)
         if proof.status != KNOWN:
             raise not_static(parser, expression, converted, "cpp.unsupported.dynamic-initialization",
                              "initializer is not a modeled target constant, and dynamic initialization is not "
@@ -128,7 +138,7 @@ def static_value(parser, expression, dtype, coord):
         # Static storage needs a typed constant initializer. This does not
         # fold executable expressions or publish a mutable object's proof.
         return parser._enum_constant_expression(dtype, proof.value, coord).node, proof
-    proof = converted_fact(parser._constant_fact(expression), dtype, parser.types, coord)
+    proof = converted_fact(required_fact(parser, expression), dtype, parser.types, coord)
     if proof.status != floating_constants.FLOATING:
         raise not_static(parser, expression, converted, "cpp.unsupported.static-initialization-analysis",
                          "this floating initializer is not a modeled constant", coord)
@@ -195,6 +205,19 @@ def _check_default_initialization(dtype, coord):
         raise CppDiagnostic("cpp.const-initializer", "const class requires initialization of its subobjects", coord)
 
 
+def _scalar(parser, name, dtype, constexpr, coord):
+    """The constant initializer ahead and its proof. Code before main stores any other value."""
+    from pcc.frontends.cpp.class_temporaries import end_value
+    try:
+        return static_initializer(parser, dtype, coord)
+    except NotStatic as error:
+        if constexpr or not error.proven:
+            raise
+        parser.dynamic_initializers += parser.temporary_storage
+        initialize(parser, name, dtype, end_value(parser, error.value, dtype, coord), coord)
+        return None, None
+
+
 def define(parser, name, dtype, has_initializer, constexpr, coord):
     """The initializer ahead of a checked object with static storage duration.
 
@@ -214,13 +237,9 @@ def define(parser, name, dtype, has_initializer, constexpr, coord):
         return c_ast.InitList([], coord), dtype, None
     if not has_initializer:
         return zero_initializer(parser, dtype, coord), dtype, None
-    try:
-        init, proof = static_initializer(parser, dtype, coord)
+    init, proof = full_expression(parser, lambda: _scalar(parser, name, dtype, constexpr, coord))
+    if init is not None:
         return init, dtype, proof
-    except NotStatic as error:
-        if constexpr or not error.proven:
-            raise
-        initialize(parser, name, dtype, error.value, coord)
     # Its value is no constant for later initializers either.
     fact = not_constant(unqualified(dtype), "read of a dynamically initialized object", coord)
     return zero_initializer(parser, unqualified(dtype), coord), dtype, fact
@@ -503,7 +522,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             from pcc.frontends.cpp.inline_variables import constant_construction
             decl.init = constant_construction(parser, dtype, coord)
             if decl.init is None:
-                define_object(parser, symbol, dtype)
+                decl.init = define_object(parser, symbol, dtype)
             symbol.initialization_complete = True
             return _defined(parser, symbol, decl, unqualified(dtype), first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
@@ -519,6 +538,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
         decl.init = init
         decl.storage = ["static"] if symbol.internal_linkage else []
         symbol.initialization_complete = True
+        parser.lowered.publish(symbol, init)
         if isinstance(dtype, ConstType) and proof is not None:
             symbol.constant_fact = proof
     elif first:

@@ -14,7 +14,7 @@ public:
   using size_type = size_t;
   using iterator = const E *;
   using const_iterator = const E *;
-  initializer_list() : __first(nullptr), __count(0) {}
+  constexpr initializer_list() : __first(nullptr), __count(0) {}
   constexpr size_t size() const { return __count; }
   constexpr const E *begin() const { return __first; }
   constexpr const E *end() const { return __first + __count; }

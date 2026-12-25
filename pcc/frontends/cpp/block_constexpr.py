@@ -2,10 +2,11 @@
 
 Such an object is implicitly const and its initializer is a constant
 expression. Its value is therefore known to later constant expressions, also
-for a floating type. Arithmetic, enumeration and pointer objects with an
-`= expression` initializer are implemented. `static constexpr` objects have
-static storage (local_statics.py).
+for a floating type. Arithmetic, enumeration, pointer and class objects are
+implemented, and arrays of scalars or trivial classes. `static constexpr`
+objects have static storage (local_statics.py).
 """
+from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
@@ -58,7 +59,7 @@ def object_type(parser, dtype, coord):
     scalar = parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)
     if isinstance(dtype, ReferenceType) or array_type(dtype) or not scalar:
         raise CppDiagnostic("cpp.unsupported.constexpr-objects",
-                            "constexpr objects are implemented for arithmetic, enumeration and pointer types only",
+                            "constexpr objects are implemented for arithmetic, enumeration, pointer and class types only",
                             coord)
     return qualify_const(dtype)
 
@@ -74,8 +75,47 @@ def initializer(parser, dtype, coord):
     return static_initializer(parser, dtype, coord)
 
 
+def class_object(parser, name, dtype, c_name):
+    """The declaration of a constexpr object of class type, whose initializer is ahead."""
+    from pcc.frontends.cpp.inline_variables import constant_object
+    dtype = qualify_const(dtype)
+    parser._check_object_type(dtype, name.coord, initialized=True)
+    symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=dtype, c_name=c_name))
+    node = constant_object(parser, symbol, dtype)
+    symbol.constexpr_object = symbol.initialization_complete = True
+    symbol.jump_entry = "initialized"
+    parser.lowered.publish(symbol, node)
+    return parser._decl(symbol.c_name, dtype, name.coord, node)
+
+
+def array_object(parser, name, dtype, c_name):
+    """The declaration of a constexpr array, whose initializer is ahead."""
+    from pcc.frontends.cpp.dynamic_initialization import NotStatic
+    from pcc.frontends.cpp.objects import check_static_array, static_array_initializer
+    dtype = qualify_const(dtype)
+    if parser._peek().value not in ("=", "{"):
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", name.coord)
+    check_static_array(parser, dtype, True, name.coord)
+    symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=dtype, c_name=c_name))
+    try:
+        node, symbol.dtype = static_array_initializer(parser, dtype, name.coord)
+    except NotStatic as error:
+        if not error.proven:
+            raise
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "the initializer of a constexpr array is not a constant "
+                            "expression", error.coord)
+    symbol.constexpr_object = symbol.initialization_complete = True
+    symbol.jump_entry = "initialized"
+    parser.lowered.publish(symbol, node)
+    return parser._decl(symbol.c_name, symbol.dtype, name.coord, node)
+
+
 def _object(parser, dtype):
-    name, dtype = parser._declarator(dtype)
+    name, dtype = parser._declarator(dtype, allow_class_element=True)
+    if is_class_type(dtype):
+        return class_object(parser, name, dtype, parser._local_projection_name(name.value))
+    if array_type(dtype):
+        return array_object(parser, name, dtype, parser._local_projection_name(name.value))
     dtype = object_type(parser, dtype, name.coord)
     parser._check_object_type(dtype, name.coord, initialized=True)
     symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=dtype,
@@ -83,4 +123,5 @@ def _object(parser, dtype):
     node, fact = initializer(parser, dtype, name.coord)
     symbol.constexpr_object, symbol.constant_fact = True, fact
     symbol.initialization_complete, symbol.jump_entry = True, "initialized"
+    parser.lowered.publish(symbol, node)
     return parser._decl(symbol.c_name, dtype, name.coord, node)

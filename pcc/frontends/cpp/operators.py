@@ -6,7 +6,8 @@ unqualified lookup and argument-dependent lookup find outside classes
 ([over.match.oper]/3). Another operand can convert to a class by one of its
 constructors. Classes with conversion functions are not implemented, so
 built-in operators give no candidate. C++20 rewrites a comparison that another
-operator function implements (rewritten_comparisons.py). `&&`, `||`, `,`, unary `&`
+operator function implements (rewritten_comparisons.py). A call of `&&` or `||`
+evaluates both operands, the left one first ([over.match.oper]/2). `,`, unary `&`
 and operators with only enumeration parameters remain gated, and so are
 template Patterns of every form but member comparisons.
 """

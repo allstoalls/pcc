@@ -73,6 +73,9 @@ CASES = (
      'template<class T>struct Span{T*first;long count(T*last){return last-first;}};'
      'int cpp_test_entry(){int a[4]{};Span<int>s{a};'
      'if(s.count(a+4)!=4)return 1;return 42;}'),
+    ('namespace-initializers',
+     'int a[2];long n=&a[1]-&a[0];int value;long m=(&value+1)-&value;'
+     'int cpp_test_entry(){return n+m==2?42:1;}'),
 )
 PROGRAMS = tuple((name, ((name + '.cpp', source),)) for name, source in CASES)
 
@@ -122,8 +125,6 @@ def test_pointer_difference_uses_target_ptrdiff_overload(target, expected):
     ('long f(){return nullptr-nullptr;}', 'cpp.invalid-operands'),
     ('long f(int*p,int*q){return p+q;}', 'cpp.invalid-operands'),
     ('long f(int*p,int*q){(p-q)=0;return 0;}', 'cpp.not-lvalue'),
-    ('int a[2];long n=&a[1]-&a[0];', 'cpp.unsupported.dynamic-initialization'),
-    ('int value;long n=(&value+1)-&value;', 'cpp.unsupported.dynamic-initialization'),
     ('template<class T>long distance(T first,T last){return last-first;}'
      'int cpp_test_entry(){int a[4]{};if(distance(a,a+4)!=4)return 1;'
      'if(distance(7,4)!=-3)return 2;return 42;}', 'cpp.unsupported.array-templates'),

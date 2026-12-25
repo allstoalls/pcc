@@ -17,7 +17,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_pointers import overloaded, pointer_to_function, same_function
 from pcc.frontends.cpp.templates import (
-    FunctionArgument, TypeParameter, ValueParameter, dependent, value_dependent,
+    FunctionArgument, TemplateParameter, TypeParameter, ValueParameter, dependent, value_dependent,
 )
 from pcc.frontends.cpp.types import PointerType, function_type, is_enum_type, unqualified
 
@@ -39,8 +39,8 @@ def dependent_parameter(parameter):
 
 
 def lane_parameter(parameter):
-    """A value parameter whose type only retained_templates.py binds."""
-    return isinstance(parameter, ValueParameter) and (
+    """A template template parameter, or a value parameter whose type only retained_templates.py binds."""
+    return isinstance(parameter, TemplateParameter) or isinstance(parameter, ValueParameter) and (
         is_enum_type(parameter.dtype) or isinstance(parameter.dtype, PointerType)
         or dependent(parameter.dtype) and not isinstance(parameter.dtype, TypeParameter))
 

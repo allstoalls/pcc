@@ -18,6 +18,8 @@ import json
 import os
 from typing import Optional
 
+from pcc.frontends.python import source_question
+
 _SCHEMA = "pcc.source-answers.v1"
 _NAME = "answers.pca"
 # A program of 40 modules asks about 300 questions.
@@ -64,6 +66,7 @@ def open_answers(ir_scaffold_mode: str, executable: str) -> None:
         # Cold builds can still ask the same question twice while discovering
         # one graph. This table never reads or writes persistent answers.
         _open = _Answers("")
+    source_question.keep_answers(answer)
 
 
 def _read(path: str) -> dict:
@@ -189,6 +192,7 @@ def close_answers() -> None:
     global _open
     answers = _open
     _open = None
+    source_question.keep_answers(None)
     if answers is not None and answers.path and answers.has_new:
         _write(answers)
 

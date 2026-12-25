@@ -159,8 +159,16 @@ INVALID = (
     '#include <algorithm>\nint f(int a, long b) { return std::max(a, b); }',
     '#include <algorithm>\nstruct M { M(M &&); M &operator=(M &&); };\nvoid f(M *a, M *b, M *c) { std::copy(a, b, c); }',
 )
-GAPS = (
-    ('#include <algorithm>\nstatic_assert(std::max(3, 7) == 7);', 'cpp.unsupported.reference-temporaries'),
+# The algorithms that C++20 makes constexpr run in constant expressions.
+CONSTANT = (
+    '#include <algorithm>\nstatic_assert(std::max(3, 7) == 7);',
+    '''#include <algorithm>
+constexpr int sorted() { int a[5] = {5, 3, 1, 4, 2}; std::sort(a, a + 5); return a[0] * 10 + a[4]; }
+static_assert(sorted() == 15);''',
+    '''#include <algorithm>
+constexpr int digits[4] = {1, 2, 3, 4};
+static_assert(std::is_sorted(digits, digits + 4) && std::find(digits, digits + 4, 3) - digits == 2);
+static_assert(*std::lower_bound(digits, digits + 4, 4) == 4 && std::count(digits, digits + 4, 2) == 1);''',
 )
 
 
@@ -205,8 +213,14 @@ def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     assert rejected, message
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code
+@pytest.mark.parametrize('source', CONSTANT)
+def test_algorithms_run_in_constant_expressions(source):
+    CppParser('arm64-apple-darwin').parse(units(source)[0][1])
+
+
+@pytest.mark.parametrize('source', CONSTANT)
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_has_the_same_constants(source, tmp_path):
+    rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
+    assert not rejected, message

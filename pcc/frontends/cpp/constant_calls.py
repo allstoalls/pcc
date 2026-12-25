@@ -15,13 +15,14 @@ reports. So does a call beyond the limits below.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import (
-    KNOWN, converted_fact, known, not_constant, operands_fact, unmodeled,
+    KNOWN, NOT_CONSTANT, NOT_CONSTEXPR_CALL, POINTER, converted_fact, known, not_constant, operands_fact, unmodeled,
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.empty_values import empty_value
 from pcc.frontends.cpp.floating_constants import FLOATING
+from pcc.frontends.cpp.lowered_unit import constexpr
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
-from pcc.frontends.cpp.types import is_enum_type, unqualified
+from pcc.frontends.cpp.types import is_enum_type, pointer_type, unqualified
 
 # [implimits] recommends 512 nested calls. The parser uses the host stack.
 MAX_DEPTH = 40
@@ -130,7 +131,8 @@ def _selected_function(parser, selected):
 
 
 def _scalar(parser, dtype):
-    return parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
+    return (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)
+            or unqualified(dtype) == "nullptr")
 
 
 def _argument_fact(parser, argument, parameter, coord):
@@ -154,7 +156,10 @@ def call_fact(parser, selected, arguments, coord):
     dtype = unqualified(selected.dtype)
     function = _selected_function(parser, selected)
     if not getattr(function, "constexpr_function", False):
-        return not_constant(dtype, "call to a non-constexpr function", coord)
+        if constexpr(selected):
+            return unmodeled(dtype, "this call is not evaluated here", coord)
+        parser.lowered.excluded[selected.c_name] = NOT_CONSTEXPR_CALL
+        return not_constant(dtype, NOT_CONSTEXPR_CALL, coord)
     state = parser.constant_calls
     if parser.constant_skipped or parser.template_function is not None:
         return unmodeled(dtype, "this call is not evaluated here", coord)
@@ -163,10 +168,10 @@ def call_fact(parser, selected, arguments, coord):
         return unmodeled(dtype, "constexpr function evaluation is not implemented for this signature", coord)
     facts = [_argument_fact(parser, argument, parameter, coord)
              for argument, parameter in zip(arguments, selected.parameters)]
-    if any(fact.status not in (KNOWN, FLOATING) for fact in facts):
+    if any(fact.status not in (KNOWN, FLOATING, POINTER) for fact in facts):
         return operands_fact(dtype, facts, "an argument has no modeled constant value", coord)
     key = None
-    if all(fact.status == KNOWN for fact in facts):
+    if all(fact.status != FLOATING for fact in facts):
         key = (function, selected.template_arguments, tuple([fact.value for fact in facts]))
         known_result = state.results.get(key)
         if known_result is not None:
@@ -183,7 +188,11 @@ def call_fact(parser, selected, arguments, coord):
         result = unmodeled(dtype, "'" + selected.name + "' has no constant value: " + error.message, coord)
     finally:
         state.depth -= 1
-    if key is not None and result.status == KNOWN:
+    if result.status == NOT_CONSTANT:
+        # Its own local objects count as run-time objects here. Where a constant
+        # is required, lowered_unit.py decides.
+        result = unmodeled(dtype, result.reason, result.coord)
+    if key is not None and result.status in (KNOWN, POINTER):
         state.results[key] = result
     return result
 
@@ -196,7 +205,7 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
         if function.retained_body is None or owner is not None and not owner.complete:
             return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
         arguments = selected.template_arguments
-        scope = names = parameter_scope(function.definition_scope, function.template_parameters, arguments)
+        scope = names = parameter_scope(function.definition_scope, function.body_parameters, arguments)
         tokens, serial = function.retained_body, function.definition_serial
         parameters = [None if source is None
                       else (source.name, bind_type(parser, source.dtype, arguments), source.coord)
@@ -204,7 +213,9 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
     else:
         body = function.constant_body
         if body is None:
-            return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
+            reason = "call to the undefined constexpr function '" + selected.name + "'"
+            parser.lowered.excluded[selected.c_name] = reason
+            return not_constant(dtype, reason, coord)
         scope, names, tokens, serial = body.scope, body.names, body.tokens, body.serial
         parameters = [None if source is None else (source.name, source.dtype, source.coord)
                       for source in body.parameters]
@@ -383,7 +394,7 @@ def returned_list(parser):
             or any([token in named for token in tokens])):
         raise CppDiagnostic("cpp.unsupported.constant-evaluation",
                             "a constant class object from this call is not implemented", name.coord)
-    scope = parameter_scope(origin.definition_scope, origin.template_parameters, selected.template_arguments)
+    scope = parameter_scope(origin.definition_scope, origin.body_parameters, selected.template_arguments)
     previous = parser.retained_parameters
     saved = enter(parser, origin.retained_body[2:-1], scope, previous if previous is not None else scope,
                   origin.definition_serial)

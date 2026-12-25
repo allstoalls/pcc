@@ -185,7 +185,6 @@ INVALID = [
 ]
 # Valid C++17 that stays diagnosed.
 GAPS = [
-    ('struct S{int v;constexpr S(int x):v(x+1){}S(const S&o):v(o.v){}};S s(3);', 'cpp.unsupported.dynamic-initialization'),
     ('struct S{S();}s;', 'cpp.unsupported.syntax'),
     ('struct S{S();};S s[2];', 'cpp.unsupported.class-array-lifetime'),
     ('struct S{S();};const S&s=S();', 'cpp.unsupported.references'),

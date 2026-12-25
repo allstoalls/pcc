@@ -31,7 +31,7 @@ STATE_SCHEMA = "pcc.compiler-cache-retention.v1"
 DEFAULT_HIGH_BYTES = 10 * 1024 * 1024 * 1024
 DEFAULT_LOW_BYTES = 8 * 1024 * 1024 * 1024
 DEFAULT_MAX_UNUSED_DAYS = 30.0
-DEFAULT_SCAN_LIMIT = 512
+DEFAULT_SCAN_LIMIT = 2048
 DEFAULT_AUTO_INTERVAL_SECONDS = 300.0
 DEFAULT_LEASE_STALE_SECONDS = 6 * 60 * 60.0
 DEFAULT_LOCK_STALE_SECONDS = 30 * 60.0
@@ -44,6 +44,18 @@ _LAST_USED_SUFFIX = ".pcc-last-used"
 _LEASE_INFIX = ".pcc-lease."
 _EVICT_SUFFIX = ".pcc-evict"
 _HEX = frozenset("0123456789abcdef")
+# Objects that codegen workers keep (pcc/frontends/python/direct_object_cache.py).
+_DIRECT_OBJECTS_DIR = "direct"
+# The modules of each program graph (pcc/frontends/python/module_action_dag.py).
+_MODULE_ACTIONS = "module-actions"
+# A scan visits frontend entries, objects, the workers' objects, then graphs.
+_SCAN_ORDERS = ("0", "1", "2", "3")
+# What a directory entry of each kind holds once it is complete. An entry of
+# kind "object" is one file.
+_ENTRY_FILES = {
+    "frontend-ir": ("manifest.json", "ir.bundle"),
+    _MODULE_ACTIONS: ("state.json",),
+}
 
 
 @dataclass(frozen=True)
@@ -557,12 +569,14 @@ def _entry_leases(path: Path, now_ns: int) -> list[Path]:
     prefix = path.name + _LEASE_INFIX
     leases: list[Path] = []
     try:
-        siblings = list(path.parent.iterdir())
+        # A pass asks this twice for each victim, and nearly every sibling is
+        # another entry: compare names before making paths.
+        siblings = [path.parent / name for name in os.listdir(path.parent) if name.startswith(prefix)]
     except OSError:
         return leases
     stale_ns = int(DEFAULT_LEASE_STALE_SECONDS * 1_000_000_000)
     for sibling in siblings:
-        if not sibling.name.startswith(prefix) or not sibling.is_file():
+        if not sibling.is_file():
             continue
         pid, created_ns = _owner_record(sibling)
         malformed_owner = created_ns <= 0 or pid <= 0
@@ -659,8 +673,12 @@ def _publish_lock_active(
         return True
 
 
+def _is_named(path: Path, protected: set[str]) -> bool:
+    return bool(protected) and str(path.resolve()) in protected
+
+
 def _entry_is_protected(path: Path, now_ns: int, protected: set[str]) -> bool:
-    if str(path.resolve()) in protected:
+    if _is_named(path, protected):
         return True
     if _publish_lock_active(path, now_ns):
         return True
@@ -690,9 +708,29 @@ def _directory_size(path: Path) -> tuple[int, int]:
     return total, latest_ns
 
 
+def _is_complete(kind: str, path: Path) -> bool:
+    files = _ENTRY_FILES.get(kind)
+    if files is None:
+        return path.is_file()
+    return path.is_dir() and all((path / name).is_file() for name in files)
+
+
 def _candidate_key(root: Path, kind: str, path: Path) -> str:
-    order = "0" if kind == "frontend-ir" else "1"
-    return order + "\t" + path.relative_to(root).as_posix()
+    """The place of an entry in the scan, which a cursor resumes by comparison.
+
+    ``direct`` sorts between the shards ``dd`` and ``e0`` of the root, so the
+    workers' objects need an order of their own to come after the others.
+    """
+    relative = path.relative_to(root)
+    if kind == "frontend-ir":
+        order = "0"
+    elif kind == _MODULE_ACTIONS:
+        order = "3"
+    elif relative.parts[0] == _DIRECT_OBJECTS_DIR:
+        order = "2"
+    else:
+        order = "1"
+    return order + "\t" + relative.as_posix()
 
 
 def _candidate_batch(
@@ -721,18 +759,19 @@ def _candidate_batch(
     # mark: 7.2 GiB unaccounted for in one checkout.
     incremental = root / "macho-incremental-v1"
     categories = (
-        ("frontend-ir", frontend),
-        ("object", root),
-        ("object", incremental / "image"),
-        ("object", incremental / "native"),
+        ("0", "frontend-ir", frontend),
+        ("1", "object", root),
+        ("1", "object", incremental / "image"),
+        ("1", "object", incremental / "native"),
+        ("2", "object", root / _DIRECT_OBJECTS_DIR),
+        ("3", _MODULE_ACTIONS, frontend / _MODULE_ACTIONS),
     )
-    for kind, base in categories:
-        order = "0" if kind == "frontend-ir" else "1"
+    for order, kind, base in categories:
         if cursor and order < cursor[:1]:
             continue
-        for shard_number in range(256):
-            shard_name = f"{shard_number:02x}"
-            shard = base / shard_name
+        # Graphs are few and have no shards.
+        shards = [base] if kind == _MODULE_ACTIONS else [base / f"{number:02x}" for number in range(256)]
+        for shard in shards:
             try:
                 shard_relative = shard.relative_to(root).as_posix()
             except ValueError:
@@ -756,24 +795,19 @@ def _candidate_batch(
                 continue
             for entry in entries:
                 try:
-                    if kind == "frontend-ir":
-                        complete = (
-                            entry.is_dir()
-                            and _is_digest(entry.name)
-                            and (entry / "manifest.json").is_file()
-                            and (entry / "ir.bundle").is_file()
-                        )
+                    if kind in _ENTRY_FILES:
+                        named = _is_digest(entry.name)
                     else:
                         # `.o`/`.s` are the self-backend object cache; `.pco`
                         # and `.macho` are the incremental link caches, which
                         # share this entry shape (digest name + a `.sha256`
                         # sibling) but were rejected here as incomplete and so
                         # never counted, never evicted.
-                        complete = (
+                        named = (
                             entry.suffix in (".o", ".s", ".pco", ".macho")
                             and _is_digest(entry.stem)
-                            and entry.is_file()
                         )
+                    complete = named and _is_complete(kind, entry)
                 except OSError:
                     complete = False
                 if not complete:
@@ -795,10 +829,8 @@ def _inspect_entry(
     protected: set[str],
 ) -> CacheEntry | None:
     try:
-        if kind == "frontend-ir":
-            manifest = path / "manifest.json"
-            bundle = path / "ir.bundle"
-            if not manifest.is_file() or not bundle.is_file():
+        if kind in _ENTRY_FILES:
+            if not _is_complete(kind, path):
                 return None
             size, latest_ns = _directory_size(path)
             if size <= 0:
@@ -824,7 +856,7 @@ def _inspect_entry(
             # Dynamic leases/locks are rechecked only for selected victims.
             # Avoid listing the same shard once per indexed entry during an
             # automatic bounded scan.
-            protected=str(path.resolve()) in protected,
+            protected=_is_named(path, protected),
         )
     except (OSError, ValueError):
         return None
@@ -1002,7 +1034,7 @@ def _scan_into_state(
     if not cursor:
         cycle += 1
         state["index_complete"] = False
-    elif "\t" not in cursor or cursor[:1] not in ("0", "1"):
+    elif "\t" not in cursor or cursor[:1] not in _SCAN_ORDERS:
         # Pre-release/malformed cursor state is never trusted to skip entries.
         cycle += 1
         cursor = ""
@@ -1052,28 +1084,27 @@ def _entries_from_state(
 ) -> list[CacheEntry]:
     out: list[CacheEntry] = []
     stale_rows: list[str] = []
+    # The directory of each entry, resolved once and inside the root.
+    directories: dict[str, Path] = {}
     for relative, row in state.get("entries", {}).items():
         try:
             kind = str(row["kind"])
-            if kind not in ("frontend-ir", "object"):
+            if kind != "object" and kind not in _ENTRY_FILES:
                 raise ValueError("unknown compiler cache entry kind")
-            path = (root / relative).resolve()
-            path.relative_to(root)
-            if path == root:
-                raise ValueError("compiler cache entry resolves to cache root")
+            parent, _separator, name = relative.rpartition("/")
+            if name in ("", ".", ".."):
+                raise ValueError("compiler cache row names no entry")
+            directory = directories.get(parent)
+            if directory is None:
+                directory = (root / parent).resolve()
+                directory.relative_to(root)
+                directories[parent] = directory
+            path = directory / name
             stored_used_ns = max(0, int(row["last_used_ns"]))
             last_used_ns = stored_used_ns
-            dynamic_protected = str(path.resolve()) in protected
+            dynamic_protected = _is_named(path, protected)
             if refresh_metadata:
-                if kind == "frontend-ir":
-                    complete = (
-                        path.is_dir()
-                        and (path / "manifest.json").is_file()
-                        and (path / "ir.bundle").is_file()
-                    )
-                else:
-                    complete = path.is_file()
-                if not complete:
+                if not _is_complete(kind, path):
                     stale_rows.append(relative)
                     continue
                 last_used_ns = max(
@@ -1118,27 +1149,16 @@ def _stabilize_victims(
     # maintenance to stall compilation indefinitely.
     for _attempt in range(32):
         victims = _select_victims(entries, policy, now_ns)
-        changed = False
+        # What this round learned: the refreshed entry, or None for a lost one.
+        refreshed: dict[str, CacheEntry | None] = {}
         for victim in victims:
             try:
-                if victim.kind == "frontend-ir":
-                    complete = (
-                        victim.path.is_dir()
-                        and (victim.path / "manifest.json").is_file()
-                        and (victim.path / "ir.bundle").is_file()
-                    )
-                else:
-                    complete = victim.path.is_file()
+                complete = _is_complete(victim.kind, victim.path)
             except OSError:
                 complete = False
             if not complete:
                 state.get("entries", {}).pop(victim.relative_path, None)
-                entries = [
-                    entry
-                    for entry in entries
-                    if entry.relative_path != victim.relative_path
-                ]
-                changed = True
+                refreshed[victim.relative_path] = None
                 continue
             latest_used = max(
                 victim.last_used_ns,
@@ -1151,7 +1171,7 @@ def _stabilize_victims(
             )
             if latest_used == victim.last_used_ns and is_protected == victim.protected:
                 continue
-            replacement = CacheEntry(
+            refreshed[victim.relative_path] = CacheEntry(
                 kind=victim.kind,
                 path=victim.path,
                 relative_path=victim.relative_path,
@@ -1159,16 +1179,13 @@ def _stabilize_victims(
                 last_used_ns=latest_used,
                 protected=is_protected,
             )
-            entries = [
-                replacement if entry.relative_path == victim.relative_path else entry
-                for entry in entries
-            ]
             row = state.get("entries", {}).get(victim.relative_path)
             if isinstance(row, dict):
                 row["last_used_ns"] = latest_used
-            changed = True
-        if not changed:
+        if not refreshed:
             return entries, victims
+        current = [refreshed.get(entry.relative_path, entry) for entry in entries]
+        entries = [entry for entry in current if entry is not None]
     return entries, []
 
 

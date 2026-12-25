@@ -340,7 +340,10 @@ def _parameters_in(dtype):
     from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
     if isinstance(dtype, (TypeParameter, ValueParameter)):
         return {dtype.index}
-    return set(getattr(dtype, "named", ())).union(*map(_parameters_in, _parts(dtype)))
+    named = set(getattr(dtype, "named", ()))
+    if getattr(dtype, "cpp_template_id_pattern", False) and dtype.symbol.template_parameter is not None:
+        named.add(dtype.symbol.template_parameter.index)
+    return named.union(*map(_parameters_in, _parts(dtype)))
 
 
 class _Lengths:
@@ -376,7 +379,7 @@ class _Lengths:
             self._list(pattern.parameters, argument.parameters)
         elif getattr(pattern, "cpp_template_id_pattern", False):
             for owner in self._classes(argument, top):
-                if getattr(owner, "template_origin", None) is pattern.symbol and self._fits(pattern, owner):
+                if self._names(pattern.symbol, getattr(owner, "template_origin", None)) and self._fits(pattern, owner):
                     self._list(pattern.arguments, owner.template_arguments)
                     break
             else:
@@ -391,12 +394,24 @@ class _Lengths:
         from pcc.frontends.cpp.inheritance import converted_chain
         return [argument, *(converted_chain(argument) if top and getattr(argument, "cpp_class_type", False) else ())]
 
+    def _names(self, symbol, origin):
+        """Whether `symbol` is that template, or a parameter that can stand for it."""
+        parameter = symbol.template_parameter
+        if parameter is None or origin is None:
+            return origin is symbol
+        from pcc.frontends.cpp.template_template_parameters import accepts, named
+        return accepts(parameter, named(origin))
+
     def _fits(self, pattern, owner):
-        """Whether the arguments before the pack agree with the explicit ones."""
+        """Whether the template and the arguments before the pack agree with the explicit ones."""
         from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, bind_explicit, type_key
         if self.bindings is None:
             self.bindings = bind_explicit(self.template.symbol.template_parameters[:len(self.explicit)],
                                           self.explicit, self.template.declarations[0].parser.types)
+        named = pattern.symbol.template_parameter
+        if named is not None and named.index < len(self.bindings) and (
+                self.bindings[named.index].symbol is not owner.template_origin):
+            return False
         for parameter, argument in zip(pattern.arguments, owner.template_arguments):
             if isinstance(parameter, PackExpansion):
                 break

@@ -129,11 +129,6 @@ INVALID = (
 )
 
 DEFERRED = (
-    ("constexpr-member-operations-in-a-constant", "struct S{constexpr S(int n):value(n+1){}int value;};constexpr S s(1);",
-     "cpp.unsupported.inline-variables"),
-    ("constexpr-control-flow-in-a-constant",
-     "struct S{constexpr S(int n):value(n){if(n)++value;}int value;};constexpr S s(1);",
-     "cpp.unsupported.inline-variables"),
     ("constexpr-uninitialized-member", "struct S{constexpr S(int){}int value;};",
      "cpp.unsupported.classes"),
     ("constexpr-ctor-without-definition", "struct S{constexpr S(int);int n;};",

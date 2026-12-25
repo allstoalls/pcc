@@ -99,8 +99,10 @@ int cpp_test_entry() {
 std::strong_ordering ordered(int a) { if (a) return std::strong_ordering::less; return std::strong_ordering::equal; }
 std::partial_ordering widened(int a) { return a ? std::strong_ordering::less : std::strong_ordering::greater; }
 int taken(std::partial_ordering o) { return digit(o); }
+constexpr bool digits(std::partial_ordering o) { return o > 0 && o != 0; }
 struct Kept { std::weak_ordering o; Kept(std::strong_ordering s) : o(s) {} };
 int cpp_test_entry() {
+    static_assert((1 <=> 2) < 0 && digits(2.0 <=> 1.0));
     auto o = 1 <=> 2; Kept kept(3 <=> 3); std::partial_ordering p = o; p = ordered(1);
     return digit(o) + digit(widened(0)) * 10 + taken(ordered(1)) * 100 + digit(p) * 1000 + digit(kept.o) * 10000;
 }
@@ -132,7 +134,6 @@ INVALID = (
      'cpp.no-viable-overload'),
 )
 GAPS = (
-    (HEADER + 'static_assert((1<=>2)<0);', 'cpp.unsupported.static-assert'),
     (HEADER + 'struct S{int v;auto operator<=>(const S&)const=default;};', 'cpp.unsupported.syntax'),
     ('struct S{int v;bool operator==(const S&)const=default;};', 'cpp.unsupported.syntax'),
 )

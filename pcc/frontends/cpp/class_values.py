@@ -34,7 +34,7 @@ def trivially_copied(dtype):
     if not isinstance(owner, ClassType) or not owner.complete:
         return False
     definition = owner.definition
-    if (not definition.members or definition.bases or definition.dynamic
+    if (not definition.members and not definition.bases or definition.dynamic
             or definition.destructor is not None
             or getattr(owner, "template_origin", None) is not None
             and getattr(owner, "instantiation", None) is None):
@@ -53,7 +53,22 @@ def trivially_copied(dtype):
             dtype = unqualified(dtype.element)
         if is_class_type(dtype) and not (trivially_copied(dtype) or empty_value(dtype)):
             return False
-    return True
+    return not definition.bases or _copied_bases(definition)
+
+
+def _copied_bases(definition):
+    """Whether the C record has each nonempty base, whose copy is trivial, as a field of its own type.
+
+    The ABI classifies that field like the base. It would not do so with the
+    bytes that stand for a base with a member of this class in its tail padding.
+    """
+    from pcc.frontends.cpp.base_layout import record
+    from pcc.frontends.cpp.empty_values import empty_value
+    if any(specifier.virtual or not (trivially_copied(specifier.dtype) or empty_value(specifier.dtype))
+           for specifier in definition.bases):
+        return False
+    bases = record(definition.dtype, definition.layout_types, definition.dtype.coord).bases
+    return bool(definition.members or bases) and not any(base.opaque for base in bases)
 
 
 def declares_move_assignment(definition):
@@ -95,7 +110,7 @@ def may_refer_to_object(dtype):
     while array_type(dtype):
         dtype = unqualified(dtype.element)
     if is_class_type(dtype):
-        return any(may_refer_to_object(member.dtype) for member in dtype.definition.members)
+        return any(may_refer_to_object(part.dtype) for part in (*dtype.definition.members, *dtype.definition.bases))
     return pointer_type(dtype) or isinstance(dtype, ReferenceType)
 
 

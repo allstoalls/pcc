@@ -63,6 +63,7 @@ class ClassType:
         self.definition = None
         # Fixed by the first declaration's class-key ([dcl.type.elab]/3).
         self.is_union = False
+        self.member_union = False  # The union of a `union { ... };` or `union { ... } a;` in a class.
         self.requested_alignment = 0
         self.empty_base_alignment = 0
         # A class-virt-specifier belongs to this canonical nominal identity,
@@ -72,6 +73,8 @@ class ClassType:
         self.closure = None
         # The classes that name this class as a friend.
         self.friend_of = []
+        # Functions declared with this class before its definition (pending_signatures.py).
+        self.awaiting_functions = []
 
     @property
     def complete(self):
@@ -178,6 +181,7 @@ class ClassDefinition:
         self.access = "private" if class_key == "class" else "public"
         self.members = []
         self.method_declarations = []
+        self.awaited_declarations = []  # Of functions that are no members (pending_signatures.py).
         self.nested_definitions = []
         self.nested_declarations = []
         self.inline_constructors = []
@@ -714,6 +718,7 @@ def _parse_class_definition(parser, keyword, dtype):
     dtype.is_final = final is not None
     definition.bases = bases
     definition.layout_types = parser.types
+    parser.lowered.records.classes.append(definition.dtype)
     parent = parser.scope
     parser.scope = definition.scope
     try:
@@ -796,8 +801,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 explicit, inline, constexpr = special
                 if parser._peek().value == "operator":
                     from pcc.frontends.cpp.conversion_functions import parse as parse_conversion
-                    definition.method_declarations.append(parse_conversion(
-                        parser, definition, explicit, constexpr, inline))
+                    _append_member(definition, parse_conversion(parser, definition, explicit, constexpr, inline))
                     continue
                 from pcc.frontends.cpp.constructors import parse_constructor
                 _append_member(definition, parse_constructor(
@@ -920,7 +924,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 symbol.member_alignment = alignment
                 if alignment and bit_field is not None:
                     raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
-                if dtype.is_union and parser._peek().value in ("=", "{"):
+                if dtype.is_union and parser._peek().value in ("=", "{") and not dtype.member_union:
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
                 if parser._peek().value in ("=", "{"):
                     if isinstance(unqualified(member_type), ReferenceType):
@@ -928,7 +932,10 @@ def _parse_class_definition(parser, keyword, dtype):
                                             "the default member initializer of a reference is not implemented",
                                             member.coord)
                     from pcc.frontends.cpp.default_member_initializers import collect
-                    symbol.default_initializer_tokens = collect(parser)
+                    if dtype.is_union:  # The enclosing class binds it (anonymous_unions.py).
+                        symbol.variant_initializer_tokens = collect(parser)
+                    else:
+                        symbol.default_initializer_tokens = collect(parser)
                 prior_data = True
                 if not parser._accept(","):
                     break
@@ -1006,7 +1013,7 @@ def _unnamed_member_class(parser, definition):
         _unsupported(keyword, "unnamed member classes of class templates are not implemented")
     dtype = ClassType("<unnamed>", owner.qualified_name + ("<unnamed>",), keyword.coord,
                       internal_linkage=owner.internal_linkage, declaration_scope=parser.scope)
-    dtype.is_union = keyword.value == "union"
+    dtype.is_union = dtype.member_union = keyword.value == "union"
     dtype.unnamed_ordinal = definition.unnamed_type_count
     definition.unnamed_type_count += 1
     dtype.c_tag = owner.c_tag + "_unnamed_" + str(dtype.unnamed_ordinal)
@@ -1024,6 +1031,9 @@ def _unnamed_member_class(parser, definition):
         declare(parser, definition, nested, keyword)
         parser._expect(";")
         return
+    for member in nested.members:
+        if getattr(member, "variant_initializer_tokens", None) is not None:
+            _unsupported(member, "union default member initializers are not implemented")
     base = qualify_const(dtype) if const else dtype
     while True:
         member, member_type = parser._declarator(base)
@@ -1130,6 +1140,8 @@ def _bind_completed_class_tree(parser, definition):
         _bind_completed_class_tree(parser, nested)
     from pcc.frontends.cpp.class_result_declarations import materialize_completed_class
     materialize_completed_class(parser, definition)
+    from pcc.frontends.cpp.pending_signatures import declarations
+    definition.awaited_declarations = declarations(parser, definition.dtype)
     from pcc.frontends.cpp.exception_specifications import bind_class
     bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
@@ -1169,7 +1181,7 @@ def _nested_record_declarations(definition):
 
 
 def _class_method_declarations(definition):
-    methods = list(definition.method_declarations)
+    methods = [*definition.method_declarations, *definition.awaited_declarations]
     for nested in definition.nested_definitions:
         methods.extend(_class_method_declarations(nested))
     return methods

@@ -26,6 +26,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import NOT_CONSTANT
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.types import PointerType, array_type, unqualified
 
 
@@ -42,7 +43,7 @@ class NotStatic(CppDiagnostic):
 
 
 def not_static(parser, expression, value, code, message, coord):
-    return NotStatic(code, message, coord, value, parser._constant_fact(expression).status == NOT_CONSTANT)
+    return NotStatic(code, message, coord, value, required_fact(parser, expression).status == NOT_CONSTANT)
 
 
 class Elements:
@@ -107,7 +108,12 @@ def initialize(parser, name, dtype, value, coord):
 
 
 def define_object(parser, symbol, dtype):
-    """Construct the namespace object `symbol` before main, from the initializer ahead."""
+    """Construct the namespace object `symbol` from the initializer ahead.
+
+    Returns its C initializer where the construction is a constant expression.
+    Otherwise code constructs the object before main, and the result is None.
+    """
+    from pcc.frontends.cpp.constant_objects import constructed
     from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.sema import Scope
     from pcc.frontends.cpp.virtual_functions import require_concrete
@@ -127,15 +133,21 @@ def define_object(parser, symbol, dtype):
         parser.scope, parser.full_expression, parser.temporary_storage = enclosing
     symbol.initialization_complete = True
     statements = []
-    for item in items if isinstance(items, list) else [items]:
+    items = items if isinstance(items, list) else [items]
+    initializer, proven = constructed(parser, symbol, dtype, [*storage, *items])
+    for item in items if initializer is None else []:
         if not isinstance(item, c_ast.Decl) or item.name != symbol.c_name:
             statements.append(item)
         elif item.init is not None:
             _store(parser, c_ast.ID(symbol.c_name, coord), dtype, item.init, coord, statements)
-    _reject_constant_construction(unqualified(dtype).definition, statements, coord)
+    if not proven:
+        _reject_constant_construction(unqualified(dtype).definition, statements, coord)
     if cleanup:
         statements.append(_destroy_at_exit(parser, [entry.stmt for entry in cleanup], coord))
-    parser.dynamic_initializers.append(c_ast.Compound([*storage, *statements], coord))
+    if statements:
+        parser.dynamic_initializers.append(c_ast.Compound([*(storage if initializer is None else []), *statements],
+                                                          coord))
+    return initializer
 
 
 def _reject_constant_construction(definition, statements, coord):

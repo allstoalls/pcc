@@ -72,11 +72,15 @@ def bind_defaulted_definitions(parser, definition):
     [class.ctor]/7: an unused constructor is not defined, so its body is made
     by the request that first uses it. An unused deleted one is valid.
     """
-    from pcc.frontends.cpp.implicit_members import plan_default
     for pending in definition.defaulted_constructors:
-        plan_default(parser, definition, pending.symbol)
-        if pending.symbol.constexpr and not pending.symbol.constructor_deleted:
-            _check_constexpr(definition, pending.symbol)
+        plan(parser, definition, pending.symbol)
+
+
+def plan(parser, definition, symbol):
+    from pcc.frontends.cpp.implicit_members import plan_default
+    plan_default(parser, definition, symbol)
+    if symbol.constexpr and not symbol.constructor_deleted:
+        _check_constexpr(definition, symbol)
 
 
 def _check_constexpr(definition, symbol):
@@ -126,6 +130,8 @@ def require_usable(symbol, coord, *, object_type=None, initialization_kind='defa
     if symbol.constructor_deleted:
         raise CppDiagnostic('cpp.deleted-default-constructor',
                             'selected defaulted default constructor is deleted', coord)
+    if symbol.parameters:
+        return  # An inherited constructor with arguments is no default-initialization.
     if (isinstance(object_type, ConstType)
             and not symbol.class_owner.definition.const_default_constructible):
         if initialization_kind == 'value' and symbol.class_owner.definition.aggregate:

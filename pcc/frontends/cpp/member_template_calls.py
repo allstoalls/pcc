@@ -155,6 +155,7 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
     if (parser.constant_manifest and selected.template_origin is not None
             and selected.template_origin.constexpr_function):
         parser.constant_calls.used.add((selected.template_origin, selected.template_arguments))
+        parser.lowered.select(selected, lambda at: request_selected(parser, selected, at))
     elif selected.template_origin is not None and not parser.unevaluated_depth:
         selected = request_selected(parser, selected, coord)
     single = single_overload(group, selected, coord)

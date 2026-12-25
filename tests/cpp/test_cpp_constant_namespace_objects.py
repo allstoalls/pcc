@@ -41,9 +41,9 @@ INVALID = (
     'struct S { int v; explicit constexpr S(int x) : v(x) {} S(const S &o) : v(o.v) {} }; S s = 3;',
     'struct S { int v; constexpr S(int x) : v(x) {} S(const S &o) : v(o.v) {} }; S s{2.5};',
 )
-GAPS = (
-    ('int g(); struct S { int v; constexpr S(int x) : v(x) {} S(const S &o) : v(o.v) {} }; S s(g());', 'cpp.unsupported.dynamic-initialization'),
-    ('struct S { int v; constexpr S(int x) : v(x + 1) {} S(const S &o) : v(o.v) {} }; S s(3);', 'cpp.unsupported.dynamic-initialization'),
+ADMITTED = (
+    'int g(); struct S { int v; constexpr S(int x) : v(x) {} S(const S &o) : v(o.v) {} }; S s(g());',
+    'struct S { int v; constexpr S(int x) : v(x + 1) {} S(const S &o) : v(o.v) {} }; S s(3);',
 )
 
 
@@ -88,8 +88,6 @@ def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     assert rejected, message
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code
+@pytest.mark.parametrize('source', ADMITTED)
+def test_former_gaps_are_admitted(source):
+    CppParser('arm64-apple-darwin').parse(units(source)[0][1])

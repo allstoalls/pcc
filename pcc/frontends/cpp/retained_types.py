@@ -58,7 +58,8 @@ def _named(dtype):
     if getattr(dtype, "cpp_template_member_type_pattern", False):
         return _named(dtype.owner)
     if getattr(dtype, "cpp_template_id_pattern", False):
-        return set().union(*map(_named, dtype.arguments))
+        parameter = dtype.symbol.template_parameter
+        return set().union(() if parameter is None else (parameter.index,), *map(_named, dtype.arguments))
     return set(getattr(dtype, "named", ()))
 
 
@@ -232,8 +233,8 @@ class RetainedArgument(_Retained):
 
         def parse(parser):
             parser.constant_manifest = 1
-            from pcc.frontends.cpp.conversion_functions import constant_operand
-            expression = constant_operand(parser, parser._expression(), self.coord)
+            from pcc.frontends.cpp.lowered_unit import constant_argument
+            expression = constant_argument(parser, parser._expression, self.coord)
             parser._require_value(expression)
             return convert_integral_argument(expression, dtype, parser.types, self.coord)
         value = self._parse(arguments, parse)
@@ -318,7 +319,8 @@ def partial_argument_here(parser):
     argument = tokens[start:end]
     if not named or not any(
             token.value in ("typename", "decltype") or token.kind == "ID" and tokens[index + 1].value == "<"
-            and _hides_parameters(named_symbol(parser, index))
+            and (_hides_parameters(named_symbol(parser, index))
+                 or reader.parameter_id and _drops_argument(named_symbol(parser, index)))
             for index, token in enumerate(argument, start)):
         return None
     return NonDeducedArgument(parser, _take_argument(parser, start, end, not after[1]), parameters, scope)
@@ -333,6 +335,19 @@ def _take_argument(parser, start, end, whole):
         return tokens[start:end]
     parser.cursor.take_half()
     return [*tokens[start:end], CppToken(tokens[end].kind, ">", tokens[end].coord)]
+
+
+def _drops_argument(symbol):
+    """Whether this alias template does not use an argument, which must still be valid (CWG 1558).
+
+    `C<T>` is no valid type for each C that a template template parameter can stand for.
+    """
+    if symbol is None or symbol.kind != "alias-template":
+        return False
+    pattern = symbol.dtype
+    names = [parameter.name for parameter in pattern.parameters] + ([pattern.pack_name] if pattern.variadic else [])
+    used = {token.value for token in pattern.type_id if token.kind == "ID"}
+    return not used.issuperset(names) or any([_drops_argument(pattern.scope.lookup(name)) for name in used])
 
 
 def _hides_parameters(symbol):
@@ -390,6 +405,8 @@ class _Reader:
         self.parser, self.tokens = parser, parser.cursor.tokens
         self.names = {parameter.name: parameter for parameter in parameters if parameter.name}
         self.needs_arguments = False
+        # Whether an argument is a template-id of a template template parameter.
+        self.parameter_id = False
         # Whether the last specifier is `C<...>` for a class template C.
         self.class_template_id = False
 
@@ -410,7 +427,7 @@ class _Reader:
             token = tokens[index]
             if position[1] or token.kind != "ID" or token.value in _KEYWORDS:
                 return None
-            if not depth and self._parameter(index) is not None:
+            if not depth and self._parameter(index) is not None and tokens[index + 1].value != "<":
                 parameter = token
             position, depth = (index + 1, 0), depth + 1
             if tokens[index + 1].value == "<" and names_template(self.parser, index):
@@ -486,13 +503,15 @@ class _Reader:
                 depth += value == "{"
             elif self._parameter(index) is not None:
                 named = True
+                self.parameter_id = self.parameter_id or tokens[index + 1].value == "<"
                 if self._separator(index + 1) != index + 1 and tokens[index - 1].value != "typename":
                     expression = True  # [temp.res]/3: `T::name` is a value.
 
     def _alias_of_expression(self, index):
         """Whether the alias template at `index` gives a type that is formed from an expression."""
         symbol = named_symbol(self.parser, index)
-        return symbol is not None and symbol.kind == "alias-template" and symbol.dtype.names_expression
+        return symbol is not None and symbol.kind == "alias-template" and (
+            symbol.dtype.names_expression or self.parameter_id and _drops_argument(symbol))
 
     def _value_of_list(self, name, position, first):
         """Whether the template-id that ends at `position` begins an expression."""

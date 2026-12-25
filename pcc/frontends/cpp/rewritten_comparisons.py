@@ -88,7 +88,7 @@ def _candidates(parser, operator, operands, coord):
     """The functions of the written operator and the rewritten ones, for the operands in their written order."""
     from pcc.frontends.cpp.array_references import argument_types, separate
     operation = OPERATIONS[operator]
-    declared, viable, errors = False, [], []
+    declared, viable, errors, packed = False, [], [], []
     for name, exchanged in ((operator, False), (operation, False), (operation, True)):
         if name == operator and not exchanged and declared:
             continue  # == and <=> have no second set of candidates in the written order.
@@ -104,11 +104,15 @@ def _candidates(parser, operator, operands, coord):
                 viable.append((_rewritten(candidate, False), ranks))
             elif operation != "==" or not _declares_inequality(candidate):
                 viable.append((_rewritten(candidate, True), ranks[::-1]))
+            else:
+                continue
+            if candidate in found.packed:
+                packed.append(viable[-1][0])
     if not declared:
         return None
     source_arguments, arrays = separate(argument_types(operands))
     return ViableCandidates([unqualified(argument) for argument in source_arguments], source_arguments, arrays,
-                            [operand.null_pointer for operand in operands], viable, errors)
+                            [operand.null_pointer for operand in operands], viable, errors, packed)
 
 
 def call(parser, operator, operands, coord):

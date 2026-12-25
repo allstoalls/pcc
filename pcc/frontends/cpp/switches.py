@@ -113,8 +113,8 @@ def parse_case(parser):
         context.has_default = True
         expression = None
     else:
-        from pcc.frontends.cpp.conversion_functions import constant_operand
-        expression = constant_operand(parser, parser._expression(), token.coord)
+        from pcc.frontends.cpp.lowered_unit import constant_argument
+        expression = constant_argument(parser, parser._expression, token.coord)
         source = unqualified(expression.dtype)
         if not (parser.types.integral_operand(source) or is_enum_type(source)):
             raise CppDiagnostic("cpp.case-type", "case requires an integral or enumeration constant", token.coord)

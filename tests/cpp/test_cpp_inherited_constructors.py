@@ -60,6 +60,31 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('other-bases-and-constants', 1874365746, r'''
+''' + RECORDER + r'''
+struct Plain { int m; constexpr Plain() : m(1) {} };
+struct Value { int n; constexpr Value(int k) noexcept : n(k) {} };
+struct First : Value, Plain { using Value::Value; };
+struct Second : Plain, Value { using Value::Value; int z = 5; };
+struct Third : First { using First::First; };
+constexpr Second constant(4);
+static_assert(constant.n + constant.m + constant.z == 10, "");
+struct Loud { int e; Loud() : e(2) { printf("loud\n"); } ~Loud() { printf("quiet\n"); } };
+struct Mixed : Loud, Value { using Value::Value; };
+int cpp_test_entry() {
+  First a(4);
+  Second b(6);
+  Third c(8);
+  const First d(9);
+  printf("%d %d %d %d %d %d %d %d\n", a.n, a.m, b.n, b.m, b.z, c.n, c.m, d.n);
+  {
+    Mixed e(3);
+    printf("%d %d %d\n", e.e, e.n, int(noexcept(First(1))));
+  }
+  printf("%d\n", constant.n);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'struct A { A(int); }; struct B : A {}; struct C : B { using A::A; };',
@@ -71,8 +96,7 @@ INVALID = (
     'struct A { A(int); }; struct B : A { using A::A; }; void f(const A &a) { B b(a); }',
 )
 GAPS = (
-    ('struct A { template<class T> A(T *) {} }; struct B : A { using A::A; }; void f() { B b(nullptr); }', 'cpp.unsupported.base-classes'),
-    ('struct A { int n; constexpr A(int k) : n(k) {} }; struct B : A { using A::A; }; constexpr B b(1);', 'cpp.unsupported.inline-variables'),
+    ('struct A { int n; A(int k, ...) : n(k) {} }; struct B : A { using A::A; }; void f() { B b(4, 5); }', 'cpp.unsupported.variadic-functions'),
 )
 
 

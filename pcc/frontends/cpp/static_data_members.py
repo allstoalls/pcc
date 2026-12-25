@@ -44,8 +44,9 @@ from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_pointers import pointer_to_function
+from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.members import mangle_member
-from pcc.frontends.cpp.objects import braced_clauses, check_static_record, define, static_initializer
+from pcc.frontends.cpp.objects import check_static_record, define, static_initializer
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.templates import same_type
 from pcc.frontends.cpp.types import ConstType, array_type, is_enum_type, qualify_const, unqualified
@@ -218,30 +219,24 @@ def _declare_constant(parser, name, dtype, definition):
         expression = converted(parser, parser._expression(), unqualified(dtype), coord)
     parser._require_value(expression)
     parser._convert(expression, dtype, coord)
-    proof = converted_fact(parser._constant_fact(expression), unqualified(dtype), parser.types, coord)
+    proof = converted_fact(required_fact(parser, expression), unqualified(dtype), parser.types, coord)
     if proof.status != (floating_constants.FLOATING if floating else KNOWN):
         _gap("this initializer has no modeled constant value", coord)
     return dtype, proof, None
 
 
-def _declare_object(parser, dtype, coord, internal):
-    """`static constexpr T m = {...};` or `= T{...};` of an aggregate class type.
-
-    Returns the constant initializer. require_object() emits the definition.
-    """
-    from pcc.frontends.cpp.classes import require_complete, trivial_special_members
-    from pcc.frontends.cpp.initializers import lower_aggregate_initializer
-    from pcc.frontends.cpp.objects import static_element
+def _declare_object(parser, name, dtype, definition, internal):
+    """The constant initializer of `static constexpr T m`. require_object() emits the definition."""
+    from pcc.frontends.cpp.classes import require_complete
+    from pcc.frontends.cpp.inline_variables import constant_object
+    coord = name.coord
     require_complete(dtype, coord)
-    owner = unqualified(dtype)
-    if owner.is_union or not owner.definition.aggregate or not trivial_special_members(owner):
-        _gap("a constexpr static data member of this class type is not implemented", coord)
     if not internal and not has_inline_definitions(parser):
         _gap("an inline constant of class type requires a target with coalesced data definitions", coord)
-    if parser._peek().value not in ("=", "{"):
-        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
-    clauses = braced_clauses(parser, owner, coord)
-    return lower_aggregate_initializer(dtype, clauses, parser.types, static_element(parser), scope=parser.scope)
+    if parser._peek().value == "(":  # [class.mem]: a brace-or-equal-initializer
+        raise CppDiagnostic("cpp.invalid-member-initializer", "a member initializer cannot be in parentheses", coord)
+    c_name = mangle_member(definition.dtype, name.value, ())[:-1]
+    return constant_object(parser, Symbol(name.value, "value", coord, dtype=dtype, c_name=c_name), dtype)
 
 
 def require_object(parser, symbol, coord):
@@ -255,6 +250,7 @@ def require_object(parser, symbol, coord):
     if not symbol.internal_linkage and not has_inline_definitions(parser):
         _gap("an inline variable requires a target with coalesced data definitions", coord)
     init, symbol.inline_object = symbol.inline_object, None
+    parser.lowered.publish(symbol, init)
     declaration = parser._decl(symbol.c_name, symbol.dtype, coord)
     declaration.storage = ["static" if symbol.internal_linkage else "extern"]
     parser.class_template_declarations.append(declaration)
@@ -303,7 +299,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
     in_class = False
     if constexpr is not None and is_class_type(dtype):
         dtype = qualify_const(dtype)
-        inline_object = _declare_object(parser, dtype, coord, internal)
+        inline_object = _declare_object(parser, name, dtype, definition, internal)
     elif constexpr is not None:
         dtype, proof, node = _declare_constant(parser, name, dtype, definition)
     elif parser._peek().value in ("=", "{"):

@@ -85,8 +85,7 @@ def checked_external_odr_data(global_, target_triple: str) -> bool:
         return _checked_external_odr_thread_data(global_)
     if (global_.ir_prefix != "weak_odr" or global_.is_internal or
             global_.tls_model or not (
-                global_.type.is_array or global_.type.is_struct or
-                not global_.is_constant and (global_.type.is_ptr or global_.type.is_fp) or
+                global_.type.is_array or global_.type.is_struct or global_.type.is_ptr or global_.type.is_fp or
                 global_.type.is_int and global_.type.width in (1, 8, 16, 32, 64))):
         raise BackendUnavailable("unsupported external_odr data definition: " + global_.name)
     # Every definition of one object has the same alignment, which can be stricter than that of its type.

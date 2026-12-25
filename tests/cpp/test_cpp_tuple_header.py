@@ -133,6 +133,7 @@ ADMITTED = (
     '#include <utility>\nint f() { std::pair<int, long> p(1, 2); std::get<0>(p) = 5; return std::get<0>(p) + std::get<long>(p); }',
     '#include <utility>\nstruct S { int a; S(std::in_place_t, int x) : a(x) {} template<class T> S(std::in_place_type_t<T>, int x) : a(x) {} template<std::size_t I> S(std::in_place_index_t<I>, int x) : a(x + I) {} }; void f() { S a(std::in_place, 3), b(std::in_place_type<int>, 3), c(std::in_place_index<2>, 3); }',
     '#include <utility>\nint f() { const std::pair<int, long> p(1, 2); return std::get<int>(p) + std::get<long>(p) + std::get<long>(std::make_pair(3, 4L)); }',
+    '#include <tuple>\nvoid f() { constexpr std::tuple<int, long> t(1, 2); static_assert(std::get<1>(t) == 2); }',
     '#include <tuple>\nvoid f(std::tuple<int, long>); std::tuple<int, long> g(); void h() { f({1, 2}); f(g()); f(std::make_tuple(1, 2)); }',
 )
 INVALID = (
@@ -148,7 +149,6 @@ INVALID = (
     ('#include <tuple>\nvoid f() { std::tuple<const int, int> t(1, 2), u(3, 4); t = u; }', 'cpp.use-of-deleted-function'),
 )
 GAPS = (
-    ('#include <tuple>\nvoid f() { constexpr std::tuple<int, long> t(1, 2); static_assert(std::get<1>(t) == 2); }', 'cpp.unsupported.constexpr-objects'),
     ('#include <tuple>\nvoid f() { std::tuple t(1, 2L); }', 'cpp.unsupported.class-templates'),
     ('#include <tuple>\nint f(int i) { return std::get<1>(std::forward_as_tuple(i, 5)); }', 'cpp.unsupported.references'),
     ('#include <tuple>\nstruct S { int f(int) { return 1; } }; int g(S &s) { return std::apply(&S::f, std::forward_as_tuple(s, 1)); }', 'cpp.unsupported.references'),

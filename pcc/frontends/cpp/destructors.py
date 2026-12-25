@@ -341,4 +341,4 @@ def bind_destructor_body(parser, definition, symbol, parameter_scope, declaratio
             symbol, "void", parameter_scope, [], declaration, this, definition, coord,
         ).body,
     )
-    return c_ast.FuncDef(declaration, None, body, coord)
+    return parser.lowered.define(symbol, c_ast.FuncDef(declaration, None, body, coord))

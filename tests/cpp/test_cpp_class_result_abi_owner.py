@@ -37,7 +37,7 @@ def test_projection_preserves_source_and_places_result_before_this():
 
 
 @pytest.mark.parametrize('source',[
-    'struct B{int n;};struct H:B{int*p;H(int*);};',
+    'struct H;',
 ])
 def test_unknown_shapes_rejected(source):
     parser,dtype=parsed(source)
@@ -71,9 +71,13 @@ def test_functions_of_any_linkage_return_through_the_callers_storage(source,targ
     CppParser(target_triple=target).parse('struct H{int n;H(int x):n(x){}H(const H&h):n(h.n){}};'+source)
 
 
-def test_a_class_with_constructors_and_trivial_copies_is_a_c_aggregate():
+@pytest.mark.parametrize('source',[
+    'struct H{int*p;H(int*);};',
+    'struct B{int n;};struct H:B{int*p;};',
+    'struct B{int n;};struct H:B{int*p;H(int*);};',
+])
+def test_a_class_with_constructors_or_bases_and_trivial_copies_is_a_c_aggregate(source):
     # Itanium ABI 3.1.1; Microsoft's ABI returns the same class through memory.
-    source='struct H{int*p;H(int*);};'
     parser,dtype=parsed(source)
     assert classify_result(parser,dtype,None)=='c-aggregate'
     parser,dtype=parsed(source,'x86_64-pc-windows-msvc')
