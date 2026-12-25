@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pcc.backend import macho_codesign, macho_exec, macho_library_image as library
+from pcc.backend import macho_archive, macho_codesign, macho_exec, macho_library_image as library
 from pcc.backend import macho_prelink, macho_spec as spec
 from pcc.backend.ar_writer import write_archive
 from pcc.backend.arm64_asm_driver import assemble_file
@@ -396,6 +396,10 @@ def test_the_program_adds_runtime_members(stored, tmp_path, monkeypatch):
     path, _directory, rows = stored
     _link(rows, path)
     _forbid_building(monkeypatch)
+
+    def refuse(_member):
+        raise AssertionError("the index knows the members' symbols")
+    monkeypatch.setattr(macho_archive, "_inspect_member", refuse)
     (tmp_path / "0.pco").write_bytes(_packed(_program(calls=("_lib_first", "_rt_more"))))
     assert _exit_code(_link(rows, path), tmp_path) == 63 + 64
 

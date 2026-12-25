@@ -268,10 +268,11 @@ def link_with_library(ordered, archive: str):
 
 
 def _archive_members(archive: str):
-    from pcc.backend.macho_archive import read_archive
+    """The archive's members. The index knows their symbols already."""
+    from pcc.backend.macho_archive import read_member_data
 
     with open(archive, "rb") as stream:
-        return read_archive(stream.read())
+        return read_member_data(stream.read())
 
 
 def _program_objects(ordered, loaded, left_out):
