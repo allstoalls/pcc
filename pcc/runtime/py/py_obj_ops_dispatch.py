@@ -1820,6 +1820,13 @@ def _bitwise_unsupported(op: int) -> int:
 
 
 def _py_obj_bitwise_dispatch(a, b, op: int):
+    if is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
+        # Two small ints own nothing and run no code of the program.
+        if op == 0:
+            return py_int_and(a, b)
+        if op == 1:
+            return py_int_or(a, b)
+        return py_int_xor(a, b)
     # Incoming values are borrowed from live caller owners. Register their
     # updateable slots before any new owner frame or input-copy operation.
     borrowed = stack_alloc(_BITWISE_INCOMING_COUNT * C_POINTER_SIZE)
@@ -2173,6 +2180,10 @@ def py_obj_xor(a, b):
 
 
 def _py_obj_shift_dispatch(a, b, op: int):
+    if is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
+        if op == 0:
+            return py_int_shl(a, b)
+        return py_int_shr(a, b)
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
         if op == 0:
             py_raise_owned(py_exc_new(3, cstr("unsupported operand type(s) for <<")))
