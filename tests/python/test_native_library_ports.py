@@ -42,7 +42,7 @@ _UNCHANGED = (
     "wsgiref/validate", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ()
+    for folder in ("multiprocessing",)
     for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
@@ -234,7 +234,7 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "asyncgen_hooks", "running_frames"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):
+    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "multiprocessing_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform == "darwin":
     _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")

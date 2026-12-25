@@ -162,9 +162,11 @@ def test_public_import_emits_owned_continuation_ir(tmp_path, statement, alias, l
     )
     emitted = _compile_ir(tmp_path, source)
     has_continuation_marker = bool(re.search(r"call [^\n]*@py_gen_set_may_park\(", emitted))
-    has_resume_state = bool(re.search(r"call [^\n]*@py_gen_set_state\([^\n]*i64 1\)", emitted))
+    states = re.findall(r"call [^\n]*@py_gen_set_state\([^\n]*i64 (\d+)\)", emitted)
     assert has_continuation_marker
-    assert has_resume_state
+    # The low 22 bits are the resume index, bits 42 and up the line it waits at.
+    waits_at = source.count("\n")
+    assert [(int(state) & 0x3FFFFF, int(state) >> 42) for state in states] == [(1, waits_at)]
     assert not re.search(r"call [^\n]*@py_cpy_import\(", emitted)
     assert "\\4E\\6F\\20\\6D\\6F\\64\\75\\6C\\65\\20\\6E\\61\\6D\\65\\64\\20\\27\\70\\63\\63\\27" not in emitted
 

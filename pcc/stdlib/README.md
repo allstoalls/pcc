@@ -51,7 +51,7 @@ that bring them back.
 | `linecache` | port | CPython 3.15.3's `Lib/linecache.py` without `os` and `tokenize`; its header lists the differences |
 | `importlib`, `runpy`, `pkgutil`, `zipimport`, `site` | port | CPython 3.15's files over the port `_imp`; only `runpy` has an addition, which runs the program's own module under another name. A linked module is found by `_imp.LinkedImporter` and runs its compiled code; `PathFinder` finds source files on `sys.path` while the program runs, and `_pcc_eval` runs them. A program links `_pcc_eval`, `zipimport` and the import system itself when its text asks for them ([rule](../frontends/python/pipeline_import_links.py)); without them an import of a linked module does not use importlib. `reload` of a linked module runs its compiled code again, not a changed file. The code of an imported source file is kept in `__pycache__` under pcc's own tag (`x.pcc-315.pyc`) and magic number; `sys.dont_write_bytecode` and `PYTHONDONTWRITEBYTECODE` stop that |
 | `heapq`, `_heapq` | port | CPython's `Lib/heapq.py`, see `unchanged_modules.README.md`, over a Python `_heapq` |
-| `concurrent.futures` | CPython's files | see `unchanged_modules.README.md`. Its executors link only when a program names them; `ProcessPoolExecutor` needs `multiprocessing`, which pcc does not have yet |
+| `concurrent.futures` | CPython's files | see `unchanged_modules.README.md`. Its executors link only when a program names them; `ProcessPoolExecutor` needs `multiprocessing` |
 | `json` | port | CPython 3.15's `json` package; see `json.README.md`. `json.tool` is CPython's file |
 | `math` | complete | Modules/mathmodule.c in Python over pcc's own libm; `fma` works on exact integers |
 | `functools` | port | CPython 3.15.3's `Lib/functools.py` joined with what `_functools` does; its header lists the differences |
@@ -95,6 +95,7 @@ that bring them back.
 | `email` | CPython's files | see `unchanged_modules.README.md` |
 | `_uuid` | port | Modules/_uuidmodule.c in Python over macOS's libSystem |
 | `mmap` | port | Modules/mmapmodule.c in Python; macOS and Linux |
+| `multiprocessing` | CPython's files | see `unchanged_modules.README.md`. A process that it starts with `spawn` or `forkserver` is the program itself with a command to do. `fork` works while the program has one thread, which `Queue` and `Pool` end; macOS and Linux |
 | `_multiprocessing`, `_posixshmem` | port | Modules/_multiprocessing/semaphore.c and posixshmem.c in Python over the named semaphores and shared memory of the system; macOS and Linux. On Windows both raise `ImportError` |
 | `faulthandler` | port | macOS and Linux; on Windows only `dump_traceback` and `dump_traceback_later`. A handler and the watching thread write the frames of compiled functions. The C stack is not written: the text is that of a CPython without `backtrace()`. |
 | `tracemalloc`, `_tracemalloc` | port | CPython's file, see `unchanged_modules.README.md`, over the runtime's allocator. The sizes are those asked for, of every block given to the program and to the runtime since `start()`: objects and what lists, dicts and the like keep outside of them. Memory that a system library allocates is not counted. The numbers differ from CPython's, whose objects have other sizes. |
