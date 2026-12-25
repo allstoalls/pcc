@@ -321,6 +321,16 @@ def x86_fenv_round() -> int:
     _trap("x86_fenv_round")
 
 
+def x86_fenv_hold() -> int:
+    """Return MXCSR and make SSE round to nearest with every exception masked."""
+    _trap("x86_fenv_hold")
+
+
+def x86_fenv_restore(state: int) -> int:
+    """Put back the MXCSR that ``x86_fenv_hold`` returned, flags included."""
+    _trap("x86_fenv_restore")
+
+
 def x86_fenv_test(mask: int) -> int:
     """Read selected Linux x86-64 floating-point exception flags."""
     _trap("x86_fenv_test")
@@ -387,6 +397,16 @@ def call_c_abi(fn: Any, restype: str, argtypes: tuple[str, ...], values: tuple, 
 def f64_pair_make(first: float, second: float) -> complex:
     """Build the compiler-owned ``{f64,f64}`` machine aggregate."""
     _trap("f64_pair_make")
+
+
+def f32_pair_load(ptr: Any) -> complex:
+    """Load the ``{f32,f32}`` machine aggregate at ``ptr``, bits unchanged."""
+    _trap("f32_pair_load")
+
+
+def f80_pair_load(ptr: Any) -> complex:
+    """Load the raw SysV complex x87 C ABI value at ``ptr``, bits unchanged."""
+    _trap("f80_pair_load")
 
 
 def f80_pair_first(value: complex) -> float:
@@ -1741,6 +1761,8 @@ __all__ = [
     "f80_atan2",
     "x86_fenv_test",
     "x86_fenv_round",
+    "x86_fenv_hold",
+    "x86_fenv_restore",
     "x86_fenv_clear",
     "x86_fenv_raise",
     "raw_float_is_negative",
@@ -1750,6 +1772,8 @@ __all__ = [
     "c_abi_sizeof",
     "c_abi_alignof",
     "f64_pair_make",
+    "f32_pair_load",
+    "f80_pair_load",
     "f80_pair_first",
     "f80_pair_second",
     "f80_copysign",

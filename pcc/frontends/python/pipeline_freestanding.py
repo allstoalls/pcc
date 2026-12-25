@@ -385,6 +385,18 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         # by freestanding_libc_numeric; no public sin/exp/libm extern is admitted.
         "pcc_numeric_complex_hyperbolic_into": ("(c_double,c_double,c_int64,c_ptr)", "c_void"),
         "pcc_numeric_complex_tanh_into": ("(c_double,c_double,c_ptr)", "c_void"),
+        # Its triple-double kernels, for the x87 long double functions.
+        "pcc_numeric_power_of_two": ("(c_int64,)", "c_double"),
+        "pcc_numeric_td_store": ("(c_ptr,c_double,c_double,c_double)", "c_void"),
+        "pcc_numeric_td_add": ("(c_ptr,c_ptr,c_double,c_double,c_double)", "c_void"),
+        "pcc_numeric_td_mul": ("(c_ptr,c_ptr,c_double,c_double,c_double)", "c_void"),
+        "pcc_numeric_td_div": ("(c_ptr,c_ptr,c_ptr)", "c_void"),
+        "pcc_numeric_td_expm1_kernel": ("(c_ptr,c_ptr)", "c_void"),
+        "pcc_numeric_td_sincos": ("(c_ptr,c_int64,c_ptr,c_ptr)", "c_void"),
+        "pcc_numeric_td_rem_pio2_scaled": ("(c_int64,c_int64,c_ptr,c_ptr)", "c_int64"),
+        # The bits of an x87 value, by freestanding_linux_x87_math.
+        "pcc_x87_value_tag": ("(c_ptr,)", "c_int64"),
+        "pcc_x87_write_value": ("(c_ptr,c_int64,c_int64)", "c_void"),
         # Process-control signals are an explicitly named platform ABI.  They
         # are available to Darwin's libSystem-owned gateway control and to
         # libc-labeled Linux deployments; they do not satisfy Linux zero-libc.

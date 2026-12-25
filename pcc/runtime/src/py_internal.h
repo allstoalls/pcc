@@ -1236,14 +1236,13 @@ PyObject *py_dataclass_replace_from_dict(PyObject *obj, PyObject *overrides);
  * Non-instance objects get 0. */
 int64_t py_isinstance(PyObject *obj, PyClassObject *cls);
 
-/* super() lookup: find the first method named `name` in `start_cls`'s
- * MRO strictly AFTER `from_cls`. This is the standard super() semantic —
- * a super() call inside a method defined on `from_cls` invoked on an
- * instance whose class is `start_cls`. Returns a borrowed reference or
- * NULL if no such method exists. */
-PyObject *py_super_lookup(PyClassObject *start_cls,
-                          PyClassObject *from_cls,
-                          const char *name);
+/* super(from_cls, receiver).name for a call. `code` is the compiled entry of
+ * the declared parent's method, or NULL. NULL without an exception when the
+ * search along the receiver's MRO ends at that method, whose body the caller
+ * then calls directly; otherwise a new reference to what to call, with a new
+ * reference in *out_self when the receiver goes before the arguments. */
+PyObject *py_super_method(PyObject *from_cls, PyObject *receiver,
+                          const char *name, void *code, PyObject **out_self);
 
 /* Destructor helper used by py_decref when a class's refcount drops. */
 void py_class_dealloc(PyObject *o);

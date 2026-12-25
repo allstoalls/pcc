@@ -729,21 +729,22 @@ class UnaryCallLoweringMixin:
             return self._own_abi_argument(ast_arg, target_ty, self._emit_arg_for_abi_param(
                 ast_arg, target_ty, param_ir_ty, contract_names,
             ), later_args)
-        previous_cpy_cleanup = getattr(
-            self,
-            "_cpy_operand_cleanup_block",
-            None,
+        value = self._emit_releasing_on_error(
+            pinned_pcc, "abi.arg",
+            lambda: self._emit_arg_for_abi_param(ast_arg, target_ty, param_ir_ty, contract_names),
         )
+        return self._own_abi_argument(ast_arg, target_ty, value, later_args)
+
+    def _emit_releasing_on_error(self, pinned, label: str, emit):
+        """``emit()``, whose error edges first unwind the ``(value, owned)``
+        operands in ``pinned`` that were evaluated before it."""
+        previous_cpy_cleanup = getattr(self, "_cpy_operand_cleanup_block", None)
         previous_pcc_target = self._current_try_err_block()
         pcc_target = previous_pcc_target
         if pcc_target is None:
             pcc_target = self._ensure_fn_err_exit()
         pcc_cleanup = self._make_cpy_operand_cleanup_block(
-            (),
-            (),
-            pcc_target,
-            "abi.arg.pcc.cleanup",
-            pinned_pcc,
+            (), (), pcc_target, label + ".pcc.cleanup", pinned,
         )
         cpy_target = previous_cpy_cleanup
         if cpy_target is None:
@@ -752,25 +753,15 @@ class UnaryCallLoweringMixin:
             cpy_cleanup = pcc_cleanup
         else:
             cpy_cleanup = self._make_cpy_operand_cleanup_block(
-                (),
-                (),
-                cpy_target,
-                "abi.arg.cpy.cleanup",
-                pinned_pcc,
+                (), (), cpy_target, label + ".cpy.cleanup", pinned,
             )
         self._try_err_block = pcc_cleanup
         self._cpy_operand_cleanup_block = cpy_cleanup
         try:
-            value = self._emit_arg_for_abi_param(
-                ast_arg,
-                target_ty,
-                param_ir_ty,
-                contract_names,
-            )
+            return emit()
         finally:
             self._try_err_block = previous_pcc_target
             self._cpy_operand_cleanup_block = previous_cpy_cleanup
-        return self._own_abi_argument(ast_arg, target_ty, value, later_args)
 
     def _own_abi_argument(self, ast_arg, target_ty, value, later_args) -> ir.Value:
         """Give the call a reference to an argument whose binding can change."""

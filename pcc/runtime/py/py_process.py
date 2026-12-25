@@ -26,6 +26,7 @@ from pcc.unsafe import (
 
 fflush = extern("fflush", (c_ptr,), c_int32)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
+strncmp = extern("strncmp", (c_ptr, c_ptr, c_int64), c_int32)
 platform_exit = extern("pcc_platform_exit", (c_int,), c_void)
 py_signal_mark_main_thread = extern("py_signal_mark_main_thread", (), c_void)
 signal_set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
@@ -34,6 +35,7 @@ signal_set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64)
 define_global_i32("py_runtime_program_argc", 0)
 define_global_i32("py_runtime_program_mode", 0)
 define_global_ptr_null("py_runtime_program_argv")
+define_global_ptr_null("py_runtime_program_module")
 define_global_ptr_null("py_runtime_program_executable")
 define_global_ptr_null("py_runtime_program_args_hook")
 
@@ -60,8 +62,9 @@ def py_set_program_args(argc: int, argv: object) -> None:
             if not ptr_is_null(mode):
                 if strcmp(mode, cstr("script")) == 0:
                     mode_value = 1
-                elif strcmp(mode, cstr("module")) == 0:
+                elif strncmp(mode, cstr("module="), 7) == 0:
                     mode_value = 2
+                    global_store_ptr("py_runtime_program_module", ptr_add(mode, 7))
                 elif strcmp(mode, cstr("command")) == 0:
                     mode_value = 3
                 elif strcmp(mode, cstr("stdin")) == 0:
@@ -92,6 +95,12 @@ def py_program_executable():
 @c_abi_export("py_program_mode")
 def py_program_mode() -> int:
     return load_i32(global_addr("py_runtime_program_mode"), 0)
+
+
+@c_abi_export("py_program_module")
+def py_program_module():
+    """The name of the module that ``-m`` runs, or NULL."""
+    return global_load_ptr("py_runtime_program_module")
 
 
 @c_abi_export("py_program_argc")

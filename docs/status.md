@@ -125,7 +125,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    Next address [Highway and exceptions](cpp-frontend.md#numpy-sources-that-do-not-compile)
    [#214](https://github.com/allstoalls/pcc/issues/214) and repeat with `--link-runtime`.
    On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
-   Host `halffloat.cpp` stops at x87 `long double` in `npy_common.h:387`. Linux also needs float and long double complex functions [#217](https://github.com/allstoalls/pcc/issues/217).
+   Host pcc [compiles `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067) at `e29b75987`. The runtime has the float and `long double`
+   [complex functions](../tests/c/test_owned_linux_x87_complex.py) that NumPy needs on Linux x86-64. Stage1 has yet to compile `halffloat.cpp` [#217](https://github.com/allstoalls/pcc/issues/217).
    Repeat the [warning and mutex checks](https://github.com/allstoalls/pcc/issues/215) with NumPy itself.
    Run [Cython then Meson](https://github.com/allstoalls/pcc/issues/216) without pre-generated C,
    and repeat the census and [generators](../tests/python/test_native_numpy_code_generators.py) with current Stage1.

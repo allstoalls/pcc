@@ -6,6 +6,7 @@ import sys
 from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES, IR_SCAFFOLD_CHOICES, cli_input_path
 
 from pcc.driver.paths import resolve_pcc_dir_from_environment
+from pcc.driver.python_program import become as _become_program, run as _run_program
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
 from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
 from pcc.package.metadata_paths import package_metadata_paths
@@ -165,22 +166,9 @@ def _restart_with_locked_environment_defaults(raw_argv, applied_defaults):
     command = [executable]
     command.extend(raw_argv)
     try:
-        _bootstrap_subprocess_run(command, check=True)
-        return 0
-    except subprocess.CalledProcessError as exc:
-        try:
-            return exc.returncode
-        except Exception:
-            _write_text(
-                "Error: pcc1 locked-environment resource restart failed",
-                err=True,
-            )
-            return 1
-    except Exception:
-        _write_text(
-            "Error: pcc1 locked-environment resource restart failed",
-            err=True,
-        )
+        return _become_program(command)
+    except OSError as exc:
+        _write_text("Error: pcc1 locked-environment resource restart failed: " + str(exc), err=True)
         return 1
 
 
@@ -305,7 +293,7 @@ def _copy_seq(values):
     return out
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v47"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v48"
 
 
 def _path_list_sep() -> str:
@@ -336,9 +324,13 @@ def _append_unique_path(paths, path) -> None:
     paths.append(path)
 
 
-def _inferred_package_site_roots(src_path: str):
+def _inferred_package_site_roots(src_path: str, module_name: str = ""):
+    """Where the program's imports are found first: the folder of a script,
+    and for the module that ``-m`` names the folder that has its package."""
     roots = []
     src_dir = os.path.dirname(os.path.abspath(src_path))
+    for _package in module_name.split(".")[1:]:
+        src_dir = os.path.dirname(src_dir)
     _append_unique_path(roots, src_dir)
     if os.path.basename(src_dir) == "test" or os.path.basename(src_dir) == "tests":
         _append_unique_path(roots, os.path.dirname(src_dir))
@@ -350,8 +342,8 @@ def _inferred_package_site_roots(src_path: str):
     return roots
 
 
-def _seed_package_site_for_python_entry(src_path: str) -> None:
-    roots = _inferred_package_site_roots(src_path)
+def _seed_package_site_for_python_entry(src_path: str, module_name: str = "") -> None:
+    roots = _inferred_package_site_roots(src_path, module_name)
     if len(roots) > 0:
         os.environ["PCC_PACKAGE_SITE"] = _path_list_sep().join(roots)
 
@@ -444,8 +436,9 @@ def _python_run_cache_key(
     python_library: bool,
     ir_scaffold: str,
     backend: str,
+    module_name: str = "",
 ):
-    roots = _inferred_package_site_roots(src_path)
+    roots = _inferred_package_site_roots(src_path, module_name)
     _append_unique_path(roots, src_path)
     h = 1469598103934665603
     parts = (
@@ -455,6 +448,7 @@ def _python_run_cache_key(
         str(ir_scaffold or ""),
         str(backend or ""),
         sys.platform,
+        module_name,
     )
     i = 0
     while i < len(parts):
@@ -516,6 +510,7 @@ def _python_run_cache_path(
     python_library: bool,
     ir_scaffold: str,
     backend: str,
+    module_name: str = "",
 ):
     # Keep dynamic providers outside the script cache, as in cli_core.
     if str(os.environ.get("PCC_PYTHON_INCLUDE_MODULES", "") or "").strip():
@@ -535,6 +530,7 @@ def _python_run_cache_path(
         python_library=python_library,
         ir_scaffold=ir_scaffold,
         backend=backend,
+        module_name=module_name,
     )
     tag = os.path.basename(src_path)
     if tag.endswith(".py"):
@@ -642,7 +638,8 @@ def _python_program_command(
     in argv[0].  Script, ``-m``, ``-c`` and stdin execution instead expose the
     same logical argv[0] values as python3.  The runtime strips this private
     three-field envelope before publishing ``sys.argv``; direct execution of
-    a compiled artifact remains unchanged.
+    a compiled artifact remains unchanged. The mode of ``-m`` names the module,
+    from which the runtime has the program's ``__package__`` and ``__spec__``.
     """
     command = [executable, _PYTHON_ARGV0_MARKER, execution_mode, logical_argv0]
     i = 0
@@ -9605,11 +9602,58 @@ def _find_module_entry_source(module_name: str):
     return (None, "module not found: " + module_name)
 
 
+def _parent_packages(src_path: str, module_name: str):
+    """The packages that hold the module, except the namespace packages."""
+    parents = []
+    folder = os.path.dirname(os.path.abspath(src_path))
+    while "." in module_name:
+        module_name = module_name.rpartition(".")[0]
+        if os.path.isfile(os.path.join(folder, "__init__.py")):
+            parents.append(module_name)
+        folder = os.path.dirname(folder)
+    return parents
+
+
+def _compile_program_to_run(
+    path, exe_path, module_name, *, options, verbose, ir_scaffold, backend, python_library
+):
+    # The packages of the module that -m names run before it, and it need not
+    # import them itself.
+    declared = str(os.environ.get("PCC_PYTHON_INCLUDE_MODULES", "") or "")
+    included = _parent_packages(path, module_name)
+    if declared:
+        included.append(declared)
+    os.environ["PCC_PYTHON_INCLUDE_MODULES"] = ",".join(included)
+    try:
+        return _observed_compile_python(
+            path,
+            exe_path,
+            options=options,
+            metadata=_bootstrap_compile_metadata(
+                emit_llvm=False,
+                output_path=exe_path,
+                backend=backend,
+                ir_scaffold=ir_scaffold,
+            ),
+            verbose=verbose,
+            emit_llvm_only=False,
+            ir_scaffold_mode=ir_scaffold,
+            backend=backend,
+            python_library=python_library,
+        )
+    finally:
+        os.environ.pop("PCC_PYTHON_INCLUDE_MODULES", None)
+        if declared:
+            os.environ["PCC_PYTHON_INCLUDE_MODULES"] = declared
+
+
 def _run_compiled_python_module_from_pcc1(module_name: str, module_args) -> int:
     src, err = _find_module_entry_source(module_name)
     if src is None:
         _write_text("Error: " + str(err), err=True)
         return 1
+    if os.path.basename(src) == "__main__.py" and _split_module_name(module_name)[-1] != "__main__":
+        module_name += ".__main__"  # of a package
     forwarded = [src]
     i = 0
     while i < len(module_args):
@@ -9622,7 +9666,7 @@ def _run_compiled_python_module_from_pcc1(module_name: str, module_args) -> int:
     return _bootstrap_cli_main_impl(
         forwarded,
         _logical_argv0=src,
-        _execution_mode="module",
+        _module_name=module_name,
     )
 
 
@@ -10628,7 +10672,7 @@ def parse_bootstrap_cli_args(argv=None):
 
 
 def _bootstrap_cli_main_impl(
-    argv=None, _logical_argv0=None, _execution_mode="script"
+    argv=None, _logical_argv0=None, _execution_mode="script", _module_name=""
 ) -> int:
     if argv is None:
         raw_argv = _normalized_sys_argv()
@@ -10879,29 +10923,26 @@ def _bootstrap_cli_main_impl(
     )
     if restarted is not None:
         return restarted
-    _seed_package_site_for_python_entry(path)
+    _seed_package_site_for_python_entry(path, _module_name)
 
     if output_path is None and emit_llvm is None:
+        if _module_name:
+            _execution_mode = "module=" + _module_name
         cache_path = _python_run_cache_path(
             path,
             python_library=python_library,
             ir_scaffold=ir_scaffold,
             backend=backend,
+            module_name=_module_name,
         )
         if cache_path is not None and os.path.isfile(cache_path):
             _end_compiler_workers()
             try:
-                _bootstrap_subprocess_run(
-                    _python_program_command(
-                        cache_path, _execution_mode, logical_argv0, program_args
-                    ),
-                    check=True,
+                return _become_program(
+                    _python_program_command(cache_path, _execution_mode, logical_argv0, program_args)
                 )
-                return 0
-            except subprocess.CalledProcessError as exc:
-                return exc.returncode
-            except Exception:
-                _write_text("Error: pcc1 cached program run failed", err=True)
+            except OSError as exc:
+                _write_text("Error: pcc1 cached program run failed: " + str(exc), err=True)
                 return 1
         _start_compiler_workers()
         if cache_path is not None:
@@ -10911,19 +10952,13 @@ def _bootstrap_cli_main_impl(
                 cache_path = None
         if cache_path is not None:
             exe_path = cache_path + ".tmp." + str(os.getpid())
-            formatted_error = _observed_compile_python(
+            formatted_error = _compile_program_to_run(
                 path,
                 exe_path,
+                _module_name,
                 options=observability,
-                metadata=_bootstrap_compile_metadata(
-                    emit_llvm=False,
-                    output_path=exe_path,
-                    backend=backend,
-                    ir_scaffold=ir_scaffold,
-                ),
                 verbose=verbose,
-                emit_llvm_only=False,
-                ir_scaffold_mode=ir_scaffold,
+                ir_scaffold=ir_scaffold,
                 backend=backend,
                 python_library=python_library,
             )
@@ -10935,35 +10970,23 @@ def _bootstrap_cli_main_impl(
                 cache_path = exe_path
             _end_compiler_workers()
             try:
-                _bootstrap_subprocess_run(
-                    _python_program_command(
-                        cache_path, _execution_mode, logical_argv0, program_args
-                    ),
-                    check=True,
+                return _become_program(
+                    _python_program_command(cache_path, _execution_mode, logical_argv0, program_args)
                 )
-                return 0
-            except subprocess.CalledProcessError as exc:
-                return exc.returncode
-            except Exception:
-                _write_text("Error: pcc1 compiled program run failed", err=True)
+            except OSError as exc:
+                _write_text("Error: pcc1 compiled program run failed: " + str(exc), err=True)
                 return 1
 
         td = _make_bootstrap_run_tempdir("pcc1_py_run_")
         try:
             exe_path = os.path.join(td, os.path.basename(path)[:-3] or "pcc1_run")
-            formatted_error = _observed_compile_python(
+            formatted_error = _compile_program_to_run(
                 path,
                 exe_path,
+                _module_name,
                 options=observability,
-                metadata=_bootstrap_compile_metadata(
-                    emit_llvm=False,
-                    output_path=exe_path,
-                    backend=backend,
-                    ir_scaffold=ir_scaffold,
-                ),
                 verbose=verbose,
-                emit_llvm_only=False,
-                ir_scaffold_mode=ir_scaffold,
+                ir_scaffold=ir_scaffold,
                 backend=backend,
                 python_library=python_library,
             )
@@ -10971,17 +10994,11 @@ def _bootstrap_cli_main_impl(
                 return 1
             _end_compiler_workers()
             try:
-                _bootstrap_subprocess_run(
-                    _python_program_command(
-                        exe_path, _execution_mode, logical_argv0, program_args
-                    ),
-                    check=True,
+                return _run_program(
+                    _python_program_command(exe_path, _execution_mode, logical_argv0, program_args)
                 )
-                return 0
-            except subprocess.CalledProcessError as exc:
-                return exc.returncode
-            except Exception:
-                _write_text("Error: pcc1 compiled program run failed", err=True)
+            except OSError as exc:
+                _write_text("Error: pcc1 compiled program run failed: " + str(exc), err=True)
                 return 1
         finally:
             _remove_bootstrap_run_tempdir(td)

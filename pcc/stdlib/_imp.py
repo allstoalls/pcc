@@ -35,6 +35,7 @@ _linked_exec = extern("py_linked_module_exec", (c_str, c_obj, c_int64), c_int64)
 _linked_import = extern("py_linked_module_import", (c_str,), c_obj)
 _extension_path = extern("py_native_extension_path", (c_str,), c_obj)
 _extension_load = extern("py_native_extension_load", (c_str, c_str), c_obj)
+_main_spec_name = extern("py_main_module_spec_name", (), c_obj)
 _system_start = extern("py_import_system_start", (c_obj,), c_int64)
 _error_pending = extern("py_err_occurred", (), c_int64)
 
@@ -336,8 +337,12 @@ def _describe_modules():
         if name == "__main__":
             module.__spec__ = None
             file = getattr(module, "__file__", None)
+            run_as = _main_spec_name()  # by -m
             if file is not None:
-                module.__loader__ = _frozen_importlib_external.SourceFileLoader(name, file)
+                loader = _frozen_importlib_external.SourceFileLoader(run_as or name, file)
+                module.__loader__ = loader
+                if run_as is not None:
+                    module.__spec__ = _frozen_importlib_external.spec_from_file_location(run_as, file, loader=loader)
             continue
         if name in _FROZEN:
             spec = _frozen_importlib.spec_from_loader(name, _frozen_importlib.FrozenImporter, origin="frozen")

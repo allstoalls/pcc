@@ -1551,6 +1551,14 @@ int64_t   py_main_module_start(void);
 PyObject *py_main_module_name(void);
 PyObject *py_main_module_file(void);
 PyObject *py_main_module_run(PyObject *name);
+/* __package__ and __spec__ of the program's module. Both are None for a file.
+ * For a module that -m runs, the import system makes the spec from its name,
+ * and its packages run first.
+ * A relative import first asks whether its level stays in the package. */
+PyObject *py_main_module_package(void);
+PyObject *py_main_module_spec_name(void);
+void      py_main_module_describe(const char *storage);
+int64_t   py_main_module_relative_import(int64_t level);
 /* Raise ModuleNotFoundError for the module name. parent is NULL, or the
  * module that would hold it and is not a package. */
 void      py_raise_module_not_found(const char *name, const char *parent);
@@ -2136,6 +2144,7 @@ int64_t py_program_argc(void);
 const char *py_program_argv(int64_t index);
 const char *py_program_executable(void);
 int32_t py_program_mode(void); /* 0=direct, 1=script, 2=module, 3=-c, 4=stdin */
+const char *py_program_module(void); /* what -m runs, else NULL */
 void py_process_exit(int64_t code);
 const char *py_sys_executable_resolve(void);
 PyObject *py_sys_executable_str(void);

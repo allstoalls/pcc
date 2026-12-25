@@ -20,6 +20,7 @@ import textwrap
 import pytest
 
 from pcc1_gate import find_current_pcc1, repo_root
+from tests.python.package_import_program import FILES as PACKAGE_FILES
 from tests.py_corpus_support import PYTHON_CORPUS_CASES
 
 
@@ -285,3 +286,28 @@ def test_current_pcc1_self_no_libpython_language_matrix_gc0_to_gc4(
         f"stderr:\n{result.stderr.decode('utf-8', errors='replace')}"
     )
     assert result.stdout == expected_stdout
+
+
+def test_imports_between_package_modules_match_cpython(
+    tmp_path: Path, python_program_compiler, pcc_runtime_archive: Path,
+) -> None:
+    """Relative, cyclic, late, failing and star imports of one source tree."""
+    for name, text in PACKAGE_FILES.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    source = tmp_path / "main.py"
+    executable = tmp_path / "main.out"
+    env = {name: value for name, value in os.environ.items() if name not in ("LC_ALL", "PYTHONPATH")}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    oracle = subprocess.run(
+        [sys.executable, str(source)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert (oracle.returncode, oracle.stderr) == (0, "")
+    python_program_compiler(
+        str(source), str(executable), backend="self", runtime_archive=pcc_runtime_archive,
+    )
+    result = subprocess.run(
+        [str(executable)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, oracle.stdout, "")

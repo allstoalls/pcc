@@ -540,3 +540,36 @@ def test_named_links_of_a_program_whose_name_ends_like_a_library_module(tmp_path
     source = "import ast\nprint(ast.dump(ast.parse('a')))\n"
     assert closure._named_provider_edges("print_ast", source) == ["_colorize"]
     assert closure._named_provider_edges("_ast", source) == []
+
+
+def test_tables_of_the_compiler_bring_no_library_module_into_it():
+    """The compiler's tables spell the names of library modules and codecs.
+    They counted as uses, and the compiler linked 200 modules more, pydoc and
+    asyncio among them."""
+    import ast
+    from pathlib import Path
+
+    from pcc.frontends.python import pipeline_codec_links as codecs
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    roots = ["pcc.frontends.python.pipeline_frontend_workers", "pcc.frontends.python.pipeline_self_backend_link"]
+    checkout = Path(__file__).resolve().parents[2]
+    paths, names = closure._prepare_multi_source_compile_closure(
+        [str(checkout / (name.replace(".", "/") + ".py")) for name in roots], roots,
+        recursive_stdlib=False, ir_scaffold_mode="on", entry_module=roots[0],
+    )
+    assert {"subprocess", "json", "pcc.frontends.python.pipeline_dependency_closure"} <= set(names)
+    assert not {"asyncio", "csv", "encodings.big5", "pydoc", "smtplib", "xml.sax"} & set(names)
+    # The compiler encodes text with codecs that have native code, so it needs no module for them.
+    for path, name in zip(paths, names):
+        if not name.startswith("pcc.frontends.") and not name.startswith("pcc.backend."):
+            continue
+        for call in ast.walk(ast.parse(Path(path).read_text(encoding="utf-8"))):
+            if not isinstance(call, ast.Call):
+                continue
+            used = [word.value for word in call.keywords if word.arg == "encoding"]
+            if isinstance(call.func, ast.Attribute) and call.func.attr in ("encode", "decode"):
+                used += call.args[:1]
+            for value in used:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    assert codecs._normalized(value.value) in codecs._NATIVE_NAMES, (name, call.lineno, value.value)

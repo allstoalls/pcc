@@ -1393,6 +1393,11 @@ class ImportLoweringMixin:
                 _import_from_module_or_empty(stmt), self._resolve_relative_import(stmt), stmt.names,
                 _import_from_level_or_zero(stmt), stmt.span,
             )
+        level = _import_from_level_or_zero(stmt)
+        if level > 0 and not self._skip_program_main:
+            # The program's module has a package only when it runs as a module.
+            self.builder.call(self.runtime["py_main_module_relative_import"], [ir.Constant(ir.IntType(64), level)])
+            self._emit_post_call_err_check(stmt.span)
         self._emit_import_from_unchecked(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name != "*":

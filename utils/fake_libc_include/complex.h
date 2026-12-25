@@ -13,21 +13,32 @@
 #define CMPLX(x, y) __builtin_complex((double)(x), (double)(y))
 #define CMPLXL(x, y) __builtin_complex((long double)(x), (long double)(y))
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
-double creal(double complex value);
-double cimag(double complex value);
-float crealf(float complex value);
-float cimagf(float complex value);
 #if defined(__x86_64__)
-long double creall(long double complex value);
-long double cimagl(long double complex value);
+#define __PCC_COMPLEX_LONG(declaration) declaration
+#else
+/* binary128 long double has no owned complex functions. */
+#define __PCC_COMPLEX_LONG(declaration)
 #endif
-double complex conj(double complex value);
-double complex csin(double complex value);
-double complex ccos(double complex value);
-double complex ctan(double complex value);
-double complex csinh(double complex value);
-double complex ccosh(double complex value);
-double complex ctanh(double complex value);
+#define __PCC_COMPLEX_TO_REAL(name) \
+    double name(double complex value); \
+    float name##f(float complex value); \
+    __PCC_COMPLEX_LONG(long double name##l(long double complex value);)
+#define __PCC_COMPLEX_TO_COMPLEX(name) \
+    double complex name(double complex value); \
+    float complex name##f(float complex value); \
+    __PCC_COMPLEX_LONG(long double complex name##l(long double complex value);)
+__PCC_COMPLEX_TO_REAL(cimag)
+__PCC_COMPLEX_TO_REAL(creal)
+__PCC_COMPLEX_TO_COMPLEX(ccos)
+__PCC_COMPLEX_TO_COMPLEX(ccosh)
+__PCC_COMPLEX_TO_COMPLEX(conj)
+__PCC_COMPLEX_TO_COMPLEX(csin)
+__PCC_COMPLEX_TO_COMPLEX(csinh)
+__PCC_COMPLEX_TO_COMPLEX(ctan)
+__PCC_COMPLEX_TO_COMPLEX(ctanh)
+#undef __PCC_COMPLEX_LONG
+#undef __PCC_COMPLEX_TO_REAL
+#undef __PCC_COMPLEX_TO_COMPLEX
 #elif defined(__APPLE__)
 #define __PCC_COMPLEX_TO_REAL(name) \
     double name(double complex value); \

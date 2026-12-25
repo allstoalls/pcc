@@ -41,6 +41,7 @@ def test_complex_trig_owned_provider_and_direct_call_abi(tmp_path,target):
     defined={s.name for s in obj.symbols if s.section_index}
     undefined={s.name for s in obj.symbols if s.name and not s.section_index}
     assert set(FUNCTIONS)|{"creal","cimag","conj"}<=defined
+    assert {name+"f" for name in FUNCTIONS+("creal","cimag","conj")}<=defined
     assert undefined==COMPLEX_DEPS
     numeric_text,numeric_payload=_numeric(tmp_path,target)
     numeric_obj=parse_relocatable(numeric_payload)
@@ -50,6 +51,7 @@ def test_complex_trig_owned_provider_and_direct_call_abi(tmp_path,target):
     assert "define external void @pcc_numeric_complex_tanh_into(double " in numeric_text
     for name in FUNCTIONS:
         assert "define external { double, double } @"+name+"({ double, double } " in text
+        assert "define external { float, float } @"+name+"f({ float, float } " in text
     src="#include <complex.h>\n"+"\n".join(
         "double complex call_"+name+"(double complex z){return "+name+"(z);}"
         for name in FUNCTIONS)

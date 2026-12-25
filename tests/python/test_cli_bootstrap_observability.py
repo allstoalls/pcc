@@ -86,6 +86,7 @@ def test_bootstrap_cli_without_output_compiles_to_temp_and_runs(monkeypatch, tmp
         out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR)
 
     monkeypatch.setattr(cli, "_compile_python", fake_compile)
+    monkeypatch.setattr(cli, "_become_program", cli._run_program)  # not this process
     monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
     status = cli.bootstrap_cli_main([str(src)])
 
@@ -109,6 +110,7 @@ def test_bootstrap_cli_without_output_reuses_run_cache(monkeypatch, tmp_path):
         out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR)
 
     monkeypatch.setattr(cli, "_compile_python", fake_compile)
+    monkeypatch.setattr(cli, "_become_program", cli._run_program)  # not this process
     monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
 
     assert cli.bootstrap_cli_main([str(src)]) == 0
@@ -133,6 +135,7 @@ def test_cli_core_without_output_cache_separates_link_args(monkeypatch, tmp_path
         out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR)
 
     monkeypatch.setattr(pipeline, "compile_python", fake_compile)
+    monkeypatch.setattr(cli, "_become_program", cli._run_program)  # not this process
     monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
 
     assert cli.cli_main([str(src)]) == 0

@@ -9,6 +9,7 @@ from pcc.driver.cli_contract import (
     IR_SCAFFOLD_CHOICES,
     cli_input_path,
 )
+from pcc.driver.python_program import become as _become_program, run as _run_program
 from pcc.package.environment import apply_locked_environment_resource_defaults, environment_info_json, environment_info_text, package_site_roots
 
 _PASS_DISABLE_ENV = "PCC_DISABLE_PASSES"
@@ -93,7 +94,7 @@ def _normalize_pass_names(values):
     return names
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v47"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v48"
 
 
 def _path_list_sep() -> str:
@@ -1087,7 +1088,6 @@ def _execute_python_path(
             return 1
         return 0
 
-    import subprocess as _subp
     import tempfile as _tmp
 
     cache_path = _python_run_cache_path(
@@ -1101,11 +1101,10 @@ def _execute_python_path(
     )
     if cache_path and os.path.isfile(cache_path):
         try:
-            run = _subp.run([cache_path] + _copy_seq(prog_args))
+            return _become_program([cache_path] + _copy_seq(prog_args))
         except OSError as exc:
             _write_text(f"Error running cached exe: {exc}", err=True)
             return 1
-        return run.returncode
 
     if cache_path:
         cache_dir = os.path.dirname(cache_path)
@@ -1134,11 +1133,10 @@ def _execute_python_path(
         except OSError:
             cache_path = exe_path
         try:
-            run = _subp.run([cache_path] + _copy_seq(prog_args))
+            return _become_program([cache_path] + _copy_seq(prog_args))
         except OSError as exc:
             _write_text(f"Error running exe: {exc}", err=True)
             return 1
-        return run.returncode
 
     with _tmp.TemporaryDirectory(prefix="pcc_py_run_") as td:
         exe_path = os.path.join(td, os.path.basename(src_path)[:-3] or "pcc_run")
@@ -1156,11 +1154,10 @@ def _execute_python_path(
             _write_text("Error: " + str(exc), err=True)
             return 1
         try:
-            run = _subp.run([exe_path] + _copy_seq(prog_args))
+            return _run_program([exe_path] + _copy_seq(prog_args))
         except OSError as exc:
             _write_text(f"Error running exe: {exc}", err=True)
             return 1
-        return run.returncode
 
 
 def execute_cli(
@@ -1687,7 +1684,6 @@ def _cli_main_impl(argv=None) -> int:
                 return 1
             return 0
 
-        import subprocess as _subp
         import tempfile as _tmp
 
         cache_path = _python_run_cache_path(
@@ -1701,11 +1697,10 @@ def _cli_main_impl(argv=None) -> int:
         )
         if cache_path and os.path.isfile(cache_path):
             try:
-                run = _subp.run([cache_path] + _copy_seq(prog_args))
+                return _become_program([cache_path] + _copy_seq(prog_args))
             except OSError as exc:
                 _write_text(f"Error running cached exe: {exc}", err=True)
                 return 1
-            return run.returncode
 
         if cache_path:
             cache_dir = os.path.dirname(cache_path)
@@ -1735,11 +1730,10 @@ def _cli_main_impl(argv=None) -> int:
             except OSError:
                 cache_path = exe_path
             try:
-                run = _subp.run([cache_path] + _copy_seq(prog_args))
+                return _become_program([cache_path] + _copy_seq(prog_args))
             except OSError as exc:
                 _write_text(f"Error running exe: {exc}", err=True)
                 return 1
-            return run.returncode
 
         with _tmp.TemporaryDirectory(prefix="pcc_py_run_") as td:
             exe_path = os.path.join(td, os.path.basename(path)[:-3] or "pcc_run")
@@ -1758,11 +1752,10 @@ def _cli_main_impl(argv=None) -> int:
                 _write_text("Error: " + str(exc), err=True)
                 return 1
             try:
-                run = _subp.run([exe_path] + _copy_seq(prog_args))
+                return _run_program([exe_path] + _copy_seq(prog_args))
             except OSError as exc:
                 _write_text(f"Error running exe: {exc}", err=True)
                 return 1
-            return run.returncode
 
     enabled_passes = _normalize_cli_text_seq(enabled_passes_raw)
     disabled_passes = _normalize_cli_text_seq(disabled_passes_raw)

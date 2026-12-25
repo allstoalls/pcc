@@ -2215,10 +2215,9 @@ def pcc_log10(value: float) -> float:
 
 
 @c_abi_export("pcc_numeric_two_over_pi_column")
-def _two_over_pi_column(x0: i64, x1: i64, x2: i64, column: i64) -> i64:
+def _two_over_pi_column(table, x0: i64, x1: i64, x2: i64, column: i64) -> i64:
     # x0 d_column + x1 d_(column+1) + x2 d_(column+2) for the 24-bit digits
-    # d_j of 2/pi, zero before the first: below 3 * 2**48.
-    table = global_addr("pcc_numeric_two_over_pi_table")
+    # d_j of 2/pi in table, zero before the first: below 3 * 2**48.
     total: i64 = 0
     if column >= 0:
         total = x0 * load_i64(table, column * 8)
@@ -2230,26 +2229,23 @@ def _two_over_pi_column(x0: i64, x1: i64, x2: i64, column: i64) -> i64:
 
 
 @c_abi_export("pcc_numeric_rem_pio2_columns")
-def _rem_pio2_columns(value: float, columns) -> i64:
-    # The digits of |value| * 2/pi for |value| > pi/4 (Payne and Hanek),
-    # into twelve i64 at columns; returns s, the binary exponent of the
-    # first digit's unit. With |value| = m 2**e for a 53-bit integer m in
+def _rem_pio2_columns(mantissa: i64, exponent: i64, table, columns) -> i64:
+    # The digits of v * 2/pi for v = m 2**e > pi/4 (Payne and Hanek), into
+    # twelve i64 at columns; returns s, the binary exponent of the first
+    # digit's unit. The mantissa m is any unsigned 64-bit integer. With m in
     # 24-bit digits x0, x1, x2 and 2/pi in 24-bit digits d_j of weight
     # 2**(-24 (j + 1)), the product is the sum of columns
     # c_n = x0 d_n + x1 d_(n+1) + x2 d_(n+2) of weight 2**(e - 24 (n + 1)).
     # The twelve from the first of weight below 4 are kept: higher ones are
     # multiples of 4, lower ones add less than 2**-237. They carry into
     # 24-bit digits, exactly in i64; digit t has weight 2**(s - 24 t).
-    bits: i64 = f64_bits(_absolute(value))
-    exponent: i64 = (logical_shift_right_i64(bits, 52) & 2047) - 1075
-    mantissa: i64 = (bits & 4503599627370495) | 4503599627370496
     x0: i64 = mantissa & 16777215
     x1: i64 = logical_shift_right_i64(mantissa, 24) & 16777215
     x2: i64 = logical_shift_right_i64(mantissa, 48)
     first: i64 = _floor_div_positive(exponent + 238, 24) - 10
     index: i64 = 0
     while index < 12:
-        store_i64(columns, index * 8, _two_over_pi_column(x0, x1, x2, first + index))
+        store_i64(columns, index * 8, _two_over_pi_column(table, x0, x1, x2, first + index))
         index = index + 1
     index = 11
     while index > 0:
@@ -2277,13 +2273,30 @@ def _rem_pio2_leading(columns, shift: i64, out) -> float:
 @c_abi_export("pcc_numeric_td_rem_pio2")
 def _td_rem_pio2(value: float, out) -> i64:
     # value - k pi/2 for |value| > pi/4 into out as a triple-double; returns
-    # k mod 4. The ten digits after the two leading ones join the top of
-    # the fraction in triple-double, as their complement when the fraction
-    # is negative so that nothing cancels. |value - k pi/2| > 2**-62 for
-    # every binary64, so the fraction keeps about 2**-155 of relative
-    # accuracy for the product with pi/2.
+    # k mod 4. |value - k pi/2| > 2**-62 for every binary64, so the fraction
+    # keeps about 2**-155 of relative accuracy for the product with pi/2.
+    bits: i64 = f64_bits(_absolute(value))
+    quadrant: i64 = _td_rem_pio2_scaled(
+        (bits & 4503599627370495) | 4503599627370496,
+        (logical_shift_right_i64(bits, 52) & 2047) - 1075,
+        global_addr("pcc_numeric_two_over_pi_table"), out,
+    )
+    if f64_signbit(value) != 0:
+        store_f64(out, 0, 0.0 - load_f64(out, 0))
+        store_f64(out, 8, 0.0 - load_f64(out, 8))
+        store_f64(out, 16, 0.0 - load_f64(out, 16))
+        quadrant = (0 - quadrant) & 3
+    return quadrant
+
+
+@c_abi_export("pcc_numeric_td_rem_pio2_scaled")
+def _td_rem_pio2_scaled(mantissa: i64, exponent: i64, table, out) -> i64:
+    # As _td_rem_pio2, for v = mantissa * 2**exponent > pi/4 and the digits
+    # of 2/pi in table. The ten digits after the two leading ones join the
+    # top of the fraction in triple-double, as their complement when the
+    # fraction is negative so that nothing cancels.
     columns = stack_alloc(96)
-    shift: i64 = _rem_pio2_columns(value, columns)
+    shift: i64 = _rem_pio2_columns(mantissa, exponent, table, columns)
     nearest: float = _rem_pio2_leading(columns, shift, out)
     leading: float = load_f64(out, 0)
     fraction = stack_alloc(24)
@@ -2313,13 +2326,7 @@ def _td_rem_pio2(value: float, out) -> i64:
         store_f64(fraction, 8, 0.0 - load_f64(fraction, 8))
         store_f64(fraction, 16, 0.0 - load_f64(fraction, 16))
     _td_mul(out, fraction, 1.5707963267948966, 6.123233995736766e-17, -1.4973849048591698e-33)
-    quadrant: i64 = float_to_i64(nearest) & 3
-    if f64_signbit(value) != 0:
-        store_f64(out, 0, 0.0 - load_f64(out, 0))
-        store_f64(out, 8, 0.0 - load_f64(out, 8))
-        store_f64(out, 16, 0.0 - load_f64(out, 16))
-        quadrant = (0 - quadrant) & 3
-    return quadrant
+    return float_to_i64(nearest) & 3
 
 
 @c_abi_export("pcc_numeric_dd_rem_pio2")
@@ -2329,7 +2336,12 @@ def _dd_rem_pio2(value: float, out) -> i64:
     # _td_rem_pio2 with digits 2 to 7 summed in double-double: the rest
     # adds less than 2**-166, which is 2**-104 of the smallest fraction.
     columns = stack_alloc(96)
-    shift: i64 = _rem_pio2_columns(value, columns)
+    bits: i64 = f64_bits(_absolute(value))
+    shift: i64 = _rem_pio2_columns(
+        (bits & 4503599627370495) | 4503599627370496,
+        (logical_shift_right_i64(bits, 52) & 2047) - 1075,
+        global_addr("pcc_numeric_two_over_pi_table"), columns,
+    )
     nearest: float = _rem_pio2_leading(columns, shift, out)
     leading: float = load_f64(out, 0)
     negative: i64 = f64_signbit(value)

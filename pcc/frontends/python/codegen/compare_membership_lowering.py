@@ -1074,6 +1074,11 @@ class CompareMembershipLoweringMixin:
             # Keep evaluated owners alive through RHS effects and callbacks,
             # and retire them on both success and exception edges.
             return self._emit_owned_predicate(expr, False, object_compare=True)
+        if (self._is_object(lhs_ty) != self._is_object(rhs_ty)
+                and not isinstance(lhs_ty, DynType) and not isinstance(rhs_ty, DynType)):
+            # A number beside None, a str or a container: == is False, and an
+            # order raises its TypeError when the comparison runs.
+            return self._emit_owned_predicate(expr, False, object_compare=True)
 
         lhs = self._emit_expr(expr.lhs)
         rhs = self._emit_expr(expr.rhs)

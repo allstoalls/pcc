@@ -65,15 +65,15 @@ def test_cache_publish_and_reuse_require_no_filesystem_subprocess(monkeypatch, t
         Path(output).write_text("compiled-output")
         return None
 
-    def run_program(command, *, check):
-        assert check is True
+    def run_program(command):
         assert command[0] == str(cache)
         assert cache.read_text() == "compiled-output"
         ran.append(command)
+        return 0
 
     monkeypatch.setattr(cli, "_python_run_cache_path", lambda *a, **k: str(cache))
     monkeypatch.setattr(cli, "_observed_compile_python", compile_program)
-    monkeypatch.setattr(cli, "_bootstrap_subprocess_run", run_program)
+    monkeypatch.setattr(cli, "_become_program", run_program)
     assert cli.bootstrap_cli_main([str(source), "arg"]) == 0
     assert cli.bootstrap_cli_main([str(source), "arg"]) == 0
     assert len(compiled) == 1
@@ -97,14 +97,14 @@ def test_inline_requests_clean_owned_scratch_without_filesystem_tools(monkeypatc
         materialized.append(path)
         return None
 
-    def run_program(command, *, check):
-        assert check is True
+    def run_program(command):
         assert Path(command[0]).read_text() == "compiled-output"
         assert command[1:4] == [cli._PYTHON_ARGV0_MARKER, kind, "-c" if kind == "command" else "-"]
         ran.append(command)
+        return 0
 
     monkeypatch.setattr(cli, "_observed_compile_python", compile_program)
-    monkeypatch.setattr(cli, "_bootstrap_subprocess_run", run_program)
+    monkeypatch.setattr(cli, "_run_program", run_program)
     assert cli._run_inline_python_request(kind, source, ["arg"]) == 0
     assert len(ran) == 1
     assert len(materialized) == 1

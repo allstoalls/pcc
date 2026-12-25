@@ -1,9 +1,10 @@
-"""Owned complex components and double-complex math (Linux x64/ARM64)."""
+"""Owned complex components, and complex math for float and double (Linux x64/ARM64)."""
 
 from pcc.extern import c_abi_typed_export, c_abi_export, extern, c_double, c_int32, c_int64, c_ptr, c_void
 from pcc import i64
-from pcc.unsafe import (f32_pair_first, f32_pair_second, f64_pair_first, f64_pair_second, f64_pair_make,
-                        f64_bits, stack_alloc, store_i64, load_f64)
+from pcc.unsafe import (f32_narrow, f32_pair_first, f32_pair_load, f32_pair_second, f32_widen,
+                        f64_pair_first, f64_pair_second, f64_pair_make, f64_bits, load_f64, load_i32,
+                        ptr_add, stack_alloc, store_f32, store_i32, store_i64)
 
 __pcc_freestanding__ = True
 
@@ -119,4 +120,82 @@ def pcc_ctan(value: complex) -> complex:
     return f64_pair_make(load_f64(out, 8), load_f64(out, 0))
 
 
+@c_abi_typed_export("conjf", "{f32,f32}", ("{f32,f32}",))
+def pcc_conjf(value: complex) -> complex:
+    slot = stack_alloc(8)
+    store_f32(slot, f32_pair_first(value))
+    store_f32(ptr_add(slot, 4), f32_pair_second(value))
+    store_i32(slot, 4, load_i32(slot, 4) ^ -2147483648)
+    return f32_pair_load(slot)
 
+
+@c_abi_export("pcc_linux_complex_narrow_pair")
+def _narrow_pair(out: c_ptr, first: float, second: float) -> None:
+    """Round two binary64 results to the ``{f32,f32}`` at out."""
+    store_f32(out, f32_narrow(first))
+    store_f32(ptr_add(out, 4), f32_narrow(second))
+
+
+# binary64 has 29 bits more than binary32 and holds the square of its range,
+# so rounding a binary64 result is the correctly rounded one but for a few in
+# a billion.
+
+
+@c_abi_typed_export("csinhf", "{f32,f32}", ("{f32,f32}",))
+def pcc_csinhf(value: complex) -> complex:
+    saved: i64 = errno_get()
+    out = stack_alloc(16)
+    numeric_hyperbolic_into(f32_widen(f32_pair_first(value)), f32_widen(f32_pair_second(value)), 0, out)
+    _narrow_pair(out, load_f64(out, 0), load_f64(out, 8))
+    errno_set(saved)
+    return f32_pair_load(out)
+
+
+@c_abi_typed_export("ccoshf", "{f32,f32}", ("{f32,f32}",))
+def pcc_ccoshf(value: complex) -> complex:
+    saved: i64 = errno_get()
+    out = stack_alloc(16)
+    numeric_hyperbolic_into(f32_widen(f32_pair_first(value)), f32_widen(f32_pair_second(value)), 1, out)
+    _narrow_pair(out, load_f64(out, 0), load_f64(out, 8))
+    errno_set(saved)
+    return f32_pair_load(out)
+
+
+@c_abi_typed_export("ctanhf", "{f32,f32}", ("{f32,f32}",))
+def pcc_ctanhf(value: complex) -> complex:
+    saved: i64 = errno_get()
+    out = stack_alloc(16)
+    numeric_tanh_into(f32_widen(f32_pair_first(value)), f32_widen(f32_pair_second(value)), out)
+    _narrow_pair(out, load_f64(out, 0), load_f64(out, 8))
+    errno_set(saved)
+    return f32_pair_load(out)
+
+
+@c_abi_typed_export("csinf", "{f32,f32}", ("{f32,f32}",))
+def pcc_csinf(value: complex) -> complex:
+    saved: i64 = errno_get()
+    out = stack_alloc(16)
+    numeric_hyperbolic_into(f32_widen(f32_pair_second(value)), f32_widen(f32_pair_first(value)), 0, out)
+    _narrow_pair(out, load_f64(out, 8), load_f64(out, 0))
+    errno_set(saved)
+    return f32_pair_load(out)
+
+
+@c_abi_typed_export("ccosf", "{f32,f32}", ("{f32,f32}",))
+def pcc_ccosf(value: complex) -> complex:
+    saved: i64 = errno_get()
+    out = stack_alloc(16)
+    numeric_hyperbolic_into(_neg(f32_widen(f32_pair_second(value))), f32_widen(f32_pair_first(value)), 1, out)
+    _narrow_pair(out, load_f64(out, 0), load_f64(out, 8))
+    errno_set(saved)
+    return f32_pair_load(out)
+
+
+@c_abi_typed_export("ctanf", "{f32,f32}", ("{f32,f32}",))
+def pcc_ctanf(value: complex) -> complex:
+    saved: i64 = errno_get()
+    out = stack_alloc(16)
+    numeric_tanh_into(f32_widen(f32_pair_second(value)), f32_widen(f32_pair_first(value)), out)
+    _narrow_pair(out, load_f64(out, 8), load_f64(out, 0))
+    errno_set(saved)
+    return f32_pair_load(out)

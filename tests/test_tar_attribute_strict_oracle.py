@@ -814,6 +814,44 @@ err.exit:
         assert old in loaded
         with pytest.raises(AssertionError):
             oracle._require_type_infer_owned_dict_get(source, fused_section, loaded.replace(old, new, 1))
+    # The newest lowering passes the item's root to the loaded method itself:
+    # no tuple is made. The roots are registered before the global is read.
+    direct = loaded.replace('  %array = alloca', '  %sources = alloca')
+    direct = direct[:direct.index('  %gep = ')] + """  %gep = getelementptr [1 x ptr], ptr %sources, i32 0, i32 0
+  store ptr %item, ptr %gep
+  %with_self = icmp ne i64 %flag, 0
+  %self_root = select i1 %with_self, ptr %receiver, ptr null
+  %invoke = call i64 @py_obj_call_loaded_method_owned_roots(ptr %callable, ptr %self_root, ptr %sources, i64 1, ptr %result)
+  %invokebad = icmp slt i64 %invoke, 0
+  br i1 %invokebad, label %invokefail, label %genericcheck
+genericcheck:
+""" + direct[direct.index('  %pending5 ='):]
+    direct = direct.replace('store ptr null, ptr %args\n', '').replace('%args = alloca ptr\n', '')
+    direct = '\n'.join(line for line in direct.splitlines() if 'enter_lifo_local_mapped(ptr %map, ptr %args)' not in line)
+    direct = direct.replace('ptr %args', 'ptr %item')
+    packfail = direct.index('packfail:\n')
+    direct = direct[:packfail] + direct[direct.index('invokefail:\n'):]
+    direct = direct.replace('  %copy = call i64 @pcc_gc_root_copy(', """  %is_bound = load i1, ptr %initialized
+  br i1 %is_bound, label %bound_global, label %copyerr
+bound_global:
+  %copy = call i64 @pcc_gc_root_copy(""")
+    oracle._require_type_infer_owned_dict_get(source, fused_section, direct)
+    for old, new in (
+        ('ptr %sources, i64 1,', 'ptr %sources, i64 0,'),
+        ('_owned_roots(ptr %callable,', '_owned_roots(ptr %item,'),
+        ('ptr %self_root, ptr %sources', 'ptr %receiver, ptr %sources'),
+        ('ptr %self_root, ptr %sources', 'ptr null, ptr %sources'),
+        ('i64 1, ptr %result)', 'i64 1, ptr %default)'),
+        ('icmp ne i64 %flag, 0', 'icmp ne i64 1, 0'),
+        ('select i1 %with_self, ptr %receiver', 'select i1 %with_self, ptr %default'),
+        ('store ptr %item, ptr %gep', 'store ptr %receiver, ptr %gep'),
+        ('label %invokefail, label %genericcheck', 'label %genericcheck, label %invokefail'),
+        ('call void @pcc_gc_store_root(ptr %item, ptr null)', ''),
+        ('br i1 %is_bound, label %bound_global, label %copyerr', 'br i1 %is_bound, label %bound_global, label %tag'),
+    ):
+        assert old in direct
+        with pytest.raises(AssertionError):
+            oracle._require_type_infer_owned_dict_get(source, fused_section, direct.replace(old, new, 1))
     mutations = (
         ('ptr ' + table + ')', 'ptr @wrong)'),
         ('icmp slt i64 %copy, 0', 'icmp sgt i64 %copy, 0'),
@@ -1068,6 +1106,54 @@ def _check_windows_builder_snapshot():
         assert old in body
         with pytest.raises(AssertionError):
             oracle._require_windows_builder_call(pool.declarations, body.replace(old, new, 1), {'%builder'})
+    # The newest lowering passes the roots of the values themselves and the
+    # keyword's name: neither a tuple nor a mapping is made.
+    texts = ''
+    for text in ('name', 'mode'):
+        data = ''.join('\\' + format(byte, '02X') for byte in text.encode()) + '\\00'
+        texts += (f'@.str.{text} = internal global {{ i64, i32, i32, i64, i64, i64, [5 x i8] }} '
+                  f'{{ i64 1, i32 4, i32 1, i64 4, i64 -1, i64 -1, [5 x i8] c"{data}" }}\n')
+    section = pool.declarations + texts
+    values = ('%item0', '%item1', '%item2')
+    direct = body.replace('  %signature0 = alloca ptr\n', '  %signature0 = alloca ptr\n'
+                          + ''.join(f'  {value} = alloca ptr\n' for value in values)
+                          + '  %sources = alloca [4 x ptr]\n')
+    direct = direct[:direct.index('  %pack = ')]
+    for index, source in enumerate((*values, 'bitcast (ptr @.str.name to ptr)')):
+        direct += (f'  %source{index} = getelementptr [4 x ptr], ptr %sources, i32 0, i32 {index}\n'
+                   f'  store ptr {source}, ptr %source{index}\n')
+    direct += """  %invoke = call i64 @py_obj_call_keywords_borrowed_roots(ptr %fn, ptr %bound, ptr %sources, i64 258, ptr %out, ptr %signature0)
+  %bad = icmp slt i64 %invoke, 0
+  br i1 %bad, label %failure, label %checked
+checked:
+  %error = call i64 @py_err_occurred()
+  %pending = icmp ne i64 %error, 0
+  br i1 %pending, label %failure, label %done
+failure:
+  ret ptr null
+done:
+  %result = call ptr @pcc_gc_take_slot(ptr %out)
+  ret ptr %result
+"""
+    direct = '\n'.join(line for line in direct.splitlines()
+                       if not line.endswith(('ptr @frame, ptr %args)', 'ptr @frame, ptr %kwargs)')))
+    oracle._require_windows_builder_call(section, direct, {'%builder'})
+    for old, new in (
+        ('store ptr %builder,', 'store ptr %owner,'),
+        ('_borrowed_roots(ptr %fn,', '_borrowed_roots(ptr %item0,'),
+        ('ptr %fn, ptr %bound', 'ptr %fn, ptr null'),
+        ('ptr %fn, ptr %bound', 'ptr %fn, ptr %item0'),
+        ('i64 258', 'i64 3'),
+        ('ptr %out, ptr %signature0)', 'ptr %out, ptr null)'),
+        ('ptr %out, ptr %signature0)', 'ptr %item0, ptr %signature0)'),
+        ('@.str.name to ptr', '@.str.mode to ptr'),
+        ('store ptr %item1, ptr %source1', 'store ptr %item0, ptr %source1'),
+        ('label %failure, label %checked', 'label %checked, label %failure'),
+        ('label %failure, label %done', 'label %done, label %failure'),
+    ):
+        assert old in direct
+        with pytest.raises(AssertionError):
+            oracle._require_windows_builder_call(section, direct.replace(old, new, 1), {'%builder'})
 
 
 def _check_owned_pointer_argument_calls():
@@ -1551,7 +1637,7 @@ def _static_constructor_binding_fixture():
     section += cstring('@static_module', oracle._UNSAFE)
     section += cstring('@static_public_module', '__main__')
     section += cstring('@static_file', 'methods.py')
-    section += cstring('@static_varnames', 'self intrinsic expr')
+    section += cstring('@static_varnames', 'self intrinsic expr path result')
     calls = [call for call in oracle._Flow(body).calls if call[1] == 'py_func_new_signature_slots']
     assert len(calls) == 2
     for index, (_status, _callee, args, line) in enumerate(calls):
@@ -1903,3 +1989,35 @@ def test_loaded_method_local_root_protocol_preserves_real_binding(damage):
             oracle._dynamic_attribute_call(pool.declarations, body, 'call', receiver={'%owner'})
     else:
         oracle._dynamic_attribute_call(pool.declarations, body, 'call', receiver={'%owner'})
+
+
+@pytest.mark.parametrize('damage', ('none', 'detached_callable', 'detached_receiver',
+                                    'receiver_without_test', 'detached_flag'))
+def test_loaded_method_called_from_owned_roots_keeps_its_binding(damage):
+    pool = _Pool()
+    name = pool.name('call')
+    body = f"""
+  store ptr %owner, ptr %receiver_root
+  %receiver = load ptr, ptr %receiver_root
+  %method = call ptr (ptr, ptr, ptr) @py_obj_load_method(ptr %receiver, ptr {name}, ptr %out_self)
+  store ptr %method, ptr %method_root
+  %bound = load ptr, ptr %out_self
+  %has_self = icmp ne ptr %bound, null
+  %flag = zext i1 %has_self to i64
+  %test = icmp ne i64 %flag, 0
+  %self_root = select i1 %test, ptr %receiver_root, ptr null
+  %status = call i64 @py_obj_call_loaded_method_owned_roots(ptr %method_root, ptr %self_root, ptr %sources, i64 1, ptr %out)
+"""
+    replacements = {
+        'detached_callable': ('(ptr %method_root,', '(ptr %foreign,'),
+        'detached_receiver': ('ptr %receiver_root, ptr null', 'ptr %foreign, ptr null'),
+        'receiver_without_test': ('ptr %self_root, ptr %sources', 'ptr %receiver_root, ptr %sources'),
+        'detached_flag': ('icmp ne i64 %flag, 0', 'icmp ne i64 1, 0'),
+    }
+    if damage == 'none':
+        oracle._dynamic_attribute_call(pool.declarations, body, 'call', receiver={'%owner'})
+        return
+    old, new = replacements[damage]
+    assert old in body
+    with pytest.raises(AssertionError):
+        oracle._dynamic_attribute_call(pool.declarations, body.replace(old, new), 'call', receiver={'%owner'})

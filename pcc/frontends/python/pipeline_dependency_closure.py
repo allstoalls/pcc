@@ -3163,6 +3163,7 @@ class _ScannedModule:
     def __init__(self, name, path, entry_path):
         self.name = name
         self.library = _native_stdlib_root_for_path(path) is not None
+        self.compiler = not self.library and name.split(".", 1)[0] == "pcc"
         self._source = _source_text(path)
         self._scanned = None if self.library else self._source
         # A library module that is the program runs as the main program too.
@@ -3184,7 +3185,19 @@ class _ScannedModule:
         return list(eager), list(lazy)
 
     def named_edges(self):
-        return self._kept("named links", lambda: _named_provider_edges(self.name, self.text()))
+        return self._kept("named links", lambda: _named_provider_edges(self.name, self._code()))
+
+    def _code(self):
+        """The text that names what the module uses. The compiler's tables
+        hold names of library modules in strings, and use none of them."""
+        if not self.compiler:
+            return self.text()
+        return _source_import_discovery_text(_without_inactive_runtime_imports(self.text()))
+
+    def codec_modules(self):
+        """The modules that the encodings used in the module need. Those of
+        the compiler's own files have native code."""
+        return [] if self.compiler else _pipeline_codec_links.linked_codec_modules(self.text())
 
     def os_names(self):
         return self._kept(
@@ -3334,7 +3347,7 @@ def _expand_recursive_stdlib(
         import_names, lazy_import_names = current.imports()
         if not current.library:
             source = current.text()
-            import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+            import_names.extend(current.codec_modules())
             import_names.extend(_own_import_system_modules(cur_mod, source, import_names + lazy_import_names, seen))
         elif "sys" in import_names and "sys" not in seen and not current.sys_needs_module():
             import_names.remove("sys")
@@ -3452,7 +3465,7 @@ def _expand_required_native_builtin_providers(
         import_names = current.imports()[1]
         if not current.library:
             source = current.text()
-            import_names.extend(_pipeline_codec_links.linked_codec_modules(source))
+            import_names.extend(current.codec_modules())
             import_names.extend(_own_import_system_modules(mod_name, source, import_names, seen))
         else:
             import_names = _linked_provider_edges(mod_name, import_names)

@@ -29,19 +29,14 @@ from pcc.runtime.py.py_abi_constants import (
     PYTUPLEOBJECT_LEN_OFFSET,
     PYTUPLEOBJECT_SIZE,
     C_POINTER_SIZE,
-    PYCLASSMETHOD_FUNC_OFFSET,
-    PYCLASSMETHOD_NAME_OFFSET,
-    PYCLASSMETHOD_SIZE,
     PYCLASSOBJECT_ATTRS_OFFSET,
     PYCLASSOBJECT_BASES_OFFSET,
     PYCLASSOBJECT_FIELD_NAMES_OFFSET,
     PYCLASSOBJECT_INSTANCE_SIZE_OFFSET,
-    PYCLASSOBJECT_METHODS_OFFSET,
     PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_BASES_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
-    PYCLASSOBJECT_N_METHODS_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
@@ -199,7 +194,6 @@ pcc_capi_super_getattr = extern("pcc_capi_super_getattr", (c_ptr, c_ptr, c_ptr, 
 pcc_capi_type_mro_at = extern("pcc_capi_type_mro_at", (c_ptr, c_int64), c_ptr)
 pcc_capi_type_native_base_issubclass = extern("pcc_capi_type_native_base_issubclass", (c_ptr, c_ptr), c_int64)
 pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
-pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 pcc_class_abort_definition_slots = extern("pcc_class_abort_definition_slots", (c_ptr,), c_void)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
@@ -4235,74 +4229,71 @@ def _super_c_getattr(start, from_cls, receiver, name):
     return result
 
 
-def _super_c_lookup(start, from_cls, name):
-    """py_super_lookup when a C type starts the search: the pcc class after
-    ``from_cls`` that the frontend compiled the call for."""
-    after = pcc_capi_class_to_type(from_cls)
-    index: int = 0
-    passed: int = 0
-    while index < 512:
-        entry = pcc_capi_type_mro_at(start, index)
-        if ptr_is_null(entry) != 0:
-            break
-        if passed != 0:
-            owner = pcc_capi_class_type_owner(entry)
-            if ptr_is_null(owner) == 0:
-                method = _own_method(owner, name)
-                if ptr_is_null(method) == 0:
-                    return method
-        if ptr_eq(entry, after) != 0:
-            passed = 1
-        index = index + 1
-    return _super_raise_missing(name)
+# PyFuncObject.entry, as py_obj_method_has_native_entry reads it.
+_FUNC_ENTRY_OFFSET: int = 56
 
 
-@c_abi_export("py_super_lookup")
-def py_super_lookup(start_cls, from_cls, name):
-    """The method-table entry ``super(from_cls, obj).name`` resolves to.
-
-    ``start_cls`` is ``type(obj)`` (or ``obj`` for a class receiver). A NULL
-    result always carries CPython's exception.
-    """
-    if ptr_is_null(name) == 0 and not _ptr_is_class(start_cls):
-        c_start = pcc_capi_super_start(start_cls, from_cls)
-        if ptr_is_null(c_start) == 0:
-            return _super_c_lookup(c_start, from_cls, name)
-    if not _ptr_is_class(from_cls):
-        return _super_raise_not_type(from_cls)
-    if ptr_is_null(name) != 0:
-        py_raise_owned(py_exc_new(3, cstr("super(): attribute name is NULL")))
+def _super_own_function(from_cls, receiver, name, code, out_self):
+    """BORROW the plain function that the first class after ``from_cls`` in the
+    receiver's MRO has under ``name``, or NULL when py_super_getattr must
+    answer. ``out_self`` gets ``receiver`` for a function that binds it, and
+    ``code`` itself is returned when it is the method's compiled entry."""
+    if not _ptr_is_class(from_cls) or ptr_is_null(_super_c_start(receiver, from_cls)) == 0:
         return null()
-    if not _ptr_is_class(start_cls):
-        return _super_raise_not_subtype(null(), start_cls, from_cls)
-    start_cls = start_cls
-    from_cls = from_cls
+    start_cls = _super_start_type(receiver, from_cls)
+    if ptr_is_null(start_cls) != 0:
+        return null()
     start: int = _super_mro_index(start_cls, from_cls)
     if start < 0:
-        return _super_raise_not_subtype(null(), start_cls, from_cls)
+        return null()
     n_mro: int = load_i32(start_cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(start_cls, PYCLASSOBJECT_MRO_OFFSET)
+    method = null()
     j: int = start + 1
-    while j < n_mro:
+    while ptr_is_null(method) != 0 and j < n_mro:
         m = pcc_gc_load_ptr(start_cls, ptr_add(mro, j * C_POINTER_SIZE))
         if ptr_is_null(m) == 0:
-            n_methods: int = load_i32(m, PYCLASSOBJECT_N_METHODS_OFFSET)
-            methods = load_ptr(m, PYCLASSOBJECT_METHODS_OFFSET)
-            k: int = 0
-            while k < n_methods:
-                m_off: int = k * PYCLASSMETHOD_SIZE
-                m_name = load_ptr(methods, m_off + PYCLASSMETHOD_NAME_OFFSET)
-                if _strs_eq(m_name, name) != 0:
-                    method_slot = ptr_add(
-                        methods,
-                        m_off + PYCLASSMETHOD_FUNC_OFFSET,
-                    )
-                    func = load_ptr(method_slot, 0)
-                    store_ptr(method_slot, 0, func)
-                    return func
-                k = k + 1
+            method = _own_method(m, name)
+            # type.__new__ gives the method table only the plain functions of
+            # its namespace.
+            if ptr_is_null(method) != 0 and _class_own_member(m, name) != 0:
+                return null()
         j = j + 1
-    return _super_raise_missing(name)
+    if ptr_is_null(method) != 0 or ptr_eq(method, code) != 0:
+        # A compiled staticmethod's or classmethod's table entry is its body.
+        return method
+    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    if ptr_eq(receiver, start_cls) != 0 or _function_binds_instance(method) == 0:
+        return null()
+    if ptr_is_null(code) == 0 and ptr_eq(load_ptr(method, _FUNC_ENTRY_OFFSET), code) != 0:
+        return code
+    store_ptr(out_self, 0, receiver)
+    return method
+
+
+@c_abi_export("py_super_method")
+def py_super_method(from_cls, receiver, name, code, out_self):
+    """``super(from_cls, receiver).name`` for a call.
+
+    ``code`` is the compiled entry of the method that the declared parent has,
+    or NULL. The result is NULL without an exception when the search ends at
+    that method, and the caller calls its body directly. Any other class that
+    the receiver's MRO has in between can give a method of another kind or
+    signature, or any other object: the result is then a NEW reference to what
+    to call, and ``*out_self`` a NEW reference to the receiver that goes before
+    the arguments, or NULL when the attribute is already bound.
+    """
+    store_ptr(out_self, 0, null())
+    if ptr_is_null(name) == 0:
+        function = _super_own_function(from_cls, receiver, name, code, out_self)
+        if ptr_is_null(function) == 0:
+            if ptr_eq(function, code) != 0:
+                return null()
+            py_incref(receiver)
+            py_incref(function)
+            return function
+    return py_super_getattr(null(), from_cls, receiver, name)
 
 
 @c_abi_export("py_super_getattr")
