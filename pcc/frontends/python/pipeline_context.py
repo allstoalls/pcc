@@ -183,6 +183,7 @@ def build_closed_world_context(
     from pcc.frontends.python.program_annotations import keeps_program_annotations
     from pcc.frontends.python.py_parse import parse as _parse_python_module
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
+    from pcc.frontends.python.replaced_builtins import add_readers, rename_replaced
     from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
 
     _profile_end(profile, "build_closed_world_context_import_py_lift", import_t)
@@ -221,6 +222,7 @@ def build_closed_world_context(
     parsed_modules = []
     native_exports = {}
     module_attribute_writes = []
+    own_sources = []
     subclasses = []
     module_definitions = {}
     annotated_globals = {}
@@ -254,6 +256,8 @@ def build_closed_world_context(
             _native_stdlib_root_for_path(src) is not None, source,
         )
         module_attribute_writes.extend(raw_writes)
+        if _native_stdlib_root_for_path(src) is None:
+            own_sources.append((mod_name, source))
         subclasses.extend(raw_subclasses)
         # A method outside __init__ may tie two layouts together or store
         # another type in a field. Every worker must export the same fields
@@ -264,6 +268,7 @@ def build_closed_world_context(
         if star_names and converts_constants(raw_mod):
             constants = star_imports.assigned_names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
             outside = sorted(constants.union(outside))
+        rename_replaced(raw_mod, outside)
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -1373,7 +1378,8 @@ def build_closed_world_context(
         global_writes_out["subclasses"] = subclasses
         global_writes_out["star_sources"] = sorted(star_imports.bound)
     elif replaced_names is None:
-        replaced = replaced_definitions(module_attribute_writes, module_definitions)
+        replaced = add_readers(
+            replaced_definitions(module_attribute_writes, module_definitions), own_sources, "gettext" in module_names)
         if replaced:
             # The names are variables of their modules after all, so the
             # exports and every tree that reads them come out differently.

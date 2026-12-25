@@ -25,6 +25,7 @@ from pcc.frontends.python.pipeline_frontend_workers import (
 from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 from pcc.frontends.python.rebound_definitions import replaced_definitions
+from pcc.frontends.python.replaced_builtins import add_readers
 
 
 _MODULE_IR_ARTIFACT_SCHEMA = "pcc.python-module-ir-action.v1"
@@ -72,6 +73,16 @@ def _replaced_by_other_modules(result_paths, library_modules) -> dict:
         writes.extend(shard_writes)
         definitions.update(shard_definitions)
     return replaced_definitions(writes, definitions)
+
+
+def _own_sources(src_paths, module_names, library_modules) -> list:
+    """The name and the text of each module that is not of the library."""
+    sources = []
+    for path, name in zip(src_paths, module_names):
+        if name not in library_modules:
+            with open(path, "r", encoding="utf-8") as stream:
+                sources.append((str(name), stream.read()))
+    return sources
 
 
 def _failed_worker_message(stage: str, exc, result_bindings) -> str:
@@ -789,7 +800,11 @@ def build_shared_exports(
         program_results = [result_by_module[index] for index in sorted(result_by_module)]
     # Only now is it known which definitions other modules assign. The
     # modules that have them are lifted again, with variables instead.
-    replaced = _replaced_by_other_modules(program_results, library_modules) if ast_dir else {}
+    replaced = {}
+    if ast_dir:
+        replaced = add_readers(
+            _replaced_by_other_modules(program_results, library_modules),
+            _own_sources(src_paths, module_names, library_modules), "gettext" in library_modules)
     if replaced:
         write_replaced_definitions(ast_dir, replaced)
         again = []

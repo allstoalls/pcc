@@ -156,7 +156,7 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
     if mod.type_parameters:
         from pcc.frontends.python.type_parameters import lower_type_parameters
 
-        lower_type_parameters(mod, _collect_marker_bindings, LiftError)
+        lower_type_parameters(mod, scope_bindings, LiftError)
     if mod.template_strings:
         mod.template_strings = False
         start = 0
@@ -405,7 +405,7 @@ class _Lifter:
             for param in params:
                 if param[1]:
                     _bind_marker_name(bindings, param[1], "")
-        _collect_marker_bindings(statements, bindings, declared)
+        scope_bindings(statements, bindings, declared)
         # The names it declares global; None for the module, whose own are.
         global_names = None if params is None and not is_class else set()
         for name, is_global in declared:
@@ -472,7 +472,7 @@ class _Lifter:
     def names_bound_by(self, statements) -> list:
         """The names that parsed statements of one scope bind."""
         bindings: dict = {}
-        _collect_marker_bindings(statements, bindings, [])
+        scope_bindings(statements, bindings, [])
         return list(bindings)
 
     def annotate_definitions(self, statements) -> list:
@@ -819,7 +819,7 @@ class _Lifter:
             )])
         texts = self._annotation_texts(statements)
         bindings: dict = {}
-        _collect_marker_bindings(s.body, bindings, [])
+        scope_bindings(s.body, bindings, [])
         out = []
         for function in self._lift_stmt_list([annotate_function(s, statements, list(bindings), texts)]):
             # CPython's name of the function, whatever the class calls it.
@@ -1951,7 +1951,7 @@ def _names_dataclass(decorators) -> bool:
     return False
 
 
-def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None:
+def scope_bindings(statements, bindings: dict, declared: list) -> None:
     """Add the names that ``statements`` bind in their own scope.
 
     Nested function and class bodies are separate scopes and are not read.
@@ -2002,24 +2002,24 @@ def _collect_marker_bindings(statements, bindings: dict, declared: list) -> None
                 _bind_marker_name(bindings, alias if alias else name, value)
         elif isinstance(s, pp._For):
             _bind_marker_target(s.target, bindings)
-            _collect_marker_bindings(s.body, bindings, declared)
-            _collect_marker_bindings(s.else_body, bindings, declared)
+            scope_bindings(s.body, bindings, declared)
+            scope_bindings(s.else_body, bindings, declared)
         elif isinstance(s, pp._While) or isinstance(s, pp._If):
-            _collect_marker_bindings(s.body, bindings, declared)
-            _collect_marker_bindings(s.else_body, bindings, declared)
+            scope_bindings(s.body, bindings, declared)
+            scope_bindings(s.else_body, bindings, declared)
         elif isinstance(s, pp._Try):
-            _collect_marker_bindings(s.body, bindings, declared)
+            scope_bindings(s.body, bindings, declared)
             for _exc_type, name, body in s.handlers:
                 if name:
                     _bind_marker_name(bindings, name, "")
-                _collect_marker_bindings(body, bindings, declared)
-            _collect_marker_bindings(s.else_body, bindings, declared)
-            _collect_marker_bindings(s.finally_body, bindings, declared)
+                scope_bindings(body, bindings, declared)
+            scope_bindings(s.else_body, bindings, declared)
+            scope_bindings(s.finally_body, bindings, declared)
         elif isinstance(s, pp._With):
             for _context, target in s.items:
                 if target is not None:
                     _bind_marker_target(target, bindings)
-            _collect_marker_bindings(s.body, bindings, declared)
+            scope_bindings(s.body, bindings, declared)
         elif isinstance(s, pp._Global) or isinstance(s, pp._Nonlocal):
             for name in s.names:
                 declared.append((name, isinstance(s, pp._Global)))

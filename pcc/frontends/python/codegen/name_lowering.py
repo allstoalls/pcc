@@ -18,9 +18,10 @@ from pcc.frontends.python.builtin_function_values import (
 )
 from pcc.frontends.python.py_ast import BoolType, ByteArrayType, BytesType, Call, ClassType, ComplexType, DictType, DynType, FloatType, IntType, ListType, MemoryViewType, Name, NoneType, StrLit, StrType, TupleType, Type
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_uses_module_lookup
+from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_uses_module_lookup, is_builtin_name
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.replaced_builtins import live_name
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
@@ -737,6 +738,11 @@ class NameLoweringMixin:
         builder ends on the bound path.
         """
         module_name = self.ast_module.name or "__main__"
+        live = live_name(expr.ident)
+        if live:
+            module_name = "builtins"
+            expr = Name(expr.span, expr.ty, live)
+            builtin_fallback = is_builtin_name(live)
         module_name_ptr = self._ptr_to_cstr(
             self._cstr_global(
                 module_name,

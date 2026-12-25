@@ -2177,7 +2177,8 @@ def step_function_counts(symbols: list[tuple[int, str]], pcs: list[int], slide: 
     section (linker stubs, veneers) is that section's, not the function's
     laid out before it."""
     addresses = [address for address, _name in symbols]
-    other = [(start, end, name) for start, end, name in sections if name != "__text"]
+    # An executable linked over a kept library image has its own functions apart.
+    other = [(start, end, name) for start, end, name in sections if name not in ("__text", "__text_program")]
     low = min((start for start, _end, _name in sections), default=None)
     high = max((end for _start, end, _name in sections), default=None)
     counts = collections.Counter()
