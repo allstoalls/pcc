@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 import textwrap
 
+import pytest
+
 from pcc.frontends.python.pipeline import compile_python
 
 STUB_MESSAGE = "no-libpython function unavailable"
@@ -248,3 +250,54 @@ def test_parts_of_a_library_module_define_different_names():
                 checked.append((name, part))
                 assert not _definitions(body) & bound(part), (name, part)
     assert ("posix", "_posix_programs") in checked and ("os", "_os_programs") in checked
+
+
+def _linked(tmp_path, text):
+    from pcc.frontends.python import pipeline
+
+    entry = tmp_path / "prog.py"
+    entry.write_text(text)
+    paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+        str(entry), "prog", emit_llvm_only=False, ir_scaffold_mode="on",
+        recursive_stdlib=False, python_library=False,
+    )
+    return set(pipeline._prepare_multi_source_compile_closure(
+        paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on", entry_module="prog",
+    )[1])
+
+
+@pytest.mark.parametrize("text,rare,linked", [
+    ("import logging\nlogging.warning('a')\n", "pickle", False),
+    ("import logging, copy\ncopy.copy(logging.getLogger())\n", "pickle", True),
+    ("import asyncio\nasyncio.run(asyncio.sleep(0))\n", "concurrent.futures.thread", False),
+    ("import asyncio\nasyncio.run(asyncio.to_thread(print))\n", "concurrent.futures.thread", True),
+    ("import json\nprint(json.loads('1'))\n", "unicodedata", False),
+    ("import re\nprint(re.match(input(), 'a'))\n", "unicodedata", True),
+    ("import subprocess\nsubprocess.run(['true'])\n", "grp", False),
+    ("import subprocess\nsubprocess.run(['true'], user='me')\n", "grp", True),
+    ("import subprocess\noptions = eval_options()\nsubprocess.run(['true'], **options)\n", "grp", True),
+    ("import socket\nsocket.socket()\n", "array", False),
+    ("import socket\nsocket.send_fds(1, [], [])\n", "array", True),
+    ("import reprlib\nprint(reprlib.repr(1))\n", "_pcc_eval", False),
+    # Every module's globals lead to builtins, and a computed name to its eval.
+    ("import reprlib\nprint(getattr(getattr(reprlib, input()), input()))\n", "_pcc_eval", True),
+    ("import json\nprint(json.dumps(1))\n", "_typing_forms", False),
+    ("import json\nprint(sentinel('S') | int)\n", "_typing_forms", True),
+    ("import logging\nexec(input())\n", "pickle", True),
+])
+def test_a_rare_import_links_for_a_program_that_reaches_it(tmp_path, text, rare, linked):
+    assert (rare in _linked(tmp_path, text)) is linked
+
+
+def test_the_rare_imports_are_in_the_library_modules():
+    """A row for an import that the module no longer has would only hide it."""
+    from pcc.frontends.python import pipeline_dependency_closure as closure, pipeline_rare_links
+
+    for row in pipeline_rare_links._ROWS:
+        if row[0] == "builtins":
+            continue  # the compiler's own functions for eval, exec and compile
+        with open(closure._locate_native_stdlib_module_source(row[0]), encoding="utf-8") as stream:
+            source = stream.read()
+        for name in row[1]:
+            assert re.search(r"^\s*(import|from) " + re.escape(name.rpartition(".")[0] or name) + r"\b", source, re.M), (
+                row[0], name)
