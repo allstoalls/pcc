@@ -14,7 +14,6 @@ _NOOP_DECORATOR_QUALIFIED = frozenset(
         "click.group",
         "click.pass_obj",
         "dataclasses.dataclass",
-        "abc.abstractmethod",
         "pytest.fixture",
         "pytest.mark.parametrize",
         "pytest.mark.integration",
@@ -28,7 +27,6 @@ _NOOP_DECORATOR_QUALIFIED = frozenset(
 _NOOP_DECORATOR_BARE = frozenset(
     {
         "dataclass",
-        "abstractmethod",
         "fixture",
         "parametrize",
     }

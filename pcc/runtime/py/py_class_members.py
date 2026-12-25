@@ -4623,16 +4623,18 @@ def _append_exception_subclasses(result, cls) -> int:
         last = load_ptr(found, PYCLASSOBJECT_NAME_OFFSET)
 
 
+@c_abi_export("pcc_class_live_classes")
 def _class_subclasses(cls):
-    """NEW list: the live classes whose bases include ``cls``, oldest first."""
+    """NEW list: the live classes whose bases include ``cls``, oldest first.
+    For NULL every live class."""
     result = py_list_new(0)
     if ptr_is_null(result) != 0:
         return null()
-    is_exception: int = 1 if _exception_class_index(cls) >= 0 else 0
+    is_exception: int = 1 if ptr_is_null(cls) == 0 and _exception_class_index(cls) >= 0 else 0
     if is_exception != 0 and _append_exception_subclasses(result, cls) != 0:
         py_decref(result)
         return null()
-    if ptr_eq(cls, global_load_ptr("pcc_type_cls_int")) != 0:
+    if ptr_is_null(cls) == 0 and ptr_eq(cls, global_load_ptr("pcc_type_cls_int")) != 0:
         # bool is made when it is first used, too.
         py_decref(py_builtin_type_for_tag(PY_TYPE_BOOL))
     pcc_py_gc_minor_graph_lock()
@@ -4643,7 +4645,7 @@ def _class_subclasses(cls):
     index: int = 0
     while index < count and ptr_is_null(held) == 0:
         candidate = load_ptr(classes, index * C_POINTER_SIZE)
-        if (_class_has_direct_base(candidate, cls) != 0
+        if ((ptr_is_null(cls) != 0 or _class_has_direct_base(candidate, cls) != 0)
                 and (is_exception == 0 or _exception_class_index(candidate) < 0)
                 and _class_retain_live(candidate) != 0):
             store_ptr(held, n_held * C_POINTER_SIZE, candidate)

@@ -244,6 +244,13 @@ _ABC_OWNED_NAMES = (
     "abstractproperty",
     "get_cache_token",
     "update_abstractmethods",
+    "_abc_init",
+    "_abc_instancecheck",
+    "_abc_register",
+    "_abc_subclasscheck",
+    "_get_dump",
+    "_reset_caches",
+    "_reset_registry",
 )
 
 def _call_never_suspends(host, expr) -> bool:
@@ -330,13 +337,17 @@ class NativeModuleAliasMixin:
     def _import_stores_compile_time_value(self, qualified: str, local_name: str) -> bool:
         """Whether a typing or abc import stores ``qualified`` in ``local_name``.
 
-        typing's Generic, Protocol, TypeVar and TYPE_CHECKING, and abc's
-        ABC and ABCMeta have run-time values. When a module-level statement also binds the
-        name, it is a module global rather than a compile-time alias of the
-        value.
+        typing's Generic, Protocol, TypeVar and TYPE_CHECKING, and every
+        member of abc have run-time values. When a module-level statement
+        also binds the name, it is a module global rather than a
+        compile-time alias of the value.
         """
-        if qualified not in ("typing.Generic", "typing.Protocol", "typing.TypeVar", "typing.TYPE_CHECKING",
-                             "abc.ABC", "abc.ABCMeta"):
+        if qualified.startswith("abc."):
+            # ``except ImportError:`` can also define a function of the name.
+            return (self._compile_time_import_name_is_assigned(local_name)
+                    or hasattr(self, "class_lowering")
+                    and self.class_lowering.module_binding_counts().get(local_name, 0) > 1)
+        if qualified not in ("typing.Generic", "typing.Protocol", "typing.TypeVar", "typing.TYPE_CHECKING"):
             return False
         return self._compile_time_import_name_is_assigned(local_name)
 
