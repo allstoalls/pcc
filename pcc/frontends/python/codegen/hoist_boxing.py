@@ -61,6 +61,9 @@ FUNCTION_REDEFINE = "<pcc.function.redefine>"
 # globals and the builtins; for a ``global`` name, ``declared``, LOAD_GLOBAL
 # skips the namespace.
 GLOBAL_READ = "<pcc.global.read>"
+# ``("name",)`` as what a ``raise`` raises: the NameError of a name that has no
+# value, made without a look at what the scope calls NameError.
+NAME_UNDEFINED = "<pcc.name.undefined>"
 
 
 def cell_capture_key(name):

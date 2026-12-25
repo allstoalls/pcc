@@ -38,6 +38,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_prepare_owned_object_target,
     _for_store_owned_target,
 )
+from pcc.frontends.python.codegen.hoist_boxing import NAME_UNDEFINED
 from pcc.frontends.python.codegen.generator_lowering import (
     emit_generator_context_leaves, emit_generator_terminal_frame_clear, funcdef_has_source_yield,
 )
@@ -787,6 +788,12 @@ class ExceptionLoweringMixin:
                 name=self._fresh("reraise.exc"),
             )
             self.builder.call(self.runtime["py_raise"], [cur])
+        elif (isinstance(stmt.exc, Call) and isinstance(stmt.exc.func, Name)
+                and stmt.exc.func.ident == NAME_UNDEFINED):
+            name = stmt.exc.args[0].value
+            self._emit_builtin_exception_and_branch(
+                "NameError", "name '" + name + "' is not defined", stmt.span, about=name)
+            return
         else:
             exc_val = self._build_exception_value(stmt.exc)
             # py_raise applies dynamic, cycle-safe implicit chaining. This
