@@ -93,6 +93,7 @@ from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     DESCENDANT_METHODS,
     DESCENDANT_MOVED_FIELDS,
+    FIELDS_MOVE,
     build_export_method_overrides,
     build_export_moved_fields,
     class_attribute_names,
@@ -1688,7 +1689,7 @@ def _classgen_recover_attr_value(
                 except Exception:
                     return None
             raw = classgen.emit_declared_field_load(
-                attr_name, idx, self_val, parent._receiver_class_is_proven(obj),
+                info, attr_name, idx, self_val, parent._receiver_class_is_proven(obj),
                 "classgen.arg." + attr_name,
             )
             parent._emit_attribute_error_if_null(raw, attr_name, expr.span)
@@ -7167,6 +7168,8 @@ class ClassLowering:
         self._maybe_emit_class_metaclass_slot(cd, info, class_body_root)
         if info.slots_only:
             builder.call(runtime["py_class_mark_slots_only"], [cls_ptr])
+        if self._finds_moved_fields(info):
+            builder.call(runtime["py_class_mark_open_fields"], [cls_ptr])
         if info.valueclass:
             builder.call(runtime["py_class_mark_valueclass"], [cls_ptr])
         if self._class_subclasses_dict(info):
@@ -8760,6 +8763,9 @@ class ClassLowering:
         """Whether source the program reads when it runs can subclass
         ``info`` and override any of its methods (inner_subclasses). Such a
         class is not known here, so a direct call needs a guard."""
+        return self._open_to_subclasses(info, "*")
+
+    def _open_to_subclasses(self, info: ClassInfo, mark: str) -> bool:
         native_exports = self.parent._native_module_exports
         if native_exports is not None:
             if self._external_method_overrides is None:
@@ -8768,10 +8774,10 @@ class ClassLowering:
                 )
             owner = info.owning_module or self.parent.ast_module.name
             name = info.export_class_name or info.name
-            if "*" in self._external_method_overrides.get(owner + "." + name, ()):
+            if mark in self._external_method_overrides.get(owner + "." + name, ()):
                 return True
         facts = self.own_class_facts(info)
-        return facts is not None and "*" in facts.get(DESCENDANT_METHODS, ())
+        return facts is not None and mark in facts.get(DESCENDANT_METHODS, ())
 
     def method_overridden_in_program(
         self, info: ClassInfo, method_name: str
@@ -9004,11 +9010,32 @@ class ClassLowering:
 
     # ------------------------------------------------------ self.attr emit
 
+    def fields_may_move(self, info: Optional[ClassInfo]) -> bool:
+        """Whether a subclass of ``info`` that only the running program knows
+        may keep its fields elsewhere, as one with several bases does."""
+        return (info is not None and not info.valueclass
+                and (self.class_open_at_run_time(info)
+                     or self._open_to_subclasses(info, FIELDS_MOVE)))
+
+    def _finds_moved_fields(self, info: ClassInfo) -> bool:
+        """Whether no method of ``info`` depends on the slots of its fields."""
+        fields = _classgen_effective_field_names(info)
+        if not fields or info.valueclass:
+            return False
+        if self.fields_may_move(info):
+            return True
+        for idx, name in enumerate(fields):
+            if self.field_slot_is_stable(info, name, idx):
+                return False
+        return True
+
     def emit_declared_field_load(
-        self, attr_name: str, idx: int, receiver: ir.Value, proven: bool, name: str,
+        self, info: Optional[ClassInfo], attr_name: str, idx: int, receiver: ir.Value,
+        proven: bool, name: str,
     ) -> ir.Value:
         """Read the declared field ``attr_name``, which the receiver's class
-        keeps in slot ``idx``: a new reference, or NULL when the read failed.
+        ``info`` keeps in slot ``idx``: a new reference, or NULL when the read
+        failed.
 
         The index only holds for an instance of that class. Where the class
         is an annotation or an inferred type, any object can be there, so the
@@ -9016,6 +9043,13 @@ class ClassLowering:
         """
         builder = self.parent.builder
         runtime = self.parent.runtime
+        if proven and self.fields_may_move(info):
+            return builder.call(
+                runtime["py_instance_get_field_named"],
+                [receiver, ir.Constant(_I32, idx),
+                 self.parent._attr_name_ptr(self.private_field_key(attr_name))],
+                name=self._fresh(name),
+            )
         if proven:
             return builder.call(
                 runtime["py_instance_get_field"],
@@ -9044,7 +9078,7 @@ class ClassLowering:
         idx = self.declared_field_index(info, attr_name)
         if idx is not None and self.field_slot_is_stable(info, self.private_field_key(attr_name), idx):
             result = self.emit_declared_field_load(
-                attr_name, idx, self_val, proven, f"self.{attr_name}",
+                info, attr_name, idx, self_val, proven, f"self.{attr_name}",
             )
             self.parent._emit_attribute_error_if_null(result, attr_name, span)
             # The runtime getter returns a new reference even when the field
@@ -9083,7 +9117,7 @@ class ClassLowering:
         """Emit ``self.<attr> = value``.
 
         Return the store's status, None when it cannot raise, and whether it
-        was made by name.
+        may have been made by name.
         """
         builder = self.parent.builder
         runtime = self.parent.runtime
@@ -9097,7 +9131,16 @@ class ClassLowering:
                 [self_val, name_ptr, value],
                 name=self._fresh(f"self.setattr.{attr_name}"),
             ), True
-        if self._self_store_skips_setattr(info, attr_name):
+        skips_setattr = self._self_store_skips_setattr(info, attr_name)
+        if self.fields_may_move(info):
+            store = "py_instance_set_field_named" if skips_setattr else "py_instance_assign_field_named"
+            return builder.call(
+                runtime[store],
+                [self_val, ir.Constant(_I32, idx), value,
+                 self.parent._attr_name_ptr(self.private_field_key(attr_name))],
+                name=self._fresh(f"self.assign.{attr_name}"),
+            ), True
+        if skips_setattr:
             builder.call(
                 runtime["py_instance_set_field"],
                 [self_val, ir.Constant(_I32, idx), value],

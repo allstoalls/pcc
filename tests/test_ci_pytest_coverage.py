@@ -314,3 +314,246 @@ def test_listed_gaps_name_real_tests():
         path, _, test = start.partition("::")
         source = (markers.ROOT / path).read_text(encoding="utf-8")
         assert reason and "def " + test.partition("[")[0] in source, start
+
+
+# Execute the real workflow's inline gate: only HTTP responses are substituted.
+# These tests cannot pass by replacing its decisions with a second model.
+def _prerequisite_step(job, step):
+    import textwrap
+    workflow = (markers.ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
+    body = re.split(r"\n  [a-zA-Z0-9_-]+:\n", workflow.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+    body = body.split(f"      - name: {step}\n", 1)[1].split("\n      - ", 1)[0]
+    return textwrap.dedent(body.split("        run: |\n", 1)[1])
+
+
+_PREREQUISITE_IDENTITY = dict(repository="allstoalls/pcc", sha=COMMIT, run_id="4321", run_attempt="3")
+_PREREQUISITE_PRODUCERS = {
+    "macos-arm64": "macOS arm64 native pcc1 and installed wheel",
+    "linux-x86_64": "Native wheel / linux-x86_64",
+    "linux-aarch64": "Native wheel / linux-aarch64",
+    "windows-x86_64": "Native wheel / windows-x86_64",
+}
+
+
+def _stage1_name(platform):
+    return f"stage1-native-{platform}-{COMMIT}-3"
+
+
+def _stage1_record(platform, *, expired=False):
+    return dict(id=1 + coverage.PLATFORMS.index(platform), name=_stage1_name(platform),
+                expired=expired, workflow_run={"id": 4321, "head_sha": "pr-head-sha"})
+
+
+def _prerequisite_job(platform, conclusion="skipped"):
+    return dict(id=1000 + coverage.PLATFORMS.index(platform), name=_PREREQUISITE_PRODUCERS[platform],
+                run_id=4321, run_attempt=3, status="completed", conclusion="failure",
+                steps=[dict(name="Preserve the existing native Stage1 bundle", status="completed",
+                            conclusion=conclusion)])
+
+
+def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs, *, corrupt=None):
+    import io
+    from urllib.parse import parse_qs, urlparse
+    import urllib.request
+
+    output = tmp_path / "prerequisite-output"
+    output.unlink(missing_ok=True)
+    for key, value in _PREREQUISITE_IDENTITY.items():
+        monkeypatch.setenv("GITHUB_" + key.upper(), value)
+    monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setenv("PLANNED_JOBS", json.dumps(planned))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    calls = []
+
+    def fake_urlopen(request, *, timeout):
+        url = urlparse(request.full_url)
+        query = parse_qs(url.query)
+        assert url.scheme == "https" and url.netloc == "api.github.com"
+        assert request.get_header("Authorization") == "Bearer test-token" and timeout == 10
+        assert query.pop("per_page") == ["100"]
+        page = int(query.pop("page")[0])
+        if url.path == "/repos/allstoalls/pcc/actions/runs/4321/artifacts":
+            name, = query.pop("name")
+            assert not query and name in artifacts
+            key, rows, label = "artifacts", artifacts[name], name
+        else:
+            assert url.path == "/repos/allstoalls/pcc/actions/runs/4321/attempts/3/jobs"
+            assert not query
+            key, rows, label = "jobs", jobs, "jobs"
+        calls.append((label, page))
+        if isinstance(rows, Exception):
+            raise rows
+        page_rows = rows[(page - 1) * 100:page * 100]
+        payload = {"total_count": len(rows), key: page_rows}
+        more = len(rows) > page * 100
+        if corrupt:
+            payload, more = corrupt(label, page, payload, more)
+        response = io.BytesIO(json.dumps(payload).encode())
+        response.status = 200
+        response.headers = {"Link": 'rel="next"' if more else ""}
+        return response
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    source = _prerequisite_step("pytest-stage1-prerequisites", "Bind same-attempt artifact and upload-step evidence")
+    exec(compile(source, "<workflow prerequisite inventory>", "exec"), {})
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    receipt = json.loads((tmp_path / "pytest-stage1-prerequisites.json").read_text())
+    assert receipt["context"] == _PREREQUISITE_IDENTITY
+    dispatched = json.loads(values["jobs"])
+    assert values["status"] == receipt["status"]
+    # Every original matrix row occurs exactly once in the explicit inventory.
+    assert sorted(json.dumps(row, sort_keys=True) for part in receipt["partitions"] for row in part["jobs"]) == sorted(
+        json.dumps(row, sort_keys=True) for row in planned)
+    assert dispatched == [row for row in planned if any(
+        (row["platform"], row["marker"], row["partition"]) ==
+        (part["platform"], part["marker"], part["partition"])
+        and part["status"] != "UNRUN_PREREQUISITE" for part in receipt["partitions"])]
+    assert receipt["planned_jobs"] == len(planned)
+    assert receipt["scheduled_jobs"] == len(dispatched)
+    assert receipt["unrun_jobs"] == len(planned) - len(dispatched)
+    return dispatched, receipt, calls
+
+
+@pytest.mark.parametrize("selection,full_chain,count", [
+    ("both", "false", 148), ("integration", "false", 68),
+    ("not integration", "false", 80), ("not integration", "true", 97),
+])
+def test_stage1_prerequisite_every_missing_shard_is_explicit_unrun(tmp_path, monkeypatch, selection, full_chain, count):
+    planned, _ = planned_jobs(tmp_path, selection, full_chain)
+    artifacts = {_stage1_name(platform): [] for platform in coverage.PLATFORMS}
+    # The matching completed owner can be on a later page.
+    jobs = [dict(id=i + 1, name=f"unrelated {i}") for i in range(100)]
+    jobs += [_prerequisite_job(platform) for platform in coverage.PLATFORMS]
+    dispatched, receipt, calls = _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs)
+    assert len(planned) == count
+    assert dispatched == [] and receipt["unrun_jobs"] == count and receipt["status"] == "UNRESOLVED"
+    assert all(part["status"] == "UNRUN_PREREQUISITE" for part in receipt["partitions"])
+    assert all(row["upload_conclusion"] == "skipped" and row["status"] == "ABSENT"
+               for row in receipt["artifacts"].values())
+    assert calls[-2:] == [("jobs", 1), ("jobs", 2)]
+    assert len(calls) == 6
+
+
+def test_stage1_prerequisite_existing_bundle_ignores_later_producer_failure(tmp_path, monkeypatch):
+    planned, _ = planned_jobs(tmp_path, "both")
+    artifacts = {_stage1_name(platform): [_stage1_record(platform)] for platform in coverage.PLATFORMS}
+    # A named artifact suffices to schedule; even an inaccessible producer
+    # inventory cannot block its unchanged strict transport admission.
+    dispatched, receipt, calls = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, OSError("late producer failed"))
+    assert dispatched == planned and receipt["status"] == "READY"
+    assert all(part["status"] == "SCHEDULED_FOR_ADMISSION" for part in receipt["partitions"])
+    assert len(calls) == 4 and all(label != "jobs" for label, _ in calls)
+
+
+def test_stage1_prerequisite_mixed_present_missing_unknown_and_expired(tmp_path, monkeypatch):
+    planned, _ = planned_jobs(tmp_path, "both")
+    artifacts = {_stage1_name(platform): [] for platform in coverage.PLATFORMS}
+    artifacts[_stage1_name("macos-arm64")] = [_stage1_record("macos-arm64")]
+    artifacts[_stage1_name("windows-x86_64")] = [_stage1_record("windows-x86_64", expired=True)]
+    # The macOS producer actually reports failure after its successful
+    # upload; a present artifact must still dispatch its entire platform.
+    jobs = [_prerequisite_job("linux-x86_64"), _prerequisite_job("linux-aarch64", "success"),
+            _prerequisite_job("macos-arm64", "success")]
+    dispatched, receipt, _ = _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs)
+    assert dispatched == [row for row in planned if row["platform"] in {"macos-arm64", "linux-aarch64"}]
+    assert receipt["status"] == "UNRESOLVED" and receipt["unrun_jobs"] == 74
+    assert {p: row["status"] for p, row in receipt["artifacts"].items()} == {
+        "macos-arm64": "PRESENT", "windows-x86_64": "EXPIRED",
+        "linux-x86_64": "ABSENT", "linux-aarch64": "UNKNOWN",
+    }
+
+
+@pytest.mark.parametrize("case", ["network", "stale_name", "wrong_run", "duplicate", "partial", "pagination", "malformed"])
+def test_stage1_prerequisite_unknown_artifact_never_suppresses_matrix(tmp_path, monkeypatch, case):
+    planned, _ = planned_jobs(tmp_path, "both")
+    p = "linux-x86_64"
+    name = _stage1_name(p)
+    artifacts = {_stage1_name(platform): [_stage1_record(platform)] for platform in coverage.PLATFORMS}
+    if case == "network":
+        artifacts[name] = OSError("network")
+    elif case == "stale_name":
+        artifacts[name][0]["name"] = name[:-1] + "2"
+    elif case == "wrong_run":
+        artifacts[name][0]["workflow_run"]["id"] = 4320
+    elif case == "duplicate":
+        artifacts[name].append(dict(artifacts[name][0], id=600))
+    elif case == "malformed":
+        del artifacts[name][0]["expired"]
+
+    def corrupt(label, page, payload, more):
+        if label == name and case in {"partial", "pagination"}:
+            if case == "partial":
+                return {"total_count": 1, "artifacts": []}, False
+            # Page one appears empty, continuation contradicts its count.
+            return {"total_count": 1 if page == 1 else 2, "artifacts": []}, page == 1
+        return payload, more
+
+    dispatched, receipt, _ = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, [], corrupt=corrupt)
+    assert dispatched == planned and receipt["unrun_jobs"] == 0 and receipt["status"] == "UNRESOLVED"
+    assert receipt["artifacts"][p]["status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("case", ["upload_success", "upload_failed", "ambiguous", "wrong_attempt",
+                                 "incomplete_steps", "partial_jobs", "network_jobs", "duplicate_job_id"])
+def test_stage1_prerequisite_missing_metadata_needs_proven_skipped_upload(tmp_path, monkeypatch, case):
+    planned, _ = planned_jobs(tmp_path, "both")
+    p = "macos-arm64"
+    artifacts = {_stage1_name(platform): [_stage1_record(platform)] for platform in coverage.PLATFORMS}
+    artifacts[_stage1_name(p)] = []
+    jobs = [_prerequisite_job(p)]
+    if case in {"upload_success", "upload_failed"}:
+        jobs[0]["steps"][0]["conclusion"] = "success" if case == "upload_success" else "failure"
+    elif case == "ambiguous":
+        jobs.append(dict(jobs[0], id=700))
+    elif case == "wrong_attempt":
+        jobs[0]["run_attempt"] = 2
+    elif case == "incomplete_steps":
+        jobs[0]["steps"] = None
+    elif case == "network_jobs":
+        jobs = OSError("jobs API unavailable")
+    elif case == "duplicate_job_id":
+        jobs.append(dict(jobs[0], name="unrelated"))
+
+    def corrupt(label, page, payload, more):
+        if case == "partial_jobs" and label == "jobs":
+            payload["total_count"] += 1
+        return payload, more
+
+    dispatched, receipt, _ = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, jobs, corrupt=corrupt)
+    assert dispatched == planned and receipt["status"] == "UNRESOLVED"
+    assert receipt["artifacts"][p]["status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("prior,gate_result,gate_status,final", [
+    ("PASS", "success", "READY", "PASS"),
+    ("FAIL", "success", "READY", "FAIL"),
+    ("PASS", "success", "UNRESOLVED", "FAIL"),
+    ("PASS", "failure", "READY", "FAIL"),
+    ("PASS", "skipped", "", "FAIL"),
+])
+def test_pytest_aggregate_keeps_original_coverage_and_fails_unresolved_prerequisites(
+        tmp_path, monkeypatch, prior, gate_result, gate_status, final):
+    source = _prerequisite_step("pytest-coverage", "Fail closed on unresolved Stage1 prerequisite inventory")
+    path = tmp_path / "pytest-coverage.json"
+    original = {"status": prior, "markers": {"not integration": {"status": prior, "tests": 100}}}
+    path.write_text(json.dumps(original), encoding="utf-8")
+    for key, value in _PREREQUISITE_IDENTITY.items():
+        monkeypatch.setenv("GITHUB_" + key.upper(), value)
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("PREREQUISITE_JOB_RESULT", gate_result)
+    monkeypatch.setenv("PREREQUISITE_STATUS", gate_status)
+    if final == "PASS":
+        exec(compile(source, "<workflow prerequisite aggregate>", "exec"), {})
+    else:
+        with pytest.raises(SystemExit, match="unresolved pytest coverage or Stage1 prerequisites"):
+            exec(compile(source, "<workflow prerequisite aggregate>", "exec"), {})
+    result = json.loads(path.read_text())
+    assert result["status"] == final and result["markers"] == original["markers"]
+    assert result["stage1_prerequisites"] == dict(
+        _PREREQUISITE_IDENTITY, job_result=gate_result, status=gate_status or "UNKNOWN",
+        artifact=f"pytest-stage1-prerequisites-{COMMIT}-4321-3")

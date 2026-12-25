@@ -181,9 +181,9 @@ def test_reads_and_subscripted_bases_of_an_assigned_name_use_the_global():
     body = _function_body(text, "user_assigned_protocol_value")
     assert "@py_typing_attr(" not in body
     assert "load ptr, ptr @.modvar.assigned.Protocol" in body
-    # Generic[T] and Protocol[T] contribute the classes the names hold: each
-    # statement resolves its bases when it runs and calls their metaclass,
-    # and the classes record __orig_bases__ for typing's __init_subclass__.
+    # Generic[T] and Protocol[T] are resolved to the classes the names hold,
+    # whose metaclass makes the class; the classes record __orig_bases__ for
+    # typing's __init_subclass__.
     assert len(_calls_of(text, "py_class_resolve_bases")) == 2
     assert len(_calls_of(text, "py_metaclass_call")) == 2
     assert not _calls_of(text, "py_typing_base")
@@ -204,11 +204,12 @@ def test_name_without_a_compile_time_value_is_read_from_the_module():
         "except ImportError:\n    Callable = None\n    TYPE_CHECKING = True\n"
         "print(Callable, TYPE_CHECKING)\n"
     )
-    # The import binds typing.Callable as an attribute of the module; the
-    # read finds it there or raises NameError instead of loading null.
-    # TYPE_CHECKING is stored (False) and read without a check.
-    assert re.search(r"%name\.dynamic\.Callable\.missing[^\n]* = icmp eq ptr", text)
-    assert "TYPE_CHECKING.unbound" not in text
+    # The code generator alone has no value for typing.Callable: the import
+    # leaves the global unbound and the read, which asks the module, raises
+    # NameError. TYPE_CHECKING is stored (False) and read without a check.
+    assert len(_calls_of(text, "py_module_attr_get_site")) == 1
+    assert re.search(r"@py_import_error_name\(ptr @\.name\.dynamic\.attr", text)
+    assert "TYPE_CHECKING.missing" not in text
     assert len(_global_stores(text, "TYPE_CHECKING")) == 2
 
 

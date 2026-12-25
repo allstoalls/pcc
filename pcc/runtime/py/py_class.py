@@ -137,6 +137,8 @@ from pcc.unsafe import (
 
 py_class_special_thread_exit = extern("py_class_special_thread_exit", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
+py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
+py_threading_member = extern("py_threading_member", (c_ptr, c_ptr), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -159,6 +161,7 @@ py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
+py_weakref_first = extern("py_weakref_first", (c_ptr,), c_ptr)
 py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr), c_ptr)
 py_func_new_bound = extern(
     "py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
@@ -287,6 +290,7 @@ py_cleanup_one_root_preserving_exception = extern(
 )
 py_str_join = extern("py_str_join", (c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
@@ -510,6 +514,9 @@ def _note_class_defines_del() -> None:
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
 # the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
 # 16 to 64 belong to py_match_runtime.py, 256 and 512 to py_weakref_type.py.
+# _FIELDS_MOVED: an instance keeps a field of a base elsewhere than the base's
+# own instances do. py_class_create.py makes such classes, only over bases with
+# its _FIELDS_OPEN, and pcc_class_fields_moved says whether there is one.
 # _ANSWERS_CLASS: the class itself defines ``__class__`` or
 # ``__getattribute__``, so an instance may claim another class than its own.
 #
@@ -528,9 +535,11 @@ _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
 _ANSWERS_CLASS = 128
+_FIELDS_MOVED = 2048
 _LATE_STORE_HOOKS_SHIFT = 8
 define_global_i32("pcc_class_store_hooks", 0)
 define_global_i32("pcc_class_answers_class", 0)
+define_global_i32("pcc_class_fields_moved", 0)
 
 
 @c_abi_export("pcc_class_answers_dunder_class")
@@ -1466,6 +1475,14 @@ def _instance_bound_object_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     py_decref(method)
     return _class_require_result(result, cstr("bound method"),
                                  cstr("class callback returned NULL without setting an exception"))
+
+
+@c_abi_export("pcc_is_instance_bound_method")
+def pcc_is_instance_bound_method(function: c_ptr) -> int:
+    """Whether a live function object is a compiled function bound to an
+    instance: its first capture is the pair of that function and the instance.
+    """
+    return ptr_eq(load_ptr(function, 56), function_addr("pcc_instance_bound_method_entry"))
 
 
 def _is_bound_method_entry(entry: c_ptr) -> int:
@@ -2724,6 +2741,7 @@ def _instance_dict_attr(inst, cls, name):
 
 _INSTANCE_LOOKUP_VARS = 3
 _INSTANCE_LOOKUP_GETATTR = 4
+_INSTANCE_LOOKUP_GENERIC = 5
 
 
 @c_abi_export("py_instance_vars")
@@ -5511,6 +5529,22 @@ def py_instance_new(cls) -> c_ptr:
     return ptr_add(inst, 0)
 
 
+def _sync_object_field(o, idx: int):
+    """NEW field ``idx`` that a method of threading.Event and the like reads
+    on the runtime's own object, or NULL."""
+    cls = py_threading_class_of(o)
+    if ptr_is_null(cls) != 0:
+        return null()
+    value = null()
+    names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+    if ptr_is_null(names) == 0 and idx >= 0 and idx < load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        name = load_ptr(names, idx * C_POINTER_SIZE)
+        if ptr_is_null(name) == 0:
+            value = py_threading_member(o, name)
+    py_decref(cls)
+    return value
+
+
 @c_abi_export("py_instance_get_field")
 def py_instance_get_field(inst, idx: int):
     # Every static `self.field` read lands here.  With the read barrier off,
@@ -5524,7 +5558,7 @@ def py_instance_get_field(inst, idx: int):
             return null()
         tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
-            return null()
+            return _sync_object_field(inst, idx)
         cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
         if ptr_is_null(cls) != 0:
             return null()
@@ -5546,7 +5580,9 @@ def py_instance_get_field(inst, idx: int):
             return _instance_unbound_field_read(inst, cls, idx)
         return field
     if not _ptr_is_instance(inst):
-        return null()
+        if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or pcc_gc_pointer_is_managed(inst) == 0:
+            return null()
+        return _sync_object_field(inst, idx)
     if idx < 0:
         return null()
     # Validation heals its own local copy. Derive every subsequent slot from
@@ -5687,6 +5723,41 @@ def py_obj_set_declared_field(obj, name, value) -> int:
     return py_obj_setattr(obj, name, value)
 
 
+def _fields_moved(inst) -> int:
+    if load_i32(global_addr("pcc_class_fields_moved"), 0) == 0 or not _ptr_is_instance(inst):
+        return 0
+    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+    return load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_MOVED
+
+
+@c_abi_export("py_instance_get_field_named")
+def py_instance_get_field_named(inst, idx: int, name):
+    """``self.<name>`` in a method of a class that the running program may
+    subclass: py_instance_get_field unless the subclass has moved the field.
+    ``name`` must be an immutable image constant, here and in the two stores."""
+    if _fields_moved(inst) != 0:
+        return py_obj_get_declared_field(inst, name)
+    return py_instance_get_field(inst, idx)
+
+
+@c_abi_export("py_instance_set_field_named")
+def py_instance_set_field_named(inst, idx: int, value, name) -> int:
+    """py_instance_set_field in such a method: a store of a generated
+    ``__init__``, past any ``__setattr__``."""
+    if _fields_moved(inst) != 0:
+        return py_obj_generic_setattr(inst, name, value)
+    py_instance_set_field(inst, idx, value)
+    return 0
+
+
+@c_abi_export("py_instance_assign_field_named")
+def py_instance_assign_field_named(inst, idx: int, value, name) -> int:
+    """py_instance_assign_field in such a method."""
+    if _fields_moved(inst) != 0:
+        return py_obj_set_declared_field(inst, name, value)
+    return py_instance_assign_field(inst, idx, value)
+
+
 @c_abi_export("py_instance_load_stored_field")
 def py_instance_load_stored_field(inst, idx: int, out) -> int:
     """Read an instance state slot without performing attribute lookup.
@@ -5814,10 +5885,11 @@ def _instance_lookup_rooted(inst, idx: int, name, lookup_kind: int):
 
     A nonnegative index resolves an unbound physical field's stable name;
     otherwise the caller supplies the attribute name. Lookup kinds are normal
-    (0), default (1), custom __getattribute__ (2), vars (3) and __getattr__
-    after a descriptor raised the pending AttributeError (4).  The vars
-    route selects a canonical module namespace after input admission; other
-    instances retain the existing fixed-field snapshot path.
+    (0), default (1), custom __getattribute__ (2), vars (3), __getattr__
+    after a descriptor raised the pending AttributeError (4) and default
+    without __getattr__ (5).  The vars route selects a canonical module
+    namespace after input admission; other instances retain the existing
+    fixed-field snapshot path.
     """
     roots = stack_alloc(3 * C_POINTER_SIZE)
     handles = stack_alloc(3 * C_POINTER_SIZE)
@@ -5956,6 +6028,7 @@ def py_valuebox_set_field(box, idx: int, value) -> None:
 
 @c_abi_export("py_instance_getattr_default")
 def py_instance_getattr_default(inst, name):
+    """object.__getattribute__, which leaves __getattr__ to its caller."""
     if not _ptr_is_instance(inst):
         return null()
     if ptr_is_null(name) != 0:
@@ -5963,7 +6036,7 @@ def py_instance_getattr_default(inst, name):
     cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
     if _instance_exc_member(cls, name) != 0:
         return py_exc_state_attr(inst, name)
-    return _instance_getattr_default(inst, cls, name)
+    return _instance_getattr_default_body(inst, cls, name, null(), null(), null(), 1)
 
 
 def _instance_getattr_default(inst, cls, name):
@@ -6026,6 +6099,8 @@ def _instance_getattr_default_rooted(inst, cls, name, custom_lookup: int):
     if count == 8:
         if custom_lookup == _INSTANCE_LOOKUP_GETATTR - 1:
             result = _descriptor_read_failed(inst, cls, name, slots, owned)
+        elif custom_lookup == _INSTANCE_LOOKUP_GENERIC - 1:
+            result = _instance_getattr_default_body(inst, cls, name, slots, owned, null(), 1)
         elif custom_lookup != 0:
             result = _instance_getattr_custom_body(inst, cls, name, slots, owned)
         else:
@@ -6165,10 +6240,11 @@ def _instance_getattr_custom_body(inst, cls, name, slots, owned):
     return null()
 
 
-def _descriptor_read_failed(inst, cls, name, slots, owned):
+def _descriptor_read_failed(inst, cls, name, slots, owned, generic: int = 0):
     """What a lookup gives after ``__get__`` raised: NULL or, for an
-    AttributeError of a class with ``__getattr__``, that method's answer."""
-    if (ptr_is_null(_class_lookup_in_mro(cls, cstr("__getattr__"))) != 0
+    AttributeError of a class with ``__getattr__``, that method's answer
+    unless the lookup is ``generic``."""
+    if (generic != 0 or ptr_is_null(_class_lookup_in_mro(cls, cstr("__getattr__"))) != 0
             or py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0):
         return null()
     if ptr_is_null(slots) != 0:
@@ -6189,9 +6265,10 @@ def _descriptor_read_failed(inst, cls, name, slots, owned):
     )
 
 
-def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
-    """`py_instance_getattr_default` for an instance the caller validated,
-    with its class `cls` and a non-NULL `name`."""
+def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, generic: int = 0):
+    """The lookup of a class without `__getattribute__`, for an instance the
+    caller validated, with its class `cls` and a non-NULL `name`. `generic`
+    leaves the class's `__getattr__` out."""
     # `__class__` and `__dict__` return below before any outcome is recorded,
     # so a cached entry can never answer for them.
     field_fallback_rooted: int = 0
@@ -6212,7 +6289,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 inst = inst
                 empty_value = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + empty_index * C_POINTER_SIZE))
                 if ptr_is_null(empty_value) != 0:
-                    return _instance_missing_field_lookup(inst, empty_index, 1)
+                    return _instance_missing_field_lookup(
+                        inst, empty_index, 1 if generic == 0 else _INSTANCE_LOOKUP_GENERIC)
     if ptr_is_null(entry) == 0:
         kind: int = load_i32(entry, 12)
         if kind == _ATTR_RES_FIELD:
@@ -6236,7 +6314,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 if py_err_occurred() != 0:
                     return null()
             if field_fallback_rooted == 0:
-                return _instance_missing_field_lookup(inst, load_i64(entry, 16), 1)
+                return _instance_missing_field_lookup(
+                    inst, load_i64(entry, 16), 1 if generic == 0 else _INSTANCE_LOOKUP_GENERIC)
         if kind == _ATTR_RES_METHOD or kind == _ATTR_RES_CLASS_ATTR:
             # Neither outcome is a data descriptor: the instance's own dict
             # answers first. A probe that cannot decide (-1: a key whose
@@ -6266,7 +6345,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                     return bound_value
                 if py_err_occurred() != 0:
                     py_decref(class_value)
-                    return _descriptor_read_failed(inst, cls, name, slots, owned)
+                    return _descriptor_read_failed(inst, cls, name, slots, owned, generic)
                 return class_value
         if kind == _ATTR_RES_ABSENT:
             return _instance_dict_attr(inst, cls, name)
@@ -6283,7 +6362,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
                 if ptr_is_null(got_hit) == 0:
                     return got_hit
                 if py_err_occurred() != 0:
-                    return _descriptor_read_failed(inst, cls, name, slots, owned)
+                    return _descriptor_read_failed(inst, cls, name, slots, owned, generic)
     outcome_epoch: int = _class_attr_cache_epoch()
     if _cstr_is_dunder_class(name) != 0 and (
             _answers_dunder_class(cls) == 0 or pcc_class_object_overrides(cls, name) == 0):
@@ -6317,7 +6396,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
             if py_err_occurred() != 0:
                 if field_fallback_rooted == 0:
                     py_decref(class_attr)
-                return _descriptor_read_failed(inst, cls, name, slots, owned)
+                return _descriptor_read_failed(inst, cls, name, slots, owned, generic)
     idx: int = _lookup_field_index(cls, name)
     if idx >= 0:
         # A data descriptor without __get__ leaves the read to the field, but
@@ -6406,7 +6485,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
         if py_err_occurred() != 0:
             if field_fallback_rooted == 0:
                 py_decref(class_attr)
-            return _descriptor_read_failed(inst, cls, name, slots, owned)
+            return _descriptor_read_failed(inst, cls, name, slots, owned, generic)
         if field_fallback_rooted != 0:
             # The temporary frame owns the lookup reference until cleanup.
             py_incref(class_attr)
@@ -6461,10 +6540,16 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self):
             return _object_member_value(member, inst, cls, name)
         if py_err_occurred() != 0:
             return null()
+    if _strs_eq(name, cstr("__weakref__")) != 0:
+        first_ref = py_weakref_first(inst)
+        if ptr_is_null(first_ref) == 0 or py_err_occurred() != 0:
+            return first_ref
     getattr_method = _instance_lookup_hold(
         slots, owned, 4, _class_lookup_in_mro(cls, cstr("__getattr__")), 1,
     )
     if py_err_occurred() != 0:
+        return null()
+    if generic != 0 and ptr_is_null(getattr_method) == 0:
         return null()
     if ptr_is_null(getattr_method) != 0:
         is_module: int = _class_is_module(cls)

@@ -815,6 +815,8 @@ class Parser:
         self.source = src
         self.type_parameters = False
         self.template_strings = False
+        # Whether another module of the program reads this one's annotations.
+        self.keeps_annotations = False
         lexer = Lexer(src, filename)
         self.tokens: list[Token] = Lexer.tokenize(lexer)
         self.token_start_lines: list[int] = lexer.token_start_lines
@@ -960,7 +962,7 @@ class Parser:
                 stmts.append(stmt)
             stmt_index += 1
         _clean_leading_docstring(stmts)
-        reads = reads_annotations(self.source)
+        reads = self.keeps_annotations or reads_annotations(self.source)
         if not reads and "fields" in self.source:
             for stmt in stmts:
                 if _reads_field_types(stmt, self.source):
@@ -3719,8 +3721,9 @@ def _binary_precedence_route_is_owned(parser, source, filename):
     return True
 
 
-def parse(src: str, filename: str = "<input>") -> _Module:
+def parse(src: str, filename: str = "<input>", keeps_annotations: bool = False) -> _Module:
     parser = Parser(src, filename)
+    parser.keeps_annotations = keeps_annotations
     if _binary_precedence_route_is_owned(parser, src, filename):
         parser._owned_binary_precedence = True
     return Parser.parse_module(parser)

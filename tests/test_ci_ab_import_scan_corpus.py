@@ -128,18 +128,121 @@ def test_corpus_filter_keeps_runtime_source_and_masks_real_handler_import(name):
 
 
 # urllib.parse is CPython's own file. These are the plain modules that it and
-# its imports (collections, functools, ipaddress, math, re, types, warnings) need.
+# its imports need. functools' direct RLock/get_ident calls are lowered by the
+# compiler, and _thread defines exit itself. Neither needs the threading/time
+# or site provider trees. ipaddress's regex compilation does not use an AST.
 PARSE_MODULES = """
     _contextvars _namespace _pcc_async _pcc_audit _pcc_frozendict _pcc_sentinel _pcc_type_alias
-    _py_warnings _sitebuiltins _sre _thread _types _typing _typing_forms _unicodedata_properties
-    _warnings collections functools ipaddress keyword linecache math operator re._casefix
-    re._compiler re._constants re._parser sys types typing unicodedata urllib.parse warnings
+    _py_warnings _sre _thread _types _typing _typing_forms _unicodedata_properties _warnings
+    collections functools ipaddress keyword linecache math operator re._casefix re._compiler
+    re._constants re._parser sys types typing unicodedata urllib.parse warnings
 """
 
+# No target clock port should be needed by this corpus. Exercise all targets
+# using the actual cross-target source discoverer, not the host's platform.
+PROVIDER_TARGETS = (
+    "x86_64-unknown-linux-gnu", "arm64-apple-darwin", "x86_64-pc-windows-msvc",
+)
 
+
+def test_parse_provider_elisions_have_real_source_and_dispatch_owners():
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+    from pcc.frontends.python import pipeline_import_policy
+
+    stdlib = ROOT / "pcc/stdlib"
+    functools = ast.parse((stdlib / "functools.py").read_text(encoding="utf-8"))
+    imported = {
+        (node.module, alias.name, alias.asname)
+        for node in ast.walk(functools)
+        if isinstance(node, ast.ImportFrom) and node.level == 0
+        for alias in node.names
+    }
+    for name in ("RLock", "get_ident"):
+        assert ("threading", name, None) in imported
+        assert pipeline_import_policy.native_builtin_import_from_owns("threading", name)
+        # Every real read of the binding is a direct call, not a class/value
+        # escaping to a caller that would need threading's compiled provider.
+        reads = [
+            node for node in ast.walk(functools)
+            if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
+        ]
+        call_funcs = [node.func for node in ast.walk(functools) if isinstance(node, ast.Call)]
+        assert reads and all(any(read is func for func in call_funcs) for read in reads)
+    assert closure._linked_provider_edges("functools", ["threading", "types"]) == ["types"]
+
+    thread = ast.parse((stdlib / "_thread.py").read_text(encoding="utf-8"))
+    index, exit_def = next(
+        (i, node) for i, node in enumerate(thread.body)
+        if isinstance(node, ast.FunctionDef) and node.name == "exit"
+    )
+    assert any(
+        isinstance(node, ast.Raise) and isinstance(node.exc, ast.Name) and node.exc.id == "SystemExit"
+        for node in exit_def.body
+    )
+    alias_index, = (
+        i for i, node in enumerate(thread.body)
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name)
+        and node.value.id == "exit" and any(
+            isinstance(target, ast.Name) and target.id == "exit_thread" for target in node.targets
+        )
+    )
+    assert index < alias_index
+    assert closure._linked_provider_edges("_thread", ["_pcc_site", "_types"]) == ["_types"]
+
+
+@pytest.mark.parametrize("source, expected", (
+    ("import ast\ncompile(ast.parse('x'), '', 'exec')\n", ["_pcc_tree"]),
+    ("import ast as myast\ncompile(myast.parse('x'), '', 'exec')\n", ["_pcc_tree"]),
+    ("from ast import parse\ncompile(parse('x'), '', 'exec')\n", ["_pcc_tree"]),
+    ("import _ast\ncompile(_ast.Module(), '', 'exec')\n", ["_pcc_tree"]),
+    ("import ast, builtins as b\nb.compile(ast.parse('x'), '', 'exec')\n", ["_pcc_tree"]),
+    ("import ast\nast.parse('x', optimize=1)\n", ["_pcc_tree"]),
+    ("import ast\ncompile('x', '', 'exec', flags=ast.PyCF_ONLY_AST)\n", ["_pcc_tree", "_pcc_tree"]),
+    ("import marshal\nmarshal.dumps(1)\n", ["_pcc_frozendict", "struct"]),
+    ("import unrelated\ntext = 'marshal'\n", []),
+))
+def test_named_provider_tree_and_import_markers_keep_original_edges(source, expected):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    assert closure._named_provider_edges("probe", source) == expected
+
+
+def test_a_longer_name_does_not_name_a_module():
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    # ipaddress reads attributes of a variable ``last`` and compiles a regex.
+    source = (ROOT / "pcc/stdlib/ipaddress.py").read_text(encoding="utf-8")
+    assert "last." in source and "re.compile(" in source
+    assert closure._named_provider_edges("ipaddress", source) == []
+    for suffix in (
+        "\nimport ast as myast\ncompile(myast.parse('x'), '', 'exec')\n",
+        "\nimport _ast\ncompile(_ast.Module(), '', 'exec')\n",
+        "\nfrom ast import parse\n",
+    ):
+        assert closure._named_provider_edges("ipaddress", source + suffix) == ["_pcc_tree"]
+
+
+def test_same_name_application_still_links_its_real_ast_provider(tmp_path):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    entry = tmp_path / "ipaddress.py"
+    entry.write_text(
+        "import ast as myast\nexec(compile(myast.parse('x = 1'), '', 'exec'))\n",
+        encoding="utf-8",
+    )
+    sources, modules = closure._prepare_multi_source_compile_closure(
+        [str(entry)], ["ipaddress"], recursive_stdlib=True, ir_scaffold_mode="on",
+        entry_module="ipaddress",
+    )
+    actual = dict(zip(modules, map(Path, sources)))
+    assert actual["ipaddress"].resolve() == entry.resolve()
+    assert actual["_pcc_tree"].resolve() == (ROOT / "pcc/stdlib/_pcc_tree.py").resolve()
+
+
+@pytest.mark.parametrize("target", PROVIDER_TARGETS, ids=("linux", "darwin", "windows"))
 @pytest.mark.parametrize("name", ("negative_n.py", "positive_n.py"))
 def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
-    name, tmp_path, monkeypatch,
+    name, target, tmp_path, monkeypatch,
 ):
     from pcc.frontends.python import pipeline
     from pcc.frontends.python import pipeline_dependency_closure as closure
@@ -187,15 +290,20 @@ def test_flattened_entry_reaches_real_top_level_and_owned_package_scans(
     monkeypatch.setattr(closure, "_without_attribute_error_handler_imports", record_filter)
     monkeypatch.setattr(closure, "_top_level_import_targets", record_top)
     monkeypatch.setattr(closure, "_package_import_targets", record_package)
-    sources, modules, recursive = pipeline._prepare_single_source_compile_closure(
-        str(entry), "pair1", emit_llvm_only=False, ir_scaffold_mode="on",
-        recursive_stdlib=False, python_library=False,
-    )
-    assert recursive is True
-    sources, modules = closure._prepare_multi_source_compile_closure(
-        sources, modules, recursive_stdlib=recursive, ir_scaffold_mode="on",
-    )
+    previous_platform = pipeline.select_provider_platform(target)
+    try:
+        sources, modules, recursive = pipeline._prepare_single_source_compile_closure(
+            str(entry), "pair1", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False,
+        )
+        assert recursive is True
+        sources, modules = closure._prepare_multi_source_compile_closure(
+            sources, modules, recursive_stdlib=recursive, ir_scaffold_mode="on",
+        )
+    finally:
+        pipeline.restore_provider_platform(previous_platform)
     actual = {name: Path(path).resolve() for path, name in zip(sources, modules)}
+    assert len(actual) == len(sources) == len(modules)
     assert actual == {
         "pair1": entry.resolve(),
         "urllib": (ROOT / "pcc/stdlib/urllib/__init__.py").resolve(),

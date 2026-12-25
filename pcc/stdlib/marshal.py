@@ -1,8 +1,10 @@
-"""CPython's ``marshal`` for data: the values that need no code object.
+"""CPython's ``marshal``.
 
 ``dumps`` writes format version 6 without back references, so CPython reads
 what it writes; ``loads`` reads every version, references included. A code
-object holds CPython bytecode, which a compiled program has no use for.
+object is the exception: that of source which ``compile`` read has pcc's own
+instructions (``stored`` in :mod:`_pcc_compile`), which CPython cannot read. A
+code object of CPython or of a compiled function is refused.
 
 ``struct`` is imported where a float is written or read, and the module of
 ``frozendict`` where one is read: a program has them when its own source names
@@ -13,12 +15,16 @@ version = 6
 
 _REF = 0x80
 _DEPTH = 2000
+# After the type byte of a code object; CPython has an argument count there.
+_OWN_CODE = b"\xff\xff\xff\xff"
 
 
 class _Writer:
-    def __init__(self, version):
+    def __init__(self, version, allow_code):
         self.parts = []
         self.version = version
+        self.binary = version > 1   # floats; those of code objects are text
+        self.allow_code = allow_code
 
     def size(self, count):
         if count > 0x7FFFFFFF:
@@ -59,7 +65,7 @@ class _Writer:
             self.value(value, depth)
 
     def real(self, value):
-        if self.version > 1:
+        if self.binary:
             import struct
             return struct.pack("<d", value)
         text = format(value, ".17g").encode("ascii")
@@ -81,10 +87,10 @@ class _Writer:
         elif kind is int:
             self.number(value)
         elif kind is float:
-            self.parts.append(b"g" if self.version > 1 else b"f")
+            self.parts.append(b"g" if self.binary else b"f")
             self.parts.append(self.real(value))
         elif kind is complex:
-            self.parts.append(b"y" if self.version > 1 else b"x")
+            self.parts.append(b"y" if self.binary else b"x")
             self.parts.append(self.real(value.real))
             self.parts.append(self.real(value.imag))
         elif kind is str:
@@ -114,7 +120,8 @@ class _Writer:
             # CPython writes the items in the order of their own encodings.
             written = []
             for item in value:
-                part = _Writer(self.version)
+                part = _Writer(self.version, self.allow_code)
+                part.binary = self.binary
                 part.value(item, depth)
                 written.append(b"".join(part.parts))
             self.parts.append(b"<" if kind is set else b">")
@@ -126,6 +133,18 @@ class _Writer:
             self.parts.append(b":")
             for item in (value.start, value.stop, value.step):
                 self.value(item, depth)
+        elif kind.__name__ == "code" and hasattr(kind, "co_code"):
+            if not self.allow_code:
+                raise ValueError("marshalling code objects is disallowed")
+            if not hasattr(value, "_ops"):
+                raise NotImplementedError("the code object of a compiled function cannot be marshalled")
+            from _pcc_compile import stored
+
+            self.parts.append(b"c" + _OWN_CODE)
+            binary = self.binary
+            self.binary = False
+            self.value(stored(value), depth)
+            self.binary = binary
         else:
             try:
                 data = memoryview(value).tobytes()
@@ -140,9 +159,10 @@ _END = object()
 
 
 class _Reader:
-    def __init__(self, read):
+    def __init__(self, read, allow_code):
         self.read = read
         self.seen = []
+        self.allow_code = allow_code
 
     def take(self, count):
         data = self.read(count)
@@ -275,25 +295,38 @@ class _Reader:
                 raise ValueError("bad marshal data (invalid reference)")
             return self.seen[index]
         if kind == b"c":
-            raise NotImplementedError("a compiled program cannot load a CPython code object")
+            if not self.allow_code:
+                raise ValueError("unmarshalling code objects is disallowed")
+            if self.take(4) != _OWN_CODE:
+                raise NotImplementedError("a compiled program cannot load a CPython code object")
+            try:
+                from _pcc_compile import restored
+            except ImportError:
+                raise NotImplementedError(
+                    "this program was compiled without what runs source; one that names exec has it") from None
+            values = self.item(depth)
+            try:
+                return self.keep(flagged, restored(values))
+            except (IndexError, TypeError, ValueError):
+                raise ValueError("bad marshal data (code object)") from None
         raise ValueError("bad marshal data (unknown type code)")
 
 
 def dumps(value, version=version, /, *, allow_code=True):
     """Return the bytes object that would be written to a file by dump()."""
-    writer = _Writer(version)
+    writer = _Writer(version, allow_code)
     writer.value(value, 0)
     return b"".join(writer.parts)
 
 
 def dump(value, file, version=version, /, *, allow_code=True):
     """Write the value on the open file."""
-    return file.write(dumps(value, version))
+    return file.write(dumps(value, version, allow_code=allow_code))
 
 
 def load(file, /, *, allow_code=True):
     """Read one value from the open file and return it."""
-    value = _Reader(file.read).value(0)
+    value = _Reader(file.read, allow_code).value(0)
     if value is _END:
         raise TypeError("NULL object in marshal data for object")
     return value
@@ -310,7 +343,7 @@ def loads(bytes, /, *, allow_code=True):
         position += count
         return part
 
-    value = _Reader(read).value(0)
+    value = _Reader(read, allow_code).value(0)
     if value is _END:
         raise TypeError("NULL object in marshal data for object")
     return value

@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 from pcc.frontends.python import source_answers as _source_answers
-from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES, SITE_BUILTIN_MODULES
+from pcc.frontends.python.builtin_function_values import (
+    PYTHON_BUILTIN_CLASSES,
+    SITE_BUILTIN_CALL_MODULES,
+    SITE_BUILTIN_MODULES,
+)
 from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.program_annotations import program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, VALUE_MODULES
 
@@ -172,7 +177,7 @@ def _source_import_lines(source: str, top_level_only: bool) -> list[tuple[str, b
 # One closure asks about the same source in up to nine passes. What a source
 # imports is a function of its text alone, so keep each answer; the callers
 # get copies.
-_IMPORT_SPECS: dict[tuple[bool, str], list[str]] = {}
+_IMPORT_SPECS: dict[tuple[str, str], list[str]] = {}
 _IMPORT_FROM_SPECS: dict[tuple[bool, str], list[tuple[str, list[str]]]] = {}
 _SCANS_KEPT = 1024
 
@@ -181,15 +186,15 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     """The modules that ``_scan_import_specs`` finds, scanned once per source."""
     if type(source) is not str:
         return _scan_import_specs(source, top_level_only)
-    key = (bool(top_level_only), source)
+    question = "imports" if top_level_only else "imports in any scope"
+    if program_reads_annotations():
+        question += " with annotations"
+    key = (question, source)
     kept = _IMPORT_SPECS.get(key)
     if kept is None:
         if len(_IMPORT_SPECS) >= _SCANS_KEPT:
             _IMPORT_SPECS.clear()
-        kept = _source_answers.answer(
-            "imports" if top_level_only else "imports in any scope", source,
-            lambda: _scan_import_specs(source, top_level_only),
-        )
+        kept = _source_answers.answer(question, source, lambda: _scan_import_specs(source, top_level_only))
         _IMPORT_SPECS[key] = kept
     return list(kept)
 
@@ -348,7 +353,7 @@ def _source_uses_type_union(source: str) -> bool:
     """
     if "|" not in source:
         return False
-    evaluated = reads_annotations(source) and "import annotations" not in source
+    evaluated = (reads_annotations(source) or program_reads_annotations()) and "import annotations" not in source
     for line in source.splitlines():
         at = line.find("|")
         while at >= 0:
@@ -457,7 +462,7 @@ def _source_typing_value_modules(source: str) -> list[str]:
                 found.append(VALUE_MODULES[name])
     if not spellings:
         return found
-    evaluated = reads_annotations(source) and "import annotations" not in source
+    evaluated = (reads_annotations(source) or program_reads_annotations()) and "import annotations" not in source
     marks_final = FINAL_MARK in source
     importing = False
     for line in text.splitlines():
@@ -836,6 +841,39 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     return False
 
 
+def _source_may_call_builtin(source: str, name: str) -> bool:
+    """Whether code of ``source``, not a string or a comment, calls the builtin
+    ``name``, or reads it where no parameter or variable of that name shows.
+    A module that defines or imports the name has its own."""
+    code = _source_import_discovery_text(source)
+    called = read = bound = False
+    end = 0
+    start = code.find(name)
+    while start >= 0:
+        end = start + len(name)
+        before = code[start - 1] if start > 0 else " "
+        after = code[end] if end < len(code) else " "
+        if (before.isalnum() or after.isalnum() or before == "_" or after == "_"
+                or before == "." and code[max(start - 9, 0):start] != "builtins."):
+            start = code.find(name, end)
+            continue
+        while end < len(code) and code[end] in " \t":
+            end += 1
+        following = code[end : end + 2]
+        head = code[code.rfind("\n", 0, start) + 1 : start].lstrip()
+        if head in ("def ", "class ", "async def ") or head.startswith(("import ", "from ")):
+            return False
+        if following.startswith("("):
+            called = True
+        elif (following.startswith(":") or following.startswith("=") and following != "=="
+                or head.startswith(("def ", "async def ", "for ")) or "lambda" in head):
+            bound = True
+        else:
+            read = True
+        start = code.find(name, end)
+    return called or read and not bound
+
+
 def _formatted_source_needs_evaluator(source):
     """Read the literal scan that produced the mask. Keep a conservative
     fallback if a caller replaced that scan or the cache was evicted."""
@@ -855,7 +893,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
-    the module of each builtin that site adds, such as ``exit``,
+    the module of each builtin that site adds, such as ``exit``, and ``pydoc``
+    for one that may call ``help``,
     ``pdb`` for one that calls ``breakpoint``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
@@ -885,6 +924,10 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     for name in SITE_BUILTIN_MODULES:
         if SITE_BUILTIN_MODULES[name] not in out and _source_names_builtin(source, (name,)):
             out.append(SITE_BUILTIN_MODULES[name])
+    for name in SITE_BUILTIN_CALL_MODULES:
+        if (SITE_BUILTIN_CALL_MODULES[name] not in out and _source_names_builtin(source, (name,))
+                and _source_may_call_builtin(source, name)):
+            out.append(SITE_BUILTIN_CALL_MODULES[name])
     if _source_names_builtin(source, ("breakpoint",)):
         out.append("_pcc_breakpoint")
         out.append("pdb")
@@ -894,7 +937,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if _source_uses_except_star(source):
         out.append("_pcc_exception_groups")
     if _source_uses_template_strings(source):
-        out.append("_templatelib")
+        # The second is for a copy or a pickle of a template.
+        out.extend(("_templatelib", "string.templatelib"))
     if _source_uses_async_generators(source):
         out.append("_pcc_async")
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:

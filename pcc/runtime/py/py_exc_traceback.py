@@ -2121,18 +2121,18 @@ def _frame_new_entry(slots, record, suspended: int) -> int:
     store_ptr(value, 0, py_int_from_i64(-1))
     if _tb_set_value(slots, _TB_FRAME, cstr("f_lasti")) != 0:
         return -1
-    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
-        # A generator of source that exec() runs. Only the evaluator knows
-        # its variables.
-        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
-    if _frame_set_namespaces(slots, desc, suspended) != 0:
-        return -1
     generator = _record_generator(record)
     if ptr_is_null(generator) != 0:
         generator = global_load_ptr("py_None")
     py_incref(generator)
     store_ptr(value, 0, generator)
     if _tb_set_value(slots, _TB_FRAME, cstr("f_generator")) != 0:
+        return -1
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 2:
+        # A generator of source that exec() runs. Only the evaluator knows
+        # its variables.
+        return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
+    if _frame_set_namespaces(slots, desc, suspended) != 0:
         return -1
     return _tb_set_slot(slots, _TB_FRAME, cstr("f_back"), _TB_CHAIN)
 
@@ -2170,8 +2170,8 @@ def py_sys_getframe(depth: int):
 
 @c_abi_export("py_frame_suspended")
 def py_frame_suspended(descriptor, line: int, generator):
-    """NEW frame object of ``generator``, or a coroutine, that is not running,
-    at ``line`` or, for 0, at its first line. It has no f_back. For source
+    """NEW frame object of ``generator``, or a coroutine, that this thread
+    does not run, at ``line`` or, for 0, at its first line. It has no f_back. For source
     that exec() runs, ``line`` is one of the evaluator."""
     if load_i64(descriptor, _FRAME_DESC_IS_MODULE) == 2:
         line = 0

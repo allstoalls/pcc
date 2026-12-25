@@ -20,19 +20,26 @@ export graph and records on each base class the names a subclass may bind
 ``exec`` of a source that is known only when the program runs can subclass
 any class and bind any name. So can a source file that a loader or an import
 runs (pipeline_import_links.py).
+
+``class Both(first, second)`` over values, and ``type(name, bases, {})``, put
+two classes together that the program's text does not relate. Either can
+find a method of the other first, and the second keeps its fields after
+those of the first (FIELDS_MOVE).
 """
 from __future__ import annotations
 
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG
 from pcc.frontends.python.codegen.class_override_index import (
-    INNER_MOVED_FIELDS, INNER_SUBCLASS_NAMES, export_class_index, export_class_parents,
+    FIELDS_MOVE, INNER_MOVED_FIELDS, INNER_SUBCLASS_NAMES, export_class_index,
+    export_class_parents,
 )
 from pcc.frontends.python.pipeline_import_links import changes_sys_path, linked_import_modules
 from pcc.frontends.python.private_names import mangle_private_name
+from pcc.frontends.python.py_lex import LexError
 from pcc.frontends.python.py_parse import (
-    _Assign, _AugAssign, _Attr, _Await, _BinOp, _BoolOp, _Call, _ClassDef, _Dict, _Expr, _For,
+    ParseError, _Assign, _AugAssign, _Attr, _Await, _BinOp, _BoolOp, _Call, _ClassDef, _Dict, _Expr, _For,
     _FuncDef, _If, _List, _Name, _Return, _Starred, _Str, _Subscript, _Ternary, _Try, _Tuple,
-    _While, _With,
+    _While, _With, parse,
 )
 
 ANY = "*"
@@ -201,7 +208,9 @@ def _body_names(cls):
 
 def _base_path(expr, aliases) -> str:
     """The dotted name of a base through the module's imports, its bare name
-    when no import binds it, or "" for a value."""
+    when no import binds it, "" for a value or ANY for one that holds bases."""
+    if type(expr) is _Starred:
+        return ANY
     if type(expr) is _Subscript:
         expr = expr.obj
     names = []
@@ -251,7 +260,7 @@ def _call_row(call, module_name, aliases, library):
         name = MAYBE
     else:
         return None
-    paths = [""]
+    paths = [ANY]
     if type(bases) is _Tuple:
         paths = [_base_path(base, aliases) for base in bases.elems]
     names = [ANY]
@@ -268,7 +277,7 @@ def _call_row(call, module_name, aliases, library):
             names.append(text)
             if type(value) in (_Call, _Name, _Attr):
                 shadows.append(text)
-    if names == [ANY] and "" in paths and library:
+    if names == [ANY] and ("" in paths or ANY in paths) and library:
         # A library's own class factory (types.new_class). Whether a program
         # hands it one of its classes shows where the program calls it.
         return None
@@ -318,6 +327,31 @@ def subclass_rows(raw_mod, module_name: str, aliases: dict, library: bool, sourc
     return rows
 
 
+def needs_class_graph(src_path: str) -> bool:
+    """Whether a program of one module makes a class over a base that its text
+    does not name. Only a compile with a class graph guards against that one."""
+    try:
+        with open(src_path, "r", encoding="utf-8") as file:
+            source = file.read()
+        if "class " not in source:
+            return False
+        raw_mod = parse(source, filename=src_path)
+    except (OSError, UnicodeDecodeError, LexError, ParseError):
+        # The compile itself reports it.
+        return False
+    known = set(_BUILTIN_BASES)
+    for stmt in raw_mod.body:
+        if type(stmt) is _ClassDef:
+            known.add(stmt.name)
+    for _module, name, paths, _bound, _shadows in subclass_rows(raw_mod, "", {}, False, source):
+        if name in ("", MAYBE):
+            return True
+        for path in paths:
+            if path not in known:
+                return True
+    return False
+
+
 class _Graph:
     """The export classes and, per class, its ancestors and bound names."""
 
@@ -351,6 +385,28 @@ class _Graph:
                 for method in info.get("methods", ()):
                     found.add(method["name"])
             self.resolved[key] = found
+        return found
+
+    def name_owners(self):
+        """The classes that bind each method or class attribute name."""
+        owners = {}
+        for key, info in self.records.items():
+            for name in info.get("attribute_names", ()):
+                owners.setdefault(name, []).append(key)
+            for method in info.get("methods", ()):
+                owners.setdefault(method["name"], []).append(key)
+        return owners
+
+    def names_beside(self, key, owners):
+        """The names an instance of the class finds that a class neither above
+        nor below it binds as well."""
+        lineage = self.lineage(key)
+        found = set()
+        for name in self.resolved_names(key):
+            for owner in owners[name]:
+                if owner not in lineage and key not in self.lineage(owner):
+                    found.add(name)
+                    break
         return found
 
     def bases(self, module_name, path, inner, visiting):
@@ -395,6 +451,7 @@ def publish_inner_subclasses(native_exports, rows) -> None:
     moved = {}
     everywhere = set()
     everywhere_moved = set()
+    joined = False
     for module_name, class_name, paths, bound, shadows in rows:
         known = []
         any_base = False
@@ -410,6 +467,8 @@ def publish_inner_subclasses(native_exports, rows) -> None:
                 continue
             everywhere.update(bound)
             everywhere_moved.update(shadows)
+            if ANY in paths or len(paths) > 1:
+                joined = True
         family = set()
         for _later, keys in known:
             for key in keys:
@@ -434,12 +493,16 @@ def publish_inner_subclasses(native_exports, rows) -> None:
                         moved.setdefault(member, set()).update(shadows)
                 if not later:
                     first.update(lineage)
+    owners = graph.name_owners() if joined else {}
     for key, info in graph.records.items():
         found = names.get(key, set())
-        if everywhere and not key.startswith(_COMPILER_PACKAGES):
+        if (everywhere or joined) and not key.startswith(_COMPILER_PACKAGES):
             found = found | (graph.resolved_names(key) & everywhere)
             if ANY in everywhere:
                 found.add(ANY)
+            elif joined:
+                found.update(graph.names_beside(key, owners))
+                found.add(FIELDS_MOVE)
         if found:
             info[INNER_SUBCLASS_NAMES] = tuple(sorted(found))
         fields = moved.get(key, set()) | (everywhere_moved - {ANY})

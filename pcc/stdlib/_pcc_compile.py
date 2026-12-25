@@ -21,7 +21,7 @@ from _pcc_symbols import (
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
     "expression", "statement", "with_statement", "pattern", "target", "remove", "jump_if", "generate",
-    "check_subscript", "_number", "_constant_key", "_folded", "_count_items",
+    "check_subscript", "_number", "_constant_key", "_folded", "_count_items", "stored", "restored",
 )
 
 UNBOUND = object()
@@ -168,6 +168,8 @@ FAKE_GLOBALS = 107
 BIND_READER = 108
 LAZY_IMPORT = 109
 CONVERT = 110
+MAKE_INTERPOLATION = 111
+MAKE_TEMPLATE = 112
 
 _LEAVE = (JUMP, RETURN, RAISE, RERAISE)
 
@@ -534,6 +536,102 @@ def _same_constants(first, second):
 
 Code = code
 
+# The fields of a code object that marshal writes as they are.
+_STORED = (
+    "_name", "_qualname", "_first", "_shift", "_flags", "_argcount", "_posonly", "_kwonly", "_parameters",
+    "_names", "_varnames", "_cellvars", "_freevars", "_data", "_size", "_cells", "_shown", "_slot_names",
+    "_guarded", "_comprehensions", "_loops", "_repeats",
+)
+
+
+def stored(code, filename=None):
+    """The values that marshal writes for ``code``: its fields, its
+    instructions and constants, those of the code objects inside, and its
+    file unless that is ``filename``."""
+    consts = []
+    inside = []
+    for value in code._consts:
+        if type(value) is Code:
+            inside.append((len(consts), stored(value, code._filename)))
+            value = None
+        consts.append(value)
+    numbers = []
+    line = 0
+    for op, arg, place in zip(_unmarked(code), code._args, code._places):
+        numbers.append(op)
+        numbers.append(arg)
+        if place[0] < 0:
+            numbers.append(-1)
+        else:
+            step = place[0] - line
+            numbers.append(step * 2 if step >= 0 else 1 - step * 2)
+            line = place[0]
+            numbers.append(place[1] - line)
+            numbers.append(place[2])
+            numbers.append(place[3])
+    return (tuple([getattr(code, name) for name in _STORED]), _packed(numbers), tuple(consts), tuple(inside),
+            None if code._filename == filename else code._filename)
+
+
+def restored(values, filename=""):
+    """The code object that ``stored`` made ``values`` of."""
+    fields, instructions, consts, inside, own = values
+    code = Code()
+    for name, value in zip(_STORED, fields, strict=True):
+        setattr(code, name, value)
+    code._filename = filename = filename if own is None else own
+    code._consts = list(consts)
+    for index, value in inside:
+        code._consts[index] = restored(value, filename)
+    numbers = _unpacked(instructions)
+    ops = code._ops
+    args = code._args
+    places = code._places
+    line = 0
+    at = 0
+    while at < len(numbers):
+        ops.append(numbers[at])
+        args.append(numbers[at + 1])
+        step = numbers[at + 2]
+        if step < 0:
+            places.append((-1, -1, -1, -1))
+            at += 3
+            continue
+        line += (1 - step) // 2 if step & 1 else step // 2
+        places.append((line, line + numbers[at + 3], numbers[at + 4], numbers[at + 5]))
+        at += 6
+    return code
+
+
+def _packed(numbers):
+    """The numbers in groups of seven bits, the lowest group first. All of a
+    number's bytes but the last have the highest bit set. The numbers begin
+    at -1, so each is stored as one more."""
+    data = bytearray()
+    for number in numbers:
+        number += 1
+        if number < 0:
+            raise ValueError("unmarshallable object")
+        while number > 127:
+            data.append(number & 127 | 128)
+            number >>= 7
+        data.append(number)
+    return bytes(data)
+
+
+def _unpacked(data):
+    numbers = []
+    number = 0
+    shift = 0
+    for byte in data:
+        if byte > 127:
+            number |= (byte & 127) << shift
+            shift += 7
+        else:
+            numbers.append((number | byte << shift) - 1)
+            number = shift = 0
+    return numbers
+
 
 class _Label:
     def __init__(self):
@@ -548,6 +646,10 @@ def _constant_key(value):
         return kind, value
     if kind is tuple:
         return kind, tuple([_constant_key(item) for item in value])
+    if kind is frozenset:
+        return kind, frozenset([_constant_key(item) for item in value])
+    if kind is slice:
+        return kind, _constant_key((value.start, value.stop, value.step))
     if kind is float or kind is complex:
         return kind, repr(value)
     return kind, id(value)
@@ -1045,7 +1147,12 @@ class _Compiler:
 
     def begin_annotations(self, node):
         self.unit.argument_counts = (1, 1, 0)
+        with_values = _Label()
         self.emit(FAKE_GLOBALS, 0, node)
+        self.jump(JUMP_IF_FALSE, with_values, node)
+        self.emit(LOAD_FAST, 0, node)
+        self.emit(RETURN, 0, node)
+        self.mark(with_values)
 
     def end_annotations(self, node, flags):
         self.emit(RETURN, 0, node)
@@ -1964,7 +2071,8 @@ class _Compiler:
             self.mark(end)
         elif kind is ast.JoinedStr:
             self.expressions(node.values)
-            self.emit(JOIN, len(node.values), node)
+            if len(node.values) != 1:
+                self.emit(JOIN, len(node.values), node)
         elif kind is ast.FormattedValue:
             self.expression(node.value)
             if node.conversion != -1:
@@ -2014,9 +2122,45 @@ class _Compiler:
         elif kind is ast.Starred:
             self.fail("can't use starred expression here", node)
         elif kind is ast.TemplateStr:
-            unsupported("template strings")
+            self.template(node)
+        elif kind is ast.Interpolation:
+            self.expression(node.value)
+            if node.format_spec is not None:
+                self.expression(node.format_spec)
+            if node.conversion not in (-1, 115, 114, 97):
+                raise SystemError("Unrecognized conversion character " + str(node.conversion))
+            self.emit(MAKE_INTERPOLATION, (
+                node.str, None if node.conversion == -1 else chr(node.conversion),
+                node.format_spec is not None), node)
         else:
             raise SystemError("unknown expression " + kind.__name__)
+
+    def template(self, node):
+        """The strings of ``t"..."``, an empty one between two interpolations,
+        then the interpolations."""
+        strings = 0
+        after_string = False
+        for value in node.values:
+            if type(value) is ast.Interpolation:
+                if not after_string:
+                    self.constant("", node)
+                    strings += 1
+                after_string = False
+            else:
+                self.expression(value)
+                strings += 1
+                after_string = True
+        if not after_string:
+            self.constant("", node)
+            strings += 1
+        self.emit(BUILD_TUPLE, strings, node)
+        count = 0
+        for value in node.values:
+            if type(value) is ast.Interpolation:
+                self.expression(value)
+                count += 1
+        self.emit(BUILD_TUPLE, count, node)
+        self.emit(MAKE_TEMPLATE, 0, node)
 
     def jump_if(self, node, label, wanted):
         """Jump to ``label`` if the truth of ``node`` is ``wanted``."""
@@ -2859,10 +3003,6 @@ def _number(node):
     if type(node) is ast.Constant and type(node.value) in (int, float, complex):
         return node.value
     return None
-
-
-def unsupported(what):
-    raise NotImplementedError("compile(), eval() and exec() do not support " + what + " yet")
 
 
 def compile_tree(tree, filename, flags, optimize, warn):

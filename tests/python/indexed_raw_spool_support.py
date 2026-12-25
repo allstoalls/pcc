@@ -174,7 +174,7 @@ def scan_raw_module(path, expected_size, expected_sha256=None, *,
 
 def read_raw_spool(dump, record, binary, read_bounded, *, expected_target=None, expected_passes=()):
     assert record.get("indexed_retention_format") == MODE
-    files = inventory_dump(dump)
+    files = inventory_dump(dump, raw_spool=True)
     assert "indexed-capture-failed" not in files, "MISSING: poisoned raw spool"
     assert "invocation.json" in files and "link.json" in files, "MISSING: raw spool completion"
     sizes = {name: path.stat().st_size for name, path in files.items()}
@@ -386,7 +386,7 @@ def verify_raw_two_root(spool, marker, opposite, source_sha256):
         assert spool.invocation["modules"][selected[0]]["source_sha256"] == source_sha256
         assert len(probes) == 1 and probes[0][0] == selected[0], "expected exactly one corresponding probe"
     # Detect changed metadata, output or input bytes during semantic replay.
-    assert set(inventory_dump(spool.dump)) == set(files)
+    assert set(inventory_dump(spool.dump, raw_spool=True)) == set(files)
     for name, row in files.items():
         assert row["sha256"] == _digest_file(spool.dump / name, row["bytes"])
     assert spool.link["binary_sha256"] == _digest_file(spool.binary, spool.link["binary_bytes"])

@@ -1,0 +1,80 @@
+"""A vector call's keyword values: what the mask owns is released once."""
+from pathlib import Path
+
+import pytest
+
+from pcc.proof import extract_keyword_words as extract
+from pcc.proof.session import CheckError, Session
+from tests.proof.support import confirm_natively
+
+PROOF = Path(extract.__file__).parent
+
+OWNED = 'owned = owned | (1 << index)'
+FINISH = '''    index: int = 0
+    while index < _VECTOR_FRAME_MAX_ARGS:
+        if (owned & (1 << index)) != 0:
+            pcc_gc_store_root(ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE), null())
+        index = index + 1
+'''
+REFUSE = '''    index = given
+    while index < arity:
+        word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
+        if (owned & (1 << index)) != 0:
+            pcc_gc_store_root(word, null())
+        index = index + 1
+'''
+
+
+def altered(old, new):
+    text = extract.SOURCE.read_text(encoding='utf-8')
+    assert text.count(old) == 1, (old, text.count(old))
+    return text.replace(old, new)
+
+
+def test_the_projection_is_current():
+    assert (PROOF / 'keyword_words_source.py').read_text() == extract.translate()
+
+
+def test_the_theorems_check():
+    proof = str(PROOF / 'keyword_words.py')
+    Session().check_file(proof)
+    confirm_natively(proof)
+
+
+@pytest.mark.parametrize('old,new', [
+    (OWNED, 'owned = owned | (1 << index + 1)'),
+    (FINISH, FINISH.replace('index: int = 0', 'index: int = 1')),
+    (FINISH, FINISH.replace('_SLOT + index)', '_SLOT + (index + 1))')),
+    (FINISH, FINISH.replace('1 << index)', '1 << index + 1)')),
+    (FINISH, FINISH.replace('index = index + 1', 'index = index + 2')),
+    ('_VECTOR_FRAME_MAX_ARGS = 8', '_VECTOR_FRAME_MAX_ARGS = 7'),
+    (REFUSE, REFUSE.replace('index = given', 'index = given + 1')),
+    (REFUSE, REFUSE.replace('_SLOT + index)', '_SLOT + (index + 1))')),
+    (REFUSE, REFUSE.replace('1 << index)', '1 << 0)')),
+    (REFUSE, REFUSE.replace('index = index + 1', 'index = index + 2')),
+])
+def test_a_wrong_release_has_no_proof(old, new):
+    generated = extract.translate(altered(old, new))
+    assert generated != extract.translate()
+    session = Session()
+    session._check_source('<altered vector call>', 'pcc.proof.keyword_words_source', generated)
+    with pytest.raises(CheckError) as error:
+        session.load('pcc.proof.keyword_words')
+    assert Path(error.value.path).name == 'keyword_words.py'
+
+
+@pytest.mark.parametrize('old,new', [
+    (REFUSE, ''),
+    (OWNED, 'owned = 1 << index'),
+    ('''            taken = taken + 1
+            ''' + OWNED, '            taken = taken + 1'),
+    (FINISH, FINISH.replace('!= 0', '== 0')),
+    ('''    if owned != 0:
+        _vector_finish_owned(frame, owned, entry_name, result)
+''', ''),
+    ('given > arity - (shape >> 8) or arity > _VECTOR_FRAME_MAX_ARGS', 'given > arity - (shape >> 8)'),
+    ('_VECTOR_FRAME_ARGS_SLOT = 1', '_VECTOR_FRAME_ARGS_SLOT = 0'),
+])
+def test_other_changes_are_refused(old, new):
+    with pytest.raises(extract.Unsupported, match='unsupported keyword word source'):
+        extract.translate(altered(old, new))

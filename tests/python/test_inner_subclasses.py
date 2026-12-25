@@ -4,13 +4,14 @@ A base class calls ``self.handle()``. The subclass that defines ``handle`` can
 be in another module and in a function, a class body or an ``if`` block, or
 come from ``type()``, a metaclass call or ``exec``.
 """
+import re
 import subprocess
 import sys
 import textwrap
 
 import pytest
 
-from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
+from pcc.frontends.python.inner_subclasses import needs_class_graph, publish_inner_subclasses
 from pcc.frontends.python.pipeline_closed_world import _closed_world_raw_module_attribute_writes
 from pcc.frontends.python.py_parse import parse
 
@@ -131,6 +132,17 @@ def test_a_base_that_is_a_value_can_be_any_class():
     assert facts["Base"][0] == facts["Stream"][0] == facts["Other"][0] == ("handle",)
 
 
+@pytest.mark.parametrize("paths", (["given", "taken"], ["other.Other", "given"], ["*"]))
+def test_two_bases_that_are_values_can_be_any_two_classes(paths):
+    facts = published(("m", "Local", paths, [], []))
+    # Of the names both have; the later base keeps its fields after the first's.
+    assert facts["Base"] == ((".", "handle"), ())
+    assert set(facts["Other"][0]) >= {".", "handle"}
+    assert facts["Stream"] == ((".", "handle"), ())
+    source = "def join(first, *rest):\n    class Joined(first, *rest): pass\n    return type('J', rest, {})"
+    assert [row[2] for row in rows(source)] == [["first", "*"], ["*"]]
+
+
 def test_a_base_defined_inside_the_same_module_is_followed():
     facts = published(("m", "Middle", ["base.Base"], ["setup"], []),
                       ("m", "Leaf", ["Middle"], ["handle"], []))
@@ -141,6 +153,52 @@ def test_a_base_defined_inside_the_same_module_is_followed():
 def test_a_call_that_may_make_a_class_needs_a_known_base():
     assert published(("m", "?", ["given"], ["handle"], ["handle"]))["Other"] == ((), ())
     assert published(("m", "?", ["other.Other"], ["handle"], []))["Other"] == (("handle",), ())
+
+
+@pytest.mark.parametrize("source, needed", (
+    ("class A: pass\ndef f(base):\n    class B(base): pass", True),
+    ("class A: pass\nB = type('B', (A,), {'f': print})", True),
+    ("class A: pass\ndef f():\n    class B(A): pass\n    class C(Exception): pass", False),
+    ("class A: pass\nprint(type(A()))", False),
+    ("class A: pass\nclass B(A: pass", False),
+    ("def f(base): return type('B', (base,), {})", False),
+))
+def test_one_module_takes_the_class_graph_for_an_unnamed_base(tmp_path, source, needed):
+    from pcc.frontends.python import pipeline
+    path = tmp_path / "one.py"
+    path.write_text(source)
+    assert needs_class_graph(str(path)) is needed
+    found = pipeline._prepare_single_source_compile_closure(
+        str(path), "one", emit_llvm_only=False, ir_scaffold_mode="on", recursive_stdlib=False,
+        python_library=False)
+    assert found[2] is needed
+
+
+@pytest.mark.parametrize("bases, guarded", (("first, second", True), ("second", False)))
+def test_methods_find_the_fields_that_a_joined_class_moved(tmp_path, bases, guarded):
+    from pcc.frontends.python.pipeline import compile_python
+    source = tmp_path / "fields.py"
+    source.write_text(textwrap.dedent(f"""
+        class Right:
+            def __init__(self, right):
+                self.right = right
+                self.count = 0
+            def show(self):
+                self.count += 1
+                return str(self.right) + str(len(self.right))
+        def joined(first, second):
+            class Joined({bases}): pass
+            return Joined
+        print(joined(object, Right)("r").show())
+        """))
+    target = tmp_path / "fields.ll"
+    compile_python(str(source), str(target), emit_llvm_only=True, recursive_stdlib=True)
+    called = set(re.findall(r"call[^@\n]*@(py_instance_\w+_field\w*|py_class_mark_open_fields)\(", target.read_text()))
+    if guarded:
+        assert called == {"py_instance_get_field_named", "py_instance_assign_field_named",
+                          "py_class_mark_open_fields"}
+    else:
+        assert called == {"py_instance_get_field", "py_instance_assign_field"}
 
 
 def test_source_known_at_run_time_leaves_the_compiler_closed():
@@ -248,6 +306,30 @@ print(p.show_right())
 p.set(3)
 """
 
+_JOINED = """
+from inner_bases import Left, Right, Shape
+
+class First:
+    def __init__(self):
+        self.zero = 0
+    def value(self): return self.zero + 5
+def joined(first, second, *more):
+    class Joined(first, second, *more): pass
+    return Joined
+def typed(name, *bases):
+    return type(name, bases, {})
+for made in joined(Left, Right), typed("Typed", Left, Right), joined(Left, Shape, Right):
+    b = made("l")
+    Right.__init__(b, "r")
+    print(b.show_left(), b.show_right(), sorted(vars(b).items()))
+    b.set("new")
+    print(b.left, b.right, b.show_left(), b.show_right())
+for made in joined(First, Shape), joined(Shape, First), typed("Again", joined(First, Left), Shape):
+    s = made()
+    First.__init__(s)
+    print(s.value(), s.total(), s.show(), s.zero)
+"""
+
 _SOURCES = """
 from html.parser import HTMLParser
 from inner_bases import Right, Shape, Stream, total
@@ -288,12 +370,12 @@ print(Right("plain").show_right())
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("program", ("statements", "sources"))
+@pytest.mark.parametrize("program", ("statements", "sources", "joined"))
 def test_inner_subclasses_match_cpython(tmp_path, threaded_pcc_runtime_archive, program):
     from pcc.frontends.python.pipeline import compile_python
     (tmp_path / "inner_bases.py").write_text(_BASES)
     source = tmp_path / (program + ".py")
-    source.write_text(_STATEMENTS if program == "statements" else _SOURCES)
+    source.write_text({"statements": _STATEMENTS, "sources": _SOURCES, "joined": _JOINED}[program])
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
     binary = tmp_path / (program + ".bin")

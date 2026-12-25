@@ -110,6 +110,21 @@ def test_import_scan_pulls_in_sitebuiltins_only_for_the_names():
     assert _source_names_builtin("exit == 1\n", names)
 
 
+def test_import_scan_links_pydoc_for_a_call_of_help():
+    from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
+
+    def linked(source):
+        return "pydoc" in _iter_source_import_specs(source, top_level_only=False)
+
+    for source in ("help(3)\n", "show = help\n", "import builtins\nbuiltins.help(3)\n",
+                   "def f(help=None):\n    pass\nhelp(f)\n"):
+        assert linked(source), source
+    for source in ("exit()\n", "# help(3)\n", "print('help(3)')\n", "parser.add(help='x')\nself.help(3)\n",
+                   "def option(help):\n    return add(help=help)\n", "def help(x): pass\nhelp(3)\n",
+                   "from x import help\nhelp(3)\n", "def f(help: str):\n    g(help)\n"):
+        assert not linked(source), source
+
+
 def _run_both(tmp_path, name, program):
     from pcc.frontends.python.pipeline import compile_python
 

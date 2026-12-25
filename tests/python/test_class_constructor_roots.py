@@ -81,7 +81,8 @@ class _C3Memory(_Memory):
                          and any(isinstance(target, ast.Name) and target.id in ("_STRUCTSEQ_CLASS_FLAG", "_ABC_MANAGED_CLASS_FLAG",
                                                                                       "_FROZENSET_CLASS_TAG",
                                                                                       "_STORES_MAY_HOOK", "_HAS_SUBCLASS",
-                                                                                      "_FIELD_MAY_BE_DESCRIPTOR", "_HAS_DATA_DESCRIPTOR")
+                                                                                      "_FIELD_MAY_BE_DESCRIPTOR", "_HAS_DATA_DESCRIPTOR",
+                                                                                      "_FIELDS_MOVED")
                                  for target in node.targets)]
         exec(compile(ast.Module(body=functions,type_ignores=[]),str(PORT),"exec"),self.namespace)
         dispatch = PORT.with_name("py_obj_ops_dispatch.py")

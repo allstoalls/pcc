@@ -521,16 +521,21 @@ def py_tuple_from_splat(seq):
 
 @c_abi_export("py_tuple_loop_source")
 def py_tuple_loop_source(value):
-    """NEW exact tuple holding what a loop over a value typed ``tuple`` visits.
+    """NEW exact tuple of what iterating over ``value`` gives: what a loop over
+    a value typed ``tuple`` visits, and the arguments of a call ``f(*value)``.
 
     An exact tuple is retained. An instance of a subclass, such as a
     namedtuple, has another layout and may define __iter__: it is iterated.
     """
     if ptr_is_null(value) != 0:
         return null()
-    if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
-        py_incref(value)
-        return value
+    if is_tagged_int(value) == 0:
+        tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if tag == PY_TYPE_TUPLE:
+            py_incref(value)
+            return value
+        if tag == PY_TYPE_LIST:
+            return _tuple_from_list(value)
     return _tuple_from_iterable(value)
 
 

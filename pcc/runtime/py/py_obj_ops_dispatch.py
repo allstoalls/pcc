@@ -6349,8 +6349,11 @@ def _execution_attribute(o, name, created, running, suspended, closed, state: in
         if ptr_is_null(descriptor) != 0:
             return null()
         if state == 1:
-            # On the stack of the thread that runs it: nothing for another one.
-            return py_frame_running(body)
+            frame = py_frame_running(body)
+            if ptr_is_null(frame) == 0 or py_err_occurred() != 0:
+                return frame
+            # Another thread runs it, and only that one can read its records.
+            # The line is that of its last suspension, or the first one.
         return py_frame_suspended(descriptor, 0 if state == 0 else py_gen_line(body), o)
     waits_for = cstr("yieldfrom") if ptr_eq(body, o) != 0 else cstr("await")
     if strcmp(name, waits_for) == 0:

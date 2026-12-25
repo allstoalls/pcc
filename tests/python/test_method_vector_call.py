@@ -3,12 +3,12 @@
 `obj.name(args)` on a receiver the compiler cannot type loads the method
 and calls `py_obj_call_method`. That built `(self,) + args` and ran the
 generic call protocol (pins, frame, signature binding) before the tuple
-adapter unpacked it again. A function whose formals are plain positional
-parameters now carries a `{entry, arity}` descriptor in its vectorcall word;
-at exactly that arity the runtime passes a registered root frame
-`[inner captures, self, args...]` to the vector entry instead. Every other
-shape -- defaults filled in, keyword-only or variadic formals, more than
-eight positional values, roles, bound receivers -- keeps the tuple path.
+adapter unpacked it again. A function without `*args` and `**kwargs` now
+carries an `{entry, shape}` descriptor in its vectorcall word; the runtime
+passes a registered root frame `[inner captures, self, args...]` to the vector
+entry instead. Defaults, keywords and bound methods are tested in
+test_general_vector_call.py. Every other shape -- variadic formals, more than
+eight formals, roles -- keeps the tuple path.
 
 The semantic programs are compared with CPython under the single collector.
 The allocation probe shows the per-call `(self,) + args` tuple is gone.
@@ -27,6 +27,7 @@ from pcc.frontends.python.codegen.user_function_lowering import (
     NATIVE_VECTOR_CAPTURES_SLOT,
     NATIVE_VECTOR_MAX_ARGS,
     native_vector_arity,
+    native_vector_shape,
 )
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.py_ast import Arg
@@ -174,17 +175,17 @@ class Box:
     def mix(self, a, b):
         return self.value + a + b
 
-    def mix_keyword_only(self, a, b, *, c=0):
-        return self.value + a + b + c
+    def mix_any(self, a, *rest):
+        return self.value + a + rest[0]
 
 
-def run(items, rounds, keyword_only):
+def run(items, rounds, variadic):
     total = 0
     r = 0
     while r < rounds:
         for item in items:
-            if keyword_only:
-                total += item.mix_keyword_only(r, 1)
+            if variadic:
+                total += item.mix_any(r, 1)
             else:
                 total += item.mix(r, 1)
         r += 1
@@ -195,9 +196,9 @@ def main():
     items = [Box(1), Box(2), Box(3), Box(4)]
     run(items, 10, 0)
     run(items, 10, 1)
-    for label, keyword_only in (("VECTOR", 0), ("TUPLE", 1)):
+    for label, variadic in (("VECTOR", 0), ("TUPLE", 1)):
         before = allocation_count()
-        total = run(items, 2500, keyword_only)
+        total = run(items, 2500, variadic)
         after = allocation_count()
         print(label, total, (after - before) / 10000.0)
 
@@ -219,6 +220,17 @@ def test_vector_arity_admits_only_plain_positional_formals():
     assert native_vector_arity(_formals(*["pos"] * (NATIVE_VECTOR_MAX_ARGS + 1))) is None
     for kind in ("kw_only", "*args", "**kwargs"):
         assert native_vector_arity(_formals("pos", kind)) is None
+
+
+def test_a_vector_shape_counts_the_keyword_only_formals():
+    assert native_vector_shape(()) == 0
+    assert native_vector_shape(_formals("pos", "pos_only", "pos")) == 3
+    assert native_vector_shape(_formals("pos", "kw_only", "kw_only")) == 3 + 2 * 256
+    assert native_vector_shape(_formals("kw_only")) == 1 + 256
+    assert native_vector_shape(_formals(*["kw_only"] * (NATIVE_VECTOR_MAX_ARGS + 1))) is None
+    for kind in ("*args", "**kwargs"):
+        assert native_vector_shape(_formals("pos", kind)) is None
+    assert native_vector_shape(_formals("pos", "*args", "kw_only")) is None
 
 
 def test_borrowing_requires_a_synchronous_pointer_abi(tmp_path):

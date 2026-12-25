@@ -28,6 +28,26 @@ from pcc.backend.self_backend_indexed_codec import (
 def main():
     assert sys.implementation.name == "pcc"
     root = sys.argv[1]
+    if sys.argv[2] == "raw-inventory":
+        assert len(receipts._entries(root)) == 258
+        print("INDEXED_RAW_INVENTORY_OK")
+        return
+    if sys.argv[2] == "raw-count":
+        count = int(sys.argv[3])
+        source = os.path.join(root, "source.py")
+        dump = os.path.join(root, "dump")
+        invocation = receipts.begin_invocation([source] * count,
+                                               ["module_" + str(i) for i in range(count)])
+        if count == 64:
+            assert invocation is not None and invocation["count"] == 64
+            assert len(receipts._entries(dump)) == 1
+        else:
+            assert count == 65 and invocation is None
+            failure = receipts._read_json(os.path.join(dump, "indexed-capture-failed"))
+            assert failure["reason"] == "module_inventory_limit"
+            assert failure["inventory_count"] == 4 * count + 2
+        print("INDEXED_RAW_COUNT_OK")
+        return
     if sys.argv[2] == "inventory":
         refused = False
         try:
@@ -280,3 +300,33 @@ def test_indexed_receipts_execute_owned_protocol_five_gc(
         assert raw_link["mode"] == "raw-spool-v1"
         raw_record = {**record, "indexed_retention_format": "raw-spool-v1"}
         assert read_first_recorded_failure(raw_dump, raw_record)["stage"] == "retained-hash"
+        # Execute the actual native directory intrinsics and invocation bounds
+        # for both edges of the separate raw count policy, not just host scandir.
+        raw_inventory = root / "raw-inventory"
+        raw_inventory.mkdir()
+        for index in range(258):
+            (raw_inventory / str(index)).write_bytes(b"")
+        result = run_process_group_timeout([str(binary), str(raw_inventory), "raw-inventory"],
+                                          env=raw_environment, timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_RAW_INVENTORY_OK\n", "")
+        (raw_inventory / "extra").write_bytes(b"")
+        result = run_process_group_timeout([str(binary), str(raw_inventory), "inventory"],
+                                          env=raw_environment, timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
+        for count in (64, 65):
+            count_root = root / f"raw-count-{count}"
+            count_root.mkdir()
+            count_dump = count_root / "dump"
+            count_dump.mkdir()
+            (count_root / "source.py").write_bytes((root / "source.py").read_bytes())
+            result = run_process_group_timeout([str(binary), str(count_root), "raw-count", str(count)],
+                env=dict(raw_environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(count_dump)), timeout=10)
+            assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_RAW_COUNT_OK\n", "")
+            if count == 64:
+                manifest = json.loads((count_dump / "invocation.json").read_text())
+                assert manifest["count"] == 64
+                assert [row["index"] for row in manifest["modules"]] == list(range(64))
+            else:
+                failure = read_first_recorded_failure(count_dump, raw_record)
+                assert failure["reason"] == "module_inventory_limit"
+                assert failure["inventory_count"] == 262

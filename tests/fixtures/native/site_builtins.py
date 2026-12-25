@@ -22,5 +22,14 @@ def shadowed():
     return help + license
 
 
+def called():
+    """What to do."""
+
+
+# Before exit() closes standard input.
+copyright()
+credits()
+help(called)
+exec("help(called)\nhelp('nothing.such')")
 values()
 print(shadowed())

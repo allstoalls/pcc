@@ -87,6 +87,7 @@ from pcc.frontends.python.method_decorators import (
     split_general_method_decorators,
 )
 from pcc.frontends.python.private_names import mangle_class_body
+from pcc.frontends.python.program_annotations import keeps_program_annotations
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
 from pcc.frontends.python.type_parameter_names import ALIAS, INTERPOLATION, TEMPLATE, is_type_parameter
 from pcc.frontends.python import py_parse as pp
@@ -2260,7 +2261,8 @@ def _lift_type_in(node, lifter) -> pa.Type:
 def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
     """Parse ``src`` with the native parser, lift to py_ast.Module."""
     try:
-        mod = pp.parse(src, filename=filename)
+        mod = pp.parse(
+            src, filename=filename, keeps_annotations=keeps_program_annotations(module_name, filename))
     except Exception as ex:
         raise LiftError(
             "parse failed for "

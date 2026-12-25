@@ -9,6 +9,8 @@ import builtins
 import ntpath
 from pathlib import Path
 import re
+import struct
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -259,16 +261,146 @@ def test_native_windows_nt_leaf_never_expands_win32_namespace(destination):
                    for event in model.events)
 
 
-def test_native_windows_nt_rename_import_is_an_owned_named_system_call():
-    from pcc.backend.pe_x86_64 import system_dll
+def _rss_pe_named_imports(image):
+    """Bounded file-backed PE import and thunk oracle (not a loader)."""
+    assert image[:2] == b"MZ" and len(image) < 65536
+    pe = struct.unpack_from("<I", image, 60)[0]
+    assert image[pe:pe + 4] == b"PE\0\0"
+    machine, count, _, _, _, optional_size, _ = struct.unpack_from("<HHIIIHH", image, pe + 4)
+    assert (machine, optional_size) == (0x8664, 240)
+    optional = pe + 24
+    sections = {}
+    for index in range(count):
+        name, size, rva, raw_size, raw = struct.unpack_from("<8sIIII", image, optional + 240 + 40 * index)
+        name = name.rstrip(b"\0").decode("ascii")
+        assert name not in sections and raw + raw_size <= len(image)
+        sections[name] = (rva, size, raw_size, raw)
 
-    assert system_dll("NtSetInformationFile") == "NTDLL.dll"
+    def offset(section, address, width):
+        rva, size, raw_size, raw = sections[section]
+        assert width > 0 and raw_size and rva <= address and address + width <= rva + min(size, raw_size)
+        return raw + address - rva
+
+    def name_at(address):
+        begin = offset(".idata", address, 1)
+        _, size, raw_size, raw = sections[".idata"]
+        end = image.index(b"\0", begin, raw + min(size, raw_size))
+        return image[begin:end].decode("ascii")
+
+    directory, size = struct.unpack_from("<II", image, optional + 112 + 8)
+    assert size >= 20 and size % 20 == 0
+    start = offset(".idata", directory, size)
+    iat_start, iat_size = struct.unpack_from("<II", image, optional + 112 + 12 * 8)
+    offset(".idata", iat_start, iat_size)
+    imports = {}
+    for index in range(size // 20):
+        lookup, timestamp, forwarder, dll_name, iat = struct.unpack_from("<IIIII", image, start + 20 * index)
+        if index == size // 20 - 1:
+            assert (lookup, timestamp, forwarder, dll_name, iat) == (0, 0, 0, 0, 0)
+            break
+        assert lookup and iat and dll_name and timestamp == forwarder == 0
+        dll = name_at(dll_name)
+        while True:
+            hint = struct.unpack_from("<Q", image, offset(".idata", lookup, 8))[0]
+            assert iat_start <= iat and iat + 8 <= iat_start + iat_size
+            assert struct.unpack_from("<Q", image, offset(".idata", iat, 8))[0] == hint
+            if not hint:
+                break
+            assert not hint >> 32  # named hint/name RVA, never an ordinal
+            offset(".idata", hint, 2)
+            name = name_at(hint + 2)
+            assert name not in imports
+            imports[name] = (dll, iat)
+            lookup += 8
+            iat += 8
+    return sections[".text"][0], offset, imports
+
+
+def test_native_windows_nt_rename_import_is_an_owned_named_system_call(tmp_path, monkeypatch):
+    from pcc.backend import coff_x86_64 as coff
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.pe_x86_64 import link_executable, system_dll
+    from pcc.frontends.python.owned_runtime_build import _compile_runtime_module, runtime_ir_passes
+    from pcc.ir.optimization.driver import optimize_ir
+    from tests.owned_ir_validation import verify_ir_text
+
     source = WINDOWS.read_text()
     assert 'extern("NtSetInformationFile", (c_ptr, c_ptr, c_ptr, c_int, c_int), c_int)' in source
     assert 'extern("RtlNtStatusToDosError", (c_int,), c_int)' in source
     assert 'CreateFileW(a, 65664, 7, null(), 3, 2097280, null())' in source
-    assert 'NtCreateFile(output, 1114241,' in DIRECTORY.read_text()
-    assert 'attributes, status_block, null(), 128, 3, 2 if create else 1,' in DIRECTORY.read_text()
+    # The custom NtCreateFile temporary-directory owner was deliberately
+    # removed when tempfile switched to CPython's os.open/os.mkdir path
+    # (c72cfc2e8). It is not the RSS report rename's source handle owner.
+    # Validate the actual surviving owner and its named calls, without
+    # claiming that the old temporary-directory lifetime contract was tested.
+    target = "x86_64-pc-windows-msvc"
+    def no_external_compiler(*args, **kwargs):
+        raise AssertionError("named import proof attempted an external process")
+    monkeypatch.setattr(subprocess, "Popen", no_external_compiler)
+    monkeypatch.setenv("PCC_WITH_THREADS", "1")
+    monkeypatch.setenv("PCC_REFCOUNT_KIND", "atomic")
+    output = tmp_path / "rss_named_imports.ll"
+    _compile_runtime_module(WINDOWS.stem, str(WINDOWS), str(output), target)
+    text = optimize_ir(output.read_text(), runtime_ir_passes(str(ROOT / "pcc/runtime")))
+    verify_ir_text(text)
+    obj = coff.parse_object(emit_owned_object(text, target))
+    expected = {name: "KERNEL32.dll" for name in (
+        "CloseHandle", "CreateFileW", "GetCurrentProcess", "GetFileInformationByHandleEx",
+        "GetFullPathNameW", "GetLastError", "K32GetProcessMemoryInfo",
+    )}
+    expected.update({"NtSetInformationFile": "NTDLL.dll", "RtlNtStatusToDosError": "NTDLL.dll"})
+    assert {name: system_dll(name) for name in expected} == expected
+    local = ("free", "malloc", "memcpy", "pcc_win_error_code", "pcc_win_tempdir_component_valid",
+             "pcc_win_tempdir_dos_leaf_valid", "pcc_win_utf16")
+    undefined = {symbol.name for symbol in obj.symbols if symbol.external and not symbol.section}
+    assert undefined == set(expected) | set(local)
+    owner = next(symbol for symbol in obj.symbols if symbol.name == "pcc_worker_resource_replace_detailed")
+    assert owner.external and owner.function and owner.section
+    code = obj.sections[owner.section - 1]
+    end = min((symbol.value for symbol in obj.symbols
+               if symbol.external and symbol.function and symbol.section == owner.section and symbol.value > owner.value),
+              default=len(code.data))
+    calls = {}
+    for name in ("CreateFileW", "NtSetInformationFile", "RtlNtStatusToDosError", "GetFileInformationByHandleEx"):
+        sites = [rel.offset for rel in code.relocations
+                 if obj.symbols[rel.symbol].name == name and rel.kind == coff.REL32
+                 and owner.value < rel.offset and rel.offset + 4 <= end]
+        assert len(sites) == 1
+        site = sites[0]
+        assert code.data[site - 1:site + 4] == b"\xe8\0\0\0\0"
+        calls[name] = site
+
+    # A link-only witness. Explicit inert definitions satisfy unrelated local
+    # runtime helpers, never system APIs; no generated code or DLL is run.
+    stubs = coff.CoffObject((coff.CoffSection(".text", b"\xc3" * len(local), 0x60000020, 1),),
+                            tuple(coff.CoffSymbol(name, 1, index, True, True) for index, name in enumerate(local)))
+    image = link_executable([obj, coff.parse_object(coff.emit_object(stubs))],
+                            entry="pcc_worker_resource_replace_detailed")
+    text_rva, offset, imports = _rss_pe_named_imports(image)
+    assert {name: dll for name, (dll, _) in imports.items()} == expected
+    def require_call_binding(payload, name):
+        place = text_rva + calls[name]
+        assert payload[offset(".text", place - 1, 1)] == 0xE8
+        thunk = place + 4 + struct.unpack_from("<i", payload, offset(".text", place, 4))[0]
+        thunk_raw = offset(".text", thunk, 6)
+        assert payload[thunk_raw:thunk_raw + 2] == b"\xff\x25"
+        slot = thunk + 6 + struct.unpack_from("<i", payload, thunk_raw + 2)[0]
+        assert imports[name] == (expected[name], slot)
+        return thunk
+
+    thunks = {name: require_call_binding(image, name) for name in calls}
+    # A valid import table alone cannot certify that the actual call targets
+    # the right API. Redirect one real call to the other NTDLL thunk.
+    mutant = bytearray(image)
+    place = text_rva + calls["NtSetInformationFile"]
+    struct.pack_into("<i", mutant, offset(".text", place, 4), thunks["RtlNtStatusToDosError"] - place - 4)
+    with pytest.raises(AssertionError):
+        require_call_binding(mutant, "NtSetInformationFile")
+    # A named lookup with a clobbered IAT slot is also not a valid binding.
+    mutant = bytearray(image)
+    struct.pack_into("<Q", mutant, offset(".idata", imports["NtSetInformationFile"][1], 8), 0)
+    with pytest.raises(AssertionError):
+        _rss_pe_named_imports(mutant)
 
 
 @pytest.mark.parametrize("symbol,parameters,result", [

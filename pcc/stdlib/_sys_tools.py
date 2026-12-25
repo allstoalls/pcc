@@ -31,6 +31,7 @@ _git = ("pcc", "", "")
 _framework = ""
 _home = None
 _base_executable = _sys.executable
+_UNCHANGED = object()  # an argument that is not given
 
 
 class _AsyncGenHooks(_sys._Info):
@@ -53,18 +54,26 @@ def get_asyncgen_hooks():
     """Return the installed asynchronous generators hooks.
 
     This returns a namedtuple of the form (firstiter, finalizer)."""
-    return _AsyncGenHooks((None, None))
+    import _pcc_async
+
+    return _AsyncGenHooks(_pcc_async.get_hooks())
 
 
-def set_asyncgen_hooks(firstiter=None, finalizer=None):
+def set_asyncgen_hooks(firstiter=_UNCHANGED, finalizer=_UNCHANGED):
     """set_asyncgen_hooks([firstiter] [, finalizer])
 
     Set a finalizer for async generators objects."""
+    import _pcc_async
+
     for name, hook in (("finalizer", finalizer), ("firstiter", firstiter)):
-        if hook is not None:
-            if not callable(hook):
-                raise TypeError("callable " + name + " expected, got " + type(hook).__name__)
-            raise NotImplementedError("sys.set_asyncgen_hooks: the event loop closes compiled asynchronous generators")
+        if hook is not _UNCHANGED and hook is not None and not callable(hook):
+            raise TypeError("callable " + name + " expected, got " + type(hook).__name__)
+    installed = _pcc_async.get_hooks()
+    if firstiter is _UNCHANGED:
+        firstiter = installed[0]
+    if finalizer is _UNCHANGED:
+        finalizer = installed[1]
+    _pcc_async.set_hooks(None if firstiter is None and finalizer is None else (firstiter, finalizer))
 
 
 def get_coroutine_origin_tracking_depth():

@@ -151,6 +151,16 @@ class Template:
         return _template_unpickle, (self.strings, self.interpolations)
 
 
+def _interpolation(value, expression, conversion, format_spec):
+    """The Interpolation of a literal, whose parts need no check."""
+    made = Interpolation.__new__(Interpolation)
+    _set(made, "value", value)
+    _set(made, "expression", expression)
+    _set(made, "conversion", conversion)
+    _set(made, "format_spec", format_spec)
+    return made
+
+
 def _template(strings, interpolations):
     """The Template of a literal: one more string than interpolations."""
     made = Template.__new__(Template)

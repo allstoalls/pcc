@@ -955,7 +955,10 @@ def spawn_process_redirect(
     stays in the parent's process group, and the parent keeps its
     descriptors. Bit 0 of ``flags`` starts a new session. With bit 1 the
     child gets no descriptor besides its standard streams. Returns the child
-    pid or a negative platform error.
+    pid or a negative platform error. Windows-only bit 2 selects a fully
+    qualified application and a raw UTF-8 command line: argv must be
+    [application, command_line, NULL] and no other flag bit may be set.
+    The Windows owner does not apply CRT argv quoting in that mode.
 
     A Linux child whose program cannot start writes the negative errno to
     ``error_fd``, unless that is negative, as eight bytes and exits with 127.

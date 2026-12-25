@@ -109,6 +109,7 @@ from pcc.frontends.python.codegen.hoist_analysis import (
 from pcc.frontends.python.codegen.hoist_boxing import (
     FUNCTION_REDEFINE,
     GLOBAL_READ,
+    NAME_UNDEFINED,
     _comprehension_parts,
     _is_walrus,
     _rebuild_comprehension,
@@ -263,10 +264,7 @@ class _Block:
             return Delete(span, (_name(span, name),))
         key = _text(span, self.key(name))
         delete = ExprStmt(span, _call(span, "delattr", _name(span, self.cls), key))
-        message = _text(span, "name '" + self.key(name) + "' is not defined")
-        error = Call(span, _dyn(), _name(span, "NameError"), (message,),
-                     (("name", _text(span, self.key(name))),))
-        missing = Raise(span, error, None)
+        missing = Raise(span, _call(span, NAME_UNDEFINED, key), None)
         return If(span, self.holds(span, key), (delete,), (missing,))
 
     def declarations(self, span):

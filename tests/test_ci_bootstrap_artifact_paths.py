@@ -15,6 +15,17 @@ STEP_NAMES = {
 }
 BASE_PATHS = {'nonmac': ['build/platform-bootstrap/**/receipt.json', 'build/platform-bootstrap/**/failure.json', 'build/platform-bootstrap/**/progress.json', 'build/platform-qualification/**/*.log', 'build/platform-qualification/**/*.json', 'build/platform-qualification/**/*.jsonl', '!build/platform-qualification/shared/pcc1.functions.jsonl', '!build/platform-qualification/shared/pcc1.tmp.functions.jsonl', '!build/platform-qualification/shared/stage1-pco-input-capture/**', 'build/platform-qualification/gc0/stage2-export-evidence/selected.manifest', 'build/platform-qualification/gc0/stage2-export-evidence/result.tsv', 'build/worker-prior-gate/**/*.json', 'build/worker-prior-gate/**/*.jsonl', 'build/worker-prior-gate/**/*.log', 'build/worker-prior-gate/**/*.stdout', 'build/worker-prior-gate/**/*.stderr', 'build/worker-prior-gate/**/*.tsv', 'build/worker-prior-gate/**/*.xml'], 'macos': ['build/bootstrap-pytest-self*/profile/stage*.result.json', 'build/bootstrap-pytest-self*/profile/stage*.process.*/result.json', 'build/bootstrap/stage*.process.*/result.json', 'build/bootstrap/stage*.process.*/samples.tsv', 'build/bootstrap/stage*.process.*/target.stdout', 'build/bootstrap/stage*.process.*/target.stderr', 'build/bootstrap/stage*.process.*/result.json.worker-rss.tsv', 'build/bootstrap/stage*.process.*/result.json.process-rss.jsonl', 'build/bootstrap/stage*.json', 'build/worker-prior-gate/**/*.json', 'build/worker-prior-gate/**/*.jsonl', 'build/worker-prior-gate/**/*.log', 'build/worker-prior-gate/**/*.stdout', 'build/worker-prior-gate/**/*.stderr', 'build/worker-prior-gate/**/*.tsv', 'build/worker-prior-gate/**/*.xml']}
 
+# The raw indexed-input receipt replay needs the actual input/object/assembly
+# files, or the explicit failure marker. Keep this narrower than a generic
+# native-artifact glob and exclude the temporary/current trees after inclusions.
+INDEXED_CAPTURE_PATHS = [
+    "build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*.pidx",
+    "build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*.pco",
+    "build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/*.s",
+    "build/worker-prior-gate/native-object-regressions/tests/**/executable-ir/indexed-capture-failed",
+    "!build/worker-prior-gate/native-object-regressions/tests/**/*current/**",
+]
+
 
 def _tree(path):
     return ast.parse((ROOT / path).read_text())
@@ -95,7 +106,10 @@ def _step_paths(kind):
 def _assert_transport(kind, paths, expected):
     assert len(paths) == len(set(paths))
     assert [path for path in paths if path in BASE_PATHS[kind]] == BASE_PATHS[kind]
-    added = [path for path in paths if path not in BASE_PATHS[kind]]
+    indexed = INDEXED_CAPTURE_PATHS if kind == "nonmac" else []
+    if indexed:
+        assert paths[-len(indexed):] == indexed  # exclusions follow inclusions
+    added = [path for path in paths if path not in BASE_PATHS[kind] and path not in indexed]
     assert added == expected
     assert all(not any(character in path for character in "*?[]") for path in added)
     assert all(not path.startswith("/") and ".." not in Path(path).parts for path in added)
@@ -123,6 +137,36 @@ def test_missing_or_unrelated_transport_is_rejected(mutation):
                       "binary": "build/platform-bootstrap/gc0/pcc2"}[mutation])
     with pytest.raises(AssertionError):
         _assert_transport("nonmac", paths, expected)
+
+@pytest.mark.parametrize("mutation", [
+    "missing-input", "missing-object", "missing-assembly", "missing-failure",
+    "missing-current-exclusion", "wider-capture", "wider-exclusion",
+    "early-exclusion", "duplicate-capture", "macos-capture",
+])
+def test_indexed_capture_transport_rejects_missing_or_widened_paths(mutation):
+    kind = "macos" if mutation == "macos-capture" else "nonmac"
+    paths = _step_paths(kind)
+    expected = _nonmac_paths() if kind == "nonmac" else _macos_paths()
+    _assert_transport(kind, paths, expected)
+    omissions = {
+        "missing-input": 0, "missing-object": 1, "missing-assembly": 2,
+        "missing-failure": 3, "missing-current-exclusion": 4,
+    }
+    if mutation in omissions:
+        paths.remove(INDEXED_CAPTURE_PATHS[omissions[mutation]])
+    elif mutation == "wider-capture":
+        paths[paths.index(INDEXED_CAPTURE_PATHS[0])] = "build/worker-prior-gate/**/*.pidx"
+    elif mutation == "wider-exclusion":
+        paths[paths.index(INDEXED_CAPTURE_PATHS[4])] = "!build/worker-prior-gate/native-object-regressions/tests/**"
+    elif mutation == "early-exclusion":
+        paths.remove(INDEXED_CAPTURE_PATHS[4])
+        paths.insert(paths.index(INDEXED_CAPTURE_PATHS[0]), INDEXED_CAPTURE_PATHS[4])
+    elif mutation == "duplicate-capture":
+        paths.append(INDEXED_CAPTURE_PATHS[0])
+    else:
+        paths.extend(INDEXED_CAPTURE_PATHS)
+    with pytest.raises(AssertionError):
+        _assert_transport(kind, paths, expected)
 
 
 @pytest.mark.parametrize("kind,retired_path", (

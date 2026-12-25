@@ -29,25 +29,44 @@ def _pe(image):
     assert not flags & 1  # IMAGE_FILE_RELOCS_STRIPPED
     optional = pe + 24
     assert struct.unpack_from("<H", image, optional)[0] == 0x20B
-    assert struct.unpack_from("<I", image, optional + 56)[0] < 65536
+    image_size, headers_size = struct.unpack_from("<II", image, optional + 56)
+    assert image_size < 65536 and optional + optional_size + count * 40 <= headers_size <= len(image)
+    section_align, file_align = struct.unpack_from("<II", image, optional + 32)
+    assert (section_align, file_align) == (4096, 512)
     assert struct.unpack_from("<H", image, optional + 70)[0] & 0x40  # DYNAMIC_BASE
     sections = {}
     for index in range(count):
-        name, size, rva, raw_size, raw, _, _, _, _, _ = struct.unpack_from(
+        name, size, rva, raw_size, raw, _, _, _, _, characteristics = struct.unpack_from(
             "<8sIIIIIIHHI", image, optional + optional_size + index * 40,
         )
         name = name.rstrip(b"\0").decode("ascii")
         assert name not in sections and raw + raw_size <= len(image)
-        assert size <= raw_size
+        assert 0 < size and headers_size <= rva and rva % section_align == 0
+        assert rva + max(size, raw_size) <= image_size
+        if raw_size:
+            assert raw >= headers_size and raw % file_align == raw_size % file_align == 0
+            assert size <= raw_size
+        else:
+            # PE permits a virtual zero-filled tail. The owned linker reserves
+            # one virtual byte for an empty .rdata (no raw bytes or pointer),
+            # keeping the following section RVAs stable. This fixture oracle
+            # admits precisely that reservation, not arbitrary missing data.
+            assert (name, size, raw, characteristics) == (".rdata", 1, 0, 0x40000040)
         sections[name] = (rva, size, raw, raw_size)
+    for ranges in (
+        sorted((rva, rva + max(size, raw_size)) for rva, size, raw, raw_size in sections.values()),
+        sorted((raw, raw + raw_size) for _, _, raw, raw_size in sections.values() if raw_size),
+    ):
+        assert all(end <= following for (_, end), (following, _) in zip(ranges, ranges[1:]))
     return optional, sections
 
 
 def _offset(sections, rva, width):
+    assert width > 0
     matches = [
         raw + rva - address
-        for address, size, raw, _ in sections.values()
-        if address <= rva and rva + width <= address + size
+        for address, size, raw, raw_size in sections.values()
+        if raw_size and address <= rva and rva + width <= address + min(size, raw_size)
     ]
     assert len(matches) == 1, (rva, width)
     return matches[0]
@@ -221,6 +240,43 @@ def _tls_alignment_object(alignment, data=b"A"):
         coff.CoffSection(".tls$A", data, 0xC0000040, alignment),
         coff.CoffSection(".tls$B", b"B", 0xC0000040, 1),
     ), (coff.CoffSymbol("pcc_windows_start", 1, function=True),))
+
+
+def test_empty_readonly_section_is_virtual_only_not_file_backed():
+    obj = coff.parse_object(coff.emit_object(_tls_alignment_object(32)))
+    image = link_executable([obj])
+    _, sections = _pe(image)
+    rva, size, raw, raw_size = sections[".rdata"]
+    assert (size, raw, raw_size) == (1, 0, 0)
+    assert image[:2] == b"MZ"  # A bogus raw offset 0 must never read the header.
+    with pytest.raises(AssertionError):
+        _offset(sections, rva, 1)
+    tls_rva = sections[".tls"][0]
+    assert _value(image, sections, tls_rva, "<H") == 0x4241
+    with pytest.raises(AssertionError):
+        _offset(sections, tls_rva + 1, 2)  # file alignment padding is not TLS data
+
+
+@pytest.mark.parametrize("section, field, replacement", (
+    (".rdata", 8, 2),            # not the single-byte reserved empty section
+    (".rdata", 20, 512),         # no file-backed bytes, no raw pointer
+    (".rdata", 36, 0x60000020),  # not the read-only data reservation
+    (".tls", 16, 0),            # initialized TLS bytes cannot disappear
+    (".tls", 20, 512),          # raw data must not overlap the image header
+    (".tls", 20, 4096),         # raw range extends beyond the file
+    (".tls", 8, 513),           # claimed initialized data beyond its raw extent
+    (".tls", 12, 16384),        # overlapping virtual reservation
+))
+def test_pe_fixture_oracle_rejects_missing_or_out_of_bounds_data(section, field, replacement):
+    obj = coff.parse_object(coff.emit_object(_tls_alignment_object(32)))
+    image = bytearray(link_executable([obj]))
+    optional, _ = _pe(image)
+    count = struct.unpack_from("<H", image, optional - 18)[0]
+    header = next(optional + 240 + index * 40 for index in range(count)
+                  if image[optional + 240 + index * 40:optional + 248 + index * 40].rstrip(b"\0").decode() == section)
+    struct.pack_into("<I", image, header + field, replacement)
+    with pytest.raises(AssertionError):
+        _pe(image)
 
 
 @pytest.mark.parametrize("alignment, characteristics", (

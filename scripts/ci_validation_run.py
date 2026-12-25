@@ -702,6 +702,15 @@ def _useful_loadgroup_workers(batch, limit):
 def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, *, platform=None):
     declared = _configured_campaign_batch_workers(batch, domain, lane, compile_files,
                                                   compile_workers, platform=platform)
+    if domain == "cpp" and lane == "ordinary" and platform in ("linux-x86_64", "macos-arm64"):
+        # Run 51680553789: Linux batch-000's six workers accounted for
+        # 833,556,480 bytes; clang/cc1 and the controller lifted its sample
+        # to 1,092,190,208 bytes. Darwin batch-015's six workers plus the
+        # controller alone reached 1,075,871,744 bytes. Both tripped the
+        # unchanged 1-GiB guard. Reserve headroom without splitting
+        # modules/groups or widening existing compile-worker limits.
+        # The aggregate replays exactly the same platform policy.
+        return min(declared, 4)
     if domain == "shared" and platform == "linux-x86_64":
         return _useful_loadgroup_workers(batch, declared)
     return declared

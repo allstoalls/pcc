@@ -206,6 +206,9 @@ py_set_freeze_unpublished = extern("py_set_freeze_unpublished", (c_ptr,), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_abc_metaclass_fill = extern("py_abc_metaclass_fill", (c_ptr,), c_int64)
 py_abc_class_created = extern("py_abc_class_created", (c_ptr,), c_int64)
+py_func_try_vector_call_keywords = extern(
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -304,6 +307,8 @@ _STORES_MAY_HOOK = 1
 _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
+_FIELDS_OPEN = 1024
+_FIELDS_MOVED = 2048
 _ATTR_RES_METHOD = 2
 _ATTR_RES_DATA_DESCRIPTOR = 5
 # abc: an ABCMeta-managed class (``metaclass=ABCMeta``, or any class deriving
@@ -729,10 +734,8 @@ def _class_new_over_classes(name, bases, n_bases: int):
     """The class over ``bases``, classes that only the running program knew.
 
     Its methods were compiled without the bases' field layout, so its own
-    attributes live in the instance dictionary. The instance keeps the one
-    field layout the bases share, so the bases' compiled methods find their
-    fields at the same slots. Bases whose field layouts disagree raise
-    CPython's lay-out conflict TypeError.
+    attributes live in the instance dictionary. The instance keeps the
+    fields of its bases (_runtime_bases_layout).
 
     A C extension type among the bases (protobuf's
     ``class GeneratedProtocolMessageType(_message.MessageMeta)``) takes no
@@ -741,16 +744,20 @@ def _class_new_over_classes(name, bases, n_bases: int):
     py_class_finish_native_bases then makes the class CPython's
     type.__new__ makes, a C heap type deriving from the extension type.
     """
-    out = stack_alloc(C_POINTER_SIZE)
-    store_ptr(out, 0, null())
+    out = stack_alloc(2 * C_POINTER_SIZE)
     layout_n: int = _runtime_bases_layout(name, bases, n_bases, out)
     if layout_n < 0:
         return null()
+    fields = load_ptr(out, 0)
     if _runtime_native_base_count(bases, n_bases) != 0:
-        return _runtime_class_over_native_bases(name, bases, n_bases, load_ptr(out, 0), layout_n)
-    cls = py_class_new(name, bases, n_bases, load_ptr(out, 0), layout_n)
+        native = _runtime_class_over_native_bases(name, bases, n_bases, fields, layout_n)
+        free(fields)
+        return native
+    cls = py_class_new(name, bases, n_bases, fields, layout_n)
+    free(fields)
     if ptr_is_null(cls) != 0:
         return cls
+    _class_note_layout(cls, load_i64(out, C_POINTER_SIZE))
     if layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
@@ -772,7 +779,7 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     """The class that declares ``__slots__`` over ``bases``, classes that only
     the running program knew.
 
-    Its slots follow the layout its bases share, as CPython lays a slotted
+    Its slots follow the layout of its bases, as CPython lays a slotted
     class out after its base, and its methods reach them by name; a slot a
     base already lays out stays that base's field. Its instances have no
     ``__dict__`` unless its ``__slots__`` lists one or a base gives them
@@ -781,20 +788,21 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     py_class_new_runtime_layout, the slots becoming the native class's
     fields.
     """
-    out = stack_alloc(C_POINTER_SIZE)
-    store_ptr(out, 0, null())
+    out = stack_alloc(2 * C_POINTER_SIZE)
     layout_n: int = _runtime_bases_layout(name, bases, n_bases, out)
     if layout_n < 0:
         return null()
     layout = load_ptr(out, 0)
     fields = malloc((layout_n + n_slots + 1) * C_POINTER_SIZE)
     if ptr_is_null(fields):
+        free(layout)
         py_raise_owned(py_exc_new(19, cstr("class __slots__: out of memory")))
         return null()
     n_fields: int = 0
     while n_fields < layout_n:
         store_ptr(fields, n_fields * C_POINTER_SIZE, load_ptr(layout, n_fields * C_POINTER_SIZE))
         n_fields = n_fields + 1
+    free(layout)
     index: int = 0
     while index < n_slots:
         slot = load_ptr(slot_names, index * C_POINTER_SIZE)
@@ -816,6 +824,7 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     free(fields)
     if ptr_is_null(cls) != 0:
         return cls
+    _class_note_layout(cls, load_i64(out, C_POINTER_SIZE))
     if _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
@@ -889,42 +898,159 @@ def _refuse_instance_base(name, bases, n_bases: int, base) -> None:
             "a class statement whose base is an instance of a class that accepts it is not implemented")))
 
 
+def _mro_holds(cls, owner) -> int:
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        if ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)), owner) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+def _slots_owner(cls):
+    """The class whose ``__slots__`` lay out the instances of ``cls``, the
+    nearest one that adds a slot to those of its bases, or NULL."""
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        flags: int = load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET)
+        if (flags & (PY_FLAG_CLASS_SLOTS_ONLY | _SLOT_FIELDS_CLASS_FLAG)) != 0:
+            count: int = load_i32(owner, PYCLASSOBJECT_N_FIELDS_OFFSET)
+            bases = load_ptr(owner, PYCLASSOBJECT_BASES_OFFSET)
+            position: int = 0
+            while position < load_i32(owner, PYCLASSOBJECT_N_BASES_OFFSET):
+                base = pcc_gc_load_ptr(owner, ptr_add(bases, position * C_POINTER_SIZE))
+                if load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET) >= count:
+                    count = 0
+                position = position + 1
+            if count > 0:
+                return owner
+        index = index + 1
+    return null()
+
+
+def _names_position(names, count: int, name) -> int:
+    position: int = 0
+    while position < count:
+        if _strs_eq(load_ptr(names, position * C_POINTER_SIZE), name) != 0:
+            return position
+        position = position + 1
+    return -1
+
+
+def _fields_may_move(base, layout, layout_n: int) -> int:
+    """Whether every compiled method of ``base`` finds its fields in
+    ``layout``: those of a class that py_class_mark_open_fields has not marked
+    address them by position."""
+    n_mro: int = load_i32(base, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(base, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(base, ptr_add(mro, index * C_POINTER_SIZE))
+        if (load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_OPEN) == 0:
+            names = load_ptr(owner, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+            count: int = load_i32(owner, PYCLASSOBJECT_N_FIELDS_OFFSET)
+            position: int = 0
+            while position < count:
+                if _names_position(layout, layout_n, load_ptr(names, position * C_POINTER_SIZE)) != position:
+                    return 0
+                position = position + 1
+        index = index + 1
+    return 1
+
+
+def _class_note_layout(cls, moved: int) -> None:
+    """``cls`` was laid out by _runtime_bases_layout: its own methods find
+    fields by name, and with ``moved`` its instances keep a field of a base
+    elsewhere than the base's own instances do."""
+    marks: int = _FIELDS_OPEN
+    if moved != 0:
+        marks = _FIELDS_OPEN | _FIELDS_MOVED
+        store_i32(global_addr("pcc_class_fields_moved"), 0, 1)
+    atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, marks, "relaxed")
+
+
 def _runtime_bases_layout(name, bases, n_bases: int, out) -> int:
-    """The field layout run-time ``bases`` share: its length, with its names
-    stored at ``out``; -1, with the exception set, when there is none. A C
-    extension type base lays out no field here."""
-    layout = null()
+    """The fields of an instance of ``bases``, those of an earlier base first:
+    their number, with a new array of their names at ``out`` and behind it
+    whether a base keeps one elsewhere; -1 with the exception set. Two bases
+    with ``__slots__`` of their own have CPython's lay-out conflict, and so has
+    a base whose fields would move although its methods address them by
+    position. A C extension type base lays out no field here."""
+    room: int = 1
+    index: int = 0
+    while index < n_bases:
+        base = pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))
+        if _ptr_is_class(base):
+            count: int = load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET)
+            if count > 0:
+                room = room + count
+        index = index + 1
+    layout = malloc(room * C_POINTER_SIZE)
+    if ptr_is_null(layout) != 0:
+        py_raise_owned(py_exc_new(19, cstr("class layout: out of memory")))
+        return -1
+    store_ptr(out, 0, layout)
+    store_i64(out, C_POINTER_SIZE, 0)
+    layout_n: int = _join_bases_layout(name, bases, n_bases, out)
+    if layout_n < 0:
+        free(layout)
+    return layout_n
+
+
+def _join_bases_layout(name, bases, n_bases: int, out) -> int:
+    layout = load_ptr(out, 0)
     layout_n: int = 0
+    slotted = null()
+    native_n: int = 0
     index: int = 0
     while index < n_bases:
         base = pcc_gc_load_ptr(null(), ptr_add(bases, index * C_POINTER_SIZE))
         if not _ptr_is_class(base):
             if (ptr_is_null(base) == 0 and is_tagged_int(base) == 0
                     and pcc_capi_is_type_object_value(base) != 0):
+                native_n = native_n + 1
                 index = index + 1
                 continue
             _refuse_instance_base(name, bases, n_bases, base)
             return -1
         count: int = load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET)
-        if count > 0:
-            names = load_ptr(base, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
-            shared: int = count
-            if layout_n < shared:
-                shared = layout_n
-            position: int = 0
-            while position < shared:
-                if _strs_eq(
-                    load_ptr(names, position * C_POINTER_SIZE),
-                    load_ptr(layout, position * C_POINTER_SIZE),
-                ) == 0:
-                    py_raise_owned(py_exc_new(3, cstr("multiple bases have instance lay-out conflict")))
-                    return -1
-                position = position + 1
-            if count > layout_n:
-                layout = names
-                layout_n = count
+        names = load_ptr(base, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+        moved: int = 0
+        position: int = 0
+        while position < count:
+            field = load_ptr(names, position * C_POINTER_SIZE)
+            found: int = _names_position(layout, layout_n, field)
+            if found < 0:
+                found = layout_n
+                store_ptr(layout, layout_n * C_POINTER_SIZE, field)
+                layout_n = layout_n + 1
+            if found != position:
+                moved = 1
+            position = position + 1
+        conflict: int = 0
+        if moved != 0:
+            store_i64(out, C_POINTER_SIZE, 1)
+            if _fields_may_move(base, layout, layout_n) == 0:
+                conflict = 1
+        owner = _slots_owner(base)
+        if ptr_is_null(owner) == 0:
+            if ptr_is_null(slotted) != 0 or _mro_holds(owner, slotted) != 0:
+                slotted = owner
+            elif _mro_holds(slotted, owner) == 0:
+                conflict = 1
+        if conflict != 0:
+            py_raise_owned(py_exc_new(3, cstr("multiple bases have instance lay-out conflict")))
+            return -1
         index = index + 1
-    store_ptr(out, 0, layout)
+    if native_n != 0 and load_i64(out, C_POINTER_SIZE) != 0:
+        # The C heap type made from the native class has one layout.
+        py_raise_owned(py_exc_new(3, cstr("multiple bases have instance lay-out conflict")))
+        return -1
     return layout_n
 
 
@@ -1350,7 +1476,8 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
         )
         inherited = inherited | base_hooks
         index = index + 1
-    inherited = inherited & (_STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR | _HAS_DATA_DESCRIPTOR)
+    inherited = inherited & (
+        _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR | _HAS_DATA_DESCRIPTOR | _FIELDS_MOVED)
     if inherited != 0:
         atomic_rmw_i32("or", c, PYCLASSOBJECT_STORE_HOOKS_OFFSET, inherited, "relaxed")
     if append_root != 0:
@@ -1796,20 +1923,38 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     return status
 
 
-def _class_fill_cell(cls) -> int:
-    """Move ``__classcell__`` out of a new class's namespace and make it the
-    ``__class__`` its methods see. 0, or -1 with TypeError set.
-
-    A compiled class body's cell is a list of one item, empty so far.
-    """
+def _class_take_cell(cls, name, displaced) -> int:
+    """Move the entry ``name`` of a new class's namespace to ``displaced``.
+    1, 0 when there is none, or -1 with an exception set."""
     attrs = py_class_attrs_dict(cls, 0)
-    key = py_str_new(cstr("__classcell__"), 13)
+    key = py_str_new(name, strlen(name))
     if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
         return 0
     cell = py_dict_get(attrs, key)
     py_decref(key)
     if ptr_is_null(cell) != 0:
         return 0
+    py_decref(cell)
+    return -1 if _class_attr_exchange(cls, name, null(), displaced) != 0 else 1
+
+
+def _class_fill_cell(cls) -> int:
+    """Move ``__classcell__`` out of a new class's namespace and make it the
+    ``__class__`` its methods see. 0, or -1 with TypeError set.
+
+    A compiled class body's cell is a list of one item, empty so far. The
+    cell for the namespace itself, ``__classdictcell__``, goes too; the code
+    that made the class fills it.
+    """
+    displaced = stack_alloc(C_POINTER_SIZE)
+    found: int = _class_take_cell(cls, cstr("__classdictcell__"), displaced)
+    if found > 0:
+        _class_attr_drop_displaced(load_ptr(displaced, 0))
+    if found >= 0:
+        found = _class_take_cell(cls, cstr("__classcell__"), displaced)
+    if found <= 0:
+        return found
+    cell = load_ptr(displaced, 0)
     status: int = 0
     if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
             or py_list_len(cell) != 1):
@@ -1823,10 +1968,7 @@ def _class_fill_cell(cls) -> int:
         status = -1
     else:
         py_list_setitem(cell, 0, cls)
-        displaced = stack_alloc(C_POINTER_SIZE)
-        status = _class_attr_exchange(cls, cstr("__classcell__"), null(), displaced)
-        _class_attr_drop_displaced(load_ptr(displaced, 0))
-    py_decref(cell)
+    _class_attr_drop_displaced(cell)
     return status
 
 
@@ -1987,6 +2129,15 @@ def _instances_have_dict(base) -> int:
         return 0
     tag: int = py_builtin_type_class_tag(base)
     return 0 if tag >= PY_TYPE_NONE or tag == _FROZENSET_CLASS_TAG else 1
+
+
+@c_abi_export("py_class_mark_open_fields")
+def py_class_mark_open_fields(cls) -> None:
+    """The compiled methods of ``cls`` find its fields in the instances of any
+    subclass (py_instance_get_field_named), so one that a running program
+    makes may keep them elsewhere."""
+    if _ptr_is_class(cls):
+        atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _FIELDS_OPEN, "relaxed")
 
 
 @c_abi_export("py_class_mark_slots_only")
@@ -3130,6 +3281,10 @@ def py_obj_call_method_kwargs(method, self_obj, args, kwargs):
     """
     if ptr_is_null(self_obj) != 0:
         return py_obj_call(method, args, kwargs)
+    handled = stack_alloc(8)
+    result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, null(), handled)
+    if load_i64(handled, 0) != 0:
+        return result
     n: int = 0
     if ptr_is_null(args) == 0:
         n = py_tuple_len(args)
@@ -3161,11 +3316,13 @@ def py_obj_call_method_snapshot(method, self_obj, args, kwargs, snapshot):
     if ptr_is_null(self_obj) != 0 or ptr_is_null(snapshot) != 0:
         _special_error(cstr("missing prepared method snapshot"))
         return null()
+    handled = stack_alloc(8)
     if ptr_is_null(kwargs) != 0 or ptr_eq(kwargs, global_load_ptr("py_None")) != 0:
-        handled = stack_alloc(8)
         result = py_func_try_vector_call_snapshot(method, self_obj, args, snapshot, handled)
-        if load_i64(handled, 0) != 0:
-            return result
+    else:
+        result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, snapshot, handled)
+    if load_i64(handled, 0) != 0:
+        return result
     slots = stack_alloc(3 * C_POINTER_SIZE)
     memset(slots, 0, 3 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_method_snapshot_frame_map"), slots)
