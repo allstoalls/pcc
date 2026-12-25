@@ -96,29 +96,23 @@ def _link(entry, archive, output, **kwargs):
     )
 
 
-@pytest.mark.parametrize("target,table,imports", [
-    (TARGET, True, False), ("amd64-linux-musl", True, False),
-    (DARWIN, True, True), ("arm64-apple-macosx14.0", True, True),
-    ("aarch64-unknown-linux-gnu", False, False),
-    ("x86_64-pc-windows-gnu", False, False),
-    ("x86_64-linux-windows-gnu", False, False),
-    ("x86_64-unknown-freebsd", False, False), ("not-a-target", False, False),
+@pytest.mark.parametrize("target,supported", [
+    (TARGET, True), ("amd64-linux-musl", True), ("aarch64-unknown-linux-gnu", True),
+    (DARWIN, True), ("arm64-apple-macosx14.0", True), ("x86_64-apple-darwin", False),
+    ("x86_64-pc-windows-gnu", False), ("x86_64-linux-windows-gnu", False),
+    ("x86_64-unknown-freebsd", False), ("not-a-target", False),
 ])
-def test_table_capability_does_not_enable_public_imports(target, table, imports):
-    assert owner.native_extension_export_table_supported(target) is table
-    assert owner.native_extension_exports_supported(target) is imports
+def test_targets_whose_programs_import_extensions(target, supported):
+    assert owner.native_extension_exports_supported(target) is supported
 
 
-@pytest.mark.parametrize("host,requested,table_only,admitted", [
-    (DARWIN, TARGET, False, False), (TARGET, DARWIN, False, True),
-    (DARWIN, TARGET, True, True), (TARGET, DARWIN, True, True),
-    (DARWIN, "aarch64-unknown-linux-gnu", True, False),
-    (TARGET, "x86_64-pc-windows-msvc", True, False),
+@pytest.mark.parametrize("host,requested,admitted", [
+    (DARWIN, TARGET, True), (TARGET, DARWIN, True), (DARWIN, "aarch64-unknown-linux-gnu", True),
+    (TARGET, "x86_64-pc-windows-msvc", False), (DARWIN, "x86_64-apple-darwin", False),
 ])
-def test_surface_uses_effective_target(owned, monkeypatch, host, requested, table_only, admitted):
+def test_surface_uses_effective_target(owned, monkeypatch, host, requested, admitted):
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: host)
-    options = dict(needs_native_extension_exports=True, target_triple=requested,
-                   export_table_only=table_only)
+    options = dict(needs_native_extension_exports=True, target_triple=requested)
     if admitted:
         pipeline._validate_pcc_self_link_surface(**options)
     else:
@@ -384,19 +378,20 @@ def test_invalid_routes_fail_before_inventory(owned, monkeypatch, options):
 
 
 @pytest.mark.parametrize("route", ["ir", "assembly", "artifacts", "native_objects"])
-def test_public_linux_import_intent_stays_failclosed(owned, tmp_path, monkeypatch, route):
+def test_import_intent_fails_closed_where_no_loader_is(owned, tmp_path, monkeypatch, route):
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: DARWIN)
     monkeypatch.setattr(pipeline, "_run_self_link_command", _forbidden)
     monkeypatch.setattr(pipeline, "_emit_self_asm_via_host_python", _forbidden)
+    target = "x86_64-pc-windows-gnu"
     options = dict(needs_native_extension_exports=True)
     with pytest.raises(pipeline.PyPipelineError, match="native-extension"):
         if route == "ir":
             pipeline._link_with_self_backend_ir_texts(
-                ['target triple = "' + TARGET + '"\n'], str(tmp_path / "out"),
+                ['target triple = "' + target + '"\n'], str(tmp_path / "out"),
                 "runtime.a", False, **options,
             )
         else:
-            options["target_triple"] = TARGET
+            options["target_triple"] = target
             function = {
                 "assembly": pipeline._link_with_self_backend_assembly_texts,
                 "artifacts": pipeline._link_with_self_backend_direct_artifacts,

@@ -2494,6 +2494,10 @@ def _expand_native_extension_module_object_ports(
                 if "warnings" not in seen:
                     _admit_native_extension_stdlib_port("warnings", ordered_srcs, ordered_mods, seen)
                 continue
+            if module_name in ("Py_GenericAlias", "_Py_GenericAlias"):
+                if "_pcc_type_alias" not in seen:
+                    _admit_native_extension_stdlib_port("_pcc_type_alias", ordered_srcs, ordered_mods, seen)
+                continue
             # PyEval_GetBuiltins and PyImport_AddModule("builtins") give the
             # compiled builtins module, which the compiler otherwise lowers
             # by name.

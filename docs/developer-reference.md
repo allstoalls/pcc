@@ -639,6 +639,11 @@ inside `Py_BEGIN_ALLOW_THREADS`. Host pcc compiled and linked the extension
 and its caller. The output matched a separate CPython run. Contended waits
 retry after a short sleep and do not guarantee fairness.
 
+On x86-64 Linux the owned linker writes the extension's shared object and
+publishes the runtime names that it needs in the executable. The mutex,
+warning, class value and extension loader tests run there without a host C
+library.
+
 The [extension warning tests](../tests/python/test_capi_warnings.py) exercise
 `PyErr_WarnEx` and `PyErr_WarnFormat` with the compiled `warnings` module.
 They check recording, ignoring a category, formatting, a null category

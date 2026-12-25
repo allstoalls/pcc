@@ -243,6 +243,10 @@ def test_published_names_are_the_runtime_modules_c_functions():
 def test_only_a_program_that_opens_libraries_publishes_the_c_library():
     assert exports_for_libraries({"malloc", "dlerror"}, elf.EM_X86_64) == ()
     assert exports_for_libraries({"dlopen"}, elf.EM_AARCH64) == c_library_names(elf.EM_AARCH64)
+    # An import of an extension module opens one if the program has the C API.
+    importer = {"py_native_extension_import"}
+    assert exports_for_libraries(importer, elf.EM_X86_64) == ()
+    assert exports_for_libraries(importer, elf.EM_X86_64, extensions=True) == c_library_names(elf.EM_X86_64)
 
 
 @BOTH

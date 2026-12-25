@@ -23,24 +23,17 @@ _failed_process_detail = failed_process_detail
 
 
 def native_extension_exports_supported(target_triple: str) -> bool:
-    """Public native-import admission, not just a main-image export table.
+    """Whether a program for the target can import C extension modules.
 
-    Linux's public loader remains unavailable. Its explicit host table is a
-    prerequisite, not permission to accept Python native-extension imports.
+    The owned linker publishes the C API in the program, and the program's
+    loader opens a shared library that uses it.
     """
-    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
-
-    return is_aarch64_darwin_triple(target_triple)
-
-
-def native_extension_export_table_supported(target_triple: str) -> bool:
-    """Whether the owned executable linker accepts a verified C-API table."""
     from pcc.backend.self_backend_target_match import (
-        is_aarch64_darwin_triple,
-        is_x86_64_linux_triple,
+        is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
     )
 
     return (is_aarch64_darwin_triple(target_triple)
+            or is_aarch64_linux_triple(target_triple)
             or is_x86_64_linux_triple(target_triple))
 
 
@@ -798,10 +791,9 @@ def run_link_command(
     export_symbols = ()
     export_archive_identity = ()
     if needs_native_extension_exports:
-        if not native_extension_export_table_supported(selected_target):
+        if not native_extension_exports_supported(selected_target):
             raise SelfBackendLinkError(
-                "native-extension export tables require the owned Darwin arm64 "
-                "or Linux x86_64 linker"
+                "native-extension exports require the owned Darwin arm64 or Linux linker"
             )
         if semantic_layout_policy:
             raise SelfBackendLinkError("native-extension exports do not support semantic layout")
@@ -824,7 +816,6 @@ def run_link_command(
             extra_link_args=extra_link_args,
             needs_native_extension_exports=True,
             target_triple=selected_target,
-            export_table_only=True,
         )
         if target_os_name(selected_target) == "linux":
             from pcc.backend.owned_elf_inputs import file_sha256
@@ -1078,8 +1069,7 @@ def link_ir_texts_run(
     if signature_owned_by_pcc and needs_native_extension_exports:
         if not native_extension_exports_supported(selected_target):
             raise SelfBackendLinkError(
-                "native-extension imports require the owned Darwin arm64 loader; "
-                "an export table alone does not enable imports"
+                "native-extension imports require the owned Darwin arm64 or Linux loader"
             )
         if semantic_layout_enabled():
             raise SelfBackendLinkError("native-extension exports do not support semantic layout")

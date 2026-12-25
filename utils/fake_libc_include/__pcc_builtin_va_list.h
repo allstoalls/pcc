@@ -1,7 +1,9 @@
 #ifndef __PCC_BUILTIN_VA_LIST_H
 #define __PCC_BUILTIN_VA_LIST_H
 
-#if defined(__linux__) && defined(__aarch64__)
+#if defined(__GNUC__)
+/* A host compiler that reads these headers has the type built in. */
+#elif defined(__linux__) && defined(__aarch64__)
 typedef struct {
     void *__stack;
     void *__gr_top;

@@ -1687,29 +1687,19 @@ def _validate_pcc_self_link_surface(
     extra_link_args: tuple[str, ...] = (),
     needs_native_extension_exports: bool = False,
     target_triple: Optional[str] = None,
-    export_table_only: bool = False,
 ) -> None:
     """Validate the finite owned platform linker surface before emission.
 
     The in-repo driver currently owns ordinary assembly/object inputs, extra
-    object inputs, and one runtime archive. Only the lower explicit link owner
-    selects export_table_only: Linux x86-64 can emit a C-API table but its public
-    native-extension loader is not admitted. The execution owner validates the
-    inventory and finite input surface again. Arbitrary flags remain rejected
+    object inputs, and one runtime archive. The execution owner validates the
+    C-API inventory and finite input surface again. Arbitrary flags remain rejected
     before producing temporary assembly/objects; the subprocess seam remains the
     second fail-closed boundary for direct/internal callers.
     """
     try:
         if needs_native_extension_exports:
             selected_target = target_triple or _pipeline_targets.host_target_triple()
-            if export_table_only:
-                supported = _pipeline_self_backend_link.native_extension_export_table_supported(
-                    selected_target,
-                )
-            else:
-                supported = _pipeline_self_backend_link.native_extension_exports_supported(
-                    selected_target,
-                )
+            supported = _pipeline_self_backend_link.native_extension_exports_supported(selected_target)
             _pipeline_self_link.validate_pcc_self_link_surface(
                 _resolve_self_link_mode(
                     needs_native_extension_exports=needs_native_extension_exports,

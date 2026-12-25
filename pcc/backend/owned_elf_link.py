@@ -239,7 +239,8 @@ def link_inputs(*, target: str, output: str, assembly=(), objects=(),
         inputs.append(_thread_pointer_object(target))
         from .linux_thread_intrinsics import assembly as thread_assembly
         inputs.append(assemble(thread_assembly(expected == EM_AARCH64), target))
-        library_exports = exports_for_libraries(_global_state(inputs)[1], expected)
+        library_exports = exports_for_libraries(
+            _global_state(inputs)[1], expected, extensions=bool(export_symbols))
         export_symbols += tuple(name for name in library_exports if name not in export_symbols)
         if coordinator_timing is not None:
             coordinator_timing.complete("elf_stage_inputs", stage_started)

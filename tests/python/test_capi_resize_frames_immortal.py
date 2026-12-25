@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import platform
 import subprocess
 import sys
 import sysconfig
@@ -16,7 +15,7 @@ import textwrap
 
 import pytest
 
-from tests.python.capi_extension_probe import NO_EXTENSION_LOADER
+from tests.python.capi_extension_probe import NO_EXTENSION_LOADER, extension_library
 
 EXTENSION = r"""
 #define PY_SSIZE_T_CLEAN
@@ -181,9 +180,6 @@ EXPECTED = textwrap.dedent("""\
     kept immortal
     """)
 
-ROOT = Path(__file__).resolve().parents[2]
-_NO_SHARED_LINKER = (None if sys.platform == "darwin" and platform.machine() == "arm64"
-                     else "pcc links shared libraries on macOS arm64 only")
 _CPYTHON_INCLUDE = Path(sysconfig.get_paths()["include"])
 _NO_HEADERS = None if (_CPYTHON_INCLUDE / "Python.h").exists() else "this Python has no C headers"
 
@@ -227,26 +223,14 @@ def test_native_binary_prints_the_expected_lines(tmp_path, pcc_runtime_archive):
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(unavailable=_NO_SHARED_LINKER)
+@pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
 def test_an_extension_that_pcc_compiles_and_links_prints_the_expected_lines(tmp_path, pcc_runtime_archive):
     """No other compiler or linker takes part: pcc makes the object, the
     shared library and the program that loads it."""
-    from pcc.backend import macho_shared, macho_spec
-    from pcc.backend.macho_exec import _libsystem_exports_symbol
-
     source = tmp_path / "fiveapi.c"
     source.write_text(EXTENSION, encoding="utf-8")
-    product = tmp_path / "fiveapi.o"
-    subprocess.run(
-        [sys.executable, "-m", "pcc", "--backend=self", "--no-cache", "--emit-obj", str(product),
-         "--cpp-arg=-I%s" % (ROOT / "utils/fake_libc_include"), "--cpp-arg=-I%s" % (ROOT / "pcc/runtime/include"),
-         str(source)], check=True, capture_output=True, text=True, timeout=120, cwd=ROOT)
-    undefined = {symbol["name"] for symbol in macho_spec.parse_object(product.read_bytes()).symbols()
-                 if symbol["n_type"] == macho_spec.N_EXT and symbol["n_value"] == 0}
     site = tmp_path / "site"
     site.mkdir()
-    (site / "fiveapi.so").write_bytes(macho_shared.link_shared_library(
-        [product.read_bytes()], target="arm64-apple-darwin", identity="fiveapi",
-        host_import_symbols=sorted(name for name in undefined if not _libsystem_exports_symbol(name)),
-        export_symbols=["_PyInit_fiveapi"]))
+    (site / "fiveapi.so").write_bytes(extension_library(
+        source, "fiveapi", {"_PyModule_Create2"}, pcc_runtime_archive, tmp_path))
     assert _run_native(tmp_path, site, pcc_runtime_archive) == (0, EXPECTED, "")

@@ -7394,8 +7394,9 @@ class UnsafeIntrinsicMixin:
             open_fn = self._declare_external_function(
                 "dlopen", _CSTR, [_CSTR, _I32]
             )
-            # RTLD_NOW is 2. RTLD_GLOBAL is 8 on Darwin and 0x100 on Linux.
-            flags = 2 | (8 if platform_text == "darwin" else 0x100)
+            # Darwin: RTLD_NOW | RTLD_GLOBAL. Linux: RTLD_LAZY | RTLD_GLOBAL,
+            # for the reason that dynamic_library_open gives.
+            flags = 10 if platform_text == "darwin" else 257
             return self.builder.call(
                 open_fn,
                 [self._unsafe_address_arg(expr.args[0]), ir.Constant(_I32, flags)],

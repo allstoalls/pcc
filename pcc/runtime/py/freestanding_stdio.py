@@ -595,6 +595,23 @@ def fputs(text, stream) -> i64:
     return 0 if fwrite(text, 1, length, stream) == length else -1
 
 
+@c_abi_typed_export("fputc", "i32", ("i32", "ptr"))
+def fputc(character: i64, stream) -> i64:
+    byte = stack_alloc(1)
+    store_i8(byte, 0, character)
+    return character & 255 if fwrite(byte, 1, 1, stream) == 1 else -1
+
+
+@c_abi_typed_export("putc", "i32", ("i32", "ptr"))
+def putc(character: i64, stream) -> i64:
+    return fputc(character, stream)
+
+
+@c_abi_typed_export("putchar", "i32", ("i32",))
+def putchar(character: i64) -> i64:
+    return fputc(character, _standard_output())
+
+
 @c_abi_typed_export("puts", "i32", ("ptr",))
 def puts(text) -> i64:
     # A successful puts returns a nonnegative value, not a length.
