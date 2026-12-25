@@ -21,6 +21,7 @@ destructor, and the conversion to a function pointer stay explicit gaps.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import KNOWN, not_constant
+from pcc.frontends.cpp.declarators import separator_at
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import ConstType, PointerType, array_type, contains_function, unqualified
@@ -225,8 +226,9 @@ def _implicit_captures(parser, default, captures, tokens):
         if token.value == "this":
             this = True
         if (token.kind != "ID" or token.value in named
-                or index and tokens[index - 1].value in (".", "->", ":", "::")
-                or tokens[index + 1].value == ":" and tokens[index + 2].value == ":"):
+                or index and (tokens[index - 1].value in (".", "->", "::")
+                              or index > 1 and separator_at(tokens, index - 2))
+                or separator_at(tokens, index + 1)):
             continue
         symbol = parser.scope.lookup(token.value)
         if symbol is None or any(symbol is other for other in known):

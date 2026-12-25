@@ -61,8 +61,9 @@ class FunctionJumps:
 
 def label_ahead(parser):
     """`identifier :`, where the colon does not start a `::`."""
+    from pcc.frontends.cpp.declarators import separator_at
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    return tokens[index].kind == "ID" and tokens[index + 1].value == ":" and tokens[index + 2].value != ":"
+    return tokens[index].kind == "ID" and tokens[index + 1].value == ":" and not separator_at(tokens, index + 1)
 
 
 def _context(parser, coord):

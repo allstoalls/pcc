@@ -5990,6 +5990,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_qualified_member_access.py::test_programs_run_natively_with_owned_compile_assemble_and_link[names-after-a-colon]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_qualified_template_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[a-chain-of-empty-bases]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6698,6 +6705,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[variable-templates-of-two-unnamed-namespaces]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_smart_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[atomic-aliases]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

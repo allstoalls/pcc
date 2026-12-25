@@ -38,9 +38,12 @@ def parse(parser, definition):
     owner, initializers = definition.dtype, {}
     if not parser._accept(":"):
         return initializers
+    from pcc.frontends.cpp.declarators import _scope_separator
     while True:
+        qualified = _scope_separator(parser.cursor) is not None
         name = parser._identifier()
-        target = _named(parser, definition, name)
+        target = (Symbol(name.value, "type", name.coord, dtype=_global_class(parser, definition, name)) if qualified
+                  else _named(parser, definition, name))
         dtype = unqualified(target.dtype) if target is not None and target.kind == "type" else None
         named = _base(definition, dtype, name.coord) if dtype is not None and dtype is not owner else None
         if dtype is not None and dtype is owner:
@@ -69,6 +72,17 @@ def parse(parser, definition):
     if owner in initializers and len(initializers) > 1:
         raise CppDiagnostic("cpp.invalid-member-initializer", "a delegating constructor has no other initializer", name.coord)
     return initializers
+
+
+def _global_class(parser, definition, name):
+    """The direct or virtual base class that `::name` names."""
+    from pcc.frontends.cpp.types import unqualified
+    parser.cursor.position -= 3 if parser.cursor.tokens[parser.cursor.position - 2].value == ":" else 2
+    dtype = unqualified(parser._type(check_lowering=False))
+    if dtype is not definition.dtype and _base(definition, dtype, name.coord) is None:
+        raise CppDiagnostic("cpp.invalid-member-initializer", "initializer must name a direct or virtual base class",
+                            name.coord)
+    return dtype
 
 
 def _named(parser, definition, name):

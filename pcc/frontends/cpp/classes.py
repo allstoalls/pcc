@@ -547,11 +547,12 @@ def parse_elaborated_type(parser):
     keyword = parser.cursor.take()
     if parser.parsing_template:
         _unsupported(keyword, "class-key types in templates are not implemented")
+    from pcc.frontends.cpp.declarators import separator_at
     tokens, position = parser.cursor.tokens, parser.cursor.position
     if (parser.scope.kind == "block" and parser.current_function is not None
             and (parser._peek().value == "{" or parser._peek().kind == "ID" and (
                 tokens[position + 1].value in ("{", "final")
-                or tokens[position + 1].value == ":" and tokens[position + 2].value != ":"))):
+                or tokens[position + 1].value == ":" and not separator_at(tokens, position + 1)))):
         return _local_class(parser, keyword)
     if parser._peek().value == "{":
         _unsupported(keyword, "a class definition is not implemented in this declaration")
@@ -1271,8 +1272,8 @@ def member_access(parser, expression, operator, member):
             from pcc.frontends.cpp.operators import named_assignment
             return named_assignment(parser, owner, expression if operator == '.' else
                                     parser._unary_expression('*', expression, member.coord), member.coord)
-    if (cursor is not None and cursor.peek().value == ":" and cursor.position + 1 < len(cursor.tokens)
-            and cursor.tokens[cursor.position + 1].value == ":"):
+    from pcc.frontends.cpp.declarators import separator_at
+    if cursor is not None and separator_at(cursor.tokens, cursor.position):
         from pcc.frontends.cpp.qualified_member_calls import call
         return call(parser, expression, operator, member, owner)
     definition = owner.definition
