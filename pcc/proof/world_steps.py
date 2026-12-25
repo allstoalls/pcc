@@ -6,7 +6,7 @@ from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Refl, absurd, cong, monus
 from pcc.proof.runtime import Bool, Fn, Nat, Pi, Type, impossible, linear, suc
 from pcc.proof.world_stop import (
     Asleep, Away, Counts, Fair, Outside, Running, Status, Stopping, World, acts, admit, alive, all_in, asleep, away_rests, begin, below_more,
-    come_back, deepen, join, lessen, moved, not_below, outside, park, part, part_of, ready, resume, setting, sleeps, step_out, total, total_changed,
+    come_back, deepen, fork, join, lessen, moved, not_below, only, outside, park, part, part_of, ready, resume, setting, sleeps, step_out, total, total_changed,
     total_same, waiting_acts, waits, wake,
 )
 
@@ -617,4 +617,48 @@ def join_fair(w: World, fair: Fair[w], stop: Eq[w.stop, False]) -> Fair[join(w)]
                 lambda u: quiet_waiter(w, w.next, Running(), Refl(), waiter, u), lambda yes: no_stop(w.stop, stop, yes),
                 lambda yes: no_stop(w.stop, stop, yes),
                 lambda yes: no_stop(w.stop, stop, yes),
+            )
+
+
+# -- a fork ------------------------------------------------------------------
+
+
+def just_one(v: Nat, a: Nat, b: Nat, x: Nat, y: Nat, e: Eq[0, a], f: Eq[b + x, a + y], p: Eq[x, 0], q: Eq[y, v]) -> Eq[v, b]:
+    return linear(e, f, p, q)
+
+
+def one_there(h: Fn[Status, Nat], n: Nat, t: Nat, v: Nat, known: Eq[t < n, True], away: Eq[h(Away()), 0], runs: Eq[h(Running()), v]) -> Eq[
+    v, total(n, lambda u: h(only(t)(u)))
+]:
+    """In the new process a count over all threads is that of the only one."""
+    return just_one(
+        v, total(n, lambda _: h(Away())), total(n, lambda u: h(only(t)(u))), h(Away()), h(Running()), total_zero(n, lambda _: h(Away()), lambda _: away),
+        recount(n, h, lambda _: Away(), t, Running(), known), away, runs,
+    )
+
+
+def only_known(t: Nat, n: Nat, below: Eq[t < n, True], u: Nat, e: Eq[n <= u, True]) -> Eq[only(t)(u), Away()]:
+    match look(u == t):
+        case Inl(same):
+            return absurd(true_is_false(n <= t, trans(cong(lambda v: n <= v, sym(nat_eq_true(u, t, same))), e), beyond(t, n, below)))
+        case Inr(no):
+            return set_there(lambda _: Away(), t, Running(), u, no)
+
+
+def fork_fair(w: World, fair: Fair[w], stop: Eq[w.stop, True]) -> Fair[fork(w)]:
+    match fair:
+        case Counts(_, _, _, _, _, _, _, owner, _, _):
+            return Counts(
+                one_there(lambda s: alive(s), w.next, w.owner, 1, owner(stop), Refl(), Refl()),
+                one_there(lambda s: outside(s), w.next, w.owner, 0, owner(stop), Refl(), Refl()),
+                lambda yes: no_stop(False, Refl(), yes),
+                lambda u: lambda e: only_known(w.owner, w.next, owner(stop), u, e),
+                lambda u: either(lambda s: Eq[asleep(suc(w.epoch), s), 0], lambda _: Away(), w.owner, Running(), u, lambda _: Refl(), lambda _: Refl()),
+                lambda u: lambda e: lambda same: never_asleep(only(w.owner)(u), w.epoch, lambda n: either(
+                    lambda s: Eq[asleep(n, s), 0], lambda _: Away(), w.owner, Running(), u, lambda _: Refl(), lambda _: Refl()
+                ), e, same),
+                lambda u: lambda yes: no_stop(waits(only(w.owner)(u)), either(
+                    lambda s: Eq[waits(s), False], lambda _: Away(), w.owner, Running(), u, lambda _: Refl(), lambda _: Refl()
+                ), yes),
+                lambda yes: no_stop(False, Refl(), yes), lambda yes: no_stop(False, Refl(), yes), lambda yes: no_stop(False, Refl(), yes),
             )

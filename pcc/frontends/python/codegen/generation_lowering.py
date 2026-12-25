@@ -528,6 +528,10 @@ class GenerationLoweringMixin:
             GenerationLoweringMixin._reset_generation_module(
                 self, module, reuse_initial_ir, saved_direct_retain_text,
             )
+        if self._linked_library_files:
+            from pcc.frontends.python.codegen.library_files import bind_library_files
+
+            bind_library_files(self)
 
         # ``self.class_lowering`` is constructed once in __init__; do
         # NOT reassign here — under pcc-py self-host the default-None

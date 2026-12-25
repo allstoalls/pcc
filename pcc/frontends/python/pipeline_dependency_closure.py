@@ -17,8 +17,12 @@ from pcc.frontends.python import pipeline_import_policy as _pipeline_import_poli
 from pcc.frontends.python import pipeline_import_scan as _pipeline_import_scan
 from pcc.frontends.python import pipeline_libpython as _pipeline_libpython
 from pcc.frontends.python import pipeline_packages as _pipeline_packages
+<<<<<<< HEAD
 from pcc.frontends.python import pipeline_rare_links as _pipeline_rare_links
 from pcc.frontends.python import source_answers as _source_answers
+=======
+from pcc.frontends.python import source_question as _source_question
+>>>>>>> batch85
 from pcc.frontends.python.pipeline_unsafe_imports import (
     source_has_only_consumed_unsafe_imports,
 )
@@ -1891,7 +1895,7 @@ def _source_absolute_imports_for_discovery_with_field_state(
     question = "modules imported in any scope" if include_function_bodies else "modules imported"
     if program_reads_annotations():
         question += " with annotations"
-    return list(_source_answers.answer(
+    return list(_source_question.answer(
         question, source,
         lambda: _find_absolute_imports(source, include_function_bodies, field_state),
     ))

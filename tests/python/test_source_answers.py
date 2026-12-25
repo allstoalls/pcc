@@ -11,6 +11,7 @@ import pcc
 from pcc.frontends.python import (
     module_lookup, module_object_cache, pipeline, pipeline_dependency_closure as closure,
     pipeline_import_policy as policy, pipeline_import_scan as scan, source_answers,
+    source_question,
 )
 
 
@@ -24,6 +25,7 @@ def settings(tmp_path, monkeypatch):
     monkeypatch.setattr(module_object_cache, "_compiler_identity", lambda _path, _directory: "one compiler")
     yield monkeypatch
     source_answers._open = None
+    source_question.keep_answers(None)
     module_lookup.release()
 
 
@@ -51,6 +53,29 @@ def test_an_answer_is_kept_for_its_text_kind_compiler_and_settings(settings):
     assert _ask("import a\n") == (["a"], False)
     settings.setattr(module_object_cache, "_compiler_identity", lambda _path, _directory: "another")
     assert _ask("import a\n", 3) == (3, True)
+
+
+def test_only_an_open_compile_is_asked_for_kept_answers(settings):
+    """Without one, as in a runtime build, each answer is made again."""
+    made = []
+
+    def ask():
+        return source_question.answer("kind", "import a\n", lambda: made.append(1) or len(made))
+
+    assert (ask(), ask()) == (1, 2) and not source_question.answers_are_kept()
+    source_answers.open_answers("on", "pcc")
+    assert source_question.answers_are_kept() and (ask(), ask()) == (3, 3)
+    source_answers.close_answers()
+    assert ask() == 4 and not source_question.answers_are_kept()
+
+
+@pytest.mark.parametrize("library", [False, True])
+def test_a_library_compile_keeps_no_answers(settings, library):
+    assert pipeline._begin_discovery("on", python_library=library)
+    assert source_question.answers_are_kept() is not library
+    assert module_lookup._found is not None
+    pipeline._end_discovery()
+    assert not source_question.answers_are_kept() and module_lookup._found is None
 
 
 def test_a_damaged_file_only_costs_the_answers(settings, tmp_path):

@@ -252,6 +252,38 @@ def annotate_descendant_class_facts(native_exports):
             } - {owner}))
 
 
+# The class is of pcc's library, whose modules are compiled for any program.
+LIBRARY_CLASS = "library_class"
+_ANY_SUBCLASS = "*"
+_HOOKS = ("__getattribute__", "__setattr__")
+
+
+def open_library_classes(native_exports, library_modules):
+    """Let no fact about a library class depend on the program's subclasses.
+
+    A program that subclasses ``threading.Thread`` or ``json.JSONEncoder``
+    would otherwise compile every library module that reads those classes for
+    itself. Each library class counts as one that a source the program reads
+    when it runs may subclass (inner_subclasses): its methods are called
+    directly behind a check of the receiver's own entry, and its fields are
+    found by name where an instance keeps them elsewhere. Hooks that see every
+    attribute stay named, and so do moved fields. The facts of a program's own
+    classes are complete by now and stay as they are. Call this last.
+    """
+    for module_name, exports in native_exports.items():
+        for info in exports.values():
+            if (not isinstance(info, dict) or info.get("kind") != "class"
+                    or (info.get("owning_module", module_name) or module_name) not in library_modules):
+                continue
+            named = [hook for hook in _HOOKS if hook in info.get(DESCENDANT_METHODS, ())]
+            info[DESCENDANT_METHODS] = tuple([_ANY_SUBCLASS] + named)
+            named = [hook for hook in _HOOKS if hook in info.get(INNER_SUBCLASS_NAMES, ())]
+            info[INNER_SUBCLASS_NAMES] = tuple([_ANY_SUBCLASS] + named)
+            info.pop(INNER_MOVED_FIELDS, None)
+            info.pop(ASSIGNED_METHODS, None)
+            info[LIBRARY_CLASS] = True
+
+
 def own_class_descendant_facts(module_exports):
     """Class name -> its annotated record, for one module's own classes."""
     facts = {}

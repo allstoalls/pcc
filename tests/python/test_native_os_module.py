@@ -41,12 +41,10 @@ def test_os_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
 
 
-_FORK_WITH_THREADS = r'''
+_PROGRAMS_WITH_THREADS = r'''
 import os, threading
 stop = threading.Event()
 thread = threading.Thread(target=stop.wait); thread.start()
-try: os.fork()
-except RuntimeError as error: print(error)
 print(os.system("exit 3"), os.spawnlp(os.P_WAIT, "true", "true"), os.popen("echo hi").read())
 stop.set(); thread.join()
 pid = os.fork()
@@ -57,17 +55,16 @@ print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 
 @_POSIX
 @pytest.mark.integration
-def test_fork_is_refused_while_other_threads_run(tmp_path, pcc_runtime_archive, python_program_compiler):
-    """A lock that another thread holds would stay locked in the child. The
-    functions that start a program run no Python code there and still work."""
-    source = tmp_path / "fork_threads.py"
-    source.write_text(_FORK_WITH_THREADS)
-    binary = tmp_path / "fork_threads"
+def test_programs_start_while_another_thread_runs(tmp_path, pcc_runtime_archive, python_program_compiler):
+    """The functions that start a program run no Python code in the child.
+    fork_beside_threads.py is about os.fork()."""
+    source = tmp_path / "programs_threads.py"
+    source.write_text(_PROGRAMS_WITH_THREADS)
+    binary = tmp_path / "programs_threads"
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     assert (ran.returncode, ran.stderr) == (0, "")
-    assert ran.stdout == ("os.fork() is not supported while other threads run; "
-                          "use subprocess or os.posix_spawn()\n768 0 hi\n\n4\n")
+    assert ran.stdout == "768 0 hi\n\n4\n"
 
 
 # A module that takes its names from a per-system one, as os does from posix.

@@ -61,6 +61,10 @@ class DebugInfoLoweringMixin:
         self._di_subprograms: dict[str, object] = {}
         if not debug_info_requested():
             return
+        from pcc.frontends.python.codegen.library_files import library_source
+
+        # A library module's object fits every installation (library_files).
+        source_path = library_source(source_path) or source_path
         directory, _, filename = str(source_path or "<module>").rpartition("/")
         self._di_file = self.module.add_debug_info(
             "DIFile", {"filename": filename or "<module>", "directory": directory}

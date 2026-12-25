@@ -15,7 +15,8 @@ Two questions have two answers here:
   sources that can change what the compiler makes of a Python module: the
   modules it can load for that (``source_closure``). A C++ or Rust frontend
   edit is outside, a module that a code generator imports inside a function
-  is inside.
+  is inside. ``program_compiler_sha256`` is that question for a program's
+  modules, whose own sources the cache keys bind.
 """
 
 from __future__ import annotations
@@ -170,6 +171,14 @@ RUNTIME_OUTSIDE = (
     "pcc.gpu_runtime",
     # The table of the compiler's own IR-builder classes, for self-hosting.
     "pcc.frontends.c.codegen.c_codegen",
+    # What compiles of programs keep for the next compile. A runtime build has
+    # records of its own (runtime_step_records).
+    _PYTHON_FRONTEND + "compile_cache",
+    _PYTHON_FRONTEND + "direct_object_cache",
+    _PYTHON_FRONTEND + "module_export_cache",
+    _PYTHON_FRONTEND + "module_object_cache",
+    _PYTHON_FRONTEND + "source_answers",
+    "pcc.tools.compiler_cache_retention",
 )
 
 
@@ -245,6 +254,27 @@ def runtime_compiler_sha256(root: str | Path | None = None) -> str:
 
     tree = SourceTree(repo_root() if root is None else Path(root).resolve())
     return tree.framed_sha256(runtime_compiler_files(tree, "", True))
+
+
+def program_compiler_files(tree: SourceTree) -> list[str]:
+    """Sources that can change what the host compiler makes of a program's
+    module: IR, object and what the compiles keep of them.
+
+    Besides the archive's set it has the certificates of typed loops and the
+    ``@gpu`` lowering. It leaves out the library's own modules, except those
+    that the compiler imports: a kept object names the sources it was made
+    from.
+    """
+    commands, texts = _command_line_modules(tree)
+    files = set(import_closure(tree, list(_RUNTIME_ARCHIVE_ROOTS) + commands, (_COMMAND_LINE,)))
+    files.update(texts)
+    return sorted(files)
+
+
+def program_compiler_sha256(root: str | Path | None = None) -> str:
+    """Identity of the host compiler behind a program's kept objects."""
+    tree = SourceTree(repo_root() if root is None else Path(root).resolve())
+    return tree.framed_sha256(program_compiler_files(tree))
 
 
 _IDENTITY_RECORD_SCHEMA = "pcc.runtime-compiler-identity.v1"
@@ -323,12 +353,26 @@ def current_runtime_compiler_sha256(root: str | Path | None = None, record_direc
     directory, as in an installed tree, the record goes into
     ``record_directory``, a cache of the user; "" writes nothing.
     """
+    return _current_identity(root, record_directory, "compiler-identity-", _runtime_identity_files)
+
+
+def current_program_compiler_sha256(root: str | Path | None = None, record_directory: str = "") -> str:
+    """``program_compiler_sha256``, recorded like the runtime's identity."""
+    return _current_identity(root, record_directory, "program-compiler-identity-", program_compiler_files)
+
+
+def _runtime_identity_files(tree: SourceTree) -> list[str]:
+    return runtime_compiler_files(tree, "", True)
+
+
+def _current_identity(root, record_directory: str, prefix: str, files_of) -> str:
     directory = Path(repo_root() if root is None else root).resolve()
     record = os.path.join(str(directory), *_IDENTITY_RECORD_DIRECTORY.split("/"))
-    name = "compiler-identity-" + sys.implementation.name
+    name = prefix + sys.implementation.name
     if not os.path.isdir(record):
         if not record_directory:
-            return runtime_compiler_sha256(directory)
+            tree = SourceTree(directory)
+            return tree.framed_sha256(files_of(tree))
         record = record_directory
         # Several trees may share it.
         name += "-" + hashlib.sha256(str(directory).encode("utf-8", "surrogateescape")).hexdigest()[:16]
@@ -343,7 +387,7 @@ def current_runtime_compiler_sha256(root: str | Path | None = None, record_direc
         pass
     started = int(time.time()) * 1_000_000_000
     tree = SourceTree(directory)
-    value = tree.framed_sha256(runtime_compiler_files(tree, "", True))
+    value = tree.framed_sha256(files_of(tree))
     if header:
         try:
             _record_identity(tree, record, header, value, started)

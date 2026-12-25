@@ -40,14 +40,13 @@ from pcc.frontends.python.program_annotations import (
     a_module_reads_another, program_reads_annotations, set_program_reads_annotations,
 )
 from pcc.frontends.python.symbol_names import set_program_modules
-from pcc.frontends.python.compile_cache import acquire_python_frontend_ir_cache, load_python_frontend_ir_cache, plan_python_frontend_ir_cache, publish_python_frontend_ir_cache, release_python_frontend_ir_cache, wait_python_frontend_ir_cache
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_CLASS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CLOSED_WORLD, PROBE_POLICY_CONTEXTUAL_MIXIN, PROBE_POLICY_STANDALONE, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
 from pcc.frontends.python.codegen.class_override_index import own_class_descendant_facts
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.port_abi_exports import PORT_ABI_NATIVE_EXPORTS
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python import module_lookup as _module_lookup
-from pcc.frontends.python import source_answers as _source_answers
+from pcc.frontends.python import source_question as _source_question
 from pcc.frontends.python import pipeline_profile as _pipeline_profile
 from pcc.frontends.python import pipeline_modes as _pipeline_modes
 from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
@@ -2695,14 +2694,23 @@ def _lower_gpu_kernels_for_multi_module(
     return srcs, mods, tuple(object_inputs) + (str(metal_device_obj),)
 
 
-def _begin_discovery(ir_scaffold_mode: Optional[str]) -> bool:
+def _begin_discovery(ir_scaffold_mode: Optional[str], *, python_library: bool = False) -> bool:
     """Keep what the passes that find a program's modules learn from the file
-    system and from each source, until ``_end_discovery``."""
+    system and from each source, until ``_end_discovery``.
+
+    A library is one module and asks little twice. It keeps no answers, so a
+    runtime module's IR does not depend on that cache
+    (``RUNTIME_OUTSIDE``, pcc/driver/bootstrap_cache_identity.py).
+    """
     if not _module_lookup.hold():
         return False
+    if python_library:
+        return True
+    from pcc.frontends.python import source_answers
+
     try:
         worker = _python_frontend_worker_command_prefix()
-        _source_answers.open_answers(
+        source_answers.open_answers(
             _resolve_ir_scaffold_mode(ir_scaffold_mode), worker[0] if worker else "",
         )
     except BaseException:
@@ -2713,7 +2721,10 @@ def _begin_discovery(ir_scaffold_mode: Optional[str]) -> bool:
 
 def _end_discovery() -> None:
     _module_lookup.release()
-    _source_answers.close_answers()
+    if _source_question.answers_are_kept():
+        from pcc.frontends.python import source_answers
+
+        source_answers.close_answers()
 
 
 def compile_python(
@@ -2784,7 +2795,7 @@ def compile_python(
     provider_platform = select_provider_platform(target_triple)
     discovers = False
     try:
-        discovers = _begin_discovery(ir_scaffold_mode)
+        discovers = _begin_discovery(ir_scaffold_mode, python_library=python_library)
         _compile_python_routed(
             src_path,
             out_path,
@@ -3664,6 +3675,15 @@ def _compile_python_multi_codegen_parallel(
         Optional[list[tuple[str, str]]],
     ]
 ]:
+    from pcc.frontends.python.compile_cache import (
+        acquire_python_frontend_ir_cache,
+        load_python_frontend_ir_cache,
+        plan_python_frontend_ir_cache,
+        publish_python_frontend_ir_cache,
+        release_python_frontend_ir_cache,
+        wait_python_frontend_ir_cache,
+    )
+
     if coordinator_timing is None:
         return _pipeline_frontend_parallel.compile_parallel(
             src_paths,
@@ -4449,6 +4469,9 @@ def _compile_program(
                 if is_entry:
                     from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
                     codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
+                from pcc.frontends.python.codegen.library_files import linked_library_files
+                codegen._linked_library_files = linked_library_files(
+                    src_paths, module_names, mod_name, entry_module)
                 codegen._program_module_names = set(module_names)
                 # Preserve the baseline native export registry and add cross-module
                 # exports from other files, excluding this module to avoid

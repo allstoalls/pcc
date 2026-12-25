@@ -119,6 +119,10 @@ The sections are translated without these statements:
 
     if not ptr_is_null(ready):
         _signal_stop_owner_when_ready(ready)
+
+    _thread_records_keep_own()
+
+    _world_store_i64(global_addr('pcc_registration_waiter_count_py'), 0)
 """
 from __future__ import annotations
 
@@ -157,3 +161,7 @@ def come_in(barred: Bool, w: Shared, o: Private) -> Turn:
 
 def leave_for_good(barred: Bool, w: Shared, o: Private) -> Turn:
     return then(o.name, lambda self_id: (Fails() if (barred or (o.name == 0 or not (o.mark == 0)) or ((not (self_id == 0)) and (not (w.stop == 0)) and (w.owner == self_id))) else ((then(Own(o.name, 0, o.slept, o.mark), lambda o: then(w.parked, lambda parked: ((Below() if parked < 1 else then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, monus(parked, 1), w.exited, w.live, w.next), lambda w: then(Own(o.name, o.bit, 0, o.mark), lambda o: then(Own(0, o.bit, o.slept, o.mark), lambda o: then(w.live, lambda live: ((Below() if live < 1 else then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, w.parked, w.exited, monus(live, 1), w.next), lambda w: Leaves(w, o, 0))) if (0 < live) else Leaves(w, o, 0))))))) if (0 < parked) else then(Own(o.name, o.bit, 0, o.mark), lambda o: then(Own(0, o.bit, o.slept, o.mark), lambda o: then(w.live, lambda live: ((Below() if live < 1 else then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, w.parked, w.exited, monus(live, 1), w.next), lambda w: Leaves(w, o, 0))) if (0 < live) else Leaves(w, o, 0)))))))) if (not (o.bit == 0)) else then(Own(0, o.bit, o.slept, o.mark), lambda o: then(w.live, lambda live: ((Below() if live < 1 else then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, w.parked, w.exited, monus(live, 1), w.next), lambda w: Leaves(w, o, 0))) if (0 < live) else Leaves(w, o, 0))))) if (not (self_id == 0)) else Leaves(w, o, 0))))
+
+
+def go_alone(barred: Bool, w: Shared, o: Private) -> Turn:
+    return then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, w.parked, w.exited, 1, w.next), lambda w: then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, w.parked, 0, w.live, w.next), lambda w: then(Words(w.stop, w.requested, w.owner, w.depth, w.epoch, 0, w.exited, w.live, w.next), lambda w: then(Words(w.stop, w.requested, 0, w.depth, w.epoch, w.parked, w.exited, w.live, w.next), lambda w: then(Words(w.stop, w.requested, w.owner, 0, w.epoch, w.parked, w.exited, w.live, w.next), lambda w: then(Words(w.stop, 0, w.owner, w.depth, w.epoch, w.parked, w.exited, w.live, w.next), lambda w: then(Words(0, w.requested, w.owner, w.depth, w.epoch, w.parked, w.exited, w.live, w.next), lambda w: Leaves(w, o, 0))))))))

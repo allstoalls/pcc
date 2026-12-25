@@ -1,5 +1,6 @@
 fred.txt
 pcc/runtime/libpy_runtime.a.target
+pcc/runtime/library/
 .DS_Store
 *.out
 *.s

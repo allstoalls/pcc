@@ -71,6 +71,7 @@ pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
 pcc_thread_start = extern("pcc_thread_start", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_thread_join = extern("pcc_thread_join", (c_ptr, c_ptr), c_int64)
 pcc_thread_detach = extern("pcc_thread_detach", (c_ptr,), c_void)
+pcc_thread_vanished = extern("pcc_thread_vanished", (c_ptr,), c_int64)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
@@ -1093,6 +1094,26 @@ def py_threading_lock_acquire(lock) -> int:
     if ptr_is_null(lock) or is_tagged_int(lock):
         return -1
     return _lock_acquire_until(lock, -1)
+
+
+@c_abi_export("py_threading_lock_reinit")
+def py_threading_lock_reinit(lock) -> int:
+    """Make a Lock or RLock free, whoever has it: in the new process of a fork
+    that may be a thread which is not there."""
+    if _is_lock_object(lock) == 0:
+        return -1
+    m = load_ptr(lock, 16)
+    if pcc_mutex_lock(m) != 0:
+        return -1
+    store_i64(lock, 32, 0)
+    if load_i32(lock, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_THREAD_RLOCK:
+        store_i64(lock, 24, 0)
+        _waiter_wake_one(lock, 48, 56)
+        pcc_cond_signal(load_ptr(lock, 40))
+    else:
+        _waiter_wake_one(lock, 40, 48)
+        pcc_cond_signal(load_ptr(lock, 24))
+    return pcc_mutex_unlock(m)
 
 
 def _is_lock_object(lock) -> int:
@@ -2240,8 +2261,16 @@ def py_threading_thread_start(thread) -> int:
     return 0
 
 
+def _thread_vanished(thread) -> int:
+    """Whether a fork left the started thread behind in the old process."""
+    handle = load_ptr(thread, 16)
+    return 0 if ptr_is_null(handle) else pcc_thread_vanished(handle)
+
+
 def _thread_wait_finished(thread, deadline: int) -> int:
     """0 once the target finished, 1 when ``deadline`` passed first, -1 failure."""
+    if _thread_vanished(thread) != 0:
+        return 0
     m = load_ptr(thread, 72)
     c = load_ptr(thread, 80)
     vthread = _pin_current_vthread(cstr("threading.Thread.join"))
@@ -2322,7 +2351,7 @@ def py_threading_thread_join(thread) -> int:
 def py_threading_thread_is_alive(thread) -> int:
     if _is_thread(thread) == 0:
         return 0
-    if load_i64(thread, 48) == 0 or load_i64(thread, 56) != 0:
+    if load_i64(thread, 48) == 0 or load_i64(thread, 56) != 0 or _thread_vanished(thread) != 0:
         return 0
     return 1 if atomic_load_i64(thread, 64, "acquire") == 0 else 0
 

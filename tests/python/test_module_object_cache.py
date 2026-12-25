@@ -76,7 +76,7 @@ class Program:
         """What a worker of alpha leaves, kept."""
         work = self.root / "work"
         (work / "object.pco").write_bytes(contents)
-        lines = ["pcc.module-object.v1", *("module\t\t" + name for name in selected), *inputs]
+        lines = [cache._SCHEMA, *("module\t\t" + name for name in selected), *inputs]
         Path(cache.inputs_path(str(work), index)).write_text("\n".join(lines))
         self.open().store(index, str(work), str(work / "object.pco"), False, True, 123)
 
@@ -290,7 +290,7 @@ def test_a_worker_that_cannot_name_its_inputs_keeps_nothing(program, monkeypatch
     monkeypatch.setattr(module_inputs, "_source_files", {"/f\udcff.py": True})
     cache.write_worker_inputs(path, {"alpha": {}, "beta": {}})
     assert Path(path).read_bytes() == (
-        b"pcc.module-object.v1\nmodule\t\talpha\nmodule\t\tbeta\nextension\t\ta\n"
+        cache._SCHEMA.encode() + b"\nmodule\t\talpha\nmodule\t\tbeta\nextension\t\ta\n"
         b"file\t\t/f\xff.py\ninits\tyes\tb")
     os.unlink(path)
     module_inputs.note_unrecorded_input("pcc.driver")
@@ -305,7 +305,7 @@ def test_a_worker_that_cannot_name_its_inputs_keeps_nothing(program, monkeypatch
 
 @pytest.mark.parametrize("damage", [
     lambda data: data[:-1], lambda data: data[:-1] + b"!", lambda data: b"", lambda data: b"\n\n",
-    lambda data: data.replace(b"v1", b"v0", 1),
+    lambda data: data.replace(b"v2", b"v0", 1),
 ])
 def test_a_damaged_object_is_removed(program, damage):
     program.compile()

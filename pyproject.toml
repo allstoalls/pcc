@@ -46,6 +46,7 @@ exclude = [
     "/pcc/runtime/libpy_runtime_pcc_py.a.capi_syms",
     "/pcc/runtime/libpy_runtime_pcc_py.a.target",
     "/pcc/runtime/libpy_runtime_pcc_py.a.wheel",
+    "/pcc/runtime/library",
 ]
 # Make sure non-.py files needed by the runtime build / lazy first-run
 # rebuild are part of the wheel. hatchling auto-includes the package

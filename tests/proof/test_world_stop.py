@@ -42,10 +42,10 @@ from pcc.proof.orders import CountRun, Lock, LockRun, Shared, holder_sees, last_
 from pcc.proof.order_words import AcqRel
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool, Nat, Pi
-from pcc.proof.world_conforms import Follows, ask_follows, own_of, owns_it, words_of
+from pcc.proof.world_conforms import Follows, ask_follows, fork_follows, own_of, owns_it, runs_again, words_of
 from pcc.proof.world_runs import Run, collector_sees, nobody, nobody_else, others_see, unseen
 from pcc.proof.world_sight import Sight, held
-from pcc.proof.world_source import ask
+from pcc.proof.world_source import ask, go_alone
 from pcc.proof.world_stop import Fair, Running, World, acts
 
 
@@ -69,6 +69,12 @@ def stops(barred: Bool, w: World, t: Nat, fair: Fair[w], here: Eq[w.status(t), R
     w, t, ask(barred, words_of(w), own_of(t, Running())), owns_it()
 ]:
     return ask_follows(barred, w, t, Running(), fair, here, Refl())
+
+
+def forks(barred: Bool, w: World, t: Nat, stop: Eq[w.stop, True], here: Eq[w.status(t), Running()], mine: Eq[w.owner, t]) -> Follows[
+    w, t, go_alone(barred, words_of(w), own_of(t, Running())), runs_again()
+]:
+    return fork_follows(barred, w, t, stop, here, mine)
 
 
 def under_a_lock(v: Lock, run: LockRun[new_lock(), v], taken: Eq[v.taken, True], e: Nat, made: Eq[v.done(e), True]) -> Eq[
@@ -127,6 +133,25 @@ WORLD_MUTANTS = {
         KERNEL, """            _world_i64(global_addr("pcc_live_thread_count_py")) + 1,""", """            _world_i64(global_addr("pcc_live_thread_count_py")) + 0,""", 1,
     ),
     "a nested resume lets the world go": (KERNEL, "    if depth > 1:\n        _world_store", "    if depth > 2:\n        _world_store", 1),
+    "a new process counts a thread that is not there": (
+        KERNEL, """    _world_store_i64(global_addr("pcc_live_thread_count_py"), 1)
+""", """    _world_store_i64(global_addr("pcc_live_thread_count_py"), 2)
+""", 1,
+    ),
+    "a new process keeps the blocking calls": (
+        KERNEL, """    _world_store_i64(global_addr("pcc_live_thread_count_py"), 1)
+    _world_store_i64(global_addr("pcc_exited_thread_count_py"), 0)
+""", """    _world_store_i64(global_addr("pcc_live_thread_count_py"), 1)
+""", 1,
+    ),
+    "a new process begins in a stop": (
+        KERNEL, """    atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 0, "release")
+    atomic_store_i32(global_addr("pcc_thread_world_stop_py"), 0, 0, "release")
+    pthread_mutex_unlock(lock)
+""", """    atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 0, "release")
+    pthread_mutex_unlock(lock)
+""", 1,
+    ),
     "someone else resumes": (
         KERNEL, """    if load_i32(global_addr("pcc_thread_world_stop_py"), 0) == 0 or _world_i64(
         global_addr("pcc_stop_owner_thread_id_py")

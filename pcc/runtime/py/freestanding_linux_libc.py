@@ -511,7 +511,7 @@ def fork_c() -> i64:
     # its NULL stack keeps the copied user stack and inherited TLS.
     # This is the kernel process boundary, not a pthread_atfork/GC repair
     # protocol. A multi-threaded parent's locks/thread registry are inherited;
-    # post-fork managed-runtime use is not qualified by this leaf.
+    # pcc_posix_fork makes the managed runtime usable in the new process.
     machine = target_platform_machine()
     result: i64 = 0
     if load_i8(machine, 0) == 97:
