@@ -10,5 +10,7 @@ import sys
 import pytest
 
 with pytest.MonkeyPatch.context() as _patch:
+    # Only the runtime can refuse weak references to a class.
+    _patch.setattr("pcc.extern.ExternFn.__call__", lambda self, *arguments: None)
     _patch.setitem(sys.modules, "_namespace", importlib.import_module("pcc.stdlib._namespace"))
     importlib.import_module("pcc.stdlib.sys")

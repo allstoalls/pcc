@@ -15,6 +15,7 @@ from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs, _source_reads_typing_module
 from pcc.frontends.python.py_ast import Assign, DynType, FuncDef
 from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.frontends.python.type_infer import infer_module
 
 FORMS = """
 import typing
@@ -101,6 +102,15 @@ def first(values: Optional[Dict[str, int]] = None) -> Any:
 
 print(Maybe, List[Maybe], Callable[..., Maybe], Box[int], Box(3).value, first())
 """
+
+
+@pytest.mark.parametrize("statement", [
+    "x: Final = 1", "x: typing.Final = 1", "class C:\n    x: ClassVar = 1\n    y: Final = 'a'",
+    "def f():\n    x: Final = [1]\n    return x",
+])
+def test_a_bare_qualifier_takes_any_value(statement):
+    source = "import typing\nfrom typing import ClassVar, Final\n" + statement + "\n"
+    infer_module(parse_and_lift(source, "values.py", "values"))
 
 
 @pytest.mark.integration
