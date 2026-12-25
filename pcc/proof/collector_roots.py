@@ -10,6 +10,12 @@ from pcc.proof.collector_passes import (
     Pass, Passed, Stands, aims, and_then, ends_as, marks_nothing, marks_object, nobody, nothing_done, word_now,
 )
 from pcc.proof.collector_progress import room
+
+# The original proof import path remains available; marking consumes the
+# same named-root and handle declarations, not a second model.
+from pcc.proof.collector_root_model import (
+    many, is_item, named, Names, AnObject, NoObject, Handles, NoHandle, Vacant, Handle,
+)
 from pcc.proof.collector_refinement import (
     Layout, and_left_false, branch, differ, otherwise, reads_count, reads_ptr, scratch_word, step,
 )
@@ -30,30 +36,6 @@ from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, linear, nonneg
 
 # -- what slots name ---------------------------------------------------------
 
-def many[A: Type](items: List[A]) -> Nat:
-    match items:
-        case Nil():
-            return 0
-        case Cons(_, rest):
-            return suc(many(rest))
-
-
-def is_item(v: Nat, item: Maybe[Nat]) -> Bool:
-    match item:
-        case Nothing():
-            return False
-        case Just(u):
-            return v == u
-
-
-def named(v: Nat, items: List[Maybe[Nat]]) -> Bool:
-    match items:
-        case Nil():
-            return False
-        case Cons(first, rest):
-            return is_item(v, first) or named(v, rest)
-
-
 def in_groups(v: Nat, groups: List[List[Maybe[Nat]]]) -> Bool:
     match groups:
         case Nil():
@@ -69,20 +51,6 @@ def work(groups: List[List[Maybe[Nat]]]) -> Nat:
             return 0
         case Cons(first, rest):
             return suc(many(first) + work(rest))
-
-
-class Names[q: Ptr, item: Maybe[Nat]](Data):
-    """The object that a stored pointer names, if it names one."""
-
-
-@dataclass(frozen=True)
-class AnObject[u: Nat](Names[At(u, 0), Just(u)]):
-    pass
-
-
-@dataclass(frozen=True)
-class NoObject[q: Ptr](Names[q, Nothing()]):
-    plain: Eq[is_null(q) or is_tagged(q), True]
 
 
 class Slots[k: Layout, m: Memory, b: Nat, o: Nat, i: Nat, items: List[Maybe[Nat]]](Data):
@@ -478,42 +446,6 @@ def marks_frames_4(
 
 
 # -- handles -----------------------------------------------------------------
-
-class Handles[k: Layout, m: Memory, p: Ptr, items: List[Maybe[Nat]]](Data):
-    """The scheduler's chain of single slots."""
-
-
-@dataclass(frozen=True)
-class NoHandle[k: Layout, m: Memory](Handles[k, m, Null(), Nil()]):
-    pass
-
-
-@dataclass(frozen=True)
-class Vacant[k: Layout, m: Memory, b: Nat, rest: List[Maybe[Nat]]](Handles[k, m, At(b, 0), Cons(Nothing(), rest)]):
-    """A handle that its thread keeps for later."""
-    next: Ptr
-    apart: Eq[k.is_node(b), False]
-    has_slot: Eq[m.heap(b)(0), Link(Null())]
-    has_next: Eq[m.heap(b)(8), Link(next)]
-    more: Handles[k, m, next, rest]
-
-
-@dataclass(frozen=True)
-class Handle[k: Layout, m: Memory, b: Nat, first: Maybe[Nat], rest: List[Maybe[Nat]]](
-    Handles[k, m, At(b, 0), Cons(first, rest)]
-):
-    c: Nat
-    o: Nat
-    q: Ptr
-    next: Ptr
-    apart: Eq[k.is_node(b), False]
-    has_slot: Eq[m.heap(b)(0), Link(At(c, o))]
-    has_next: Eq[m.heap(b)(8), Link(next)]
-    outside: Eq[k.is_node(c), False]
-    word: Eq[m.heap(c)(o), Link(q)]
-    names: Names[q, first]
-    more: Handles[k, m, next, rest]
-
 
 def follow(fuel: Nat, w: World, m: Memory, b: Nat, visited: Int) -> Out[Int]:
     return bind(load_ptr(m, At(b, 0), 8), lambda m: lambda p: visit_scheduler_root_slots_loop1(fuel, w, m, visited, p))

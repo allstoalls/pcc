@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
 from pcc.proof.collector_batch import inside_array, next_size, past_array
+from pcc.proof.collector_boolean import and_right_false
 from pcc.proof.collector_marking import Known, Knows
 from pcc.proof.collector_passes import (
     Pass, Passed, Stands, aims, and_then, ends_as, global_now, marks_object, nobody, nothing_done, word_now,
@@ -197,14 +198,6 @@ def marks_pinned_if(
                 s, base, f, m, Tt(), mark_pinned_if(fuel, s.w, m, q), otherwise(neither(is_null(q), is_tagged(q), plain), Refl()),
                 stands,
             )
-
-
-def and_right_false(a: Bool, b: Bool, e: Eq[b, False]) -> Eq[a and b, False]:
-    match a:
-        case True:
-            return e
-        case False:
-            return Refl()
 
 
 def node_link(
