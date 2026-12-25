@@ -40,6 +40,8 @@ try:
 except RuntimeError as error:
     print(error)
 pool = ThreadPoolExecutor(1); gate = threading.Event(); first = pool.submit(gate.wait); others = [pool.submit(int) for _ in range(3)]
+while not first.running():  # shutdown cancels what no thread has taken
+    time.sleep(0.001)
 pool.shutdown(wait=False, cancel_futures=True); gate.set(); print(first.result(), [o.cancelled() for o in others])
 for call in (lambda: ThreadPoolExecutor(0), lambda: ThreadPoolExecutor(initializer=5), lambda: pool.map(int, "1", chunksize=0), lambda: ThreadPoolExecutor(1).map(int, "1", buffersize=0)):
     try:
@@ -58,4 +60,5 @@ with ThreadPoolExecutor(1, initializer=broken) as pool:
         pool.submit(int).result()
     except concurrent.futures.thread.BrokenThreadPool as error:
         print(type(error).__name__, error)
-print(sorted(n for n in concurrent.futures.__all__), concurrent.futures.thread.ThreadPoolExecutor is ThreadPoolExecutor, concurrent.futures._base.Future is Future)
+# pcc has no _interpreters, without which CPython leaves this name out too.
+print(sorted(n for n in concurrent.futures.__all__ if n != "InterpreterPoolExecutor"), concurrent.futures.thread.ThreadPoolExecutor is ThreadPoolExecutor, concurrent.futures._base.Future is Future)
