@@ -132,7 +132,8 @@ def test_ordinary_managed_source_changes_select_exact_shared_native_owner():
     assert sum(group.count(owner) for group in shared["groups"].values())==1
     assert shared["groups"]["abi"].count(previous)==1
     assert (root/owner).is_file()
-    for path in ("pcc/frontends/go/scalar_slice_group.py","pcc/frontends/go/sema.py",
+    for path in ("pcc/frontends/go/native_bytealg.py", "pcc/frontends/go/records.py",
+                 "pcc/frontends/go/scalar_slice_group.py","pcc/frontends/go/sema.py",
                  "pcc/frontends/go/slice_proof.py","pcc/frontends/go/syntax.py",
                  "tests/go/test_go_ordinary_managed_slice.py"):
         selection=plan.select([("M",path)],ownership_manifest=manifest)
@@ -145,3 +146,169 @@ def test_managed_component_cannot_replace_runtime_owned_package():
             (("owners.go",PRODUCER),),
             (("consumer.go",CONSUMER.replace('import "owners"','import owners "runtime"')),),
             producer_path="runtime", function_name="Observe", target_triple=TARGET)
+
+
+BYTEALG = Path(__file__).resolve().parents[2] / "tests/go/upstream/go1.27.3/src/internal/bytealg/bytealg.go"
+BYTEALG_SOURCE = "src/internal/bytealg/bytealg.go"
+BYTEALG_CONSUMER = """package bytealg_test
+import "internal/bytealg"
+func ObserveMakeNoZero(n int, index int, value uint8) int {
+ a := bytealg.MakeNoZero(n)
+ if a == nil { return -1 }
+ if cap(a) < len(a) { return -2 }
+ if index == -2 { return len(a) }
+ a[index] = value
+ return int(a[index])
+}
+"""
+
+
+def compile_bytealg_component(consumer=BYTEALG_CONSUMER, source=None, *, target=TARGET):
+    from pcc.frontends.go.native_bytealg import source_bytealg_binding
+    raw = BYTEALG.read_bytes() if source is None else source
+    binding, obj = source_bytealg_binding(raw, target=target)
+    module, symbol = compile_ordinary_scalar_slice_consumer(
+        ((BYTEALG_SOURCE, raw.decode()),), (("observe_bytealg.go", consumer),),
+        producer_path="internal/bytealg", function_name="ObserveMakeNoZero",
+        target_triple=target, native={"MakeNoZero":binding})
+    return module, symbol, binding, obj
+
+
+def test_locked_make_no_zero_has_real_typed_owner_not_borrowed_slice():
+    module, symbol, binding, obj = compile_bytealg_component()
+    assert sha256(obj).hexdigest() == binding.object_sha256
+    assert binding.result_carrier == "managed-byte-slice-v1"
+    ir = module.globals[symbol].render()
+    assert "call i32 (i64, ptr, ptr) @" + binding.symbol in ir
+    assert "pcc_rt_managed_element_count" in ir
+    assert "pcc_rt_managed_data" in ir and "icmp ult i64" in ir
+    assert "store i8" in ir and "load i8" in ir
+    assert "pcc_rt_managed_drop" in ir
+    assert "{ptr, i64, i64}" not in ir
+
+
+@pytest.mark.parametrize("old,new", [
+    ("a[index] = value", "b := a; b[index] = value"),
+    ("a[index] = value", "a = bytealg.MakeNoZero(n)"),
+    ("a[index] = value", "a[index] += value"),
+    ("a[index] = value", "p:= &a[index]; *p=value"),
+    ("return int(a[index])", "return int(a[:1][0])"),
+    ("return int(a[index])", "return a"),
+    ("bytealg.MakeNoZero(n)", "bytealg.MakeNoZero(n,n)"),
+    ("bytealg.MakeNoZero(n)", "bytealg.Unknown(n)"),
+])
+def test_locked_make_no_zero_refuses_unproved_owner_uses(old,new):
+    with pytest.raises((GoDiagnostic, UnsupportedGo)):
+        compile_bytealg_component(BYTEALG_CONSUMER.replace(old,new))
+
+
+def test_locked_make_no_zero_source_and_target_are_exact():
+    from pcc.frontends.go.source_plan import GoSourcePlanError
+    with pytest.raises(GoSourcePlanError):
+        compile_bytealg_component(source=BYTEALG.read_bytes().replace(b"MakeNoZero(n int)",b"MakeNoZero(n uint)"))
+    with pytest.raises(GoSourcePlanError):
+        compile_bytealg_component(target="aarch64-unknown-linux-gnu")
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(env="PCC_GO_REFERENCE", platforms=("linux",), machines=("x86_64","amd64"))
+def test_exact_bytealg_make_no_zero_ordinary_consumer_official_go(tmp_path):
+    """Reference the actual pinned internal/bytealg source through Go's overlay.
+
+    The same consumer source bytes are compiled by PCC in its managed carrier
+    integration lane. Never use the unrelated /usr/bin/go or edit GOROOT.
+    """
+    import json
+    import os
+    import subprocess
+    from pcc.frontends.go.native_bytealg import BYTEALG_SOURCE_SHA256
+
+    compiler=Path(os.environ["PCC_GO_REFERENCE"]).resolve(strict=True)
+    env=dict(os.environ, GOTOOLCHAIN="local", GOOS="linux", GOARCH="amd64",
+             GOAMD64="v1", CGO_ENABLED="0", GOPROXY="off", GOSUMDB="off",
+             GO111MODULE="off", GOFLAGS="")
+    env["GOCACHE"]=os.environ["PCC_GO_REFERENCE_CACHE"]
+    version=subprocess.run([str(compiler),"version"],env=env,capture_output=True,timeout=10,check=True)
+    assert version.stdout==b"go version go1.27.3 linux/amd64\n" and not version.stderr
+    root=Path(subprocess.check_output([str(compiler),"env","GOROOT"],env=env,text=True,timeout=10).strip()).resolve(strict=True)
+    source=root/BYTEALG_SOURCE
+    assert sha256(source.read_bytes()).hexdigest()==BYTEALG_SOURCE_SHA256
+    consumer=tmp_path/"observe.go"
+    consumer.write_bytes(BYTEALG_CONSUMER.encode())
+    wrapper=tmp_path/"probe_test.go"
+    wrapper.write_text("""package bytealg_test
+import ("testing"; "fmt")
+func TestPCCMakeNoZeroContract(t *testing.T) {
+ for _, n := range []int{0,1,7,8,9,63,257,4096} {
+  if got:=ObserveMakeNoZero(n,-2,0); got!=n { t.Fatalf("length: %d != %d",got,n) }
+  if n>0 {
+   for _, i:=range []int{0,n/2,n-1} {
+    v:=uint8(i*17+n)
+    if got:=ObserveMakeNoZero(n,i,v); got!=int(v) { t.Fatalf("value: %d != %d",got,v) }
+   }
+  }
+ }
+ for _, n := range []int{-1,281474976710657} {
+  func() {
+   defer func(){ if got:=fmt.Sprint(recover()); got!="runtime error: makeslice: len out of range" { t.Fatalf("invalid length: %s",got) } }()
+   _=ObserveMakeNoZero(n,-2,0)
+  }()
+ }
+}
+""")
+    overlay=tmp_path/"overlay.json"
+    package=source.parent
+    virtual=(package/"pcc_make_no_zero_observe_test.go",package/"pcc_make_no_zero_probe_test.go")
+    assert not any(p.exists() for p in virtual)
+    overlay.write_text(json.dumps({"Replace":{str(virtual[0]):str(consumer),str(virtual[1]):str(wrapper)}}))
+    result=subprocess.run([str(compiler),"test","-overlay",str(overlay),
+        "-run","^TestPCCMakeNoZeroContract$","-count=1","-v","internal/bytealg"],
+        cwd=tmp_path,env=env,capture_output=True,timeout=120)
+    (tmp_path/"reference-receipt.json").write_text(json.dumps({
+        "version":version.stdout.decode(),"compiler_sha256":sha256(compiler.read_bytes()).hexdigest(),
+        "original_source_sha256":sha256(source.read_bytes()).hexdigest(),
+        "consumer_source_sha256":sha256(consumer.read_bytes()).hexdigest(),
+        "wrapper_sha256":sha256(wrapper.read_bytes()).hexdigest(),
+        "status":result.returncode,"stdout":result.stdout.hex(),"stderr":result.stderr.hex(),
+    },indent=2))
+    assert result.returncode==0 and b"--- PASS: TestPCCMakeNoZeroContract" in result.stdout, result.stderr
+    assert not any(p.exists() for p in virtual)
+
+
+
+def test_make_no_zero_binding_never_qualifies_a_forged_native_result():
+    from dataclasses import replace
+    from pcc.frontends.go.native_bytealg import source_bytealg_binding, verify_bytealg_source_binding
+    from pcc.frontends.go.source_plan import GoSourcePlanError
+    from pcc.frontends.go.types import SliceType
+    raw=BYTEALG.read_bytes()
+    binding,_=source_bytealg_binding(raw,target=TARGET)
+    inputs=((BYTEALG_SOURCE,raw.decode()),)
+    for mutant in (replace(binding,object_sha256="0"*64),
+                   replace(binding,result_carrier="raw-pointer"),
+                   replace(binding,source_sha256="0"*64),
+                   replace(binding,results=(SliceType("uintptr"),))):
+        with pytest.raises(GoSourcePlanError):
+            verify_bytealg_source_binding(inputs,"internal/bytealg",{"MakeNoZero":mutant},TARGET)
+    with pytest.raises(GoSourcePlanError):
+        verify_bytealg_source_binding(inputs,"unrelated",{"MakeNoZero":binding},TARGET)
+    with pytest.raises(GoSourcePlanError):
+        verify_bytealg_source_binding((("other.go",raw.decode()),),"internal/bytealg",{"MakeNoZero":binding},TARGET)
+
+
+
+def test_bytealg_consumer_source_proof_allows_only_the_locked_byte_owner_shapes():
+    from pcc.frontends.go.slice_proof import scalar_slice_consumer
+    from pcc.frontends.go.syntax import GoParser
+    def proof(source,element):
+        program=GoParser().parse(source,"observe_bytealg.go",require_main=False)
+        return scalar_slice_consumer(program.functions[0],element=element)
+    assert proof(BYTEALG_CONSUMER,"uint8").owner=="a"
+    assert proof(BYTEALG_CONSUMER,"uintptr") is None
+    for old,new in (("a[index] = value","b:=a; b[index]=value"),
+                    ("a[index] = value","a[index],a[0]=value,value"),
+                    ("a[index] = value","a[index]=a[0]"),
+                    ("a[index] = value","a[index]=uint8(len(a))"),
+                    ("return int(a[index])","return int(a[:1][0])")):
+        assert proof(BYTEALG_CONSUMER.replace(old,new),"uint8") is None

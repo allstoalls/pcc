@@ -819,7 +819,7 @@ renew that historical qualification.
 | `go.capability.goroutines` | `go` statements preserve an unparenthesized call and check their operand; owned scheduling and argument lifetime remain unsupported | No owned execution acceptance; CAP-U checks the pre-IR boundary | `explicitly_unimplemented` |
 | `go.capability.channel-storage` | Channel types, including in signatures, retain direction and element type; `make(chan T, n)` checks the optional buffer size, then rejects before IR | No channel allocation or communication at runtime | `explicitly_unimplemented` |
 | `go.capability.select` | Select retains communication clauses and their scoped bodies; readiness, blocking and scheduling remain unsupported | No owned select execution | `explicitly_unimplemented` |
-| `go.capability.external-function-owner` | Bodyless function signatures are preserved and require an explicit owned native body and ABI binding; they are not empty bodies | No host fallback or native call admission | `explicitly_unimplemented` |
+| `go.capability.external-function-owner` | Bodyless function signatures require an explicit owned native body and ABI binding; the exact locked `internal/bytealg.MakeNoZero` has a separate pointer-free managed result binding | General bodyless declarations remain unsupported; see the bounded component obligations below | `explicitly_unimplemented` |
 | `go.capability.owned-runtime-surface` | Explicitly unimplemented boundary: names of the owned runtime package other than `Error` | No positive acceptance; CAP-U checks this diagnostic boundary | `explicitly_unimplemented` |
 | `go.capability.function-values` | Explicit gap: captured functions, function literals and unqualified indirect-carrier ABIs; named static code values are separate | No positive acceptance; CAP-U checks this diagnostic boundary | `explicitly_unimplemented` |
 | `go.map-type-declaration-syntax` | Preserve map declaration and make type syntax; modeled key/size validity is checked | Official Go 1.27.3 runs the original; PCC parser and capability tests only | Bounded syntax |
@@ -831,7 +831,7 @@ renew that historical qualification.
 | `go.capability.package-initialization` | Explicitly unimplemented boundary: dynamic package-variable initializers (init functions are `go.package-init-functions`) | No positive acceptance; CAP-U checks this diagnostic boundary | `explicitly_unimplemented` |
 | `go.capability.pointer-receivers` | Implemented: bounded direct non-retaining pointer-receiver methods | Qualified in L for PM-U / -P / -D and 23 full-width observations | `supported` |
 | `go.capability.predeclared-shadowing` | Partial source implementation: local values may shadow builtin-function names; package/type-parameter bindings and predeclared types/constants remain explicit gaps | Historical CAP-U rejection evidence unchanged; new native/reference obligations in `test_local_builtin_shadows.py` UNRUN | Historical `explicitly_unimplemented`; no renewed whole-feature qualification |
-| `go.capability.slice-storage` | Explicitly unimplemented boundary: slice storage | No positive acceptance; CAP-U checks this diagnostic boundary | `explicitly_unimplemented` |
+| `go.capability.slice-storage` | General slice storage remains unsupported; the explicit managed component qualifies only the exact locked byte result and proved exclusive scalar consumers | CAP-U still checks general storage rejection | `explicitly_unimplemented` |
 | `go.capability.string-bounds-panic` | Explicitly unimplemented boundary: string bounds panic | No positive acceptance; CAP-U checks this diagnostic boundary | `explicitly_unimplemented` |
 | `go.capability.struct-tags` | Decoded field tags in value-record identity and explicit conversion | Source implementation; native/reference acceptance UNRUN | `supported` source only |
 | `go.capability.pointer-escape` | Explicitly unimplemented boundary: local pointer escape | No positive acceptance; CAP-U checks this diagnostic boundary | `explicitly_unimplemented` |
@@ -1483,3 +1483,24 @@ An owned `test_entry: PASS` proves source generation only. The current test
 build reports missing dependency source `os` at `_testmain.go:4:2`; no owned
 test executable has run. A passing reference or a successful normal-package
 IR build does not satisfy the strict gate.
+
+
+### Locked byte result component
+
+The original Go 1.27.3 `internal/bytealg.MakeNoZero(int) []byte` declaration is
+bound to an owned Linux/amd64 object by the exact selected source identity,
+symbol, result type and managed status/out ABI. The existing shared managed
+allocator supplies **zero-filled** byte backing; the result has exactly the
+requested length and capacity at least that length. A zero-length result
+still has a live owner. The ordinary managed scalar consumer transfers this
+owner once and admits direct length, capacity, nil comparison, single checked
+byte index reads and stores, and scalar returns. Failure retires the owner
+before terminal bounds reporting. There is no borrowed pointer or general
+slice-header ABI, no uninitialized-byte exposure, and no alternate collector.
+
+This bounded path does not qualify general slice copying, aliases, reslicing,
+slice-returning callers, the remaining bytealg assembly owners, or a complete
+original Go package test executable. The strict original math/bits gate still
+requires the complete owned test build and execution. Source, proof, native
+managed-carrier and pinned official Go reference obligations are separate;
+only actual current qualification receipts establish those results.

@@ -287,6 +287,7 @@ def internal_cpu_scalar_slice_proof_request(units):
 
 def analyze_bound_test_instances(bindings, plan, project_files, generated):
     from pcc.frontends.go.native_cpu import CPUID_PACKAGE, cpu_bindings_from_plan
+    from pcc.frontends.go.native_bytealg import BYTEALG_PACKAGE, bytealg_bindings_from_plan
     from pcc.frontends.go.packages import SourceInstance, analyze_source_instances
     from pcc.frontends.go.slice_proof import BoundedByteCallerRequest, StaticOptionCatalogRequest
     from pcc.frontends.go.source_plan import runtime_owner
@@ -318,6 +319,14 @@ def analyze_bound_test_instances(bindings, plan, project_files, generated):
                 {"function": request.function, "local": request.local} for request in byte_callers]
             owners = cpu_bindings_from_plan(plan)
             native_objects[key] = {name: {"symbol": owner.symbol, "object_sha256": owner.object_sha256}
+                                   for name, owner in owners.items()}
+        if key == BYTEALG_PACKAGE:
+            if logical != BYTEALG_PACKAGE:
+                raise ValueError("MakeNoZero native owner requires the exact normal bytealg instance")
+            owners = bytealg_bindings_from_plan(plan)
+            native_objects[key] = {name: {"symbol": owner.symbol, "object_sha256": owner.object_sha256,
+                                         "result_carrier": owner.result_carrier,
+                                         "source_sha256": owner.source_sha256}
                                    for name, owner in owners.items()}
         instances[key] = SourceInstance(logical, units, row["imports"], owners,
                                         static_option_catalogs=catalogs, bounded_byte_callers=byte_callers,

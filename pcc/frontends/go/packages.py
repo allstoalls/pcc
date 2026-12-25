@@ -193,6 +193,13 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
             if key in file_imports:
                 raise GoDiagnostic(imported.token, "duplicate import name " + alias)
             file_imports[key] = ImportBinding(imported.token, alias, dependency)
+        managed_byte_binding = None
+        if instances is not None and any(binding.result_carrier for binding in instance.native_functions.values()):
+            from pcc.frontends.go.native_bytealg import verify_bytealg_source_binding
+            if path != instance.logical:
+                raise ValueError("managed byte owner requires its original normal package instance")
+            managed_byte_binding = verify_bytealg_source_binding(
+                units, instance.logical, instance.native_functions, target_triple)
         analyzer = Analyzer(program, imports=imports, require_main=path == main_package,
                             package_path=None if path == main_package else path, generics=generics,
                             source_only=instances is not None,
@@ -200,7 +207,8 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                                 (instances is not None and instance.prove_scalar_slice_owners)),
                             native_functions=instance.native_functions if instances is not None else None,
                             static_option_catalogs=instance.static_option_catalogs if instances is not None else (),
-                            bounded_byte_callers=instance.bounded_byte_callers if instances is not None else ())
+                            bounded_byte_callers=instance.bounded_byte_callers if instances is not None else (),
+                            managed_byte_binding=managed_byte_binding)
         if owned:
             analyzer.owned_surface = frozenset(
                 [dtype.token.text for dtype in program.types] + [function.token.text for function in program.functions]
@@ -279,7 +287,9 @@ def link_object_symbols(programs, analyzed):
                     continue
                 require_supplied(function)
                 raise GoDiagnostic(function.token, "relocation target " + function.object_name + " not defined")
-            if lowered(function) != lowered(definition):
+            from pcc.frontends.go.slice_proof import NativeByteSliceOwnerProof
+            if (isinstance(definition.scalar_slice_owner_proof, NativeByteSliceOwnerProof)
+                    or lowered(function) != lowered(definition)):
                 raise UnsupportedGo(function.link_directive.token, "go.unsupported.linkname-directives",
                                     "linkname declaration " + function.token.text
                                     + " differs from the signature of " + function.object_name)

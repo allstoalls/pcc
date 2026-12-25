@@ -88,3 +88,67 @@ def test_go_ordinary_managed_slice_native(tmp_path, monkeypatch):
         if index>=0:
             expected+=f" with length {length}"
         assert result.stderr==(expected+"\n").encode()
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group(name="java-managed-reference")
+@pytest.mark.pcc_gate(probe=lambda: bool(os.environ.get("PCC_RUNTIME_ARCHIVE")) and
+                      (os.environ.get("PCC_CI_REQUIRE_JAVA_MANAGED_INPUT")=="1" or bool(os.environ.get("PCC_JAVA_MANAGED_OBJECT"))) and
+                      sys.platform=="linux" and platform.machine()=="x86_64")
+def test_locked_bytealg_make_no_zero_ordinary_consumer_native(tmp_path, monkeypatch):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from scripts.ci_validation_java_managed import object_identity
+    from tests.go.test_go_ordinary_managed_slice import BYTEALG, BYTEALG_CONSUMER, compile_bytealg_component
+    from tests.owned_runtime_c_fixture import admitted_runtime
+
+    archive=admitted_runtime()
+    selected=Path(os.environ["PCC_JAVA_MANAGED_OBJECT"]).resolve(strict=True)
+    identity=object_identity(ROOT,selected.parent)
+    payload=selected.read_bytes()
+    assert hashlib.sha256(payload).hexdigest()==identity["sha256"]
+    local=tmp_path/selected.name
+    local.write_bytes(payload)
+    with monkeypatch.context() as denied:
+        def forbidden(*args,**kwargs):
+            pytest.fail("ordinary Go byte owner attempted an external compiler")
+        denied.setattr(subprocess,"Popen",forbidden)
+        module, symbol, binding, obj=compile_bytealg_component()
+        consumer_obj=tmp_path/"consumer.o"
+        producer_obj=tmp_path/"bytealg.o"
+        consumer_obj.write_bytes(emit_owned_object(str(module),TARGET))
+        producer_obj.write_bytes(obj)
+        assert hashlib.sha256(obj).hexdigest()==binding.object_sha256
+        fixture=Path(__file__).with_name("fixtures")/"go_bytealg_make_no_zero.c"
+        evaluator=CEvaluator(backend="self",target_triple=TARGET)
+        units=evaluator.compile_translation_units(
+            [TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
+            use_system_cpp=False,use_compile_cache=False,
+            cpp_args=["-DOBSERVE="+symbol,"-DMAKE="+binding.symbol],
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+        executable=tmp_path/"observe-make-no-zero"
+        evaluator.emit_executable(units,str(executable),
+            link_args=[str(consumer_obj),str(producer_obj),str(local),str(archive)])
+    results=[subprocess.run([str(executable),*arg],capture_output=True,timeout=10)
+             for arg in ((),("negative",),("x-limit",),("low",),("high",),("zero",))]
+    assert object_identity(ROOT,selected.parent)==identity
+    assert hashlib.sha256(local.read_bytes()).hexdigest()==identity["sha256"]
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    (tmp_path/"bytealg-observation.json").write_text(json.dumps({
+        "original_sha256":digest(BYTEALG.read_bytes()),
+        "consumer_source_sha256":digest(BYTEALG_CONSUMER.encode()),
+        "producer_obj_sha256":digest(producer_obj.read_bytes()),
+        "consumer_obj_sha256":digest(consumer_obj.read_bytes()),
+        "executable_sha256":digest(executable.read_bytes()),
+        "runtime_sha256":digest(archive.read_bytes()),"companion":identity,
+        "results":[{"status":r.returncode,"stdout":r.stdout.hex(),"stderr":r.stderr.hex()} for r in results],
+    },indent=2))
+    first,*bad=results
+    assert (first.returncode,first.stdout,first.stderr)==(0,b"",b"")
+    for result,error in zip(bad, (
+        b"makeslice: len out of range", b"makeslice: len out of range", b"index out of range [-1]",
+        b"index out of range [1] with length 1", b"index out of range [0] with length 0",
+    )):
+        assert (result.returncode,result.stdout,result.stderr)==(
+            2,b"",b"panic: runtime error: "+error+b"\n")
