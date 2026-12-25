@@ -1,6 +1,6 @@
 // PCC-owned C++17 common definitions, N4659 [cstddef.syn].
 // Target integer identities come from the same owned C ABI as stdint.h.
-// Maximum alignment is a target fact. offsetof requires a layout query.
+// Maximum alignment is a target fact. offsetof is a layout query.
 // std::byte's scoped type is real; its operator templates/to_integer are not
 // replaced with integer aliases or unchecked casts.
 #ifndef _PCC_CXX_CSTDDEF
@@ -18,7 +18,7 @@ using max_align_t = __pcc_sysv_max_align;
 struct __pcc_max_align_unimplemented;
 using max_align_t = __pcc_max_align_unimplemented;
 #endif
-#define offsetof(type, member) __pcc_offsetof_unimplemented(type, member)
+#define offsetof(type, member) __builtin_offsetof(type, member)
 namespace std {
 using ::size_t;
 using ::ptrdiff_t;

@@ -29,7 +29,7 @@ INVALID = (('class S{using I=int;};S::I unrelated(){return 0;}', 'cpp.member-acc
 
 # Original 'struct S{virtual int f();};' moved verbatim to
 # test_cpp_implicit_polymorphic_constructors (implicit constructor).
-UNSUPPORTED = ('struct S{int f()volatile;};', 'struct S{int f()volatile&;};', 'struct S{int f();};int g(){S s;return s.f;}', 'struct S{int f();};template<class T>int g(T n){S s{};return s.f();}', 'struct S{S f();};')
+UNSUPPORTED = ('struct S{int f()volatile;};', 'struct S{int f()volatile&;};', 'struct S{int f();};int g(){S s;return s.f;}', 'struct S{int f();};template<class T>int g(T n){S s{};return s.f();}')
 
 ORIGINAL_MEMBER_DECLARATION = 'struct S{int method();};'
 

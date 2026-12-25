@@ -91,7 +91,7 @@ def test_stddef_requires_target_specific_max_alignment(target):
 
 
 @pytest.mark.parametrize('tail', (
-    'struct S{int n;};int f(){return offsetof(S,n);}',
+    'struct S{int n[2];};int f(int i){return offsetof(S,n[i]);}',
     'int f(){std::byte b;return int(b<<1);}',
 ))
 def test_stddef_does_not_invent_layout_or_byte_support(tail):

@@ -54,6 +54,20 @@ def class_expression(parser, owner, coord):
     if group is None:
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member.value + "'",
                             member.coord)
+    if group.kind in ("alias-template", "class-template") and parser._peek().value == "<":
+        if declaring is owner:
+            parser.scope.check_member_access(group, member.coord)
+        else:
+            require_member_access(parser.scope, group, owner, None, member.coord)
+        dtype = unqualified(template_member_type(parser, group, member.coord))
+        if is_class_type(dtype):
+            return class_expression(parser, dtype, member.coord)
+    if group.kind == "type" and is_class_type(group.dtype) and parser._peek().value in ("(", "{"):
+        if declaring is owner:
+            parser.scope.check_member_access(group, member.coord)
+        else:
+            require_member_access(parser.scope, group, owner, None, member.coord)
+        return class_expression(parser, unqualified(group.dtype), member.coord)
     from pcc.frontends.cpp.members import call_static_member, is_static_group
     if group.kind == "type" and is_enum_type(group.dtype) and _scope_separator(parser.cursor) is not None:
         # [basic.lookup.qual]/1: an enumeration qualifies its enumerators.
@@ -209,7 +223,7 @@ def _select_member(owner, name, scope, coord):
     symbol, declaring = find_member(owner, name)
     if symbol is None:
         raise SubstitutionFailure('cpp.no-member', 'class template specialization has no member ' + name, coord)
-    if symbol.kind not in ('type', 'alias-template'):
+    if symbol.kind not in ('type', 'alias-template', 'class-template'):
         raise SubstitutionFailure('cpp.template-member-not-type', 'qualified template member does not name a type',
                                   coord)
     if declaring is owner:
@@ -232,6 +246,15 @@ def require_named_member(parser):
             _select_member(owner.dtype, name.parts[-1], parser.scope, name.coord)
 
 
+def template_member_type(parser, symbol, coord):
+    """The type that a member alias or class template names with the arguments ahead."""
+    if symbol.kind == 'alias-template':
+        from pcc.frontends.cpp.alias_templates import named_type
+        return named_type(parser, symbol, coord).dtype
+    from pcc.frontends.cpp.class_templates import specialize
+    return specialize(parser, symbol, coord)
+
+
 def _member_type(parser, owner):
     """The type that `[template] name [<arguments>]` at the cursor names in `owner`."""
     keyword = parser._accept('template')
@@ -240,9 +263,8 @@ def _member_type(parser, owner):
                                   parser._peek().coord)
     member = parser._identifier()
     symbol = _select_member(owner, member.value, parser.scope, member.coord)
-    if symbol.kind == 'alias-template':
-        from pcc.frontends.cpp.alias_templates import named_type
-        return named_type(parser, symbol, member.coord).dtype
+    if symbol.kind != 'type':
+        return template_member_type(parser, symbol, member.coord)
     if keyword is not None:
         raise CppDiagnostic('cpp.invalid-template-name',
                             "'template' must precede the name and arguments of a template", keyword.coord)

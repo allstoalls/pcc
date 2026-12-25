@@ -855,6 +855,7 @@ class CppParser:
                     member = member_type_if_present(self, dtype, name.coord, requires_typename=requires_typename)
                     if member is not None:
                         dtype = member
+                    if member is not None or len(name.parts) > 1:  # `typename C::template X<...>` names it itself.
                         requires_typename = False
                 else:
                     dtype = symbol.dtype
@@ -1393,7 +1394,14 @@ class CppParser:
 
     def _template_parameter_name(self, coord):
         """[temp.param]/1: the name is optional. An unnamed parameter declares nothing."""
-        return CppToken("ID", "", coord) if self._peek().value in (",", ">", "=") else self._identifier()
+        if self._peek().value in (",", ">", "="):
+            return CppToken("ID", "", coord)
+        name = self._identifier()
+        if getattr(self.scope.lookup_lexical(name.value), "stands_for_parameter", False):
+            # The parameter of an enclosing template, whose specialization is being bound ([temp.local]/6).
+            raise CppDiagnostic("cpp.template-parameter-shadowing",
+                                "declaration shadows template parameter '" + name.value + "'", name.coord)
+        return name
 
     def _value_parameter_type(self, parameters, scope):
         """The type of a non-type template parameter, which can depend on those before it."""
@@ -1546,12 +1554,16 @@ class CppParser:
             if member_definition is not None and constructor_templates.ahead(self, member_definition):
                 constructor_templates.parse(self, member_definition, tuple(parameters))
                 return
+            from pcc.frontends.cpp import conversion_templates
+            if member_definition is not None and conversion_templates.ahead(self):
+                conversion_templates.parse(self, member_definition, tuple(parameters))
+                return
             if self._peek().value == "using":
                 from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias_template
                 parse_alias_template(self, parameters, parent, member_definition)
-            elif self._peek().value in ("class", "struct"):
+            elif self._peek().value in ("class", "struct", "union"):
                 from pcc.frontends.cpp.class_templates import parse_declaration
-                parse_declaration(self, tuple(parameters), parent)
+                parse_declaration(self, tuple(parameters), parent, member_definition=member_definition)
             else:
                 from pcc.frontends.cpp import retained_variable_templates
                 if retained_variable_templates.definition_ahead(self, member_definition, parent, parameters):
@@ -2086,6 +2098,7 @@ class CppParser:
                       or befriending and parent.kind == "friend" and parent.definition.dtype.internal_linkage
                       or member_owner is not None and member_owner.dtype.internal_linkage)
         internal_signature = own_value_parameter = awaiting = False
+        from pcc.frontends.cpp.pending_signatures import later_member
         for signature_index, signature_type in enumerate((result_type,) + tuple(dtype for param, dtype in params)):
             plain = unqualified(signature_type)
             if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
@@ -2099,8 +2112,8 @@ class CppParser:
                     # or called; materialize_completed_class checks it then.
                     own_value_parameter = True
                 elif (not plain.complete and not template_parameters and not self.parsing_template
-                      and self._peek().value == ";"):
-                    awaiting = True  # [dcl.fct]/9
+                      and (self._peek().value == ";" or later_member(self, plain, member_definition))):
+                    awaiting = True  # [dcl.fct]/9, [class.mem]/6
                 elif not available(self, plain) and not self._class_value_parameter(
                         plain, name, signature_index, member_owner, variadic, retained, template_parameters):
                     raise CppDiagnostic("cpp.unsupported.class-value-abi",
@@ -2410,7 +2423,11 @@ class CppParser:
                 raise CppDiagnostic("cpp.unsupported.virtual-functions",
                                     "a virtual function with an incomplete class in its signature is not implemented",
                                     name.coord)
-            from pcc.frontends.cpp.pending_signatures import defer
+            from pcc.frontends.cpp.pending_signatures import DeferredDefinition, defer
+            if definition:
+                DeferredDefinition(self, member_definition, symbol, parameter_scope, parameter_symbols,
+                                   [dtype for _, dtype in params])
+                return None
             defer(symbol)
             self._expect(";")
             return None
@@ -3644,8 +3661,12 @@ class CppParser:
         self._require_value(rhs)
         left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
         if member_pointer_type(left) or member_pointer_type(right):
-            from pcc.frontends.cpp.member_pointers import reject_operator
-            reject_operator(operator, lhs, rhs, coord)
+            from pcc.frontends.cpp import member_pointers
+            if operator not in ("&&", "||"):
+                return member_pointers.binary(self, operator, lhs, rhs, coord)
+            lhs, rhs = (member_pointers.tested(self, side, coord) if member_pointer_type(side.dtype) else side
+                        for side in (lhs, rhs))
+            left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
         if any(is_enum_type(t) and t.scoped for t in (left, right)):
             if self.template_function is not None:
                 raise CppDiagnostic("cpp.unsupported.enum-templates",
@@ -4568,7 +4589,10 @@ class CppParser:
             if template is None and partial_pattern and function_type_allowed:
                 from pcc.frontends.cpp.retained_types import partial_argument_here
                 nondeduced = partial_argument_here(self)
-            if template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
+            if (template is None and kept is None and nondeduced is None
+                    and (self._peek().value in _CLASS_KEYS or self._peek().value == "enum")):
+                is_type_argument = True  # `struct X`, which can declare X.
+            elif template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:
                     with self.cursor.tentative():
                         self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
@@ -4709,6 +4733,9 @@ class CppParser:
         from pcc.frontends.cpp.varargs import BUILTINS, parse_builtin
         if token.value in BUILTINS:
             return parse_builtin(self, token)
+        if token.value == "__builtin_offsetof":
+            from pcc.frontends.cpp.member_offsets import parse as parse_offsetof
+            return parse_offsetof(self, token)
         from pcc.frontends.cpp.builtins import FUNCTIONS, parse as parse_function
         if token.value in FUNCTIONS:
             return parse_function(self, token)

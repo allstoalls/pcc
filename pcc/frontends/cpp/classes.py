@@ -200,6 +200,7 @@ class ClassDefinition:
         self.default_arguments = []
         # Where members take this class by value before it is complete.
         self.own_value_parameters = []
+        self.awaiting_definitions = []  # The functions that use a member class defined later (pending_signatures.py).
         # Member functions whose exception specification awaits the complete class.
         self.exception_conditions = []
         # Nominal class identities, not copied declarations or access flags.
@@ -546,11 +547,12 @@ def parse_elaborated_type(parser):
     keyword = parser.cursor.take()
     if parser.parsing_template:
         _unsupported(keyword, "class-key types in templates are not implemented")
+    from pcc.frontends.cpp.declarators import separator_at
     tokens, position = parser.cursor.tokens, parser.cursor.position
     if (parser.scope.kind == "block" and parser.current_function is not None
             and (parser._peek().value == "{" or parser._peek().kind == "ID" and (
                 tokens[position + 1].value in ("{", "final")
-                or tokens[position + 1].value == ":" and tokens[position + 2].value != ":"))):
+                or tokens[position + 1].value == ":" and not separator_at(tokens, position + 1)))):
         return _local_class(parser, keyword)
     if parser._peek().value == "{":
         _unsupported(keyword, "a class definition is not implemented in this declaration")
@@ -562,8 +564,9 @@ def parse_elaborated_type(parser):
         return _class_for_key(symbol, keyword, path.identifier)
     if path.global_scope or len(path.parts) != 1:
         raise CppDiagnostic("cpp.undeclared", "qualified class has not been declared", path.coord)
-    if parser.current_function is not None or parser.cursor.tentative_depth:
+    if parser.current_function is not None:
         _unsupported(keyword, "a class first named inside a function is not implemented")
+    # A tentative parse may declare the name too: no expression begins with a class-key.
     scope = parser.scope
     parser.scope = scope.namespace()
     try:
@@ -1009,11 +1012,14 @@ def _unnamed_member_class(parser, definition):
         mutable, const = mutable or specifier.value == "mutable", const or specifier.value == "const"
     keyword = parser.cursor.take()
     owner = definition.dtype
-    if getattr(owner, "template_origin", None) is not None or parser.parsing_template:
+    if parser.parsing_template:
         _unsupported(keyword, "unnamed member classes of class templates are not implemented")
     dtype = ClassType("<unnamed>", owner.qualified_name + ("<unnamed>",), keyword.coord,
                       internal_linkage=owner.internal_linkage, declaration_scope=parser.scope)
     dtype.is_union = dtype.member_union = keyword.value == "union"
+    dtype.enclosing_class = owner
+    if getattr(owner, "instantiation", None) is not None:
+        dtype.instantiation = owner.instantiation  # As for a named member class.
     dtype.unnamed_ordinal = definition.unnamed_type_count
     definition.unnamed_type_count += 1
     dtype.c_tag = owner.c_tag + "_unnamed_" + str(dtype.unnamed_ordinal)
@@ -1036,7 +1042,8 @@ def _unnamed_member_class(parser, definition):
             _unsupported(member, "union default member initializers are not implemented")
     base = qualify_const(dtype) if const else dtype
     while True:
-        member, member_type = parser._declarator(base)
+        # add_member() requires trivial special members of an array's class.
+        member, member_type = parser._declarator(base, allow_class_element=True)
         if parser._peek().value != ";" and parser._peek().value != ",":
             _unsupported(parser._peek(), "this declarator of an unnamed member class is not implemented")
         definition.add_member(Symbol(member.value, "member", member.coord, dtype=member_type), mutable)
@@ -1140,8 +1147,9 @@ def _bind_completed_class_tree(parser, definition):
         _bind_completed_class_tree(parser, nested)
     from pcc.frontends.cpp.class_result_declarations import materialize_completed_class
     materialize_completed_class(parser, definition)
-    from pcc.frontends.cpp.pending_signatures import declarations
+    from pcc.frontends.cpp.pending_signatures import declarations, require_definitions
     definition.awaited_declarations = declarations(parser, definition.dtype)
+    require_definitions(definition)
     from pcc.frontends.cpp.exception_specifications import bind_class
     bind_class(parser, definition)
     instantiation = getattr(definition.dtype, "instantiation", None)
@@ -1256,12 +1264,17 @@ def member_access(parser, expression, operator, member):
         if available(parser, owner) or empty_value(owner) and ordinary_class_result_context(parser):
             return through_temporary(parser, expression, member.coord,
                                      lambda held: member_access(parser, held, operator, member))
-    if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
-        raise CppDiagnostic('cpp.unsupported.class-operators',
-                            'class-template assignment calls require their own body owner', member.coord)
     cursor = getattr(parser, 'cursor', None)
-    if (cursor is not None and cursor.peek().value == ":" and cursor.position + 1 < len(cursor.tokens)
-            and cursor.tokens[cursor.position + 1].value == ":"):
+    if member.value == 'operator=' and getattr(owner, 'template_origin', None) is not None:
+        if getattr(owner, 'instantiation', None) is None:
+            raise CppDiagnostic('cpp.unsupported.class-operators',
+                                'class-template assignment calls require their own body owner', member.coord)
+        if cursor.peek().value == '(':
+            from pcc.frontends.cpp.operators import named_assignment
+            return named_assignment(parser, owner, expression if operator == '.' else
+                                    parser._unary_expression('*', expression, member.coord), member.coord)
+    from pcc.frontends.cpp.declarators import separator_at
+    if cursor is not None and separator_at(cursor.tokens, cursor.position):
         from pcc.frontends.cpp.qualified_member_calls import call
         return call(parser, expression, operator, member, owner)
     definition = owner.definition

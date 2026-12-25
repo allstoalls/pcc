@@ -120,6 +120,12 @@ FORMS = [
      '_ZN1h2o4IlEEDTcvbplfp_Li1EET_'),
     ('template<class T>int take(T,int){return 1;}template<class T>auto o5(T a)->decltype(take(a,int())){return take(a,int());}', 'o5(1L)',
      '_ZN1h2o5IlEEDTcl4takefp_cvi_EEET_'),
+    ('template<class M,class O>auto m1(M f,O&&o)->decltype((o.*f)()){return (o.*f)();}', 'm1(&Z::z,z)',
+     '_ZN1h2m1IMNS_1ZEKFivERS1_EEDTcldsfp0_fp_EET_OT0_'),
+    ('template<class M,class O>auto m2(M f,O*o)->decltype((o->*f)()+1){return (o->*f)();}', 'm2(&Z::z,&z)',
+     '_ZN1h2m2IMNS_1ZEKFivES1_EEDTplclpmfp0_fp_ELi1EET_PT0_'),
+    ('template<class M,class O,class...A>auto m3(M f,O o,A...a)->decltype(((*o).*f)(a...)){return ((*o).*f)(a...);}', 'm3(&Z::z,&z)',
+     '_ZN1h2m3IMNS_1ZEKFivEPS1_JEEEDTcldsdefp0_fp_spfp1_EET_T0_DpT1_'),
 ]
 
 

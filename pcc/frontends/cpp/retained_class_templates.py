@@ -24,7 +24,7 @@ defined.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.deduced_results import bind_member
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
+from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import is_enum_type
 
 
@@ -300,7 +300,8 @@ def retain(parser, pattern, primary):
         parser.cursor.take()
     collect_body(parser)
     pattern.retained_body = tuple(parser.cursor.tokens[start:parser.cursor.position])
-    pattern.definition_serial = declaration_serial()
+    from pcc.frontends.cpp.class_templates import definition_serial
+    pattern.definition_serial = definition_serial(primary.dtype)
     pattern.members = ()
     parser._expect(";")
     if pattern is primary.dtype:
@@ -553,7 +554,7 @@ def declare_argument(scope, name, argument, coord, parameter=None):
     else:
         # An alias template in a function template's signature can have dependent arguments.
         symbol = Symbol(name, "template-type" if isinstance(argument, TypeParameter) else "type", coord, dtype=argument)
-    symbol.names_argument = True
+    symbol.names_argument = symbol.stands_for_parameter = True
     scope.declare(symbol)
 
 

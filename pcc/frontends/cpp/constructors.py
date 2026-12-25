@@ -779,6 +779,9 @@ def convert_constructor_argument(parser, expression, dtype, coord):
         _require_value_parameter(parser, None, dtype, coord, used=True)
         value = same_class_value(parser, expression, dtype)
         if value is None:
+            from pcc.frontends.cpp.class_temporaries import converts
+            if converts(expression.dtype, dtype, expression.lvalue, parser.types, expression.null_pointer):
+                return parser._convert(expression, dtype, coord)  # As the argument of another function.
             raise CppDiagnostic("cpp.unsupported.class-initialization",
                                 "a constructor argument of another class needs a conversion", coord)
         return value

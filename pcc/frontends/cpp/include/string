@@ -5,6 +5,7 @@
 #pragma GCC system_header
 
 #include <__pcc_string.h>
+#include <cctype> // Programs use its functions after this header alone, as with other libraries.
 #ifndef __PCC_CXX_NO_EXTERNAL_ODR // Without it, inline functions have no definitions.
 #include <cerrno>
 #include <cstdlib>

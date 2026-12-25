@@ -35,6 +35,54 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('names-after-a-colon', 1324955860, r'''
+''' + RECORDER + r'''
+namespace n {
+struct Base { int v; Base(int a) : v(a) {} };
+int value = 4;
+}
+struct Base { int v = 3; };
+template <class T> struct Held { T v; Held(T a) : v(a) {} };
+struct Both : ::n::Base, ::Base {
+  int w;
+  Both() : ::n::Base(4), ::Base(), w(5) {}
+  int sum() { return ::n::Base::v * 100 + ::Base::v * 10 + w; }
+};
+template <class T> struct Derived : ::Held<T> { Derived(T a) : ::Held<T>(a) {} };
+int value = 7;
+int calls = 0;
+static int one(int a) { return a + 1; }
+static int two(int a) { return a + 2; }
+static void call() { calls += 2; }
+enum Kind { first, second };
+static int kind(int x) {
+  switch (x) {
+    case 1: ::value = 8; return ::value;
+    case ::second + 2: return 9;
+    default: ::value = 6;
+  }
+  return ::value;
+}
+int cpp_test_entry() {
+  bool yes = true;
+  auto chosen = yes ? ::one : ::two;
+  printf("%d %d %d\n", chosen(3), yes ? 1 : ::two(4), yes ? n::value : ::value);
+  printf("%d %d\n", yes ? Base{}.v : ::n::Base(6).v, yes ? ::second : ::value);
+  printf("%d %d\n", Both().sum(), Derived<int>(6).v);
+  int i = 0;
+again: ::call();
+  if (++i < 3) goto again;
+  printf("%d %d %d\n", calls, kind(1), kind(3) * 10 + kind(5));
+  int a = 1, b = 2;
+  auto captured = [=] { return yes ? a : b; };
+  auto referred = [&] { switch (a) { case 1: b += 1; } return yes ? ::value : b; };
+  printf("%d %d %d\n", captured(), referred(), b);
+  int list[2] = {5, 6}, sum = 0;
+  for (int x : ::n::value ? list : list) sum += x;
+  printf("%d\n", sum);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'template<class T> struct B { static int f(); }; template<class T> struct D : private B<T> {}; int g() { return D<int>::f(); }',

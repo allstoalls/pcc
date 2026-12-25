@@ -79,6 +79,7 @@ int cpp_test_entry() {
 '''),
 )
 ADMITTED = (
+    'struct S{template<class T>struct Tag{};};template<class T>int f(S::Tag<T>){return 1;}int run(){return f(S::Tag<int>());}',
     'template<class T>constexpr int g(T a,const int&c){return a+c;}int run(){int b[g(3,4)];return sizeof b;}',
     "struct D{using type=int;};template<class G,class T=typename G::type>int f(T const&a){return sizeof(T);}int run(){return f<D>(3)*10+f<D,char>('a');}",
     'template<class G,class T=typename G::type>int f(T const&a){return 1;}int run(){return f<int>(3);}',
@@ -127,7 +128,7 @@ INVALID = (
     ('template<class T>int g(T const&a){return h<T>(a);}template<class T>int h(T const&a){return a+2;}int run(){return g(3);}', 'cpp.undeclared'),
 )
 GAPS = (
-    ('struct S{template<class T>struct Tag{};};template<class T>int f(S::Tag<T>){return 1;}int run(){return 1;}', 'cpp.unsupported.class-templates'),
+    ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; } int run() { A::In<int> i; return f<A>(&i); }', 'cpp.unsupported.templates'),
 )
 
 

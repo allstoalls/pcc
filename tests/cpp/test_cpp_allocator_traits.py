@@ -90,13 +90,43 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('member-rebind', 1783895723, r'''
+#include <memory>
+#include <type_traits>
+''' + RECORDER + r'''
+template <class T, int Tag> struct Tagged {
+  using value_type = T;
+  template <class U> struct rebind { using other = Tagged<U, Tag>; };
+  T *allocate(std::size_t n) { return std::allocator<T>().allocate(n); }
+  void deallocate(T *p, std::size_t n) { std::allocator<T>().deallocate(p, n); }
+};
+template <class A> struct Holder {
+  using Byte = typename std::allocator_traits<A>::template rebind_alloc<char>;
+  using Traits = std::allocator_traits<Byte>;
+  static int size() { return sizeof(typename Traits::value_type); }
+  static int use() {
+    Byte bytes;
+    typename Traits::pointer p = Traits::allocate(bytes, 3);
+    Traits::construct(bytes, p + 1, 'x');
+    int v = p[1];
+    Traits::deallocate(bytes, p, 3);
+    return v;
+  }
+};
+int cpp_test_entry() {
+  using Long = std::allocator_traits<Tagged<int, 5>>::rebind_alloc<long>;
+  printf("%d %d\n", std::is_same_v<Long, Tagged<long, 5>>, (int)sizeof(std::allocator_traits<Long>::value_type));
+  printf("%d %d\n", Holder<Tagged<int, 5>>::size(), Holder<Tagged<long, 2>>::use());
+  return recorded();
+}
+'''),
 )
 INVALID = (
     '#include <memory>\nstruct A {}; std::allocator_traits<A>::pointer p;',
     '#include <memory>\nstruct A { using value_type = int; }; std::allocator_traits<A>::rebind_alloc<long> p;',
 )
 GAPS = (
-    ('template <class T> struct A { using value_type = T; template <class U> struct rebind { using other = A<U>; }; }; A<int> a;', 'cpp.unsupported.class-templates'),
+    ('#include <memory>\nint f(std::allocator_arg_t) { return 1; }', 'cpp.undeclared'),
 )
 
 

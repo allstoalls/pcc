@@ -50,6 +50,69 @@ int cpp_test_entry() { H h = made(3); K k(&h); k.f()->n = 8; L l; K &r = l; prin
   return recorded();
 }
 '''),
+    ('unnamed-classes', 1734196668, r'''
+''' + RECORDER + r'''
+template <class T> int size(T &) { return sizeof(T); }
+template <class T> struct Entry {
+  struct { T low; int high; } range;
+  union { T value; char first; };
+  union { union { T inner; }; int number; } nested;
+  struct { struct { T deep; } a; } outer[2];
+  enum { bytes = sizeof(T), more };
+  auto &all() { return range; }
+  int sizes() { return size(range) * 100 + size(nested) * 10 + size(outer[0].a); }
+};
+int cpp_test_entry() {
+  Entry<int> a;
+  Entry<long> b;
+  a.range.low = 3;
+  a.all().high = 4;
+  a.value = 0x01020304;
+  a.nested.inner = 5;
+  a.outer[1].a.deep = 6;
+  printf("%d %d %d %d %d\n", a.range.low, a.range.high, a.first, a.nested.number, a.outer[1].a.deep);
+  printf("%d %d %d %d %d\n", size(a.all()), size(b.all()), a.sizes(), b.sizes(), Entry<char>::more);
+  return recorded();
+}
+'''),
+    ('elaborated-arguments', 38722602, r'''
+''' + RECORDER + r'''
+struct Known { int v; };
+class Other { public: long v; };
+enum Color { red = 7 };
+template <class T> struct Box { T *p = nullptr; T v; static constexpr int size = sizeof(T); };
+template <class T> struct Tag { int v; };
+template <class T> int size() { return T::size; }
+using First = Tag<struct first_tag>;
+using Second = Tag<class second_tag>;
+static int which(First) { return 1; }
+static int which(Second) { return 2; }
+struct first_tag { int late; };
+int cpp_test_entry() {
+  Box<struct Known> a{nullptr, {4}};
+  Box<class Other> b{nullptr, Other()};
+  Box<enum Color> c{nullptr, red};
+  b.v.v = 5;
+  printf("%d %ld %d\n", a.v.v, b.v.v, c.v);
+  printf("%d %d %d\n", which(First{1}), which(Second{1}), size<Box<const struct Known *>>());
+  printf("%d\n", Box<first_tag>{nullptr, {9}}.v.late);
+  return recorded();
+}
+'''),
+    ('names-through-the-enclosing-class', 2008401, r'''
+template <class T> int size(T &) { return sizeof(T); }
+template <class T> struct A { struct B { struct C { T t; }; C c; C *p; enum class E : unsigned char { x }; E e; }; B b; };
+template <class T> struct Entry { struct { struct { T deep; } a; struct { T one, two; } b; } outer; struct { struct { T x[3]; } a; } next; };
+struct P { struct { struct { int deep; } a; struct { int x[2]; } b; } outer; struct { struct { int y[3]; } a; } next; };
+template <class T, class U> int two(T *, U *, typename A<int>::B *, typename A<int>::B::C *) { return sizeof(T) * 10 + sizeof(U); }
+static int nested() { A<int> i; A<long> l; return size(i.b.c) * 100 + size(l.b.c) * 10 + size(l.b.e) + size(i.b.p); }
+static int unnamed() {
+  Entry<int> a; Entry<long> b; P p; int in_class = size(p.outer.a) * 100 + size(p.outer.b) * 10 + size(p.next.a);
+  return in_class + size(a.outer.a) * 10000 + size(b.outer.a) * 1000 + size(a.outer.b) * 100 + size(b.outer.b) * 10 + size(a.next.a) + size(b.next.a);
+}
+static int substituted() { A<int>::B b; A<int>::B::C c; A<char>::B::C d; return two(&c, &d, &b, &c) * 100 + two(&b, &c, &b, &c); }
+int cpp_test_entry() { return (nested() * 31 + unnamed()) * 31 + substituted(); }
+'''),
 )
 INVALID = (
     'template<class T> struct V { T x; }; template<class T> struct E : V<T> { int f() { return x; } }; int main() { E<int> e; return e.f(); }',

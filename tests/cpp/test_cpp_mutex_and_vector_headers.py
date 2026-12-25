@@ -1,7 +1,7 @@
 """<mutex>, <shared_mutex> and <vector>.
 
-N4659 [thread.mutex.class], [thread.lock.guard], [thread.sharedmutex.class],
-[vector]. The locks are the platform's pthread objects. A vector holds
+N4659 [thread.mutex.class], [thread.lock], [thread.once],
+[thread.sharedmutex.class], [vector]. The locks are the platform's pthread objects. A vector holds
 trivially copyable elements other than bool; NumPy's stringdtype_ufuncs.cpp
 keeps `unsigned char *` in one. GAPS are valid C++17 that stays diagnosed, also
 where a header lacks the name; INVALID must be rejected by both compilers.
@@ -166,6 +166,56 @@ int cpp_test_entry() {
     return (int)(x.size() * 10 + y.size() + v.size() + x[1] + y[2] - 1);
 }
 '''),
+    ('lock-classes', 788265, r'''
+#include <mutex>
+#include <shared_mutex>
+struct C { int n = 0; void add(int a) { n += a; } };
+static std::once_flag global;
+static int recursive() {
+  std::recursive_mutex m; m.lock(); m.lock(); bool again = m.try_lock(); m.unlock(); m.unlock(); m.unlock();
+  std::lock_guard<std::recursive_mutex> a(m); std::lock_guard<std::recursive_mutex> b(m); return again;
+}
+static int unique() {
+  std::mutex m; int r = 0;
+  { std::unique_lock<std::mutex> g(m); r = g.owns_lock() * 10 + m.try_lock(); g.unlock(); r = r * 10 + bool(g); g.lock();
+    std::unique_lock<std::mutex> h(std::move(g)); r = r * 10 + g.owns_lock() + h.owns_lock() * 2 + (h.mutex() == &m) * 4; }
+  { std::unique_lock g(m, std::defer_lock); r = r * 10 + g.owns_lock() + g.try_lock() * 2;
+    std::unique_lock<std::mutex> n; n = std::move(g); n.swap(g); swap(n, g); r = r * 10 + n.owns_lock(); n.release()->unlock(); }
+  std::unique_lock k(m, std::try_to_lock); return r * 10 + k.owns_lock();
+}
+static int scoped() {
+  std::mutex a, b; std::recursive_mutex c; int r = 0;
+  { std::scoped_lock one(a); r = a.try_lock(); }
+  { std::scoped_lock two(a, b); r = r * 10 + a.try_lock() + b.try_lock(); }
+  { std::scoped_lock three(a, b, c); r = r * 10 + a.try_lock() + b.try_lock() * 2 + 4; }
+  { std::scoped_lock<> none; }
+  r = r * 10 + a.try_lock() + b.try_lock() * 2;
+  { std::scoped_lock held(std::adopt_lock, a, b); }
+  { a.lock(); std::lock_guard<std::mutex> held(a, std::adopt_lock); }
+  return r * 10 + a.try_lock() + b.try_lock() * 2;
+}
+static int several() {
+  std::mutex a, b, c; std::lock(a, b, c); int r = std::try_lock(a, b) + 5; c.unlock(); a.unlock();
+  r = r * 10 + std::try_lock(a, c, b); r = r * 10 + a.try_lock() + c.try_lock() * 2; b.unlock(); a.unlock(); c.unlock();
+  r = r * 10 + std::try_lock(a, b, c) + 1; return r;
+}
+static int once() {
+  C c; std::once_flag f;
+  for (int i = 0; i < 3; ++i) { std::call_once(f, &C::add, &c, 5); std::call_once(global, [&] { c.n += 100; }); }
+  std::once_flag t; int tries = 0;
+  for (int i = 0; i < 3; ++i) { try { std::call_once(t, [&] { if (++tries < 2) throw 1; }); } catch (int) { c.n += 1000; } }
+  return c.n * 10 + tries;
+}
+static int shared() {
+  std::shared_mutex m; int r = 0;
+  { std::shared_lock<std::shared_mutex> a(m); std::shared_lock b(m, std::try_to_lock); r = a.owns_lock() + b.owns_lock() * 2 + m.try_lock() * 4;
+    std::unique_lock w(m, std::defer_lock); r = r * 10 + w.try_lock(); b.unlock(); a = std::move(b); r = r * 10 + a.owns_lock() + w.try_lock() * 2; }
+  std::lock_guard<std::shared_mutex> g(m); std::shared_lock s(m, std::defer_lock); return r * 10 + s.try_lock() + s.owns_lock();
+}
+int cpp_test_entry() {
+  unsigned h = 7; for (int part : {recursive(), unique(), scoped(), several(), once(), shared()}) h = h * 1009u + part; return h % 1000003u;
+}
+'''),
 )
 ADMITTED = (
     GLOBAL_MUTEX_ORIGINAL,
@@ -184,6 +234,11 @@ ADMITTED = (
     '#include <vector>\nint f(const std::vector<int> &v){return v[0]+v.front()+v.back()+*v.data()+*v.begin();}',
     '#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}',
     '#include <mutex>\nint f(){std::mutex m;std::lock_guard g(m);return 0;}',
+    '#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g(m);return 0;}',
+    '#include <mutex>\nint f(){std::mutex m;m.lock();std::lock_guard<std::mutex> g(m,std::adopt_lock);return 0;}',
+    '#include <mutex>\nint f(){std::recursive_mutex m;m.lock();return 0;}',
+    '#include <mutex>\nint f(){std::once_flag o;return 0;}',
+    '#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_lock<std::shared_mutex> g(m);return 0;}',
 )
 INVALID = (
     ('#include <mutex>\nint f(){std::mutex m;std::mutex n(m);return 0;}', 'cpp.use-of-deleted-function'),
@@ -191,6 +246,10 @@ INVALID = (
     ('#include <mutex>\nint f(){std::mutex m;std::lock_guard<std::mutex> g(m);std::lock_guard<std::mutex> h(g);return 0;}', 'cpp.use-of-deleted-function'),
     ('#include <mutex>\nint f(){std::mutex m;std::lock_guard<std::mutex> g=m;return 0;}', 'cpp.no-viable-overload'),
     ('#include <mutex>\nint f(const std::mutex &m){m.lock();return 0;}', 'cpp.no-viable-overload'),
+    ('#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g(m);std::unique_lock<std::mutex> h(g);return 0;}', 'cpp.use-of-deleted-function'),
+    ('#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g=m;return 0;}', 'cpp.no-viable-overload'),
+    ('#include <mutex>\nint f(){std::mutex a,b;std::scoped_lock g(a,b);std::scoped_lock<std::mutex,std::mutex> h(g);return 0;}', 'cpp.use-of-deleted-function'),
+    ('#include <mutex>\nint f(){std::once_flag a;std::once_flag b(a);return 0;}', 'cpp.use-of-deleted-function'),
     ('#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_mutex n(m);return 0;}', 'cpp.use-of-deleted-function'),
     ('#include <vector>\nint f(const std::vector<int> &v){v.push_back(1);return 0;}', 'cpp.no-viable-overload'),
     ('#include <vector>\nint f(const std::vector<int> &v){v[0]=1;return 0;}', 'cpp.const-assignment'),
@@ -198,11 +257,8 @@ INVALID = (
     ('#include <vector>\nint f(std::vector<int*> *v){v->push_back(3);return 0;}', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('#include <mutex>\nint f(){std::mutex m;std::unique_lock<std::mutex> g(m);return 0;}', 'cpp.undeclared'),
-    ('#include <mutex>\nint f(){std::mutex m;m.lock();std::lock_guard<std::mutex> g(m,std::adopt_lock);return 0;}', 'cpp.undeclared'),
-    ('#include <mutex>\nint f(){std::recursive_mutex m;m.lock();return 0;}', 'cpp.undeclared'),
-    ('#include <mutex>\nint f(){std::once_flag o;return 0;}', 'cpp.undeclared'),
-    ('#include <shared_mutex>\nint f(){std::shared_mutex m;std::shared_lock<std::shared_mutex> g(m);return 0;}', 'cpp.undeclared'),
+    ('#include <mutex>\nint f(){std::timed_mutex m;m.lock();return 0;}', 'cpp.undeclared'),
+    ('#include <shared_mutex>\nint f(){std::shared_timed_mutex m;m.lock();return 0;}', 'cpp.undeclared'),
 )
 
 

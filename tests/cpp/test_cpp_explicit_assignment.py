@@ -130,9 +130,6 @@ DEFERRED = (
     ('explicit-implicit-copy-only', 'struct S{int n;};int f(S*a,S*b){return a->operator=(*b).n;}', 'cpp.unsupported.class-assignment'),
     ('implicit-copy-beside-scalar-overload', 'struct S{int n;int operator=(int){return 42;}};'
      'int f(S*a,S*b){return a->operator=(*b).n;}', 'cpp.unsupported.class-assignment'),
-    ('specialized-template-assignment-call', 'template<class T>struct S{void operator=(const S&);};'
-     'void f(S<int>*p,S<int>*q){p->operator=(*q);}', 'cpp.unsupported.class-operators'),
-    ('class-value-assignment-result', 'struct S{S operator=(const S&);};', 'cpp.unsupported.class-value-abi'),
 )
 
 

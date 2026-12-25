@@ -29,6 +29,12 @@ char* strtok(char*, const char*);
 void* memset(void*, int, size_t);
 char* strerror(int);
 size_t strlen(const char*);
+// POSIX. Linux declares GNU's function for every C++ program.
+#if defined(__APPLE__)
+int strerror_r(int, char*, size_t);
+#elif defined(__linux__)
+char* strerror_r(int, char*, size_t);
+#endif
 }
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
 #define __PCC_STRING_SEARCH(name, type) char* name(char*, type);

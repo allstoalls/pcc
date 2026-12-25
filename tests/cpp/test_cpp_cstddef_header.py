@@ -1,7 +1,7 @@
 """N4659 [cstddef.syn], [dcl.type.simple]/4, [conv.ptr], [conv.bool].
 
 nullptr_t retains semantic identity (Itanium Dn) despite void* C ABI storage.
-Header acquisition is not complete std::byte/offsetof/max_align_t support.
+Header acquisition is not complete std::byte/max_align_t support.
 """
 import pytest
 
@@ -124,7 +124,7 @@ def test_cstddef_requires_target_specific_max_alignment(target):
 
 
 @pytest.mark.parametrize('tail',(
-    'struct S{int n;};int f(){return offsetof(S,n);}',
+    'struct S{int n[2];};int f(int i){return offsetof(S,n[i]);}',
     'int f(){std::byte b;return int(b<<1);}',
 ))
 def test_cstddef_unclosed_layout_and_byte_operations_stay_explicit(tail):

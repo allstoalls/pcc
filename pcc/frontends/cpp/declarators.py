@@ -46,18 +46,20 @@ def _scope_separator(cursor):
     if first.value == "::":
         cursor.take()
         return first
-    index = cursor.position + 1
-    if first.value != ":" or index >= len(cursor.tokens):
-        return None
-    second = cursor.tokens[index]
-    if (second.value != ":" or first.coord.file != second.coord.file
-            or first.coord.line != second.coord.line
-            or first.coord.column is None
-            or second.coord.column != first.coord.column + 1):
+    if not separator_at(cursor.tokens, cursor.position):
         return None
     cursor.take()
     cursor.take()
     return first
+
+
+def separator_at(tokens, index):
+    """Whether two adjacent colons start at this token."""
+    if tokens[index].value != ":" or index + 1 >= len(tokens):
+        return False
+    first, second = tokens[index], tokens[index + 1]
+    return (second.value == ":" and first.coord.file == second.coord.file and first.coord.line == second.coord.line
+            and first.coord.column is not None and second.coord.column == first.coord.column + 1)
 
 
 class QualifiedName:
@@ -109,10 +111,11 @@ def parse_qualified_name(cursor, parse_identifier, reject_template_ids=True,
             break
     # A single colon belongs to the enclosing grammar (for example a
     # bit-field width), not to a malformed scope operator. Only diagnose a
-    # separated pair here; never consume or reinterpret the punctuation.
+    # separated pair here; never consume or reinterpret the punctuation. In
+    # `a ? b : ::c` the colon stands before a scope operator.
     index = cursor.position + 1
     if (cursor.peek().value == ":" and index < len(cursor.tokens)
-            and cursor.tokens[index].value == ":"):
+            and cursor.tokens[index].value == ":" and not separator_at(cursor.tokens, index)):
         raise CppDiagnostic(
             "cpp.invalid-qualified-name", "expected an adjacent '::' token",
             cursor.peek().coord,

@@ -339,7 +339,7 @@ copyable, and one without a usable default constructor is not trivial
 specializations ([tests](../tests/cpp/test_cpp_common_type.py)). `<type_traits>`
 lacks
 `aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to members, and the type of
+`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to data members, and the type of
 a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noexcept`.
 
 ### Class templates and member templates bound per specialization
@@ -395,6 +395,15 @@ member function defined as defaulted after its class, a constexpr one that the c
 declares, and the mere declaration of an explicitly specialized member
 ([tests](../tests/cpp/test_cpp_outside_members.py)).
 
+A class can have class templates as members, also unions, templates with a pack and partial
+specializations. A member of a class template is a template of its own for each specialization of
+the class, as in `typename A::template rebind<U>::other`, and can be a template template argument,
+as in `F<C<int>::template Box>`. A declaration in the class cannot take the name of a template
+parameter ([temp.local]/6). An argument can declare a class, as in `Tag<struct width_tag>`.
+Unnamed member classes and anonymous unions work in a class template too. Diagnosed are a member
+template of a class template that is defined outside it, and a class first named inside a function
+([tests](../tests/cpp/test_cpp_member_class_templates.py)).
+
 The base of a class template may be a template parameter, `typename T::type` or a
 template-id of the parameters (`inheritance.py`). It is bound with the
 specialization, and unqualified names in the class do not look into it
@@ -424,7 +433,7 @@ The arguments of a specialization tell which lengths are possible, and each beco
 ordinary partial specialization. Between two that match, a parameter that is no pack is
 more specialized than an expansion ([temp.class.order]). `<utility>` builds
 `make_index_sequence` on these forms. Several bases `T...`
-and member class templates with a pack are diagnosed, and so is a member that is defined outside its class
+are supported, and a member that is defined outside a class with a pack is diagnosed
 ([class pack tests](../tests/cpp/test_cpp_class_parameter_packs.py)).
 
 A template parameter can be a template itself, as in `template<template<class> class C>`
@@ -681,14 +690,17 @@ A function can be declared with a parameter or a result of an incomplete class
 Its C declaration follows the class, because the convention depends on the layout. A virtual
 function with such a type is diagnosed
 ([tests](../tests/cpp/test_cpp_pending_signatures.py)).
+Also a function that is defined in a class can name a member class that is defined later. A
+constructor, and a function of another member class, that does so is diagnosed
+([tests](../tests/cpp/test_cpp_later_member_classes.py)).
 
 A pointer to a non-static member function has the layout that the Itanium C++
 ABI gives it on each target (`member_pointers.py`). `&C::f`, null values, tables
-of such pointers and calls through `.*` and `->*` work. A call also follows a
+of such pointers, calls through `.*` and `->*`, `==`, `!=` and conversion to `bool` work.
+A call also follows a
 virtual function that another compiler stored there. Pointers to data members,
 `&C::f` for an overloaded, template or virtual function, conversion to a derived
-class's pointer, comparisons, use as a condition and Windows targets are
-diagnosed. `f<int>` is also a value for a static member template `f`.
+class's pointer and Windows targets are diagnosed. `f<int>` is also a value for a static member template `f`.
 
 ### Jumps
 
@@ -1002,8 +1014,9 @@ least as strong as the order the caller names. The operators of `std::atomic`,
 `not_fn`, the function objects with their transparent forms, and `std::hash` for the arithmetic
 types, enumerations and pointers ([tests](../tests/cpp/test_cpp_functional_header.py)).
 `std::function` keeps its target on the heap and takes any copyable object that it can call.
-`bind`, `mem_fn`, the searchers, `target_type` and calls through pointers to members are not
-provided.
+`std::invoke`, `std::function` and `std::call_once` also call a pointer to a member function with an
+object, or a pointer to one, as the first argument, but not with a `reference_wrapper`. `bind`,
+`mem_fn`, the searchers, `target_type` and pointers to data members are not provided.
 
 `<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
 `at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
@@ -1061,9 +1074,11 @@ member function template can take classes by value
 
 ### `<mutex>`, `<shared_mutex>`, `<vector>`, `<memory>` and `<complex>`
 
-`std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
+`std::mutex`, `std::recursive_mutex` and `std::shared_mutex` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
-arm64. Other targets are an `#error`. A lock that fails ends the program; it
+arm64. Other targets are an `#error`. `lock_guard`, `unique_lock`, `shared_lock`,
+`scoped_lock`, `std::lock`, `std::try_lock` and `call_once` are provided, the timed
+mutexes and functions are not. A lock that fails ends the program; it
 does not throw `std::system_error`. A mutex and a `std::atomic` at namespace scope have their
 value before any code runs. Smart pointers there are diagnosed, because that needs constant
 evaluation of their constructors. pcc's own Linux C library has no reader-writer locks, so a
@@ -1111,6 +1126,10 @@ For arm64 macOS, the owned C++ preprocessor searches a
 for CPU, OS and runtime macros. The [platform tests](../tests/cpp/test_cpp_target_conditionals.py)
 compare the supported definitions against the installed SDK and check
 that `__has_include` respects the selected target and `-nostdinc`.
+`offsetof` has a value from the same layout as `sizeof` (`member_offsets.py`). Its designator can
+name a member of a base class that is not virtual and of an anonymous union, and has constant array
+indexes ([tests](../tests/cpp/test_cpp_member_offsets.py)).
+
 On this target `<cstddef>` and `<stddef.h>` expose the same `max_align_t`
 as `long double`, with size and alignment of eight bytes. The
 [alignment tests](../tests/cpp/test_cpp_max_alignment.py) check type
@@ -1126,9 +1145,14 @@ enumerators and case labels. An `explicit` one takes part in casts, direct
 initialization and, for `bool`, in conditions and logical operators. A
 conversion function to a class competes with the converting constructors of that
 class. A function that gives a reference also binds a non-const reference. A class that is incomplete
-at the declaration, conversion function templates, and a built-in operator whose operand has several
+at the declaration, and a built-in operator whose operand has several
 conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).
+
+The type that a conversion needs gives the arguments of a conversion function template
+(`conversion_templates.py`, [temp.deduct.conv]). A function that is no template is better if the
+conversion is the same. Diagnosed are such a template that is defined outside its class, and a
+built-in operator for a class that has one ([tests](../tests/cpp/test_cpp_conversion_templates.py)).
 
 With `-std=c++20`, `<=>` compares arithmetic, enumeration and pointer operands,
 and `operator<=>` and `operator==` implement the comparisons that a class does
