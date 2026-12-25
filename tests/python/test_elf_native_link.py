@@ -13,6 +13,7 @@ import pytest
 from pcc.backend import elf_native_link as native
 from pcc.backend import elf_x86_64 as elf
 from pcc.backend import owned_elf_link
+from pcc.backend.linux_c_library import c_library_names
 from pcc.tools import compiler_identity
 from tests.python.elf_native_link_support import Memory
 from tests.python.test_elf_x86_64 import _ar_member, _exit_42_object
@@ -349,6 +350,31 @@ def test_the_driver_uses_it_and_falls_back(memory, monkeypatch, tmp_path):
     with pytest.raises(elf.ElfError, match="undefined static ELF symbols: missing"):
         link(broken)
     assert not used and not output.exists()
+
+
+@pytest.mark.parametrize("target", (X86, ARM))
+def test_both_linkers_publish_the_c_library_for_dlopen(memory, tmp_path, target):
+    """A program that opens libraries offers them its C library; another program does not."""
+    machine = elf.EM_AARCH64 if target == ARM else elf.EM_X86_64
+    names = c_library_names(machine)
+
+    def code(symbols):
+        return elf.ElfObject((elf.ElfSection(".text", 1, CODE, 16, bytes(16)),), (NULL, *symbols), machine)
+
+    library = code([elf.ElfSymbol(name, 1, 0, 16, 1, 2) for name in names])
+    archive = _archive(tmp_path, "runtime.a", [library])
+    images = []
+    for needed in ("dlopen", "malloc"):
+        start = code([elf.ElfSymbol("_start", 1, 0, 16, 1, 2), elf.ElfSymbol(needed, 0, 0, 0, 1, 0)])
+        for options in ({}, {"map_path": str(tmp_path / "map")}):  # a link map asks for the general linker
+            output = tmp_path / "program"
+            owned_elf_link.link_inputs(target=target, output=str(output), objects=_write(tmp_path, [start]),
+                                       archives=[str(archive)], **options)
+            images.append(output.read_bytes())
+    assert images[0] == images[1] and images[2] == images[3]
+    table = images[0].index(b"PCCEXP01")
+    assert struct.unpack_from("<Q", images[0], table + 8) == (len(names),)
+    assert b"PCCEXP01" not in images[2]
 
 
 def test_an_archive_other_than_the_verified_one_is_refused(memory, tmp_path):

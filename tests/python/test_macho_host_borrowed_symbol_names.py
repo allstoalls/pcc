@@ -11,21 +11,28 @@ from pcc.backend.ar_writer import write_archive
 from tests.python.test_macho_windowed_prepare import _budget
 
 
-def _borrowed_name_inputs(tmp_path, count=8, references=512):
+def _borrowed_name_inputs(tmp_path, count=8, references=512, *, weak_groups=0, duplicate_strong=False):
     names = tuple("_external_symbol_" + str(i) for i in range(references))
     archives = ("_archive_a", "_archive_b")
+    weak_only = tuple(f"_weak_only_{i}" for i in range(weak_groups))
+    strong_last = tuple(f"_strong_last_{i}" for i in range(weak_groups))
+    archive_winner = tuple(f"_archive_winner_{i}" for i in range(weak_groups))
+    coalesced = (*weak_only, *strong_last, *archive_winner)
     paths = []
     for index in range(count):
         defined = ["_main" if index == 0 else "_unit" + str(index), "_shared_local"]
         if index == 0:
             # Occupy the first possible generated local rename spelling.
             defined += ["_shared_local$link1", *names]
-        refs = ("_shared_local",) + (archives if index == 0 else names)
+        defined += coalesced
+        refs = ("_shared_local",) + (archives if index == 0 else names) + coalesced
+        strong = strong_last if index == count - 1 or (duplicate_strong and index == 0) else ()
         sections = [
             obj.Section(
                 "__text", "__TEXT", data=b"\xc0\x03\x5f\xd6" * len(defined),
                 align_log2=2, flags=obj.TEXT_SECTION_FLAGS,
-                symbols=tuple(obj.TextSymbol(name, i * 4, external=name != "_shared_local")
+                symbols=tuple(obj.TextSymbol(name, i * 4, external=name != "_shared_local",
+                                             weak_definition=name in coalesced and name not in strong)
                               for i, name in enumerate(defined)),
             ),
             obj.Section(
@@ -58,8 +65,12 @@ def _borrowed_name_inputs(tmp_path, count=8, references=512):
     members = []
     for name in (*archives, "_archive_unused"):
         symbols = (obj.TextSymbol(name, 0), obj.TextSymbol("_shared_local", 4, external=False))
+        if name == archives[0]:
+            symbols += tuple(obj.TextSymbol(symbol, (i + 2) * 4,
+                                           weak_definition=symbol in weak_only)
+                             for i, symbol in enumerate((*weak_only, *archive_winner)))
         image = obj.emit_object([
-            obj.Section("__text", "__TEXT", data=b"\xc0\x03\x5f\xd6" * 2,
+            obj.Section("__text", "__TEXT", data=b"\xc0\x03\x5f\xd6" * len(symbols),
                         align_log2=2, flags=obj.TEXT_SECTION_FLAGS, symbols=symbols),
             obj.Section("__data", "__DATA", data=b"\0" * 8, align_log2=3,
                         relocations=(obj.Relocation(
@@ -83,6 +94,9 @@ def _observe_descriptor(descriptor, ledger):
         kind = macho_link._symbol_type(symbol)
         rows.append((
             kind, macho_link._symbol_is_weak_reference(symbol), len(name), sys.getsizeof(name),
+            # A separately encoded scalar value measures content cardinality
+            # without extending the descriptor's original name lifetime.
+            name.encode("utf-8", "surrogatepass"),
         ))
     # Only scalar census values: the observer never retains a descriptor or
     # the string objects whose lifetime is under test.
@@ -138,8 +152,15 @@ def _reference_placement_amounts(census, budget):
         scratch = (3 * max(local_names) + 4 * ledger.rounded(sys.getsizeof("") + 4 * suffix_chars)
                    + ledger.integers(8) + 4096)
     old_amount = fixed + legacy_names + max(rename_sets, placement_sets)
-    new_amount = fixed + sum(local_names) + max(rename_sets + scratch, placement_sets)
-    return old_amount, new_amount
+    sharded_amount = fixed + sum(local_names) + max(rename_sets + scratch, placement_sets)
+    # Independently derive the exact one-name capacity from the copied scalar
+    # census. No production helper or assertion of a lower global cap.
+    distinct = len({row[4] for row in external_defs})
+    removed = (ledger.mapping(len(external_defs))
+               + (shard_count - 1) * ledger.mapping(0)
+               + 2 * ledger.sequence(shard_count) + shard_count * 128)
+    ordered_amount = sharded_amount - removed + ledger.mapping(distinct + 1) + 4096
+    return old_amount, sharded_amount, ordered_amount
 
 
 def test_borrowed_names_charge_only_new_local_spelling_owners(tmp_path, monkeypatch):
@@ -196,9 +217,9 @@ def test_borrowed_names_charge_only_new_local_spelling_owners(tmp_path, monkeypa
     assert budget.retained_bytes == 1024
     retained, actual_amount = placement[0]
     assert len(placement) == 1
-    old_amount, new_amount = _reference_placement_amounts(census, budget)
+    old_amount, sharded_amount, new_amount = _reference_placement_amounts(census, budget)
     assert actual_amount == new_amount
-    assert old_amount > new_amount
+    assert old_amount > sharded_amount > new_amount
     old_peak = retained + old_amount + 1024
     new_peak = retained + new_amount + 1024
 
@@ -222,7 +243,7 @@ def test_borrowed_names_charge_only_new_local_spelling_owners(tmp_path, monkeypa
     refused = _budget(new_peak - 1)
     refused.retained_bytes = 1024
     allocated = []
-    original_definitions = host.ShardedSymbolDefinitions
+    original_definitions = host.OrderedSymbolDefinitions
 
     class ObservedDefinitions(original_definitions):
         def __init__(self):
@@ -230,7 +251,7 @@ def test_borrowed_names_charge_only_new_local_spelling_owners(tmp_path, monkeypa
             super().__init__()
 
     with monkeypatch.context() as m:
-        m.setattr(host, "ShardedSymbolDefinitions", ObservedDefinitions)
+        m.setattr(host, "OrderedSymbolDefinitions", ObservedDefinitions)
         with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
             host.prepare_executable_from_paths(paths, archives=(archive,), compact_budget=refused)
     assert allocated == [] and refused.retained_bytes == 1024
@@ -245,14 +266,147 @@ def test_borrowed_names_charge_only_new_local_spelling_owners(tmp_path, monkeypa
         assert copied == original and copied is not original
         return copied
 
+    sharded_definitions = host.ShardedSymbolDefinitions
+
+    class ObservedSharded(sharded_definitions):
+        def __init__(self):
+            allocated.append(True)
+            super().__init__()
+
     with monkeypatch.context() as m:
         m.setattr(macho_link, "_symbol_name", copied_name)
-        m.setattr(host, "ShardedSymbolDefinitions", ObservedDefinitions)
+        m.setattr(host, "ShardedSymbolDefinitions", ObservedSharded)
+        m.setattr(host, "OrderedSymbolDefinitions", ObservedDefinitions)
         opaque = _budget(old_peak - 1)
         opaque.retained_bytes = 1024
         with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
             host.prepare_executable_from_paths(paths, archives=(archive,), compact_budget=opaque)
     assert allocated == [] and opaque.retained_bytes == 1024
+
+
+
+def test_ordered_host_provenance_keeps_weak_strong_archive_owners_and_budget(tmp_path, monkeypatch):
+    """Exercise real duplicate-rich PCO and archive maps, not a scalar cost model."""
+    from pcc.backend import macho_host_prepare as host
+
+    count = 8
+    paths, archive = _borrowed_name_inputs(tmp_path, count=count, references=128, weak_groups=128)
+    original_read = host._read_descriptor
+    original_archive = host._archive_descriptor
+    original_keep = host._Ledger.keep
+    original_merge = macho_link._merge_input_symbols
+    census, placement, selections = [], [], []
+
+    def read(path, ledger):
+        descriptor = original_read(path, ledger)
+        census.append(_observe_descriptor(descriptor, ledger))
+        return descriptor
+
+    def read_archive(raw, index, ledger):
+        descriptor = original_archive(raw, index, ledger)
+        census.append(_observe_descriptor(descriptor, ledger))
+        return descriptor
+
+    def keep(ledger, amount, *, label="Mach-O retained preparation owners"):
+        if label == "Mach-O detached merge metadata":
+            placement.append((ledger.retained, amount))
+        return original_keep(ledger, amount, label=label)
+
+    def merge(*args):
+        if args[0] == 0:
+            owners = args[8]
+            result = []
+            for name, index, weak in (("_weak_only_0", 0, True),
+                                      ("_strong_last_0", count - 1, False),
+                                      ("_archive_winner_0", count, False)):
+                owner = owners.owner(name)
+                assert (owner.input_index, owner.weak_definition) == (index, weak)
+                assert census[index][1][owner.symbol_index][4] == name.encode()
+                result.append((name, owner.input_index, owner.symbol_index, owner.weak_definition))
+            selections.append(tuple(result))
+        return original_merge(*args)
+
+    def build(use_ordered, limit):
+        budget = _budget(limit)
+        budget.retained_bytes = 1024
+        census.clear()
+        placement.clear()
+        with monkeypatch.context() as m:
+            if not use_ordered:
+                m.setattr(host, "_ordered_provenance_admitted", lambda *_: False)
+            m.setattr(host, "_read_descriptor", read)
+            m.setattr(host, "_archive_descriptor", read_archive)
+            m.setattr(host._Ledger, "keep", keep)
+            m.setattr(macho_link, "_merge_input_symbols", merge)
+            view = host.prepare_executable_from_paths(paths, archives=(archive,), compact_budget=budget)
+        image = macho_exec.link_prepared_executable(view, compact_budget=budget)
+        assert len(census) == count + 2 and len(placement) == 1 and budget.retained_bytes == 1024
+        retained, amount = placement[0]
+        _, sharded, ordered = _reference_placement_amounts(census, budget)
+        assert amount == (ordered if use_ordered else sharded)
+        return image, retained + amount + 1024
+
+    before, before_peak = build(False, 64_000_000)
+    after, after_peak = build(True, 64_000_000)
+    assert before == after and selections[0] == selections[1]
+    import hashlib
+    occurrences = [row[4] for _archive, rows, *_ in census for row in rows
+                   if row[0] & spec.N_EXT and row[0] & spec.N_TYPE == spec.N_SECT]
+    print("ordered host fixture: external occurrences=%d distinct=%d old_peak=%d new_peak=%d image_sha256=%s" % (
+        len(occurrences), len(set(occurrences)), before_peak, after_peak,
+        hashlib.sha256(after).hexdigest(),
+    ))
+    assert spec.parse_object(after).header["filetype"] == spec.MH_EXECUTE
+    # The complete actual image includes the unmodified entry stack-map
+    # table, real local name collisions and both selected archive bodies.
+    # This duplicate-rich input must reserve materially fewer bytes, with
+    # the original budget policy and all record/section/name terms intact.
+    assert before_peak - after_peak > 1_000_000
+    tight_image, _ = build(True, before_peak - 1)
+    assert tight_image == before
+    with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
+        build(False, before_peak - 1)
+
+    allocated = []
+    ordered_class = host.OrderedSymbolDefinitions
+
+    class TrackedOrdered(ordered_class):
+        def __init__(self):
+            allocated.append(True)
+            super().__init__()
+
+    with monkeypatch.context() as m:
+        m.setattr(host, "OrderedSymbolDefinitions", TrackedOrdered)
+        with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
+            build(True, after_peak - 1)
+    assert allocated == []
+
+    # If the exact archive census were to change, insertion must refuse
+    # before a new unique provenance owner escapes the admitted capacity.
+    original_accumulate = macho_exec._accumulate_external_symbol_state
+
+    def missing_census(symbols, defined, undefined):
+        original_accumulate(symbols, defined, undefined)
+        defined.discard("_weak_only_0")
+
+    with monkeypatch.context() as m:
+        m.setattr(macho_exec, "_accumulate_external_symbol_state", missing_census)
+        with pytest.raises(macho_link.LinkError, match="external definition census changed"):
+            host.prepare_executable_from_paths(paths, archives=(archive,), compact_budget=_budget(64_000_000))
+
+    # Losing strong definitions were never silently discarded by the old
+    # owner lookup; the shared placement must still reject them in both paths.
+    bad_dir = tmp_path / "duplicate-strong"
+    bad_dir.mkdir()
+    bad_paths, bad_archive = _borrowed_name_inputs(
+        bad_dir, count=3, references=8, weak_groups=2, duplicate_strong=True,
+    )
+    for ordered in (False, True):
+        with monkeypatch.context() as m:
+            if not ordered:
+                m.setattr(host, "_ordered_provenance_admitted", lambda *_: False)
+            with pytest.raises(macho_link.LinkError, match="duplicate definition"):
+                host.prepare_executable_from_paths(bad_paths, archives=(bad_archive,), compact_budget=_budget(64_000_000))
 
 
 @pytest.mark.parametrize("name", ("_local", "_é" * 40, "_λ" * 40, "_𐍈" * 40, "_\udcff" * 40))

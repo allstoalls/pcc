@@ -312,3 +312,192 @@ def test_bytealg_consumer_source_proof_allows_only_the_locked_byte_owner_shapes(
                     ("a[index] = value","a[index]=uint8(len(a))"),
                     ("return int(a[index])","return int(a[:1][0])")):
         assert proof(BYTEALG_CONSUMER.replace(old,new),"uint8") is None
+
+
+COMPARE_BASE = BYTEALG.parent
+COMPARE_CONSUMER = """package bytealg_test
+import "internal/bytealg"
+func ObserveCompare(n int,m int,i int,j int,x uint8,y uint8) int {
+ a:=bytealg.MakeNoZero(n)
+ b:=bytealg.MakeNoZero(m)
+ if n>0 { a[0]=0 }
+ if n>1 { a[1]=0 }
+ if m>0 { b[0]=0 }
+ if m>1 { b[1]=0 }
+ if i>=0 { a[i]=x }
+ if j>=0 { b[j]=y }
+ return bytealg.Compare(a,b)
+}
+"""
+COMPARE_NIL_LEFT = """package bytealg_test
+import "internal/bytealg"
+func ObserveNilLeft(n int,x uint8) int {
+ b:=bytealg.MakeNoZero(n)
+ if n>0 { b[0]=x }
+ return bytealg.Compare(nil,b)
+}
+"""
+COMPARE_NIL_RIGHT = """package bytealg_test
+import "internal/bytealg"
+func ObserveNilRight(n int,x uint8) int {
+ a:=bytealg.MakeNoZero(n)
+ if n>0 { a[0]=x }
+ return bytealg.Compare(a,nil)
+}
+"""
+COMPARE_NIL_BOTH = """package bytealg_test
+import "internal/bytealg"
+func ObserveNilBoth() int { return bytealg.Compare(nil,nil) }
+"""
+
+
+def locked_compare_inputs():
+    from pcc.frontends.go.native_byte_compare import COMPARE_SOURCE_SHA256, COMPARE_ASSEMBLY_SHA256
+    decl = (COMPARE_BASE / "compare_native.go").read_bytes()
+    asm = (COMPARE_BASE / "compare_amd64.s").read_bytes()
+    assert sha256(decl).hexdigest() == COMPARE_SOURCE_SHA256
+    assert sha256(asm).hexdigest() == COMPARE_ASSEMBLY_SHA256
+    return decl, asm
+
+
+def compile_compare_component(consumer=COMPARE_CONSUMER, *, function="ObserveCompare", owners=None,
+                              assembly=None, target=TARGET):
+    from pcc.frontends.go.native_bytealg import source_bytealg_binding
+    from pcc.frontends.go.native_byte_compare import COMPARE_SOURCE, source_compare_binding
+    raw = BYTEALG.read_bytes()
+    decl, asm = locked_compare_inputs()
+    if assembly is not None:
+        asm = assembly
+    make, make_obj = source_bytealg_binding(raw, target=target)
+    compare, compare_obj = source_compare_binding(decl, asm, target=target)
+    bindings = {"MakeNoZero": make, "Compare": compare} if owners is None else owners
+    module, symbol = compile_ordinary_scalar_slice_consumer(
+        ((BYTEALG_SOURCE, raw.decode()), (COMPARE_SOURCE, decl.decode())),
+        (("observe_compare.go", consumer),), producer_path="internal/bytealg",
+        function_name=function, target_triple=target, native=bindings, native_assembly=asm)
+    return module, symbol, make, make_obj, compare, compare_obj
+
+
+def test_locked_compare_uses_real_full_owner_objects():
+    from pcc.frontends.go.native_byte_compare import emit_locked_compare
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.elf_x86_64 import parse_relocatable
+    from tests.owned_ir_validation import verify_ir_text
+    module, symbol, make, make_obj, compare, compare_obj = compile_compare_component()
+    assert sha256(make_obj).hexdigest() == make.object_sha256
+    assert sha256(compare_obj).hexdigest() == compare.object_sha256
+    assert compare.parameter_carrier == "managed-byte-full-read-v1"
+    text = module.globals[symbol].render()
+    assert text.count("call i32 (i64, ptr, ptr) @" + make.symbol) == 2
+    assert "call i64 (ptr, ptr) @" + compare.symbol in text
+    assert "{ptr, i64, i64}" not in text and "icmp ult i64" in text
+    assert "pcc_rt_managed_drop" in text and "store i8" in text
+    verify_ir_text(str(module)); parse_relocatable(emit_owned_object(str(module), TARGET))
+    original, assembly = locked_compare_inputs()
+    body, owner = emit_locked_compare(original, assembly, target=TARGET)
+    ir = body.globals[owner].render()
+    assert ir.count("call i64 (ptr) @pcc_rt_managed_element_count") == 2
+    assert ir.count("call ptr (ptr) @pcc_rt_managed_data") == 2
+    assert "icmp ult i8" in ir and "icmp ult i64" in ir and "store " not in ir
+    assert "pcc_rt_managed_alloc" not in ir and "pcc_rt_managed_drop" not in ir
+    verify_ir_text(str(body)); assert emit_owned_object(str(body), TARGET) == compare_obj
+
+
+@pytest.mark.parametrize("source,name", [(COMPARE_NIL_LEFT,"ObserveNilLeft"),
+    (COMPARE_NIL_RIGHT,"ObserveNilRight"),(COMPARE_NIL_BOTH,"ObserveNilBoth")])
+def test_locked_compare_explicit_nil_has_no_borrowed_header(source,name):
+    module,symbol,_,_,compare,_ = compile_compare_component(source,function=name)
+    text=module.globals[symbol].render()
+    assert "call i64 (ptr, ptr) @" + compare.symbol in text and "ptr null" in text
+    assert "{ptr, i64, i64}" not in text
+
+
+@pytest.mark.parametrize("old,new", [
+    ("return bytealg.Compare(a,b)","return bytealg.Compare(a,a)"),
+    ("return bytealg.Compare(a,b)","return bytealg.Compare(a[:],b)"),
+    ("return bytealg.Compare(a,b)","return bytealg.Compare(a,nil)"),
+    ("b:=bytealg.MakeNoZero(m)","b:=a"),
+    ("if n>0 { a[0]=0 }","if n>0 { a[0]=b[0] }"),
+    ("if n>0 { a[0]=0 }","if n>0 { p:= &a[0]; *p=0 }"),
+    ("return bytealg.Compare(a,b)","return bytealg.Unknown(a,b)"),
+    ("b:=bytealg.MakeNoZero(m)","b:=bytealg.MakeNoZero(m); c:=bytealg.MakeNoZero(n)"),
+    ("return bytealg.Compare(a,b)","return bytealg.Compare(a,b)+1"),
+])
+def test_locked_compare_refuses_unproved_owners_and_escapes(old,new):
+    with pytest.raises((GoDiagnostic,UnsupportedGo)):
+        compile_compare_component(COMPARE_CONSUMER.replace(old,new))
+
+
+def test_locked_compare_binding_refuses_mutation_and_forgery():
+    from dataclasses import replace
+    from pcc.frontends.go.native_bytealg import source_bytealg_binding
+    from pcc.frontends.go.native_byte_compare import source_compare_binding
+    from pcc.frontends.go.source_plan import GoSourcePlanError
+    decl, asm = locked_compare_inputs()
+    make,_ = source_bytealg_binding(BYTEALG.read_bytes(),target=TARGET)
+    compare,_ = source_compare_binding(decl,asm,target=TARGET)
+    with pytest.raises(GoSourcePlanError):
+        source_compare_binding(decl+b"\n",asm,target=TARGET)
+    with pytest.raises(GoSourcePlanError):
+        source_compare_binding(decl,asm+b"\n",target=TARGET)
+    for mutant in (replace(compare,object_sha256="0"*64), replace(compare,assembly_sha256="0"*64),
+                   replace(compare,parameter_carrier="borrowed-header"), replace(compare,source_sha256="0"*64)):
+        with pytest.raises(GoSourcePlanError):
+            compile_compare_component(owners={"MakeNoZero":make,"Compare":mutant})
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group(name="go-reference")
+@pytest.mark.pcc_gate(env="PCC_GO_REFERENCE", platforms=("linux",), machines=("x86_64","amd64"))
+def test_exact_full_byte_compare_ordinary_official_go(tmp_path):
+    import json, os, subprocess
+    from pcc.frontends.go.native_byte_compare import COMPARE_ASSEMBLY, COMPARE_ASSEMBLY_SHA256, COMPARE_SOURCE, COMPARE_SOURCE_SHA256
+    from pcc.frontends.go.native_bytealg import BYTEALG_SOURCE_SHA256
+    go=Path(os.environ["PCC_GO_REFERENCE"]).resolve(strict=True)
+    env=dict(os.environ,GOTOOLCHAIN="local",GOOS="linux",GOARCH="amd64",GOAMD64="v1",CGO_ENABLED="0",
+        GOPROXY="off",GOSUMDB="off",GO111MODULE="off",GOFLAGS="",GOCACHE=os.environ["PCC_GO_REFERENCE_CACHE"])
+    version=subprocess.check_output([str(go),"version"],env=env,timeout=10)
+    assert version==b"go version go1.27.3 linux/amd64\n"
+    root=Path(subprocess.check_output([str(go),"env","GOROOT"],env=env,text=True,timeout=10).strip()).resolve(strict=True)
+    assert sha256((root/COMPARE_SOURCE).read_bytes()).hexdigest()==COMPARE_SOURCE_SHA256
+    assert sha256((root/COMPARE_ASSEMBLY).read_bytes()).hexdigest()==COMPARE_ASSEMBLY_SHA256
+    assert sha256((root/BYTEALG_SOURCE).read_bytes()).hexdigest()==BYTEALG_SOURCE_SHA256
+    # Official MakeNoZero does not promise zeroed bytes. Source programs fill
+    # *every* potentially read byte before invoking Compare (lengths <= 2).
+    inputs=(COMPARE_CONSUMER,COMPARE_NIL_LEFT,COMPARE_NIL_RIGHT,COMPARE_NIL_BOTH)
+    wrapper='''package bytealg_test
+import ("testing"; "internal/bytealg")
+func TestPCCFullByteCompare(t *testing.T) {
+ cases:=[]struct{n,m,i,j int; x,y uint8; want int}{
+  {0,0,-1,-1,0,0,0},{0,1,-1,0,0,255,-1},{1,0,0,-1,255,0,1},
+  {1,1,0,0,255,128,1},{1,1,0,0,128,255,-1},{1,1,0,0,255,255,0},
+  {2,2,1,1,255,0,1},{2,2,1,1,0,255,-1},{1,2,0,0,42,42,-1},{2,1,0,0,42,42,1},
+ }
+ for _,c:=range cases {if got:=ObserveCompare(c.n,c.m,c.i,c.j,c.x,c.y);got!=c.want {t.Fatalf("compare %v: %d",c,got)}}
+ if ObserveNilLeft(0,0)!=0 || ObserveNilLeft(1,255)!=-1 || ObserveNilRight(0,0)!=0 || ObserveNilRight(1,255)!=1 || ObserveNilBoth()!=0 {t.Fatal("nil/empty")}
+ for _,n:=range []int{1,7,8,16,63,64,257,4096} {
+  a,b:=make([]byte,n),make([]byte,n)
+  for i:=0;i<n;i++ {a[i]=byte(i*37);b[i]=a[i]}
+  if bytealg.Compare(a,b)!=0 {t.Fatal("equal")}
+  for _,i:=range []int{0,n/2,n-1} {old:=a[i];a[i]=0;b[i]=255
+   if bytealg.Compare(a,b)!=-1 || bytealg.Compare(b,a)!=1 {t.Fatal("unsigned order")}
+   a[i]=old;b[i]=old
+  }
+ }
+}
+'''
+    mapping={}
+    for i,value in enumerate((*inputs,wrapper)):
+        name="pcc_compare_"+str(i)+"_test.go"
+        virtual=(root/COMPARE_SOURCE).parent/name
+        assert not virtual.exists()
+        actual=tmp_path/name; actual.write_text(value); mapping[str(virtual)]=str(actual)
+    overlay=tmp_path/"overlay.json"; overlay.write_text(json.dumps({"Replace":mapping}))
+    result=subprocess.run([str(go),"test","-overlay",str(overlay),"-run","^TestPCCFullByteCompare$","-count=1","-v","internal/bytealg"],
+                          cwd=tmp_path,env=env,capture_output=True,timeout=120)
+    (tmp_path/"compare-reference.json").write_text(json.dumps({"go_sha256":sha256(go.read_bytes()).hexdigest(),
+        "source_sha256":COMPARE_SOURCE_SHA256,"assembly_sha256":COMPARE_ASSEMBLY_SHA256,
+        "consumer_sha256":[sha256(text.encode()).hexdigest() for text in inputs],
+        "returncode":result.returncode,"stdout":result.stdout.hex(),"stderr":result.stderr.hex()},indent=2))
+    assert result.returncode==0 and b"--- PASS: TestPCCFullByteCompare" in result.stdout,result.stderr
+    assert not any(Path(name).exists() for name in mapping)

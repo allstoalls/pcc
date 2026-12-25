@@ -75,7 +75,7 @@ TEST_INPUTS = (
     "pyproject.toml",
 )
 WINDOWS_SYSTEM_LIBRARIES = {
-    "kernel32.dll", "ws2_32.dll", "ntdll.dll", "shell32.dll", "psapi.dll", "bcrypt.dll", "advapi32.dll", "pathcch.dll",
+    "kernel32.dll", "ws2_32.dll", "ntdll.dll", "shell32.dll", "psapi.dll", "bcrypt.dll", "advapi32.dll", "api-ms-win-core-path-l1-1-0.dll",
 }
 
 

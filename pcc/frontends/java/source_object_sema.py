@@ -142,6 +142,7 @@ class ObjectAnalyzer(SourceAnalyzer):
         self.lambda_frames = []
         self.captured = []
         self.mutated = set()
+        self.pending_generic_calls = []
 
     # Bodies --------------------------------------------------------------
 
@@ -154,6 +155,9 @@ class ObjectAnalyzer(SourceAnalyzer):
         self.blank, self.initializer, self.before_super = {}, None, False
         self.lambda_frames, self.captured, self.mutated = [], [], set()
         self.current_native_initializer = None
+        # Only deferred implicit calls are recorded; ordinary method bodies
+        # pay no recursive whole-body scan for the new inference boundary.
+        self.pending_generic_calls = []
 
     def flow_variables(self):
         variables = set(self.method.locals)
@@ -168,6 +172,9 @@ class ObjectAnalyzer(SourceAnalyzer):
 
     def finish(self, statements, fields=()):
         """Checks that need the whole body: captured and blank final variables."""
+        for call in self.pending_generic_calls:
+            if isinstance(call.dtype, PendingType) and call.dtype.kind == "generic_call":
+                self.project.implicit_gap(call.token, "this result context has no admitted target or standalone owner")
         for binding, token in self.captured:
             if binding in self.mutated:
                 token.error("local variables referenced from a lambda expression must be final or effectively final: "
@@ -402,6 +409,8 @@ class ObjectAnalyzer(SourceAnalyzer):
             node.dtype = target
         elif kind == "diamond":
             self.complete_diamond(node, target)
+        elif kind == "generic_call":
+            self.complete_implicit_call(node, target)
         else:
             self.complete_lambda(node, target)
 
@@ -411,6 +420,8 @@ class ObjectAnalyzer(SourceAnalyzer):
             return
         if node.dtype.kind == "diamond":
             self.complete(node, OBJECT)
+        elif node.dtype.kind == "generic_call":
+            self.complete(node, None)
         elif node.dtype.kind == "conditional":
             node.token.error("a conditional expression of unrelated reference types requires a least upper bound",
                              code="java.unsupported.reference-conditional")
@@ -727,7 +738,7 @@ class ObjectAnalyzer(SourceAnalyzer):
 
     def resolve(self, dtype, *, raw=False):
         return self.project.resolve_type(self.program, dtype, raw=raw or self.trusted,
-                                         static=self.static_context and not self.before_super)
+                                         static=self.static_context and not self.before_super, method=self.method)
 
     def type_array_new(self, node, assigned):
         node.dtype = self.resolve(node.value)
@@ -764,7 +775,12 @@ class ObjectAnalyzer(SourceAnalyzer):
         self.expression(operand, assigned)
         target = node.value if node.value in DECLARED else self.resolve(node.value, raw=False)
         if isinstance(operand.dtype, PendingType):
-            self.complete(operand, target)
+            if operand.dtype.kind == "generic_call":
+                # A cast is not an assignment/invocation inference target
+                # for a method invocation (JLS 15.12/15.16).
+                self.standalone(operand)
+            else:
+                self.complete(operand, target)
         if operand.dtype == "void":
             node.token.error("a void method invocation cannot be cast")
         if isinstance(target, str):
@@ -806,6 +822,8 @@ class ObjectAnalyzer(SourceAnalyzer):
             require_distinct(node.token, refuted, left)
         if "void" in (yes.dtype, no.dtype):
             node.token.error("conditional operands cannot have void type")
+        if any(isinstance(arm.dtype, PendingType) and arm.dtype.kind == "generic_call" for arm in (yes, no)):
+            self.project.implicit_gap(node.token, "conditional poly-expression inference is not admitted")
         if isinstance(yes.dtype, PendingType) or isinstance(no.dtype, PendingType):
             node.dtype = PendingType("conditional", node)
             return
@@ -1021,6 +1039,9 @@ class ObjectAnalyzer(SourceAnalyzer):
             self.simple_call(node, name, assigned)
             return
         receiver, used = self.name_prefix(qualifier, node.token, assigned)
+        if node.explicit_type_arguments and receiver is not None:
+            node.token.error("explicit method type arguments on a value qualifier require generic virtual invocation",
+                             code="java.unsupported.generic-declarations")
         if receiver is None:
             target, used = self.project.type_prefix(self.program, qualifier, node.token)
             if target is None:
@@ -1031,6 +1052,9 @@ class ObjectAnalyzer(SourceAnalyzer):
                 self.arguments(node.children, assigned)
                 self.invoke(node, ClassType(target.name), name, node.children, None, static_only=True)
                 return
+        if node.explicit_type_arguments:
+            node.token.error("explicit method type arguments on a non-type qualifier require generic virtual invocation",
+                             code="java.unsupported.generic-declarations")
         rest = Node("name", node.token, ".".join(qualifier))
         self.expression(rest, assigned)
         node.children = [rest, *node.children]
@@ -1089,12 +1113,29 @@ class ObjectAnalyzer(SourceAnalyzer):
 
     def finish_invocation(self, node, candidates, name, arguments, receiver, dtype, *, static_only=False,
                           lexical=None, through_super=False):
-        chosen = self.project.select(candidates, arguments, node.token, name)
+        explicit = tuple(self.resolve(dtype) for dtype in node.explicit_type_arguments)
+        if any(not is_reference(dtype) or dtype == "null" or isinstance(dtype, (WildcardType, CapturedType))
+               for dtype in explicit):
+            node.token.error("explicit method type arguments must be non-wildcard reference types")
+        if not explicit and any(method.type_variables for method, _ in candidates):
+            if receiver is not None or through_super:
+                self.project.implicit_gap(node.token, "a type-qualified or unqualified static call is required")
+            plan = self.project.implicit_method(candidates, arguments, node.token)
+            if plan is None:
+                self.no_applicable_method(node, candidates, name, arguments, dtype)
+            self.check_native(plan.method, node.token)
+            # Retain source argument nodes and their already computed flow
+            # outcomes. Neither overload probing nor target inference may
+            # evaluate or type an argument a second time.
+            node.symbol, node.children = plan, list(arguments)
+            node.dtype = PendingType("generic_call", node)
+            self.pending_generic_calls.append(node)
+            if not plan.poly:
+                self.complete_implicit_call(node, None)
+            return
+        chosen = self.project.select(candidates, arguments, node.token, name, explicit_types=explicit)
         if chosen is None:
-            if any(self.project.is_library(self.project.program_of(method.owner)) for method, _ in candidates):
-                self.missing_member(node.token, dtype, name, "method")
-            node.token.error("no applicable method " + name + "(" + ", ".join(
-                str(argument.dtype) for argument in arguments) + ")")
+            self.no_applicable_method(node, candidates, name, arguments, dtype)
         method = chosen.method
         static = "static" in method.modifiers
         if static:
@@ -1122,6 +1163,22 @@ class ObjectAnalyzer(SourceAnalyzer):
         node.kind, node.symbol, node.dtype = "invoke", chosen, chosen.result
         node.value = "static" if static else "instance"
         node.children = ([receiver] if receiver is not None else []) + arguments
+
+    def no_applicable_method(self, node, candidates, name, arguments, dtype):
+        if any(self.project.is_library(self.project.program_of(method.owner)) for method, _ in candidates):
+            self.missing_member(node.token, dtype, name, "method")
+        node.token.error("no applicable method " + name + "(" + ", ".join(
+            str(argument.dtype) for argument in arguments) + ")")
+
+    def complete_implicit_call(self, node, target):
+        plan = node.symbol
+        chosen = self.project.solve_implicit(plan, target, node.token)
+        if chosen is None:
+            node.token.error("incompatible implicit method type arguments for target " + str(target))
+        # Only the actual selected target can perform invocation conversions.
+        arguments = self.bind_arguments(chosen, node.children, node.token)
+        node.kind, node.symbol, node.dtype = "invoke", chosen, chosen.result
+        node.value, node.children = "static", arguments
 
     def check_native(self, method, token):
         if "native" in method.modifiers and method_key(method) not in INTRINSICS:
@@ -1210,6 +1267,9 @@ class ObjectAnalyzer(SourceAnalyzer):
     # Lambda expressions --------------------------------------------------
 
     def type_lambda(self, node, assigned):
+        if self.method is not None and self.method.type_variables:
+            node.token.error("lambdas inside generic methods require method type-variable capture",
+                             code="java.unsupported.generic-declarations")
         node.dtype, node.managed_value = PendingType("lambda", node), frozenset(assigned)
 
     def function_type(self, target):
@@ -1469,9 +1529,9 @@ class ProjectAnalysis:
         ObjectAnalyzer(program, self.project).check_constructor_cycles()
 
 
-def analyze_object_project(programs):
+def analyze_object_project(programs, annotation_registry=None):
     """Resolve and check a closed project of supplied classes."""
-    project = ObjectProject(programs)
+    project = ObjectProject(programs, annotation_registry)
     project.analysis = ProjectAnalysis(project)
     for program in project.user_programs:
         project.analysis.check_program(program)

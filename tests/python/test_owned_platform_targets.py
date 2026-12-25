@@ -2,10 +2,14 @@
 
 import inspect
 import struct
+import subprocess
+import sys
 
 import pytest
 
+from pcc.backend import BackendUnavailable
 from pcc.backend.self_backend_dispatch import emit_self_asm
+from pcc.backend.self_backend_target_match import require_self_backend_target
 from pcc.backend.self_backend_targets import resolve_self_backend_target
 from pcc.ir import ir
 
@@ -41,6 +45,36 @@ entry:
         parsed = parse_relocatable(obj)
         assert parsed.machine == (183 if target.startswith("aarch64") else 62)
         assert any(s.name == "sum" and s.section_index for s in parsed.symbols)
+
+
+@pytest.mark.parametrize("triple", [
+    "arm64-apple-darwin", "arm64-apple-macosx15.0", "aarch64-linux-gnu", "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-gnu", "amd64-linux", "x86_64-pc-windows-msvc", "x86_64-apple-darwin",
+    "aarch64-pc-windows-msvc", "riscv64-unknown-linux-gnu", "x86_64-unknown-freebsd", "", "x", "a b-linux",
+])
+def test_the_light_target_check_agrees_with_the_emitters(triple):
+    def answer(check):
+        try:
+            check(triple)
+        except BackendUnavailable as error:
+            return str(error)
+        return ""
+
+    assert answer(require_self_backend_target) == answer(resolve_self_backend_target)
+
+
+def test_looking_up_the_runtime_imports_no_emitter():
+    done = subprocess.run([sys.executable, "-c", """
+import sys
+from pcc.frontends.python import owned_runtime_build
+try:
+    owned_runtime_build.ensure_target_runtime("/nonexistent/runtime", "arm64-apple-darwin")
+except ValueError as error:
+    print(error)
+print(sorted(name for name in sys.modules if name.startswith("pcc.backend.self_backend_a")
+             or name.startswith("pcc.backend.self_backend_x")))
+"""], capture_output=True, text=True, timeout=60)
+    assert done.stdout == "runtime directory not found: /nonexistent/runtime\n[]\n", done.stderr
 
 
 @pytest.mark.parametrize("target,opcode", [(TARGETS[0][0], "svc #0"), (TARGETS[1][0], "syscall")])

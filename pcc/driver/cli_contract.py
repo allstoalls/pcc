@@ -22,7 +22,7 @@ DEFAULT_PUBLIC_BACKEND = "self"
 _INPUT_VALUE_OPTIONS = (
     "-o", "--backend", "--ir-scaffold",
     "--diagnostic-format", "--profile-json", "--pass", "--disable-pass",
-    "--gpu-backend", "--target", "--emit-obj", "--emit-asm", "--jobs",
+    "--gpu-backend", "--target", "--emit-obj", "--emit-asm", "--emit-shared", "--jobs",
     "--cache-dir", "--sources-from-make", "--depends-on", "--cpp-arg",
     "--link-arg", "--prepare-cmd", "--ensure-make-goal", "--include-dir",
     "-I", "-D", "-U",

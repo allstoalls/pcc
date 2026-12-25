@@ -25,6 +25,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_GEN
 from pcc.frontends.python.codegen.generator_lowering import (
     _spill_function,
     emit_generator_may_park_child,
+    funcdef_has_source_yield,
     generator_expr_suspends,
     generator_frame_result_value,
     generator_may_park_child_slot,
@@ -201,6 +202,16 @@ class NativeVirtualThreadLoweringMixin:
             raise L1CodegenError(
                 "pcc.virtual_thread.call requires a resumable parent"
             )
+
+        if (isinstance(args[0], Name) and args[0].ident == "next"
+                and not self._iterator_builtin_is_shadowed("next")):
+            # next(iterator) waits in this function while a generator waits.
+            stepped = self._maybe_emit_next_builtin(Call(
+                span=expr.span, ty=expr.ty, func=args[0], args=args[1:], kwargs=(),
+                builtin_callee=True,
+            ))
+            if stepped is not None:
+                return stepped
 
         child_slot, child_root_ptr = generator_may_park_child_slot(
             self, expr, "pcc.virtual_thread.call"
@@ -2073,7 +2084,9 @@ class NativeVirtualThreadLoweringMixin:
         if len(value_args) != len(runtime_formals):
             return None
 
-        generator = (
+        # Calling a source generator returns it, so that is such a thread's
+        # result; any other resumable function runs as the thread itself.
+        generator = not funcdef_has_source_yield(ast_func_def) and (
             target.ident in self._generator_func_names
             or self._funcdef_has_yield_sentinel(ast_func_def)
         )

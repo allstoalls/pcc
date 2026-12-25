@@ -53,7 +53,7 @@ class CapturedType:
 
 
 class PendingType:
-    """A poly expression (lambda or diamond creation) waiting for its target type."""
+    """A poly expression waiting for its target type."""
 
     def __init__(self, kind, node):
         self.kind = kind
@@ -71,6 +71,26 @@ class Invocation:
     result: object
     variable_arity: bool = False
     mode: str = "static"  # static, special (exact) or virtual
+    explicit_types: tuple = ()
+    method_substitution: tuple = ()
+
+
+@dataclass(frozen=True)
+class ImplicitMethod:
+    """One unbounded static method, with one contextual nominal variable.
+
+    All argument expressions have already been typed once. These proper
+    types are immutable constraints, not a speculative rewrite of an AST.
+    No generic overload, wildcard, capture, bound intersection or LUB is
+    represented by this deliberately small domain.
+    """
+    method: object
+    owner: object
+    variable: TypeVariable
+    lower: object
+    argument_types: tuple
+    result: object
+    poly: bool
 
 
 @dataclass
@@ -401,6 +421,11 @@ class ObjectHierarchy:
         if pending.kind == "diamond":
             return is_class(target) and self.subtype(ClassType(pending.node.symbol.name), ClassType(target.class_name)) \
                 or isinstance(target, (TypeVariable, CapturedType))
+        if pending.kind == "generic_call":
+            # Applicability can examine several ordinary outer target types.
+            # Solve each from the same immutable lower bound, without
+            # converting or consuming even one of the actual arguments.
+            return self.solve_implicit(pending.node.symbol, target, pending.node.token) is not None
         if isinstance(target, TypeVariable):
             return False
         found = self.functional_method(target)
@@ -416,9 +441,24 @@ class ObjectHierarchy:
             return statement or method.result != "void"
         return returns_value(body) != (method.result == "void") or not contains_return(body)
 
-    def select(self, candidates, arguments, token, description):
-        """JLS 15.12.2: three phases, then the most specific applicable member."""
-        instances = [Invocation(method, *self.applied(method, owner)) for method, owner in candidates]
+    def select(self, candidates, arguments, token, description, *, explicit_types=()):
+        """JLS 15.12.2: substitute explicit method variables before applicability."""
+        instances = []
+        for method, owner in candidates:
+            variables = method.type_variables
+            if variables and not explicit_types:
+                token.error("generic method invocation without explicit type arguments requires method inference",
+                            code="java.unsupported.generic-declarations")
+            if variables and len(variables) != len(explicit_types):
+                continue
+            # The admitted method bounds are Object. Explicit type arguments
+            # were resolved as reference types before overload selection.
+            if variables and not all(self.subtype(actual, OBJECT) for actual in explicit_types):
+                continue
+            mapping = dict(zip(variables, explicit_types))
+            instance = Invocation(method, *self.applied(method, owner, mapping),
+                                  explicit_types=explicit_types, method_substitution=tuple(mapping.items()))
+            instances.append(instance)
         for conversion, variable in ((self.strict, False), (self.loose, False), (self.loose, True)):
             applicable = []
             for item in instances:
@@ -438,8 +478,113 @@ class ObjectHierarchy:
                 return chosen
         return None
 
-    def applied(self, method, owner):
+    def implicit_gap(self, token, detail):
+        token.error("generic method invocation without explicit type arguments requires method inference: " + detail,
+                    code="java.unsupported.generic-declarations")
+
+    def inference_reference(self, dtype):
+        """Proper denotable reference types of this inference domain only."""
+        if isinstance(dtype, GenericClassType):
+            return all(self.inference_reference(item) for item in dtype.arguments)
+        if isinstance(dtype, ClassType):
+            # A raw parameterized name is not a proper inferred substitution.
+            return not self.program_of(dtype.class_name).type_parameters
+        if isinstance(dtype, ObjectArrayType):
+            return self.inference_reference(dtype.component)
+        return isinstance(dtype, ArrayType)
+
+    def implicit_method(self, candidates, arguments, token):
+        """JLS 18.5.1, narrow applicability with no competing generic member.
+
+        There is at most one lower-bound constraint from a formal *equal* to
+        the sole unbounded variable. Boxing contributes its actual wrapper;
+        null contributes no lower bound. Fixed formals use the existing
+        invocation conversions. Different generic overloads, nested formal
+        patterns, multiple lower bounds and checked-throw inference stay
+        explicit rather than guessed.
+        """
+        if len(candidates) != 1:
+            self.implicit_gap(token, "one unique static candidate is required")
+        method, owner = candidates[0]
+        if (len(method.type_variables) != 1 or "static" not in method.modifiers or method.is_varargs or
+                method.is_constructor or method.throws):
+            self.implicit_gap(token, "one unbounded static fixed-arity variable and no throws clause")
+        variable, = method.type_variables
+        parameters, result = method.parameter_types, method.result
+        if parameters.count(variable) > 1:
+            self.implicit_gap(token, "multiple lower-bound constraints require least-upper-bound inference")
+        for formal in parameters:
+            if formal != variable and formal not in DECLARED and not self.inference_reference(formal):
+                self.implicit_gap(token, "nested generic formal, wildcard, capture or raw type")
+        poly = result == variable or (isinstance(result, GenericClassType) and result.arguments == (variable,))
+        if not poly and result not in DECLARED | {"void"} and not self.inference_reference(result):
+            self.implicit_gap(token, "result must be T, one invariant nominal F<T>, or a proper fixed type")
+        if len(parameters) != len(arguments):
+            return None
+        bound = None
+        actual = tuple(node.dtype for node in arguments)
+        for formal, dtype in zip(parameters, actual):
+            if dtype != "null" and dtype not in DECLARED and not self.inference_reference(dtype):
+                self.implicit_gap(token, "poly argument, type variable, wildcard or capture")
+            if formal == variable:
+                bound = None if dtype == "null" else self.box(dtype) if dtype in DECLARED else dtype
+            elif not self.loose(dtype, formal):
+                return None
+        plan = ImplicitMethod(method, owner, variable, bound, actual, result, poly)
+        # With one lower bound and Object as the only upper bound, its most
+        # specific proper lower (or Object if unconstrained) witnesses basic
+        # applicability. The target may subsequently constrain it further.
+        return plan if self.solve_implicit(plan, None, token) is not None else None
+
+    def solve_implicit(self, plan, target, token):
+        """JLS 18.5.2, one variable, ordinary proper reference targets.
+
+        T returned directly contributes an upper bound. Invariant F<T>
+        returned to the same nominal F<U> contributes equality T=U. A
+        proper unrelated erased target cannot be made compatible by choosing
+        T. Parameterized-supertype/wildcard and primitive-result inference
+        are deliberately unadmitted; do not make them look inapplicable
+        when they could change the selected outer overload.
+        """
+        lower = plan.lower
+        binding = lower if lower is not None else OBJECT
+        if target is not None and plan.poly:
+            direct = plan.result == plan.variable
+            if isinstance(target, str):
+                if not direct or target not in DECLARED:
+                    return None
+                self.implicit_gap(token, "primitive target of a method variable requires unboxing inference")
+            if not self.inference_reference(target):
+                # Even a wildcard constraint might make an overload succeed.
+                self.implicit_gap(token, "target must be a proper denotable reference type")
+            if direct:
+                if lower is None:
+                    binding = target
+                elif not self.subtype(lower, target):
+                    return None
+            elif isinstance(target, GenericClassType):
+                if target.class_name != plan.result.class_name:
+                    if self.subtype(erased(plan.result), erased(target)):
+                        self.implicit_gap(token, "parameterized supertype target requires generic constraint projection")
+                    return None
+                binding, = target.arguments
+                if lower is not None and not self.subtype(lower, binding):
+                    return None
+        if not self.inference_reference(binding) or not self.subtype(binding, OBJECT):
+            return None
+        mapping = {plan.variable: binding}
+        parameters, result = self.applied(plan.method, plan.owner, mapping)
+        if len(parameters) != len(plan.argument_types) or not all(
+                self.loose(source, formal) for source, formal in zip(plan.argument_types, parameters)):
+            return None
+        if target is not None and not self.subtype(result, target):
+            return None
+        return Invocation(plan.method, parameters, result, mode="static", method_substitution=tuple(mapping.items()))
+
+    def applied(self, method, owner, method_arguments=None):
         mapping = self.arguments_of(owner)
+        if method_arguments:
+            mapping.update(method_arguments)
         return (tuple(substitute(dtype, mapping) for dtype in method.parameter_types),
                 capture(substitute(method.result, mapping)))
 
@@ -447,6 +592,9 @@ class ObjectHierarchy:
         best = [item for item, parameters in applicable if all(
             len(parameters) != len(others) or all(self.strict(left, right) for left, right in zip(parameters, others))
             for _, others in applicable)]
+        if any(item.method.type_variables for item, _ in applicable) and len(best) != 1:
+            token.error("generic most-specific tie requires full generic method specificity rules",
+                        code="java.unsupported.generic-declarations")
         if len(best) > 1:
             # Override-equivalent members of several supertypes: prefer a body
             # (JLS 15.12.2.5); otherwise any of the abstract declarations.

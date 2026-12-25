@@ -67,7 +67,7 @@ def test_extra_root_source_write_refused(tmp_path):
 def test_false_roster_postcondition_has_no_proof(tmp_path):
     # This is a proof term only: after replacing the single empty registered
     # slot its item list cannot still contain the old Nothing at that entry.
-    path=PROOF/'root_handoff_roster.py'
+    path=PROOF/'root_handoff_path.py'
     text=path.read_text()
     old='-> Handles[k,handed(m,db,do,owner),p,after]:'
     assert text.count(old)==1
@@ -77,7 +77,7 @@ def test_false_roster_postcondition_has_no_proof(tmp_path):
     changed.write_text(text.replace(old,'-> Handles[k,handed(m,db,do,owner),p,before]:'))
     # The child uses the unchanged Session and must reject exactly the changed
     # declaration; import failures, timeouts and process errors are not passes.
-    check="import sys\nfrom pathlib import Path\nfrom pcc.proof.session import CheckError, Session\ntry:\n    Session()._check_source('<false root roster postcondition>','pcc.proof.root_handoff_roster',\n                            Path(sys.argv[1]).read_text())\nexcept CheckError as error:\n    assert error.path=='<false root roster postcondition>'\n    assert int(sys.argv[2])<=error.line<=int(sys.argv[3])\n    print('rejected the changed theorem')\nelse:\n    raise AssertionError('false roster theorem accepted')\n"
+    check="import sys\nfrom pathlib import Path\nfrom pcc.proof.session import CheckError, Session\ntry:\n    Session()._check_source('<false root roster postcondition>','pcc.proof.root_handoff_path',\n                            Path(sys.argv[1]).read_text())\nexcept CheckError as error:\n    assert error.path=='<false root roster postcondition>'\n    assert int(sys.argv[2])<=error.line<=int(sys.argv[3])\n    print('rejected the changed theorem')\nelse:\n    raise AssertionError('false roster theorem accepted')\n"
     result=subprocess.run([sys.executable,'-c',check,str(changed),str(declaration.lineno),
                            str(declaration.end_lineno)],cwd=PROOF.parents[1],
                           capture_output=True,text=True,timeout=85)

@@ -63,7 +63,13 @@ int cpp_test_entry() {
 }
 '''),
 )
+# Original valid GAPS row: the old first diagnostic was the global argc
+# entry, not the ordinary conditional expression. Keep its exact source.
+ORIGINAL_ARGC_CONDITIONAL_MEMBER = 'struct P { int f() { return 0; } int g() { return 1; } }; int main(int c, char **) { P p; int (P::*m)() = c ? &P::f : &P::g; return (p.*m)(); }'
+
+
 ADMITTED = (
+    ORIGINAL_ARGC_CONDITIONAL_MEMBER,
     'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return (p.*m)(); }',
     'struct P { static int f() { return 0; } }; int main() { int (*m)() = &P::f; return m(); }',
     'struct P { int f() { return 0; } }; struct Q : P {}; int main() { Q q; int (P::*m)() = &P::f; return (q.*m)(); }',
@@ -164,7 +170,6 @@ GAPS = (
     ('struct P { int x; }; int main() { P p = {0}; int P::*m = &P::x; return p.*m; }', 'cpp.unsupported.syntax'),
     ('struct P { virtual int f() { return 0; } }; int main() { int (P::*m)() = &P::f; P p; return (p.*m)(); }', 'cpp.unsupported.member-pointers'),
     ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = &P::f; return (P().*m)(); }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f() { return 0; } int g() { return 1; } }; int main(int c, char **) { P p; int (P::*m)() = c ? &P::f : &P::g; return (p.*m)(); }', 'cpp.unsupported.syntax'),
 )
 
 
@@ -197,6 +202,57 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
 def test_former_gaps_are_admitted(source):
     for target in ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'):
         CppParser(target_triple=target).parse(units(source, target)[0][1])
+
+
+@pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'))
+def test_original_argc_conditional_member_row_has_typed_compile_only_ir(target):
+    import re
+
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.c.codegen.c_codegen import postprocess_ir_text
+    from pcc.frontends.cpp.types import PointerType
+    from pcc.ir import ir
+    from tests.cpp.owned_execution import generate_owned_cpp_unit
+
+    # The original valid source now reaches its same ordinary typed body.
+    # This is parser and owned IR compilation only, not code execution.
+    source = units(ORIGINAL_ARGC_CONDITIONAL_MEMBER, target)[0][1]
+    parser = CppParser(target_triple=target)
+    tree = parser.parse(source)
+    symbol, = parser.scope.names['main'].overloads
+    assert symbol.defined and symbol.owner is parser.scope and symbol.dtype == 'int'
+    assert symbol.parameters == ('int', PointerType(PointerType('char')))
+    main, = (node for node in tree.ext
+             if isinstance(node, c_ast.FuncDef) and node.decl.name == 'main')
+
+    def walk(node):
+        yield node
+        for _, child in node.children():
+            yield from walk(child)
+
+    def names(node):
+        return {item.name for item in walk(node) if isinstance(item, c_ast.ID)}
+
+    # Preserve both selected method identities and the scalar condition.
+    argc = main.decl.type.args.params[0].name
+    selected = [node for node in walk(main.body)
+                if isinstance(node, c_ast.TernaryOp) and argc in names(node.cond)
+                and '_ZN1P1fEv' in names(node.iftrue) and '_ZN1P1gEv' in names(node.iffalse)]
+    assert len(selected) == 1
+
+    generator = generate_owned_cpp_unit(tree, source, 'unit.cpp', target)
+    entry = generator.module.get_global('main')
+    assert isinstance(entry, ir.Function) and entry.function_type.return_type == ir.IntType(32)
+    assert len(entry.function_type.args) == 2 and entry.function_type.args[0] == ir.IntType(32)
+    assert isinstance(entry.function_type.args[1], ir.PointerType) and not entry.function_type.var_arg
+    text = postprocess_ir_text(str(generator.module))
+    body = re.search(r'(?m)^define[^\n]*@"?main"?\([^\n]*\{\n(.*?)\n\}', text, re.S)
+    assert body is not None
+    assert '_ZN1P1fEv' in body[1] and '_ZN1P1gEv' in body[1]
+    assert 'br i1' in body[1] and 'call i32' in body[1] and 'ret i32' in body[1]
+    # Check the actual owned backend admits the IR, without emission/link/run.
+    parse_self_backend_module(text)
 
 
 @pytest.mark.parametrize('source,code', INVALID)

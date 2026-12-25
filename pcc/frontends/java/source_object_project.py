@@ -14,7 +14,7 @@ from .source_object_types import (
 )
 from .source_syntax import Node, SourceMethod
 from .source_types import (
-    ArrayType, ClassType, GenericClassType, NamedType, ObjectArrayType, Wildcard, descriptor,
+    ArrayType, ClassType, GenericClassType, NamedType, ObjectArrayType, TypeVariable, Wildcard, descriptor,
 )
 
 
@@ -26,7 +26,9 @@ def access(modifiers):
 
 
 class ObjectProject(ObjectHierarchy, StaticMemberTypes):
-    def __init__(self, programs):
+    def __init__(self, programs, annotation_registry=None):
+        self.annotation_registry = annotation_registry
+        self.annotation_imports = {}
         self.headers = {}
         self.tables = {}
         self.imports, self.static_types = {}, {}
@@ -43,8 +45,14 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                                     code="java.unsupported.bootstrap-object")
         self.initialize_member_types(programs)
         self.user_programs = self.programs
+        if annotation_registry is not None:
+            from .source_annotation_metadata import require_closed_namespace
+            require_closed_namespace(annotation_registry, self)
         for program in self.top_levels:
             self.resolve_imports(program)
+        if annotation_registry is not None:
+            from .source_annotation_metadata import bind_project_annotations
+            bind_project_annotations(annotation_registry, self)
         for program in self.user_programs:
             self.resolve_header(program)
         for program in self.user_programs:
@@ -96,12 +104,26 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
     def resolve_imports(self, program):
         imported = {}
         self.imports[program.name] = imported
+        metadata = self.annotation_imports[program.name] = {}
         demand = self.demand_imports[program.name] = []
         for tokens in program.imports:
             if tokens[-1].text == "*":
                 demand.append(self.demand_source(program, tokens[:-1]))
                 continue
             name = "/".join(token.text for token in tokens)
+            simple = tokens[-1].text
+            canonical = name.replace("/", ".")
+            registry = self.annotation_registry
+            if registry is not None and canonical in registry.raw:
+                from .source_annotation_metadata import project_scope
+                declaration = registry.raw[canonical]
+                if not declaration.scope.package:
+                    tokens[0].error("cannot import an annotation type from the unnamed package")
+                registry.accessible(canonical, project_scope(program), tokens[0])
+                if simple in imported or simple in metadata and metadata[simple] != canonical:
+                    tokens[-1].error("conflicting single-type annotation import " + simple)
+                metadata[simple] = canonical
+                continue
             target = self.find(name)
             if target is None:
                 raise UnsupportedJava("source-project dependency resolution requires supplied source for "
@@ -110,7 +132,7 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                 tokens[0].error("cannot import a type from the unnamed package")
             self.require_class_access(program, target, tokens[0], import_context=True)
             simple = tokens[-1].text
-            if (simple in imported and imported[simple] is not target or
+            if (simple in metadata or simple in imported and imported[simple] is not target or
                     simple == program.simple_name and target is not program):
                 tokens[-1].error("conflicting single-type import " + simple)
             imported[simple] = target
@@ -124,6 +146,14 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                 tokens[0].error("cannot import a type from the unnamed package")
             self.require_class_access(program, target, tokens[0], import_context=True)
             return target
+        registry = self.annotation_registry
+        if registry is not None:
+            canonical = name.replace("/", ".")
+            if canonical in registry.raw:
+                tokens[0].error("on-demand imports of annotation element member types require the next annotation domain",
+                                code="java.unsupported.annotations")
+            if any(decl.scope.package == canonical for decl in registry.raw.values()):
+                return name
         if not any(item.package == name for item in self.programs) and not any(
                 item.rpartition("/")[0] == name for item in LIBRARY):
             tokens[0].error("source-project dependency resolution requires supplied source for package "
@@ -148,6 +178,9 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         single, demand = {}, []
         for tokens in program.static_imports:
             name = "/".join(token.text for token in tokens[:-1])
+            if self.annotation_registry is not None and name.replace("/", ".") in self.annotation_registry.raw:
+                tokens[0].error("ordinary static imports of metadata-only annotation/enum types require their runtime domain",
+                                code="java.unsupported.annotations")
             target = self.find(name)
             if target is None:
                 tokens[0].error("static import requires supplied source for " + name.replace("/", "."),
@@ -208,6 +241,14 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         imported = self.imports[unit.name].get(name)
         if imported is not None:
             return imported
+        registry = self.annotation_registry
+        if registry is not None:
+            from .source_annotation_metadata import metadata_runtime_gap
+            if name in self.annotation_imports[unit.name]:
+                metadata_runtime_gap(token or caller.token)
+            local = (unit.package + "/" + name if unit.package else name).replace("/", ".")
+            if local in registry.raw:
+                metadata_runtime_gap(token or caller.token)
         same_package = self.find(unit.package + "/" + name if unit.package else name)
         if same_package is not None:
             return same_package
@@ -223,6 +264,13 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         if implicit is not None and "public" in implicit.modifiers and not any(
                 implicit is other for other in types):
             types.append(implicit)
+        if registry is not None:
+            candidates = ["java.lang." + name]
+            candidates.extend(source.replace("/", ".") + "." + name for source in self.demand_imports[unit.name]
+                              if isinstance(source, str))
+            if any(candidate in registry.raw and registry.raw[candidate].public for candidate in candidates):
+                from .source_annotation_metadata import metadata_runtime_gap
+                metadata_runtime_gap(token or caller.token)
         if len(types) > 1:
             (token or caller.token).error("ambiguous on-demand imported type " + name)
         return types[0] if types else None
@@ -233,6 +281,9 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         used = 1
         if target is None:
             for end in range(2, len(parts) + 1):
+                if self.annotation_registry is not None and ".".join(parts[:end]) in self.annotation_registry.raw:
+                    from .source_annotation_metadata import metadata_runtime_gap
+                    metadata_runtime_gap(token)
                 target = self.find("/".join(parts[:end]))
                 if target is not None:
                     used = end
@@ -251,20 +302,27 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
 
     # Types ---------------------------------------------------------------
 
-    def resolve_type(self, caller, dtype, *, raw=False, static=False):
+    def resolve_type(self, caller, dtype, *, raw=False, static=False, method=None):
         """Bind one parsed type; `raw` admits an erased name (instanceof, creation)."""
         if isinstance(dtype, (str, ArrayType)):
             return dtype
         if isinstance(dtype, ObjectArrayType):
-            component = self.resolve_type(caller, dtype.component, raw=raw, static=static)
+            component = self.resolve_type(caller, dtype.component, raw=raw, static=static, method=method)
             return array_of(component)
         if isinstance(dtype, Wildcard):
-            bound = self.resolve_type(caller, dtype.bound, static=static) if dtype.bound is not None else None
+            bound = self.resolve_type(caller, dtype.bound, static=static, method=method) if dtype.bound is not None else None
             return WildcardType(dtype.kind, bound)
         if not isinstance(dtype, NamedType):
             return dtype
         token, parts = dtype.tokens[0], [item.text for item in dtype.tokens]
         if len(parts) == 1:
+            # Method variables shadow class variables. A static method may
+            # mention its own variables but not those of its enclosing class.
+            for variable in method.type_variables if method is not None else ():
+                if variable.name == parts[0]:
+                    if dtype.arguments:
+                        token.error("a type variable cannot have type arguments")
+                    return variable
             for variable in self.variables(caller):
                 if variable.name == parts[0]:
                     if static:
@@ -287,7 +345,7 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
         if len(dtype.arguments) != count:
             token.error("wrong number of type arguments for " + str(ClassType(target.name)))
         return GenericClassType(target.name, tuple(
-            self.resolve_type(caller, item, static=static) for item in dtype.arguments))
+            self.resolve_type(caller, item, static=static, method=method) for item in dtype.arguments))
 
     def resolve_header(self, program):
         """JLS 8.1.4/8.1.5/9.1.3, with cycle detection over the whole hierarchy."""
@@ -350,8 +408,8 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
                 field.token.error("duplicate field name " + name)
             field.dtype = self.resolve_type(program, field.dtype, static="static" in field.modifiers)
             table.fields[name] = field
-        for method in program.methods:
-            self.bind_method(program, method)
+        for ordinal, method in enumerate(program.methods):
+            self.bind_method(program, method, ordinal=ordinal)
             others = table.methods.setdefault(method.token.text, [])
             for other in others:
                 if [erased(item) for item in other.parameter_types] == [erased(item) for item in method.parameter_types]:
@@ -370,11 +428,21 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
             table.constructors.append(constructor)
         return table
 
-    def bind_method(self, program, method):
+    def bind_method(self, program, method, *, ordinal=None):
         static = "static" in method.modifiers
-        method.result = self.resolve_type(program, method.result, static=static)
-        method.parameter_types = tuple(self.resolve_type(program, item, static=static) for item in method.parameter_types)
-        method.throws = tuple(self.resolve_type(program, item, static=static) for item in method.throws)
+        if method.type_parameters:
+            if ordinal is None or not static or method.is_constructor:
+                method.token.error("generic constructors and instance declarations require their own invocation rules",
+                                   code="java.unsupported.generic-declarations")
+            # This identity is tied to the declaration roster, before erasure.
+            # '#' cannot occur in a Java class name.
+            owner = program.name + "#method:" + str(ordinal) + ":" + method.token.text
+            method.type_variables = tuple(TypeVariable(token.text, owner) for token in method.type_parameters)
+        method.result = self.resolve_type(program, method.result, static=static, method=method)
+        method.parameter_types = tuple(self.resolve_type(program, item, static=static, method=method)
+                                       for item in method.parameter_types)
+        method.throws = tuple(self.resolve_type(program, item, static=static, method=method)
+                              for item in method.throws)
         for dtype in method.throws:
             if not self.subtype(dtype, ClassType("java/lang/Throwable")):
                 method.token.error("a throws clause requires Throwable types, got " + str(dtype))
@@ -435,6 +503,9 @@ class ObjectProject(ObjectHierarchy, StaticMemberTypes):
             if declaring is program:
                 continue
             for other in self.members(declaring).methods.get(method.token.text, ()):
+                if (method.type_variables or other.type_variables) and self.inheritable(other, program):
+                    method.token.error("generic method hiding or overriding requires generic signature adaptation",
+                                       code="java.unsupported.generic-declarations")
                 if not self.inheritable(other, program) or not self.same_signature(method, other, view):
                     if (self.inheritable(other, program)
                             and [erased(item) for item in method.parameter_types]

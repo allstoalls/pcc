@@ -2257,8 +2257,21 @@ class CppParser:
                                     "only an in-class declaration may specify static for a member function", storage.coord)
             if member_definition is None and not definition:
                 raise CppDiagnostic("cpp.member-definition-required", "an out-of-class member declaration must be a definition", name.coord)
-        if member_owner is None and name.value == "main" and not function_scope.namespace_path() and params:
-            self._unsupported(name, "main parameters are not implemented")
+        if member_owner is None and name.value == "main" and not function_scope.namespace_path():
+            # [basic.start.main]/2 requires the zero-argument and standard
+            # argc/argv forms. Also admit the implementation-defined const-char
+            # argv leaf used by the original TinyXML2 runner and its reference.
+            # These use the existing C entry ABI; keep the actual declared
+            # nested qualification and ordinary parameter lowering intact.
+            signature = tuple(unqualified(dtype) for _, dtype in params)
+            character_arguments = (
+                PointerType(PointerType("char")),
+                PointerType(PointerType(ConstType("char"))),
+            )
+            if (variadic or any(default_arguments) or
+                    (signature and (len(signature) != 2 or signature[0] != "int"
+                                    or signature[1] not in character_arguments))):
+                self._unsupported(name, "main requires () or the supported int, char** entry signature")
         if member_owner is None and name.value == "main" and not function_scope.namespace_path() and result_type != "int":
             raise CppDiagnostic("cpp.main-return-type", "main must return int", name.coord)
         if member_owner is None and name.value == "main" and not function_scope.namespace_path() and template_parameters:

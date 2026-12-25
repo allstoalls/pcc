@@ -108,6 +108,28 @@ def _bootstrap_subprocess_run(args, *, check=False):
     return None
 
 
+def _start_compiler_workers() -> None:
+    """Let the host's worker server import the compiler during the rest of
+    this command. See ``cli_launcher.start_compiler_workers``."""
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        from pcc.frontends.python.worker_process_fork_server import start_server
+
+        start_server()
+
+
+def _end_compiler_workers() -> None:
+    """Give back the memory of the host's worker server before a program runs.
+
+    The host compatibility entry stays outside native dependency discovery.
+    """
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        from pcc.frontends.python.worker_process_fork_server import close_server
+
+        close_server()
+
+
 def _native_bootstrap_executable() -> str:
     # Recognize this native runtime, not an explicitly selected compiler.
     # Installed CPython console scripts are also named ``pcc``; a filename
@@ -9682,6 +9704,7 @@ def _is_host_cli_c_indicator(arg) -> bool:
         "--system-link",
         "--emit-obj",
         "--emit-asm",
+        "--emit-shared",
         "--link-arg",
         "--cpp-arg",
         "--include-dir",
@@ -9741,7 +9764,7 @@ def _requires_full_compile_cli(argv) -> bool:
     """Keep existing full-CLI compiler controls effective for Python too."""
     takes_value = (
         "--target", "--gpu-backend", "--link-arg", "--pass", "--disable-pass",
-        "--jobs", "--cache-dir", "--emit-obj", "--emit-asm",
+        "--jobs", "--cache-dir", "--emit-obj", "--emit-asm", "--emit-shared",
     )
     for arg in argv:
         if arg == "--":
@@ -10705,13 +10728,17 @@ def _bootstrap_cli_main_impl(
             deferred_run(raw_argv[1])
         return 0
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-python-multi-codegen-worker":
-        if len(raw_argv) != 2:
+        if len(raw_argv) < 2:
             _write_text(
                 "Error: --pcc-python-multi-codegen-worker requires a manifest path",
                 err=True,
             )
             return 2
-        return _run_python_multi_codegen_worker(raw_argv[1])
+        for manifest_path in raw_argv[1:]:
+            worker_status = _run_python_multi_codegen_worker(manifest_path)
+            if worker_status != 0:
+                return worker_status
+        return 0
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-self-backend-emit-worker":
         if len(raw_argv) not in (3, 5):
             _write_text(
@@ -10862,6 +10889,7 @@ def _bootstrap_cli_main_impl(
             backend=backend,
         )
         if cache_path is not None and os.path.isfile(cache_path):
+            _end_compiler_workers()
             try:
                 _bootstrap_subprocess_run(
                     _python_program_command(
@@ -10875,6 +10903,7 @@ def _bootstrap_cli_main_impl(
             except Exception:
                 _write_text("Error: pcc1 cached program run failed", err=True)
                 return 1
+        _start_compiler_workers()
         if cache_path is not None:
             try:
                 os.makedirs(os.path.dirname(cache_path), exist_ok=True)
@@ -10904,6 +10933,7 @@ def _bootstrap_cli_main_impl(
                 os.replace(exe_path, cache_path)
             except Exception:
                 cache_path = exe_path
+            _end_compiler_workers()
             try:
                 _bootstrap_subprocess_run(
                     _python_program_command(
@@ -10939,6 +10969,7 @@ def _bootstrap_cli_main_impl(
             )
             if formatted_error is not None:
                 return 1
+            _end_compiler_workers()
             try:
                 _bootstrap_subprocess_run(
                     _python_program_command(

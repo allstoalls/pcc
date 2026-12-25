@@ -1504,3 +1504,37 @@ original Go package test executable. The strict original math/bits gate still
 requires the complete owned test build and execution. Source, proof, native
 managed-carrier and pinned official Go reference obligations are separate;
 only actual current qualification receipts establish those results.
+
+The pinned Linux/amd64 `internal/bytealg.Compare` component accepts only two
+independently acquired full `MakeNoZero` byte owners (or explicit nil inputs).
+The private comparison ABI borrows their live serialized handles, reads each
+byte only below the smaller full length, returns -1/0/1, and neither allocates
+nor retains/drops either owner. The caller retires distinct registered cells
+on success and failure. It does not admit subviews, aliased slice storage,
+ordinary raw slice parameters, or the remainder of the original Go package.
+
+The pinned Go 1.27.3 Linux/amd64 `runtime.cmpstring` owner uses the ordinary
+immutable static string descriptor and the same unsigned lexicographic
+bounds-checked loop as the existing Boolean string operators. The exact
+original `CompareString` and `strings.Compare` wrappers use a three-way
+result -1/0/1. This finite source component does not grant general runtime
+`//go:linkname` access, transient string storage, or complete upstream package
+acceptance.
+
+The exact Go 1.27.3 Linux/amd64 v1 `internal/bytealg.Count` and
+`CountString` owners consume a full initialized live managed byte owner (or
+nil) and an ordinary immutable static string descriptor, respectively.
+Both count equal bytes under the logical length, not runes or substrings.
+Only the ordinary one-owner bounded initialization/call/retire component
+is admitted for managed Count. The owned scalar Count symbol invokes the
+actual original Go `countGeneric` body through ordinary typed range
+lowering, using one proved borrowed live full-owner parameter, not a
+manufactured slice header. That is not general slice aliases/subviews or
+full original bytealg, bytes, strings, or math/bits qualification.
+
+The original selected Go 1.27.3 `internal/bytealg.Equal` returns
+`string(a) == string(b)`. The exact immediate equality over separately
+owned initialized full byte slices (or nil) uses the unchanged owned
+Compare result equal to zero. Neither conversion creates or escapes a
+string. This does not admit arbitrary slice-to-string conversions,
+aliases, subviews, runtime `memequal` or complete package support.

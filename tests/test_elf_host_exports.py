@@ -124,6 +124,11 @@ def test_aarch64_empty_table_is_only_a_relocation_free_header():
     assert all(symbol.section_index != elf.SHN_UNDEF for symbol in decoded.symbols[1:])
 
 
-def test_aarch64_nonempty_table_is_not_an_implemented_export_capability():
-    with pytest.raises(elf.ElfError, match="nonempty.*Linux x86_64"):
-        exports.host_export_object(("entry",), machine=elf.EM_AARCH64)
+def test_aarch64_table_differs_only_in_its_relocation_type():
+    names = ("entry", "value")
+    x86 = exports.host_export_object(names)
+    arm = elf.parse_relocatable(elf.emit_relocatable(exports.host_export_object(names, machine=elf.EM_AARCH64)))
+    assert arm.symbols == x86.symbols
+    assert [section.data for section in arm.sections] == [section.data for section in x86.sections]
+    assert [(row.offset, row.symbol_index, row.addend, row.type) for row in arm.sections[0].relocations] == [
+        (row.offset, row.symbol_index, row.addend, 257) for row in x86.sections[0].relocations]

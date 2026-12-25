@@ -24,16 +24,25 @@ def test_shards_own_every_test_file_exactly_once(marker):
     files = shards.test_files(markers.ROOT)
     count = shards.SHARD_COUNTS[marker]
     parts = [shards.shard_files(markers.ROOT, f"{index}/{count}", marker) for index in range(1, count + 1)]
-    assert sorted(path for part in parts for path in part) == files
+    if marker == "integration":
+        # Exactly the historical file assignments, except the one named file.
+        previous = shards.assign(files, marker)
+        assert parts == [[path for path in part if path != shards.TORTURE_FILE] for part in previous]
+        assert all(shards.shard_files(markers.ROOT, name, marker) == [shards.TORTURE_FILE]
+                   for name in shards.TORTURE_SHARDS)
+        assert sorted([path for part in parts for path in part] + [shards.TORTURE_FILE]) == files
+    else:
+        assert sorted(path for part in parts for path in part) == files
     assert "tests/test_ci_pytest_coverage.py" in files and len(files) > 4000
     measured, default = shards.MEASURED[marker]
     # The weights name real files; a renamed file would lose its weight silently.
     assert set(measured) <= set(files)
-    loads = [sum(measured.get(path, default) for path in part) for part in parts]
+    loads = [sum(measured.get(path, default) for path in part) for part in shards.assign(files, marker)]
     assert max(loads) - min(loads) <= default
 
 
-@pytest.mark.parametrize("text", ["", None, "0/20", "21/20", "1", "1/0", "a/20", "1/20 ", "-1/20", "1/16"])
+@pytest.mark.parametrize("text", ["", None, "0/24", "25/24", "1", "1/0", "a/24", "1/24 ", "-1/24",
+                                  "1/16", "1/20", *shards.TORTURE_SHARDS])
 def test_invalid_shard_is_refused(text):
     with pytest.raises(ValueError, match="invalid pytest shard"):
         shards.parse_shard(text, "not integration")
@@ -66,12 +75,11 @@ def planned_jobs(tmp_path, selection, full_chain="false"):
 def test_workflow_runs_each_shard_once_per_platform(tmp_path):
     jobs, chosen = planned_jobs(tmp_path, "both")
     assert chosen == list(MARKERS)
-    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 4 * (20 + 16 + 1)
+    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 4 * (24 + 16 + 2 + 1)
     for platform in coverage.PLATFORMS:
         for marker, count in shards.SHARD_COUNTS.items():
             rows = [row for row in jobs if (row["platform"], row["marker"]) == (platform, marker)]
-            assert [row["shard"] for row in rows if row["shard"]] == [
-                f"{index}/{count}" for index in range(1, count + 1)]
+            assert [row["shard"] for row in rows if row["shard"]] == shards.shard_names(marker)
             assert {row["partition"] for row in rows if row["shard"]} == {
                 "remainder" if marker == "integration" else "all"}
             assert [row["partition"] for row in rows if not row["shard"]] == ["pressure"] * (marker == "integration")
@@ -91,7 +99,7 @@ def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     (corpus / "pyproject.toml").write_text(
         '[tool.pytest.ini_options]\naddopts = "-n 6 --dist=loadgroup -m \'not integration\'"\n'
         'markers = ["integration: native group"]\n')
-    names = ["test_%02d.py" % index for index in range(40)]
+    names = ["test_%02d.py" % index for index in range(48)]
     for name in names:
         (corpus / "tests" / name).write_text(
             "import os\nfrom pathlib import Path\n"
@@ -101,20 +109,20 @@ def test_shard_runs_only_its_files_and_reports_gaps(tmp_path):
     out = corpus / "report"
     out.mkdir()
     environment = dict(os.environ, PYTHONPATH=str(markers.ROOT), PCC_MARKER_REPORT_DIR=str(out),
-                       PCC_MARKER_SHARD="2/20")
+                       PCC_MARKER_SHARD="2/24")
     for name in ("PYTEST_ADDOPTS", "PCC_MARKER_PARTITION"):
         environment.pop(name, None)
     command = markers.marker_command(out, "not integration")
     assert "-x" not in command and command[-1] == "tests"
     result = subprocess.run(command, cwd=corpus, env=environment, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
-    owned = shards.shard_files(corpus, "2/20", "not integration")
+    owned = shards.shard_files(corpus, "2/24", "not integration")
     assert len(owned) == 2
     assert sorted("tests/" + path.name for path in corpus.glob("test_*.py")) == owned
-    summary = markers.summarize(out, "not integration", shard="2/20")
+    summary = markers.summarize(out, "not integration", shard="2/24")
     assert summary["status"] == "PASS" and summary["selected_count"] == 2
     assert json.loads((out / "inventory-gw0.json").read_text())["files"] == owned
-    for wrong in ("", "1/20"):
+    for wrong in ("", "1/24"):
         with pytest.raises(ValueError, match="scheduling changed"):
             markers.summarize(out, "not integration", shard=wrong)
 
@@ -135,10 +143,39 @@ def report(root, name, rows):
         stream.write('{"event": "rep')  # a killed run
 
 
+TORTURE_ROWS = [shards.TORTURE_FILE + "::test_host[one]@gcc_torture:program-1",
+                shards.TORTURE_FILE + "::test_host[zero]@gcc_torture:program-0",
+                shards.TORTURE_FILE + "::test_host[one-again]@gcc_torture:program-1"]
+TORTURE_SPLIT = {shards.TORTURE_SHARDS[0]: [TORTURE_ROWS[0], TORTURE_ROWS[2]],
+                 shards.TORTURE_SHARDS[1]: [TORTURE_ROWS[1]]}
+
+
+def synthetic_torture_artifact(directory, platform, shard):
+    """Inert receipt; real collection independently covered by the dummy test below."""
+    selected = TORTURE_SPLIT[shard]
+    inventory = dict(shard=shard, marker="integration", partition="remainder", files=[shards.TORTURE_FILE],
+                     expected=selected, selected=selected, original_expected=TORTURE_ROWS,
+                     torture_full_selected=TORTURE_ROWS, gated_out=[], unexpected=[], transferred=[])
+    workers = markers.worker_count(platform, "remainder")
+    for index in range(workers):
+        (directory / f"inventory-gw{index}.json").write_text(json.dumps(inventory))
+    (directory / "configuration.json").write_text(json.dumps(dict(shard=shard, marker="integration",
+        partition="remainder", workers=workers, dist="loadgroup")))
+    flags = {key: False for key in ("keyword", "ignore", "ignore_glob", "deselect", "collect_only",
+             "override_ini", "noconftest", "confcutdir", "lf", "stepwise", "stepwise_skip")}
+    events = [dict(event="start", markexpr="integration", workers=workers, dist="loadgroup", **flags),
+              dict(event="collected", nodeids=selected)]
+    events.extend(dict(event="report", nodeid=node, when=when, outcome="passed")
+                  for node in selected for when in PHASES)
+    events.append(dict(event="finish", exitstatus=0, testscollected=len(selected), testsfailed=0))
+    (directory / "live.jsonl").write_text("\n".join(json.dumps(row) for row in events) + "\n")
+
+
 def artifacts(root, files, ran, status=None, marker="not integration"):
     """Write the reports of every job; ran: platform -> node -> outcome."""
     nodes = sorted(set().union(*ran.values()) | {path + "::test_host" for path in files})
-    count, group = shards.SHARD_COUNTS[marker], "remainder" if marker == "integration" else "all"
+    group = "remainder" if marker == "integration" else "all"
+    assignments = shards.file_plan(files, marker)
     owners = [node for owned in partition.OWNERS.values() for node in owned] if marker == "integration" else []
 
     def receipt(directory, platform, name, owner, **extra):
@@ -148,12 +185,13 @@ def artifacts(root, files, ran, status=None, marker="not integration"):
             "status": (status or {}).get((platform, name), "PASS"), **extra}))
 
     for platform in coverage.PLATFORMS:
-        for index in range(1, count + 1):
-            shard = f"{index}/{count}"
-            job = root / f"pytest-marker-{platform}-{marker}-{index}-of-{count}-1-1" / marker
-            owned = shards.assign(files, marker)[index - 1]
-            expected = [node for node in nodes if node.split("::")[0] in owned]
+        for shard, owned in assignments.items():
+            job = root / f"pytest-marker-{platform}-{marker}-{shard.replace('/', '-of-')}-1-1" / marker
             receipt(job, platform, shard, group, shard=shard)
+            if shards.torture_shard(shard, marker):
+                synthetic_torture_artifact(job / "pytest", platform, shard)
+                continue
+            expected = [node for node in nodes if node.split("::")[0] in owned]
             (job / "pytest/inventory-gw0.json").write_text(json.dumps(
                 {"shard": shard, "files": owned, "expected": [node + "@group" for node in expected],
                  "transferred": [node for node in owners if node.split("::")[0] in owned]}))
@@ -167,7 +205,8 @@ def artifacts(root, files, ran, status=None, marker="not integration"):
 
 FILES = sorted("tests/test_%d.py" % index for index in range(8))
 HOST = {path + "::test_host": "passed" for path in FILES}
-OWNED = sorted({node.split("::")[0] for nodes in partition.OWNERS.values() for node in nodes})
+OWNED = sorted({node.split("::")[0] for nodes in partition.OWNERS.values() for node in nodes}
+               | {shards.TORTURE_FILE})
 
 
 def test_a_test_may_pass_on_another_platform_or_in_a_source_lane(tmp_path):
@@ -303,6 +342,110 @@ def test_every_platform_needs_its_owner_jobs(tmp_path, owner):
         coverage.coverage(root, COMMIT, files, "integration")
 
 
+@pytest.mark.xdist_group(name="ci_marker_pytest_fixtures")
+def test_torture_program_shards_use_actual_dummy_loadgroup_collection(tmp_path):
+    """Run only harmless synthetic Python tests, never the real torture suite."""
+    corpus = tmp_path / "corpus"
+    module = corpus / shards.TORTURE_FILE
+    module.parent.mkdir(parents=True)
+    (corpus / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\naddopts = "-n 6 --dist=loadgroup"\n'
+        'markers = ["integration: native group"]\n')
+    module.write_text("import pytest\npytestmark = pytest.mark.integration\n"
+        "@pytest.mark.parametrize('case', ["
+        "pytest.param('one', marks=pytest.mark.xdist_group(name='gcc_torture:program-1')),"
+        "pytest.param('zero', marks=pytest.mark.xdist_group(name='gcc_torture:program-0')),"
+        "pytest.param('one-again', marks=pytest.mark.xdist_group(name='gcc_torture:program-1'))])\n"
+        "def test_host(case):\n    assert case in ('one', 'zero', 'one-again')\n")
+    # An unrelated integration test must not enter either new owner.
+    (module.parent / "test_other.py").write_text("import pytest\n@pytest.mark.integration\ndef test_other():\n    assert False\n")
+    for shard in shards.TORTURE_SHARDS:
+        out = corpus / shard.replace("/", "-")
+        out.mkdir()
+        env = dict(os.environ, PYTHONPATH=str(markers.ROOT), PCC_MARKER_REPORT_DIR=str(out),
+                   PCC_MARKER_SHARD=shard, PCC_MARKER_PARTITION="remainder")
+        env.pop("PYTEST_ADDOPTS", None)
+        result = subprocess.run(markers.marker_command(out, "integration", "remainder"),
+                                cwd=corpus, env=env, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stdout + result.stderr
+        receipt = markers.summarize(out, "integration", "remainder", shard)
+        inventory = json.loads((out / "inventory-gw0.json").read_text())
+        assert inventory["original_expected"] == inventory["torture_full_selected"] == TORTURE_ROWS
+        assert inventory["selected"] == inventory["expected"] == TORTURE_SPLIT[shard]
+        assert receipt["status"] == "PASS" and receipt["selected_count"] == len(TORTURE_SPLIT[shard])
+
+
+@pytest.mark.parametrize("fault", ["missing_owner", "duplicate_owner", "wrong_file", "omitted_case", "split_group",
+                                  "malformed_group", "unexpected_node", "empty_owner", "full_disagreement",
+                                  "changed_order", "missing_worker", "missing_finish", "wrong_live_selection"])
+def test_torture_owner_reconciliation_fails_closed(tmp_path, fault):
+    files = sorted(FILES + OWNED)
+    ran = {name: {path + "::test_host": "passed" for path in files} for name in coverage.PLATFORMS}
+    root = artifacts(tmp_path / "in", files, ran, marker="integration")
+    assert coverage.coverage(root, COMMIT, files, "integration")["status"] == "PASS"
+    directory = root / "pytest-marker-linux-x86_64-integration-gcc-torture-1-of-2-1-1" / "integration"
+    p = directory / "pytest/inventory-gw0.json"
+    inventory = json.loads(p.read_text())
+    if fault == "missing_owner":
+        (directory / "receipt.json").unlink()
+    elif fault == "duplicate_owner":
+        import shutil
+        shutil.copytree(directory, root / "pytest-marker-extra" / "integration")
+    elif fault == "missing_worker":
+        (p.parent / "inventory-gw1.json").unlink()
+    elif fault in ("missing_finish", "wrong_live_selection"):
+        log = p.parent / "live.jsonl"
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        if fault == "missing_finish":
+            rows.pop()
+        else:
+            rows[1]["nodeids"].reverse()
+        log.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    else:
+        if fault == "wrong_file":
+            inventory["files"].append("tests/test_0.py")
+        elif fault == "omitted_case":
+            inventory["expected"].pop()
+        elif fault == "split_group":
+            inventory["selected"].append(TORTURE_ROWS[1])
+        elif fault == "malformed_group":
+            inventory["original_expected"][0] = TORTURE_ROWS[0].split("@")[0]
+        elif fault == "unexpected_node":
+            inventory["torture_full_selected"].append(shards.TORTURE_FILE + "::test_foreign@ gcc_torture:program-1")
+        elif fault == "empty_owner":
+            inventory["original_expected"] = inventory["torture_full_selected"] = [TORTURE_ROWS[1]]
+        elif fault == "full_disagreement":
+            # This owner keeps its exact own split, but falsely omits a case
+            # assigned to the other owner in its complete collection witness.
+            inventory["original_expected"].remove(TORTURE_ROWS[1])
+            inventory["torture_full_selected"].remove(TORTURE_ROWS[1])
+        elif fault == "changed_order":
+            inventory["original_expected"].reverse()
+            inventory["torture_full_selected"].reverse()
+        for path in p.parent.glob("inventory-gw*.json"):
+            path.write_text(json.dumps(inventory))
+    with pytest.raises(ValueError):
+        coverage.coverage(root, COMMIT, files, "integration")
+
+
+def test_torture_owner_failure_is_not_hidden_by_other_platforms(tmp_path):
+    files = sorted(FILES + OWNED)
+    ran = {name: {path + "::test_host": "passed" for path in files} for name in coverage.PLATFORMS}
+    shard = shards.TORTURE_SHARDS[0]
+    root = artifacts(tmp_path / "failed", files, ran, {("linux-x86_64", shard): "FAIL"}, "integration")
+    result = coverage.coverage(root, COMMIT, files, "integration")
+    assert result["status"] == "FAIL" and result["failed_jobs"] == ["linux-x86_64 " + shard]
+
+
+def test_torture_partition_rejects_duplicate_canonical_and_absent_source():
+    with pytest.raises(ValueError, match="duplicate canonical"):
+        shards.torture_partition_nodes(TORTURE_ROWS + [TORTURE_ROWS[0]], shards.TORTURE_SHARDS[0])
+    with pytest.raises(ValueError, match="missing or duplicate torture source"):
+        shards.file_plan(FILES, "integration")
+    with pytest.raises(ValueError, match="invalid pytest shard"):
+        shards.parse_shard("gcc-torture-3/2", "integration")
+
+
 def test_node_names_keep_an_at_sign_inside_parameters():
     assert coverage.canonical_node("t.py::t[call @f(i32 1)]@group") == "t.py::t[call @f(i32 1)]"
     assert coverage.canonical_node("t.py::t[call @f(i32 1)]") == "t.py::t[call @f(i32 1)]"
@@ -434,8 +577,8 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
 
 
 @pytest.mark.parametrize("selection,full_chain,count", [
-    ("both", "false", 148), ("integration", "false", 68),
-    ("not integration", "false", 80), ("not integration", "true", 97),
+    ("both", "false", 172), ("integration", "false", 76),
+    ("not integration", "false", 96), ("not integration", "true", 115),
 ])
 def test_stage1_prerequisite_every_missing_shard_is_explicit_unrun(tmp_path, monkeypatch, selection, full_chain, count):
     planned, _ = planned_jobs(tmp_path, selection, full_chain)
@@ -476,7 +619,7 @@ def test_stage1_prerequisite_mixed_present_missing_unknown_and_expired(tmp_path,
             _prerequisite_job("macos-arm64", "success")]
     dispatched, receipt, _ = _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs)
     assert dispatched == [row for row in planned if row["platform"] in {"macos-arm64", "linux-aarch64"}]
-    assert receipt["status"] == "UNRESOLVED" and receipt["unrun_jobs"] == 74
+    assert receipt["status"] == "UNRESOLVED" and receipt["unrun_jobs"] == 86
     assert {p: row["status"] for p, row in receipt["artifacts"].items()} == {
         "macos-arm64": "PRESENT", "windows-x86_64": "EXPIRED",
         "linux-x86_64": "ABSENT", "linux-aarch64": "UNKNOWN",
@@ -564,7 +707,18 @@ def test_stage1_prerequisite_historical_50_never_dispatched_mac_avoids_37_doomed
     # from a cancelled status. The original preflight dispatched 37 Mac jobs.
     identity = dict(repository="allstoalls/pcc", sha="bba390c27fdd7ed6a349b6c1f93c02e781dfb5d3",
                     run_id="51699967999", run_attempt="1")
-    planned, _ = planned_jobs(tmp_path, "both")
+    # Replay the historical run's actual 20/16 plan, not today's larger plan.
+    planned = []
+    for platform, runner in (("macos-arm64", "macos-15"), ("linux-x86_64", "ubuntu-24.04"),
+                             ("linux-aarch64", "ubuntu-24.04-arm"), ("windows-x86_64", "windows-2022")):
+        for marker, count in (("not integration", 20), ("integration", 16)):
+            names = [f"{index}/{count}" for index in range(1, count + 1)]
+            names += ["pressure"] * (marker == "integration")
+            for name in names:
+                owner = "all" if marker == "not integration" else "pressure" if name == "pressure" else "remainder"
+                planned.append(dict(platform=platform, runner=runner, marker=marker, name=name,
+                                    partition=owner, shard="" if name == "pressure" else name,
+                                    id=name.replace("/", "-of-")))
     mac = _never_dispatched_job("macos-arm64", identity=identity, job_id=159818871469)
     actual_ids = {"linux-x86_64": 159818871485, "linux-aarch64": 159818871494,
                   "windows-x86_64": 159818871492}

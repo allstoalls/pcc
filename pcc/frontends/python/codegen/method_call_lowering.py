@@ -559,13 +559,9 @@ class MethodCallLoweringMixin:
                     + "."
                     + method_name
                 )
-            if (
-                len(getattr(self, "_generator_ctx_stack", ())) == 0
-                and ast_fd is not None
-                and funcdef_has_source_yield(ast_fd)
-            ):
-                # A real generator method: outside a resumable caller the
-                # call's value is the generator itself, as in Python.
+            if ast_fd is not None and funcdef_has_source_yield(ast_fd):
+                # The call's value is the generator itself, as in Python; its
+                # body waits while the generator is stepped.
                 _method_release_arg_provenance(self, arg_provenance)
                 return result
             effect_name = info.name + "." + method_name
@@ -577,6 +573,7 @@ class MethodCallLoweringMixin:
                 effect_name,
                 result,
                 arg_provenance,
+                may_be_generator=not local_method_may_park,
             )
         _method_release_arg_provenance(self, arg_provenance)
         return result
@@ -802,13 +799,9 @@ class MethodCallLoweringMixin:
                     + "."
                     + method_name
                 )
-            if (
-                len(getattr(self, "_generator_ctx_stack", ())) == 0
-                and ast_fd is not None
-                and funcdef_has_source_yield(ast_fd)
-            ):
-                # A real generator method: outside a resumable caller the
-                # call's value is the generator itself, as in Python.
+            if ast_fd is not None and funcdef_has_source_yield(ast_fd):
+                # The call's value is the generator itself, as in Python; its
+                # body waits while the generator is stepped.
                 _method_release_arg_provenance(self, arg_provenance)
                 return result
             effect_name = info.name + "." + method_name
@@ -820,6 +813,7 @@ class MethodCallLoweringMixin:
                 effect_name,
                 result,
                 arg_provenance,
+                may_be_generator=not local_method_may_park,
             )
         _method_release_arg_provenance(self, arg_provenance)
         return result

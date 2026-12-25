@@ -11,8 +11,8 @@ checks, and **both complete pytest marker groups on all four native platforms**:
 | Windows x86-64 | `windows-2022` | PE32+ AMD64 |
 
 On push and pull request, each platform runs `-m 'not integration' tests` in
-20 jobs, `-m integration tests` in 16, and the GC pressure tests in one, so
-`pytest-markers` has 148 jobs. All are actual pytest execution, using the
+24 jobs, `-m integration tests` in 16 file jobs and two GCC torture program
+jobs, and the GC pressure tests in one, so `pytest-markers` has 172 jobs. All are actual pytest execution, using the
 unchanged `pyproject.toml` default `-n 6 --dist=loadgroup`, except that a macOS
 shard starts three workers, one per core of the runner. There is no separate
 `workflow_run` consumer, no second dispatch, and no latest-master condition that
@@ -24,11 +24,17 @@ discards an older run when a peer advances the branch. Changes anywhere under
 The whole tree has about 84,000 ordinary and 13,800 integration tests.
 Collecting it takes about 800 MiB in each of the six workers, which alone
 exceeds the 4 GiB macOS limit, and neither group fits one job's time limit.
-`scripts/ci_pytest_shards.py` therefore gives every test file to one job of each
-group. The division depends only on the checkout. Measured times of the slowest
+`scripts/ci_pytest_shards.py` therefore assigns the ordinary files to 24 jobs
+and retains the original 16 integration file assignments, except for the
+oversized `tests/c/test_gcc_torture_self.py`. Two additional integration jobs
+collect that file and divide its exact original xdist program groups by a
+stable hash of the group name, keeping all cases of a program in one job and
+their original order. Both independent complete collections must agree, and
+their owned expected and selected nodes must together contain the full
+inventory exactly once. The division depends only on the checkout. Measured times of the slowest
 files (`scripts/data/ci_pytest_seconds.json`) balance the jobs; a stale time
-cannot drop a test. A job collects only its
-own files, keeps running after a failure, and has its time limit to itself. These
+cannot drop a test. A job collects only its own files (or the one split torture file), keeps
+running after a failure, and has its unchanged time limit to itself. These
 jobs compile with pcc's default IR passes and caches; only the Stage gates turn
 them off.
 

@@ -10,6 +10,9 @@ PLATFORM_MACHINE_ABIS = {
     "memalign": ("(c_int64,c_int64)", "c_ptr"),
     # Owned C startup/lifecycle: exact finite raw-pointer and i32 boundaries.
     "exit": ("(c_int32,)", "c_void"),
+    "atexit": ("(c_ptr,)", "c_int32"),
+    # The owned formatter: buffer, capacity, stream, format, argument cursor.
+    "pcc_stdio_format_core": ("(c_ptr,c_int64,c_ptr,c_ptr,c_ptr)", "c_int64"),
     "fflush": ("(c_ptr,)", "c_int32"),
     # Owned numeric leaves behind the Windows C library's float functions.
     "ceil": ("(c_double,)", "c_double"),
@@ -277,6 +280,7 @@ PLATFORM_MACHINE_ABIS = {
     "mkfifoat": ("(c_int32,c_ptr,c_uint16)", "c_int32"),
     "mknodat": ("(c_int32,c_ptr,c_uint16,c_int32)", "c_int32"),
     "mmap": ("(c_int64,c_int64,c_int32,c_int32,c_int32,c_int64)", "c_int64"),
+    "mprotect": ("(c_int64,c_int64,c_int32)", "c_int32"),
     "msync": ("(c_int64,c_int64,c_int32)", "c_int32"),
     "munmap": ("(c_int64,c_int64)", "c_int32"),
     "nice": ("(c_int32,)", "c_int32"),

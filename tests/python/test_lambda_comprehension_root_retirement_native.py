@@ -1,5 +1,6 @@
 """A native lambda must retire expression roots on success and error."""
 
+import re
 import subprocess
 import sys
 
@@ -63,7 +64,8 @@ def test_native_lambda_expression_frames_retire_on_success_and_error(tmp_path, p
     compile_python(str(source), str(ir), backend="self", ir_scaffold_mode="on",
                    emit_llvm_only=True)
     module = verify_ir_text(ir.read_text())
-    adapters = [fn for fn in module.functions if "__native_lambda_" in fn.name]
+    # The `_tuple` form of an adapter only forwards to it.
+    adapters = [fn for fn in module.functions if re.search(r"__native_lambda_\d+$", fn.name)]
     assert len(adapters) == 2
     for adapter in adapters:
         roots = parsed_root_contract(module, adapter)

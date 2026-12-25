@@ -80,6 +80,7 @@ def package(tmp_path, monkeypatch):
     monkeypatch.chdir(root)  # -m looks in the working directory first
     monkeypatch.setenv("PYTHONPATH", str(root))
     monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
+    monkeypatch.delenv("PCC_PY_FRONTEND_JOBS", raising=False)
     fork_server.close_server()
     yield root
     fork_server.close_server()
@@ -188,6 +189,60 @@ def test_another_environment_takes_a_server_of_its_own(package, tmp_path):
     assert server._process.returncode == 0
 
 
+def test_a_server_started_early_serves_the_first_worker(package, tmp_path, monkeypatch):
+    fork_server.start_server()
+    server = fork_server._server
+    fork_server.start_server()
+    assert fork_server._server is server and not server.workers
+    # The coordinator sets the workers' own number of jobs later.
+    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "1")
+    worker = fork_server.fork_worker(command("ok", tmp_path / "a"), dict(os.environ))
+    assert fork_server._server is server and worker.wait(timeout=20) == 0
+    assert report(tmp_path / "a")["parent"] == server._process.pid
+    # Any other difference takes another server, as before.
+    monkeypatch.setenv("PCC_FORK_OTHER", "1")
+    assert fork_server.fork_worker(command("ok", tmp_path / "b"), dict(os.environ)).wait(timeout=20) == 0
+    assert fork_server._server is not server
+
+
+def test_an_unused_server_ends_during_its_imports(package):
+    slow = package.joinpath(*min(IMPORTS).split(".")).with_suffix(".py")
+    slow.write_text("import time\ntime.sleep(60)\n")
+    fork_server.start_server()
+    server = fork_server._server
+    started = time.monotonic()
+    fork_server.close_server()
+    assert server._process.returncode == -signal.SIGKILL and time.monotonic() - started < 1.5
+
+
+@pytest.mark.parametrize("argv,env,starts", [
+    (["-o", "a", "a.py"], {}, True), (["a.py", "-o", "a"], {}, True),
+    # It may run the program of an earlier command.
+    (["a.py"], {}, False),
+    ([], {}, False), (["--version"], {}, False), (["-o", "a", "a.c"], {}, False),
+    ([MODE, "a.py", "-o"], {}, False),
+    (["-o", "a", "a.py"], {"PCC_PY_FRONTEND_JOBS": "1"}, False),
+    (["-o", "a", "a.py"], {"PCC_HOST_FORK_WORKERS": "0"}, False),
+    (["-o", "a", "a.py"], {"PCC_WORKER_TREE_STATE_PATH": "/guard"}, False),
+])
+def test_only_a_command_that_compiles_python_starts_a_server(package, monkeypatch, argv, env, starts):
+    from pcc.driver.cli_launcher import start_compiler_workers
+
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    start_compiler_workers(argv)
+    assert (fork_server._server is not None) == starts
+
+
+def test_no_server_is_left_while_the_program_runs(package):
+    from pcc.driver import cli_bootstrap
+
+    cli_bootstrap._start_compiler_workers()
+    server = fork_server._server
+    cli_bootstrap._end_compiler_workers()
+    assert fork_server._server is None and server._process.returncode is not None
+
+
 def test_a_failed_group_call_ends_no_worker(package, tmp_path):
     # Of two calls that set one group at the same moment macOS fails one.
     module = package.joinpath(*min(IMPORTS).split(".")).with_suffix(".py")
@@ -259,10 +314,13 @@ def test_the_imports_exist_and_native_pcc_never_sees_the_server():
 
     for name in sorted(ALL_IMPORTS):
         assert importlib.util.find_spec(name) is not None, name
-    source = Path(pool.__file__)
-    names = [name for _, name in _package_import_targets(
-        str(source), pool.__name__, root_dir=str(source.parents[3]))]
-    assert fork_server.__name__ not in names and host_pool.__name__ not in names
+    root = Path(pool.__file__).parents[3]
+    for module in (pool.__name__, "pcc.__main__", "pcc.driver.cli_bootstrap"):
+        source = root.joinpath(*module.split(".")).with_suffix(".py")
+        names = [name for _, name in _package_import_targets(str(source), module, root_dir=str(root))]
+        assert names, module
+        for host_only in (fork_server.__name__, host_pool.__name__, "pcc.driver.cli_launcher"):
+            assert host_only not in names, module
 
 
 def test_no_import_reads_what_differs_between_workers():

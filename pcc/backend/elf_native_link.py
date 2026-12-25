@@ -29,6 +29,7 @@ from .elf_aarch64_relocations import (
     apply_relocation, initialize_veneer_pool, veneer_pool_end,
 )
 from .elf_host_exports import HOST_EXPORT_SYMBOL, host_export_object
+from .linux_c_library import exports_for_libraries
 from .precise_stackmap import PRECISE_STACKMAP_TABLE_SYMBOL
 
 # Explicit inputs up to this size stay in memory between the two passes. A
@@ -660,6 +661,13 @@ def _archive_member(name: str, data: bytes):
 
 def _select(objects: list, archives: list, entry: str) -> tuple:
     definitions, undefined = _definitions(objects)
+    if HOST_EXPORT_SYMBOL in definitions:
+        raise Unproven("host export table")
+    exports = exports_for_libraries(undefined, objects[0].machine)
+    if exports:
+        objects.append(read_object(elf.emit_relocatable(
+            host_export_object(exports, machine=objects[0].machine))))
+        definitions, undefined = _definitions(objects)
     for data in archives:
         if entry not in definitions:
             undefined.add(entry)
@@ -673,8 +681,6 @@ def _select(objects: list, archives: list, entry: str) -> tuple:
         objects.append(read_object(elf.emit_relocatable(
             host_export_object((), machine=objects[0].machine))))
         definitions, undefined = _definitions(objects)
-    elif HOST_EXPORT_SYMBOL in definitions:
-        raise Unproven("host export table")
     if (undefined or entry not in definitions or PRECISE_STACKMAP_TABLE_SYMBOL in definitions
             or any([obj.machine != objects[0].machine for obj in objects])):
         raise Unproven("symbol closure")

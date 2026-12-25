@@ -940,3 +940,90 @@ def scalar_slice_consumer(function, *, element="uintptr"):
     if not all(statement(stmt) for stmt in function.body[1:]):
         return None
     return ScalarSliceConsumerProof(owner, acquire, element)
+
+
+@dataclass(frozen=True)
+class ByteCompareConsumerProof:
+    """At most two independently acquired, full byte owners with one final read."""
+    owners: tuple
+    acquisitions: tuple = field(repr=False, compare=False)
+    comparison: object = field(repr=False, compare=False)
+    element: str = "uint8"
+
+
+def scalar_byte_compare_consumer(function):
+    """Closed ordinary scalar consumer, checking source shape before typing.
+
+    Only two sequential direct acquisitions (or nil operands), pure integer
+    parameters/constants, bounded individual writes, and one final Compare.
+    No slice aliases, views, address values, loops, arbitrary calls, or returns.
+    The typed stage independently verifies actual producer/comparison identity.
+    """
+    if (function.receiver is not None or function.type_parameters or function.variadic
+            or function.declaration_only or not function.body
+            or any(token is not None for token in function.result_names)):
+        return None
+    params = {token.text for token, _ in function.params if token is not None}
+    owners, acquisitions = [], []
+
+    def scalar(expr):
+        if expr.kind == "name":
+            return expr.value in params or expr.value in ("true", "false")
+        if expr.kind in ("number", "integer", "bool"):
+            return True
+        if expr.kind == "unary" and expr.value in ("+", "-", "^", "!"):
+            return all(scalar(child) for child in expr.args)
+        if expr.kind == "binary" and expr.value in {"+", "-", "*", "&", "|", "^", "&^",
+                "==", "!=", "<", "<=", ">", ">=", "&&", "||"}:
+            return all(scalar(child) for child in expr.args)
+        return False
+
+    def direct_call(expr, count):
+        return (expr.kind == "call" and expr.callee is not None and expr.callee.kind == "selector"
+                and expr.spread is None and len(expr.args) == count)
+
+    for stmt in function.body[:-1]:
+        if stmt.kind != ":=":
+            break
+        if (len(owners) == 2 or len(stmt.names) != 1 or len(stmt.exprs) != 1
+                or stmt.label is not None or stmt.init is not None or stmt.post is not None):
+            return None
+        name, acquire = stmt.names[0].text, stmt.exprs[0]
+        if (name in params or name in owners or name in {"_", "nil", "true", "false"}
+                or not direct_call(acquire, 1) or not scalar(acquire.args[0])):
+            return None
+        owners.append(name)
+        acquisitions.append(acquire)
+    def write(stmt):
+        if stmt.label is not None or stmt.init is not None or stmt.post is not None:
+            return False
+        if stmt.kind == "if":
+            return (len(stmt.exprs) == 1 and scalar(stmt.exprs[0])
+                    and all(write(child) for child in stmt.body + (stmt.otherwise or [])))
+        if stmt.kind == "block":
+            return all(write(child) for child in stmt.body)
+        if stmt.kind != "=" or len(stmt.targets) != 1 or len(stmt.exprs) != 1:
+            return False
+        target = stmt.targets[0]
+        return (target.kind == "index" and len(target.args) == 2
+                and any(_name(target.args[0], owner) for owner in owners)
+                and scalar(target.args[1]) and scalar(stmt.exprs[0]))
+
+    terminal = function.body[-1]
+    if (not all(write(stmt) for stmt in function.body[len(owners):-1])
+            or terminal.kind != "return" or terminal.label is not None or len(terminal.exprs) != 1):
+        return None
+    compare = terminal.exprs[0]
+    if not direct_call(compare, 2):
+        return None
+    used = []
+    for arg in compare.args:
+        if _name(arg, "nil") or arg.kind == "nil":
+            continue
+        matches = [name for name in owners if _name(arg, name)]
+        if len(matches) != 1 or matches[0] in used:
+            return None
+        used.append(matches[0])
+    if set(used) != set(owners):
+        return None
+    return ByteCompareConsumerProof(tuple(owners), tuple(acquisitions), compare)

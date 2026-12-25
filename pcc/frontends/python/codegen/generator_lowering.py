@@ -348,24 +348,98 @@ def function_qualname(host, fd, class_info) -> str:
     return hoisted.get(fd.name) or _source_name(fd)
 
 
-# The state word of a suspended generator (py_gen_state, py_gen_delegate and
-# py_gen_line): the state, one more than the frame index of what it awaits or
+# The state word of a suspended generator (py_gen_state, py_gen_step,
+# py_gen_delegate and py_gen_line): the state, whether a source generator waits
+# there instead of yielding, one more than the frame index of what it awaits or
 # yields from, and the line.
-_STATE_BITS = 22
+_STATE_BITS = 21
+_WAITS = 1 << _STATE_BITS
+_DELEGATE_SHIFT = _STATE_BITS + 1
 _DELEGATE_BITS = 20
 _LINE_BITS = 21
 
 
-def _state_word(host, state_id: int, delegate: int = -1) -> int:
-    """What the generator keeps while it waits at ``state_id``: the state,
-    the frame index ``delegate`` of the iterator it waits for, if any, and the
-    line that its frame object shows."""
+def _state_word(host, state_id: int, delegate: int = -1, waits: bool = False) -> int:
+    """What the generator keeps while it is suspended at ``state_id``: the
+    state, whether it ``waits`` there, the frame index ``delegate`` of the
+    iterator it waits for, if any, and the line that its frame object shows."""
     if state_id >> _STATE_BITS or (delegate + 1) >> _DELEGATE_BITS:
         raise L1CodegenError("a generator function suspends in too many places")
     span = host.module.source_span
     line = int(span.line) if span is not None else 0
     line = min(max(line, 0), (1 << _LINE_BITS) - 1)
-    return state_id | ((delegate + 1) << _STATE_BITS) | (line << (_STATE_BITS + _DELEGATE_BITS))
+    word = state_id | ((delegate + 1) << _DELEGATE_SHIFT) | (line << (_DELEGATE_SHIFT + _DELEGATE_BITS))
+    return word | _WAITS if waits else word
+
+
+def steps_can_wait(host) -> bool:
+    """Whether the function being lowered waits while a generator it steps
+    waits. A module without parking callables has no virtual thread to
+    suspend; there the runtime rejects a step that waits."""
+    if not getattr(host, "_generator_ctx_stack", ()) or host.current_func_def.is_async:
+        return False
+    return bool(getattr(host, "_vthread_may_park_func_names", None)
+                or getattr(host, "_vthread_may_park_method_keys", None))
+
+
+_GENERATOR_FREE_CALLS = frozenset(("range", "sorted", "list", "tuple", "set", "dict", "frozenset", "reversed"))
+
+
+def begin_waiting_step(host):
+    """Open the block of one step of a generator (py_gen_step).
+
+    Returns the cell that the step's runtime call reads and writes, and the
+    block; ``finish_waiting_step`` closes them.
+    """
+    waits = host._alloca_in_entry(_I64, name=host._fresh("gen.step.waits"))
+    block = host.current_function.append_basic_block(host._fresh("gen.step"))
+    host.builder.store(ir.Constant(_I64, 0), waits)
+    host.builder.branch(block)
+    host.builder.position_at_end(block)
+    return waits, block
+
+
+def finish_waiting_step(host, step, generator_slot, unwound, result_slot=None) -> None:
+    """Continue after a step that did not wait; else wait and step again.
+
+    ``generator_slot`` keeps the generator in the frame. An exception that
+    ends the wait goes through the generator first, as if the wait had been
+    raised in its body, and then to ``unwound``. ``result_slot`` is the root
+    that the step's result was published into, if any.
+    """
+    waits, block = step
+    fn = host.current_function
+    wait = fn.append_basic_block(host._fresh("gen.step.wait"))
+    unwind = fn.append_basic_block(host._fresh("gen.step.unwind"))
+    done = fn.append_basic_block(host._fresh("gen.step.done"))
+    host.builder.cbranch(
+        host.builder.icmp_signed(
+            "!=", host.builder.load(waits, name=host._fresh("gen.step.waiting")), ir.Constant(_I64, 0),
+        ),
+        wait, done,
+    )
+    host.builder.position_at_end(wait)
+    if result_slot is not None:
+        host.builder.call(
+            host.runtime["pcc_gc_store_root"],
+            [host._as_gc_ptr(result_slot), ir.Constant(_CSTR, None)],
+        )
+    host._emit_generator_yield_value(host._emit_none_literal(), resume_err_target=unwind)
+    host.builder.store(ir.Constant(_I64, 1), waits)
+    host.builder.branch(block)
+    host.builder.position_at_end(unwind)
+    waiting = host.builder.call(
+        host.runtime["py_gen_unwind_child"],
+        [
+            host._generator_current_object(host._generator_ctx_stack[-1]),
+            host.builder.load(generator_slot, name=host._fresh("gen.step.unwind.generator")),
+        ],
+        name=host._fresh("gen.step.unwind.waiting"),
+    )
+    host.builder.cbranch(
+        host.builder.icmp_unsigned("!=", waiting, ir.Constant(_CSTR, None)), wait, unwound,
+    )
+    host.builder.position_at_end(done)
 
 
 def _generator_captures(host, fd, class_info) -> tuple:
@@ -532,6 +606,10 @@ def emit_generator_may_park_call(
         ast_func_def = host._find_user_funcdef(callee_name)
     if ast_func_def is None:
         return None
+    if funcdef_has_source_yield(ast_func_def):
+        # An ordinary call that returns the generator: its body waits while
+        # the generator is stepped.
+        return None
     if ast_func_def.is_async:
         raise L1CodegenError(
             "may_park delegation does not accept async function "
@@ -550,6 +628,7 @@ def emit_generator_may_park_call(
         expr,
         callee_name,
         child,
+        may_be_generator=effect_proven,
     )
 
 
@@ -686,8 +765,13 @@ def emit_generator_may_park_child(
     child: ir.Value,
     pinned_arg_provenance=(),
     child_already_rooted: bool = False,
+    may_be_generator: bool = False,
 ) -> ir.Value:
-    """Drive an already-created child continuation through its parent."""
+    """Drive an already-created child continuation through its parent.
+
+    ``may_be_generator`` is for a callee whose body another module compiles:
+    the call of a source generator there returns the generator itself.
+    """
     if len(getattr(host, "_generator_ctx_stack", ())) == 0:
         if child_already_rooted:
             raise L1CodegenError(
@@ -718,6 +802,10 @@ def emit_generator_may_park_child(
     # slot; releasing them earlier would put the only child reference in SSA
     # across collector-visible cleanup calls.
     _release_may_park_arg_provenance(host, pinned_arg_provenance)
+    if may_be_generator:
+        return host._drive_or_take_frame_result(
+            expr, callee_name, child_slot, initial_child_root_ptr, True,
+        )
 
     parent_fn = host.current_function
     next_bb = parent_fn.append_basic_block(
@@ -729,12 +817,6 @@ def emit_generator_may_park_child(
     stopped_bb = parent_fn.append_basic_block(
         name=host._fresh("vthread.delegate.stopped")
     )
-    completed_bb = parent_fn.append_basic_block(
-        name=host._fresh("vthread.delegate.completed")
-    )
-    propagate_bb = parent_fn.append_basic_block(
-        name=host._fresh("vthread.delegate.propagate")
-    )
     returned_bb = parent_fn.append_basic_block(
         name=host._fresh("vthread.delegate.returned")
     )
@@ -744,7 +826,7 @@ def emit_generator_may_park_child(
     fast_completed = str(
         os.environ.get("PCC_FAST_COMPLETED_CONTINUATIONS", "1") or "1"
     ).strip().lower() in ("1", "true", "yes", "on")
-    # The returned, immediate and StopIteration completions join here.
+    # The returned and immediate completions join here.
     result_ready_bb = parent_fn.append_basic_block(
         name=host._fresh("vthread.delegate.result.ready")
     )
@@ -902,66 +984,13 @@ def emit_generator_may_park_child(
         host.builder.branch(next_bb)
 
     host.builder.position_at_end(stopped_bb)
-    current_exc = host.builder.call(
-        host.runtime["py_current_exception"],
-        [],
-        name=host._fresh("vthread.delegate.exc"),
-    )
-    stop_cls = host.builder.call(
-        host.runtime["py_exc_builtin_class"],
-        [ir.Constant(_I64, _STOP_ITERATION_TAG)],
-        name=host._fresh("vthread.delegate.stop_cls"),
-    )
-    stop_match = host.builder.call(
-        host.runtime["py_exc_matches"],
-        [current_exc, stop_cls],
-        name=host._fresh("vthread.delegate.stop_match"),
-    )
-    is_stop_iteration = host.builder.icmp_signed(
-        "!=",
-        stop_match,
-        ir.Constant(_I64, 0),
-        name=host._fresh("vthread.delegate.is_stop_iteration"),
-    )
-    host.builder.cbranch(is_stop_iteration, completed_bb, propagate_bb)
-
-    host.builder.position_at_end(propagate_bb)
+    # The child raised. A StopIteration is the body's own, not its return,
+    # which py_gen_next_direct delivers.
     err_target = getattr(host, "_try_err_block", None)
     if err_target is None:
         err_target = host._ensure_fn_err_exit()
     host.builder.branch(err_target)
 
-    host.builder.position_at_end(completed_bb)
-    result_obj = host.builder.call(
-        host.runtime["py_stop_iteration_value"],
-        [current_exc],
-        name=host._fresh("vthread.delegate.result.borrowed"),
-    )
-    result_is_null = host.builder.icmp_unsigned(
-        "==",
-        result_obj,
-        ir.Constant(_CSTR, None),
-        name=host._fresh("vthread.delegate.result.is_null"),
-    )
-    result_or_none = host.builder.select(
-        result_is_null,
-        host._emit_none_literal(),
-        result_obj,
-        name=host._fresh("vthread.delegate.result"),
-    )
-    result_root_ptr = host._as_gc_ptr(
-        child_slot,
-        name=host._fresh("vthread.delegate.result.root"),
-    )
-    # Move the StopIteration value into the same traced frame slot before
-    # clearing the exception that currently owns it.  The slot store also
-    # releases the completed child generator.
-    host.builder.call(
-        host.runtime["pcc_gc_store_root"],
-        [result_root_ptr, result_or_none],
-    )
-    host.builder.call(host.runtime["py_clear_exception"], [])
-    host.builder.branch(result_ready_bb)
     host.builder.position_at_end(result_ready_bb)
     result_root_ptr = host._as_gc_ptr(
         child_slot, name=host._fresh("vthread.delegate.result.ready.root")
@@ -1331,6 +1360,27 @@ def looked_up_parking_method_key(host, call, fd, owner_class_name) -> Optional[s
     )
 
 
+def _iterable_may_wait(iterable) -> bool:
+    """Whether a comprehension over ``iterable`` has to be a loop statement,
+    whose steps can wait: not for a type or a call that names no generator."""
+    if not isinstance(getattr(iterable, "ty", None), DynType):
+        return False
+    if isinstance(iterable, Call):
+        func = iterable.func
+        if isinstance(func, Name):
+            return not iterable.builtin_callee and func.ident not in _GENERATOR_FREE_CALLS
+        return not (isinstance(func, Attr) and func.name in ("items", "keys", "values"))
+    return True
+
+
+def module_function_parking_key(host, func: Attr) -> Optional[str]:
+    """The key of ``module.function`` when that function can park, else None."""
+    export = host._native_module_expr_export_info(func.obj, func.name, True)
+    if export is None or export[1].get("kind") != "function" or not export[1].get("may_park", False):
+        return None
+    return export[0] + "." + func.name
+
+
 def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
     """Whether ``node`` can park its resumable caller.
 
@@ -1346,6 +1396,11 @@ def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
     func = node.func
     if isinstance(func, Name) and func.ident == "__await__":
         return True
+    clauses = _spill_comprehension_clauses(node)
+    if clauses is not None and steps_can_wait(host):
+        for _target, iterable, _conditions in clauses:
+            if _iterable_may_wait(iterable):
+                return True
     if host._vthread_suspension_call(node, fd):
         return True
     if host._vthread_dynamic_callback_call(node, fd):
@@ -1354,6 +1409,9 @@ def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
     may_park_names = getattr(host, "_vthread_may_park_func_names", set())
     may_park_method_keys = getattr(host, "_vthread_may_park_method_keys", set())
     if isinstance(func, Name):
+        if (func.ident == "next" and node.args and steps_can_wait(host)
+                and not host._iterator_builtin_is_shadowed("next")):
+            return True
         return vthread_proven_direct_name_call(fd, node, may_park_names, cache) is not None
     if isinstance(func, Attr):
         receiver_type = getattr(getattr(func.obj, "ty", None), "name", "")
@@ -1371,9 +1429,10 @@ def generator_call_suspends(host, node, fd, owner_class_name) -> bool:
             proof_cache=cache,
         ) is not None:
             return True
-        return vthread_proven_export_method_call_key(
+        return (vthread_proven_export_method_call_key(
             node, getattr(host, "_native_module_exports", None), host.ast_module, cache,
-        ) is not None or looked_up_parking_method_key(host, node, fd, owner_class_name) is not None
+        ) is not None or module_function_parking_key(host, func) is not None
+            or looked_up_parking_method_key(host, node, fd, owner_class_name) is not None)
     return False
 
 
@@ -3038,22 +3097,13 @@ class GeneratorLoweringMixin:
                             else:
                                 work.append(value)
                         continue
-                    export = self._native_module_expr_export_info(
-                        node.func.obj,
-                        node.func.name,
-                    )
-                    if export is not None:
-                        export_module, export_info = export
-                        if bool(export_info.get("may_park", False)):
-                            effect_name = export_module + "." + node.func.name
-                            hidden = vthread_delegate_frame_name(
-                                node,
-                                effect_name,
-                            )
-                            if hidden not in names:
-                                names.append(hidden)
-                            if delegate_sites is not None:
-                                delegate_sites.add(hidden)
+                    module_function_key = module_function_parking_key(self, node.func)
+                    if module_function_key is not None:
+                        hidden = vthread_delegate_frame_name(node, module_function_key)
+                        if hidden not in names:
+                            names.append(hidden)
+                        if delegate_sites is not None:
+                            delegate_sites.add(hidden)
                     looked_up_key = looked_up_parking_method_key(self, node, fd, current_class_name)
                     if looked_up_key is not None:
                         hidden = vthread_delegate_frame_name(node, looked_up_key)
@@ -3511,6 +3561,7 @@ class GeneratorLoweringMixin:
             {
                 "gen_root": gen_root,
                 "resume_function": fn,
+                "source_generator": not fd.is_async and funcdef_has_source_yield(fd),
                 "frame_root": frame_root,
                 "frame_slots": frame_slots,
                 "handled_owner": owner,
@@ -3878,8 +3929,8 @@ class GeneratorLoweringMixin:
         ctx = self._generator_ctx_stack[-1]
         self._emit_generator_frame_save_plan(ctx, self._generator_frame_save_plan(ctx))
 
-    def _generator_store_park_exit(self, shared, state_id, result_slot, value, delegate) -> None:
-        self.builder.store(ir.Constant(_I64, _state_word(self, state_id, delegate)), shared["state"])
+    def _generator_store_park_exit(self, shared, state_word, result_slot, value) -> None:
+        self.builder.store(ir.Constant(_I64, state_word), shared["state"])
         first = "sole_owner" not in shared
         shared["sole_owner"] = None
         if result_slot is not None:
@@ -3892,7 +3943,7 @@ class GeneratorLoweringMixin:
             self.builder.store(ir.Constant(_CSTR, None), shared["take"])
             self.builder.store(value, shared["value"])
 
-    def _emit_shared_generator_frame_save(self, ctx, shared, state_id, result_slot, value, delegate) -> bool:
+    def _emit_shared_generator_frame_save(self, ctx, shared, state_id, state_word, result_slot, value) -> bool:
         """Share the static frame-save prefix of parks with the same owners.
 
         The early shared edge reaches the same root-stack state as the
@@ -3917,7 +3968,7 @@ class GeneratorLoweringMixin:
         saved = ctx.setdefault("shared_frame_saves", {})
         info = saved.get(key)
         suffix = self.current_function.append_basic_block(self._fresh("gen.save.suffix"))
-        self._generator_store_park_exit(shared, state_id, result_slot, value, delegate)
+        self._generator_store_park_exit(shared, state_word, result_slot, value)
         if info is None:
             block = self.current_function.append_basic_block(self._fresh("gen.save.shared"))
             self.builder.branch(block)
@@ -4068,7 +4119,14 @@ class GeneratorLoweringMixin:
         resume_args_target: Optional[ir.Block] = None,
         result_slot=None,
         delegate_slot=None,
+        source_yield: bool = False,
     ) -> None:
+        """Suspend the function with ``value`` as the result of its resume.
+
+        A ``source_yield`` gives the value to whoever iterates the generator.
+        Any other suspension waits, which a source generator marks in its
+        state so that its consumer can tell the two apart.
+        """
         ctx = self._generator_ctx_stack[-1]
         delegate = -1
         if delegate_slot is not None:
@@ -4091,6 +4149,9 @@ class GeneratorLoweringMixin:
         ).strip().lower() in ("1", "true", "yes", "on")
         state_id = ctx["next_state"]
         ctx["next_state"] = state_id + 1
+        state_word = _state_word(
+            self, state_id, delegate, waits=ctx["source_generator"] and not source_yield,
+        )
         cont_bb = self.current_function.append_basic_block(
             name=self._fresh(f"gen.resume.{state_id}"),
         )
@@ -4109,7 +4170,7 @@ class GeneratorLoweringMixin:
             shared = self._generator_shared_exit(ctx, "park")
             if shared is not None:
                 shared_save = self._emit_shared_generator_frame_save(
-                    ctx, shared, state_id, result_slot, value, delegate,
+                    ctx, shared, state_id, state_word, result_slot, value,
                 )
         if not shared_save:
             self._emit_generator_save_frame()
@@ -4131,7 +4192,7 @@ class GeneratorLoweringMixin:
                     self.builder.store(ir.Constant(_I1, 0), result_flag)
             self._emit_generator_add_case(state_id, cont_bb)
             if not shared_save:
-                self._generator_store_park_exit(shared, state_id, result_slot, value, delegate)
+                self._generator_store_park_exit(shared, state_word, result_slot, value)
             self.builder.branch(shared["block"])
             self.builder.position_at_end(cont_bb)
         else:
@@ -4140,7 +4201,7 @@ class GeneratorLoweringMixin:
                 sys.stderr.write("pcc frontend generator yield cleanup done\n")
             self.builder.call(
                 self.runtime["py_gen_set_state"],
-                [self._generator_current_object(ctx), ir.Constant(_I64, _state_word(self, state_id, delegate))],
+                [self._generator_current_object(ctx), ir.Constant(_I64, state_word)],
             )
             if worker_timing:
                 sys.stderr.write("pcc frontend generator yield add-case start\n")
@@ -4240,7 +4301,7 @@ class GeneratorLoweringMixin:
                 )
         else:
             value = self._emit_none_literal()
-        self._emit_generator_yield_value(value)
+        self._emit_generator_yield_value(value, source_yield=True)
         return self._emit_generator_take_send()
 
     def _emit_generator_yield(self, expr: Call) -> None:

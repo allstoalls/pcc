@@ -5,6 +5,9 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import nat_eq_true
 from pcc.proof.collection import or_cases
+
+# Re-export the original memory facts for existing pass proofs.
+from pcc.proof.collector_fresh_memory import Fresh, not_free, gone_there, in_use
 from pcc.proof.collector_marking import Known, Knows, slot_word
 from pcc.proof.collector_progress import (
     Grown, Settled, covered_stays, grown_same, grown_twice, one, open_, room, room_shrinks, seen, seen_stays,
@@ -25,11 +28,6 @@ from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, linear, suc
 
 
 # -- what holds between two passes -------------------------------------------
-
-def Fresh(m: Memory) -> Type:
-    """No storage from the next block on."""
-    return Pi[Nat, lambda b: Pi[Nat, lambda o: Fn[Eq[m.next <= b, True], Eq[m.heap(b)(o), Gone()]]]]
-
 
 class Stands[s: Setting, base: Memory, g: Fn[Nat, Flags], m: Memory](Data):
     """The nodes have the flags ``g``, and ``base`` differs from ``m`` in scratch words only."""
@@ -140,22 +138,6 @@ def and_then[A: Type, B: Type](
 
 
 # -- words that no pass writes -----------------------------------------------
-
-def not_free(n: Nat, b: Nat, e: Eq[b < n, False]) -> Eq[n <= b, True]:
-    return linear(e)
-
-
-def gone_there(c: Cell, some: Eq[is_gone(c), False], e: Eq[c, Gone()]) -> Empty:
-    return true_is_false(is_gone(c), cong(lambda c: is_gone(c), e), some)
-
-
-def in_use(m: Memory, fresh: Fresh(m), b: Nat, o: Nat, some: Eq[is_gone(m.heap(b)(o)), False]) -> Eq[b < m.next, True]:
-    match look(b < m.next):
-        case Inl(yes):
-            return yes
-        case Inr(no):
-            return absurd(gone_there(m.heap(b)(o), some, fresh(b)(o)(not_free(m.next, b, no))))
-
 
 def word_now(
     s: Setting, base: Memory, g: Fn[Nat, Flags], m: Memory, stands: Stands[s, base, g, m], b: Nat, o: Nat, c: Cell,

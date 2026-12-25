@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 
@@ -416,6 +417,98 @@ def native_project_environment(root: Path) -> dict[str, str]:
     return environment
 
 
+# This is a diagnostic-only projection, not a way to qualify a project.
+# CI already retains failed pytest longrepr; do not upload the temporary tree,
+# arbitrary compiler text, paths, tracebacks, or environment contents.
+_COMPILE_DIAGNOSTIC_LIMIT = 65536
+_COMPILE_DIAGNOSTIC_RECORDS = 8
+
+
+def _owned_compile_diagnostics(fixture: ProjectFixture, source: Path, log: Path) -> dict:
+    summary = {"status": "unavailable", "records": []}
+    try:
+        if log.is_symlink() or not log.is_file():
+            return summary
+        with log.open("rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return summary
+            size = info.st_size
+            summary.update(log_bytes=size, truncated=size > _COMPILE_DIAGNOSTIC_LIMIT)
+            if summary["truncated"]:
+                half = _COMPILE_DIAGNOSTIC_LIMIT // 2
+                head = stream.read(half)
+                stream.seek(-half, os.SEEK_END)
+                tail = stream.read(half)
+                # Ignore a potentially partial record at either cut.
+                if not head.endswith(b"\n"):
+                    head = head.rpartition(b"\n")[0]
+                tail = tail.partition(b"\n")[2]
+                data = head + b"\n" + tail
+            else:
+                data = stream.read(_COMPILE_DIAGNOSTIC_LIMIT + 1)
+                if len(data) != size:
+                    return summary
+                summary["log_sha256"] = hashlib.sha256(data).hexdigest()
+        if not data.endswith(b"\n"):
+            data = data.rpartition(b"\n")[0]
+
+        # Admit only registered diagnostic codes. The inventory is deliberately
+        # incomplete: an unregistered/new diagnostic stays unknown, not copied.
+        with (ROOT / "specs/features/cpp.json").open("rb") as stream:
+            ledger = stream.read(1024 * 1024 + 1)
+        if len(ledger) > 1024 * 1024:
+            return summary
+        codes = {
+            entry["code"] for entry in json.loads(ledger)["diagnostics"]["codes"]
+            if re.fullmatch(r"cpp\.[a-z][a-z0-9_.-]{0,127}", entry["code"])
+        }
+
+        names = [name for name, _ in fixture.input_sha256
+                 if Path(name).suffix in (".cpp", ".h")]
+        if fixture.driver is not None:
+            names.append("pcc_test_main.cpp")
+        # Match the exact materialized public input path, not a basename
+        # from some unrelated file. Emit only the pinned relative name.
+        paths = {}
+        for name in names:
+            path = (source / name).absolute()
+            for spelling in (str(path), path.as_posix()):
+                paths[os.fsencode(spelling)] = name
+        pattern = re.compile(
+            rb"^(?:Error: |error: )?(" +
+            b"|".join(re.escape(path) for path in sorted(paths)) +
+            rb"):([1-9][0-9]{0,7}):([1-9][0-9]{0,7}): *(cpp\.[a-z][a-z0-9_.-]{0,127}):"
+        )
+        records = summary["records"]
+        summary.update(status="read", record_limit_reached=False)
+        for line in data.splitlines():
+            match = pattern.match(line)
+            if not match:
+                continue
+            code = match[4].decode("ascii")
+            if code not in codes:
+                continue
+            record = {"file": paths[match[1]], "line": int(match[2]),
+                      "column": int(match[3]), "code": code}
+            if record in records:
+                continue
+            if len(records) == _COMPILE_DIAGNOSTIC_RECORDS:
+                summary["record_limit_reached"] = True
+                break
+            records.append(record)
+    except Exception:
+        # Failure to retain a diagnostic must not replace the actual failure.
+        summary.update(status="unavailable", records=[])
+    return summary
+
+
+def _retain_owned_compile_diagnostics(error, receipt, fixture, source, log):
+    diagnostic = _owned_compile_diagnostics(fixture, source, log)
+    receipt["compiler_diagnostics"] = diagnostic
+    error.add_note("PCC owned compile diagnostics: " + json.dumps(diagnostic, sort_keys=True))
+
+
 def compile_project_host(fixture: ProjectFixture, root: Path) -> Path:
     """Explicit public host-PCC project attempt, never a native-gate fallback.
 
@@ -499,6 +592,9 @@ def compile_project_host(fixture: ProjectFixture, root: Path) -> Path:
         receipt["status"] = "compile-failed"
         if isinstance(error, subprocess.CalledProcessError):
             receipt["returncode"] = error.returncode
+            _retain_owned_compile_diagnostics(
+                error, receipt, fixture, root / "source", root / "host-compile.log"
+            )
         elif isinstance(error, TimeoutError):
             receipt["status"] = "timeout"
         raise
@@ -599,6 +695,9 @@ def compile_project_native(compiler: Path, fixture: ProjectFixture, root: Path) 
         receipt["error"] = repr(error)
         if isinstance(error, subprocess.CalledProcessError):
             receipt["returncode"] = error.returncode
+            _retain_owned_compile_diagnostics(
+                error, receipt, fixture, root / "source", root / "native-compile.log"
+            )
         raise
     finally:
         try:

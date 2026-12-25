@@ -4656,16 +4656,8 @@ def _resume_generator_owned(vthread, generator) -> int:
             result = py_virtual_thread_cancel_complete(vthread)
         py_decref(generator)
         return result
-    if py_exc_matches(current, py_exc_builtin_class(8)) != 0:
-        value = py_stop_iteration_value(current)
-        if ptr_is_null(value):
-            value = global_load_ptr("py_None")
-        py_incref(value)
-        py_clear_exception()
-        result = py_virtual_thread_complete(vthread, value)
-        py_decref(value)
-        py_decref(generator)
-        return result
+    # Also a StopIteration that the body raised: its return came with
+    # ``returned`` above.
     py_decref(generator)
     return -1
 

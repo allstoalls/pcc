@@ -709,6 +709,16 @@ class Scope:
                 raise CppDiagnostic(
                     "cpp.redeclaration", f"'{symbol.name}' is not a function", symbol.coord
                 )
+            # Global main has the same externally visible entry name for
+            # both admitted signatures; [basic.start.main]/3 forbids overloading
+            # it. Ordinary same-signature declarations still reconcile below.
+            if self.parent is None and symbol.name == "main":
+                for candidate in previous.overloads:
+                    if candidate.owner is self and (
+                            candidate.parameters != symbol.parameters
+                            or candidate.variadic != symbol.variadic):
+                        raise CppDiagnostic("cpp.redeclaration",
+                                            "global main cannot be overloaded", symbol.coord)
             for candidate in previous.overloads:
                 if bool(candidate.template_parameters) != bool(symbol.template_parameters):
                     continue

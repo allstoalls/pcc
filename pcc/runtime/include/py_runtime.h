@@ -1494,6 +1494,9 @@ PyObject *py_obj_next(PyObject *it);
 /* Consumer entry: NULL may be ordinary exhaustion without an exception.
  * StopIteration from a user/generator/wrapper path must still be consumed. */
 PyObject *py_obj_iter_next(PyObject *it);
+/* py_obj_next, or py_obj_iter_next with quiet_exhaustion, with the waits of
+   py_gen_step. */
+PyObject *py_obj_next_step(PyObject *it, int64_t quiet_exhaustion, int64_t *waits);
 /* iter(callable, sentinel): callable-iterator over the existing PY_TYPE_ITER
  * object. Returns a new reference to a callable-iterator that yields
  * callable() until a result compares equal to sentinel. */
@@ -1782,6 +1785,12 @@ int64_t   py_gen_close_preserving_exception(PyObject *gen);
    driving; any other throw closes that child first and returns NULL. */
 PyObject *py_gen_unwind(PyObject *gen);
 PyObject *py_gen_unwind_child(PyObject *parent, PyObject *child);
+/* Resume a generator for a function that can wait while its body waits in a
+   virtual thread. *waits is 1 after such a step; the caller then waits too and
+   steps the generator again with that 1. Every other step stores 0 and throws
+   exc, or sends value when exc is NULL. py_gen_next, py_gen_send and
+   py_gen_throw end a generator that waits with a RuntimeError. */
+PyObject *py_gen_step(PyObject *gen, PyObject *value, PyObject *exc, int64_t *waits);
 PyObject *py_gen_take_send(PyObject *gen);
 int64_t   py_gen_state(PyObject *gen);
 void      py_gen_set_state(PyObject *gen, int64_t state);
@@ -1804,6 +1813,8 @@ PyObject *py_coroutine_take_throw_arguments(PyObject *gen);
 PyObject *py_await_throw_arguments(PyObject *iterator, PyObject *args);
 PyObject *py_await_iterator(PyObject *awaitable);
 PyObject *py_await_step(PyObject *iterator, PyObject *value, PyObject *error);
+/* py_await_step with the waits of py_gen_step. */
+PyObject *py_yield_from_step(PyObject *iterator, PyObject *value, PyObject *error, int64_t *waits);
 PyObject *py_coroutine_run(PyObject *coro);
 PyObject *py_coroutine_close(PyObject *coro);
 PyObject *py_coroutine_class(void);

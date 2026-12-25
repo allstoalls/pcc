@@ -1003,10 +1003,10 @@ The steps:
        the type its annotation names, so a field assigned one parks on
        `wait()`. In the same experiment the health answer during a
        handler's attribute Event wait took 11 ms instead of 940 ms.
-     - U2 waits for pcc to park inside a generator's resumption, including
-       through `next()` on a dynamic iterator, which is how pcc-gateway
-       reads a streamed body. A park and a yielded value are both `None`
-       today, so the consumer needs a distinct park signal first.
+     - pcc now parks inside a generator's resumption, and the consumer sees a
+       park distinctly from a yielded value. pcc-gateway reads a streamed body
+       with `next()` on a dynamic iterator: a method that does not park for
+       another reason has to write `pcc.virtual_thread.call(next, iterator)`.
    - **U3, the Harness route.** Owner: harness, in the handwritten
      `model_runtime`. The route is in harness commit 6dbb847 and its
      transport in dc55c36. Both use the gateway client below.

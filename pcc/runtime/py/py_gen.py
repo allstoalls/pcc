@@ -718,8 +718,9 @@ def py_gen_state(gen) -> int:
     state: int = load_i64(gen, 32)
     # A suspended coroutine may temporarily own raw throw arguments in its
     # traced send slot. Dispatch still targets the same positive resume index.
-    # Above it are the two numbers of py_gen_delegate and py_gen_line.
-    return (-state if state < 0 else state) & 0x3FFFFF
+    # Above it are the bit of _gen_waits and the two numbers of
+    # py_gen_delegate and py_gen_line.
+    return (-state if state < 0 else state) & 0x1FFFFF
 
 
 @c_abi_export("py_gen_line")
@@ -809,7 +810,29 @@ _DIRECT_BYTES = 16
 # unwinding generator received the GeneratorExit of a cancelled virtual thread
 # (py_gen_unwind); its cleanup may suspend, and its end is always GeneratorExit
 # or the error the cleanup raised, never a value.
+#
+# A generator whose body waits in a virtual thread keeps the running bit. The
+# function that steps it waits with it and resumes it later (py_gen_step), and
+# to everyone else it is executing, as it would be while an OS thread waits.
 _GEN_UNWINDING: i64 = 4
+
+
+def _gen_waits(gen) -> int:
+    """1 when the resume of ``gen`` that just ended with None waits, 0 when it
+    yielded. The body stores this with its state, so that the two differ."""
+    return 1 if (load_i64(gen, 32) & 0x200000) != 0 else 0
+
+
+def _gen_refuse_wait(gen) -> None:
+    """End a generator that waits below a caller that cannot wait with it."""
+    _gen_leave(gen)
+    closed = py_gen_close(gen)
+    if ptr_is_null(closed) == 0:
+        py_decref(closed)
+    py_clear_exception()
+    # A cleanup that waits as well ends there: nobody can continue it.
+    atomic_rmw_i64("or", gen, 40, 1, "release")
+    py_raise_owned(py_exc_new(7, cstr("a generator has to wait, but its caller cannot be suspended; a virtual thread can wait in pcc.virtual_thread.call(next, iterator)")))
 
 
 def _direct_request_for(gen):
@@ -898,6 +921,12 @@ def _gen_sync_clear(slots, offset: int) -> None:
 def _gen_sync_build(slots) -> None:
     # gen0, result8, error16, yielded24, close-result32. All returned and
     # TLS-borrowed owners are captured before another runtime-port entry.
+    if (load_i32(load_ptr(slots, 0), PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_SOURCE) != 0:
+        # The call of a source generator, which another module compiled: its
+        # value is the generator.
+        py_incref(load_ptr(slots, 0))
+        store_ptr(slots, 8, load_ptr(slots, 0))
+        return
     completed = py_gen_take_completed(load_ptr(slots, 0))
     if ptr_is_null(completed) == 0:
         py_incref(completed)
@@ -1006,6 +1035,9 @@ def py_gen_next(gen):
         return null()
     _set_send_value(gen, global_load_ptr("py_None"))
     result = call_ptr2(resume, gen, frame)
+    if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
+        _gen_refuse_wait(gen)
+        return null()
     _gen_leave(gen)
     # Do not pass a fresh managed result through a runtime-port helper whose
     # entry can poll before the caller captures this ownership transfer.
@@ -1044,6 +1076,40 @@ def py_gen_next_direct(gen, returned):
     return result
 
 
+def _gen_run(gen):
+    """Enter the frame of ``gen``, which this caller has claimed."""
+    resume = load_ptr(gen, 16)
+    if ptr_is_null(resume):
+        py_raise_owned(py_exc_new(8, null()))
+        return null()
+    frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
+    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) != 0:
+        frame = gen
+    return call_ptr2(resume, gen, frame)
+
+
+def _gen_send_claimed(gen, value):
+    if load_i64(gen, 32) == 0 and not ptr_is_null(value):
+        if ptr_eq(value, global_load_ptr("py_None")) == 0:
+            py_raise_owned(py_exc_new(3, cstr("can't send non-None value to a just-started generator")))
+            return null()
+    _set_send_value(gen, value)
+    return _gen_run(gen)
+
+
+def _gen_throw_claimed(gen, exc):
+    if load_i64(gen, 32) == 0:
+        # As in CPython, an exception thrown into a generator that never
+        # started is raised before its first line: no handler in the body
+        # sees it, and the generator is finished.
+        atomic_rmw_i64("or", gen, 40, 1, "release")
+        py_raise(exc)
+        return null()
+    _set_send_value(gen, global_load_ptr("py_None"))
+    py_raise(exc)
+    return _gen_run(gen)
+
+
 @c_abi_export("py_gen_send")
 def py_gen_send(gen, value):
     if not ptr_is_null(gen):
@@ -1055,24 +1121,10 @@ def py_gen_send(gen, value):
         return null()
     if _gen_enter(gen) == 0:
         return null()
-    resume = load_ptr(gen, 16)
-    frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
-    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) != 0:
-        frame = gen
-    if ptr_is_null(resume):
-        _gen_leave(gen)
-        exc = py_exc_new(8, null())
-        py_raise_owned(exc)
+    result = _gen_send_claimed(gen, value)
+    if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
+        _gen_refuse_wait(gen)
         return null()
-    none = global_load_ptr("py_None")
-    if load_i64(gen, 32) == 0 and not ptr_is_null(value):
-        if ptr_eq(value, none) == 0:
-            _gen_leave(gen)
-            exc = py_exc_new(3, cstr("can't send non-None value to a just-started generator"))
-            py_raise_owned(exc)
-            return null()
-    _set_send_value(gen, value)
-    result = call_ptr2(resume, gen, frame)
     _gen_leave(gen)
     # Do not pass a fresh managed result through a runtime-port helper whose
     # entry can poll before the caller captures this ownership transfer.
@@ -1091,31 +1143,51 @@ def py_gen_throw(gen, exc):
         return null()
     if _gen_enter(gen) == 0:
         return null()
-    resume = load_ptr(gen, 16)
-    frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
-    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) != 0:
-        frame = gen
-    if ptr_is_null(resume):
-        _gen_leave(gen)
-        stop = py_exc_new(8, null())
-        py_raise_owned(stop)
+    result = _gen_throw_claimed(gen, exc)
+    if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
+        _gen_refuse_wait(gen)
         return null()
-    if load_i64(gen, 32) == 0:
-        # As in CPython, an exception thrown into a generator that never
-        # started is raised before its first line: no handler in the body
-        # sees it, and the generator is finished.
-        atomic_rmw_i64("or", gen, 40, 1, "release")
-        _gen_leave(gen)
-        py_raise(exc)
-        return null()
-    _set_send_value(gen, global_load_ptr("py_None"))
-    py_raise(exc)
-    result = call_ptr2(resume, gen, frame)
     _gen_leave(gen)
     # Do not pass a fresh managed result through a runtime-port helper whose
     # entry can poll before the caller captures this ownership transfer.
     if ptr_is_null(result):
         py_runtime_error_if_unset(cstr("py_gen_throw"), cstr("generator throw returned NULL without setting an exception"))
+    return result
+
+
+@c_abi_export("py_gen_step")
+def py_gen_step(gen, value, exc, waits):
+    """Resume ``gen`` for a function that can wait while ``gen`` waits.
+
+    ``waits`` holds 1 after a step in which the body of ``gen`` waits, else 0.
+    The caller then waits too and steps ``gen`` again with that 1, which
+    continues the body where it waits. Any other step throws ``exc``, or sends
+    ``value`` when ``exc`` is NULL.
+    """
+    waited: int = load_i64(waits, 0)
+    store_i64(waits, 0, 0)
+    gen = _checked_gen(gen)
+    if ptr_is_null(gen):
+        return null()
+    if waited != 0:
+        result = _gen_run(gen)
+    elif _gen_enter(gen) == 0:
+        return null()
+    elif ptr_is_null(exc) == 0:
+        result = _gen_throw_claimed(gen, exc)
+    else:
+        result = _gen_send_claimed(gen, value)
+    if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
+        store_i64(waits, 0, 1)
+        return result
+    _gen_leave(gen)
+    if ptr_is_null(result):
+        py_runtime_error_if_unset(cstr("py_gen_step"), cstr("generator step returned NULL without setting an exception"))
+        return null()
+    if (i64(atomic_load_i64(gen, 40, "acquire")) & _GEN_UNWINDING) != 0:
+        py_decref(result)
+        py_raise_owned(py_exc_new(7, cstr("generator ignored GeneratorExit")))
+        return null()
     return result
 
 
@@ -1198,7 +1270,10 @@ def _gen_close_claimed(gen):
             pcc_gc_scheduler_root_unregister_handle(exc_root)
             pcc_gc_store_root(gen_slot, null())
             pcc_gc_scheduler_root_unregister_handle(gen_root)
-            runtime_error = py_exc_new(7, cstr("generator ignored GeneratorExit"))
+            if _gen_waits(gen) != 0:
+                runtime_error = py_exc_new(7, cstr("a generator has to wait while it is closed, but its caller cannot be suspended"))
+            else:
+                runtime_error = py_exc_new(7, cstr("generator ignored GeneratorExit"))
             py_raise(runtime_error)
             py_decref(runtime_error)
             return null()
@@ -1266,9 +1341,15 @@ def _gen_unwind_pending(gen):
         frame = gen
     _set_send_value(gen, global_load_ptr("py_None"))
     result = call_ptr2(resume, gen, frame)
+    if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
+        return result
     _gen_leave(gen)
     if ptr_is_null(result):
         py_runtime_error_if_unset(cstr("py_gen_unwind"), cstr("generator unwind returned NULL without setting an exception"))
+    elif (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_SOURCE) != 0:
+        py_decref(result)
+        py_raise_owned(py_exc_new(7, cstr("generator ignored GeneratorExit")))
+        return null()
     return result
 
 
@@ -1290,8 +1371,10 @@ def py_gen_unwind_child(parent, child):
 
     An unwinding parent passes its pending GeneratorExit on, and drives the
     child further when this returns a value. Any other throw or a close()
-    finishes the child before the parent continues; that returns NULL.
+    finishes the child before the parent continues; that returns NULL. A
+    generator that waits gives up the claim that its suspended parent holds.
     """
+    _gen_leave(child)
     word: i64 = i64(atomic_load_i64(parent, 40, "acquire"))
     if (word & _GEN_UNWINDING) == 0:
         py_gen_close_preserving_exception(child)

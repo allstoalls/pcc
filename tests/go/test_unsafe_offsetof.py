@@ -234,6 +234,53 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
     assert (whole.value.filename, whole.value.line, whole.value.column) == (
         "src/internal/bytealg/compare_native.go", 12, 6), str(whole.value)
 
+    # Keep the prior real unbound Compare negative above; supply the exact
+    # additional original declaration/assembly and actual owned body now.
+    from pcc.frontends.go.native_byte_compare import (COMPARE_ASSEMBLY, COMPARE_SOURCE, compare_binding_from_plan)
+    compare_owner = compare_binding_from_plan(plan)
+    instances["internal/bytealg"] = SourceInstance(
+        "internal/bytealg", plan.units("internal/bytealg"),
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"}, byte_owner | compare_owner,
+        native_assembly=plan.original_files[COMPARE_ASSEMBLY],
+    )
+    with pytest.raises(UnsupportedGo) as next_frontier:
+        analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
+    assert (next_frontier.value.filename,next_frontier.value.line,next_frontier.value.column) == (
+        COMPARE_SOURCE,23,6), str(next_frontier.value)
+    assert next_frontier.value.code == "go.unsupported.external-function-owner", str(next_frontier.value)
+
+    from pcc.frontends.go.native_cmpstring import cmpstring_binding_from_plan
+    cmpstring_owner = cmpstring_binding_from_plan(plan)
+    instances["internal/bytealg"] = SourceInstance(
+        "internal/bytealg", plan.units("internal/bytealg"),
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"}, byte_owner | compare_owner | cmpstring_owner,
+        native_assembly=plan.original_files[COMPARE_ASSEMBLY],
+    )
+    with pytest.raises(UnsupportedGo) as after_cmpstring:
+        analyze_source_instances(instances, main_instance="main",target_triple=plan.target)
+    assert (after_cmpstring.value.filename, after_cmpstring.value.line, after_cmpstring.value.column) == (
+        "src/internal/bytealg/count_native.go", 10, 6), str(after_cmpstring.value)
+    assert after_cmpstring.value.code == "go.unsupported.external-function-owner", str(after_cmpstring.value)
+
+    from pcc.frontends.go.native_byte_count import COUNT_ASSEMBLY, count_bindings_from_plan
+    count_owners = count_bindings_from_plan(plan)
+    instances["internal/bytealg"] = SourceInstance(
+        "internal/bytealg", plan.units("internal/bytealg"),
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"},
+        byte_owner | compare_owner | cmpstring_owner | count_owners,
+        native_assembly=plan.original_files[COMPARE_ASSEMBLY],
+        native_count_assembly=plan.original_files[COUNT_ASSEMBLY],
+    )
+    with pytest.raises(UnsupportedGo) as after_count:
+        analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
+    # Both bodyless owners and the exact ordinary read-only Count fallback
+    # now have their source-bound contracts. Do not qualify arbitrary slices.
+    # The exact ordinary Equal body now has its checked full-byte fusion;
+    # the next external owner remains a strict separate unsupported obligation.
+    assert (after_count.value.filename, after_count.value.line, after_count.value.column) == (
+        "src/internal/bytealg/equal_native.go", 18, 6), str(after_count.value)
+    assert after_count.value.code == "go.unsupported.external-function-owner", str(after_count.value)
+
     # The untouched upstream package that declares the unsafe.Pointer headers
     # passes: it declares the records and stores none of them.
     unsafe_name = "src/internal/unsafeheader/unsafeheader.go"

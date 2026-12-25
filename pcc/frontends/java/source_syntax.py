@@ -94,6 +94,7 @@ class Node:
     current_receiver: object = None  # Original grouped this primary; not an argument or RHS.
     pattern: object = None  # The `pattern` node of an instanceof with a type pattern (JLS 14.30.1).
     introduced: object = None  # JLS 6.3: pattern variables that this expression or statement introduces.
+    explicit_type_arguments: tuple = ()  # Original explicit method type-argument syntax.
 
 
 @dataclass
@@ -119,6 +120,12 @@ class SourceMethod:
     # Object lane only: `throws` types (JLS 8.4.6) and a final `T...` parameter.
     throws: tuple = ()
     is_varargs: bool = False
+    # Raw immutable source occurrences, then the checked nominal uses.
+    annotation_uses: tuple = ()
+    annotations: tuple = ()
+    # Method variables have their own declaration identity, never the class's.
+    type_parameters: tuple = ()
+    type_variables: tuple = ()
 
     @property
     def descriptor(self):
@@ -165,6 +172,8 @@ class SourceClass:
     # Object lane only: an interface declaration and class type parameters.
     is_interface: bool = False
     type_parameters: tuple = ()
+    annotation_uses: tuple = ()
+    annotations: tuple = ()
 
     @property
     def package(self):
@@ -268,7 +277,7 @@ def _scan_string_literal(source, start, token_at):
     token_at('"', start).error("invalid Java string literal")
 
 
-def tokenize(source, filename):
+def tokenize(source, filename, *, annotation_declarations=False):
     if not isinstance(source, str):
         raise JavaError("Java source input must be text")
     if len(source) > 1_048_576:
@@ -322,7 +331,7 @@ def tokenize(source, filename):
                         token_at("'", pos).error("invalid Java character literal")
                     token = token_at(source[pos], pos)
                     if source[pos] == "@":
-                        if re.match(r"@\s*interface\b", source[pos:pos + 64]):
+                        if not annotation_declarations and re.match(r"@\s*interface\b", source[pos:pos + 64]):
                             token.error("annotation interface declarations require the annotation domain",
                                         code="java.unsupported.annotations")
                         tokens.append(token)
@@ -1346,6 +1355,9 @@ class SourceParser:
         elif re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", token.text) and token.text not in _VALUE_KEYWORDS:
             parts = [token.text]
             while self.accept("."):
+                if self.peek().text == "<":
+                    self.peek().error("explicit method type arguments require the managed generic method domain",
+                                      code="java.unsupported.generic-declarations")
                 parts.append(self.identifier().text)
             if self.accept("("):
                 if parts == ["yield"]:
@@ -1396,6 +1408,9 @@ class SourceParser:
                 self.expect("]")
                 node = Node("array_access", postfix, children=[node, index])
             else:
+                if self.peek().text == "<":
+                    self.peek().error("explicit method type arguments require the managed generic method domain",
+                                      code="java.unsupported.generic-declarations")
                 member = self.identifier()
                 if self.class_model and _is_grouped_this(node):
                     # Retain the original primary separately; do not put it

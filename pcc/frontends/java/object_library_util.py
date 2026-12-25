@@ -706,6 +706,84 @@ public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, Ser
     public Iterator<E> iterator() { return map.keySet().iterator(); }
 }
 """
+# JDK8u512 Collections.emptyList contract. Both private singleton values
+# have no element storage, publication or mutable element path. The only
+# unchecked conversions below are the retyping of these immutable empty
+# views; user unchecked casts remain unsupported. The ordinary Java static
+# initializer/managed root owner is unchanged.
+SOURCES["java/util/Collections"] = """
+package java.util;
+import java.io.Serializable;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+public final class Collections {
+    private Collections() {}
+    private static final Iterator<?> EMPTY_ITERATOR = new EmptyIterator<Object>();
+    private static final List<?> EMPTY_LIST = new EmptyList<Object>();
+
+    public static final <T> List<T> emptyList() { return (List<T>) EMPTY_LIST; }
+    public static <T> List<T> singletonList(T value) { return new SingletonList<T>(value); }
+
+    private static final class EmptyIterator<E> implements Iterator<E> {
+        private EmptyIterator() {}
+        public boolean hasNext() { return false; }
+        public E next() { throw new NoSuchElementException(); }
+        public void remove() { throw new IllegalStateException(); }
+    }
+
+    private static final class EmptyList<E> extends AbstractList<E> implements RandomAccess, Serializable {
+        private EmptyList() {}
+        public int size() { return 0; }
+        public boolean isEmpty() { return true; }
+        public boolean contains(Object value) { return false; }
+        public boolean containsAll(Collection<?> other) { return other.isEmpty(); }
+        public Object[] toArray() { return new Object[0]; }
+        public Iterator<E> iterator() { return (Iterator<E>) Collections.EMPTY_ITERATOR; }
+        public E get(int index) { throw new IndexOutOfBoundsException("Index: " + index); }
+        public boolean equals(Object other) { return other instanceof List && ((List<?>) other).isEmpty(); }
+        public int hashCode() { return 1; }
+    }
+
+    // Unlike the element-free singleton above, these fresh instances each
+    // have one final typed element edge. No unchecked retyping is involved.
+    private static final class SingletonList<E> extends AbstractList<E> implements RandomAccess, Serializable {
+        private final E element;
+        private SingletonList(E value) { this.element = value; }
+        public int size() { return 1; }
+        public boolean contains(Object value) { return value == null ? element == null : value.equals(element); }
+        public E get(int index) {
+            if (index != 0) { throw new IndexOutOfBoundsException("Index: " + index + ", Size: 1"); }
+            return element;
+        }
+        public Iterator<E> iterator() { return new SingletonIterator<E>(element); }
+        public void forEach(Consumer<? super E> action) { action.accept(element); }
+        public boolean removeIf(Predicate<? super E> filter) { throw new UnsupportedOperationException(); }
+    }
+
+    private static final class SingletonIterator<E> implements Iterator<E> {
+        private final E element;
+        private boolean available = true;
+        private SingletonIterator(E value) { this.element = value; }
+        public boolean hasNext() { return available; }
+        public E next() {
+            if (!available) { throw new NoSuchElementException(); }
+            available = false;
+            return element;
+        }
+        public void remove() { throw new UnsupportedOperationException(); }
+        public void forEachRemaining(Consumer<? super E> action) {
+            if (action == null) { throw new NullPointerException(); }
+            if (available) {
+                // The JDK singleton iterator consumes only after a normal
+                // callback return, not before invoking a possibly throwing action.
+                action.accept(element);
+                available = false;
+            }
+        }
+    }
+}
+"""
+
 SOURCES["java/util/Objects"] = """
 package java.util;
 public final class Objects {

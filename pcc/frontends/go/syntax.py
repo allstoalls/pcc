@@ -411,6 +411,11 @@ class Function:
     byte_append_summary: object = None
     scalar_slice_owner_proof: object = None
     scalar_slice_consumer_proof: object = None
+    native_byte_compare_binding: object = None
+    native_cmpstring_binding: object = None
+    native_count_binding: object = None
+    managed_count_fallback: object = None
+    managed_byte_equal: object = None
     bounded_byte_proof: object = None
 
 

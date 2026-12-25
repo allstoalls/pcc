@@ -12,6 +12,7 @@ from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.class_template_members import MethodPattern
 from pcc.frontends.cpp.parser import CppToken, TokenCursor
 from pcc.frontends.cpp.sema import Scope, Symbol
+from pcc.frontends.cpp.types import ConstType, PointerType
 
 
 class CppScopeTests(unittest.TestCase):
@@ -102,6 +103,77 @@ class CppParserTests(unittest.TestCase):
         ast = self.parse("int main() {}")
         self.assertEqual(ast.ext[0].body.block_items[-1].expr.value, "0")
 
+    def test_main_parameters_keep_canonical_type_and_nested_const(self):
+        for argument, leaf in (
+            ("char **argv", "char"),
+            ("char *argv[]", "char"),
+            ("const char **argv", ConstType("char")),
+            ("const char *argv[]", ConstType("char")),
+        ):
+            with self.subTest(argument=argument):
+                parser = CppParser()
+                ast = parser.parse("int main(int argc," + argument + "){return argc;}", "test.cpp")
+                symbol, = parser.scope.names["main"].overloads
+                self.assertTrue(symbol.defined)
+                self.assertEqual(symbol.c_name, "main")
+                self.assertEqual(symbol.parameters, ("int", PointerType(PointerType(leaf))))
+                function, = ast.ext
+                self.assertEqual(function.decl.name, "main")
+                argc, argv = function.decl.type.args.params
+                self.assertEqual(argc.type.type.names, ["int"])
+                self.assertIsInstance(argv.type, c_ast.PtrDecl)
+                self.assertIsInstance(argv.type.type, c_ast.PtrDecl)
+                char_type = argv.type.type.type
+                self.assertEqual(char_type.type.names, ["char"])
+                self.assertEqual(char_type.quals, ["const"] if isinstance(leaf, ConstType) else [])
+                self.assertEqual(function.body.block_items[0].expr.name, argc.name)
+                self.assertEqual(function.body.block_items[-1].expr.value, "0")
+
+    def test_main_redeclaration_uses_one_global_entry(self):
+        parser = CppParser()
+        ast = parser.parse("int main(int,char**);"
+                           "int main(int argc,char*argv[]){return argc;}", "test.cpp")
+        symbol, = parser.scope.names["main"].overloads
+        self.assertTrue(symbol.defined)
+        self.assertEqual(ast.ext[0].name, ast.ext[1].decl.name)
+        self.assertEqual(ast.ext[1].decl.name, "main")
+        self.diagnostic("int main(); int main(int,char**);", "cpp.redeclaration")
+        self.diagnostic("int main(int,char**); int main();", "cpp.redeclaration")
+        self.diagnostic("int main(int,char**); int main(int,const char**);", "cpp.redeclaration")
+        self.diagnostic("int main(int,char**){} int main(int,char**){}", "cpp.redefinition")
+
+    def test_main_signature_boundaries_are_not_general_pointer_admission(self):
+        for source in (
+            "int main(int n){return n;}",
+            "int main(int n,int a){return n;}",
+            "int main(long n,char**a){return 0;}",
+            "int main(int n,char*a){return 0;}",
+            "int main(int n,unsigned char**a){return 0;}",
+            "int main(int n,char*const*a){return 0;}",
+            "int main(int n,const char***a){return 0;}",
+            "int main(int n=0,char**a=nullptr){return n;}",
+        ):
+            with self.subTest(source=source):
+                self.diagnostic(source, "cpp.unsupported.syntax")
+        # The Linux target has an existing variadic ABI; rejection must be
+        # about a variadic global entry, not a target lacking va_list.
+        with self.assertRaises(CppDiagnostic) as variadic:
+            CppParser("x86_64-unknown-linux-gnu").parse(
+                "int main(int n,char**a,...){return 0;}", "test.cpp")
+        self.assertEqual(variadic.exception.code, "cpp.unsupported.syntax")
+        self.diagnostic("double main(int,char**){return 0;}", "cpp.main-return-type")
+        self.diagnostic("static int main(int,char**){return 0;}", "cpp.invalid-main-linkage")
+        self.diagnostic("extern \"C\" int main(int,char**);", "cpp.main-language-linkage")
+        self.diagnostic("int main(int,char**)=delete;", "cpp.invalid-main-linkage")
+        self.diagnostic("int main(int n,char**){return main();}", "cpp.main-use")
+
+    def test_namespaced_main_not_reclassified_as_global_entry(self):
+        ast = self.parse("namespace N {int main(int a,int b){return a+b;}}"
+                         "int main(int argc,const char**argv){return N::main(argc,0);}")
+        self.assertEqual(ast.ext[0].decl.name, "_ZN1N4mainEii")
+        self.assertEqual(ast.ext[1].decl.name, "main")
+        self.assertEqual(ast.ext[1].body.block_items[0].expr.name.name, "_ZN1N4mainEii")
+
     def test_initializer_point_of_declaration_hides_type(self):
         ast = self.parse("using T=int; int main(){int T=3; return T;}")
         self.assertIsInstance(ast.ext[0].body.block_items[1].expr, c_ast.ID)
@@ -181,6 +253,45 @@ class CppParserTests(unittest.TestCase):
 
 
 class CppCLoweringTests(unittest.TestCase):
+    def test_ordinary_argc_main_reaches_the_existing_c_entry_abi(self):
+        from pcc.ir import ir
+        from tests.cpp.owned_execution import generate_owned_cpp_unit
+
+        target = "x86_64-unknown-linux-gnu"
+        for source in (
+            "int main(int argc,char**argv){return argc;}",
+            "int main(int argc,char*argv[]){return argc;}",
+            "int main(int argc,const char**argv){return argc;}",
+            "int main(int argc,const char*argv[]){return argc;}",
+        ):
+            with self.subTest(source=source):
+                ast = CppParser(target).parse(source, "entry.cpp")
+                module = generate_owned_cpp_unit(ast, source, "entry.cpp", target).module
+                entry = module.get_global("main")
+                self.assertIsInstance(entry, ir.Function)
+                self.assertEqual(entry.function_type.return_type, ir.IntType(32))
+                self.assertEqual(len(entry.function_type.args), 2)
+                self.assertEqual(entry.function_type.args[0], ir.IntType(32))
+                self.assertIsInstance(entry.function_type.args[1], ir.PointerType)
+                self.assertFalse(entry.function_type.var_arg)
+                self.assertTrue(entry.blocks)
+                self.assertIn("ret i32", str(module))
+
+    def test_zero_argument_main_keeps_empty_entry_abi(self):
+        from pcc.ir import ir
+        from tests.cpp.owned_execution import generate_owned_cpp_unit
+
+        target = "x86_64-unknown-linux-gnu"
+        for source in ("int main(){return 42;}", "int main(void){return 42;}"):
+            with self.subTest(source=source):
+                ast = CppParser(target).parse(source, "entry.cpp")
+                module = generate_owned_cpp_unit(ast, source, "entry.cpp", target).module
+                entry = module.get_global("main")
+                self.assertEqual(entry.function_type.return_type, ir.IntType(32))
+                self.assertEqual(entry.function_type.args, ())
+                self.assertFalse(entry.function_type.var_arg)
+                self.assertIn("ret i32", str(module))
+
     def test_resolved_ast_uses_existing_c_codegen_and_owned_ir(self):
         from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
 

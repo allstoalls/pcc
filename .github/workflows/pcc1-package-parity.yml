@@ -1271,7 +1271,7 @@ jobs:
                      'linux-aarch64': 'ubuntu-24.04-arm', 'windows-x86_64': 'windows-2022'}
           # One job per shard, and one for the GC pressure tests, which build
           # a runtime archive of their own.
-          counts = {'not integration': 20, 'integration': 16}
+          counts = {'not integration': 24, 'integration': 16}
           jobs = []
           for platform, runner in runners.items():
               chosen = list(markers)
@@ -1279,7 +1279,7 @@ jobs:
                   chosen.append('integration')
               for marker in chosen:
                   names = [f'{index}/{counts[marker]}' for index in range(1, counts[marker] + 1)]
-                  names += ['pressure'] * (marker == 'integration')
+                  names += ['gcc-torture-1/2', 'gcc-torture-2/2', 'pressure'] * (marker == 'integration')
                   for name in names:
                       partition = {'not integration': 'all'}.get(marker, 'pressure' if name == 'pressure' else 'remainder')
                       jobs.append({'platform': platform, 'runner': runner, 'marker': marker, 'name': name,

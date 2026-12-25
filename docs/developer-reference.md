@@ -237,8 +237,8 @@ cannot be generated retroactively from ordinary aggregate counters.
 
 ### Call C from CPython
 
-On macOS arm64, `pcc.module` compiles a C file into a shared library and loads
-it into CPython. In the repository root, save `add.c`:
+On macOS arm64 and on Linux (x86-64 and arm64), `pcc.module` compiles a C file
+into a shared library and loads it into CPython. In the repository root, save `add.c`:
 
 ```c
 int add(int a, int b) { return a + b; }

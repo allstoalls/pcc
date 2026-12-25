@@ -216,13 +216,20 @@ class ObjectParser(SourceParser):
                 self.take()
                 mods = mods | self.modifiers(self.annotations) | {"default"}
                 token = self.peek()
+            type_parameters = ()
             if token.text == "<":
-                token.error("generic methods require type-argument inference",
-                            code="java.unsupported.generic-declarations")
+                if "static" not in mods:
+                    token.error("generic instance methods and constructors require generic override and invocation rules",
+                                code="java.unsupported.generic-declarations")
+                type_parameters = self.class_type_parameters()
+                token = self.peek()
             if token.text in {"transient", "volatile"}:
                 token.error(token.text + " fields require the Java memory model or serialization",
                             code="java.unsupported.special-method-modifiers")
             if token.text == program.simple_name and self.peek(1).text == "(":
+                if type_parameters:
+                    token.error("generic constructors require their own invocation rules",
+                                code="java.unsupported.generic-declarations")
                 self.check_annotations("a constructor")
                 self.take()
                 if program.is_interface or mods - {"public", "private", "protected"}:
@@ -233,8 +240,11 @@ class ObjectParser(SourceParser):
             result_type = self.array_suffix(self.declaration_type(result))
             name = self.identifier()
             if self.peek().text == "(":
-                methods.append(self.method_rest(program, name, result_type, mods, self.annotations.get("Override")))
+                methods.append(self.method_rest(program, name, result_type, mods, self.annotations.get("Override"),
+                                                type_parameters=type_parameters))
                 continue
+            if type_parameters:
+                name.error("method type parameters require a method declaration")
             self.check_annotations("a field")
             if result_type == "void":
                 result.error("a field cannot have void type")
@@ -261,7 +271,7 @@ class ObjectParser(SourceParser):
         program.instance_initializers, program.initialization_steps = tuple(initializers), tuple(initialization_steps)
         program.static_initializers, program.member_classes = tuple(static_initializers), tuple(members)
 
-    def method_rest(self, program, name, result, mods, override, *, constructor=False):
+    def method_rest(self, program, name, result, mods, override, *, constructor=False, type_parameters=()):
         """Parameters, `throws` and body after a method or constructor name."""
         modifiers = set(mods)
         if program.is_interface:
@@ -280,6 +290,9 @@ class ObjectParser(SourceParser):
             name.error("synchronized and native methods require monitors or native linkage",
                        code="java.unsupported.special-method-modifiers")
         parameters, types, finals, varargs = self.formal_parameters(name, receiver="static" not in mods)
+        if type_parameters and varargs:
+            name.error("generic variable-arity methods require a separate reification and applicability domain",
+                       code="java.unsupported.generic-declarations")
         result = self.array_suffix(result)
         throws = []
         if self.accept("throws"):
@@ -301,7 +314,8 @@ class ObjectParser(SourceParser):
             override.annotation_error("method does not override or implement a method from a supertype")
         return SourceMethod(name, result, parameters, body, owner=program.name, modifiers=frozenset(modifiers),
                             parameter_types=types, parameter_final=finals, is_constructor=constructor,
-                            override=override, throws=tuple(throws), is_varargs=varargs)
+                            override=override, throws=tuple(throws), is_varargs=varargs,
+                            type_parameters=type_parameters)
 
     def formal_parameters(self, token, *, receiver):
         self.expect("(")
@@ -508,6 +522,9 @@ class ObjectParser(SourceParser):
             return Node("this", token)
         if text == "super":
             self.expect(".")
+            if self.peek().text == "<":
+                self.peek().error("explicit type arguments on super calls require generic virtual invocation",
+                                  code="java.unsupported.generic-declarations")
             member = self.identifier()
             if self.accept("("):
                 return Node("super_call", member, member.text, [Node("this", token), *self.arguments()])
@@ -622,9 +639,22 @@ class ObjectParser(SourceParser):
                 node = Node("array_access", token, children=[node, index])
             elif token.text == ".":
                 self.take()
-                if self.peek().text in {"class", "new", "<", "this", "super"}:
-                    self.peek().error("class literals, inner creation and explicit method type arguments require "
-                                      "their own source domains", code="java.unsupported.object-expressions")
+                if self.peek().text == "<":
+                    start = self.peek()
+                    if node.kind != "name":
+                        start.error("explicit method type arguments on an expression receiver require generic virtual invocation",
+                                    code="java.unsupported.generic-declarations")
+                    types = self.type_arguments()
+                    if any(isinstance(dtype, Wildcard) for dtype in types):
+                        start.error("explicit method type arguments cannot be wildcards")
+                    member = self.identifier()
+                    self.expect("(")
+                    node = Node("call", node.token, node.value + "." + member.text, self.arguments(),
+                                explicit_type_arguments=types)
+                    continue
+                if self.peek().text in {"class", "new", "this", "super"}:
+                    self.peek().error("class literals and inner creation require their own source domains",
+                                      code="java.unsupported.object-expressions")
                 member = self.identifier()
                 if self.accept("("):
                     node = Node("method_call", member, member.text, [node, *self.arguments()])

@@ -126,14 +126,20 @@ def compile_source(source: str, *, filename: str = "<java>", entry: str = "run",
 
 def compile_sources(sources: Mapping[str, str], *, entry_class: str, entry: str = "run",
                     descriptor: str = "()I", target: str = "x86_64-unknown-linux-gnu",
-                    assertions: bool = False) -> JavaCompilation:
+                    assertions: bool = False, annotation_sources: Mapping[str, str] | None = None,
+                    standard_annotation_sources: Mapping[str, str] | None = None) -> JavaCompilation:
     """Compile a closed source project, retaining every supplied class/method.
 
     Keys are diagnostic source names, never filesystem paths to open. Values
     are original source text. The entry class uses its Java qualified name.
     Imports resolve to supplied classes or to the owned java.* definitions;
     no other dependency is synthesized, downloaded, ignored or read from JARs.
-    ASSERTIONS is as for compile_source.
+    ASSERTIONS is as for compile_source. Explicit annotation_sources and
+    standard_annotation_sources supply closed original annotation declaration
+    and element-enum units, separately from ordinary class/interface units.
+    Their checked declaration/member metadata is retained in the owned object.
+    Annotation instances, reflection, and test engine execution are not
+    implemented by this metadata route. There is no implicit JDK/JUnit lookup.
     Limits: 256 source units, 1 MiB each and 8 MiB aggregate source text.
     """
     try:
@@ -147,6 +153,53 @@ def compile_sources(sources: Mapping[str, str], *, entry_class: str, entry: str 
         if sum(len(text) for text in sources.values()) > 8_388_608:
             raise UnsupportedJava("source project exceeds the 8 MiB aggregate input limit", code="java.unsupported.project-size-limit")
         units = [(name, sources[name]) for name in sorted(sources)]
-        return _compile_units(units, entry_class.replace(".", "/"), entry, descriptor, target, assertions)
+        owner = entry_class.replace(".", "/")
+        if annotation_sources is not None or standard_annotation_sources is not None:
+            return _compile_annotation_units(units, owner, entry, descriptor, target, assertions,
+                                             annotation_sources, standard_annotation_sources)
+        return _compile_units(units, owner, entry, descriptor, target, assertions)
     except RecursionError as error:
         raise UnsupportedJava("Java source exceeds the bounded parser/analysis nesting limit", code="java.unsupported.nesting-limit") from error
+
+
+def _compile_annotation_units(units, owner, entry, descriptor, target, assertions,
+                              annotation_sources, standard_annotation_sources):
+    """The actual managed object lane, with explicit source annotation metadata."""
+    from dataclasses import replace
+    from .source_annotation_metadata import (Registry, ProductionAnnotationParser, source_annotation_bytes,
+                                              require_production_standard_sources)
+    declarations, standard = annotation_sources, standard_annotation_sources
+    if declarations is None:
+        declarations = {}
+    if standard is None:
+        standard = {}
+    if any(not isinstance(mapping, Mapping) for mapping in (declarations, standard)):
+        raise JavaError("annotation declaration sources must be source mappings")
+    if any(not isinstance(name, str) or not isinstance(text, str)
+           for mapping in (declarations, standard) for name, text in mapping.items()):
+        raise JavaError("annotation declaration source names and contents must be text")
+    names = {name for name, _ in units}
+    if names & declarations.keys() or names & standard.keys() or declarations.keys() & standard.keys():
+        raise JavaError("ordinary and annotation declaration source units must have distinct names")
+    if len(units) + len(declarations) + len(standard) > 256 or (
+            sum(len(text) for _, text in units) + sum(len(text) for text in declarations.values()) +
+            sum(len(text) for text in standard.values()) > 8_388_608):
+        raise UnsupportedJava("source project exceeds the combined annotation source budget",
+                              code="java.unsupported.project-size-limit")
+    if target != MANAGED_TARGET:
+        raise UnsupportedJava("annotation metadata compilation requires the managed Java target",
+                              code="java.unsupported.annotations")
+    require_production_standard_sources(standard)
+    registry = Registry(dict(declarations), dict(standard))
+    programs = [program for name, text in units for program in ProductionAnnotationParser(text, name).parse_unit()]
+    if not programs:
+        raise JavaError("source project declares no ordinary class")
+    project = analyze_object_project(programs, registry)
+    program = project.canonical_classes.get(owner)
+    if program is None:
+        raise JavaError("source entry class not found: " + owner.replace("/", "."))
+    if not _find_entry(program, entry, descriptor):
+        raise JavaError(f"source entry method not found: {entry}{descriptor}")
+    compilation = ObjectLowerer(program, project, target, assertions).lower((entry, descriptor))
+    symbol, data = source_annotation_bytes(registry, project, compilation)
+    return replace(compilation, annotation_symbol=symbol, annotation_bytes=data)

@@ -241,7 +241,7 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root, *, r
         workers = runner.campaign_batch_workers(batch, domain, lane, compile_files, compile_workers,
                                                 platform=platform)
         require(sorted(item.name for item in (path / 'inventory').glob('*.json'))
-                == sorted(f'gw{worker}.json' for worker in range(workers)), 'exact worker inventories required')
+                == sorted(runner.execution_inventory_names(workers)), 'exact worker inventories required')
         summary = runner.summarize_batch(path, expected, [row for row in rows if row['file'] in files],
                                          workers=workers)
         require(read(path / 'outcomes.json') == summary, 'stored outcomes differ from raw phases')

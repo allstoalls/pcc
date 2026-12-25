@@ -26,12 +26,16 @@ CORE = frozenset(('call', 'raise_nonnull', 'bind', 'drop_slots', 'finish'))
 LOCKS = {
     'lowerer': 'bfee5b757599408aa6d9fa369e3358bd4b1e493783bd29b09231677e695b18a3',
     'frame': '0e14a2cf6e80d4bb96b0ae726049a27f4de84bcbd89e70a9a020e94721703f73',
-    'sema': '7eaa5167829712e9ee28bb389dec775e817368fdd3ce2c15a00deffbf800b948',
-    # Includes the reviewed marker-annotation changes in ObjectParser and
-    # SourceParser. Ordinary statement/declaration/block routes still match.
-    'parser': '676e546fd62b94557530b28a3317ce3bbe16c56d1eed61a729acfd2a969add74',
-    'base_parser': 'ec2cdf7fa3606d6199ac5f5a6e4b90e4f407b49f0fd6f51abe381766bac4f4c1',
+    'sema': '0d591e632ef7107b1a9af1b214b964d4ce3e79f6aa5c6d1e69a93f9bbaab1917',
+    # Includes the reviewed annotation and ordinary explicit generic method
+    # parser routes. No new catch-owned slot or lowerer route is introduced.
+    'parser': '632c8775ad45bf164025e49a6a0dc9f12e2ec944a58e18a930d592d8d31f9ac8',
+    'base_parser': 'c147519a870b18ecbc86bf6f93865b8163ae994cc9339d02a0ebbb59910806a4',
     'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
+    'object_project': 'deba3cfe0f42051093b0fcdcdc5d5f18557511889d3dadf07e20b8ac76502ce9',
+    'annotation_owner': 'a769e75b0f0fc82464a2eafdc91537c74441d3be56eac2bbc67742f30070c4aa',
+    'object_types': '1c04c83c09bb3c0a787395219f9bcfd21852d19f437337b32dda2559ff88626c',
+    'types': '0cac7f06c95b9ab620c16e29aa218ce4f434f4e3a6f629be76ea07729fb6c8d1',
     'blank_final': '769ecd06b22cc8312fe3b7a8218d864bac4b311ccebb93c4f6d97da61ef0c47d',
     'runtime': '29e5c05fbd4ef474895796530f8edeec0045742e2d4b3ca98db980e6a5f217ce',
     'managed_ir': '89d547c5c477c024a831751c7eaf82cc1d0db8362c98d2c720bfb3812d0942d0',
@@ -56,6 +60,10 @@ def lock_sources(lowering, frame):
         'parser': digest(ast.parse((ROOT/'frontends/java/source_object_syntax.py').read_text())),
         'base_parser': digest(ast.parse((ROOT/'frontends/java/source_syntax.py').read_text())),
         'base_sema': digest(ast.parse((ROOT/'frontends/java/source_sema.py').read_text())),
+        'object_project': digest(ast.parse((ROOT/'frontends/java/source_object_project.py').read_text())),
+        'annotation_owner': digest(ast.parse((ROOT/'frontends/java/source_annotation_metadata.py').read_text())),
+        'object_types': digest(ast.parse((ROOT/'frontends/java/source_object_types.py').read_text())),
+        'types': digest(ast.parse((ROOT/'frontends/java/source_types.py').read_text())),
         'blank_final': digest(ast.parse((ROOT/'frontends/java/source_blank_final.py').read_text())),
         'runtime': digest(ast.parse((ROOT/'frontends/java/source_object_runtime.py').read_text())),
         'managed_ir': digest(ast.parse((ROOT/'ir/managed.py').read_text())),

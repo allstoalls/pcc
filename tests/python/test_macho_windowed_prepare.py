@@ -464,14 +464,14 @@ def test_repeated_undefined_symbols_do_not_reserve_definition_maps(tmp_path, mon
     # allocation. It is demand accounting, not an exception to admission.
     refused = _budget(placement_peaks[0] - 1024 - 1)
     allocated = []
-    original_definitions = host.ShardedSymbolDefinitions
+    original_definitions = host.OrderedSymbolDefinitions
 
     class ObservedDefinitions(original_definitions):
         def __init__(self):
             allocated.append(True)
             super().__init__()
 
-    monkeypatch.setattr(host, "ShardedSymbolDefinitions", ObservedDefinitions)
+    monkeypatch.setattr(host, "OrderedSymbolDefinitions", ObservedDefinitions)
     with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
         host.prepare_executable_from_paths(paths, compact_budget=refused)
     assert allocated == []
@@ -482,7 +482,7 @@ def test_symbol_planning_owners_retire_before_payload_windows(tmp_path, monkeypa
     from pcc.backend import macho_host_prepare as host
 
     paths = _write_symbol_inputs(tmp_path, count=3, symbols=16)
-    original_definitions = host.ShardedSymbolDefinitions
+    original_definitions = host.OrderedSymbolDefinitions
     original_read = host._read_window
     original_rows = native._final_symbol_rows
     definition_owners, row_calls, windows = [], [], []
@@ -503,7 +503,7 @@ def test_symbol_planning_owners_retire_before_payload_windows(tmp_path, monkeypa
         row_calls.append(len(windows))
         return original_rows(*args, **kwargs)
 
-    monkeypatch.setattr(host, "ShardedSymbolDefinitions", TrackedDefinitions)
+    monkeypatch.setattr(host, "OrderedSymbolDefinitions", TrackedDefinitions)
     monkeypatch.setattr(host, "_read_window", read)
     monkeypatch.setattr(native, "_final_symbol_rows", final_rows)
     host.prepare_executable_from_paths(paths, compact_budget=_budget())

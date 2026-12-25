@@ -22,7 +22,7 @@ from .macho_host_phase import emit_phase, emit_section_phase
 from .macho_host_stackmap import merge_staged_stack_map_payloads, runtime_spool_supported
 from .macho_host_stackmap_inputs import _StagedStackMapInputs
 from .macho_obj import DataInCodeRegion, Relocation, Section, TextSymbol, TEXT_SECTION_FLAGS
-from .macho_parallel import ShardedSymbolDefinitions, SymbolDefinition
+from .macho_parallel import OrderedSymbolDefinitions, ParallelLinkError, ShardedSymbolDefinitions, SymbolDefinition
 from .precise_stackmap import (
     RUNTIME_TABLE_VERSION,
     PreciseStackMapError,
@@ -1448,6 +1448,13 @@ def _collision_rename_name_bytes(name, suffix_chars, ledger):
     return ledger.rounded(sys.getsizeof(name) + max(64, 4 * suffix_chars))
 
 
+def _ordered_provenance_admitted(exact_owners, distinct_definitions, occurrences):
+    # Only the validated, detached symbol representations share the archive
+    # census predicate and ownership. Keep the old collector/account for an
+    # unproved name or representation, including independently made names.
+    return exact_owners and 0 <= distinct_definitions <= occurrences
+
+
 def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *,
                  _staged_rows=False, required_symbols=()):
     """Return only detached final sections/rows; retire every input owner."""
@@ -1506,6 +1513,11 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             missing = [name for name in required_symbols if name not in already_defined]
             if missing:
                 raise link.LinkError("required Mach-O symbols are not defined: " + ", ".join(missing))
+        # _accumulate_external_symbol_state and the placement census both
+        # select exactly external N_SECT definitions for the admitted packed
+        # and archive rows. Remember the cardinality before retiring this
+        # already-charged archive set; do not construct a second census map.
+        distinct_definitions = len(already_defined)
         already_defined = undefined = None
         # read_archive slices every member out of its larger archive bytes.
         # Selected descriptors own those independent bytes and parsed models;
@@ -1537,6 +1549,7 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         external_count = external_definitions_count = local_count = max_input_locals = 0
         weak_count = strong_count = 0
         largest_rename_name = 0
+        exact_provenance_owners = True
         # _local_symbol_renames starts with all original spellings reserved.
         # used_names is always a subset of reserved_names, and each retained
         # collision name expands the latter by at most one per local. Thus
@@ -1547,6 +1560,7 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             input_locals = 0
             packed_descriptor = item.archive_object is None
             exact_descriptor = type(item) is _InputDescriptor and type(item.symbols) is tuple
+            exact_provenance_owners = exact_provenance_owners and exact_descriptor
             for symbol in item.symbols:
                 name = link._symbol_name(symbol)
                 # The admitted descriptor owns this exact string until input
@@ -1560,6 +1574,7 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                              and symbol["name"] is name))
                 )
                 if not borrowed_name:
+                    exact_provenance_owners = False
                     # An unproved representation may not borrow this credit.
                     symbol_metadata += ledger.rounded(_STRING + len(name) + 64)
                 sym_type = link._symbol_type(symbol)
@@ -1584,17 +1599,28 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             max_input_locals = max(max_input_locals, input_locals)
         # Do not keep the last borrowed name alive beyond its descriptor.
         name = None
-        # Undefined occurrences enter only the reference sets. Each
-        # external definition can own a provenance entry and each local
-        # a collision rename. Count repeated definitions separately.
-        symbol_metadata += ledger.mapping(external_definitions_count)
+        # This private host loop visits definitions in increasing input and
+        # symbol order, never concurrently. The existing Ordered collector
+        # keeps the first strong, otherwise first weak, rather than a list of
+        # all provenance rows per spelling. The later common placement still
+        # rejects every losing strong definition. Charge one distinct map
+        # entry per admitted name plus one newly constructed replacement row
+        # (old and new may coexist), and fixed collector/scope scratch. Keep
+        # the full per-occurrence 256-byte allowance above unchanged.
+        ordered_provenance = _ordered_provenance_admitted(
+            exact_provenance_owners, distinct_definitions, external_definitions_count,
+        )
+        if ordered_provenance:
+            symbol_metadata += ledger.mapping(distinct_definitions + 1) + 4096
+        else:
+            # The original all-occurrence reservation and shard owners stay
+            # intact if the exact representation/census cannot be admitted.
+            symbol_metadata += ledger.mapping(external_definitions_count)
+            shard_count = ShardedSymbolDefinitions._SHARD_COUNT
+            symbol_metadata += (shard_count - 1) * ledger.mapping(0)
+            symbol_metadata += 2 * ledger.sequence(shard_count) + shard_count * 128
         symbol_metadata += ledger.mapping(local_count)
-        # Include the fixed shard dictionaries/locks and both pointer arrays,
-        # plus independent empty per-input rename maps. Each shard can own
-        # at most the already charged total entry inventory across all shards.
-        shard_count = ShardedSymbolDefinitions._SHARD_COUNT
-        symbol_metadata += (shard_count - 1) * ledger.mapping(0)
-        symbol_metadata += 2 * ledger.sequence(shard_count) + shard_count * 128
+        # Independent empty per-input rename maps remain charged.
         symbol_metadata += max(0, len(descriptors) - 1) * ledger.mapping(0)
         # Rename scratch retires before the placement reference sets exist.
         # Reserve all source names plus at most one new collision name per
@@ -1628,14 +1654,32 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         plan_metadata += ledger.mapping(function_count) + ledger.sequence(function_count)
         plan_metadata += region_count * 1024 + 16384
         ledger.keep(symbol_metadata + plan_metadata, label="Mach-O detached merge metadata")
-        definitions = ShardedSymbolDefinitions()
+        definitions = OrderedSymbolDefinitions() if ordered_provenance else ShardedSymbolDefinitions()
+        collected_distinct = 0
         for index, descriptor in enumerate(descriptors):
             for symbol_index, symbol in enumerate(descriptor.symbols):
                 if link._symbol_type(symbol) & spec.N_TYPE == spec.N_SECT and link._symbol_type(symbol) & spec.N_EXT:
-                    definitions.add(link._symbol_name(symbol), SymbolDefinition(
+                    name = link._symbol_name(symbol)
+                    if ordered_provenance:
+                        # Same name contract as the original sharded add. The
+                        # indices are generated enumerate() ints and the weak
+                        # getter returns bool. Keep an insertion-time guard
+                        # before allocating an unexpected owner.
+                        if type(name) is not str or not name:
+                            raise ParallelLinkError("symbol definition name must be non-empty text")
+                        if definitions.owner(name) is None:
+                            if collected_distinct == distinct_definitions:
+                                raise link.LinkError("Mach-O external definition census changed")
+                            collected_distinct += 1
+                    definitions.add(name, SymbolDefinition(
                         index, symbol_index, link._symbol_is_weak_definition(symbol),
                     ))
-        definitions.freeze()
+        name = None
+        if ordered_provenance:
+            if collected_distinct != distinct_definitions:
+                raise link.LinkError("Mach-O external definition census changed")
+        else:
+            definitions.freeze()
         # The occurrence census above uses the same non-external N_SECT
         # predicate as _local_symbol_renames. With no local definitions, no
         # collision or duplicate-local check can match; its result would be

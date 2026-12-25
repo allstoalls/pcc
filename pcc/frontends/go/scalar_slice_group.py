@@ -495,7 +495,8 @@ def _compile_ordinary_consumer(producer, consumer_units, function_name, *, targe
 
 
 def compile_ordinary_scalar_slice_consumer(producer_units, consumer_units, *,
-                                            producer_path, function_name, target_triple, native=None):
+                                            producer_path, function_name, target_triple, native=None,
+                                            native_assembly=b"", native_count_assembly=b""):
     """Compile exact ordinary two-package component with explicit managed ABI.
 
     The optional native result is only the checked original bytealg declaration.
@@ -504,6 +505,26 @@ def compile_ordinary_scalar_slice_consumer(producer_units, consumer_units, *,
     Link the exact owned native object identified by the binding.
     """
     native = {} if native is None else native
+    if native_count_assembly:
+        from .byte_count_group import compile_full_byte_count_consumer
+        if native_assembly:
+            raise ValueError("Count component requires only its exact selected assembly")
+        return compile_full_byte_count_consumer(producer_units, consumer_units,
+            producer_path=producer_path, function_name=function_name, target=target_triple,
+            native=native, assembly=native_count_assembly)
+    if native_assembly:
+        from .byte_equal import EQUAL_SOURCE
+        producer_units = tuple(producer_units)
+        if any(name == EQUAL_SOURCE for name, _ in producer_units):
+            from .byte_equal_group import compile_full_byte_equal_consumer
+            return compile_full_byte_equal_consumer(producer_units, consumer_units,
+                producer_path=producer_path, function_name=function_name, target=target_triple,
+                native=native, assembly=native_assembly)
+    if native_assembly or any(binding.parameter_carrier for binding in native.values()):
+        from .byte_compare_group import compile_full_byte_compare_consumer
+        return compile_full_byte_compare_consumer(producer_units, consumer_units,
+            producer_path=producer_path, function_name=function_name, target=target_triple,
+            native=native, assembly=native_assembly)
     managed_byte_binding = None
     if native:
         from .native_bytealg import verify_bytealg_source_binding, locked_bytealg_declaration, BYTEALG_SOURCE

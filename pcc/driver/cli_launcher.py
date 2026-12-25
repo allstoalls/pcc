@@ -49,10 +49,27 @@ def _route_to_test_compiler(argv) -> None:
     os.execve(target, [target] + list(argv), env)
 
 
+def start_compiler_workers(argv) -> None:
+    """Start the process that forks the workers of a compile.
+
+    It takes as long to import the compiler as this process does, and a
+    compile would wait for it later. ``pcc a.py`` runs the program that an
+    earlier command left, if there is one, so the command itself starts the
+    workers when it has to compile.
+    """
+    if (not argv or argv[0].startswith("--pcc-") or "-o" not in argv
+            or not any(argument.endswith(".py") for argument in argv)):
+        return
+    from pcc.frontends.python.worker_process_fork_server import start_server
+
+    start_server()
+
+
 def main(argv=None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     _route_to_test_compiler(argv)
+    start_compiler_workers(argv)
 
     # Deferred on purpose: importing the 11.7k-line dispatcher at module scope
     # is host startup cost for anything that only imports this launcher, and

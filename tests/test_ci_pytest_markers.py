@@ -866,7 +866,7 @@ def test_manual_full_chain_keeps_shared_export_stage1_only(tmp_path, monkeypatch
                for chain in result['chains'])
 
 
-@pytest.mark.parametrize('inherited,shard', [(False, None), (True, None), (False, '1/20')])
+@pytest.mark.parametrize('inherited,shard', [(False, None), (True, None), (False, '1/24')])
 def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatch, inherited, shard):
     """Exercise routing with inert artifacts, not native compiler qualification."""
     from types import SimpleNamespace

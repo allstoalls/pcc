@@ -317,15 +317,15 @@ def test_forged_pass_cannot_hide_incomplete_or_weakened_original_owner(mutation)
 
 
 def test_whole_source_plan_cannot_be_a_scope_label_only():
-    from scripts.ci_pytest_shards import SHARD_COUNTS
+    from scripts.ci_pytest_shards import SHARD_COUNTS, shard_names
 
     plan = dict(legacy=True, full_chain=False, domains=sorted(gate.DOMAINS),
                 matrix=dict(include=[dict(domain=d, lane=l) for d in sorted(gate.DOMAINS) for l in sorted(gate.LANES)]),
                 matrix_platform=dict(include=[]))
     jobs = gate.expected_jobs(plan)
     platforms = ("linux-x86_64", "linux-aarch64", "macos-arm64", "windows-x86_64")
-    shards = {f"Complete pytest / {platform} / {marker} / {i}/{count}"
-              for platform in platforms for marker, count in SHARD_COUNTS.items() for i in range(1, count + 1)}
+    shards = {f"Complete pytest / {platform} / {marker} / {name}"
+              for platform in platforms for marker in SHARD_COUNTS for name in shard_names(marker)}
     shards.update(f"Complete pytest / {platform} / integration / pressure" for platform in platforms)
     assert {name for name in jobs if name.startswith("Complete pytest / ")} == shards
     assert "Linux x86_64 owned ELF and Clang++ reference" in jobs
@@ -410,8 +410,8 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert 'TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}' in markers
     from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
-    from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, WORKERS
-    assert gate.SHARD_COUNTS == SHARD_COUNTS
+    from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, TORTURE_SHARDS, WORKERS
+    assert gate.SHARD_COUNTS == SHARD_COUNTS and gate.TORTURE_SHARDS == TORTURE_SHARDS
     assert gate.WORKERS == WORKERS and DEFAULT_WORKERS == 6
     assert 'len(inventories) == workers' in markers
 

@@ -412,6 +412,18 @@ SHARED_SINGLETON_NODES = {
 }
 
 
+# Run 51754916067: these three already ungrouped, one-node Linux shared
+# integration guards lost about 49.5MB to an otherwise idle xdist controller.
+# Admission of their native compiler worker was short by 38.4MB, 176KB and
+# 2.33MB respectively. Admit only these exact singleton owners through real
+# controller-only pytest execution, preserving the source and guard policy.
+SHARED_SERIAL_INTEGRATION_NODES = (
+    "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+    "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
+    "tests/python/test_pcc1_python_smoke.py::test_pcc1_pytest_marker_selection_matches_repo_gates",
+)
+
+
 # These tests select their compiler by receipt: beside it they read the two
 # records scripts/run_pcc_stage1_build.py writes with the compiler it builds.
 RECEIPT_COMPILER_NODES = {
@@ -712,6 +724,35 @@ def campaign_batch_workers(batch, domain, lane, compile_files, compile_workers, 
         # The aggregate replays exactly the same platform policy.
         return min(declared, 4)
     if domain == "shared" and platform == "linux-x86_64":
+        if lane == "integration" and any(
+            row["canonical_nodeid"] in SHARED_SERIAL_INTEGRATION_NODES for row in batch
+        ):
+            if (len(batch) != 1 or batch[0]["groups"] or
+                    batch[0]["lane"] != "integration" or batch[0]["selected_by_repository"] is not True):
+                raise ValueError("shared controller-only owner requires the exact ungrouped singleton")
+            return 0
+        # Run 51754916067: ordinary batch-015 completed 228/230 calls
+        # before the controller and six pytest processes alone crossed 1GiB.
+        # Retain the exact module/group batch, but leave the same worker
+        # headroom as the pressure-qualified Linux C++ ordinary route.
+        if lane == "ordinary" and any(
+            row["file"] == "tests/python/test_compact_stackmap_processing_budget.py" for row in batch
+        ):
+            declared = min(declared, 4)
+        # The same run's integration batch-022 started real native compiler
+        # work alongside six independent pytest workers; the exact relocation
+        # pcc1 owner was refused and the outer 1GiB guard stopped the remaining
+        # obligations. Apply the already-declared compiler-worker width only
+        # to a batch containing that one owner. Never alter its inner compiler,
+        # group/selection, 90s deadline, memory floor or ceiling.
+        if lane == "integration" and any(
+            row["canonical_nodeid"] ==
+            "tests/python/test_relocation_offset_validation.py::test_dense_and_sparse_offset_tracking_execute_natively[pcc1]"
+            for row in batch
+        ):
+            if not 1 <= compile_workers < DEFAULT_WORKERS:
+                raise ValueError("shared relocation owner requires compile-worker policy")
+            declared = min(declared, compile_workers)
         return _useful_loadgroup_workers(batch, declared)
     return declared
 
@@ -845,6 +886,10 @@ def pytest_command(directory, files, *, collect=False, workers=DEFAULT_WORKERS):
         # Single-process collection only. Test bodies run with six workers,
         # or the declared compile-worker count in their own batches.
         command += ["--collect-only", "-n0"]
+    elif workers == 0:
+        # A qualified serial singleton runs its body in the controller itself;
+        # this is explicitly different from the controller-only collection mode.
+        command += ["-n0", "--dist=no"]
     elif workers != DEFAULT_WORKERS:
         command += ["-n", str(workers)]
     return command + files
@@ -913,16 +958,46 @@ def run_guard(directory, command, environment, original):
     return result["returncode"]
 
 
+def execution_inventory_names(workers):
+    """Exact inventoried processes for the aggregate and execution summary."""
+    if workers == 0:
+        return ["controller.json"]
+    return [f"gw{worker}.json" for worker in range(workers)]
+
+
 def summarize_batch(directory, expected, frozen_rows=None, workers=DEFAULT_WORKERS):
     """Keep valid partial evidence; admission errors never erase earlier reports."""
     errors, events, mapping = [], [], {}
     try:
-        witnesses = [json.loads(path.read_text()) for path in sorted((directory / "inventory").glob("gw*.json"))]
-        if len(witnesses) != workers or any(row != witnesses[0] for row in witnesses):
-            raise ValueError("identical worker inventories required, one per planned worker")
-        witness = witnesses[0]
-        if witness["collect_only"] or witness["workers"] != workers or witness["dist"] != "loadgroup":
-            raise ValueError("original execution scheduling differs")
+        if workers == 0:
+            paths = sorted((directory / "inventory").glob("*.json"))
+            if [path.name for path in paths] != execution_inventory_names(workers):
+                raise ValueError("exact controller execution inventory required")
+            if (frozen_rows is None or len(expected) != 1 or
+                    expected[0] not in SHARED_SERIAL_INTEGRATION_NODES):
+                raise ValueError("controller execution requires a frozen exact singleton")
+            witness = json.loads(paths[0].read_text())
+            if (not isinstance(witness, dict) or witness.get("collect_only") is not False or
+                    type(witness.get("workers")) is not int or witness["workers"] != 0 or
+                    witness.get("dist") != "no" or
+                    witness.get("local_schedule") != {"workers": 0, "dist": "no"} or
+                    witness.get("marker") != "" or witness.get("requested_modules") != [] or
+                    witness.get("collection_anomalies") != [] or witness.get("module_reports") != []):
+                raise ValueError("controller execution scheduling differs")
+            selected_rows = [row for row in witness["rows"] if row["canonical_nodeid"] == expected[0]]
+            if (len(selected_rows) != 1 or selected_rows[0]["groups"] or
+                    selected_rows[0]["lane"] != "integration" or
+                    selected_rows[0]["selected_by_repository"] is not True or
+                    witness.get("selected") != expected or
+                    any(row["nodeid"] != row["canonical_nodeid"] for row in witness["rows"])):
+                raise ValueError("controller execution requires the exact ungrouped singleton")
+        else:
+            witnesses = [json.loads(path.read_text()) for path in sorted((directory / "inventory").glob("gw*.json"))]
+            if len(witnesses) != workers or any(row != witnesses[0] for row in witnesses):
+                raise ValueError("identical worker inventories required, one per planned worker")
+            witness = witnesses[0]
+            if witness["collect_only"] or witness["workers"] != workers or witness["dist"] != "loadgroup":
+                raise ValueError("original execution scheduling differs")
         if frozen_rows is not None:
             files = sorted({row["file"] for row in frozen_rows})
             actual = inventory_rows(witness["rows"], files)
@@ -958,10 +1033,23 @@ def summarize_batch(directory, expected, frozen_rows=None, workers=DEFAULT_WORKE
     starts = [event for event in events if event["event"] == "start"]
     if len(starts) != 1 or starts[0].get("maxfail") != 0:
         errors.append("one start event with maxfail=0 required")
+    if workers == 0:
+        if (len(starts) != 1 or starts[0].get("collect_only") is not False or
+                type(starts[0].get("workers")) is not int or starts[0]["workers"] != 0 or
+                starts[0].get("dist") != "no" or starts[0].get("markexpr") != "" or
+                starts[0].get("keyword") != "" or
+                not isinstance(starts[0].get("argv"), list) or
+                starts[0]["argv"].count("-n0") != 1 or starts[0]["argv"].count("--dist=no") != 1):
+            errors.append("exact controller execution start required")
+        collections = [event for event in events if event["event"] == "collected"]
+        if len(collections) != 1 or collections[0].get("nodeids") != expected:
+            errors.append("exact controller execution collection required")
     finishes = [event for event in events if event["event"] == "finish"]
     finish = finishes[0] if len(finishes) == 1 and events[-1] is finishes[0] else {}
     if not finish:
         errors.append("pytest did not produce one terminal finish report")
+    if workers == 0 and (type(finish.get("testscollected")) is not int or finish["testscollected"] != 1):
+        errors.append("exact controller terminal collection required")
     for field in ("exitstatus", "testsfailed"):
         if type(finish.get(field)) is not int or finish[field] < 0:
             errors.append("invalid/missing pytest " + field)

@@ -76,8 +76,32 @@ function has to wait. The same holds for `task.result()` of an unfinished task i
 a function that has no scope of its own; write `vt.call(task.result)` there.
 `s.spawn` and calls outside virtual threads have no such limit.
 
-A generator cannot wait in a virtual thread. `time.sleep` blocks its OS thread;
-use `vt.sleep_current(milliseconds)`.
+A generator can wait. The function that steps it with `for`, `next`,
+`yield from` or a comprehension then waits with it, and the other virtual
+threads run:
+
+```python
+def lines(connection):
+    while True:
+        data = vt.tcp_recv(connection, 4096)
+        if not data:
+            return
+        yield data
+
+
+def copy(source, out):
+    for data in lines(source):
+        out.append(data)
+```
+
+A function that only steps an iterator it was given cannot be suspended. There,
+write `vt.call(next, iterator)`; a plain `next(iterator)` or a loop raises
+`RuntimeError` when the generator has to wait. So do built-in functions that
+consume an iterator, such as `list(iterator)`, and `with` for a generator under
+`contextlib.contextmanager`. While a generator waits it is running: another
+virtual thread that steps it gets `ValueError`.
+
+`time.sleep` blocks its OS thread; use `vt.sleep_current(milliseconds)`.
 
 ## asyncio on virtual threads
 

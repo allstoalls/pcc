@@ -21,11 +21,9 @@ setter. A pre-set control must not count as a parked wait.
   effect analysis treated the method as one that may park. A quick check
   reads the generated code for the same program: every Event wait in it is
   the parking one.
-- A generator whose body parks cannot be iterated yet: calling it gives
-  ``None`` (``TypeError: 'NoneType' object is not iterable``). A call of a
-  may-park function is driven to its end as a parking child, and a source
-  generator is driven the same way. Its parks also yield ``None``, as its
-  values do, so a consumer could not tell them apart.
+- A generator whose body parks yields all of its items; the function that
+  iterates it parks with it. ``test_vthread_generator_waits.py`` covers the
+  other ways to step such a generator.
 
 CPython has no virtual threads, so the expected output is the program's own.
 """
@@ -284,6 +282,5 @@ def test_an_event_imported_by_name_parks_its_waiter(outcomes):
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, reason="calling a generator whose body parks gives None")
 def test_a_generator_whose_body_parks_yields_its_items(outcomes):
     assert outcomes["parking_generator"] == "returned 6"

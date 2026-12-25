@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from scripts import ci_decimal_oracle as oracle
-from scripts.ci_pytest_shards import assign, SHARD_COUNTS, test_files as all_test_files
+from scripts.ci_pytest_shards import assign, SHARD_COUNTS, TORTURE_FILE, TORTURE_SHARDS, test_files as all_test_files
 
 
 def test_actual_missing_c_accelerator_is_refused():
@@ -59,6 +59,8 @@ def test_current_inventory_has_one_decimal_remainder_owner():
         assert oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard) == (index == owners[0])
     assert not oracle.owns_decimal(oracle.ROOT, "not integration", "all", "")
     assert not oracle.owns_decimal(oracle.ROOT, "integration", "pressure", "")
+    assert all(not oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard)
+               for shard in TORTURE_SHARDS)
 
 
 @pytest.fixture
@@ -66,6 +68,8 @@ def setup(tmp_path):
     root = tmp_path / "checkout"
     (root / oracle.MODULE).parent.mkdir(parents=True)
     (root / oracle.MODULE).touch()
+    (root / TORTURE_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (root / TORTURE_FILE).touch()
     (root / ".python-version").write_text(oracle.pinned_version() + "\n")
     groups = assign(all_test_files(root), "integration")
     index, = [i + 1 for i, files in enumerate(groups) if oracle.MODULE in files]
@@ -83,7 +87,8 @@ def test_nonowners_never_probe_install_or_export(setup):
     wrong = f"2/{count}" if shard == f"1/{count}" else f"1/{count}"
     for marker, partition, selected in (("not integration", "all", ""),
                                         ("integration", "pressure", ""),
-                                        ("integration", "remainder", wrong)):
+                                        ("integration", "remainder", wrong),
+                                        *(("integration", "remainder", name) for name in TORTURE_SHARDS)):
         result = oracle.prepare(root, marker, partition, selected, install_dir=install,
                                 github_env=envfile, receipt=receipt, probe=forbidden, run=forbidden)
         assert result["status"] == "NOT_OWNED"
