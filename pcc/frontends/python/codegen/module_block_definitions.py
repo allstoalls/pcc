@@ -37,7 +37,7 @@ from pcc.frontends.python.private_names import source_name as _source_name
 _DYN = DynType(name="dyn")
 
 
-def lift_nested_classes(module, qualnames):
+def lift_nested_classes(module, qualnames, outer_classes):
     """Declare classes nested in module-level class bodies at module level.
 
     ``class Inner`` inside ``class Outer`` runs within the outer body and
@@ -49,17 +49,18 @@ def lift_nested_classes(module, qualnames):
     ``Outer.Inner`` as its qualified name, and the outer body binds the
     attribute to it. The nested class body then runs before the outer one:
     class_body_statements keeps a nested class in place only when a program
-    cannot tell.
+    cannot tell. ``outer_classes`` gets the names and spans of the class
+    statements around each one, which a traceback out of its body lists.
     """
     taken = set()
     module_bound_names(module.body, taken)
-    body = _lift_block_classes(module.body, taken, qualnames)
+    body = _lift_block_classes(module.body, taken, qualnames, outer_classes)
     if body is module.body:
         return module
     return _replace(module, body=body)
 
 
-def _lift_block_classes(stmts, taken, qualnames):
+def _lift_block_classes(stmts, taken, qualnames, outer_classes):
     """``stmts`` with the classes nested in its class statements before them.
 
     A class statement in a module-level ``if`` or ``try`` body is lifted into
@@ -69,13 +70,13 @@ def _lift_block_classes(stmts, taken, qualnames):
     changed = False
     for stmt in stmts:
         if isinstance(stmt, ClassDef):
-            lifted, stmt = _lift_class_members(stmt, stmt.name, taken, qualnames)
+            lifted, stmt = _lift_class_members(stmt, stmt.name, taken, qualnames, outer_classes, ())
             if lifted:
                 body.extend(lifted)
                 changed = True
         else:
             rebuilt = map_statement_blocks(
-                stmt, lambda block: _lift_block_classes(block, taken, qualnames))
+                stmt, lambda block: _lift_block_classes(block, taken, qualnames, outer_classes))
             if rebuilt is not stmt:
                 stmt = rebuilt
                 changed = True
@@ -221,7 +222,8 @@ def _renamed_reads(node, names):
     return _replace(node, **replacements) if replacements else node
 
 
-def _lift_class_members(cd, qualname, taken, qualnames):
+def _lift_class_members(cd, qualname, taken, qualnames, outer_classes, around):
+    around = around + ((_source_name(cd), cd.span),)
     lifted = []
     members = []
     lifted_names = {}
@@ -238,7 +240,8 @@ def _lift_class_members(cd, qualname, taken, qualnames):
                 decorators=_renamed_reads(item.decorators, lifted_names),
             )
         inner_qualname = qualname + "." + _source_name(item)
-        inner_lifted, inner = _lift_class_members(item, inner_qualname, taken, qualnames)
+        inner_lifted, inner = _lift_class_members(
+            item, inner_qualname, taken, qualnames, outer_classes, around)
         name = item.name
         suffix = 0
         while name in taken:
@@ -247,6 +250,7 @@ def _lift_class_members(cd, qualname, taken, qualnames):
         taken.add(name)
         lifted_names[item.name] = name
         qualnames[name] = inner_qualname
+        outer_classes[name] = around
         lifted.extend(inner_lifted)
         lifted.append(_replace(inner, name=name))
         members.append(Assign(

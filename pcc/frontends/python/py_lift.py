@@ -522,6 +522,12 @@ class _Lifter:
     def _span(self, line: int) -> pa.SourceSpan:
         return pa.SourceSpan(self.filename, line, 1, line, 1)
 
+    def _statement_span(self, s) -> pa.SourceSpan:
+        """The span of a statement whose source range the parser recorded."""
+        if s.col < 0:
+            return self._span(s.line)
+        return pa.SourceSpan(self.filename, s.start_line, s.col, s.end_line, s.end_col)
+
     def _espan(self, e) -> pa.SourceSpan:
         """The span of expression node ``e``: the location CPython's
         compiler gives its instruction (0-based columns, the end exclusive)
@@ -866,7 +872,7 @@ class _Lifter:
         class_body = class_body + self._class_annotations(s)
         self.exit_marker_scope()
         return pa.ClassDef(
-            self._span(s.line),
+            self._statement_span(s),
             s.name,
             tuple(bases),
             tuple(keywords),
@@ -925,7 +931,7 @@ class _Lifter:
     def _s_Raise(self, s: pp._Raise) -> pa.Raise:
         exc = self.lift_expr(s.exc) if s.exc is not None else None
         cause = self.lift_expr(s.cause) if s.cause is not None else None
-        return pa.Raise(self._span(s.line), exc, cause)
+        return pa.Raise(self._statement_span(s), exc, cause)
 
     def _s_Try(self, s: pp._Try) -> pa.Try:
         handlers = []

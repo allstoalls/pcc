@@ -49,6 +49,9 @@ and module.
 
 from __future__ import annotations
 
+from pcc.frontends.python.codegen.class_body_scope import (
+    class_body_frame_name, delegate_class_frame, enter_class_body_frame, leave_class_body_frame,
+)
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.private_names import mangle_private_name as _mangle_private_name
@@ -6093,8 +6096,11 @@ class ClassLowering:
         finally:
             stubbed = parent._strict_stub_user_function_with_cpy_fallback(fn, fd)
             if not stubbed and parent._func_c_abi_export_symbol(fd) is None:
+                qualname = self._class_source_qualname(cd)
+                if not is_run_function(fd):
+                    qualname = qualname + "." + public_method_name(_source_name(fd))
                 parent._instrument_python_activation(
-                    fn, self._class_source_qualname(cd) + "." + public_method_name(_source_name(fd)),
+                    fn, qualname,
                     captured=function_captures(parent, fd, cd.name))
             if timed and completed:
                 finalize_end = time.monotonic()
@@ -6398,6 +6404,8 @@ class ClassLowering:
         saved_builder = parent.builder
         saved_function = parent.current_function
         saved_func_def = parent.current_func_def
+        saved_body_frame = parent._class_body_frame
+        body_frame = class_body_frame_name(parent)
         saved_entry_block = parent._current_entry_block
         saved_alloca_function = parent._entry_alloca_insert_before_function
         saved_alloca_index = parent._entry_alloca_insert_index
@@ -6471,6 +6479,7 @@ class ClassLowering:
             entry = helper.append_basic_block(name="entry")
             parent.builder = ir.IRBuilder(entry)
             parent.current_function = helper
+            parent._class_body_frame = (helper, body_frame) if body_frame else None
             parent.current_func_def = None
             parent._current_entry_block = entry
             parent._entry_alloca_insert_before_function = None
@@ -6564,6 +6573,7 @@ class ClassLowering:
             parent.builder = saved_builder
             parent.current_function = saved_function
             parent.current_func_def = saved_func_def
+            parent._class_body_frame = saved_body_frame
             parent._current_entry_block = saved_entry_block
             parent._entry_alloca_insert_before_function = saved_alloca_function
             parent._entry_alloca_insert_index = saved_alloca_index
@@ -6636,10 +6646,19 @@ class ClassLowering:
         info = self.classes.get(cd.name)
         if info is None:
             return
-        if not self._maybe_emit_class_init_outline(cd, info):
-            if self._emit_class_init(cd, info) is None:
-                return
         parent = self.parent
+        # A class whose statement stands in the body of another one, which
+        # runs after it (lift_nested_classes).
+        body_frames = [enter_class_body_frame(parent, name, span)
+                       for name, span in parent._outer_class_statements.get(cd.name, ())]
+        try:
+            made = (self._maybe_emit_class_init_outline(cd, info)
+                    or self._emit_class_init(cd, info) is not None)
+        finally:
+            for saved in reversed(body_frames):
+                leave_class_body_frame(parent, saved)
+        if not made:
+            return
         if parent._builder_block_is_terminated() or cd.name.startswith(REBOUND_NAME_PREFIX):
             return
         # A completed class statement binds its decorated result immediately.
@@ -6832,13 +6851,14 @@ class ClassLowering:
         parent._gc_release(
             cls_ptr, parent._release_context_label("class-decorator-input:" + cd.name),
         )
-        for decorator in reversed(roots[1:]):
+        expressions = self.classes[cd.name].runtime_decorators
+        for index in range(len(expressions), 0, -1):
             result = parent._new_slot_call_root("class.decorator.result")
             held.append(result)
             guard()
             parent._emit_slot_call_from_roots(
-                decorator, (current,), (), result, tuple(held), target, cd.span,
-                "class.decorator",
+                roots[index], (current,), (), result, tuple(held), target,
+                expressions[index - 1].span, "class.decorator",
             )
             # The call has released its argument roots; errors unwind ours.
             guard()
@@ -7250,6 +7270,7 @@ class ClassLowering:
             self.parent.current_function, namespace_root,
             namespace_bindings, dict(self.parent.env),
         )
+        saved_body_frame = enter_class_body_frame(self.parent, self._class_source_name(cd), cd.span)
 
         # Execute attribute initializers and method definitions in source order.
         # A method's signature owns its evaluated default objects from this point.
@@ -7411,6 +7432,7 @@ class ClassLowering:
                 self.parent._try_err_block = defaults_target
                 self.parent._cpy_operand_cleanup_block = defaults_target
         finally:
+            leave_class_body_frame(self.parent, saved_body_frame)
             # Factory captures and methods can interleave. Their lexical
             # module frames must unwind in actual reverse registration order.
             for lifetime_kind, lifetime_root, owns_lifetime in reversed(class_body_lifetimes):
@@ -7983,6 +8005,7 @@ class ClassLowering:
         for hidden_name in hidden_names:
             arguments.append(namespace_bindings[hidden_name][0])
         result = parent._new_slot_call_root("class.block.result")
+        saved_frame = delegate_class_frame(parent)
         try:
             parent._try_err_block = parent._slot_call_cleanup_block((result,), target)
             parent._cpy_operand_cleanup_block = parent._try_err_block
@@ -7993,6 +8016,7 @@ class ClassLowering:
             parent._cpy_operand_cleanup_block = parent._try_err_block
             parent._release_slot_call_roots((result,))
         finally:
+            parent._class_body_frame = saved_frame
             parent._try_err_block = previous
             parent._cpy_operand_cleanup_block = saved_cpy
 

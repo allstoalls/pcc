@@ -383,6 +383,11 @@ class _ClassDef:
     decorators: list
     line: int
     type_params: list = None
+    # A traceback shows the statement, from ``class`` to its last line.
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -390,6 +395,10 @@ class _Raise:
     exc: "object | None"
     cause: "object | None"
     line: int
+    start_line: int = 0
+    col: int = -1
+    end_line: int = 0
+    end_col: int = 0
 
 
 @dataclass
@@ -2247,6 +2256,7 @@ class Parser:
         return _join_strings(parts, ".")
 
     def _parse_raise(self) -> _Raise:
+        start = self.pos
         kw = self._expect(TK_KEYWORD, "raise")
         exc = None
         cause = None
@@ -2254,8 +2264,9 @@ class Parser:
             exc = self._parse_expr()
             if self._accept(TK_KEYWORD, "from"):
                 cause = self._parse_expr()
+        statement = self._pos(_Raise(exc=exc, cause=cause, line=kw.line), start)
         self._expect(TK_NEWLINE)
-        return _Raise(exc=exc, cause=cause, line=kw.line)
+        return statement
 
     def _parse_try(self) -> _Try:
         kw = self._expect(TK_KEYWORD, "try")
@@ -2354,6 +2365,7 @@ class Parser:
         )
 
     def _parse_classdef(self, decorators: tuple) -> _ClassDef:
+        start = self.pos
         kw = self._expect(TK_KEYWORD, "class")
         name_tok = self._expect(TK_NAME)
         name = name_tok.text
@@ -2371,10 +2383,13 @@ class Parser:
         self._expect(TK_OP, ":")
         body = self._parse_block()
         _clean_leading_docstring(body)
-        return _ClassDef(
+        last = self.pos - 1
+        while self.tokens[last].kind in (TK_NEWLINE, TK_INDENT, TK_DEDENT):
+            last -= 1
+        return self._pos_tokens(_ClassDef(
             name=name, bases=bases, body=body, decorators=list(decorators), line=kw.line,
             type_params=type_params,
-        )
+        ), start, last)
 
     def _parse_type_parameters(self) -> list:
         if not self._accept(TK_OP, "["):

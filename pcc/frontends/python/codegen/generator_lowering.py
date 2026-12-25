@@ -10,6 +10,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.builtin_function_values import ASYNC_GENERATOR_HELPER, walrus_target_names
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
+from pcc.frontends.python.class_body_statements import is_run_function
 from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
@@ -340,7 +341,10 @@ def function_qualname(host, fd, class_info) -> str:
     its source name."""
     hoisted = getattr(host, "_hoisted_qualnames", {})
     if class_info is not None and fd.name not in hoisted:
-        return (hoisted.get(class_info.name) or class_info.name) + "." + public_method_name(_source_name(fd))
+        class_qualname = hoisted.get(class_info.name) or class_info.name
+        if is_run_function(fd):
+            return class_qualname
+        return class_qualname + "." + public_method_name(_source_name(fd))
     return hoisted.get(fd.name) or _source_name(fd)
 
 

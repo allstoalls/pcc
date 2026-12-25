@@ -3778,8 +3778,10 @@ class UserFunctionLoweringMixin:
                 borrowed_values.add(index)
         fn_obj = self._emit_native_func_value(name, name, fn, ())
         self._set_decorated_function_annotate(fn_obj, ast_func_def)
+        definition_span = self.module.source_span
         for index in reversed(range(len(decorators))):
             dec = decorators[index]
+            self.module.source_span = dec.span
             if index in factories:
                 decorator_callable = factories[index]
                 apply_args = self.builder.call(
@@ -3831,6 +3833,7 @@ class UserFunctionLoweringMixin:
                 ),
                 kwargs=(),
             )
+        self.module.source_span = definition_span
         return fn_obj
 
     def _emit_decorated_user_function_call(

@@ -721,6 +721,25 @@ def _populate_static_native_exports_1(out):
             (("dyn",), ("dyn",)),
             (_export_arg("host", ("dyn",)), _export_arg("token", ("dyn",))),
         ),
+        "enter_class_body_frame": _function_export(
+            ("dyn",),
+            (("dyn",), ("str",), ("dyn",)),
+            (_export_arg("host", ("dyn",)), _export_arg("name", ("str",)), _export_arg("span", ("dyn",))),
+        ),
+        "leave_class_body_frame": _function_export(
+            ("none",),
+            (("dyn",), ("dyn",)),
+            (_export_arg("host", ("dyn",)), _export_arg("saved", ("dyn",))),
+        ),
+        "delegate_class_frame": _function_export(
+            ("dyn",), (("dyn",),), (_export_arg("host", ("dyn",)),),
+        ),
+        "class_frame_follows": _function_export(
+            ("bool",), (("dyn",),), (_export_arg("host", ("dyn",)),),
+        ),
+        "class_body_frame_name": _function_export(
+            ("str",), (("dyn",),), (_export_arg("host", ("dyn",)),),
+        ),
     }
     out["pcc.ir.ir"] = {
         "IRBuilder_current_instruction_count": _function_export(
