@@ -49,6 +49,19 @@ def test_cpp_directory_requires_exactly_one_semantic_entry(tmp_path, sources, di
         collect_translation_units(str(tmp_path))
 
 
+@pytest.mark.parametrize("argv", ["char**argv", "const char**argv",
+                                    "char*argv[]", "const char*argv[]"])
+def test_cpp_directory_discovers_parameterized_global_main(tmp_path, argv):
+    helper = tmp_path / "a.cpp"
+    entry = tmp_path / "b.cpp"
+    helper.write_text("namespace N {int main(int a,int b){return a+b;}}")
+    entry.write_text("int main(int argc," + argv + "){return argc;}")
+    units, base = collect_translation_units(str(tmp_path))
+    assert [unit.name for unit in units] == ["a.cpp", "b.cpp"]
+    assert [unit.source for unit in units] == [helper.read_text(), entry.read_text()]
+    assert base == str(tmp_path)
+
+
 def test_original_tinyxml2_upstream_tus_are_selected_without_source_edits(tmp_path):
     fixture = load_project(variant='upstream-tests')
     paths = materialize_project(fixture, tmp_path/'source')
