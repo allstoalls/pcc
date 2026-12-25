@@ -1531,3 +1531,10 @@ actual original Go `countGeneric` body through ordinary typed range
 lowering, using one proved borrowed live full-owner parameter, not a
 manufactured slice header. That is not general slice aliases/subviews or
 full original bytealg, bytes, strings, or math/bits qualification.
+
+The original selected Go 1.27.3 `internal/bytealg.Equal` returns
+`string(a) == string(b)`. The exact immediate equality over separately
+owned initialized full byte slices (or nil) uses the unchanged owned
+Compare result equal to zero. Neither conversion creates or escapes a
+string. This does not admit arbitrary slice-to-string conversions,
+aliases, subviews, runtime `memequal` or complete package support.

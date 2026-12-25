@@ -275,3 +275,62 @@ def test_locked_full_byte_count_ordinary_native(tmp_path, monkeypatch):
     assert (first.returncode,first.stdout,first.stderr)==(0,b"",b"")
     for row,error in zip(bad,(b"makeslice: len out of range",b"index out of range [1] with length 1",b"index out of range [-1]")):
         assert (row.returncode,row.stdout,row.stderr)==(2,b"",b"panic: runtime error: "+error+b"\n")
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group(name="java-managed-reference")
+@pytest.mark.pcc_gate(probe=lambda: bool(os.environ.get("PCC_RUNTIME_ARCHIVE")) and
+                      (os.environ.get("PCC_CI_REQUIRE_JAVA_MANAGED_INPUT")=="1" or bool(os.environ.get("PCC_JAVA_MANAGED_OBJECT"))) and
+                      sys.platform=="linux" and platform.machine()=="x86_64")
+def test_exact_full_byte_equal_ordinary_native(tmp_path, monkeypatch):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from pcc.frontends.go.lowering import function_symbol
+    from scripts.ci_validation_java_managed import object_identity
+    from tests.go.test_go_byte_equal import EQUAL_CONSUMER,EQUAL_NIL_LEFT,EQUAL_NIL_RIGHT,EQUAL_NIL_BOTH,EQUAL_SOURCE_SHA256,compile_equal_component
+    from tests.owned_runtime_c_fixture import admitted_runtime
+    archive=admitted_runtime();selected=Path(os.environ["PCC_JAVA_MANAGED_OBJECT"]).resolve(strict=True)
+    identity=object_identity(ROOT,selected.parent)
+    local=tmp_path/selected.name;local.write_bytes(selected.read_bytes())
+    assert hashlib.sha256(local.read_bytes()).hexdigest()==identity["sha256"]
+    names=("ObserveEqual","ObserveEqualNilLeft","ObserveEqualNilRight","ObserveEqualNilBoth")
+    sources=(EQUAL_CONSUMER,EQUAL_NIL_LEFT,EQUAL_NIL_RIGHT,EQUAL_NIL_BOTH)
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    binaries=[];object_hashes={};native=None
+    with monkeypatch.context() as denied:
+        def forbidden(*args,**kwargs):
+            pytest.fail("ordinary Go Equal attempted an external compiler")
+        denied.setattr(subprocess,"Popen",forbidden)
+        for mode,(name,source) in enumerate(zip(names,sources)):
+            module,symbol,make,make_obj,compare,compare_obj=compile_equal_component(source,function=name)
+            path=tmp_path/(name+".o");path.write_bytes(emit_owned_object(str(module),TARGET))
+            object_hashes[path.name]=digest(path.read_bytes())
+            if native is None:
+                native=(make,make_obj,compare,compare_obj)
+                for binding,payload,native_name in ((make,make_obj,"MAKE"),(compare,compare_obj,"COMPARE")):
+                    assert digest(payload)==binding.object_sha256
+                    obj=tmp_path/(native_name+".o");obj.write_bytes(payload);object_hashes[obj.name]=digest(payload)
+            else:
+                assert native==(make,make_obj,compare,compare_obj)
+            assert compare.object_sha256=="60e046563c898778d5775d901f0878ccd308190f83810b33390f9f9147a84b6b"
+            equal=function_symbol("Equal","internal/bytealg")
+            fixture=Path(__file__).with_name("fixtures")/"go_full_byte_equal.c"
+            evaluator=CEvaluator(backend="self",target_triple=TARGET)
+            units=evaluator.compile_translation_units([TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
+                use_system_cpp=False,use_compile_cache=False,cpp_args=["-DPCC_EQUAL_MODE="+str(mode),"-DOBSERVE="+symbol,
+                    "-DMAKE="+make.symbol,"-DEQUAL="+equal],
+                include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            executable=tmp_path/name
+            evaluator.emit_executable(units,str(executable),link_args=[str(path),str(tmp_path/"MAKE.o"),
+                str(tmp_path/"COMPARE.o"),str(local),str(archive)])
+            binaries.append(executable)
+    results=[subprocess.run([str(binary)],capture_output=True,timeout=10) for binary in binaries]
+    assert object_identity(ROOT,selected.parent)==identity
+    (tmp_path/"equal-native-observation.json").write_text(json.dumps({
+        "objects":object_hashes,"original_source":EQUAL_SOURCE_SHA256,
+        "compare_source_sha256":compare.source_sha256,"compare_assembly_sha256":compare.assembly_sha256,
+        "consumer_sha256":[digest(source.encode()) for source in sources],"runtime_sha256":digest(archive.read_bytes()),
+        "companion":identity,"binaries":{path.name:digest(path.read_bytes()) for path in binaries},
+        "results":[{"status":row.returncode,"stdout":row.stdout.hex(),"stderr":row.stderr.hex()} for row in results]},indent=2))
+    assert all((row.returncode,row.stdout,row.stderr)==(0,b"",b"") for row in results),results

@@ -241,6 +241,7 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
             managed_byte_binding = verify_bytealg_source_binding(
                 units, instance.logical, instance.native_functions, target_triple)
         managed_compare_binding = None
+        managed_byte_equal = None
         native_cmpstring_binding = component_cmpstring
         native_count_bindings = component_count
         managed_count_fallback = None
@@ -263,6 +264,15 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                 raise ValueError("managed byte compare requires its exact original normal instance")
             managed_compare_binding = verify_compare_source_binding(
                 units, instance.logical, compare_owners, target_triple, instance.native_assembly)
+        if managed_compare_binding is not None:
+            from pcc.frontends.go.byte_equal import EQUAL_SOURCE, COMPARE_SOURCE, checked_byte_equal
+            equal_units = [source.encode() for name, source in units if name == EQUAL_SOURCE]
+            if equal_units:
+                compare_units = [source.encode() for name, source in units if name == COMPARE_SOURCE]
+                if len(equal_units) != 1 or len(compare_units) != 1:
+                    raise ValueError("Equal requires exact original selected source pair")
+                managed_byte_equal = checked_byte_equal(program, equal_units[0], compare_units[0],
+                    instance.native_assembly, target=target_triple, compare=managed_compare_binding)
         if instances is not None and "abigen_runtime_cmpstring" in instance.native_functions:
             from pcc.frontends.go.native_cmpstring import verify_cmpstring_source_binding
             if path != instance.logical:
@@ -284,7 +294,8 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                             managed_compare_binding=managed_compare_binding,
                             native_cmpstring_binding=native_cmpstring_binding,
                             native_count_bindings=native_count_bindings,
-                            managed_count_fallback=managed_count_fallback)
+                            managed_count_fallback=managed_count_fallback,
+                            managed_byte_equal=managed_byte_equal)
         if owned:
             analyzer.owned_surface = frozenset(
                 [dtype.token.text for dtype in program.types] + [function.token.text for function in program.functions]
@@ -373,6 +384,7 @@ def link_object_symbols(programs, analyzed):
                     or definition.native_cmpstring_binding is not None
                     or definition.native_count_binding is not None
                     or definition.managed_count_fallback is not None
+                    or definition.managed_byte_equal is not None
                     or lowered(function) != lowered(definition)):
                 raise UnsupportedGo(function.link_directive.token, "go.unsupported.linkname-directives",
                                     "linkname declaration " + function.token.text

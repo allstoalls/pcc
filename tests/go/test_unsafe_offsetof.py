@@ -275,9 +275,11 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
         analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
     # Both bodyless owners and the exact ordinary read-only Count fallback
     # now have their source-bound contracts. Do not qualify arbitrary slices.
+    # The exact ordinary Equal body now has its checked full-byte fusion;
+    # the next external owner remains a strict separate unsupported obligation.
     assert (after_count.value.filename, after_count.value.line, after_count.value.column) == (
-        "src/internal/bytealg/equal_generic.go", 14, 17), str(after_count.value)
-    assert after_count.value.code == "go.unsupported.slice-storage", str(after_count.value)
+        "src/internal/bytealg/equal_native.go", 18, 6), str(after_count.value)
+    assert after_count.value.code == "go.unsupported.external-function-owner", str(after_count.value)
 
     # The untouched upstream package that declares the unsafe.Pointer headers
     # passes: it declares the records and stores none of them.

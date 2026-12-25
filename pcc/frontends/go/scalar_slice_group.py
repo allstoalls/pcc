@@ -512,6 +512,14 @@ def compile_ordinary_scalar_slice_consumer(producer_units, consumer_units, *,
         return compile_full_byte_count_consumer(producer_units, consumer_units,
             producer_path=producer_path, function_name=function_name, target=target_triple,
             native=native, assembly=native_count_assembly)
+    if native_assembly:
+        from .byte_equal import EQUAL_SOURCE
+        producer_units = tuple(producer_units)
+        if any(name == EQUAL_SOURCE for name, _ in producer_units):
+            from .byte_equal_group import compile_full_byte_equal_consumer
+            return compile_full_byte_equal_consumer(producer_units, consumer_units,
+                producer_path=producer_path, function_name=function_name, target=target_triple,
+                native=native, assembly=native_assembly)
     if native_assembly or any(binding.parameter_carrier for binding in native.values()):
         from .byte_compare_group import compile_full_byte_compare_consumer
         return compile_full_byte_compare_consumer(producer_units, consumer_units,

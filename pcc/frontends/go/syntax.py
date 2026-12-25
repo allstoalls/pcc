@@ -415,6 +415,7 @@ class Function:
     native_cmpstring_binding: object = None
     native_count_binding: object = None
     managed_count_fallback: object = None
+    managed_byte_equal: object = None
     bounded_byte_proof: object = None
 
 
