@@ -22,14 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
     "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 2, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 2, "anonymous_union_defaults": 2, "array_references": 4, "assignment_functions": 4,
-    "assignment_lvalues": 5, "assignment_operands": 5, "assignment_order": 6, "atomic_header": 3,
+    "assignment_lvalues": 5, "assignment_operands": 7, "assignment_order": 6, "atomic_header": 7,
     "base_tail_padding": 1, "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
     "callback_template_signatures": 2, "chrono_header": 2, "class_arrays": 1, "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
     "class_parameters": 7, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
     "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 5, "class_temporaries": 10, "class_values": 18, "comma_expressions": 1, "common_type": 1, "completed_lifetime_rows": 7, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
     "constant_evaluation": 5, "constant_namespace_objects": 1, "constant_packs": 2, "constant_static_members": 4, "constant_tables": 2, "constexpr_member_functions": 14,
-    "constructor_templates": 8, "conversion_functions": 13, "conversion_templates": 2, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
+    "constructor_templates": 8, "conversion_functions": 15, "conversion_templates": 2, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deduced_results": 3, "default_member_initializer_classes": 1, "deleted_functions": 1, "deleting_destructors": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
     "dependent_template_bases": 2, "dependent_value_parameters": 2, "derived_class_values": 1, "dollar_identifiers": 1, "dynamic_initialization": 1,
     "dynamic_types": 2, "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
@@ -166,7 +166,7 @@ def cpp_darwin_rows():
     registry = json.loads(run.REFERENCES.read_text())["functions"]
     rows = []
     counts = {"deferred_construction_proofs": 3, "mixed_static_overloads": 4,
-              "protected_base_constructors": 5, "static_data_members": 10, "static_member_arrays": 7}
+              "protected_base_constructors": 5, "static_data_members": 11, "static_member_arrays": 7}
     native_name = "test_programs_run_natively_with_owned_compile_assemble_and_link"
     assert {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests/cpp").glob("test_*.py")
             if "cpp-darwin-native" in path.read_text()} == {
@@ -398,10 +398,10 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 881 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 934 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 890 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 943 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 378
-    assert sum(entry["lane"] == "reference" for entry in reference) == 17
+    assert sum(entry["lane"] == "reference" for entry in reference) == 18
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}
     assert len(with_reference) == 11

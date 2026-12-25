@@ -18,7 +18,7 @@ denotes. A reference to a type that is not const binds to that object itself
 Itanium ABI 5.1.5.3 names a conversion function `cv <type>`.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import complete_if_defined, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.sema import Scope, Symbol
@@ -191,6 +191,7 @@ def _callable(source):
     """The declared functions that this object can call, each with the rank of its object parameter."""
     if not is_class_type(source) or volatile_qualified(source):
         return []
+    complete_if_defined(source)
     constant = const_qualified(source)
     return [(function, int(function.method_const and not constant)) for function in _declared(source)
             if function.method_const or not constant]
@@ -275,7 +276,7 @@ def referent(parser, expression, reference, coord, *, direct=False):
 def _known(parser, dtype):
     """Whether the frontend sees each conversion of this class, so that finding none is an error."""
     from pcc.frontends.cpp.references import ordinary_class_result_context
-    owner = unqualified(dtype)
+    owner = complete_if_defined(dtype)
     return owner.definition is not None and owner.closure is None and ordinary_class_result_context(parser)
 
 
@@ -331,7 +332,7 @@ def converted(parser, expression, destination, coord, *, direct=False):
     stays as it is. So does a value that the class `destination` takes itself.
     The standard conversion to `destination` is left to the caller.
     """
-    if (not is_class_type(expression.dtype) or destination == "void" or not _known(parser, expression.dtype)):
+    if not is_class_type(expression.dtype) or destination == "void" or not _known(parser, expression.dtype):
         return expression
     if is_class_type(destination):
         return _converted_class(parser, expression, unqualified(destination), coord, direct)

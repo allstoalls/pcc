@@ -1022,7 +1022,8 @@ Integral constants use two's complement: `1 << 31`, `~0`, `-8 >> 1` and
 eight bytes, with `load`, `store`, `exchange`, the compare-exchange and `fetch_`
 functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
-least as strong as the order the caller names. The operators of `std::atomic`,
+least as strong as the order the caller names. The conversion, assignment and arithmetic
+operators work, for pointers too ([tests](../tests/cpp/test_cpp_atomic_header.py)). Volatile atomics,
 `atomic_flag`, floating-point and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
 
 `<functional>` has `std::function` (`__pcc_function.h`), `std::invoke`, `reference_wrapper`,

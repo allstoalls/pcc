@@ -265,8 +265,8 @@ class DeclaratorParser:
             name, chunks = None, []
         else:
             name = parse_qualified_name(self.cursor, self.parse_identifier)
-            if self.on_name is not None:
-                self.on_name(name)
+            if self.on_name is not None and self.on_name(name) is False:
+                self.parse_functions = False  # It names an object, so a `(` starts its initializer.
             chunks = []
         if plain_only and (name.global_scope or len(name.parts) != 1):
             _unsupported("qualified-names", name.tokens[0])

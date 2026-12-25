@@ -24,7 +24,7 @@ from pcc.frontends.cpp.classes import ClassType, is_class_type
 from pcc.frontends.cpp.constants import not_constant, operands_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, ReferenceType, array_type, function_type, pointer_type, unqualified,
+    ConstType, ReferenceType, array_type, function_type, is_enum_type, pointer_type, unqualified,
 )
 
 
@@ -439,6 +439,11 @@ def assign_list(parser, lhs, coord):
     return assign(parser, lhs, temporary(parser, owner, coord), coord)
 
 
+def _scalar(parser, dtype):
+    dtype = unqualified(dtype)
+    return parser.types.arithmetic_operand(dtype) or is_enum_type(dtype)
+
+
 def _user_assignment(parser, lhs, rhs, coord):
     """[expr.ass]/1, [over.ass]. Capture the RHS before evaluating the receiver."""
     from pcc.frontends.cpp.inheritance import derived_to_base
@@ -455,10 +460,10 @@ def _user_assignment(parser, lhs, rhs, coord):
     # object. bind() checks access and cv before projecting the base subobject.
     denoted = rhs if rhs.xvalue_object is None else rhs.xvalue_object
     copied = denoted.lvalue and (unqualified(rhs.dtype) is owner or derived_to_base(rhs.dtype, owner))
-    scalar = not copied and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+    scalar = not copied and _scalar(parser, rhs.dtype)
     if not copied and is_class_type(rhs.dtype):
         rhs = _assigned_scalar(parser, lhs, rhs, coord)
-        scalar = rhs is not None and parser.types.arithmetic_operand(unqualified(rhs.dtype))
+        scalar = rhs is not None and _scalar(parser, rhs.dtype)
         if rhs is None:
             return None
     if not copied and not scalar:

@@ -51,6 +51,10 @@ PROGRAMS = (
     ('namespace-string-pointer', (('s.cpp', 'const char* p="*";int cpp_test_entry(){return p[0];}'),)),
     # Former unsupported row (below), completed with an entry.
     ('declaration-without-odr-use', (('s.cpp', 'struct S{static int value;};int cpp_test_entry(){return 42;}'),)),
+    ('parenthesized-initializers', (('s.cpp',
+     'constexpr unsigned short N=20;struct M{static unsigned short next;static int plain;static const char* text;'
+     'static int f(int);};unsigned short M::next(N);int M::plain(N+2);const char* M::text("ab");'
+     "int M::f(int n){return n;}int cpp_test_entry(){return M::f(M::next++)+M::plain+M::text[1]-'b'+(M::next!=21);}"),)),
 )
 # Formerly pinned as cpp.unsupported.static-data-members by
 # test_cpp_class_semantics (and its execution twin) and test_cpp_static_members.

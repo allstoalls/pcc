@@ -91,6 +91,15 @@ def is_class_type(dtype):
     return isinstance(unqualified(dtype), ClassType)
 
 
+def complete_if_defined(dtype, coord=None):
+    """The class, complete if its template has a definition ([temp.inst]/2)."""
+    owner = unqualified(dtype)
+    if (getattr(owner, "complete_layout", None) is not None and getattr(owner, "layout_state", None) == "incomplete"
+            and owner.layout_pattern.members is not None):
+        owner.complete_layout(coord)
+    return owner
+
+
 def require_complete(dtype, coord):
     """Require an object type to be complete, without completing pointees."""
     dtype = unqualified(dtype)

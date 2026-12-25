@@ -6,11 +6,8 @@
  * parameter has no constant value there, so the operation is sequentially
  * consistent, which satisfies every weaker order.
  *
- * The overloads for volatile objects, the conversion, assignment and
- * arithmetic operators, pointer arithmetic,
- * atomic_flag and the specializations for other types
- * are not provided, so a use of them is diagnosed. The exception specifications are
- * absent: the frontend has no noexcept operator that could observe them.
+ * The overloads for volatile objects, atomic_flag and the specializations for
+ * other types are not provided, so a use of them is diagnosed.
  */
 #ifndef PCC_OWNED_CPP_ATOMIC
 #define PCC_OWNED_CPP_ATOMIC
@@ -27,33 +24,90 @@ typedef enum memory_order {
 template<class T>
 struct atomic {
   typedef T value_type;
+  typedef T difference_type;
   static constexpr bool is_always_lock_free = true;
 
   atomic() = default;
   constexpr atomic(T __desired) noexcept : __value(__desired) {}
-  bool is_lock_free() const { return true; }
-  void store(T __desired, memory_order __order = memory_order_seq_cst) { __atomic_store_n(&__value, __desired, __order); }
-  T load(memory_order __order = memory_order_seq_cst) const { return __atomic_load_n(&__value, __order); }
-  T exchange(T __desired, memory_order __order = memory_order_seq_cst) { return __atomic_exchange_n(&__value, __desired, __order); }
-  bool compare_exchange_strong(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) {
+  /* An atomic object cannot be copied. */
+  atomic(const atomic &) = delete;
+  atomic &operator=(const atomic &) = delete;
+
+  bool is_lock_free() const noexcept { return true; }
+  void store(T __desired, memory_order __order = memory_order_seq_cst) noexcept { __atomic_store_n(&__value, __desired, __order); }
+  T load(memory_order __order = memory_order_seq_cst) const noexcept { return __atomic_load_n(&__value, __order); }
+  T exchange(T __desired, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_exchange_n(&__value, __desired, __order); }
+  bool compare_exchange_strong(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
     return __atomic_compare_exchange_n(&__value, &__expected, __desired, false, __order, __order);
   }
-  bool compare_exchange_weak(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) {
+  bool compare_exchange_weak(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
     return __atomic_compare_exchange_n(&__value, &__expected, __desired, true, __order, __order);
   }
 
-  T fetch_add(T __operand, memory_order __order = memory_order_seq_cst) { return __atomic_fetch_add(&__value, __operand, __order); }
-  T fetch_sub(T __operand, memory_order __order = memory_order_seq_cst) { return __atomic_fetch_sub(&__value, __operand, __order); }
-  T fetch_and(T __operand, memory_order __order = memory_order_seq_cst) { return __atomic_fetch_and(&__value, __operand, __order); }
-  T fetch_or(T __operand, memory_order __order = memory_order_seq_cst) { return __atomic_fetch_or(&__value, __operand, __order); }
-  T fetch_xor(T __operand, memory_order __order = memory_order_seq_cst) { return __atomic_fetch_xor(&__value, __operand, __order); }
+  T fetch_add(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_fetch_add(&__value, __operand, __order); }
+  T fetch_sub(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_fetch_sub(&__value, __operand, __order); }
+  T fetch_and(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_fetch_and(&__value, __operand, __order); }
+  T fetch_or(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_fetch_or(&__value, __operand, __order); }
+  T fetch_xor(T __operand, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_fetch_xor(&__value, __operand, __order); }
+
+  /* An operator yields the value and not a reference. The arithmetic ones give the new value. */
+  operator T() const noexcept { return load(); }
+  T operator=(T __desired) noexcept { store(__desired); return __desired; }
+  T operator++() noexcept { return __atomic_add_fetch(&__value, T(1), __ATOMIC_SEQ_CST); }
+  T operator--() noexcept { return __atomic_sub_fetch(&__value, T(1), __ATOMIC_SEQ_CST); }
+  T operator++(int) noexcept { return fetch_add(T(1)); }
+  T operator--(int) noexcept { return fetch_sub(T(1)); }
+  T operator+=(T __operand) noexcept { return __atomic_add_fetch(&__value, __operand, __ATOMIC_SEQ_CST); }
+  T operator-=(T __operand) noexcept { return __atomic_sub_fetch(&__value, __operand, __ATOMIC_SEQ_CST); }
+  T operator&=(T __operand) noexcept { return __atomic_and_fetch(&__value, __operand, __ATOMIC_SEQ_CST); }
+  T operator|=(T __operand) noexcept { return __atomic_or_fetch(&__value, __operand, __ATOMIC_SEQ_CST); }
+  T operator^=(T __operand) noexcept { return __atomic_xor_fetch(&__value, __operand, __ATOMIC_SEQ_CST); }
 
  private:
-  /* An atomic object cannot be copied. */
-  atomic(const atomic &);
-  atomic &operator=(const atomic &);
-
   T __value;
+};
+
+/* [atomics.types.pointer]: the arithmetic counts objects. The builtins count bytes of the address. */
+template<class T>
+struct atomic<T *> {
+  typedef T *value_type;
+  typedef ptrdiff_t difference_type;
+  static constexpr bool is_always_lock_free = true;
+
+  atomic() = default;
+  constexpr atomic(T *__desired) noexcept : __value(__desired) {}
+  atomic(const atomic &) = delete;
+  atomic &operator=(const atomic &) = delete;
+
+  bool is_lock_free() const noexcept { return true; }
+  void store(T *__desired, memory_order __order = memory_order_seq_cst) noexcept { __atomic_store_n(&__value, __desired, __order); }
+  T *load(memory_order __order = memory_order_seq_cst) const noexcept { return __atomic_load_n(&__value, __order); }
+  T *exchange(T *__desired, memory_order __order = memory_order_seq_cst) noexcept { return __atomic_exchange_n(&__value, __desired, __order); }
+  bool compare_exchange_strong(T *&__expected, T *__desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return __atomic_compare_exchange_n(&__value, &__expected, __desired, false, __order, __order);
+  }
+  bool compare_exchange_weak(T *&__expected, T *__desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return __atomic_compare_exchange_n(&__value, &__expected, __desired, true, __order, __order);
+  }
+
+  T *fetch_add(ptrdiff_t __count, memory_order __order = memory_order_seq_cst) noexcept {
+    return reinterpret_cast<T *>(__atomic_fetch_add(reinterpret_cast<uintptr_t *>(&__value), __count * sizeof(T), __order));
+  }
+  T *fetch_sub(ptrdiff_t __count, memory_order __order = memory_order_seq_cst) noexcept {
+    return reinterpret_cast<T *>(__atomic_fetch_sub(reinterpret_cast<uintptr_t *>(&__value), __count * sizeof(T), __order));
+  }
+
+  operator T *() const noexcept { return load(); }
+  T *operator=(T *__desired) noexcept { store(__desired); return __desired; }
+  T *operator++() noexcept { return fetch_add(1) + 1; }
+  T *operator--() noexcept { return fetch_sub(1) - 1; }
+  T *operator++(int) noexcept { return fetch_add(1); }
+  T *operator--(int) noexcept { return fetch_sub(1); }
+  T *operator+=(ptrdiff_t __count) noexcept { return fetch_add(__count) + __count; }
+  T *operator-=(ptrdiff_t __count) noexcept { return fetch_sub(__count) - __count; }
+
+ private:
+  T *__value;
 };
 
 using atomic_bool = atomic<bool>;
@@ -88,8 +142,8 @@ template<class T> inline T atomic_load_explicit(const atomic<T> *__object, memor
 template<class T> inline void atomic_store(atomic<T> *__object, typename atomic<T>::value_type __desired) { __object->store(__desired); }
 template<class T> inline void atomic_store_explicit(atomic<T> *__object, typename atomic<T>::value_type __desired, memory_order __order) { __object->store(__desired, __order); }
 template<class T> inline T atomic_exchange(atomic<T> *__object, typename atomic<T>::value_type __desired) { return __object->exchange(__desired); }
-template<class T> inline T atomic_fetch_add(atomic<T> *__object, typename atomic<T>::value_type __operand) { return __object->fetch_add(__operand); }
-template<class T> inline T atomic_fetch_sub(atomic<T> *__object, typename atomic<T>::value_type __operand) { return __object->fetch_sub(__operand); }
+template<class T> inline T atomic_fetch_add(atomic<T> *__object, typename atomic<T>::difference_type __operand) { return __object->fetch_add(__operand); }
+template<class T> inline T atomic_fetch_sub(atomic<T> *__object, typename atomic<T>::difference_type __operand) { return __object->fetch_sub(__operand); }
 
 inline void atomic_thread_fence(memory_order __order) { __atomic_thread_fence(__order); }
 inline void atomic_signal_fence(memory_order __order) { __atomic_signal_fence(__order); }

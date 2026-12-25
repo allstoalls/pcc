@@ -1881,6 +1881,8 @@ class CppParser:
                 member_parameter_scope(parameter_scope, parent, member_owner)
             else:
                 parameter_scope.parent = member_owner.scope
+            member = member_owner.scope.names.get(name.parts[-1])
+            return None if template_parameters else not getattr(member, "static_data_member", False)
 
         variadic = []
         default_arguments = []

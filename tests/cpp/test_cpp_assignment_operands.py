@@ -136,6 +136,15 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('from-enumerations', 3540566, r'''
+enum class Kind : char { a = 3, b = 5 }; enum Plain { c = 4 }; struct Tag { int k; Tag &operator=(Kind v) { k = int(v); return *this; } Tag &operator=(int v) { k = v * 10; return *this; } }; struct Holds { Kind v; Holds(Kind x) : v(x) {} }; struct From { operator Kind() const { return Kind::b; } }; struct Only { int k; Only &operator=(const Kind &v) { k = int(v) + 1; return *this; } };
+int cpp_test_entry() { Tag t; int r; t = Kind::a; r = t.k; const Kind held = Kind::b; t = held; r = r * 10 + t.k; t = c; r = r * 100 + t.k; Holds h(Kind::a); h = Kind::b; r = r * 10 + int(h.v); From f; Only o; o = f; r = r * 10 + o.k; (o = Kind::a) = Kind::b; return r * 10 + o.k; }
+'''),
+    ('static-objects', 8216, r'''
+struct S { S() noexcept; ~S() = default; S(const S &o) noexcept = default; S &operator=(const S &o) noexcept = default; S &operator=(S &&o) noexcept = default; S(S &&o) noexcept = default; S &operator=(int k) noexcept { a = k; return *this; } template <class T> static S make() { return S((unsigned short)sizeof(T)); } int twice() const { return a * 2; } private: explicit S(unsigned short k) noexcept : a(k) {} unsigned short a; };
+inline S::S() noexcept : a(7) {} namespace n { static auto kept = ::S::make<int>(); static auto doubled = kept.twice(); static auto other = S::make<long>(); void set(::S s) { kept = s; doubled = kept.twice(); } const S get() { return kept; } }
+int cpp_test_entry() { int r = n::doubled; n::set(S::make<char>()); r = r * 10 + n::doubled; n::set(n::other); return r * 100 + n::get().twice(); }
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

@@ -383,7 +383,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
     if symbol.thread_local != (thread is not None):
         raise CppDiagnostic("cpp.conflicting-object-type",
                             "declarations of a static data member must agree on thread_local", coord)
-    if getattr(symbol, "in_class_constant", False) and parser._peek().value in ("=", "{"):
+    if getattr(symbol, "in_class_constant", False) and parser._peek().value in ("=", "{", "("):
         raise CppDiagnostic("cpp.redefinition", "this static data member has its initializer in the class", coord)
     if symbol.defined:
         raise CppDiagnostic("cpp.redefinition", "static data member has more than one definition", coord)
@@ -400,7 +400,8 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
             from pcc.frontends.cpp.inline_variables import define_member
             return define_member(parser, symbol, dtype, inline, coord)
         else:
-            init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in ("=", "{"), False, coord)
+            starts = ("=", "{") if array_type(dtype) or is_class_type(dtype) else ("=", "{", "(")
+            init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in starts, False, coord)
     finally:
         parser.scope = previous
     if parser._peek().value == ",":
