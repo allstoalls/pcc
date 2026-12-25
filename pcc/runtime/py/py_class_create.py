@@ -309,6 +309,7 @@ _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
 _FIELDS_OPEN = 1024
 _FIELDS_MOVED = 2048
+_BASES_OPEN = 4096
 _ATTR_RES_METHOD = 2
 _ATTR_RES_DATA_DESCRIPTOR = 5
 # abc: an ABCMeta-managed class (``metaclass=ABCMeta``, or any class deriving
@@ -400,6 +401,15 @@ def _class_list_remove(cls) -> None:
                 (count - place - 1) * C_POINTER_SIZE)
         store_i64(global_addr("pcc_class_list_count"), 0, count - 1)
     pcc_py_gc_minor_graph_unlock()
+
+
+@c_abi_export("pcc_class_enter_list_last")
+def _class_enter_list_last(cls) -> int:
+    pcc_py_gc_minor_graph_lock()
+    _class_list_remove(cls)
+    status: int = _class_list_add(cls)
+    pcc_py_gc_minor_graph_unlock()
+    return status
 
 
 @c_abi_export("py_class_dealloc")
@@ -629,6 +639,7 @@ def _class_construct_equal(roots, borrowed, sequence: int, index: int) -> int:
     return result
 
 
+@c_abi_export("pcc_class_note_described_fields")
 def _class_note_described_fields(cls) -> None:
     """Mark a new class when a base holds a data descriptor for its field."""
     names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
@@ -942,34 +953,37 @@ def _names_position(names, count: int, name) -> int:
     return -1
 
 
+@c_abi_export("pcc_class_fields_may_move")
 def _fields_may_move(base, layout, layout_n: int) -> int:
     """Whether every compiled method of ``base`` finds its fields in
     ``layout``: those of a class that py_class_mark_open_fields has not marked
-    address them by position."""
+    address them by position. 2 when some field is elsewhere or not there."""
+    result: int = 1
     n_mro: int = load_i32(base, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(base, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
     while index < n_mro:
         owner = pcc_gc_load_ptr(base, ptr_add(mro, index * C_POINTER_SIZE))
-        if (load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_OPEN) == 0:
-            names = load_ptr(owner, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
-            count: int = load_i32(owner, PYCLASSOBJECT_N_FIELDS_OFFSET)
-            position: int = 0
-            while position < count:
-                if _names_position(layout, layout_n, load_ptr(names, position * C_POINTER_SIZE)) != position:
+        names = load_ptr(owner, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+        count: int = load_i32(owner, PYCLASSOBJECT_N_FIELDS_OFFSET)
+        position: int = 0
+        while position < count:
+            if _names_position(layout, layout_n, load_ptr(names, position * C_POINTER_SIZE)) != position:
+                if (load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_OPEN) == 0:
                     return 0
-                position = position + 1
+                result = 2
+            position = position + 1
         index = index + 1
-    return 1
+    return result
 
 
 def _class_note_layout(cls, moved: int) -> None:
     """``cls`` was laid out by _runtime_bases_layout: its own methods find
-    fields by name, and with ``moved`` its instances keep a field of a base
-    elsewhere than the base's own instances do."""
-    marks: int = _FIELDS_OPEN
+    fields by name, no code knows its bases, and with ``moved`` its instances
+    keep a field of a base elsewhere than the base's own instances do."""
+    marks: int = _FIELDS_OPEN | _BASES_OPEN
     if moved != 0:
-        marks = _FIELDS_OPEN | _FIELDS_MOVED
+        marks = marks | _FIELDS_MOVED
         store_i32(global_addr("pcc_class_fields_moved"), 0, 1)
     atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, marks, "relaxed")
 
@@ -1179,6 +1193,7 @@ def py_class_type_flags(cls) -> int:
     return flags
 
 
+@c_abi_export("pcc_class_refuse_final_base")
 def _refuse_final_base(base) -> int:
     """-1 with CPython's TypeError when ``base`` is a builtin type without
     Py_TPFLAGS_BASETYPE."""
@@ -1211,18 +1226,32 @@ def _refuse_repeated_base(bases, index: int) -> int:
     return 0
 
 
-def _raise_mro_conflict(roots, n_bases: int) -> None:
-    """CPython's TypeError for bases that C3 cannot order."""
+def _raise_mro_conflict(roots, borrowed, seqs, nseqs: int) -> None:
+    """CPython's TypeError for bases that C3 cannot order. It names the next
+    class of every sequence that is not used up."""
     message = stack_alloc(200)
     length: int = _type_new_message_append(
         message, 0, cstr("Cannot create a consistent method resolution order (MRO) for bases "))
-    owners = pcc_gc_load_ptr(null(), ptr_add(roots, 8))
+    named: int = 0
     index: int = 0
-    while index < n_bases:
-        if index > 0:
-            length = _type_new_message_append(message, length, cstr(", "))
-        base = pcc_gc_load_ptr(owners, ptr_add(owners, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
-        length = _type_new_message_append(message, length, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+    while index < nseqs:
+        head: int = load_i32(seqs, index * 16 + 8)
+        if head < load_i32(seqs, index * 16 + 12):
+            _class_construct_pick(roots, borrowed, index, head)
+            known: int = 0
+            earlier: int = 0
+            while earlier < index:
+                head = load_i32(seqs, earlier * 16 + 8)
+                if head < load_i32(seqs, earlier * 16 + 12):
+                    if _class_construct_equal(roots, borrowed, earlier, head) != 0:
+                        known = 1
+                earlier = earlier + 1
+            if known == 0:
+                if named != 0:
+                    length = _type_new_message_append(message, length, cstr(", "))
+                base = pcc_gc_load_ptr(null(), borrowed)
+                length = _type_new_message_append(message, length, load_ptr(base, PYCLASSOBJECT_NAME_OFFSET))
+                named = 1
         index = index + 1
     store_i8(message, length, 0)
     py_raise_owned(py_exc_new(3, message))
@@ -1247,8 +1276,13 @@ def _class_mro_holds(cls, base) -> int:
 def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     # Fixed frames reuse ordinary tuple/slot contracts; class and MergeSeq
     # public layouts are unchanged. Inputs remain borrowed until copied.
+    # A class made with -1 fields only shows its order of resolution
+    # (py_class_bases.py). It never has instances, so it takes no type tag.
+    user_tag: int = PY_TYPE_INSTANCE
     if n_fields < 0:
         n_fields = 0
+    else:
+        user_tag = 0
     handles = _class_construct_input_roots(bases, n_bases)
     roots = stack_alloc(40)
     memset(roots, 0, 40)
@@ -1352,7 +1386,8 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
                 index = index + 1
         c = pcc_gc_load_ptr(null(), roots)
         store_ptr(c, PYCLASSOBJECT_FIELD_NAMES_OFFSET, copied_fields)
-    user_tag: int = _alloc_user_tag()
+    if user_tag == 0:
+        user_tag = _alloc_user_tag()
     if user_tag < PY_TYPE_NONE:
         _class_require_result(
             null(), cstr("class type tag allocation"),
@@ -1438,8 +1473,8 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
                             found = 1
                     pick = pick + 1
                 if found == 0:
+                    _raise_mro_conflict(roots, borrowed, seqs, nseqs)
                     free(seqs)
-                    _raise_mro_conflict(roots, n_bases)
                     return _class_construct_finish(roots, borrowed, 0)
                 _class_construct_tuple_set(roots, 24, borrowed, 0, tail_len)
                 tail_len = tail_len + 1
@@ -2120,6 +2155,7 @@ def _class_new_from_objects(metatype, name_obj, bases_obj, namespace, keywords):
     return pcc_gc_take_slot(output)
 
 
+@c_abi_export("pcc_class_instances_have_dict")
 def _instances_have_dict(base) -> int:
     """Whether the instances of ``base``, a class, have a ``__dict__``."""
     if (load_i32(base, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:

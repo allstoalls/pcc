@@ -56,6 +56,7 @@ from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_node_replace
 from pcc.frontends.python.enum_class_bodies import report_enum_members
 from pcc.frontends.python.intenum_classes import lower_intenum_classes
+from pcc.frontends.python.assigned_bases import lower_assigned_bases
 from pcc.frontends.python.rebound_definitions import lower_rebound_definitions
 from pcc.frontends.python.vthread_loop_lowering import lower_vthread_loops
 from pcc.frontends.python.vthread_scope_lowering import lower_vthread_scopes
@@ -2311,13 +2312,15 @@ def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) ->
     ``asyncio.run(..., loop_factory=vt.event_loop)``, a
     TypedDict class statement makes its class, a name of typing used as a
     value reads the run-time object, an enum class statement
-    reports its members, a definition whose name an import also binds gets a
-    name of its own, freestanding integer constants fold to their values, and a
+    reports its members, a class whose bases the program assigns gets them as
+    values, a definition whose name an import also binds gets a name of its
+    own, freestanding integer constants fold to their values, and a
     builtin named as a value (``f = len``) gets its Python wrapper before
     inference (freestanding and runtime-port modules have none). Every path
     that lifts a module for compilation must finish it here. ``star_names``
     are the names that its star imports can bind, ``replaced_names`` those of
-    its definitions that other modules assign.
+    its definitions that other modules assign, with the marks of
+    assigned_bases.py.
     """
     lifted = lower_vthread_scopes(lifted)
     lifted = lower_vthread_loops(lifted)
@@ -2326,6 +2329,7 @@ def finish_lifted_module(lifted: pa.Module, star_names=(), replaced_names=()) ->
     lifted = lower_namedtuple_classes(lifted)
     lifted = lower_intenum_classes(lifted)
     lifted = report_enum_members(lifted)
+    lifted = lower_assigned_bases(lifted, replaced_names)
     lifted = lower_rebound_definitions(lifted, star_names, replaced_names)
     if not _stream_timing_enabled():
         return inject_builtin_function_values(fold_module_int_constants(lifted))

@@ -1,11 +1,12 @@
 """The typing module that a running program reads.
 
-Compiled code does not read it: the compiler puts the objects that a module
+Compiled code seldom does: the compiler puts the objects that a module
 evaluates into that module (pcc/frontends/python/typing_values.py). Source
 that ``exec`` gets and ``getattr(typing, name)`` do, and find the same
 objects, each in the ``_typing*`` module that defines it. A program contains
-all of these when one of its modules imports typing and calls exec, eval or
-compile. Elsewhere a name whose module is missing raises ImportError.
+all of these when one of its modules imports typing and uses the module as a
+value or calls exec, eval or compile. Elsewhere a name whose module is missing
+raises ImportError.
 """
 
 TYPE_CHECKING = False
@@ -133,7 +134,7 @@ def __getattr__(name):
         found = _load(module)
     except ModuleNotFoundError:
         raise ImportError("typing." + name + " is not part of this program, as none of its modules"
-                          " imports typing and calls exec, eval or compile") from None
+                          " imports typing and uses it as a value or calls exec, eval or compile") from None
     if not callers:
         callers.append(_calling_module)
     value = getattr(found, name)
