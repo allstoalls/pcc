@@ -18,6 +18,8 @@ RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_func.py"
 
 
 class MetadataModel(SpecialCallModel):
+    DEFINITION = 0x5000  # A static descriptor: never retained.
+
     def __init__(self, failure=None, prior_pin=False, cleanup_effect=None):
         super().__init__()
         self.failure = failure
@@ -54,11 +56,11 @@ class MetadataModel(SpecialCallModel):
         self.fail_commit = failure == "copy"
         tree = ast.parse(RUNTIME.read_text())
         constants = [node for node in tree.body if isinstance(node, ast.Assign)
-                     and any(isinstance(target, ast.Name) and target.id.startswith("_FUNC_METADATA_")
+                     and any(isinstance(target, ast.Name) and target.id.startswith(("_FUNC_METADATA_", "_FUNC_DEFINITION_"))
                              for target in node.targets)]
         exec(compile(ast.Module(body=constants, type_ignores=[]), str(RUNTIME), "exec"), self.ns)
         _functions(RUNTIME, {
-            "_func_metadata_close", "_func_metadata_set_text", "py_func_init_metadata_slots",
+            "_func_metadata_close", "_func_metadata_set_text", "_func_init_metadata",
         }, self.ns)
 
     def clear_exception(self):
@@ -108,7 +110,10 @@ class MetadataModel(SpecialCallModel):
                 self.clear_exception()
 
     def invoke(self, qualname="Outer.inner"):
-        return self.ns["py_func_init_metadata_slots"](self.source, "provider", qualname)
+        result = self.ns["_func_init_metadata"](self.source, self.DEFINITION, "provider", qualname)
+        if result == 0:
+            assert self.load(self.function_object, self.ns["_FUNC_DEFINITION_OFFSET"]) == self.DEFINITION
+        return result
 
     def assert_balanced(self):
         assert not self.registered
@@ -122,14 +127,12 @@ class MetadataModel(SpecialCallModel):
         assert all(self.references[value] == 0 for value in self.cleanup_errors)
 
 
-@pytest.mark.parametrize("qualname", ["Outer.inner", 0])
+@pytest.mark.parametrize("qualname", ["Outer.inner", "inner"])
 @pytest.mark.parametrize("prior_pin", [False, True])
 def test_metadata_slots_keep_source_and_value_leased(qualname, prior_pin):
     model = MetadataModel(prior_pin=prior_pin)
     assert model.invoke(qualname) == 0
-    expected = {"__module__": "provider"}
-    if qualname:
-        expected["__qualname__"] = qualname
+    expected = {"__module__": "provider", "__qualname__": qualname}
     assert {name: model.text_values[value] for name, value in model.attributes.items()} == expected
     assert not model.error
     model.assert_balanced()
