@@ -14,9 +14,9 @@ import os
 from pathlib import Path
 import re
 
-# Keep the original 16 integration file assignments. Only the already named
-# oversized torture file is removed from its file owner, and its complete
-# program groups are owned by two independent jobs.
+# The named oversized integration file is owned by two dedicated jobs.
+# Exclude it before balancing the 16 regular file owners so its historical
+# weight does not reserve capacity in a numbered job that will not execute it.
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
 TORTURE_FILE = "tests/c/test_gcc_torture_self.py"
 TORTURE_SHARDS = ("gcc-torture-1/2", "gcc-torture-2/2")
@@ -91,11 +91,11 @@ def assign(files, marker):
 
 def file_plan(files, marker):
     names = shard_names(marker)
-    owners = dict(zip(names, assign(files, marker)))
     if marker == "integration":
         require(files.count(TORTURE_FILE) == 1, "missing or duplicate torture source file")
-        owners = {name: [path for path in rows if path != TORTURE_FILE]
-                  for name, rows in owners.items()}
+        files = [path for path in files if path != TORTURE_FILE]
+    owners = dict(zip(names, assign(files, marker)))
+    if marker == "integration":
         owners.update({name: [TORTURE_FILE] for name in TORTURE_SHARDS})
     return owners
 

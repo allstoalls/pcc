@@ -25,9 +25,11 @@ def test_shards_own_every_test_file_exactly_once(marker):
     count = shards.SHARD_COUNTS[marker]
     parts = [shards.shard_files(markers.ROOT, f"{index}/{count}", marker) for index in range(1, count + 1)]
     if marker == "integration":
-        # Exactly the historical file assignments, except the one named file.
-        previous = shards.assign(files, marker)
-        assert parts == [[path for path in part if path != shards.TORTURE_FILE] for part in previous]
+        # The sole separately owned source must be excluded BEFORE balancing.
+        # Every other file retains its measured weight, exactly one owner and
+        # the deterministic longest-first policy.
+        remaining = [path for path in files if path != shards.TORTURE_FILE]
+        assert parts == shards.assign(remaining, marker)
         assert all(shards.shard_files(markers.ROOT, name, marker) == [shards.TORTURE_FILE]
                    for name in shards.TORTURE_SHARDS)
         assert sorted([path for part in parts for path in part] + [shards.TORTURE_FILE]) == files
@@ -37,8 +39,26 @@ def test_shards_own_every_test_file_exactly_once(marker):
     measured, default = shards.MEASURED[marker]
     # The weights name real files; a renamed file would lose its weight silently.
     assert set(measured) <= set(files)
-    loads = [sum(measured.get(path, default) for path in part) for part in shards.assign(files, marker)]
+    loads = [sum(measured.get(path, default) for path in part) for part in parts]
     assert max(loads) - min(loads) <= default
+
+
+def test_dedicated_torture_weight_does_not_claim_numbered_owner(monkeypatch):
+    # This independent counterexample detects assigning the dedicated file
+    # before removing it, even if a future timing table happens to be balanced.
+    files = [f"tests/test_case_{index}.py" for index in range(64)]
+    expected = sorted(files)
+    files += [shards.TORTURE_FILE]
+    owners = {}
+    for weight in (0, 1000000):
+        monkeypatch.setitem(shards.MEASURED, "integration", ({shards.TORTURE_FILE: weight}, 1))
+        plan = shards.file_plan(files, "integration")
+        numbered = [rows for name, rows in plan.items() if name not in shards.TORTURE_SHARDS]
+        assert all(len(rows) == 4 for rows in numbered)
+        assert sorted(path for rows in numbered for path in rows) == expected
+        assert all(plan[name] == [shards.TORTURE_FILE] for name in shards.TORTURE_SHARDS)
+        owners[weight] = plan
+    assert owners[0] == owners[1000000]
 
 
 @pytest.mark.parametrize("text", ["", None, "0/24", "25/24", "1", "1/0", "a/24", "1/24 ", "-1/24",

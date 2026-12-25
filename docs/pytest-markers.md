@@ -24,9 +24,11 @@ discards an older run when a peer advances the branch. Changes anywhere under
 The whole tree has about 84,000 ordinary and 13,800 integration tests.
 Collecting it takes about 800 MiB in each of the six workers, which alone
 exceeds the 4 GiB macOS limit, and neither group fits one job's time limit.
-`scripts/ci_pytest_shards.py` therefore assigns the ordinary files to 24 jobs
-and retains the original 16 integration file assignments, except for the
-oversized `tests/c/test_gcc_torture_self.py`. Two additional integration jobs
+`scripts/ci_pytest_shards.py` therefore assigns the ordinary files to 24 jobs.
+The 16 numbered integration jobs balance every file except the oversized
+`tests/c/test_gcc_torture_self.py`, excluding its historical weight before
+assignment so no numbered job reserves capacity for separately owned work.
+Two additional integration jobs
 collect that file and divide its exact original xdist program groups by a
 stable hash of the group name, keeping all cases of a program in one job and
 their original order. Both independent complete collections must agree, and
