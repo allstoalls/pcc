@@ -675,7 +675,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
     never runtime argument values or arithmetic expressions. Reference patterns
     preserve referent cv; the caller must supply the original argument type and
     separately enforce reference binding. Parameter ordinals survive renaming.
-    `lvalues` tells which arguments of a call are lvalues. With
+    `lvalues` tells which arguments of a call are lvalues, before an array decays. With
     `omitted_arguments` the parameters after the arguments have defaults,
     which take no part ([temp.deduct.call]/4, [temp.deduct.type]/5.6).
     `arrays` has the array type of each decayed argument, which a reference
@@ -704,7 +704,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
         if getattr(argument, 'cpp_braced_list', False):
             from pcc.frontends.cpp.braced_lists import deduction_pairs
             for pattern, element in deduction_pairs(parameter, argument):
-                if not _deduce_type_pattern(pattern, element, bindings, len(explicit)):
+                if not _fully_explicit_pattern(pattern, len(explicit)) and not _deduce_type_pattern(pattern, element, bindings, len(explicit)):
                     return None
             continue
         if getattr(argument, 'cpp_overload_set', False):
@@ -716,7 +716,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
         argument = argument if array is None else array
         # A by-value T discards top-level cv. A T& pattern does not.
         source = argument if isinstance(parameter, ReferenceType) else unqualified(argument)
-        lvalue = position < len(lvalues) and (lvalues[position] or array is not None)
+        lvalue = position < len(lvalues) and lvalues[position]
         if lvalue and _forwarded(parameter, len(explicit)):
             parameter, source = parameter.referent, ReferenceType(source)
         if not deduce_parameter(parameter, source, bindings, len(explicit)):

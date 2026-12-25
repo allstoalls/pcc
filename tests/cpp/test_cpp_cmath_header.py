@@ -60,8 +60,13 @@ def test_cmath_global_and_std_floating_entities_are_identical(headers):
                              (name+'f', {('float','C')}), (name+'l', {('long double','C')})):
             globals_ = p.scope.names[key].overloads
             imported = std.names[key].overloads
-            assert len(globals_) == len(imported) == len(expected)
+            assert len(globals_) == len(imported)
             assert all(a is b for a,b in zip(globals_,imported))
+            # [c.math]/2: one template takes the integral arguments of `name`.
+            integral = [f for f in globals_ if f.template_parameters]
+            assert len(integral) == (key == name)
+            globals_ = [f for f in globals_ if not f.template_parameters]
+            assert len(globals_) == len(expected)
             assert {(f.dtype,f.language_linkage) for f in globals_} == expected
             assert all(f.parameters == (f.dtype,) for f in globals_)
             assert all(f.defined == (f.language_linkage == 'C++') for f in globals_)
@@ -92,8 +97,21 @@ def test_cmath_header_search_still_respects_nostdinc_and_explicit_include_dirs(h
     assert 'int my_header;' in text and 'double sqrt' not in text
 
 
+def test_cmath_integral_arguments_convert_to_double():
+    tail = ('double probe(long n,float y){return std::sqrt(n)+std::floor(true)+std::pow(y,2)+std::fmax(n,y)'
+            '+std::ldexp(3,2)+std::atan2(1,2);}')
+    assert object_symbols(HEAD+tail)[1] == {'sqrt', 'floor', 'pow', 'fmax', 'ldexp', 'atan2'}
+
+
+@pytest.mark.parametrize('source', ('enum class E {a};int main(){return int(std::sqrt(E::a));}',
+                                    'int main(){int x=0;return int(std::pow(&x,2));}'))
+def test_cmath_integral_overloads_take_arithmetic_types_only(source):
+    with pytest.raises(CppDiagnostic) as failure:
+        compile_unit(HEAD+source)
+    assert failure.value.code == 'cpp.no-viable-overload'
+
+
 @pytest.mark.parametrize('operand,code', (('nullptr','cpp.no-viable-overload'),
-    ('0','cpp.ambiguous-overload'),('true','cpp.ambiguous-overload'),
     ('0.5L','cpp.unsupported.extended-float')))
 def test_cmath_unsupported_calls_do_not_fall_back_to_a_double_abi(operand,code):
     with pytest.raises(CppDiagnostic) as failure:

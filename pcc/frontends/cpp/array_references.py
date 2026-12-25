@@ -3,7 +3,7 @@
 A by-value parameter takes the pointer that an array or a function decays to.
 A reference parameter refers to the array or function itself: a template
 deduces its type, and the call binds it. The decayed argument therefore keeps
-the lvalue it came from, and overload resolution sees both types.
+the lvalue or xvalue it came from, and overload resolution sees both types.
 """
 from pcc.frontends.cpp.types import PointerType, array_type, function_type
 
@@ -11,9 +11,9 @@ from pcc.frontends.cpp.types import PointerType, array_type, function_type
 class ArrayArgument(PointerType):
     """The type of a decayed argument, for overload resolution only."""
 
-    def __init__(self, array):
+    def __init__(self, array, lvalue=True):
         super().__init__(array if function_type(array) else array.element)
-        self.array = array
+        self.array, self.lvalue = array, lvalue
 
 
 def _decays(dtype):
@@ -22,8 +22,13 @@ def _decays(dtype):
 
 def argument_types(arguments):
     """The types that overload resolution sees for these argument expressions."""
-    return [argument.dtype if argument.array_object is None else ArrayArgument(argument.array_object.dtype)
-            for argument in arguments]
+    return [argument.dtype if argument.array_object is None else ArrayArgument(
+        argument.array_object.dtype, argument.array_object.xvalue_object is None) for argument in arguments]
+
+
+def lvalue_arrays(arguments):
+    """Which arguments are lvalues of an array or function type."""
+    return [isinstance(argument, ArrayArgument) and argument.lvalue for argument in arguments]
 
 
 def separate(arguments):
@@ -59,6 +64,6 @@ def compare(decayed, array, first, second, types):
 
 
 def referenced(expression, destination):
-    """The lvalue that this decayed argument came from, if the reference refers to an array or function."""
+    """The array or function that this decayed argument came from, if the reference refers to an array or function."""
     return expression.array_object if expression.array_object is not None and _decays(
         destination.referent) else expression

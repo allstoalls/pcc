@@ -2,7 +2,9 @@
 // The binary64 definitions live in runtime/py/freestanding_libc_numeric.py.
 // The float and long double overloads call the C function of their own type,
 // never the double one. A C function that the library lacks is a link error.
-// Integral overloads, fpclassify, isnormal, signbit and the rest of <cmath> are
+// An integral argument, or arguments of different types, select the overload for
+// double or long double ([c.math]/2, templates that need inline definitions).
+// fpclassify, isnormal, signbit and the rest of <cmath> are
 // not implemented here. isnan, isinf, isfinite and the quiet comparisons
 // isgreater and isless have definitions, except for an extended long double.
 // No host libm, errno policy or float ABI is implied.
@@ -15,7 +17,30 @@
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) type name(type);
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) type name(type, second);
+#define __PCC_CMATH_INTEGER(name)
+#define __PCC_CMATH_MIXED(name)
+#define __PCC_CMATH_SCALED(name, second)
 #else
+#include <type_traits>
+namespace std {
+// The result for an integral argument, and for two arguments that no other overload takes.
+template<class T, bool = is_integral<T>::value> struct __math_integer {};
+template<class T> struct __math_integer<T, true> { typedef double type; };
+template<class T, class U, bool = is_arithmetic<T>::value && is_arithmetic<U>::value
+                                  && (is_integral<T>::value || !is_same<T, U>::value)>
+struct __math_mixed {};
+template<class T, class U> struct __math_mixed<T, U, true> {
+    typedef typename conditional<is_same<T, long double>::value || is_same<U, long double>::value,
+                                 long double, double>::type type;
+};
+}
+#define __PCC_CMATH_INTEGER(name) \
+    template<class T> inline typename std::__math_integer<T>::type name(T x) { return ::name(double(x)); }
+#define __PCC_CMATH_MIXED(name) \
+    template<class T, class U> inline typename std::__math_mixed<T, U>::type name(T x, U y) { \
+        typedef typename std::__math_mixed<T, U>::type R; return ::name(R(x), R(y)); }
+#define __PCC_CMATH_SCALED(name, second) \
+    template<class T> inline typename std::__math_integer<T>::type name(T x, second y) { return ::name(double(x), y); }
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) inline type name(type x) { return function(x); }
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) \
     inline type name(type x, second y) { return function(x, y); }
@@ -34,6 +59,7 @@
     extern "C" long double name##l(long double); \
     __PCC_CMATH_OVERLOAD_1(name, name##f, float)     \
     __PCC_CMATH_LONG_1(name, name##l, long double)   \
+    __PCC_CMATH_INTEGER(name)                        \
     namespace std { using ::name; using ::name##f; using ::name##l; }
 __PCC_CMATH_UNARY(fabs)
 __PCC_CMATH_UNARY(floor)
@@ -64,29 +90,33 @@ __PCC_CMATH_UNARY(trunc)
 __PCC_CMATH_UNARY(round)
 __PCC_CMATH_UNARY(nearbyint)
 #undef __PCC_CMATH_UNARY
-#define __PCC_CMATH_BINARY(name, second, secondf, secondl) \
+#define __PCC_CMATH_BINARY(name, second, secondf, secondl, others) \
     extern "C" double name(double, second);   \
     extern "C" float name##f(float, secondf); \
     extern "C" long double name##l(long double, secondl); \
     __PCC_CMATH_OVERLOAD_2(name, name##f, float, secondf)   \
     __PCC_CMATH_LONG_2(name, name##l, long double, secondl) \
+    others \
     namespace std { using ::name; using ::name##f; using ::name##l; }
-__PCC_CMATH_BINARY(atan2, double, float, long double)
-__PCC_CMATH_BINARY(hypot, double, float, long double)
-__PCC_CMATH_BINARY(pow, double, float, long double)
-__PCC_CMATH_BINARY(fmod, double, float, long double)
-__PCC_CMATH_BINARY(copysign, double, float, long double)
-__PCC_CMATH_BINARY(nextafter, double, float, long double)
-__PCC_CMATH_BINARY(fmax, double, float, long double)
-__PCC_CMATH_BINARY(fmin, double, float, long double)
-__PCC_CMATH_BINARY(ldexp, int, int, int)
-__PCC_CMATH_BINARY(frexp, int *, int *, int *)
-__PCC_CMATH_BINARY(modf, double *, float *, long double *)
+__PCC_CMATH_BINARY(atan2, double, float, long double, __PCC_CMATH_MIXED(atan2))
+__PCC_CMATH_BINARY(hypot, double, float, long double, __PCC_CMATH_MIXED(hypot))
+__PCC_CMATH_BINARY(pow, double, float, long double, __PCC_CMATH_MIXED(pow))
+__PCC_CMATH_BINARY(fmod, double, float, long double, __PCC_CMATH_MIXED(fmod))
+__PCC_CMATH_BINARY(copysign, double, float, long double, __PCC_CMATH_MIXED(copysign))
+__PCC_CMATH_BINARY(nextafter, double, float, long double, __PCC_CMATH_MIXED(nextafter))
+__PCC_CMATH_BINARY(fmax, double, float, long double, __PCC_CMATH_MIXED(fmax))
+__PCC_CMATH_BINARY(fmin, double, float, long double, __PCC_CMATH_MIXED(fmin))
+__PCC_CMATH_BINARY(ldexp, int, int, int, __PCC_CMATH_SCALED(ldexp, int))
+__PCC_CMATH_BINARY(frexp, int *, int *, int *, __PCC_CMATH_SCALED(frexp, int *))
+__PCC_CMATH_BINARY(modf, double *, float *, long double *, )
 #undef __PCC_CMATH_BINARY
 #undef __PCC_CMATH_OVERLOAD_1
 #undef __PCC_CMATH_OVERLOAD_2
 #undef __PCC_CMATH_LONG_1
 #undef __PCC_CMATH_LONG_2
+#undef __PCC_CMATH_INTEGER
+#undef __PCC_CMATH_MIXED
+#undef __PCC_CMATH_SCALED
 // [c.math.fpclass]: unlike > and <, these raise no exception for a quiet NaN.
 // [c.math]/5: arguments of different floating types convert to the wider one.
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR

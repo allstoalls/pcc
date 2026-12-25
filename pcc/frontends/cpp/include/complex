@@ -1,13 +1,14 @@
 // C++17 <complex>, N4659 [complex.syn], [complex], [complex.value.ops],
 // [cmplx.over]. An object holds the real and then the imaginary part, as the
-// arrays of [complex.numbers]/4 require. Products and quotients of two complex
-// values, conversions between the specializations, abs, arg, polar, proj,
-// input, output and the transcendental functions are not provided, so a use of
-// them is diagnosed.
+// arrays of [complex.numbers]/4 require. exp, log and log10 follow C11 Annex G
+// for infinities, NaNs and signed zeros. Products and quotients of two complex
+// values, conversions between the specializations, proj, input, output and the
+// other transcendental functions are not provided, so a use of them is diagnosed.
 // norm of a real scalar is its squared magnitude. Integral arguments first
 // convert to double; multiplying in the integer type would be wrong.
 #ifndef _PCC_CXX_COMPLEX
 #define _PCC_CXX_COMPLEX
+#include <cmath>
 namespace std {
 template<class T> class complex;
 
@@ -72,6 +73,24 @@ template<class T> T real(const complex<T>& __x) { return __x.real(); }
 template<class T> T imag(const complex<T>& __x) { return __x.imag(); }
 template<class T> T norm(const complex<T>& __x) { return __x.real() * __x.real() + __x.imag() * __x.imag(); }
 template<class T> complex<T> conj(const complex<T>& __x) { return complex<T>(__x.real(), -__x.imag()); }
+template<class T> T abs(const complex<T>& __x) { return hypot(__x.real(), __x.imag()); }
+template<class T> T arg(const complex<T>& __x) { return atan2(__x.imag(), __x.real()); }
+template<class T> complex<T> polar(const T& __rho, const T& __theta = T()) {
+    return complex<T>(__rho * cos(__theta), __rho * sin(__theta));
+}
+// hypot, atan2 and log have the special values that Annex G requires of these two.
+template<class T> complex<T> log(const complex<T>& __x) { return complex<T>(log(abs(__x)), arg(__x)); }
+template<class T> complex<T> log10(const complex<T>& __x) { return log(__x) / log(T(10)); }
+template<class T> complex<T> exp(const complex<T>& __x) {
+    T __a = __x.real(), __b = __x.imag();
+    if (__b == 0) return complex<T>(exp(__a), __b);
+    if (isinf(__a) && !isfinite(__b)) {
+        if (__a < 0) return complex<T>(T(0), copysign(T(0), __b));
+        return complex<T>(__a, __b - __b);
+    }
+    T __e = exp(__a);
+    return complex<T>(__e * cos(__b), __e * sin(__b));
+}
 // A conversion to bool (e.g. from a pointer) does not make the source an
 // arithmetic type. Exact scalar overloads below win against this template;
 // conversion-only matches must not silently produce 0 or 1.

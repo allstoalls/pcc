@@ -145,6 +145,10 @@ struct S { S() noexcept; ~S() = default; S(const S &o) noexcept = default; S &op
 inline S::S() noexcept : a(7) {} namespace n { static auto kept = ::S::make<int>(); static auto doubled = kept.twice(); static auto other = S::make<long>(); void set(::S s) { kept = s; doubled = kept.twice(); } const S get() { return kept; } }
 int cpp_test_entry() { int r = n::doubled; n::set(S::make<char>()); r = r * 10 + n::doubled; n::set(n::other); return r * 100 + n::get().twice(); }
 '''),
+    ('members-of-this', 14755, r'''
+struct T { int v; T(int x = 5) : v(x) {} T &operator=(T &&o) { v = o.v; o.v = 0; return *this; } T(T &&o) : v(o.v) {} }; struct A { int a, b; }; struct U { T t; A a; T *p; int n; void reset() { t = {}; a = {}; n = t.v; t = {n + 2}; a = {n, t.v}; this->t = {t.v * 2}; (*this).a = {a.b, a.a}; } };
+int cpp_test_entry() { U u; u.t = {9}; u.a = {1, 2}; u.reset(); return u.t.v * 1000 + u.a.a * 100 + u.a.b * 10 + u.n; }
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

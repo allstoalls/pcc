@@ -126,7 +126,9 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
                 return None
             worst = max(worst, ranked)
         return worst
-    if array_type(dtype) or function_type(dtype):
+    if array_type(dtype):
+        return _array_rank(initializer, dtype, types, user_conversions)
+    if function_type(dtype):
         return None
     if not is_class_type(dtype):
         if not clauses:
@@ -155,6 +157,27 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
     return USER_CONVERSION
 
 
+def _array_rank(initializer, dtype, types, user_conversions):
+    """[over.ics.list]/6: the worst conversion of an element. An element without a clause comes from `{}`."""
+    clauses = initializer.clauses
+    if type(dtype.bound) is not int:
+        unsupported(initializer.coord, "a list for a reference to an array of unknown bound is not implemented")
+    if len(clauses) == 1 and _string_for(clauses[0], dtype):
+        unsupported(initializer.coord, "a string literal in the list for an array parameter is not implemented")
+    if len(clauses) > dtype.bound:
+        return None
+    if len(clauses) < dtype.bound:
+        clauses = [*clauses, ListInitializer([], initializer.coord)]
+    ranks = [_clause_rank(clause, dtype.element, types, user_conversions) for clause in clauses]
+    return None if None in ranks else max(ranks, default=0)
+
+
+def _string_for(clause, dtype):
+    """Whether this clause is an array of characters that initializes a whole array like `dtype`."""
+    return (not isinstance(clause, ListInitializer) and array_type(clause.dtype)
+            and unqualified(clause.dtype.element) == unqualified(dtype.element))
+
+
 def _aggregate_accepts(dtype, clauses, types, coord):
     """[over.ics.list]/7: whether aggregate initialization from these clauses is possible."""
     members = dtype.definition.members[:1] if dtype.is_union else dtype.definition.members
@@ -174,14 +197,21 @@ def _aggregate_accepts(dtype, clauses, types, coord):
 def deduction_pairs(parameter, source):
     """[temp.deduct.call]/1: the patterns and types that a list argument gives to deduction.
 
-    Only a parameter std::initializer_list<P'> deduces P', from each element.
+    A parameter std::initializer_list<P'> deduces P' from each element. So does an
+    array of P', which also deduces its bound from the number of elements.
     """
     pattern = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
+    if array_type(pattern) and source.initializer.clauses:
+        bound = (ArrayType("char", pattern.bound), ArrayType("char", len(source.initializer.clauses)))
+        return [bound] + _element_pairs(pattern.element, source)
     symbol = getattr(pattern, "symbol", None)
     if (not getattr(pattern, "cpp_template_id_pattern", False) or symbol.name != "initializer_list"
             or symbol.owner is None or symbol.owner.namespace_path() != ("std",)):
         return []
-    element = pattern.arguments[0]
+    return _element_pairs(pattern.arguments[0], source)
+
+
+def _element_pairs(element, source):
     pairs = []
     for clause in source.initializer.clauses:
         if isinstance(clause, ListInitializer):
@@ -205,6 +235,10 @@ def compare(source, first, second, types):
     b = rank(source.initializer, second, types, excluded=source.excluded)
     if a != b:
         return -1 if a < b else 1
+    referents = [unqualified(dtype.referent) if isinstance(dtype, ReferenceType) else None for dtype in (first, second)]
+    if (all(array_type(dtype) for dtype in referents) and referents[0].bound != referents[1].bound
+            and unqualified(referents[0].element) == unqualified(referents[1].element)):
+        return -1 if referents[0].bound < referents[1].bound else 1  # [over.ics.rank]/3.1
     if source.initializer.designators is not None:
         return 0
     first_ref, second_ref = isinstance(first, ReferenceType), isinstance(second, ReferenceType)
@@ -273,6 +307,8 @@ def initialized(parser, initializer, dtype, coord):
     element = list_element(dtype)
     initializer = ordered(initializer, dtype)
     clauses = initializer.clauses
+    if array_type(dtype):
+        return _array(parser, dtype, clauses, coord)
     if element is not None and not _copies(clauses, dtype):
         return value(_backed(parser, dtype, element, clauses, coord), dtype, coord)
     if is_class_type(dtype):
@@ -346,19 +382,35 @@ def _copies(clauses, dtype):
 
 def _backed(parser, dtype, element, clauses, coord):
     """[dcl.init.list]/5: the std::initializer_list<element> of an array with these elements."""
-    from pcc.frontends.cpp.class_values import full_expression_storage, trivially_copied
     members = dtype.definition.members if _complete(dtype, coord) else ()
     if len(members) != 2 or not isinstance(unqualified(members[0].dtype), PointerType):
         unsupported(coord, "this std::initializer_list does not hold a pointer and a size")
-    name = parser._fresh_projection_name("__pcc_cpp_list_")
     count = c_ast.Constant("int", str(len(clauses)), coord)
     if not clauses:
         first = c_ast.Constant("int", "0", coord)
         return _object(parser, dtype, [], first, count, coord)
-    stored = unqualified(element)
+    statements, name = _elements(parser, unqualified(element), clauses, coord)
+    return _object(parser, dtype, statements, c_ast.ID(name, coord), count, coord)
+
+
+def _array(parser, dtype, clauses, coord):
+    """[dcl.init.list]/3.10: the temporary array that a reference parameter binds to."""
+    from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.references import xvalue
+    clauses = [*clauses, *(ListInitializer([], coord) for _ in range(dtype.bound - len(clauses)))]
+    statements, name = _elements(parser, unqualified(dtype.element), clauses, coord)
+    address = c_ast.StmtExpr(c_ast.Compound([*statements, c_ast.UnaryOp("&", c_ast.ID(name, coord), coord)], coord), coord)
+    return xvalue(Expression(c_ast.UnaryOp("*", address, coord), dtype, True), coord)
+
+
+def _elements(parser, stored, clauses, coord):
+    """The statements that initialize an array of temporaries, and its name."""
+    from pcc.frontends.cpp.class_values import full_expression_storage, trivially_copied
+    name = parser._fresh_projection_name("__pcc_cpp_list_")
+    if array_type(stored):
+        unsupported(coord, "a list for an array of arrays is not implemented")
     if is_class_type(stored) and not trivially_copied(stored):
-        return _object(parser, dtype, [_constructed(parser, stored, name, clauses, coord)],
-                       c_ast.ID(name, coord), count, coord)
+        return [_constructed(parser, stored, name, clauses, coord)], name
     storage = full_expression_storage(parser)
     if storage is None:
         unsupported(coord, "a list here has no block that owns its elements")
@@ -367,7 +419,7 @@ def _backed(parser, dtype, element, clauses, coord):
     for index, clause in enumerate(clauses):
         target = c_ast.ArrayRef(c_ast.ID(name, coord), c_ast.Constant("int", str(index), coord), coord)
         stores.append(c_ast.Assignment("=", target, _element(parser, clause, stored, coord), coord))
-    return _object(parser, dtype, stores, c_ast.ID(name, coord), count, coord)
+    return stores, name
 
 
 def _object(parser, dtype, statements, first, count, coord):

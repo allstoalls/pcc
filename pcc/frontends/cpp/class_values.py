@@ -278,7 +278,10 @@ def constructed_from_list(parser, owner, clauses, coord, *, copy_initialization=
     from pcc.frontends.cpp.implicit_members import value_initializes
     if owner.definition.aggregate and not (not clauses.clauses and value_initializes(owner.definition)):
         from pcc.frontends.cpp.initializers import lower_aggregate_initializer
+        from pcc.frontends.cpp.aggregate_construction import class_value, constructs
         from pcc.frontends.cpp.empty_values import element_conversion
+        if constructs(owner, clauses):
+            return class_value(parser, owner, clauses, coord)
         initializer = lower_aggregate_initializer(owner, clauses, parser.types, element_conversion(parser),
                                                   scope=parser.scope)
     else:

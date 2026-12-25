@@ -1,8 +1,9 @@
 /* PCC-owned C++17 fixed-size array ([array]).
  *
  * `array` is an aggregate that holds its elements and nothing else.  A
- * zero-length array, at(), reverse iterators, swap(), comparisons, get() and
- * the tuple interface are not provided, so a use of them is diagnosed. The
+ * zero-length array, at(), reverse iterators, swap(), the ordering
+ * comparisons, get() and the tuple interface are not provided, so a use of
+ * them is diagnosed. C++20 adds std::to_array ([array.creation]). The
  * exception specifications are absent: the frontend has no noexcept operator
  * that could observe them.
  */
@@ -10,6 +11,8 @@
 #define PCC_OWNED_CPP_ARRAY
 #include <__pcc_constexpr20.h>
 #include <cstddef>
+#include <type_traits>
+#include <utility>
 
 namespace std {
 
@@ -49,6 +52,29 @@ struct array {
   constexpr T *data() { return __elements; }
   constexpr const T *data() const { return __elements; }
 };
+
+template<class T, size_t N> constexpr bool operator==(const array<T, N> &__a, const array<T, N> &__b) {
+  for (size_t __i = 0; __i < N; ++__i)
+    if (!(__a[__i] == __b[__i])) return false;
+  return true;
+}
+template<class T, size_t N> constexpr bool operator!=(const array<T, N> &__a, const array<T, N> &__b) { return !(__a == __b); }
+
+#if __cplusplus >= 202002L
+// [array.creation]: the elements are copied or moved in order.
+template<class T, size_t N, size_t... I> constexpr array<remove_cv_t<T>, N> __to_array(T (&__a)[N], index_sequence<I...>) {
+  return {{__a[I]...}};
+}
+template<class T, size_t N, size_t... I> constexpr array<remove_cv_t<T>, N> __to_array(T (&&__a)[N], index_sequence<I...>) {
+  return {{std::move(__a[I])...}};
+}
+template<class T, size_t N> constexpr array<remove_cv_t<T>, N> to_array(T (&__a)[N]) {
+  return std::__to_array(__a, make_index_sequence<N>());
+}
+template<class T, size_t N> constexpr array<remove_cv_t<T>, N> to_array(T (&&__a)[N]) {
+  return std::__to_array(std::move(__a), make_index_sequence<N>());
+}
+#endif
 
 }
 

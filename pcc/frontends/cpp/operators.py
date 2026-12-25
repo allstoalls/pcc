@@ -206,15 +206,15 @@ def _functions(parser, name, operands, coord):
     return argument_dependent_lookup(name, [operand.dtype for operand in operands], ordinary, coord)
 
 
-def _observable(node):
-    """Whether evaluating this address can have an effect or see one."""
+def _observable(node, this=None):
+    """Whether evaluating this address can have an effect or see one. The pointer named `this` cannot change."""
     from pcc.frontends.c.ast import c_ast
     while isinstance(node, (c_ast.UnaryOp, c_ast.StructRef, c_ast.Cast)):
         if isinstance(node, c_ast.Cast):
             node = node.expr
         elif isinstance(node, c_ast.StructRef):
             if node.type == '->':
-                return True
+                return not (isinstance(node.name, c_ast.ID) and node.name.name == this)
             node = node.name
         elif (node.op in ('*', '&')
                 and isinstance(node.expr, (c_ast.ID, c_ast.UnaryOp, c_ast.StructRef, c_ast.Cast))):
@@ -429,7 +429,7 @@ def _selected(resolve):
 
 def assigned_in_order(parser, receiver, argument, coord, use):
     """`use(argument)`, which evaluates `receiver`, sequenced after the evaluation of `argument`."""
-    if _observable(receiver.node):
+    if _observable(receiver.node, getattr(parser.this_symbol, 'c_name', None)):
         return _right_operand_first(parser, argument, coord, use)
     return use(argument)
 

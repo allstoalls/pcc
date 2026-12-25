@@ -6,7 +6,7 @@ forming candidates. The selected concrete member reuses the ordinary call path.
 """
 from copy import copy
 
-from pcc.frontends.cpp.array_references import argument_types, separate
+from pcc.frontends.cpp.array_references import argument_types, lvalue_arrays, separate
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import deduce, names_member_types
@@ -48,7 +48,9 @@ def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
     from pcc.frontends.cpp.members import accepting_object, object_pointer_type
     from pcc.frontends.cpp.parameter_packs import expanded
     survey = Symbol(group.name, 'function', coord)
-    _types, arrays = separate(argument_types(arguments))
+    decayed = argument_types(arguments)
+    _types, arrays = separate(decayed)
+    lvalues = [a.lvalue or a.assignment_result or array for a, array in zip(arguments, lvalue_arrays(decayed))]
     binding_errors = []
     for origin in accepting_object(expanded(group, _types, explicit).overloads, rvalue):
         method = origin
@@ -60,8 +62,7 @@ def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
             try:
                 bindings = deduce(origin, [a.dtype for a in arguments], explicit, parser.types,
                                  unbound_is_nonviable=True, omitted_arguments=omitted, arrays=arrays,
-                                 lvalues=([a.lvalue or a.assignment_result for a in arguments]
-                                          if origin.bind_signature_type is not None else ()))
+                                 lvalues=lvalues if origin.bind_signature_type is not None else ())
             except SubstitutionFailure:
                 continue
             except CppDiagnostic as exc:

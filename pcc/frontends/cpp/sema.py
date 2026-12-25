@@ -926,6 +926,7 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
     """[over.match.viable], after the deduction of each template."""
     from pcc.frontends.cpp import array_references
     from pcc.frontends.cpp.parameter_packs import expanded
+    lvalue_arrays = array_references.lvalue_arrays(arguments)
     source_arguments, arrays = array_references.separate(arguments)
     group = expanded(group, source_arguments, explicit_arguments)
     arguments = [unqualified(argument) for argument in source_arguments]
@@ -980,7 +981,8 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
                 scalar_reference = getattr(candidate, "scalar_reference_template", False)
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
                 bindings = deduce(candidate, source_arguments if cv_sources else arguments,
-                                  explicit_arguments, types, lvalues=lvalues,
+                                  explicit_arguments, types,
+                                  lvalues=[any(pair) for pair in zip(lvalues, lvalue_arrays)],
                                   omitted_arguments=len(arguments) < count, arrays=arrays)
                 if scalar_reference and bindings is not None:
                     for formal in candidate.parameters:
@@ -1014,7 +1016,8 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
             if isinstance(destination, ReferenceType):
                 from pcc.frontends.cpp.references import conversion_rank
                 source = array_references.source_type(source_arguments[index], arrays[index], destination)
-                rank = conversion_rank(source, destination, lvalues[index] or source is arrays[index], types, null,
+                lvalue = lvalue_arrays[index] if source is arrays[index] else lvalues[index]
+                rank = conversion_rank(source, destination, lvalue, types, null,
                                        user_conversions=user_conversions)
             else:
                 from pcc.frontends.cpp.references import value_conversion_rank

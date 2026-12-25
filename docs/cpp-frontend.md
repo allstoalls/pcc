@@ -901,6 +901,10 @@ before the others ([over.match.list]). The array of such a list belongs to the
 enclosing block, or to the full-expression if its elements have destructors.
 Aggregates with a destructor, and list arguments that leave out the braces of a
 subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
+A parameter `const T (&)[N]` or `T (&&)[N]` takes a list too, and a template
+deduces `T` and `N` from it. An rvalue array such as `std::move(a)` binds to
+these parameters. A list with one string literal, and one for an array of
+arrays, are diagnosed ([tests](../tests/cpp/test_cpp_array_argument_lists.py)).
 The conversions `T{}` and `T{x}` and the objects `T a{x};` and `T a = {x};`, also
 those with static storage and `static constexpr` members, take a pointer, an
 enumeration or an arithmetic type. An integer initializes an enumeration with a
@@ -1141,8 +1145,8 @@ the pointer or allocator class and else use the default
 allocator template whose first parameter is the element type.
 
 `std::complex` has its three specializations with the parts, assignment,
-addition, subtraction, comparison, `norm`, `conj` and products with real
-scalars. The product and the quotient of two complex values are diagnosed. The
+addition, subtraction, comparison, `norm`, `conj`, `abs`, `arg`, `polar`, `exp`,
+`log`, `log10` and products with real scalars. The product and the quotient of two complex values are diagnosed. The
 class is incomplete on Windows, and `complex<long double>` on Linux arm64. The
 [library tests](../tests/cpp/test_cpp_library_values.py) compare these classes with
 another standard library.
@@ -1274,6 +1278,9 @@ pointers and integers, and to a reference, and does not cast away constness at a
 `<cmath>` and `<math.h>` define `isnan`, `isinf` and `isfinite` for `float` and
 `double`, and for `long double` where it has the format of `double`. An overload
 such as `std::cos(long double)` calls the C function of its type, here `cosl`.
+An integral argument converts to `double`, and so do two arguments of different
+types unless one is a `long double`. The targets without coalesced inline
+definitions lack these conversions.
 
 `<stdalign.h>`, `<stdbool.h>`, `<wchar.h>` and `<cwchar>` are provided. The first
 two define only their feature macros, because `alignas`, `bool`, `true` and

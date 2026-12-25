@@ -10,9 +10,13 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_cpp
+from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
+# The Linux artifacts are linked, not run, so the C functions can be traps.
+LIBRARY = TRAPPING_LIBRARY + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
+    'atan2', 'copysign', 'cos', 'exp', 'floor', 'fmax', 'fmod', 'frexp', 'hypot', 'hypotf', 'hypotl', 'ldexp', 'log',
+    'pow', 'sin', 'sqrt'))
 PROGRAMS = [
     ('unique-pointers-move-ownership', 42, '''
 static int trace;
@@ -74,6 +78,23 @@ static int check(){
   const std::complex<float> f(1.5f);return f.real()==1.5f&&sizeof(f)==8?0:2;
 }
 int cpp_test_entry() { return 42 + check(); }
+'''),
+    ('complex-functions', 3124222, r'''
+#include <cmath>
+#include <complex>
+#include <cstdio>
+static int out; static void show(std::complex<double> z) { char b[64]; int n = snprintf(b, 64, "%.9g,%.9g", z.real(), z.imag()); for (int i = 0; i < n; ++i) if (b[i] != '-' || !(z.real() != z.real() || z.imag() != z.imag())) out = (out * 31 + b[i]) % 1000003; }
+int cpp_test_entry() { double inf = __builtin_inf(), nan = __builtin_nan(""), zero = 0.0; double parts[] = {0.0, -zero, 1.0, -2.5, 700.0, inf, -inf, nan}; for (double a : parts) for (double b : parts) { std::complex<double> z(a, b); show(std::log(z)); show(std::log10(z)); if (!(std::isinf(a) && !std::isfinite(b))) show(std::exp(z)); double m = std::abs(z), g = std::arg(z); show(std::complex<double>(m, g)); } show(std::polar(2.0, 0.5)); show(std::polar(3.0)); std::complex<float> f(3.0f, 4.0f); std::complex<long double> l(3.0L, 4.0L); std::complex<double> e = std::exp(std::complex<double>(inf, inf)), k = std::exp(std::complex<double>(-inf, nan)); return out * 10 + int(std::abs(f)) + int(std::abs(l)) + (std::isinf(e.real()) && std::isnan(e.imag())) + (k.real() == 0 && k.imag() == 0); }
+'''),
+    ('cmath-integers', 42215, r'''
+#include <cmath>
+#include <cstdint>
+#include <type_traits>
+enum Plain { one = 1 };
+static_assert(std::is_same_v<decltype(std::sqrt(4)), double> && std::is_same_v<decltype(std::sqrt(4.0f)), float> && std::is_same_v<decltype(std::sqrt(4.0L)), long double>, "");
+static_assert(std::is_same_v<decltype(std::pow(2, 3)), double> && std::is_same_v<decltype(std::pow(2.0f, 3)), double> && std::is_same_v<decltype(std::pow(2.0f, 3.0)), double> && std::is_same_v<decltype(std::pow(2, 3.0L)), long double> && std::is_same_v<decltype(std::pow(2.0f, 3.0f)), float>, "");
+static_assert(std::is_same_v<decltype(std::fmax('a', 1.0f)), double> && std::is_same_v<decltype(std::ldexp(3, 2)), double> && std::is_same_v<decltype(std::hypot(3u, 4L)), double>, "");
+int cpp_test_entry() { std::int64_t big = 1000000; bool t = true; const long three = 3; int e = 0; double m = std::frexp(12, &e); int r = int(std::sqrt(big)); r += int(std::pow(2, 10)) + int(std::pow(three, 2.0f)) + int(std::fmax(three, 7)) + int(std::floor(9)) + int(std::fabs(-4)); r += int(std::ldexp(three, 4)) + e * 10000 + int(m * 100) + int(std::sqrt(t)) + int(sqrt(16)) + int(pow(2, 5.0)); return r + int(std::log(1)) + int(std::atan2(0, 1L)) + int(std::fmod(17, 5.0f)); }
 '''),
 ]
 INVALID = [

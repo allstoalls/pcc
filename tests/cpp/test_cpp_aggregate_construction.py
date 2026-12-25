@@ -108,6 +108,14 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('constructed-elements-of-values', 202481, r'''
+struct V { const char *p; unsigned long n; constexpr V(const char *s) : p(s), n(3) {} constexpr V(const char *s, int k) : p(s), n(k) {} constexpr V() : p("z"), n(7) {} V(const V &) = default; }; struct S { V v; int n; V w; int m[2]; }; template <class T, unsigned long N> struct A { T e[N]; constexpr const T &operator[](unsigned long i) const { return e[i]; } };
+constexpr S one(int k) { return {{"abc", k}, 3}; } S two() { return {"q", 4, {}, {5}}; } S three() { S s = {{"rr", 2}, 3, {"t"}, {1, 2}}; return s; } constexpr A<V, 3> four() { return {{"ab", {"cd", 9}}}; } struct N { S s; V x; }; constexpr N five() { return {{{"n", 1}, 2, "k", {3}}, {}}; } constexpr S made = one(5); static_assert(made.v.n == 5 && made.w.n == 7 && made.m[1] == 0, ""); constexpr auto arr = four(); static_assert(arr[1].n == 9 && arr[2].n == 7, ""); static const S st{{"abc", 4}, 3};
+int val(const S &s) { return int(s.v.n) + s.n * 10 + int(s.w.n) * 100 + s.m[0] * 1000 + s.m[1] * 10000 + s.v.p[0] + s.w.p[0]; } int cpp_test_entry() { static const S local{{"ab", 6}, 3}; N n = five(); return val(one(2)) + val(two()) * 3 + val(three()) * 7 + int(four()[0].n) + int(four()[2].n) * 11 + val(n.s) + int(n.x.n) + val(st) * 13 + val(local) * 17 + val({{"arg", 8}, 1, {"b", 2}}); }
+'''),
+    ('braces-in-order', 12069, r'''
+int order = 0; struct R { int v; R(int a) : v(order = order * 10 + a) {} }; struct T3 { R a; int b; R c; }; T3 make() { return {{1}, order += 1, {3}}; } int cpp_test_entry() { T3 t = make(); int first = t.a.v * 10000 + t.b * 1000 + t.c.v; order = 0; T3 u{{4}, 5, {6}}; return first + u.c.v; }
+'''),
 )
 INVALID = (
     'struct P { int x, y; }; P p{.y = 1, .x = 2};',

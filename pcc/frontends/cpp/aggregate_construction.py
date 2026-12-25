@@ -40,6 +40,31 @@ def constructed(dtype):
     return unqualified(dtype).definition.aggregate and not unqualified(dtype).is_union and constructed_members(dtype)
 
 
+def constructs(dtype, initializer):
+    """Whether this list for the aggregate class `dtype` calls a constructor for `{...}` or for an omitted member."""
+    owner = unqualified(dtype)
+    if constructed(owner):
+        return True
+    return not owner.is_union and _calls_constructor(owner) and (
+        len(initializer.clauses) < len(owner.definition.members) or _nested(initializer))
+
+
+def _nested(initializer):
+    return any(isinstance(clause, ListInitializer) for clause in initializer.clauses)
+
+
+def _calls_constructor(dtype):
+    """Whether a member of this aggregate, at any depth, is an object of a class with constructors."""
+    from pcc.frontends.cpp.arrays import element_type
+    for member in unqualified(dtype).definition.members:
+        element = unqualified(element_type(member.dtype))
+        if is_class_type(element) and element.definition is not None and (
+                _calls_constructor(element) if element.definition.aggregate
+                else bool(element.definition.constructors.overloads)):
+            return True
+    return False
+
+
 def constructed_members(dtype):
     return any(_constructed_member(member) for member in unqualified(dtype).definition.members)
 
@@ -75,11 +100,22 @@ def prvalue(parser, dtype, initializer, coord):
     return Expression(AggregatePrvalue(owner, ordered(initializer, owner), coord), owner)
 
 
-def initialize_local(parser, symbol):
-    """The statements of `T name{...}` or `T name = {...}`; the list is ahead."""
+def class_value(parser, owner, initializer, coord):
+    """The value of the list for a class that C copies as a structure."""
+    from pcc.frontends.cpp.class_values import value
+    from pcc.frontends.cpp.parser import Expression
+    name = parser._fresh_projection_name("__pcc_cpp_temporary_")
+    address = Expression(c_ast.UnaryOp("&", c_ast.ID(name, coord), coord), PointerType(owner))
+    construction = prvalue(parser, owner, initializer, coord).node.emit_into(parser, address, coord)
+    return value(c_ast.StmtExpr(c_ast.Compound([
+        parser._decl(name, owner, coord), construction, c_ast.ID(name, coord)], coord), coord), owner, coord)
+
+
+def initialize_local(parser, symbol, initializer=None):
+    """The statements of `T name{...}` or `T name = {...}`; the list is ahead unless it is given."""
     from pcc.frontends.cpp.class_result_lifetimes import initialize_local as initialize
     from pcc.frontends.cpp.initializers import parse_initializer_list
-    initializer = parse_initializer_list(parser)
+    initializer = parse_initializer_list(parser) if initializer is None else initializer
     parser._end_init_declarator()
     return initialize(parser, symbol, prvalue(parser, symbol.dtype, initializer, symbol.coord), symbol.coord)
 

@@ -198,6 +198,8 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, u
         if (unqualified(source) == unqualified(referent) or derived_to_base(source, referent)) and (
                 lvalue or not retains_qualifiers(source, referent)):
             return None
+        if array_type(source) and unqualified(source) == unqualified(referent):
+            return 0
         return value_conversion_rank(source, referent, types, null_pointer,
                                      lvalue=lvalue, user_conversions=user_conversions)
     if directly_compatible(source, destination, lvalue):
@@ -205,6 +207,9 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, u
     if base_compatible(source, destination, lvalue):
         return 2  # [over.ics.ref]/1: a derived-to-base Conversion
     if binds_temporary(destination.referent):
+        if (array_type(source) and not lvalue and unqualified(source) == unqualified(destination.referent)
+                and retains_qualifiers(source, destination.referent)):
+            return 0
         # Keep otherwise-valid temporary bindings in overload resolution. If
         # selected, bind() rejects their missing lifetime implementation; do
         # not silently select a worse by-value overload by dropping them here.

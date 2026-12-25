@@ -1276,7 +1276,7 @@ class CppParser:
         result = Expression(c_ast.Cast(target, address, coord), dtype,
                             static_address=named if getattr(named, "namespace_object", False) else None,
                             constant_fact=unmodeled(dtype, "array address constant proof is not implemented", coord))
-        result.array_object = expression if expression.lvalue else None
+        result.array_object = expression if expression.lvalue or expression.xvalue_object is not None else None
         return result
 
     def _nullptr_rvalue(self, expression):
@@ -3061,7 +3061,12 @@ class CppParser:
         aggregate_initialization = False
         if self._peek().value == "{":
             initializer_list = parse_initializer_list(self)
+            from pcc.frontends.cpp.aggregate_construction import constructs
             from pcc.frontends.cpp.empty_values import element_conversion
+            if aggregate_list and self.template_function is None and constructs(dtype, initializer_list):
+                statements = initialize_aggregate(self, symbol, initializer_list)
+                self.lifetimes.register(self, symbol)
+                return statements
             init = lower_aggregate_initializer(
                 dtype, initializer_list, self.types, element_conversion(self), scope=self.scope,
             )
