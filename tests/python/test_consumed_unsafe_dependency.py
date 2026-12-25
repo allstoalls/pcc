@@ -125,10 +125,9 @@ def test_all_twelve_signatures_have_only_zero_argument_eligibility(name):
 def test_shared_signature_metadata_matches_existing_zero_arg_contract():
     expected = {
         "pointer": {"null", "frame_address", "initial_environ", "va_start",
-                    "darwin_errno_location"},
+                    "darwin_errno_location", "target_sys_platform", "target_platform_machine"},
         "int": {"darwin_current_rss_bytes", "darwin_peak_rss_bytes", "getpid",
                 "kqueue_create", "gc_backend_current"},
-        "dynamic": {"target_sys_platform", "target_platform_machine"},
         "none": {"thread_safepoint"},
     }
     assert len(SIGNATURES) == 13
