@@ -86,6 +86,59 @@ int cpp_test_entry() {
     return pointer(__func__) * 100 + array(__func__) + (name == __func__) + (name[4] == 't');
 }
 '''),
+    ('pretty-names-in-constants', 42, r'''
+#include <string_view>
+#include <cstdint>
+#include <vector>
+#include <string>
+namespace c { struct Tensor{}; template<class T> struct Ptr{};
+template <typename T> inline constexpr std::string_view type_name() {
+  constexpr std::string_view fun_sig = __PRETTY_FUNCTION__; constexpr std::string_view prefix = "T = ";
+    constexpr std::string_view suffix = "]";
+  constexpr auto prefix_pos = fun_sig.find(prefix); constexpr auto start = prefix_pos + prefix.size();
+    constexpr auto end = fun_sig.size() - suffix.size();
+  static_assert(prefix_pos != std::string_view::npos); static_assert(fun_sig.substr(end) == suffix);
+  return std::string_view(fun_sig.data() + start, end - start); }
+constexpr uint64_t hash(const char *s, std::size_t n) { uint64_t h = 1469598103934665603ull;
+  for (std::size_t i = 0; i < n; ++i) h = (h ^ (unsigned char)s[i]) * 1099511628211ull; return h; }
+template<class T> constexpr uint64_t type_index() { return hash(__PRETTY_FUNCTION__, sizeof(__PRETTY_FUNCTION__)); }
+template<uint64_t N> struct K { static constexpr uint64_t v = N; }; }
+static_assert(c::type_name<int>() == "int"); static_assert(c::type_index<int>() != c::type_index<long>());
+int cpp_test_entry() {
+  if (c::type_name<c::Ptr<c::Tensor>>() != "c::Ptr<c::Tensor>") return 1;
+  if (c::type_name<std::vector<std::string>>() != "std::vector<std::string>") return 2;
+  constexpr auto n = c::type_name<const c::Tensor *>(); static_assert(n == "const c::Tensor *");
+  if (c::K<c::type_index<unsigned>()>::v != c::type_index<unsigned>()) return 3;
+  return 42; }
+'''),
+    ('func-in-constants', 42, r'''
+constexpr int len(const char *p) { int n = 0; while (p[n]) ++n; return n; }
+constexpr int f() { return len(__func__); } static_assert(f() == 1);
+struct S { constexpr const char *name() const { return __FUNCTION__; } };
+constexpr char g() { return S().name()[2]; } static_assert(g() == 'm');
+int cpp_test_entry() { return f() == 1 && g() == 'm' ? 42 : 0; }
+'''),
+    ('one-array-per-function', 42, r'''
+template<class T> const char *p() { return __PRETTY_FUNCTION__; } inline const char *q() {
+  static const char *s = __PRETTY_FUNCTION__; return s == __PRETTY_FUNCTION__ ? s : nullptr; }
+int cpp_test_entry() {
+  return p<int>() == p<int>() && p<int>() != p<char>() && q() && sizeof(__PRETTY_FUNCTION__) == 21 ? 42 : (int)sizeof(__PRETTY_FUNCTION__); }
+'''),
+    ('pretty-name-as-an-array', 42, r'''
+int cpp_test_entry() { auto &a = __PRETTY_FUNCTION__; const char (&b)[21] = __PRETTY_FUNCTION__;
+  static_assert(sizeof(a) == 21); return a[4] == 'c' && &a == &b ? 42 : 0; }
+'''),
+    ('conversion-function-names', 42, r'''
+#include <string_view>
+struct P { int x; };
+struct S { constexpr operator const char *() const { return __func__; } explicit operator bool() const {
+  return std::string_view(__func__) == "operator bool"; }
+  operator P *() { return std::string_view(__FUNCTION__) == "operator P *" ? nullptr : new P{1}; } };
+template<class T> struct C { operator T() const { return sizeof(__func__); } };
+int cpp_test_entry() { constexpr S s; constexpr const char *n = s;
+  static_assert(std::string_view(n) == "operator const char *"); S t; P *p = t;
+  return (bool)s && !p ? (int)C<unsigned long>() + 19 : 0; }
+'''),
 )
 ADMITTED = (
     'struct E{};\nE f(){return {};}',
@@ -187,10 +240,8 @@ GAPS = (
     ('int&f(int&x){return {x};}', 'cpp.unsupported.returned-lists'),
     ('const int&f(){return {1};}', 'cpp.unsupported.returned-lists'),
     ('struct C{int a;};template<class T>int f(T a[]){return a[0].a;}int g(C*c){return f(c);}', 'cpp.unsupported.array-templates'),
-    ('void f(){static_assert(__func__[0]==\'f\',"");}', 'cpp.unsupported.static-assert'),
     ('struct S{const char*p=__func__;};', 'cpp.unsupported.function-names'),
     ('void f(const char*p=__func__){}', 'cpp.unsupported.function-names'),
-    ('struct S{operator const char*(){return __func__;}};', 'cpp.unsupported.function-names'),
 )
 
 

@@ -117,6 +117,17 @@ int cpp_test_entry() {
     return x;
 }
 '''),
+    ('class-heads', 42, r'''
+#define API __attribute__((__visibility__("default")))
+struct API A { int a = 1; }; class API B; class API B { public: int b = 2; }; template<class T> struct API C { T c;
+  }; template<> struct API C<char> { int c = 3; };
+struct __attribute__((unused)) __attribute__((deprecated("x, (y)"), visibility("hidden"))) D { struct API In {
+  int i = 4; }; enum class API E { X = 5 }; }; enum API F { Y = 6 }; union API U { int u; };
+namespace n __attribute__((visibility("default"))) { int v = 7; } inline namespace w API { int z = 14; }
+struct API S final : public A { friend class API T; }; class API T { };
+int cpp_test_entry() { struct API L { int l = 0; }; struct API A a; U u{0};
+  return a.a + B().b + C<char>().c + D::In().i + (int)D::E::X + Y + n::v + z + L().l + u.u + S().a - 1; }
+'''),
 )
 INVALID = (
     ('int f(){__attribute__((unused));return 1;}', 'cpp.invalid-attribute'),
@@ -125,7 +136,7 @@ INVALID = (
 GAPS = (
     ('int f(int a __attribute__((aligned(16)))){return a;}', 'cpp.unsupported.attributes'),
     ('int a __attribute__((aligned(16)));', 'cpp.unsupported.attributes'),
-    ('struct __attribute__((may_alias)) S{int a;};', 'cpp.unsupported.syntax'),
+    ('struct __attribute__((packed)) S{int a;};', 'cpp.unsupported.syntax'),
     ('int f() __attribute__((weak));', 'cpp.unsupported.attributes'),
 )
 

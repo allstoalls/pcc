@@ -1,16 +1,18 @@
-"""`__func__`, N4659 [dcl.fct.def.general]/8, and the GNU spelling `__FUNCTION__`.
+"""`__func__`, N4659 [dcl.fct.def.general]/8, and the GNU spellings `__FUNCTION__` and `__PRETTY_FUNCTION__`.
 
-Both name one `static const char[]` of the function body that holds the
+The first two name one `static const char[]` of the function body that holds the
 function's unqualified name. Its spelling is that of GCC and Clang: without a
-scope, template arguments or parameters. It is no string literal, so it does not
-initialize an array.
+scope, template arguments or parameters. `__PRETTY_FUNCTION__` is another array
+with the declaration of the function (type_spelling.py). None is a string literal,
+so it does not initialize an array.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import ArrayType, qualify_const
 
-NAMES = ("__func__", "__FUNCTION__")
+NAMES = ("__func__", "__FUNCTION__", "__PRETTY_FUNCTION__")
 
 
 def _array(parser, owners, key, name, coord):
@@ -24,6 +26,9 @@ def _array(parser, owners, key, name, coord):
         declaration = parser._decl(parser._fresh_projection_name("__pcc_cpp_function_name_"), dtype, coord, initializer)
         declaration.storage = ["static"]
         parser.function_name_objects.append(declaration)
+        symbol = Symbol(name, "value", coord, c_name=declaration.name, dtype=dtype)
+        symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
+        parser.lowered.publish(symbol, initializer)
         owners[key] = declaration.name
     return Expression(c_ast.ID(owners[key], coord), dtype, True,
                       constant_fact=not_constant(dtype, "function name object", coord))
@@ -44,10 +49,13 @@ def used_objects(parser, declarations):
     return [item for item in parser.function_name_objects if item.name in used]
 
 
-def unqualified_name(function, token):
+def unqualified_name(parser, function, token):
     if getattr(function, "constructor", False) or getattr(function, "destructor", False):
         return ("~" if getattr(function, "destructor", False) else "") + function.class_owner.name
-    if not isinstance(function.conversion_type or "", str) or function.name.startswith("<"):
+    if function.conversion_type is not None:
+        from pcc.frontends.cpp.type_spelling import type_text
+        return "operator " + type_text(parser, function.conversion_type)
+    if function.name.startswith("<"):
         raise CppDiagnostic("cpp.unsupported.function-names",
                             "the name of this function is not implemented", token.coord)
     return function.name
@@ -62,7 +70,14 @@ def expression(parser, token):
         # GCC and Clang accept this with a warning, as an empty string.
         raise CppDiagnostic("cpp.unsupported.function-names",
                             "'" + token.value + "' is implemented only in a function body", token.coord)
-    name = unqualified_name(function, token)
+    if token.value == "__PRETTY_FUNCTION__":
+        from pcc.frontends.cpp.type_spelling import function_text
+        if parser.template_function is not None:
+            raise CppDiagnostic("cpp.unsupported.function-names",
+                                "'__PRETTY_FUNCTION__' in this template is not implemented", token.coord)
+        return _array(parser, parser.function_names, (function.serial, token.value), function_text(parser, function),
+                      token.coord)
+    name = unqualified_name(parser, function, token)
     if parser.template_function is None:
         return _array(parser, parser.function_names, function.serial, name, token.coord)
     dtype = ArrayType(qualify_const("char"), len(name.encode("utf-8")) + 1)

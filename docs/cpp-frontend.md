@@ -1359,7 +1359,11 @@ position of the call, which for a default argument is the call that uses it
 (`source_positions.py`, [tests](../tests/cpp/test_cpp_source_positions.py)).
 
 `return {...};` initializes an arithmetic, pointer or aggregate result.
-`__func__` is one array per function and per template instance. `$` may appear in
+`__func__` is one array per function and per template instance. `__PRETTY_FUNCTION__` is
+another one with the declaration of the function and its template arguments, in the
+spelling of Clang (`type_spelling.py`, [tests](../tests/cpp/test_cpp_pretty_function.py)).
+The types are canonical, and those of a member of a class template are spelled as in the
+specialization. Constant expressions can read these arrays. `$` may appear in
 identifiers. `NULL` is an integer zero as wide as a pointer.
 
 `T x{}` value-initializes an object whose class has a default constructor, also
@@ -1467,7 +1471,7 @@ parts, and a map of `std::function` at namespace scope.
 
 [GNU attributes](../tests/cpp/test_cpp_gnu_attributes.py) without a C++ meaning,
 such as `unused`, `noinline`, `format` and `fallthrough`, can stand before and
-after declarators. An attribute that changes alignment, layout or linkage is
+after declarators, and those such as `visibility` also after a class-key and the name of a namespace. An attribute that changes alignment, layout or linkage is
 rejected. The [standard attributes that only advise](../tests/cpp/test_cpp_hint_attributes.py),
 such as `[[nodiscard]]`, `[[maybe_unused]]` and C++20's `[[likely]]`, are accepted
 wherever they can stand, without the warnings that they recommend. `__fp16` is the [binary16 storage type](../tests/cpp/test_cpp_half_storage.py)

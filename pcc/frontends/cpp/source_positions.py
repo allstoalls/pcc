@@ -41,7 +41,7 @@ def expression(parser, token):
     if token.value == "__builtin_FILE":
         text = position.coord.file
     else:
-        text = "" if position.function is None else unqualified_name(position.function, token)
+        text = "" if position.function is None else unqualified_name(parser, position.function, token)
     data = text.encode("utf-8")
     literal = parser._decay_array(literal_expression(spelling_for(data), len(data) + 1, token.coord))
     return Expression(literal.node, PointerType(ConstType("char")), constant_fact=literal.constant_fact)

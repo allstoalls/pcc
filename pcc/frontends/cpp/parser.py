@@ -4644,11 +4644,15 @@ class CppParser:
             return array_type_argument(self, dtype, partial_pattern)
         if not function_type_allowed or self._peek().value != "(":
             return dtype
+        return self._function_type_argument(dtype) or dtype
+
+    def _function_type_argument(self, dtype):
+        """The function type with this result whose parameters are here, or None before the operand of a cast."""
         with self.cursor.tentative():
             self.cursor.take()
-            parameter_clause = self._peek().value == ")" or self._is_type(self._peek())
-        if not parameter_clause:
-            return dtype
+            if self._peek().value != ")" and not self._is_type(self._peek()):
+                return None
+        before = self.cursor.position
         opening = self.cursor.take()
         if function_type(dtype) or array_type(dtype):
             raise CppDiagnostic("cpp.invalid-function-return",
@@ -4658,6 +4662,12 @@ class CppParser:
         try:
             parameters = self._parameter_clause(check_lowering=False)
             self._expect(")")
+        except CppDiagnostic as error:
+            # [dcl.ambig.res]/2: `E(int(E::a) + 1)` and `E(int(1))` cannot be function types, so they are casts.
+            if error.code not in ("cpp.unsupported.qualified-names", "cpp.unsupported.syntax"):
+                raise
+            self.cursor.position = before
+            return None
         finally:
             self.scope = parent
         if self._peek().value in ("noexcept", "const", "volatile", "&", "&&"):
@@ -4704,17 +4714,23 @@ class CppParser:
             elif template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:
                     with self.cursor.tentative():
-                        self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
-                                                     function_type_allowed=function_type_allowed)
+                        dtype = self._template_type_argument(
+                            partial_pattern=partial_pattern, class_argument=class_argument,
+                            function_type_allowed=function_type_allowed)
                         is_type_argument = self._peek().value in (",", ">", ">>")
                         if self._peek().value == "[":
                             raise CppDiagnostic("cpp.unsupported.template-type-arguments",
                                                 "array template type arguments are not implemented", coord)
                         if self._peek().value == "(":
-                            while self._accept("("):
+                            with self.cursor.tentative():
+                                self.cursor.take()
+                                cast = self._is_type(self._peek())
+                            with self.cursor.tentative():
+                                cast = cast and self._function_type_argument(dtype) is None
+                            while not cast and self._accept("("):
                                 pass
-                            if (self._peek().value in ("*", "&", "&&", ")", "[")
-                                    or self._is_type(self._peek())):
+                            if not cast and (self._peek().value in ("*", "&", "&&", ")", "[")
+                                             or self._is_type(self._peek())):
                                 # [temp.arg]/2 resolves int() to a function type-id,
                                 # irrespective of whether the parameter is a value.
                                 # Do not reinterpret it as integer value-initialization.

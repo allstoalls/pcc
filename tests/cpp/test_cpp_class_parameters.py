@@ -223,7 +223,6 @@ INVALID = (
 )
 # Valid programs that are not implemented.
 GAPS = (
-    ('struct P{int x,y;};int f(P p={1,2});', 'cpp.unsupported.default-argument-context'),
     ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};int f(int,...);int g(T&t){return f(1,t);}', 'cpp.unsupported.class-value-abi'),
 )
 

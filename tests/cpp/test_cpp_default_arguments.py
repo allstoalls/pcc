@@ -149,7 +149,7 @@ def test_default_records_are_separate_from_function_type_and_abi():
     ('int f(int x=later);int later=1;','cpp.undeclared'),
     ('int f(int x=f());','cpp.undeclared'),
     ('int f(int x=1);int f(int x,int y=2);int g(){return f(1);}','cpp.ambiguous-overload'),
-    ('int f(int x={1});','cpp.unsupported.default-argument-context'),
+    ('int f(int x={1,2});','cpp.too-many-initializers'),
     ('int f(int x=1,...);','cpp.unsupported.default-argument-context'),
 ))
 def test_invalid_or_explicitly_unsupported_default_contexts(source,code):

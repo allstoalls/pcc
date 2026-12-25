@@ -10,7 +10,12 @@ the meaning of a program, so their tokens are dropped before parsing.
 Every other attribute stays in the token stream for the parser, which implements
 `noreturn` and rejects the rest. An attribute that could change a layout or a
 symbol, such as `no_unique_address` or `gnu::packed`, is therefore never lost.
+
+A GNU attribute list can stand after a class-key and after the name of a namespace. It is
+dropped there if the C frontend can ignore all its attributes, such as `visibility`.
 """
+from pcc.frontends.c.codegen.c_gnu_attributes import INERT
+
 HINTS = frozenset((
     "carries_dependency", "deprecated", "fallthrough", "likely", "maybe_unused", "nodiscard", "unlikely",
     "clang::lifetimebound",
@@ -22,6 +27,13 @@ def without_hints(tokens):
     """The tokens without the attributes named in HINTS."""
     result, index = [], 0
     while index < len(tokens):
+        if tokens[index].value == "__attribute__" and result and (
+                result[-1].value in ("class", "struct", "union", "enum")
+                or result[-1].kind == "ID" and len(result) > 1 and result[-2].value == "namespace"):
+            after = _inert_end(tokens, index)
+            if after > index:
+                index = after
+                continue
         end = _list_end(tokens, index)
         if end is None:
             result.append(tokens[index])
@@ -32,6 +44,22 @@ def without_hints(tokens):
             result += tokens[index:index + 2] + kept + tokens[end - 2:end]
         index = end
     return result
+
+
+def _inert_end(tokens, index):
+    """The token after the `__attribute__((...))` at `index` whose attributes are all inert, or `index`."""
+    if [token.value for token in tokens[index + 1:index + 3]] != ["(", "("]:
+        return index
+    depth, position = 2, index + 3
+    while depth and position < len(tokens):
+        value = tokens[position].value
+        if depth == 2 and value not in (",", "(", ")"):
+            name = value[2:-2] if value.startswith("__") and value.endswith("__") else value
+            if name not in INERT:
+                return index
+        depth += _NESTING.get(value, 0)
+        position += 1
+    return position
 
 
 def _list_end(tokens, index):

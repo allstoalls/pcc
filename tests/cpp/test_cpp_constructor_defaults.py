@@ -126,7 +126,6 @@ INVALID = (
 
 DEFERRED = (
     ('outside-trailing-default-addition', 'struct S{S(int,int);};S::S(int a,int b=22){}', 'cpp.unsupported.default-argument-context'),
-    ('braced-default', 'struct S{S(int n={42});};', 'cpp.unsupported.default-argument-context'),
 )
 
 

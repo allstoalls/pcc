@@ -35,7 +35,7 @@ CPP_DARWIN_FEATURES = {
     "dynamic_types": 2, "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
     "external_variable_templates": 3, "friend_functions": 2, "function_parameter_packs": 4,
     "function_pointers": 11, "function_references": 1, "function_template_arguments": 3, "function_template_definitions": 22,
-    "function_template_ordering": 2, "function_template_specializations": 1, "function_try_blocks": 4, "functional_header": 5, "gnu_attributes": 6, "goto": 1, "half_storage": 8, "hidden_class_names": 17, "hint_attributes": 1,
+    "function_template_ordering": 2, "function_template_specializations": 1, "function_try_blocks": 4, "functional_header": 5, "gnu_attributes": 7, "goto": 1, "half_storage": 8, "hidden_class_names": 17, "hint_attributes": 1,
     "implicit_members": 21, "indirect_class_calls": 2, "inherited_constructor_templates": 1, "inherited_constructors": 2, "inline_functions_across_units": 2, "inline_members_after_class": 1,
     "inline_variables": 3, "integer_formats": 1, "iterator_header": 8, "lambda_expressions": 49,
     "later_member_classes": 1, "library_header_forms": 5, "library_values": 8, "limits_headers": 2, "local_static_objects": 4, "logical_operator_functions": 1, "max_alignment": 2,
@@ -45,7 +45,7 @@ CPP_DARWIN_FEATURES = {
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "ordered_containers": 14, "outer_specializations": 1, "outside_definitions": 5, "outside_members": 2, "overload_sets": 1, "parameter_member_types": 3,
     "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "posix_headers": 5, "qualified_member_access": 2, "qualified_template_types": 3, "random_header": 6, "range_loops": 12,
     "ranges_header": 3, "ratio_header": 1, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "restricted_pointers": 1,
-    "result_paths": 1, "retained_class_templates": 11, "returned_lists_and_function_names": 2, "rvalue_references": 34,
+    "result_paths": 1, "retained_class_templates": 11, "returned_lists_and_function_names": 7, "rvalue_references": 34,
     "same_object_initialization": 18, "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
     "specialization_bound_templates": 6, "static_cast_objects": 14, "static_class_arrays": 2,
     "static_tables_and_instantiations": 6, "static_variable_templates": 1, "std_function": 7,
@@ -398,8 +398,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1189 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1242 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 1195 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1248 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 418
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
