@@ -7724,6 +7724,8 @@ def py_obj_setattr(o, name, v) -> int:
             return py_annotations_store(_func_member_dict(o, 1), name, v, 1)
         if _cstr_is_dunder_code(name) != 0:
             return py_func_set_code(o, v)
+        if load_i8(name, 0) != 95 and _func_type_tag(o) == -4:
+            return _no_dict_setattr_error(o, cstr("builtin_function_or_method"), name)
         # The attribute dictionary is itself one entry of the member dict.
         if _cstr_is_dunder_dict(name) != 0 or _func_own_member(name) != 0:
             attrs = _func_member_dict(o, 1)

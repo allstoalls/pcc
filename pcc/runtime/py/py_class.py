@@ -2867,7 +2867,10 @@ def _public_members(attrs):
 @c_abi_export("py_class_body_namespace")
 def py_class_body_namespace(cls):
     """NEW view of the namespace of a class whose body runs. What __dict__ of
-    the finished class also shows depends on names the body can still bind."""
+    the finished class also shows depends on names the body can still bind.
+    NULL ``cls``: its creation failed, and the exception stays."""
+    if ptr_is_null(cls) != 0:
+        return null()
     namespace = _class_body_vars(cls)
     if ptr_is_null(namespace) != 0:
         return null()
