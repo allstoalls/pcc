@@ -52,16 +52,22 @@ def test_canonical_object_class_is_slots_only_before_publication():
 
 @pytest.mark.parametrize('kind,refused', (
     ('int', True), ('text', True), ('base', True), ('subclass', False), ('extension', False), ('function', False),
+    ('slot wrapper', True), ('method-wrapper', True), ('method descriptor', True),
 ))
 def test_weakref_asks_the_class_of_an_instance_only(kind, refused):
     target, base, child = 1000, 2000, 3000
-    tag = {'text': abi.PY_TYPE_STR, 'extension': 65536, 'function': abi.PY_TYPE_FUNC}.get(kind, abi.PY_TYPE_USER_CLASS_START)
+    # What py_func_type_tag says about the kinds of functions.
+    functions = {'function': abi.PY_TYPE_FUNC, 'slot wrapper': -7, 'method-wrapper': -8, 'method descriptor': -9}
+    tag = {'text': abi.PY_TYPE_STR, 'extension': 65536}.get(kind, abi.PY_TYPE_USER_CLASS_START)
+    if kind in functions:
+        tag = abi.PY_TYPE_FUNC
     asked, refusals = [], []
     ns = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     ns.update(load_i32=lambda value, offset: tag, is_tagged_int=lambda value: int(kind == 'int'),
               pcc_capi_is_cext_type_tag=lambda value: int(value >= 65536),
               pcc_gc_load_ptr=lambda owner, slot: child if kind == 'subclass' else base,
               ptr_add=lambda value, offset: value + offset, py_err_occurred=lambda: 0,
+              py_func_type_tag=lambda value: functions[kind],
               py_class_takes_weakrefs=lambda cls: asked.append(cls) or int(cls == child),
               _weakref_refuse=refusals.append)
     _functions(RUNTIME / 'py_weakref.py', {'_weakref_target_refused'}, ns)
