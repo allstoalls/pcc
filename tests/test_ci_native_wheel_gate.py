@@ -183,7 +183,7 @@ def installed_identity(tmp_path, monkeypatch):
 def test_installed_identity_uses_installed_target(installed_identity):
     identity, probe = installed_identity
     identity["target"] = [3, 27, 4]
-    assert probe() == (3, 27, 4)
+    assert probe() == ((3, 27, 4), Path(identity["distribution_root"]) / "pcc")
 
 
 @pytest.mark.parametrize("field", ["package", "target_module", "distribution_root"])
@@ -255,7 +255,7 @@ def test_real_isolated_probe_ignores_checkout_pythonpath(tmp_path):
     assert gate._installed_identity(
         python, root, cwd=checkout, env=env, wheel_version="1.2.3",
         abi_source_sha256=hashlib.sha256(abi.read_bytes()).hexdigest(),
-    ) == (3, 27, 4)
+    ) == ((3, 27, 4), package.resolve())
     # No __init__.py file in either runtime namespace was required.
     assert not (package / "runtime/__init__.py").exists()
     assert not (package / "runtime/py/__init__.py").exists()
@@ -265,3 +265,94 @@ def test_real_isolated_probe_ignores_checkout_pythonpath(tmp_path):
             python, root, cwd=checkout, env=env, wheel_version="1.2.3",
             abi_source_sha256="a" * 64,
         )
+
+
+@pytest.mark.parametrize("number,suffix", [(0, ".py"), (0, ".c"), (1, ".py"), (2, ".py")])
+@pytest.mark.parametrize("inherited_observer", [False, True])
+def test_observation_selects_only_original_absolute_python(
+    number, suffix, inherited_observer, tmp_path,
+):
+    inherited = {"PATH": "old", "UNCHANGED": "value"}
+    if inherited_observer:
+        inherited.update({"PCC_WHEEL_OBSERVE_PACKAGE": "untrusted",
+                          "pcc_wheel_observe_package": "untrusted-lower"})
+    before = dict(inherited)
+    package = tmp_path / "verified-package"
+    actual = gate._compile_environment(inherited, "new", number, Path("main" + suffix), package)
+    expected = {"PATH": "new", "UNCHANGED": "value"}
+    if number == 0 and suffix == ".py":
+        expected["PCC_WHEEL_OBSERVE_PACKAGE"] = str(package)
+    assert actual == expected
+    assert inherited == before
+
+
+@pytest.mark.parametrize("stage,same,has_leaf,observe", [
+    (1, True, True, True), (2, False, False, True), (2, True, True, False),
+    (2, False, True, True),
+])
+def test_host_worker_keeps_original_error_and_only_reports_fixed_fields(
+    stage, same, has_leaf, observe, tmp_path, monkeypatch, capsys,
+):
+    import builtins
+
+    from pcc.frontends.python import pipeline, pipeline_dependency_closure
+
+    expected = tmp_path / "installed" / "pcc"
+    selected = expected if same else tmp_path / "other" / "pcc"
+    selected.mkdir(parents=True)
+    if has_leaf:
+        abi = selected / "runtime/py/py_abi_constants.py"
+        abi.parent.mkdir(parents=True)
+        abi.write_text("VALUE = 42\n", encoding="utf-8")
+    monkeypatch.setattr(pipeline_dependency_closure, "_PCC_DIR", str(selected))
+    monkeypatch.delenv("PCC_WHEEL_OBSERVE_PACKAGE", raising=False)
+    monkeypatch.delenv("PCC_DEBUG_WORKER_RERAISE", raising=False)
+    monkeypatch.setenv("PCC_DIAGNOSTIC_FORMAT", "text")
+    if observe:
+        monkeypatch.setenv("PCC_WHEEL_OBSERVE_PACKAGE", str(expected.resolve()))
+    result = tmp_path / "worker.result"
+    monkeypatch.setattr(pipeline, "_read_python_frontend_worker_manifest",
+                        lambda _: {"result_path": str(result), "job_kind": "codegen"})
+    original_import = builtins.__import__
+    imported = ("pcc.frontends.python.type_infer" if stage == 1
+                else "pcc.frontends.python.codegen.layer1")
+
+    def fail_at_import(name, *args, **kwargs):
+        if name == imported:
+            raise ModuleNotFoundError("No module named 'pcc.runtime'")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fail_at_import)
+    assert pipeline.run_python_multi_codegen_worker("unused") == 1
+    original = "ModuleNotFoundError: No module named 'pcc.runtime'"
+    assert result.read_text(encoding="utf-8") == "ERR\t" + original + "\n"
+    lines = capsys.readouterr().err.splitlines()
+    assert "pcc frontend worker failed: " + original in lines
+    receipt = [line for line in lines if line.startswith("pcc-wheel-worker-v1")]
+    assert receipt == ([f"pcc-wheel-worker-v1 phase={stage} root={int(same)} abi={int(has_leaf)}"]
+                       if observe else [])
+
+
+def test_observation_preserves_successful_host_codegen_bytes(tmp_path, monkeypatch, capsys):
+    from pcc.frontends.python import pipeline
+
+    source = tmp_path / "main.py"
+    source.write_text("def add(left: int, right: int) -> int:\n    return left + right\n",
+                      encoding="utf-8")
+    result, manifest = tmp_path / "worker.result", tmp_path / "manifest"
+    pipeline._write_python_frontend_worker_manifest(
+        str(manifest), str(result), str(tmp_path), "", "", [str(source)], ["main"], [0],
+        entry_module="main", sibling_inits=(), ir_scaffold_mode="off", verbose=False,
+    )
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
+    monkeypatch.setenv("PCC_TEXT_INDEXED_KERNEL_EMIT", "0")
+    monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "0")
+    monkeypatch.delenv("PCC_WHEEL_OBSERVE_PACKAGE", raising=False)
+    assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0
+    ir = tmp_path / "module_0.ll"
+    before = ir.read_bytes(), result.read_bytes()
+    assert b"define" in before[0] and before[1].startswith(b"OK\t")
+    monkeypatch.setenv("PCC_WHEEL_OBSERVE_PACKAGE", str(tmp_path / "unused"))
+    assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0
+    assert (ir.read_bytes(), result.read_bytes()) == before
+    assert "pcc-wheel-worker-v1" not in capsys.readouterr().err

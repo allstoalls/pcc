@@ -674,7 +674,8 @@ class _Environ:
 
 
 environ = _Environ()
-__all__.append("environ")
+if "environ" not in __all__:
+    __all__.append("environ")
 
 
 def getenv(key, default=None):

@@ -24,6 +24,37 @@ from pcc.frontends.python.pipeline_frontend_metadata_worker import (
 )
 
 
+def _note_installed_wheel_failure(exc, phase: int) -> None:
+    """Report only the existing worker's import phase and selected source facts."""
+    try:
+        if not phase:
+            return
+        expected = os.environ.get("PCC_WHEEL_OBSERVE_PACKAGE", "")
+        if (not expected or type(exc).__name__ != "ModuleNotFoundError"
+                or os.environ.get("PCC_DIAGNOSTIC_FORMAT", "text") != "text"):
+            return
+        # -1: unavailable. Do not import the suspect provider or re-run the
+        # resolver. Its already-initialized closure root is an observation,
+        # not evidence that a particular file was read or an image name bound.
+        match = -1
+        abi = -1
+        try:
+            owner = sys.modules.get("pcc.frontends.python.pipeline_dependency_closure")
+            selected = getattr(owner, "_PCC_DIR", "")
+            if selected:
+                match = int(os.path.realpath(selected) == expected)
+                abi = int(os.path.isfile(os.path.join(
+                    selected, "runtime", "py", "py_abi_constants.py",
+                )))
+        except Exception:
+            pass
+        sys.stderr.write("pcc-wheel-worker-v1 phase=" + str(phase)
+                         + " root=" + str(match) + " abi=" + str(abi) + "\n")
+    except Exception:
+        # The original error result and stderr record were already published.
+        pass
+
+
 def _worker_failure(message: str) -> Exception:
     """Use a bootstrap-safe exception inside the isolated worker boundary."""
     return Exception(message)
@@ -236,6 +267,7 @@ def run_codegen_worker(
     owned_frozen_scope_input: bool = False,
 ) -> int:
     result_path = ""
+    wheel_import_phase = 0
     try:
         manifest = read_manifest(manifest_path)
         publish_worker_resource("manifest")
@@ -249,8 +281,11 @@ def run_codegen_worker(
             status = run_summary_worker_callback(manifest)
             publish_worker_resource("complete" if status == 0 else "failed")
             return status
+        wheel_import_phase = 1
         from pcc.frontends.python.type_infer import infer_module
+        wheel_import_phase = 2
         from pcc.frontends.python.codegen.layer1 import L1CodeGen
+        wheel_import_phase = 3
 
         src_paths = manifest["src_paths"]
         module_names = manifest["module_names"]
@@ -1359,6 +1394,7 @@ def run_codegen_worker(
         return 0
     except Exception as exc:
         _publish_worker_failure(exc, result_path, safe_exception_text, write_worker_error)
+        _note_installed_wheel_failure(exc, wheel_import_phase)
         if str(
             os.environ.get("PCC_DEBUG_WORKER_RERAISE", "") or ""
         ).strip() not in ("", "0"):

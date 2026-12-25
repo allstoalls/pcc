@@ -158,7 +158,7 @@ def _installed_identity(
     env: dict[str, str],
     wheel_version: str,
     abi_source_sha256: str,
-) -> tuple[int, int, int]:
+) -> tuple[tuple[int, int, int], Path]:
     probe = (
         "import importlib.metadata, importlib.util, hashlib, json, pcc\n"
         "from pathlib import Path\n"
@@ -212,7 +212,17 @@ def _installed_identity(
     ):
         raise RuntimeError(f"invalid installed Python target version: {target!r}")
     print("installed identity=" + json.dumps(identity, sort_keys=True), flush=True)
-    return tuple(target)
+    return tuple(target), installed_root / "pcc"
+
+
+def _compile_environment(environment, path, number, program, verified_package):
+    result = {name: value for name, value in environment.items()
+              if name.upper() != "PCC_WHEEL_OBSERVE_PACKAGE"}
+    result["PATH"] = path
+    if number == 0 and program.suffix == ".py":
+        # An equality witness only; never set a source/package routing variable.
+        result["PCC_WHEEL_OBSERVE_PACKAGE"] = str(verified_package)
+    return result
 
 
 def main() -> None:
@@ -286,7 +296,7 @@ def main() -> None:
             env=environment,
             timeout=180,
         )
-        target_version = _installed_identity(
+        target_version, verified_package = _installed_identity(
             python, venv_root, cwd=root, env=environment, wheel_version=wheel_version,
             abi_source_sha256=abi_source_sha256,
         )
@@ -329,7 +339,8 @@ def main() -> None:
             for program, expected in programs:
                 output = root / f"{program.suffix[1:]}{number}{'.exe' if os.name == 'nt' else ''}"
                 _run([name, str(program), "-o", str(output)], cwd=root, executable=executable,
-                     env={**environment, "PATH": path}, timeout=600)
+                     env=_compile_environment(environment, path, number, program, verified_package),
+                     timeout=600)
                 if not output.is_file():
                     raise RuntimeError(
                         "installed pcc1 returned success without a native output"

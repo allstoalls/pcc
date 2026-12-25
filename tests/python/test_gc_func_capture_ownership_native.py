@@ -92,3 +92,96 @@ def test_actual_ordinary_supplied_capture_owner(tmp_path,pcc_runtime_archive):
     result=subprocess.run([str(binary)],env=env,capture_output=True,timeout=30)
     assert (result.returncode,result.stdout,result.stderr)==(42,b"",b""),(
         result.returncode,result.stdout,result.stderr)
+
+
+# Separate ordinary public count observation; not a proof of the private
+# tracking-note branch, candidate log, census, or a complete collector.
+PUBLIC_COUNT_SOURCE = r'''#include "py_runtime.h"
+#include <stdint.h>
+#include <stdio.h>
+
+static PyObject *entry(PyObject *captures, PyObject *args) {
+    (void)args;
+    return py_tuple_get(captures, 0);
+}
+
+/* Positive ordinary public API observation only, not a private-counter probe. */
+int main(void) {
+    py_gc_init();
+    py_gc_disable();
+    PyObject *captures = py_tuple_new(1);
+    PyObject *args = py_tuple_new(0);
+    PyObject *value = py_int_from_i64(42);
+    if (!captures || !args || !value || py_err_occurred())
+        return 10;
+    py_tuple_set_item(captures, 0, value);
+    py_decref(value);
+
+    /* Captures/args already exist. The public scalar read allocates no tuple. */
+    int64_t before0 = py_gc_get_count(0);
+    int64_t before1 = py_gc_get_count(0);
+    if (before0 != before1) {
+        printf("unstable ordinary baseline %lld %lld\n",
+               (long long)before0, (long long)before1);
+        py_decref(captures);
+        py_decref(args);
+        py_gc_enable();
+        return 11;
+    }
+
+    PyObject *fn = py_func_new((void *)entry, captures);
+    if (!fn || py_err_occurred())
+        return 12;
+    int64_t after = py_gc_get_count(0);
+    int64_t tracked = py_gc_is_tracked(fn);
+    if (after != before1 + 1 || tracked != 1) {
+        printf("ordinary constructor observation %lld %lld %lld %lld\n",
+               (long long)before0, (long long)before1,
+               (long long)after, (long long)tracked);
+        py_decref(fn);
+        py_decref(captures);
+        py_decref(args);
+        py_gc_enable();
+        return 13;
+    }
+
+    PyObject *answer = py_func_call(fn, args);
+    if (!answer || py_err_occurred())
+        return 14;
+    int overflow = 0;
+    int64_t result = py_int_to_i64(answer, &overflow);
+    py_decref(answer);
+    /* Printing is after the count interval; all observed objects still live. */
+    printf("ordinary-public-count %lld %lld %lld %lld %lld\n",
+           (long long)before0, (long long)before1, (long long)after,
+           (long long)tracked, (long long)result);
+    py_decref(fn);
+    py_decref(captures);
+    py_decref(args);
+    py_gc_enable();
+    return (!overflow && result == 42) ? 42 : 15;
+}
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if sys.platform=="linux" and platform.machine().lower() in ("x86_64","amd64") else "requires native Linux x86-64")
+def test_actual_ordinary_supplied_capture_public_count(tmp_path, pcc_runtime_archive):
+    """Observe public aggregate +1 with a live function and ordinary callback."""
+    from tests.owned_runtime_c_fixture import link_c_harness_bounded
+
+    source = tmp_path / "ordinary-public-count.c"
+    binary = tmp_path / "ordinary-public-count"
+    source.write_bytes(PUBLIC_COUNT_SOURCE.encode("utf-8"))
+    built = link_c_harness_bounded(source, binary, runtime_archive=pcc_runtime_archive)
+    assert built.returncode == 0, (built.stdout, built.stderr)
+    env = dict(os.environ, PCC_GC_BACKEND="0", PCC_LOG="", PCC_GC_REFCOUNT_PROVENANCE_PROBE="0")
+    env.pop("PCC_DEBUG_RUNTIME", None)
+    result = subprocess.run([str(binary)], env=env, capture_output=True, timeout=30)
+    assert (result.returncode, result.stderr) == (42, b""), (result.returncode, result.stdout, result.stderr)
+    label, *values = result.stdout.decode("utf-8").strip().split()
+    assert label == "ordinary-public-count"
+    assert len(values) == 5
+    before0, before1, after, tracked, answer = map(int, values)
+    assert before0 == before1 and after == before1 + 1
+    assert (tracked, answer) == (1, 42)
