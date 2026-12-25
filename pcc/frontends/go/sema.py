@@ -502,7 +502,7 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
         for i, (_, dtype) in enumerate(function.params):
             if function.variadic and i == len(function.params)-1:
                 require_variadic_element(dtype, function.token)
-            else:
+            elif function.native_byte_compare_binding is None or dtype != SliceType("uint8"):
                 require_value_type(dtype, function.token)
         storage(function.result, function.token)
         for symbol in function.locals + function.result_symbols:
@@ -579,7 +579,8 @@ class Analyzer:
     def __init__(self, program, *, imports=None, require_main=True, package_path=None, generics=None,
                  source_only=False, native_functions=None, prove_scalar_slice_owners=False,
                  static_option_catalogs=(), bounded_byte_callers=(), managed_scalar_execution=False,
-                 managed_byte_binding=None, managed_byte_consumer=False):
+                 managed_byte_binding=None, managed_byte_consumer=False,
+                 managed_compare_binding=None, managed_compare_consumer=False):
         self.program = program
         self.imports = imports or {}
         self.dot_imports = {}
@@ -591,6 +592,9 @@ class Analyzer:
             raise ValueError("managed scalar execution is not a source-only probe")
         self.managed_scalar_execution = managed_scalar_execution
         self.managed_byte_binding = managed_byte_binding
+        self.managed_compare_binding = managed_compare_binding
+        if managed_compare_consumer and (not managed_byte_consumer or managed_compare_binding is not None):
+            raise ValueError("managed compare consumer requires the explicit ordinary component")
         if managed_byte_consumer and (not managed_scalar_execution or managed_byte_binding is not None):
             raise ValueError("managed byte consumer requires the explicit ordinary component")
         self.scalar_slice_consumers = {}
@@ -636,10 +640,13 @@ class Analyzer:
             from pcc.frontends.go.slice_proof import scalar_slice_owner_group
             self.scalar_slice_owners = scalar_slice_owner_group(program) or {}
         if managed_scalar_execution:
-            from pcc.frontends.go.slice_proof import scalar_slice_consumer
+            from pcc.frontends.go.slice_proof import scalar_slice_consumer, scalar_byte_compare_consumer
             for function in program.functions:
                 if function.token.text not in self.scalar_slice_owners:
-                    proof = scalar_slice_consumer(function, element="uint8" if managed_byte_consumer else "uintptr")
+                    if managed_compare_consumer:
+                        proof = scalar_byte_compare_consumer(function)
+                    else:
+                        proof = scalar_slice_consumer(function, element="uint8" if managed_byte_consumer else "uintptr")
                     if proof is not None:
                         self.scalar_slice_consumers[function.token.text] = proof
         self.linkname_exports = {}
@@ -792,7 +799,16 @@ class Analyzer:
             if function.variadic and (function.type_parameters or function.receiver is not None):
                 raise UnsupportedGo(function.token, 'go.unsupported.slice-storage',
                                     'variadic methods and generic variadic functions need a qualified call contract')
-            function.params = [(token, self.resolve_type(dtype, signature=(function.variadic and i == len(function.params)-1)))
+            if owner is not None and owner.parameter_carrier:
+                from pcc.frontends.go.native_byte_compare import COMPARE_SOURCE, COMPARE_CARRIER
+                if (owner != self.managed_compare_binding or owner.parameter_carrier != COMPARE_CARRIER
+                        or self.package_path != "internal/bytealg" or function.token.text != "Compare"
+                        or function.token.filename != COMPARE_SOURCE or owner.result_carrier):
+                    raise UnsupportedGo(function.token, 'go.unsupported.external-function-owner',
+                                        "managed compare requires a checked original read-only owner")
+                function.native_byte_compare_binding = owner
+            function.params = [(token, self.resolve_type(dtype, signature=(function.variadic and i == len(function.params)-1
+                                      or function.native_byte_compare_binding is not None)))
                                for i, (token, dtype) in enumerate(function.params)]
             function.scalar_slice_owner_proof = self.scalar_slice_owners.get(function.token.text)
             if owner is not None and owner.result_carrier:
@@ -854,7 +870,7 @@ class Analyzer:
             for i, (_, dtype) in enumerate(function.params):
                 if function.variadic and i == len(function.params)-1:
                     require_variadic_element(dtype, function.token)
-                else:
+                elif function.native_byte_compare_binding is None or dtype != SliceType("uint8"):
                     require_value_type(dtype, function.token)
             if function.scalar_slice_owner_proof is None:
                 require_value_type(function.result, function.token)
@@ -1471,7 +1487,7 @@ class Analyzer:
         consumer = getattr(self.function, "scalar_slice_consumer_proof", None)
         return ((self.source_only or self.managed_scalar_execution) and proof is not None
                 and proof.owner == name or self.managed_scalar_execution and consumer is not None
-                and consumer.owner == name)
+                and name in getattr(consumer, "owners", (getattr(consumer, "owner", None),)))
 
     def managed_scalar_local(self, dtype, name):
         if not isinstance(dtype, SliceType) or not self.scalar_owner_local(name):
@@ -3016,8 +3032,25 @@ class Analyzer:
                          and getattr(self.function, "scalar_slice_owner_proof", None) is not None
                          and self.functions.get(function.token.text) is function)
         consumer_call = (self.managed_scalar_execution and consumer is not None
-                         and consumer.acquisition is expr and receiver is None
-                         and function.result == SliceType(consumer.element))
+                         and any(expr is acquisition for acquisition in getattr(
+                             consumer, "acquisitions", (getattr(consumer, "acquisition", None),)))
+                         and receiver is None and function.result == SliceType(consumer.element))
+        if function.native_byte_compare_binding is not None:
+            if (not self.managed_scalar_execution or consumer is None
+                    or getattr(consumer, "comparison", None) is not expr or receiver is not None):
+                raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
+                                    "managed comparison requires exact nonescaping full byte owners")
+            values = self.values(expr.args)
+            if (len(values) != 2 or any(
+                    not (arg.type == "untyped nil" or arg.kind == "name"
+                         and arg.type == SliceType("uint8") and self.scalar_owner_local(arg.token.text))
+                    for arg in values)):
+                raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
+                                    "comparison operands must be the proved full byte owners or nil")
+            for arg in values:
+                coerce(arg, SliceType("uint8"))
+            expr.type, expr.symbol = function.result, function
+            return
         if function.scalar_slice_owner_proof is not None and not (producer_call or consumer_call):
             raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
                                 "scalar slice result outside a proved scalar slice owner")

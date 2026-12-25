@@ -411,6 +411,7 @@ class Function:
     byte_append_summary: object = None
     scalar_slice_owner_proof: object = None
     scalar_slice_consumer_proof: object = None
+    native_byte_compare_binding: object = None
     bounded_byte_proof: object = None
 
 

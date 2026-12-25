@@ -152,3 +152,65 @@ def test_locked_bytealg_make_no_zero_ordinary_consumer_native(tmp_path, monkeypa
     )):
         assert (result.returncode,result.stdout,result.stderr)==(
             2,b"",b"panic: runtime error: "+error+b"\n")
+
+
+@pytest.mark.integration
+@pytest.mark.xdist_group(name="java-managed-reference")
+@pytest.mark.pcc_gate(probe=lambda: bool(os.environ.get("PCC_RUNTIME_ARCHIVE")) and
+                      (os.environ.get("PCC_CI_REQUIRE_JAVA_MANAGED_INPUT")=="1" or bool(os.environ.get("PCC_JAVA_MANAGED_OBJECT"))) and
+                      sys.platform=="linux" and platform.machine()=="x86_64")
+def test_locked_full_byte_compare_ordinary_native(tmp_path, monkeypatch):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from scripts.ci_validation_java_managed import object_identity
+    from tests.go.test_go_ordinary_managed_slice import (COMPARE_CONSUMER, COMPARE_NIL_LEFT,
+        COMPARE_NIL_RIGHT, COMPARE_NIL_BOTH, compile_compare_component)
+    from tests.owned_runtime_c_fixture import admitted_runtime
+    archive=admitted_runtime(); selected=Path(os.environ["PCC_JAVA_MANAGED_OBJECT"]).resolve(strict=True)
+    identity=object_identity(ROOT,selected.parent)
+    local=tmp_path/selected.name; local.write_bytes(selected.read_bytes())
+    assert hashlib.sha256(local.read_bytes()).hexdigest()==identity["sha256"]
+    names=("ObserveCompare","ObserveNilLeft","ObserveNilRight","ObserveNilBoth")
+    sources=(COMPARE_CONSUMER,COMPARE_NIL_LEFT,COMPARE_NIL_RIGHT,COMPARE_NIL_BOTH)
+    definitions=("OBSERVE","NIL_LEFT","NIL_RIGHT","NIL_BOTH")
+    with monkeypatch.context() as denied:
+        def forbidden(*args,**kwargs):
+            pytest.fail("ordinary Go compare attempted an external compiler")
+        denied.setattr(subprocess,"Popen",forbidden)
+        objects=[]; macros=[]; native=None
+        for source,name,macro in zip(sources,names,definitions):
+            module,symbol,make,make_obj,compare,compare_obj=compile_compare_component(source,function=name)
+            path=tmp_path/(name+".o");path.write_bytes(emit_owned_object(str(module),TARGET));objects.append(path)
+            macros.append("-D"+macro+"="+symbol)
+            if native is None:
+                native=(make,make_obj,compare,compare_obj)
+            else:
+                assert native==(make,make_obj,compare,compare_obj)
+        make,make_obj,compare,compare_obj=native
+        for binding,payload,name in ((make,make_obj,"MAKE"),(compare,compare_obj,"COMPARE")):
+            assert hashlib.sha256(payload).hexdigest()==binding.object_sha256
+            path=tmp_path/(name+".o");path.write_bytes(payload);objects.append(path);macros.append("-D"+name+"="+binding.symbol)
+        fixture=Path(__file__).with_name("fixtures")/"go_full_byte_compare.c"
+        evaluator=CEvaluator(backend="self",target_triple=TARGET)
+        units=evaluator.compile_translation_units([TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
+            use_system_cpp=False,use_compile_cache=False,cpp_args=macros,
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+        executable=tmp_path/"observe-full-byte-compare"
+        evaluator.emit_executable(units,str(executable),link_args=[*(str(path) for path in objects),str(local),str(archive)])
+    argv=((),("a",),("b",),("s",),("t",))
+    results=[subprocess.run([str(executable),*args],capture_output=True,timeout=10) for args in argv]
+    assert object_identity(ROOT,selected.parent)==identity
+    digest=lambda b:hashlib.sha256(b).hexdigest()
+    (tmp_path/"compare-native-observation.json").write_text(json.dumps({
+        "objects":{path.name:digest(path.read_bytes()) for path in objects},
+        "original_declaration":compare.source_sha256,"original_assembly":compare.assembly_sha256,
+        "sources":[digest(source.encode()) for source in sources],"runtime_sha256":digest(archive.read_bytes()),
+        "companion":identity,"binary_sha256":digest(executable.read_bytes()),
+        "results":[{"argv":args,"status":row.returncode,"stdout":row.stdout.hex(),"stderr":row.stderr.hex()}
+                  for args,row in zip(argv,results)]},indent=2))
+    first,*bad=results
+    assert (first.returncode,first.stdout,first.stderr)==(0,b"",b"")
+    for row,error in zip(bad,(b"makeslice: len out of range",b"makeslice: len out of range",
+            b"index out of range [1] with length 1",b"index out of range [1] with length 1")):
+        assert (row.returncode,row.stdout,row.stderr)==(2,b"",b"panic: runtime error: "+error+b"\n")

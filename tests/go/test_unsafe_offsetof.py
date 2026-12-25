@@ -234,6 +234,21 @@ def test_original_bytealg_component_constants_before_next_frontier(monkeypatch):
     assert (whole.value.filename, whole.value.line, whole.value.column) == (
         "src/internal/bytealg/compare_native.go", 12, 6), str(whole.value)
 
+    # Keep the prior real unbound Compare negative above; supply the exact
+    # additional original declaration/assembly and actual owned body now.
+    from pcc.frontends.go.native_byte_compare import (COMPARE_ASSEMBLY, COMPARE_SOURCE, compare_binding_from_plan)
+    compare_owner = compare_binding_from_plan(plan)
+    instances["internal/bytealg"] = SourceInstance(
+        "internal/bytealg", plan.units("internal/bytealg"),
+        {"internal/cpu": "internal/cpu", "unsafe": "unsafe"}, byte_owner | compare_owner,
+        native_assembly=plan.original_files[COMPARE_ASSEMBLY],
+    )
+    with pytest.raises(UnsupportedGo) as next_frontier:
+        analyze_source_instances(instances, main_instance="main", target_triple=plan.target)
+    assert (next_frontier.value.filename,next_frontier.value.line,next_frontier.value.column) == (
+        COMPARE_SOURCE,23,6), str(next_frontier.value)
+    assert next_frontier.value.code == "go.unsupported.external-function-owner", str(next_frontier.value)
+
     # The untouched upstream package that declares the unsafe.Pointer headers
     # passes: it declares the records and stores none of them.
     unsafe_name = "src/internal/unsafeheader/unsafeheader.go"

@@ -1504,3 +1504,11 @@ original Go package test executable. The strict original math/bits gate still
 requires the complete owned test build and execution. Source, proof, native
 managed-carrier and pinned official Go reference obligations are separate;
 only actual current qualification receipts establish those results.
+
+The pinned Linux/amd64 `internal/bytealg.Compare` component accepts only two
+independently acquired full `MakeNoZero` byte owners (or explicit nil inputs).
+The private comparison ABI borrows their live serialized handles, reads each
+byte only below the smaller full length, returns -1/0/1, and neither allocates
+nor retains/drops either owner. The caller retires distinct registered cells
+on success and failure. It does not admit subviews, aliased slice storage,
+ordinary raw slice parameters, or the remainder of the original Go package.

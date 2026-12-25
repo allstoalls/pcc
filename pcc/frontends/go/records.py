@@ -60,6 +60,8 @@ class NativeFunctionBinding:
     object_sha256: str
     result_carrier: str = ""
     source_sha256: str = ""
+    parameter_carrier: str = ""
+    assembly_sha256: str = ""
 
 
 @dataclass(frozen=True)

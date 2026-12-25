@@ -58,6 +58,7 @@ class SourceInstance:
     static_option_catalogs: tuple = ()
     bounded_byte_callers: tuple = ()
     prove_scalar_slice_owners: bool = False
+    native_assembly: bytes = b""
 
 
 def parse_package(units, *, require_main):
@@ -200,6 +201,14 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                 raise ValueError("managed byte owner requires its original normal package instance")
             managed_byte_binding = verify_bytealg_source_binding(
                 units, instance.logical, instance.native_functions, target_triple)
+        managed_compare_binding = None
+        if instances is not None and (instance.native_assembly or any(
+                binding.parameter_carrier for binding in instance.native_functions.values())):
+            from pcc.frontends.go.native_byte_compare import verify_compare_source_binding
+            if path != instance.logical:
+                raise ValueError("managed byte compare requires its exact original normal instance")
+            managed_compare_binding = verify_compare_source_binding(
+                units, instance.logical, instance.native_functions, target_triple, instance.native_assembly)
         analyzer = Analyzer(program, imports=imports, require_main=path == main_package,
                             package_path=None if path == main_package else path, generics=generics,
                             source_only=instances is not None,
@@ -208,7 +217,8 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                             native_functions=instance.native_functions if instances is not None else None,
                             static_option_catalogs=instance.static_option_catalogs if instances is not None else (),
                             bounded_byte_callers=instance.bounded_byte_callers if instances is not None else (),
-                            managed_byte_binding=managed_byte_binding)
+                            managed_byte_binding=managed_byte_binding,
+                            managed_compare_binding=managed_compare_binding)
         if owned:
             analyzer.owned_surface = frozenset(
                 [dtype.token.text for dtype in program.types] + [function.token.text for function in program.functions]
@@ -289,6 +299,7 @@ def link_object_symbols(programs, analyzed):
                 raise GoDiagnostic(function.token, "relocation target " + function.object_name + " not defined")
             from pcc.frontends.go.slice_proof import NativeByteSliceOwnerProof
             if (isinstance(definition.scalar_slice_owner_proof, NativeByteSliceOwnerProof)
+                    or definition.native_byte_compare_binding is not None
                     or lowered(function) != lowered(definition)):
                 raise UnsupportedGo(function.link_directive.token, "go.unsupported.linkname-directives",
                                     "linkname declaration " + function.token.text

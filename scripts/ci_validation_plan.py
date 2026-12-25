@@ -37,6 +37,10 @@ JAVA_MANAGED_ABI_INPUTS = frozenset({
 })
 GO_MANAGED_ABI_INPUTS = frozenset({
     "pcc/frontends/go/native_bytealg.py",
+    "pcc/frontends/go/native_byte_compare.py",
+    "pcc/frontends/go/byte_compare_group.py",
+    "pcc/frontends/go/packages.py",
+    "tests/go/upstream/go1.27.3/src/internal/bytealg/compare_amd64.s",
     "pcc/frontends/go/pointer_flow.py",
     "pcc/frontends/go/records.py",
     "pcc/frontends/go/scalar_slice_group.py",
