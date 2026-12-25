@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import time
@@ -2026,6 +2027,8 @@ def _mock_control_processes(tool, tmp_path, monkeypatch, launches, *, linkage_va
     def forbidden(*args, **kwargs):
         pytest.fail("control protocol regression must not launch a real process")
 
+    # The receipt names the platform, and Python runs `uname -p` for that once.
+    platform.platform()
     monkeypatch.setattr(tool.subprocess, "Popen", Process)
     monkeypatch.setattr(tool.subprocess, "run", forbidden)
 
