@@ -97,6 +97,8 @@ INVALID = (
     ('struct S{static const int a[3];};const int S::a[3];', 'cpp.const-initializer'),
     ('struct S{static int a[2];};int S::a[2]={1};int S::a[2]={2};', 'cpp.redefinition'),
     ('class S{static int a[2];};int S::a[2]={1};int f(){return S::a[0];}', 'cpp.member-access'),
+    ('struct S{static int a[];};int f(){return sizeof(S::a);}', 'cpp.invalid-sizeof'),
+    ('struct S{static int a[];};int S::a[];', 'cpp.incomplete-array'),
     ('struct S{static char* n[1];};char* S::n[1]={"x"};', 'cpp.invalid-conversion'),
 )
 
@@ -119,8 +121,8 @@ def test_reference_compiler_rejects_the_same_sources(tmp_path):
 
 
 @pytest.mark.parametrize('source,code', (
-    ('struct S{static int a[];};int S::a[2]={1};', 'cpp.unsupported.static-data-members'),
-    ('struct T{int x;};struct S{static T t[2];};', 'cpp.unsupported.class-array-lifetime'),
+    ('struct S{static inline int a[2]={1,2};};', 'cpp.unsupported.inline-declarations'),
+    ('struct S{static int a[],b;};', 'cpp.unsupported.init-declarator-list'),
 ))
 def test_remaining_array_shapes_stay_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

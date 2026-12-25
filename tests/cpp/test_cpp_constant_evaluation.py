@@ -316,7 +316,6 @@ GAPS = (
     ('constexpr int f(int n) { while (true) n ^= 1; return n; } constexpr int a = 1; static_assert(f(a) == a, "");', 'cpp.unsupported.static-assert'),
     ('struct K { int v; K(int k) : v(k) {} }; inline const K k(3); int f() { return k.v; }', 'cpp.unsupported.inline-variables'),
     ('struct S { int a, b; }; S s; static_assert(&s.a < &s.b, "");', 'cpp.unsupported.static-assert'),
-    ('struct K { int v; constexpr K(int k) : v(k) { v++; } }; constexpr K k[] = {K(1), K(3)};', 'cpp.unsupported.class-array-lifetime'),
 )
 
 

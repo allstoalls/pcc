@@ -8,7 +8,8 @@ its definition with the first use, and none without one.
 
 A class object needs a constant initializer: the braced list of an aggregate,
 the value-initialization of a class with a trivial default constructor, or a
-constexpr constructor that constant_objects.py can run. An inline variable that
+constexpr constructor that constant_objects.py can run. So does an array of
+such objects. An inline variable that
 needs code before main stays diagnosed, because several units would run it, and
 so does one that is not const, because the object writers coalesce constants only.
 """
@@ -67,10 +68,13 @@ def define_variable(parser, name, dtype, storage, *, inline, constexpr):
 
 
 def _initializer(parser, symbol, dtype, constexpr, coord):
+    from pcc.frontends.cpp.block_constexpr import constant_array
+    from pcc.frontends.cpp.class_arrays import static_construction
     from pcc.frontends.cpp.objects import check_static_array, define
-    if is_class_type(dtype):
+    constructed = array_type(dtype) and (constexpr or static_construction(dtype, coord))
+    if is_class_type(dtype) or constructed:
         try:
-            return constant_object(parser, symbol, dtype), None
+            return (constant_array(parser, symbol) if constructed else constant_object(parser, symbol, dtype)), None
         except CppDiagnostic as error:
             if constexpr or _gap_in(error):
                 raise
@@ -84,9 +88,6 @@ def _initializer(parser, symbol, dtype, constexpr, coord):
     else:
         parser._check_object_type(dtype, coord)
     initializer, symbol.dtype, proof = define(parser, symbol.c_name, dtype, has_initializer, constexpr, coord)
-    if constexpr and len(parser.dynamic_initializers) != dynamic:
-        raise CppDiagnostic("cpp.invalid-constexpr-object", "the initializer of a constexpr array is not a constant "
-                            "expression", coord)
     if len(parser.dynamic_initializers) != dynamic:
         _gap("an inline variable whose initializer is not a constant is not implemented", coord)
     if constexpr and proof is not None and proof.status == POINTER:

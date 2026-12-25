@@ -19,18 +19,12 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constinit import require_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ArrayType, PointerType, ReferenceType, array_type, unqualified
+from pcc.frontends.cpp.objects import mutable
+from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, unqualified
 
 
 def unsupported(coord, message):
     raise CppDiagnostic("cpp.unsupported.static-initialization-analysis", message, coord)
-
-
-def _mutable(dtype):
-    """The type of the storage, which the initialization writes also for a const object."""
-    if array_type(dtype):
-        return ArrayType(_mutable(dtype.element), dtype.bound)
-    return dtype if isinstance(dtype, ReferenceType) else unqualified(dtype)
 
 
 def _encoding(function):
@@ -111,7 +105,7 @@ def declare(parser, owner, dtype, name, for_init, constinit=False, thread=False)
     if cleanup:
         from pcc.frontends.cpp.dynamic_initialization import _destroy_at_exit
         statements.append(_destroy_at_exit(parser, cleanup, coord, thread))
-    _define_storage(parser, storage, _mutable(symbol.dtype), shared, coord, initializer, thread)
+    _define_storage(parser, storage, mutable(symbol.dtype), shared, coord, initializer, thread)
     if not statements:
         return c_ast.EmptyStatement(coord)
     if thread:
@@ -141,7 +135,7 @@ def _store(parser, name, dtype, value, coord):
     target = c_ast.ID(name, coord)
     if array_type(dtype) or is_class_type(dtype):
         local = parser._fresh_projection_name("__pcc_cpp_initial_")
-        plain = _mutable(dtype)
+        plain = mutable(dtype)
         size = c_ast.UnaryOp("sizeof", c_ast.ID(local, coord), coord)
         copy = c_ast.FuncCall(c_ast.ID("__builtin_memcpy", coord), c_ast.ExprList([
             c_ast.UnaryOp("&", target, coord), c_ast.UnaryOp("&", c_ast.ID(local, coord), coord), size], coord), coord)

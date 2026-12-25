@@ -214,7 +214,7 @@ class CppParserTests(unittest.TestCase):
     def test_lifetimes_are_never_dropped(self):
         ast = self.parse("struct Guard { ~Guard(); };")
         self.assertEqual(ast.ext[1].name, "_ZN5GuardD1Ev")
-        self.diagnostic("int main()try{return 1;}catch(...){return 0;}", "cpp.unsupported.exceptions")
+        self.diagnostic("struct S { S() try {} catch (...) {} };", "cpp.unsupported.exceptions")
 
     def test_references_and_function_pointer_conversions_are_explicit(self):
         ast = self.parse("int f(int &x){return x;}")

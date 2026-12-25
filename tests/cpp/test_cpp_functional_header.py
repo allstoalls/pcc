@@ -65,6 +65,36 @@ struct D : C {}; int cpp_test_entry() {
   return (r * 31 + o(c) * 2 + !e) % 1000003;
 }
 '''),
+    ('searchers', 2283179, r'''
+#include <functional>
+#include <algorithm>
+#include <string>
+#include <vector>
+struct Lower { bool operator()(char a, char b) const { return (a | 32) == (b | 32); } }; struct LowerHash {
+  std::size_t operator()(char c) const { return c | 32; } }; int cpp_test_entry() {
+  std::string t = "a needle in the haystack of needles, NEEDLEs too", p = "needles", e;
+  auto at = [&](const auto &s) { return int(std::search(t.begin(), t.end(), s) - t.begin()); };
+  int r = at(std::default_searcher(p.begin(), p.end()));
+  r = r * 100 + at(std::boyer_moore_searcher(p.begin(), p.end()));
+  r = r * 100 + at(std::boyer_moore_horspool_searcher(p.begin(), p.end()));
+  r += at(std::boyer_moore_searcher(e.begin(), e.end())); std::string m = "needlez";
+  r += at(std::boyer_moore_searcher(m.begin(), m.end())); std::string u = "NEEDLES";
+  std::boyer_moore_searcher<std::string::iterator, LowerHash, Lower> f(u.begin(), u.end());
+  auto g = f(t.begin() + 30, t.end()); std::vector<int> v = {1, 2, 1, 2, 3, 1, 2}, q = {1, 2, 3};
+  return r + int(g.first - t.begin()) * 7 + int(g.second - t.begin()) + int(std::search(v.begin(), v.end(), std::boyer_moore_horspool_searcher(q.begin(), q.end())) - v.begin()) * 1000000; }
+'''),
+    ('functional-names-the-maps', 5, r'''
+#include <functional>
+#if __cplusplus >= 201703L
+int cpp_test_entry() { std::unordered_map<int, int> m{{1, 2}}; return m[1] + std::plus<>()(1, 2); }
+#endif
+'''),
+    ('constexpr-default-searcher', 1, r'''
+#include <functional>
+#include <algorithm>
+constexpr int t[] = {1, 2, 3, 4, 5}, p[] = {3, 4};
+  static_assert(std::search(t, t + 5, std::default_searcher(p, p + 2)) == t + 2); int cpp_test_entry() { return 1; }
+'''),
 )
 INVALID = (
     '#include <functional>\nint f(int); std::function<int()> g = f;',

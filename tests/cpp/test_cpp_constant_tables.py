@@ -114,7 +114,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S { int n; S(int i) { static const int t[] = {1, 2, 3}; n = t[i]; } };', 'cpp.unsupported.static-initialization-analysis'),
-    ('struct P { int a; constexpr P(int x) : a(x) {} }; int f() { static constexpr P t[] = {1, 2}; return t[1].a; }', 'cpp.unsupported.class-array-lifetime'),
 )
 
 

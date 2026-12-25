@@ -483,7 +483,6 @@ INVALID = [
     ('void f(){ try{ } }\nint main(){ return 0; }', 'cpp.try-without-handler'),
 ]
 GAPS = [
-    ('int f()try{ return 1; }catch(...){ return 2; }\nint main(){ return f(); }', 'cpp.unsupported.exceptions'),
     ('struct S{ int n; S()try:n(1){}catch(...){} };\nint main(){ return 0; }', 'cpp.unsupported.exceptions'),
     ('void f()throw(); void f()throw(){ } int main(){ f(); return 0; }', 'cpp.unsupported.exceptions'),
     ('struct alignas(32) A{ int n; }; void f(){ A a; a.n=1; throw a; }\nint main(){ return 0; }', 'cpp.unsupported.exceptions'),

@@ -89,7 +89,8 @@ def available(parser, dtype):
 def same_class_value(parser, expression, dtype):
     """The C value that copy-initializes a `dtype` object, or None."""
     value = _same_class(parser, expression, dtype)
-    if value is not None and (expression.lvalue or expression.xvalue_object is not None or expression.assignment_result):
+    if value is not None and (expression.lvalue or expression.xvalue_object is not None or expression.assignment_result
+                              or unqualified(expression.dtype) is not unqualified(dtype)):  # [dcl.init]/17.6.1
         # A constructor such as `template<class U> T(U &&)` can fit the operand better than the implicit copy.
         from pcc.frontends.cpp.implicit_members import copying_constructors
         if copying_constructors(parser, dtype, expression, expression.node.coord) is not None:
@@ -131,9 +132,12 @@ def full_expression_storage(parser):
     """The block's declarations for temporaries of the expression being parsed, or None."""
     if parser.unevaluated_depth:
         return []
-    if (getattr(parser, "default_argument_binding", None) is not None
-            or getattr(parser, "default_initializer_receivers", None) is not None):
+    default = getattr(parser, "default_argument_binding", None)
+    if getattr(parser, "default_initializer_receivers", None) is not None:
         return None  # These nodes are copied to other functions.
+    if default is not None and not default.at_call:
+        parser.position_used = True  # Bind this default for each call, which then owns the storage.
+        return []
     return parser.temporary_storage
 
 
@@ -318,15 +322,28 @@ def constructed_from_list(parser, owner, clauses, coord, *, copy_initialization=
     return result
 
 
-def converted_value(parser, expression, dtype, coord):
-    """[over.match.copy]: the value that a converting constructor makes, or None."""
+def constructs(parser, expression, dtype):
+    """Whether a constructor makes a `dtype` value from the operand that same_class_value does not take.
+
+    It converts the operand, or is a better match than the implicit copy of this class or of its base.
+    """
     from pcc.frontends.cpp.class_temporaries import converts
+    from pcc.frontends.cpp.inheritance import is_proper_base
+    owner = unqualified(dtype)
+    if is_class_type(expression.dtype) and (
+            unqualified(expression.dtype) is owner or is_proper_base(owner, expression.dtype)):
+        return available(parser, owner)
+    return converts(expression.dtype, owner, expression.lvalue, parser.types, expression.null_pointer)
+
+
+def converted_value(parser, expression, dtype, coord):
+    """[over.match.copy]: the value that a constructor makes, or None."""
     from pcc.frontends.cpp.constructors import constructor_call
     from pcc.frontends.cpp.references import ordinary_class_result_context
     from pcc.frontends.cpp.empty_values import left_out
     owner = unqualified(dtype)
     if (not available(parser, owner) and not (ordinary_class_result_context(parser) and left_out(parser, owner, coord))
-            or not converts(expression.dtype, owner, expression.lvalue, parser.types, expression.null_pointer)):
+            or not constructs(parser, expression, owner)):
         return None
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     call = constructor_call(parser, owner, [parser._decay_array(expression)],

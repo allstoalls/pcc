@@ -3,14 +3,14 @@
 Such an object is implicitly const and its initializer is a constant
 expression. Its value is therefore known to later constant expressions, also
 for a floating type. Arithmetic, enumeration, pointer and class objects are
-implemented, and arrays of scalars or trivial classes. `static constexpr`
+implemented, and arrays of them. `static constexpr`
 objects have static storage (local_statics.py).
 """
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
-    ReferenceType, array_type, is_enum_type, pointer_type, qualify_const,
+    ReferenceType, array_type, is_enum_type, pointer_type, qualify_const, unqualified,
 )
 
 
@@ -88,22 +88,36 @@ def class_object(parser, name, dtype, c_name):
     return parser._decl(symbol.c_name, dtype, name.coord, node)
 
 
-def array_object(parser, name, dtype, c_name):
-    """The declaration of a constexpr array, whose initializer is ahead."""
+def constant_array(parser, symbol):
+    """The C initializer of the constexpr array `symbol`, whose initializer is ahead and can complete its type."""
+    from pcc.frontends.cpp.arrays import element_type
+    from pcc.frontends.cpp.class_arrays import static_construction
+    from pcc.frontends.cpp.constant_objects import evaluated
     from pcc.frontends.cpp.dynamic_initialization import NotStatic
     from pcc.frontends.cpp.objects import check_static_array, static_array_initializer
-    dtype = qualify_const(dtype)
+    dtype, coord = symbol.dtype, symbol.coord
+    if static_construction(dtype, coord):
+        if unqualified(element_type(dtype)).definition.calls_destructor():  # [basic.types]/10
+            raise CppDiagnostic("cpp.invalid-constexpr-object",
+                                "the elements of a constexpr array require a trivial destructor", coord)
+        return evaluated(parser, symbol, dtype, complete=True)
     if parser._peek().value not in ("=", "{"):
-        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", name.coord)
-    check_static_array(parser, dtype, True, name.coord)
-    symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=dtype, c_name=c_name))
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
+    check_static_array(parser, dtype, True, coord)
     try:
-        node, symbol.dtype = static_array_initializer(parser, dtype, name.coord)
+        node, symbol.dtype = static_array_initializer(parser, dtype, coord)
     except NotStatic as error:
         if not error.proven:
             raise
         raise CppDiagnostic("cpp.invalid-constexpr-object", "the initializer of a constexpr array is not a constant "
                             "expression", error.coord)
+    return node
+
+
+def array_object(parser, name, dtype, c_name):
+    """The declaration of a constexpr array, whose initializer is ahead."""
+    symbol = parser.scope.declare(Symbol(name.value, "value", name.coord, dtype=qualify_const(dtype), c_name=c_name))
+    node = constant_array(parser, symbol)
     symbol.constexpr_object = symbol.initialization_complete = True
     symbol.jump_entry = "initialized"
     parser.lowered.publish(symbol, node)

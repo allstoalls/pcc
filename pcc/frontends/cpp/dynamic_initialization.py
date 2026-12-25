@@ -109,23 +109,25 @@ def initialize(parser, name, dtype, value, coord):
 
 
 def define_object(parser, symbol, dtype):
-    """Construct the namespace object `symbol` from the initializer ahead.
+    """Construct the namespace object or array `symbol` from the initializer ahead.
 
     Returns its C initializer where the construction is a constant expression.
     Otherwise code constructs the object before main, and the result is None.
     """
+    from pcc.frontends.cpp.arrays import element_type
+    from pcc.frontends.cpp.class_arrays import construct
     from pcc.frontends.cpp.constant_objects import constructed
     from pcc.frontends.cpp.class_temporaries import FullExpression
     from pcc.frontends.cpp.sema import Scope
     from pcc.frontends.cpp.virtual_functions import require_concrete
     coord = symbol.coord
     _check_context(parser, coord)
-    require_concrete(dtype, coord)
+    require_concrete(element_type(dtype), coord)
     enclosing = parser.scope, parser.full_expression, parser.temporary_storage
     parser.scope, parser.full_expression, parser.temporary_storage = Scope(parser.scope), FullExpression(), []
     parser.lifetimes.enter()
     try:
-        items = parser._class_object(symbol)
+        items = construct(parser, symbol)
         parser.lifetimes.take_marks()
         cleanup = parser.lifetimes.current_cleanup(coord)
         storage = parser.temporary_storage
@@ -133,7 +135,7 @@ def define_object(parser, symbol, dtype):
         parser.lifetimes.leave()
         parser.scope, parser.full_expression, parser.temporary_storage = enclosing
     symbol.initialization_complete = True
-    statements = []
+    statements, dtype = [], symbol.dtype
     items = items if isinstance(items, list) else [items]
     initializer, proven = constructed(parser, symbol, dtype, [*storage, *items])
     for item in items if initializer is None else []:
@@ -142,7 +144,7 @@ def define_object(parser, symbol, dtype):
         elif item.init is not None:
             _store(parser, c_ast.ID(symbol.c_name, coord), dtype, item.init, coord, statements)
     if not proven:
-        _reject_constant_construction(unqualified(dtype).definition, statements, coord)
+        _reject_constant_construction(unqualified(element_type(dtype)).definition, statements, coord)
     require_constant(symbol, bool(statements), coord)
     if cleanup:
         statements.append(_destroy_at_exit(parser, [entry.stmt for entry in cleanup], coord,

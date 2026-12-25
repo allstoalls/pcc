@@ -33,6 +33,25 @@ def constructed(dtype):
     return array_type(dtype) and is_class_type(element) and not trivial_special_members(element)
 
 
+def static_construction(dtype, coord):
+    """Whether this static object or array has to be constructed, by a constant evaluation or by code."""
+    from pcc.frontends.cpp.classes import require_complete
+    element = element_type(dtype)
+    if not is_class_type(element):
+        return False
+    require_complete(element, coord)
+    return not trivial_special_members(element)
+
+
+def construct(parser, symbol):
+    """The declaration of the class object or array `symbol` and the statements that initialize it."""
+    if not array_type(symbol.dtype):
+        return parser._class_object(symbol)
+    statements = initialize_local(parser, symbol, unqualified(symbol.dtype).bound is None)
+    parser.lifetimes.register(parser, symbol)
+    return statements
+
+
 def constructed_elements(element):
     """Whether the elements of a `new` array need this module."""
     return is_class_type(element) and not trivial_special_members(element)
@@ -212,14 +231,10 @@ def initialize(parser, dtype, array, kind, initializer, coord):
 
 def _first(parser, dtype, array, coord):
     """The name of a pointer to the first element, and its declaration."""
-    node, plain = array, dtype
-    while array_type(plain):
-        node = c_ast.ArrayRef(node, c_ast.Constant("int", "0", coord), coord)
-        plain = unqualified(plain).element
-    pointer_type = PointerType(unqualified(plain))
+    pointer_type = PointerType(unqualified(element_type(dtype)))
     pointer = parser._fresh_projection_name("__pcc_cpp_first_")
     address = c_ast.Cast(c_ast.Typename(None, [], parser._scalar_type(None, pointer_type, coord), coord),
-                         c_ast.UnaryOp("&", node, coord), coord)
+                         c_ast.UnaryOp("&", array, coord), coord)
     return pointer, parser._decl(pointer, pointer_type, coord, address)
 
 

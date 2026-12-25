@@ -310,6 +310,26 @@ int cpp_test_entry() { std::unordered_map<K, std::string, H> m; K a(1); m.emplac
   w.emplace_hint(w.end(), 3, "c");
   return (n == copies) + a.v * -2 + m.size() * 10 + m[K(2)].size() * 100 + s.size() * 1000 + r.second * 100000 + t * 1000000 + w.size() * 10000; }
 '''),
+    ('unordered-constructors', 25028719, r'''
+#include <unordered_map>
+#include <unordered_set>
+#include <memory>
+#include <string>
+#include <vector>
+struct H { int m = 7; std::size_t operator()(int v) const { return v % m; } }; struct E {
+  bool operator()(int a, int b) const { return a % 10 == b % 10; } }; template<class M> int f(const M &m) {
+  return m.size() * 10 + m.hash_function().m; } int cpp_test_entry() {
+  using A = std::allocator<std::pair<const int, long>>;
+  std::unordered_map<int, long, H, E, A> m(8, H{3}), n({{1, 2}, {11, 3}, {4, 5}}, 4, H{5}, E(), A());
+  std::vector<std::pair<int, long>> v{{1, 1}, {2, 2}, {21, 9}};
+  std::unordered_map<int, long, H, E> r(v.begin(), v.end(), 16, H{4}); m = n;
+  std::unordered_set<int, H, E> s{1, 11, 12, 13}, t(v.size()), u({5, 15}, 1, H{2});
+  std::unordered_set<int> w(std::allocator<int>{});
+  static_assert(std::is_same_v<decltype(m)::allocator_type, A> && std::is_same_v<decltype(m), decltype(r)>);
+  auto a = m.get_allocator(); long *p = std::allocator_traits<A>::rebind_alloc<long>(a).allocate(1); *p = 5;
+  long k = *p; std::allocator<long>().deallocate(p, 1); std::swap(s, u);
+  return f(m) * 1000000 + f(r) * 1000 + f(s) + f(u) * 100 + (m == n) + (n != r) + w.size() + t.size() + k; }
+'''),
 ]
 INVALID = [
     ('#include <unordered_map>\nint main(){const std::unordered_map<int,int> m;return m[1];}', 'cpp.no-viable-overload'),

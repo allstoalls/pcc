@@ -156,8 +156,9 @@ def test_cpp_discovery_rejects_unsupported_semantics_without_regex_fallback(monk
     assert _has_main('namespace N{struct Guard{~Guard();};} int main(){return 0;}', '/tmp/unit.cpp')
     assert _has_main('namespace N{struct Guard{~Guard(){}};} int main(){return 0;}', '/tmp/unit.cpp')
     assert _has_main('int main(){throw 1;}', '/tmp/unit.cpp')
+    assert _has_main('int main()try{return 0;}catch(...){return 1;}', '/tmp/unit.cpp')
     with pytest.raises(CppDiagnostic) as error:
-        _has_main('int main()try{return 0;}catch(...){return 1;}', '/tmp/unit.cpp')
+        _has_main('struct S{S()try{}catch(...){}};int main(){return 0;}', '/tmp/unit.cpp')
     assert error.value.code == 'cpp.unsupported.exceptions'
 
 

@@ -38,15 +38,12 @@ class DefaultArgument:
 
 
 def collect(parser, dtype):
-    """Retain the exact assignment-expression token interval, no rewriting."""
+    """Retain the exact token interval of the initializer-clause, no rewriting."""
     token = parser._expect('=')
     signature = parser.signature_parameters if parser.retained_signature else None
     if (parser.parsing_template or parser.template_function is not None) and signature is None:
         raise CppDiagnostic('cpp.unsupported.default-argument-context',
                             'template default arguments are not implemented', token.coord)
-    if parser._peek().value == '{':
-        raise CppDiagnostic('cpp.unsupported.default-argument-context',
-                            'braced default arguments require list-initialization semantics', token.coord)
     tokens, closings = [], []
     questions = 0
     pairs = {'(':')', '[':']', '{':'}'}
@@ -119,7 +116,10 @@ def bind(parser, record):
         expression = _whole_expression(parser)
         if makes_object:
             return expression
+        from pcc.frontends.cpp.braced_lists import braced, initialized
         from pcc.frontends.cpp.conversion_functions import converted
+        if braced(expression.dtype):
+            expression = initialized(parser, expression.dtype.initializer, record.dtype, record.coord)
         expression = converted(parser, expression, unqualified(record.dtype), record.coord)
         parser._require_value(expression)
         node = parser._convert(expression, record.dtype, record.coord)
@@ -146,7 +146,9 @@ def _makes_object(dtype):
 
 
 def _whole_expression(parser):
-    expression = parser._expression()
+    """The initializer-clause of the default."""
+    from pcc.frontends.cpp.braced_lists import parse_argument
+    expression = parse_argument(parser) or parser._expression()
     if parser._peek().kind != 'EOF':
         raise CppDiagnostic('cpp.unsupported.default-argument-context',
                             'default expression requires unimplemented grammar', parser._peek().coord)

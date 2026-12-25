@@ -142,7 +142,7 @@ GAPS = (
     ('int f();thread_local int a=f();', 'cpp.unsupported.dynamic-initialization'),
     ('struct T;extern thread_local T t;T*f(){return &t;}struct T{T();int v;};', 'cpp.unsupported.thread-local-objects'),
     ('struct T{T();int v;};void f(){goto l;thread_local T t;l:;}', 'cpp.unsupported.goto-lifetime'),
-    ('struct T{T();};thread_local T a,b,c[2];', 'cpp.unsupported.class-array-lifetime'),
+    ('struct T{T();};thread_local T a,b,c[2];', 'cpp.unsupported.dynamic-initialization'),
     ('struct T{T();};inline thread_local T t;', 'cpp.unsupported.thread-local-objects'),
     ('struct T{T();};struct S{static thread_local T t;};thread_local T S::t;', 'cpp.unsupported.static-class-lifetime'),
 )

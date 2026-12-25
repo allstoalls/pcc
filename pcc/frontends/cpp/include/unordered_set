@@ -1,7 +1,7 @@
 /* C++17 [unord.set]. __pcc_hash_table.h describes the table.
  *
- * contains and the keys of other types are those of C++20. There is no
- * allocator parameter. Node handles, the bucket interface,
+ * contains and the keys of other types are those of C++20. The allocator
+ * parameter is allocator<value_type> only. Node handles, the bucket interface,
  * max_load_factor(float) and unordered_multiset are not provided.
  */
 #ifndef _PCC_CXX_UNORDERED_SET
@@ -19,8 +19,10 @@ template<class _Kp> struct __set_key {
     static const _Kp &__key(const _Kp &__v) { return __v; }
 };
 
-template<class _Kp, class _Hash = hash<_Kp>, class _Equal = equal_to<_Kp> >
+template<class _Kp, class _Hash = hash<_Kp>, class _Equal = equal_to<_Kp>,
+         class _Alloc = allocator<_Kp> >
 class unordered_set {
+    static_assert(is_same<_Alloc, allocator<_Kp> >::value, "custom allocators are not supported");
     __hash_table<_Kp, _Kp, __set_key<_Kp>, _Hash, _Equal> __table;
 public:
     typedef _Kp key_type;
@@ -29,17 +31,23 @@ public:
     typedef ptrdiff_t difference_type;
     typedef _Hash hasher;
     typedef _Equal key_equal;
+    typedef _Alloc allocator_type;
     typedef const _Kp &reference;
     typedef const _Kp &const_reference;
     typedef __hash_const_iterator<_Kp> iterator;
     typedef __hash_const_iterator<_Kp> const_iterator;
 
     unordered_set() : __table(0, _Hash(), _Equal()) {}
-    explicit unordered_set(size_type __n) : __table(__n, _Hash(), _Equal()) {}
-    unordered_set(size_type __n, const _Hash &__h) : __table(__n, __h, _Equal()) {}
-    unordered_set(size_type __n, const _Hash &__h, const _Equal &__e) : __table(__n, __h, __e) {}
-    unordered_set(initializer_list<_Kp> __list) : __table(__list.size(), _Hash(), _Equal()) { insert(__list); }
-    template<class _Ip> unordered_set(_Ip __from, _Ip __to) : __table(0, _Hash(), _Equal()) { insert(__from, __to); }
+    explicit unordered_set(size_type __n, const _Hash &__h = _Hash(), const _Equal &__e = _Equal(), const _Alloc & = _Alloc())
+        : __table(__n, __h, __e) {}
+    explicit unordered_set(const _Alloc &) : __table(0, _Hash(), _Equal()) {}
+    unordered_set(initializer_list<_Kp> __list, size_type __n = 0, const _Hash &__h = _Hash(), const _Equal &__e = _Equal(),
+                  const _Alloc & = _Alloc())
+        : __table(__n < __list.size() ? __list.size() : __n, __h, __e) { insert(__list); }
+    template<class _Ip>
+    unordered_set(_Ip __from, _Ip __to, size_type __n = 0, const _Hash &__h = _Hash(), const _Equal &__e = _Equal(),
+                  const _Alloc & = _Alloc())
+        : __table(__n, __h, __e) { insert(__from, __to); }
     unordered_set(const unordered_set &__other) : __table(__other.__table) {}
     unordered_set(unordered_set &&__other) : __table(static_cast<unordered_set &&>(__other).__table) {}
     unordered_set &operator=(const unordered_set &__other) {
@@ -55,6 +63,7 @@ public:
     iterator end() const noexcept { return iterator(); }
     iterator cbegin() const noexcept { return iterator(__table.__first); }
     iterator cend() const noexcept { return iterator(); }
+    allocator_type get_allocator() const noexcept { return _Alloc(); }
     bool empty() const noexcept { return !__table.__size; }
     size_type size() const noexcept { return __table.__size; }
 
@@ -124,8 +133,8 @@ private:
     }
 };
 
-template<class _Kp, class _Hash, class _Equal>
-bool operator==(const unordered_set<_Kp, _Hash, _Equal> &__x, const unordered_set<_Kp, _Hash, _Equal> &__y) {
+template<class _Kp, class _Hash, class _Equal, class _Alloc>
+bool operator==(const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__x, const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__y) {
     if (__x.size() != __y.size())
         return false;
     for (const _Kp &__key : __x)
@@ -133,12 +142,12 @@ bool operator==(const unordered_set<_Kp, _Hash, _Equal> &__x, const unordered_se
             return false;
     return true;
 }
-template<class _Kp, class _Hash, class _Equal>
-bool operator!=(const unordered_set<_Kp, _Hash, _Equal> &__x, const unordered_set<_Kp, _Hash, _Equal> &__y) {
+template<class _Kp, class _Hash, class _Equal, class _Alloc>
+bool operator!=(const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__x, const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__y) {
     return !(__x == __y);
 }
-template<class _Kp, class _Hash, class _Equal>
-void swap(unordered_set<_Kp, _Hash, _Equal> &__x, unordered_set<_Kp, _Hash, _Equal> &__y) { __x.swap(__y); }
+template<class _Kp, class _Hash, class _Equal, class _Alloc>
+void swap(unordered_set<_Kp, _Hash, _Equal, _Alloc> &__x, unordered_set<_Kp, _Hash, _Equal, _Alloc> &__y) { __x.swap(__y); }
 
 }
 }

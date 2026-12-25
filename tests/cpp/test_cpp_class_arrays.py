@@ -52,7 +52,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S { S() {} }; void f(int n) { new S[n][2]; }', 'cpp.unsupported.array-new'),
-    ('struct S { S() {} }; S s[2];', 'cpp.unsupported.class-array-lifetime'),
 )
 
 

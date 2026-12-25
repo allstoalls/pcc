@@ -360,13 +360,12 @@ def convert_call_arguments(parser, arguments, parameters, coord):
             target = parameters[index] if index < len(parameters) else None
             if isinstance(target, ReferenceType) and is_class_type(target.referent):
                 continue
-            from pcc.frontends.cpp.class_temporaries import converts
-            from pcc.frontends.cpp.class_values import same_class_value
+            from pcc.frontends.cpp.class_values import constructs, same_class_value
             if target is not None and not is_class_type(
                     target.referent if isinstance(target, ReferenceType) else target):
                 continue  # [over.match.conv]
-            if target is None or same_class_value(parser, argument, target) is None and not converts(
-                    argument.dtype, target, argument.lvalue, parser.types):
+            if target is None or same_class_value(parser, argument, target) is None and not constructs(
+                    parser, argument, target):
                 raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                     'class arguments require an explicit reference parameter', coord)
     return [convert_call_argument(parser, argument, dtype, coord)

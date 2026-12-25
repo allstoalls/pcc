@@ -136,6 +136,16 @@ def _binds_later(symbol):
                                    and any(map(has_default, symbol.dtype.parameters)))
 
 
+def _member_of_specialization(tokens, index):
+    """Whether `typename X<...>::name` starts at the index."""
+    if tokens[index].value != "typename":
+        return False
+    index += 1
+    while tokens[index].kind == "ID" or tokens[index].value in ("::", ":"):
+        index += 1
+    return tokens[index].value == "<"
+
+
 def retain_type(parser, parameter, parameters):
     """Keep the type default at the cursor if it needs its arguments.
 
@@ -144,16 +154,14 @@ def retain_type(parser, parameter, parameters):
     """
     tokens, (end, _) = parser.cursor.tokens, _end(parser)
     if not any(tokens[at].value in ("*", "&", "&&", "decltype") or tokens[at + 1].value == "<"
-               and _binds_later(named_symbol(parser, at))
+               and _binds_later(named_symbol(parser, at)) or _member_of_specialization(tokens, at)
                for at in range(parser.cursor.position, end)):
         if parser._peek().value == "typename" and not any(
                 token.value == "<" for token in tokens[parser.cursor.position:end]):
             with parser.cursor.tentative():
                 parameter.retained_default = _retain(parser, parameters)
             return False
-        # `typename X<T>::name` has no typed pattern here.
-        if parser._peek().value != "typename":
-            return False
+        return False
     parameter.retained_default = _retain(parser, parameters)
     return True
 

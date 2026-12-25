@@ -1980,12 +1980,13 @@ class CppParser:
                 name, result_type = signature_operation(
                     self, self._apply_declarator, declarator, result_type, function=is_function,
                     member=member_owner is not None,
+                    allow_class_element=not is_function and member_owner is not None and not template_parameters,
                     namespace_function=namespace_owner is not None and is_function,
                 )
             else:
-                # parse_namespace_object checks what the elements need.
-                namespace_record_array = (not is_function and member_owner is None
-                                          and parent.kind == "namespace" and not template_parameters)
+                # The definition of the static object checks what the elements need.
+                namespace_record_array = (not is_function and not template_parameters
+                                          and (member_owner is not None or parent.kind == "namespace"))
                 name, result_type = self._apply_declarator(declarator, result_type, function=is_function,
                                                            member=member_owner is not None,
                                                            allow_class_element=namespace_record_array,
@@ -2118,6 +2119,9 @@ class CppParser:
         if self.scope.lookup_lexical(name.value) is not None and self.scope.lookup_lexical(name.value).kind in ("template-type", "template-value"):
             raise CppDiagnostic("cpp.template-parameter-shadowing",
                                 "function name shadows a template parameter", name.coord)
+        if self._peek().value == "try":
+            from pcc.frontends.cpp.exceptions import open_function_try_block
+            open_function_try_block(self)
         if not template_parameters and self._peek().value != "{":
             self._complete_value_types((result_type, *(dtype for param, dtype in params)), member_definition)
         from pcc.frontends.cpp.class_result_declarations import admitted_signature

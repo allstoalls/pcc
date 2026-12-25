@@ -178,7 +178,7 @@ def test_cpp_promoted_template_d1_original_compiles_with_separate_observer(owned
 @pytest.mark.parametrize(
     "source,code",
     (
-        ("int cpp_test_entry()try{return 1;}catch(...){return 2;}", "cpp.unsupported.exceptions"),
+        ("struct S{S()try{}catch(...){}};int cpp_test_entry(){S s;return 1;}", "cpp.unsupported.exceptions"),
         ("int cpp_test_entry(){return missing;}", "cpp.undeclared"),
         (
             "#include <vector>\nint cpp_test_entry(){return 0;}",

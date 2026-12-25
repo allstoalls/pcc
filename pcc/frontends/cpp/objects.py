@@ -6,7 +6,8 @@ and static data members (also after a cast to another pointer type), and
 ordinary string literals (a `const char*` initialized with the literal's static
 array, [conv.array]). A class with trivial special members that holds such
 scalars, or an array of either, takes explicit braces, which can complete its
-bound. dynamic_initialization.py owns a value that is proven not to be constant.
+bound. dynamic_initialization.py owns a value that is proven not to be constant,
+and an object or array of any other class.
 Pure C++-linkage extern declarations of complete ordinary classes and external
 array declarations without initializers create no storage.
 A thread_local object uses a constant template with no dynamic initialization or
@@ -21,6 +22,7 @@ Original implementation; no upstream compiler source is copied.
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import constinit
+from pcc.frontends.cpp.class_arrays import static_construction
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact, not_constant
@@ -29,7 +31,7 @@ from pcc.frontends.cpp.dynamic_initialization import Elements, NotStatic, initia
 from pcc.frontends.cpp.lowered_unit import full_expression, required_fact
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    ConstType, array_type, is_enum_type, member_pointer_type, pointer_type, unqualified,
+    ArrayType, ConstType, ReferenceType, array_type, is_enum_type, member_pointer_type, pointer_type, unqualified,
 )
 
 
@@ -366,7 +368,8 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     definition = specifier != "extern" or has_initializer
     if array_type(dtype):
         if definition:
-            check_static_array(parser, dtype, has_initializer, coord)
+            if not static_construction(dtype, coord):
+                check_static_array(parser, dtype, has_initializer, coord)
         else:
             # [dcl.array] Only the outermost bound can be omitted. There is
             # no aggregate initialization or tentative definition here.
@@ -428,15 +431,11 @@ def _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition,
     if definition:
         # [dcl.array]/3: an omitted bound is that of an earlier declaration.
         # Otherwise the initializer completes it.
-        if is_class_type(dtype) and not trivial_special_members(dtype):
-            from pcc.frontends.cpp.dynamic_initialization import define_object
-            from pcc.frontends.cpp.inline_variables import constant_construction
-            decl.init = constant_construction(parser, dtype, coord)
-            if decl.init is None:
-                decl.init = define_object(parser, symbol, dtype)
+        if static_construction(dtype, coord):
+            decl.init = construct_static(parser, symbol, symbol.dtype if array_type(dtype) else dtype)
             symbol.initialization_complete = True
             parser.constinit = required if parser._peek().value == "," else None
-            return defined(parser, symbol, decl, unqualified(dtype), first)
+            return defined(parser, symbol, decl, symbol.dtype, first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
                                         has_initializer, constexpr, coord)
         constinit.require_constant(symbol, len(parser.dynamic_initializers) != dynamic, coord)
@@ -461,10 +460,25 @@ def _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition,
     return decl if first or definition else None
 
 
+def construct_static(parser, symbol, dtype):
+    """The C initializer of a class object or array, or None for one that code constructs before main."""
+    from pcc.frontends.cpp.dynamic_initialization import define_object
+    from pcc.frontends.cpp.inline_variables import constant_construction
+    initializer = None if array_type(dtype) else constant_construction(parser, dtype, symbol.coord)
+    return define_object(parser, symbol, dtype) if initializer is None else initializer
+
+
+def mutable(dtype):
+    """The type of the storage, which the initialization writes also for a const object."""
+    if array_type(dtype):
+        return ArrayType(mutable(dtype.element), dtype.bound)
+    return dtype if isinstance(dtype, ReferenceType) else unqualified(dtype)
+
+
 def defined(parser, symbol, decl, dtype, first=False):
-    """The zero-initialized definition of an object that the unit constructs before main."""
+    """The definition of an object that the unit constructs before main, or zeros for it."""
     # A const object is not in read-only storage: its constructor writes it.
-    decl.type = parser._scalar_type(symbol.c_name, dtype, symbol.coord)
+    decl.type = parser._scalar_type(symbol.c_name, mutable(dtype), symbol.coord)
     if first:
         symbol.object_declaration.type = decl.type
     if decl.init is None:

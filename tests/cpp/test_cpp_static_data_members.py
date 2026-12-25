@@ -138,7 +138,7 @@ def test_reference_compiler_rejects_the_same_sources(tmp_path):
 
 @pytest.mark.parametrize('source,code', (
     # The array row moved to tests/cpp/test_cpp_static_member_arrays.py.
-    ('namespace{struct S{static int v[];};}', 'cpp.unsupported.static-data-members'),
+    ('namespace{struct S{static int v[];};}int f(){return S::v[0];}', 'cpp.undefined-object'),
     ('namespace{struct S{static int v;};}int f(){return S::v;}', 'cpp.undefined-object'),
     ('namespace{extern int v;}int f(){return v;}', 'cpp.undefined-object'),
     ('struct S{static int v, w;};', 'cpp.unsupported.init-declarator-list'),

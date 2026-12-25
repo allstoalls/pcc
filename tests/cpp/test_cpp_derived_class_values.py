@@ -69,6 +69,35 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('template-value-operator', 750, r'''
+#include <ostream>
+#include <sstream>
+#include <vector>
+template<class T> struct H { const T *p; unsigned long n; constexpr H(const T *q, unsigned long k) : p(q), n(k) {}
+  constexpr H(const H &) = default; constexpr const T *begin() const { return p; } const T *end() const {
+  return p + n; } }; template<class T> struct R : H<T> { using H<T>::H; }; struct I { long d; I(long v) : d(v) {}
+  I(const I &o) : d(o.d) {} ~I() {} }; std::ostream &operator<<(std::ostream &o, const I &i) { return o << i.d; }
+  template<class T> std::ostream &operator<<(std::ostream &o, R<T> l) { int k = 0; o << "[";
+  for (const auto &e : l) { if (k++ > 0) o << ", "; o << e; } return o << "]"; }
+  template<class T> std::ostream &str(std::ostream &s, const T &t) { s << t; return s; } int cpp_test_entry() {
+  std::vector<I> v; v.push_back(I(7)); v.push_back(I(12)); std::ostringstream s; str(s, R<I>(v.data(), v.size()));
+  return s.str().size() * 100 + s.str()[5]; }
+'''),
+    ('container-constructor-of-base', 33333338, r'''
+#include <vector>
+template<class T> struct H { const T *p; unsigned long n; int how; constexpr H() : p(nullptr), n(0), how(1) {}
+  H(const T *q, unsigned long k) : p(q), n(k), how(2) {}
+  template<class C, class = std::enable_if_t<std::is_same_v<const T *, decltype(std::declval<const C &>().data())>>> H(const C &c) : p(c.data()), n(c.size()), how(3) {} const T *data() const { return p; } unsigned long size() const { return n; } friend int get(H l) { return l.how * 10 + l.p[1]; } }; template<class T> struct R : H<T> { using H<T>::H; }; template<class T> int f(const T &t) { return get(t); } int g(H<int> h) { return h.how; } int cpp_test_entry() { std::vector<int> v{7, 8}; R<int> r(v.data(), 2); H<int> b = r, c(r), d = v; const R<int> k = r; H<int> e = R<int>(r); return f(r) + g(r) * 100 + b.how * 1000 + c.how * 10000 + d.how * 100000 + g(k) * 1000000 + e.how * 10000000; }
+'''),
+    ('greedy-constructor-arguments', 32415421, r'''
+#include <type_traits>
+struct G { int v, how; G(int a) : v(a), how(1) {}
+  template<class U, class = std::enable_if_t<!std::is_integral_v<std::decay_t<U>>>> G(U &&u) : v(u.v), how(2) {} };
+  struct D : G { using G::G; }; int f(G g) { return g.v * 10 + g.how; } G ret(G &g) { return g; } G down(D &d) {
+  return d; } int cpp_test_entry() { G a(3); const G c(4); D d(5); const D e(6); int r = f(a); r = r * 100 + f(c);
+  r = r * 100 + f(d); r = r * 100 + f(e); G x = ret(a), y = down(d);
+  return r + x.how + y.how * 2 + f(G(7)) + f(D(8)); }
+'''),
 )
 INVALID = (
     'struct H { H(int); H(const H &) = delete; }; struct R : H { using H::H; }; int g(R); int f(R &r) { return g(r); }',

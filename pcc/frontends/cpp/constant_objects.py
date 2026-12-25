@@ -7,6 +7,7 @@ object then holds becomes a C initializer list.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import floating_constants
+from pcc.frontends.cpp.class_arrays import construct
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constant_evaluation import Evaluator, FunctionPlace, Memory, NotConstant, Place, Unmodeled
 from pcc.frontends.cpp.constants import KNOWN
@@ -17,7 +18,7 @@ from pcc.frontends.cpp.types import PointerType, array_type, pointer_type, unqua
 
 
 def evaluated(parser, symbol, dtype, *, complete):
-    """The C initializer of `symbol`, whose initializer is ahead.
+    """The C initializer of `symbol`, whose initializer is ahead. It can complete the type of an array.
 
     With `complete`, each member needs a value ([dcl.constexpr]/9). Static
     storage has zeros before the initialization of any other object.
@@ -34,7 +35,7 @@ def evaluated(parser, symbol, dtype, *, complete):
     parser.scope.names[symbol.name] = local
     parser.lifetimes.enter()
     try:
-        items = parser._class_object(local)
+        items = construct(parser, local)
         parser.lifetimes.take_marks()
         storage = parser.temporary_storage
         if parser.cursor.tokens[parser.cursor.position - 1].value == ";":
@@ -42,8 +43,9 @@ def evaluated(parser, symbol, dtype, *, complete):
     finally:
         parser.lifetimes.leave()
         parser.scope, parser.full_expression, parser.temporary_storage = enclosing
+    symbol.dtype = local.dtype
     try:
-        return _run(parser, symbol, dtype, [*storage, *(items if isinstance(items, list) else [items])], complete)
+        return _run(parser, symbol, local.dtype, [*storage, *(items if isinstance(items, list) else [items])], complete)
     except NotConstant as error:
         raise CppDiagnostic("cpp.invalid-constexpr-object",
                             "the initializer is not a constant expression: " + error.reason, error.coord or coord)

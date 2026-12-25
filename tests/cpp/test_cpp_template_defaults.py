@@ -68,6 +68,14 @@ int cpp_test_entry() {
     return sizeof(Early<int>) / 4 + sizeof(Late<int>) + *r.y + r.x + later - (Owner<int>::none(1) != nullptr);
 }
 '''),
+    ('member-of-a-specialization', 84188, r'''
+template<class T> struct tr { typedef T type; }; template<class T> struct tr<T *> { typedef T type; };
+  template<class T> struct size { static constexpr int v = sizeof(T); };
+  template<class I, class H = size<typename tr<I>::type>, class K = typename tr<I>::type> struct S {
+  static constexpr int v = H::v * 10 + sizeof(K); };
+  template<class I, class H = size<typename tr<I>::type>> int f(I, H = H()) { return H::v; } int cpp_test_entry() {
+  double d = 0; return S<double *>::v + S<char, size<int>>::v * 100 + f(&d) * 10000; }
+'''),
 )
 VALID = (
     'template<class T,class U=T*> struct S{U u;}; template<class T,class U=S<T>> struct X{U u;}; '

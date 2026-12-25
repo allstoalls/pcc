@@ -6,8 +6,9 @@ runtime of pcc.frontends.cpp.exception_runtime to raise and match exceptions.
 
 type_information.py makes the records of the types that are thrown or caught.
 
-Not implemented: function-try-blocks, over-aligned exception objects,
-std::exception_ptr and dynamic exception specifications.
+Not implemented: function-try-blocks of constructors and destructors,
+over-aligned exception objects, std::exception_ptr and dynamic exception
+specifications.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
@@ -175,12 +176,18 @@ def _destructor(parser, dtype, coord):
 def try_statement(parser):
     """`try { ... } catch (...) { ... }`."""
     coord = parser._expect("try").coord
+    opening = parser.cursor.tokens[parser.cursor.position - 2]
+    # [basic.scope.block]/2: the blocks of a function-try-block cannot redeclare a parameter.
+    parameters = frozenset(parser.scope.names) if opening.value == "{" and opening.coord == coord else frozenset()
     _require(parser, coord)
     records(parser).functions = True
     parser.lifetimes.protected.append(coord)
+    parent, parser.scope = parser.scope, Scope(parser.scope)
+    parser.scope.forbidden_redeclarations = parameters
     try:
-        body = parser._block()
+        body = parser._block(new_scope=False)
     finally:
+        parser.scope = parent
         parser.lifetimes.protected.pop()
     if parser._peek().value != "catch":
         raise CppDiagnostic("cpp.try-without-handler", "a try block requires a handler", coord)
@@ -192,7 +199,7 @@ def try_statement(parser):
             raise CppDiagnostic("cpp.handler-after-ellipsis", "catch (...) must be the last handler", handler_coord)
         parser.lifetimes.protected.append(handler_coord)
         try:
-            condition, handled = _handler(parser, exception, handler_coord)
+            condition, handled = _handler(parser, exception, handler_coord, parameters)
         finally:
             parser.lifetimes.protected.pop()
         if condition is None:
@@ -209,11 +216,40 @@ def try_statement(parser):
     ], coord), coord)
 
 
-def _handler(parser, exception, coord):
+def open_function_try_block(parser):
+    """[dcl.fct.def.general]: read the `try` ahead as the only statement of a function body.
+
+    Only the handlers of a constructor or destructor do more than that ([except.handle]/14).
+    The brace that opens the body has the position of the `try`.
+    """
+    tokens, start = parser.cursor.tokens, parser.cursor.position
+    index = _closed(tokens, start + 1, "{", "}")
+    while tokens[index].value == "catch":
+        index = _closed(tokens, _closed(tokens, index + 1, "(", ")"), "{", "}")
+    first, last = tokens[start], tokens[index - 1]
+    parser.cursor.tokens = [*tokens[:start], type(first)(last.kind, "{", first.coord), *tokens[start:index],
+                            type(last)(last.kind, "}", last.coord), *tokens[index:]]
+
+
+def _closed(tokens, index, opening, closing):
+    """The index after the bracket that closes the one at `index`."""
+    if tokens[index].value != opening:
+        raise CppDiagnostic("cpp.unsupported.syntax", "expected '" + opening + "' in a function-try-block", tokens[index].coord)
+    depth = 0
+    while tokens[index].kind != "EOF":
+        depth += (tokens[index].value == opening) - (tokens[index].value == closing)
+        index += 1
+        if not depth:
+            return index
+    raise CppDiagnostic("cpp.unsupported.syntax", "expected '" + closing + "' in a function-try-block", tokens[index].coord)
+
+
+def _handler(parser, exception, coord, parameters):
     """The condition of one handler, None for `...`, and its body."""
     parser._expect("(")
     parent = parser.scope
     parser.scope = Scope(parent)
+    parser.scope.forbidden_redeclarations = parameters
     parser.lifetimes.enter()
     try:
         items, condition = [], None

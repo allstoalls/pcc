@@ -598,7 +598,10 @@ only when an expression names the member. The condition of a constructor,
 destructor or conversion function that is no template is bound where it is
 written, so it cannot name a member that the class declares later.
 
-These are diagnosed: function-try-blocks, the `noexcept` operator in a template
+The body of a function, also of a member or a template, can be a
+function-try-block ([tests](../tests/cpp/test_cpp_function_try_blocks.py)).
+
+These are diagnosed: function-try-blocks of constructors and destructors, the `noexcept` operator in a template
 definition that does not keep its tokens, `throw()` on
 a free function, exception objects aligned to more than 16 bytes, and all
 exceptions on Windows, where `__cpp_exceptions` is not defined.
@@ -814,9 +817,10 @@ default member initializers of references are diagnosed
 For a parameter of such a class the caller constructs the object, passes its
 address and destroys it at the end of the full-expression
 (`class_parameters.py`), as the Itanium C++ ABI says. Each call evaluates a
-default argument of a class or reference type. Passing such a class through an
-ellipsis, capturing it by copy, a braced default argument and
-`c ? S(1) : S(2)` are diagnosed
+default argument of a class or reference type, and one that needs the storage of
+a list. A default argument can be a braced list
+([tests](../tests/cpp/test_cpp_braced_default_arguments.py)). Passing such a class through an
+ellipsis, capturing it by copy and `c ? S(1) : S(2)` are diagnosed
 ([tests](../tests/cpp/test_cpp_class_parameters.py)). The
 [temporary tests](../tests/cpp/test_cpp_class_temporaries.py) and
 [result tests](../tests/cpp/test_cpp_class_result_objects.py) compare the order of
@@ -855,9 +859,16 @@ Aggregates may contain arrays of classes whose special members are trivial,
 with brace elision and string initialization, and so may local variables. An
 array of such classes can also have static storage. Its initializer holds
 constants and the addresses of functions, objects and string literals, also
-after a cast to another pointer type. An initializer that needs code before
-`main`, floating-point members and a deduced bound with elided braces are
+after a cast to another pointer type. A deduced bound with elided braces is
 diagnosed.
+
+A static array can also have elements with a constructor or a destructor
+(`class_arrays.py`, [tests](../tests/cpp/test_cpp_constructed_static_arrays.py)).
+A constant evaluation gives it its values where the standard calls the initializer
+constant, as it does for one object. Other arrays are constructed before `main`, or
+when a function first reaches them, and destroyed at exit. A class can have
+`static constexpr` arrays of any literal type, and it can leave the bound of a static
+array to the definition. An `inline` array needs a constant initializer.
 
 A class need not define its special members, also when its base or members have
 their own (`implicit_members.py`). The implicit and the defaulted constructors,
@@ -1079,12 +1090,12 @@ operators work, for pointers too ([tests](../tests/cpp/test_cpp_atomic_header.py
 `atomic_flag` and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
 
 `<functional>` has `std::function` (`__pcc_function.h`), `std::invoke`, `reference_wrapper`,
-`not_fn`, the function objects with their transparent forms, and `std::hash` for the arithmetic
-types, enumerations and pointers ([tests](../tests/cpp/test_cpp_functional_header.py)).
+`not_fn`, the function objects with their transparent forms, the searchers of `std::search`, and `std::hash`
+for the arithmetic types, enumerations and pointers ([tests](../tests/cpp/test_cpp_functional_header.py)).
 `std::function` keeps its target on the heap and takes any copyable object that it can call.
 `std::invoke`, `std::function` and `std::call_once` also call a pointer to a member function with an
 object, or a pointer to one, as the first argument, but not with a `reference_wrapper`. `bind`,
-`mem_fn`, the searchers, `target_type` and pointers to data members are not provided.
+`mem_fn`, `target_type` and pointers to data members are not provided.
 
 `<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
 `at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
@@ -1113,8 +1124,8 @@ have the default, size, list, range, copy and move constructors, assignment,
 `insert`, `erase`, `find`, `count`, `equal_range`, `clear`, `swap`, `rehash`, `reserve` and
 comparisons, and the map also `operator[]` and `at`. In C++20 they have `contains`, and the lookup
 functions take a key of another type if the hash and the comparison have `is_transparent`. `emplace`
-constructs the element in its node, as do `try_emplace` and `insert_or_assign` of the map. Allocators, node
-handles, the bucket interface and the multi-containers are not provided
+constructs the element in its node, as do `try_emplace` and `insert_or_assign` of the map. Allocators
+other than `std::allocator`, node handles, the bucket interface and the multi-containers are not provided
 ([tests](../tests/cpp/test_cpp_unordered_containers.py)).
 
 The layouts of these containers and of `std::function` differ from those of
@@ -1417,7 +1428,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
-| Exceptions | Function-try-blocks, `std::exception_ptr`, Windows; never erase handlers or destructors |
+| Exceptions | Function-try-blocks of constructors and destructors, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |

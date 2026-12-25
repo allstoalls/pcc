@@ -12,6 +12,8 @@
 
 #pragma GCC system_header
 
+#include <__pcc_allocator.h>
+#include <__pcc_allocator_traits.h>
 #include <cstddef>
 #include <initializer_list>
 #include <new>

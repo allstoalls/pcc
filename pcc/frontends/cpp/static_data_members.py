@@ -35,15 +35,16 @@ The members of a class with internal linkage are `static` objects of the unit.
 One whose class has a constructor or a destructor is initialized before main
 like a namespace object of that class (dynamic_initialization.py).
 
-Explicit gaps: in-class initializers of inline members, arrays of unknown bound
-in the class and of class type, string initialization of arrays, unions,
+Explicit gaps: in-class initializers of inline members, unions,
 members that are not constexpr in implicit instantiations, and several
 declarators in one declaration. A local class cannot have such members
 ([class.local]/4).
 Original implementation; no upstream compiler source is copied.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
+from pcc.frontends.cpp.arrays import element_type
+from pcc.frontends.cpp.class_arrays import static_construction
+from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp import constinit, floating_constants
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -63,14 +64,9 @@ def _gap(message, coord):
 def _check_type(parser, dtype, coord, constexpr):
     if is_class_type(dtype):
         return  # [class.static.data]/2: it can be incomplete. A definition has its own rules.
-    leaf = dtype
-    while array_type(leaf):
-        if leaf.bound is None:
-            _gap("static data member arrays of unknown bound require completion by the definition", coord)
-        leaf = leaf.element
-    if is_class_type(leaf):
-        _gap("static data member arrays of class type are not implemented", coord)
-    parser._check_object_type(dtype, coord)
+    leaf = element_type(dtype)
+    if not is_class_type(leaf):  # Neither has an array of them to be complete, nor to have a bound.
+        parser._check_object_type(leaf if array_type(dtype) and dtype.bound is None else dtype, coord)
 
 
 def parse_static_data_member(parser, name, dtype, storage, member_definition, owner, constexpr=None, inline=False,
@@ -245,17 +241,20 @@ def _declare_constant(parser, name, dtype, definition):
 
 
 def _declare_object(parser, name, dtype, definition, internal):
-    """The constant initializer of `static constexpr T m`. require_object() emits the definition."""
-    from pcc.frontends.cpp.classes import require_complete
+    """The constant initializer of `static constexpr T m` and its type. require_object() emits the definition."""
+    from pcc.frontends.cpp.block_constexpr import constant_array
     from pcc.frontends.cpp.inline_variables import constant_object
     coord = name.coord
-    require_complete(dtype, coord)
+    if is_class_type(dtype):
+        require_complete(dtype, coord)
     if not internal and not has_inline_definitions(parser):
         _gap("an inline constant of class type requires a target with coalesced data definitions", coord)
     if parser._peek().value == "(":  # [class.mem]: a brace-or-equal-initializer
         raise CppDiagnostic("cpp.invalid-member-initializer", "a member initializer cannot be in parentheses", coord)
     c_name = mangle_member(definition.dtype, name.value, ())[:-1]
-    return constant_object(parser, Symbol(name.value, "value", coord, dtype=dtype, c_name=c_name), dtype)
+    symbol = Symbol(name.value, "value", coord, dtype=dtype, c_name=c_name)
+    initializer = constant_array(parser, symbol) if array_type(dtype) else constant_object(parser, symbol, dtype)
+    return initializer, symbol.dtype
 
 
 def require_object(parser, symbol, coord):
@@ -313,9 +312,9 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
     _check_type(parser, dtype, coord, constexpr is not None)
     proof = node = inline_object = None
     in_class = False
-    if constexpr is not None and is_class_type(dtype):
+    if constexpr is not None and (is_class_type(dtype) or array_type(dtype)):
         dtype = qualify_const(dtype)
-        inline_object = _declare_object(parser, name, dtype, definition, internal)
+        inline_object, dtype = _declare_object(parser, name, dtype, definition, internal)
     elif constexpr is not None:
         dtype, proof, node = _declare_constant(parser, name, dtype, definition)
     elif parser._peek().value in ("=", "{"):
@@ -384,6 +383,9 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
             and same_type(symbol.dtype.element, dtype.element)):
         # [basic.link]/10: the definition may omit the declared major bound.
         dtype = symbol.dtype
+    elif array_type(dtype) and array_type(symbol.dtype) and symbol.dtype.bound is None and same_type(
+            symbol.dtype.element, dtype.element):
+        symbol.dtype = dtype  # [class.static.data]/2: the definition completes it.
     if not same_type(unqualified(symbol.dtype), unqualified(dtype)) or not same_type(symbol.dtype, dtype):
         raise CppDiagnostic("cpp.conflicting-object-type",
                             "static data member definition has a different type", coord)
@@ -417,7 +419,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
         elif constexpr is not None:
             from pcc.frontends.cpp.inline_variables import define_member
             return define_member(parser, symbol, dtype, inline, coord)
-        elif is_class_type(dtype) and not trivial_special_members(dtype):
+        elif static_construction(dtype, coord):
             return _construct(parser, symbol, dtype, coord)
         else:
             starts = ("=", "{") if array_type(dtype) or is_class_type(dtype) else ("=", "{", "(")
@@ -433,7 +435,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
     if thread is not None and len(parser.dynamic_initializers) != dynamic:
         raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
                             "dynamic initialization of a thread_local object is not implemented", coord)
-    symbol.defined = True
+    symbol.defined, symbol.dtype = True, dtype
     symbol.initialization_complete = True
     if proof is not None and dtype != unqualified(dtype):
         symbol.constant_fact = proof
@@ -450,22 +452,18 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
 
 def _construct(parser, symbol, dtype, coord):
     """The definition of a member whose class has constructors or a destructor, as at namespace scope."""
-    from pcc.frontends.cpp.dynamic_initialization import define_object
-    from pcc.frontends.cpp.inline_variables import constant_construction
-    from pcc.frontends.cpp.objects import defined
+    from pcc.frontends.cpp.objects import construct_static, defined, mutable
     if symbol.thread_local:
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                             "a thread_local member of a class with special members is not implemented", coord)
     symbol.defined = True
     definition = parser._decl(symbol.c_name, dtype, coord)
-    definition.init = constant_construction(parser, dtype, coord)
-    if definition.init is None:
-        definition.init = define_object(parser, symbol, dtype)
+    definition.init = construct_static(parser, symbol, dtype)
     symbol.initialization_complete = True
     if symbol.internal_linkage:
         symbol.object_declaration.storage = ["static"]
-    symbol.object_declaration.type = parser._scalar_type(symbol.c_name, unqualified(dtype), coord)
-    return defined(parser, symbol, definition, unqualified(dtype))
+    symbol.object_declaration.type = parser._scalar_type(symbol.c_name, mutable(symbol.dtype), coord)
+    return defined(parser, symbol, definition, symbol.dtype)
 
 
 def object_member_access(parser, expression, operator, symbol, member):
