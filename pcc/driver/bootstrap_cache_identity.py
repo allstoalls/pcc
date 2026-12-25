@@ -175,6 +175,7 @@ RUNTIME_OUTSIDE = (
     # records of its own (runtime_step_records).
     _PYTHON_FRONTEND + "compile_cache",
     _PYTHON_FRONTEND + "direct_object_cache",
+    _PYTHON_FRONTEND + "kernel_objects",
     _PYTHON_FRONTEND + "module_export_cache",
     _PYTHON_FRONTEND + "module_object_cache",
     _PYTHON_FRONTEND + "source_answers",
@@ -408,6 +409,11 @@ _DARWIN_ARM64_EMITTER_ROOTS = (
 def darwin_arm64_emitter_files(tree: SourceTree) -> list[str]:
     """Sources that can change the object of an indexed Darwin arm64 module."""
     return import_closure(tree, _DARWIN_ARM64_EMITTER_ROOTS)
+
+
+def current_darwin_arm64_emitter_sha256(root: str | Path | None = None, record_directory: str = "") -> str:
+    """The digest of ``darwin_arm64_emitter_files``, recorded like the others."""
+    return _current_identity(root, record_directory, "darwin-arm64-emitter-identity-", darwin_arm64_emitter_files)
 
 
 def bootstrap_object_cache_identity(root: str | Path | None = None, host: str = "") -> str:

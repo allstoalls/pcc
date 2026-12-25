@@ -7,12 +7,15 @@ PCC_ settings, so an object emitted once for the same four can be reused:
 after an edit, most modules' kernels are unchanged and only the frontend
 reruns for them.
 
+Compiles of programs, which name no emitter identity, ask kernel_objects with
+the same digest: it finds the object among those that module_object_cache keeps.
+
 The cache is active only in CPython workers (native pcc workers are not yet
 qualified for it) and where the bootstrap names the emitter identity
 (PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY, pcc/backend/self_backend_cache_
 identity.py) and PCC_SELF_BACKEND_OBJECT_CACHE is not off. The kernel is keyed
 by its own codec bytes (encode_indexed_module_file, the cross-process handoff
-format, so it holds everything the backend reads). Settings that only steer
+format) and the names it leaves out. Settings that only steer
 scheduling, paths, timing or cache bookkeeping are left out of the key, and so
 are those that only the frontend reads: what they change is in the kernel. Any
 other PCC_ variable is in it, so an unknown setting can only cost a miss.
@@ -97,6 +100,12 @@ def cache_path(module, target: str, work_dir: str, index: int) -> str:
     directory = _directory()
     if not directory:
         return ""
+    key = kernel_digest(_identity(), module, target, work_dir, index)
+    return os.path.join(directory, "direct", key[:2], key + ".pco")
+
+
+def kernel_digest(identity: str, module, target: str, work_dir: str, index: int) -> str:
+    """Names the object that the emitter ``identity`` makes of MODULE."""
     from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
 
     encoded_path = os.path.join(work_dir, "module_" + str(index) + ".cache-key.pidx")
@@ -104,10 +113,14 @@ def cache_path(module, target: str, work_dir: str, index: int) -> str:
         encode_indexed_module_file(encoded_path, module)
         digest = hashlib.sha256()
         digest.update(_SCHEMA)
-        digest.update(_identity().encode("utf-8") + b"\0")
+        digest.update(identity.encode("utf-8") + b"\0")
         digest.update(str(target).encode("utf-8") + b"\0")
         for row in _keyed_settings(_CARRIED_BY_KERNEL):
             digest.update(row.encode("utf-8") + b"\0")
+        # The codec leaves these to the reader, who then addresses them through
+        # the GOT. Only a module parsed from text has any.
+        for name in sorted(module.local_external_symbols):
+            digest.update(b"local external " + name.encode("utf-8", "surrogateescape") + b"\0")
         with open(encoded_path, "rb") as stream:
             while True:
                 chunk = stream.read(1 << 20)
@@ -117,8 +130,7 @@ def cache_path(module, target: str, work_dir: str, index: int) -> str:
     finally:
         if os.path.exists(encoded_path):
             os.unlink(encoded_path)
-    key = digest.hexdigest()
-    return os.path.join(directory, "direct", key[:2], key + ".pco")
+    return digest.hexdigest()
 
 
 def read(path: str):

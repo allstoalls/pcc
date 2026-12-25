@@ -1813,6 +1813,8 @@ def compile_parallel_uncached(
         for index, item in enumerate(module_ir_by_index):
             if item is None:
                 pending_indices.append(index)
+        if kept_objects is not None and pending_indices:
+            kept_objects.offer_kernels(ir_dir)
         pending_set = set(pending_indices)
         pending_chunks = []
         for chunk in chunks:
@@ -2263,6 +2265,7 @@ def compile_parallel_uncached(
                     )
             kept_objects.limit_size()
             profile_end(profile, "multi_frontend_kept_objects_store", store_started)
+            profile_counter(profile, "multi_frontend_kept_kernel_hits", kept_objects.kernel_hits)
         from pcc.frontends.python import direct_object_cache
 
         direct_object_cache.maintain()

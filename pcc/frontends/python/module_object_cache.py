@@ -197,6 +197,14 @@ class ProgramObjects:
         self._answers: dict = {}
         self._variants: dict = {}
         self._stored = 0
+        # Objects that a worker found by the backend's input (kernel_objects).
+        self.kernel_hits = 0
+
+    def offer_kernels(self, artifact_directory: str) -> None:
+        """Let the workers look for objects by what the backend reads."""
+        from pcc.frontends.python.kernel_objects import offer
+
+        offer(artifact_directory, self._directory)
 
     def _library_source(self, index: int) -> str:
         """``<pcc>/json/decoder.py`` for a module of the library, else "". Its
@@ -359,6 +367,8 @@ class ProgramObjects:
     def store(self, index: int, artifact_directory: str, object_path: str,
               needs_libpython: bool, needs_native: bool, ir_bytes: int) -> None:
         """Keep the object a worker just made, if it reported its inputs."""
+        from pcc.frontends.python.kernel_objects import refer
+
         temporary = ""
         try:
             reported_path = inputs_path(artifact_directory, index)
@@ -397,6 +407,8 @@ class ProgramObjects:
             os.replace(temporary, path)
             temporary = ""
             self._stored += 1
+            if refer(self._directory, artifact_directory, index, path, _bytes_digest(contents)):
+                self.kernel_hits += 1
             _keep_newest(directory)
         except (OSError, ValueError):
             if temporary and os.path.exists(temporary):

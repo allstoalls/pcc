@@ -330,7 +330,8 @@ def test_the_darwin_arm64_emitter_loads_nothing_outside_its_identity(tmp_path):
 
 
 COMPILE_CACHES = tuple("pcc/frontends/python/" + name + ".py" for name in (
-    "compile_cache", "direct_object_cache", "module_export_cache", "module_object_cache", "source_answers",
+    "compile_cache", "direct_object_cache", "kernel_objects", "module_export_cache", "module_object_cache",
+    "source_answers",
 )) + ("pcc/tools/compiler_cache_retention.py",)
 
 
