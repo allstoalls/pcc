@@ -9,7 +9,7 @@ its names as a word anywhere in its text, which costs a link at worst.
 Every row counts for a program that can reach names its text does not show:
 one that runs source text, looks modules up by a name made at run time, or
 loads pickles. The same holds for a module that names the library module and
-computes the name for ``getattr``.
+computes the name for ``getattr``; every module has builtins to name.
 """
 
 from __future__ import annotations
@@ -73,6 +73,8 @@ def _names_row(source, row, computes):
         if name in source and _has_word(source, name):
             return True
     owner = row[0].split(".", 1)[0]
+    if owner == "builtins":
+        return computes  # the globals of any module lead there
     return (computes or row[4] and "**" in source) and owner in source
 
 
