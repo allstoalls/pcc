@@ -135,6 +135,14 @@ PROGRAMS = {
         'long f(int n){struct s v={{1}};struct s x=v;v.a[0]=n;return x.a[0]*10+v.a[0];}\n'
         'int main(void){printf("%ld\\n",f(6));return 0;}',
         '16\n'),
+    # The merge block of the outer conditional comes before the block that defines its second value.
+    "value-of-a-later-block": (
+        'static int pool[8];\n'
+        'static int*take(unsigned long n){return n==5?pool:0;}\n'
+        'int main(void){unsigned long n=5;int v=1;for(int i=0;i<2;i++){\n'
+        '    int*p=i?&v:({int*kept=take(n>100?100:n);int*first=kept+2;first;});*p+=20+i;}\n'
+        '    printf("%d %d\\n",pool[2],v);return 0;}',
+        '20 22\n'),
     "good": (
         'int f(int n){int a=n,b;b=a;a=3;b+=a;return b*10+a;}\n'
         'int main(void){printf("%d\\n",f(6));return 0;}',

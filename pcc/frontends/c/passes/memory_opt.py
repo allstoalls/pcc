@@ -287,6 +287,7 @@ _SWITCH_CASE_RE = re.compile(
     r"^\s+\S+\s+\S+,\s+label\s+%([A-Za-z0-9_.]+)\s*$"
 )
 _DEFINE_RE = re.compile(r"^\s*define\b")
+_TARGET_RE = re.compile(r"\blabel\s+%([A-Za-z0-9_.]+)")
 
 
 def _scan_block_predecessors(lines: list[str]) -> dict[str, set[str]]:
@@ -379,6 +380,9 @@ class MemoryOptIRPass(IRPass):
         exact_slot_types: dict[str, str] = {}
         exact_aliases: dict[str, str] = {}
         int_constant_aliases: dict[str, str] = {}
+        # The layout of the function so far, and where a use of a later value can start.
+        label_positions: dict[str, int] = {}
+        reentered: int | None = None
         # Phase 4 cross-block tracking state.
         current_block: str | None = None
         pending_uncond_target: str | None = None  # target of just-emitted uncond `br`
@@ -391,6 +395,15 @@ class MemoryOptIRPass(IRPass):
         for line in lines:
             stripped = line.strip()
             if stripped.startswith("define ") or stripped.startswith("declare ") or stripped == "}":
+                if reentered is not None and value_aliases:
+                    # A value can only be used above its definition at or below a block that a later one
+                    # branches to, such as the phi of a merge block. Those uses were read before the alias.
+                    for index in range(reentered, len(new_lines)):
+                        kept = new_lines[index]
+                        if kept is not None and "%" in kept:
+                            new_lines[index] = _rewrite_operands(kept, value_aliases)
+                label_positions.clear()
+                reentered = None
                 _clear_memory_facts(block_stores, block_loads, removable_store_positions)
                 value_aliases.clear()
                 exact_slots.clear()
@@ -406,6 +419,7 @@ class MemoryOptIRPass(IRPass):
             label_match = _LABEL_RE.match(stripped)
             if label_match:
                 label = label_match.group(1)
+                label_positions[label] = len(new_lines)
                 preds_here = block_preds.get(label, set())
                 # Keep facts only when:
                 #   - previous terminator was an unconditional br to this block, AND
@@ -421,6 +435,12 @@ class MemoryOptIRPass(IRPass):
                 pending_uncond_target = None
                 new_lines.append(line)
                 continue
+
+            if "label %" in stripped:
+                for target in _TARGET_RE.findall(stripped):
+                    position = label_positions.get(target)
+                    if position is not None and (reentered is None or position < reentered):
+                        reentered = position
 
             # `va_arg` mutates the underlying va_list state through memory.
             # Treat it as an unsupported memory barrier so later loads from the

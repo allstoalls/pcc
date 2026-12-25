@@ -362,3 +362,28 @@ entry:
     assert "%arg = va_arg ptr %incoming, i32" in out
     assert "%next = load ptr, ptr %ap" in out
     assert ctx.stats["memory_opt.store_load_forward"] == 1
+
+
+def test_memory_opt_rewrites_a_use_in_a_block_before_the_load():
+    ir_text = """
+define ptr @main(ptr %p, i1 %c, ptr %q) {
+entry:
+  %slot = alloca ptr
+  br i1 %c, label %first, label %second
+first:
+  br label %end
+end:
+  %r = phi ptr [%p, %first], [%x, %last]
+  ret ptr %r
+second:
+  br label %last
+last:
+  store ptr %q, ptr %slot
+  %x = load ptr, ptr %slot
+  br label %end
+}
+""".strip()
+    out = MemoryOptIRPass().run(ir_text, PassContext())
+
+    assert "%x" not in out
+    assert "%r = phi ptr [%p, %first], [%q, %last]" in out
