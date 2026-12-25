@@ -64,9 +64,6 @@ INVALID = (
     'struct S { S(); }; S::S() : S() {}',
     'struct S { S() : S(1) {} S(int) : S() {} };',
 )
-GAPS = (
-    ('struct S { int n; constexpr S(int a, int) : n(a) {} constexpr S(int a) : S(a, 0) {} }; constexpr S s(1);', 'cpp.unsupported.inline-variables'),
-)
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -110,8 +107,7 @@ def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     assert rejected, message
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code
+def test_a_delegating_constructor_makes_a_constant():
+    source = ('struct S { int n; constexpr S(int a, int) : n(a) {} constexpr S(int a) : S(a, 0) {} }; '
+              'constexpr S s(1); static_assert(s.n == 1, "");')
+    CppParser('arm64-apple-darwin').parse(units(source)[0][1])

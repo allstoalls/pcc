@@ -6627,6 +6627,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_static_cast_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constant-text]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_static_cast_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[copies-from-a-reference]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

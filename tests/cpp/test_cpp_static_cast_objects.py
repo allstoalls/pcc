@@ -95,6 +95,10 @@ S mk(){n+=100;return S();}
 static int check(){S s;E e;C c;(void)s;(void)e;(void)c;static_cast<void>(s);(void)(e);(void)mk();(void)E();S*p=&s;(void)*p;const S&r=s;(void)r;for((void)s;n<101;n++)(void)c;return n-101;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('constant-text', 42, '''
+constexpr const char*s=static_cast<const char*>("a*");
+int cpp_test_entry() { return s[1]; }
+'''),
 ]
 INVALID = [
     ('struct B{int b;};struct D:B{};int main(){const B*b=0;return static_cast<D*>(b)!=0;}', 'cpp.invalid-conversion'),
@@ -110,7 +114,6 @@ INVALID = [
 GAPS = [
     ('int main(){const long&r=static_cast<const long&>(1);return r-1;}', 'cpp.unsupported.static-cast'),
     ('int main(){int x=3,y=4;return (x,static_cast<int&&>(y));}', 'cpp.unsupported.references'),
-    ('constexpr const char*s=static_cast<const char*>("ab");', 'cpp.unsupported.static-initialization-analysis'),
 ]
 
 
