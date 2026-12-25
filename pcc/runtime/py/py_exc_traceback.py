@@ -2170,8 +2170,8 @@ def py_sys_getframe(depth: int):
 
 @c_abi_export("py_frame_suspended")
 def py_frame_suspended(descriptor, line: int, generator):
-    """NEW frame object of ``generator``, or a coroutine, that is not running,
-    at ``line`` or, for 0, at its first line. It has no f_back. For source
+    """NEW frame object of ``generator``, or a coroutine, that this thread
+    does not run, at ``line`` or, for 0, at its first line. It has no f_back. For source
     that exec() runs, ``line`` is one of the evaluator."""
     if load_i64(descriptor, _FRAME_DESC_IS_MODULE) == 2:
         line = 0

@@ -133,6 +133,29 @@ def test_protocol_receivers_do_not_call_the_protocol_body():
     assert _direct_calls(_function(text, "user_protocols_cat_greeting"), "user_protocols_Speaker_greet")
 
 
+@pytest.mark.parametrize("condition", ["False", "TYPE_CHECKING"])
+def test_function_satisfies_a_protocol_declared_under_if(condition):
+    source = textwrap.dedent(f"""
+        from __future__ import annotations
+        from typing import TYPE_CHECKING
+
+        if {condition}:
+            from typing import Protocol
+
+            class Pager(Protocol):
+                def __call__(self, text: str) -> None: ...
+
+        def show(text: str) -> None:
+            print(text)
+
+        def get_pager() -> Pager:
+            return show
+        """)
+    module = type_infer.infer_module(parse_and_lift(source, "pagers.py", "pagers"))
+    pager = [statement for statement in module.body if getattr(statement, "name", "") == "get_pager"]
+    assert type(pager[0].return_ty).__name__ == "DynType"
+
+
 def _write_package(tmp_path):
     for name, text in PACKAGE.items():
         (tmp_path / name).write_text(text)

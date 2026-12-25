@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from pcc.frontends.python import source_answers as _source_answers
-from pcc.frontends.python.builtin_function_values import PYTHON_BUILTIN_CLASSES, SITE_BUILTIN_MODULES
+from pcc.frontends.python.builtin_function_values import (
+    PYTHON_BUILTIN_CLASSES,
+    SITE_BUILTIN_CALL_MODULES,
+    SITE_BUILTIN_MODULES,
+)
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, VALUE_MODULES
@@ -836,6 +840,39 @@ def _source_names_builtin(source: str, names: tuple[str, ...]) -> bool:
     return False
 
 
+def _source_may_call_builtin(source: str, name: str) -> bool:
+    """Whether code of ``source``, not a string or a comment, calls the builtin
+    ``name``, or reads it where no parameter or variable of that name shows.
+    A module that defines or imports the name has its own."""
+    code = _source_import_discovery_text(source)
+    called = read = bound = False
+    end = 0
+    start = code.find(name)
+    while start >= 0:
+        end = start + len(name)
+        before = code[start - 1] if start > 0 else " "
+        after = code[end] if end < len(code) else " "
+        if (before.isalnum() or after.isalnum() or before == "_" or after == "_"
+                or before == "." and code[max(start - 9, 0):start] != "builtins."):
+            start = code.find(name, end)
+            continue
+        while end < len(code) and code[end] in " \t":
+            end += 1
+        following = code[end : end + 2]
+        head = code[code.rfind("\n", 0, start) + 1 : start].lstrip()
+        if head in ("def ", "class ", "async def ") or head.startswith(("import ", "from ")):
+            return False
+        if following.startswith("("):
+            called = True
+        elif (following.startswith(":") or following.startswith("=") and following != "=="
+                or head.startswith(("def ", "async def ", "for ")) or "lambda" in head):
+            bound = True
+        else:
+            read = True
+        start = code.find(name, end)
+    return called or read and not bound
+
+
 def _formatted_source_needs_evaluator(source):
     """Read the literal scan that produced the mask. Keep a conservative
     fallback if a caller replaced that scan or the cache was evicted."""
@@ -855,7 +892,8 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
-    the module of each builtin that site adds, such as ``exit``,
+    the module of each builtin that site adds, such as ``exit``, and ``pydoc``
+    for one that may call ``help``,
     ``pdb`` for one that calls ``breakpoint``,
     the module of each builtin class written in Python it names,
     ``_pcc_exception_groups`` for one that may hold an ``except*`` clause,
@@ -885,6 +923,10 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     for name in SITE_BUILTIN_MODULES:
         if SITE_BUILTIN_MODULES[name] not in out and _source_names_builtin(source, (name,)):
             out.append(SITE_BUILTIN_MODULES[name])
+    for name in SITE_BUILTIN_CALL_MODULES:
+        if (SITE_BUILTIN_CALL_MODULES[name] not in out and _source_names_builtin(source, (name,))
+                and _source_may_call_builtin(source, name)):
+            out.append(SITE_BUILTIN_CALL_MODULES[name])
     if _source_names_builtin(source, ("breakpoint",)):
         out.append("_pcc_breakpoint")
         out.append("pdb")
