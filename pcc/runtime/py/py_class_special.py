@@ -158,6 +158,11 @@ pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
+py_func_try_vector_call_keywords = extern(
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
+py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -850,13 +855,10 @@ def _plain_class_call(slots, tokens, selected) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, 6 * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
-    keywords = load_ptr(slots, 3 * C_POINTER_SIZE)
     handled = stack_alloc(8)
-    store_i64(handled, 0, 0)
-    if ptr_is_null(keywords) != 0 or ptr_eq(keywords, global_load_ptr("py_None")) != 0:
-        store_ptr(slots, 10 * C_POINTER_SIZE, py_func_try_vector_call_method(
-            load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE),
-            load_ptr(slots, 2 * C_POINTER_SIZE), handled))
+    store_ptr(slots, 10 * C_POINTER_SIZE, py_func_try_vector_call_keywords(
+        load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE),
+        load_ptr(slots, 2 * C_POINTER_SIZE), load_ptr(slots, 3 * C_POINTER_SIZE), null(), handled))
     if load_i64(handled, 0) == 0:
         if _special_prepend(slots, tokens) != 0:
             return -1
@@ -882,11 +884,125 @@ def _plain_class_call(slots, tokens, selected) -> int:
     return 0
 
 
+_DIRECT_CALL_CALLABLE = 0
+_DIRECT_CALL_ARGS = 1
+_DIRECT_CALL_KEYWORDS = 2
+_DIRECT_CALL_RESULT = 3
+_DIRECT_CALL_INIT = 4
+_DIRECT_CALL_INIT_RESULT = 5
+_DIRECT_CALL_ERROR = 6
+_DIRECT_CALL_COUNT = 7
+define_global_i32("pcc_direct_call_frame_map", 7)
+
+
+def _direct_class_call(roots) -> int:
+    """`_plain_class_call` over the owning ``roots`` of `_direct_call`."""
+    store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
+              _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
+    if ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
+        return 1
+    store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
+              py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
+    if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
+    store_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE, py_obj_call_method_kwargs(
+        load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE), load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE),
+        load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)))
+    returned = load_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
+    if ptr_is_null(returned) != 0:
+        return _special_error(cstr("class __init__ returned NULL without setting an exception"))
+    if ptr_eq(returned, global_load_ptr("py_None")) == 0:
+        _object_typed_error(cstr("__init__() should return None, not '"), returned, cstr("'"))
+        return -1
+    return 0
+
+
+def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int) -> int:
+    """Call a compiled function or a plain class without the call transaction.
+
+    Returns 1 with nothing observable done when the call is of another shape.
+    One frame owns the callable and its arguments, and what the call makes,
+    until ``result_slot`` has the result. The caller has no pending exception.
+    """
+    roots = stack_alloc(_DIRECT_CALL_COUNT * C_POINTER_SIZE)
+    memset(roots, 0, _DIRECT_CALL_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_direct_call_frame_map"), roots)
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), callable_obj)
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), args)
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), kwargs)
+    result = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
+    status: int = 0
+    if is_class != 0:
+        status = _direct_class_call(roots)
+    else:
+        handled = stack_alloc(8)
+        store_ptr(result, 0, py_func_try_vector_call_keywords(
+            load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), null(),
+            load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
+            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null(), handled))
+        if load_i64(handled, 0) == 0:
+            status = 1
+        elif ptr_is_null(load_ptr(result, 0)) != 0:
+            status = _special_error(cstr("call failed without an exception"))
+    if status == 0:
+        if py_err_occurred() != 0:
+            status = -1
+        elif pcc_gc_root_move(result_slot, result) != 0:
+            status = _special_error(cstr("special-call result destination must be empty"))
+    if status < 0:
+        py_tls_exc_swap_slot(ptr_add(roots, _DIRECT_CALL_ERROR * C_POINTER_SIZE))
+        pcc_gc_store_root(result, null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), null())
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), null())
+    if status < 0:
+        py_clear_exception()
+        py_tls_exc_swap_slot(ptr_add(roots, _DIRECT_CALL_ERROR * C_POINTER_SIZE))
+    pcc_gc_frame_leave(roots)
+    return status
+
+
+def _direct_call_shape(callable_obj, args, kwargs) -> int:
+    """1 for a function `_direct_call` may enter, 2 for a class, else 0."""
+    if ptr_is_null(callable_obj) != 0 or is_tagged_int(callable_obj) != 0:
+        return 0
+    if ptr_is_null(args) == 0:
+        if is_tagged_int(args) != 0 or load_i32(args, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+            return 0
+    if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
+        if is_tagged_int(kwargs) != 0 or load_i32(kwargs, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
+            return 0
+    tag: int = load_i32(callable_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_FUNC:
+        if ptr_is_null(load_ptr(callable_obj, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0:
+            return 1
+        if pcc_is_instance_bound_method(callable_obj) != 0:
+            return 1
+        return 0
+    if tag == PY_TYPE_CLASS and _ptr_is_class(callable_obj) and py_obj_call_context_is_deferred() == 0:
+        return 2
+    return 0
+
+
 @c_abi_export("py_obj_call_slots")
 def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int:
     """Slot entry for generic calls; raw py_obj_call remains compatibility ABI."""
     if ptr_is_null(callable_slot) != 0 or ptr_is_null(result_slot) != 0:
         return _special_error(cstr("call requires source and output root slots"))
+    if py_err_occurred() == 0:
+        args = null()
+        kwargs = null()
+        if ptr_is_null(args_slot) == 0:
+            args = load_ptr(args_slot, 0)
+        if ptr_is_null(kwargs_slot) == 0:
+            kwargs = load_ptr(kwargs_slot, 0)
+        shape: int = _direct_call_shape(load_ptr(callable_slot, 0), args, kwargs)
+        if shape != 0:
+            direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1)
+            if direct <= 0:
+                return direct
     slots = stack_alloc(14 * C_POINTER_SIZE)
     tokens = stack_alloc(14 * C_POINTER_SIZE)
     handles = stack_alloc(14 * C_POINTER_SIZE)

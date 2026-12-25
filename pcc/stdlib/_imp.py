@@ -36,7 +36,10 @@ _system_start = extern("py_import_system_start", (c_obj,), c_int64)
 _error_pending = extern("py_err_occurred", (), c_int64)
 
 check_hash_based_pycs = "default"
-pyc_magic_number_token = 168627794
+# Of the .pyc files that this program reads and writes: 50000 and up, where
+# CPython has 3000 and up, before "\r\n". It is one more when a stored code
+# object (_pcc_compile.stored) or one of its instructions changes.
+pyc_magic_number_token = 50002 | 0x0A0D << 16
 
 # The modules that CPython always has as frozen ones.
 _FROZEN = ("_frozen_importlib", "_frozen_importlib_external")
@@ -163,6 +166,16 @@ def _override_multi_interp_extensions_check(override, /):
 
 def _fix_co_filename(code, path, /):
     """Changes code.co_filename to specify the passed-in file path."""
+    if code.co_filename != path:
+        _rename(code, code.co_filename, path)
+
+
+def _rename(code, old, new):
+    if code.co_filename == old:
+        code._filename = new
+        for value in code._consts:
+            if type(value) is type(code):
+                _rename(value, old, new)
 
 
 def _set_lazy_attributes(module, name, /):

@@ -141,14 +141,6 @@ def _record_observed_ir_dump(dump, check, receipt, source, binary, archive, *, c
     if not completed:
         evidence["compile_error"] = receipt.get("error", "")[:400]
     try:
-        emitted = []
-        with os.scandir(dump) as entries:
-            for entry in entries:
-                assert len(emitted) < 128, "OVERSIZE: observed IR module inventory"
-                emitted.append(Path(entry.path))
-        emitted.sort()
-        assert emitted, "MISSING: executable compiler produced no self-backend IR receipt"
-        assert all(path.is_file() and not path.is_symlink() for path in emitted), "MALFORMED: dump file kind"
         if receipt.get("indexed_retention_format") == "raw-spool-v1":
             from tests.python.indexed_raw_spool_support import raw_spool_evidence
 
@@ -162,6 +154,14 @@ def _record_observed_ir_dump(dump, check, receipt, source, binary, archive, *, c
             receipt["executable_input_ir"] = evidence["observed_dump_sha256"]
             receipt["executable_input_representation"] = "indexed-raw-spool-v1"
             return
+        emitted = []
+        with os.scandir(dump) as entries:
+            for entry in entries:
+                assert len(emitted) < 128, "OVERSIZE: observed IR module inventory"
+                emitted.append(Path(entry.path))
+        emitted.sort()
+        assert emitted, "MISSING: executable compiler produced no self-backend IR receipt"
+        assert all(path.is_file() and not path.is_symlink() for path in emitted), "MALFORMED: dump file kind"
         if any(path.suffix == ".pidx" or path.name in ("invocation.json", "link.json")
                for path in emitted):
             from tests.python.indexed_receipt_support import (

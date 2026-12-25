@@ -267,11 +267,29 @@ class NativeThreadingLoweringMixin:
             return None
         if self._native_builtin_module_for_name(attr.obj.ident) != "threading":
             return None
+        if self._program_replaces_export("threading", attr.name):
+            return None
         return self._emit_native_threading_value_call(
             "threading." + attr.name,
             expr.args,
             expr.kwargs,
         )
+
+    def _emit_imported_threading_call(self, expr: Call, name: str) -> Optional[ir.Value]:
+        """The runtime object of ``name()``, where ``from threading import``
+        binds ``name``. None when the program can bind another value to it."""
+        kind = self._native_builtin_value_aliases.get(name)
+        if (kind is None or not kind.startswith("threading.")
+                or self._imported_module_name_is_rebound(name)
+                or self._program_replaces_export(self.ast_module.name, name)
+                or self._program_replaces_export("threading", kind[len("threading."):])):
+            return None
+        return self._emit_native_threading_value_call(kind, expr.args, expr.kwargs)
+
+    def _program_replaces_export(self, module: str, name: str) -> bool:
+        """Whether another module of the program assigns ``module.name``."""
+        export = (self._native_module_exports or {}).get(module, {}).get(name)
+        return export is not None and bool(export.get("assigned_outside", False))
 
     def _threading_raise_unless_pending(self, message: str) -> None:
         """Branch to the error exit, raising RuntimeError(``message``) only

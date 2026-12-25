@@ -1255,18 +1255,12 @@ def _type_method_name(name) -> int:
     return _names_contain(cstr(" __instancecheck__ __subclasscheck__ __subclasses__ mro "), name)
 
 
-@c_abi_export("pcc_class_type_namespace_get")
-def _type_namespace_get(name):
-    """A NEW member of builtin type's namespace, or NULL: ``__call__``,
-    ``__init__``, ``__setattr__`` and ``__delattr__``, which super() reaches
-    from a metaclass, and the methods every class also reads as an attribute
-    (_type_method_name)."""
+def _type_member_new(name):
+    """A NEW function for member ``name`` of builtin type's namespace."""
     is_call: int = _strs_eq(name, cstr("__call__"))
     is_store: int = _strs_eq(name, cstr("__setattr__"))
     is_delete: int = _strs_eq(name, cstr("__delattr__"))
     is_init: int = _strs_eq(name, cstr("__init__"))
-    if is_call + is_store + is_delete + is_init == 0 and _type_method_name(name) == 0:
-        return null()
     captures = _object_member_captures(cstr("self"))
     if ptr_is_null(captures) != 0:
         return null()
@@ -1289,6 +1283,26 @@ def _type_namespace_get(name):
         function = py_func_new_bound(_type_mro_entry, captures, cstr("mro"), null())
     py_decref(captures)
     return function
+
+
+@c_abi_export("pcc_class_type_namespace_get")
+def _type_namespace_get(name):
+    """Member ``name`` of builtin type's namespace, a new reference, or NULL:
+    ``__call__``, ``__init__``, ``__setattr__`` and ``__delattr__``, which
+    super() reaches from a metaclass, and the methods every class also reads
+    as an attribute (_type_method_name)."""
+    if (_type_method_name(name) == 0
+            and _names_contain(cstr(" __call__ __init__ __setattr__ __delattr__ "), name) == 0):
+        return null()
+    namespace = _root_namespace(1)
+    if ptr_is_null(namespace) != 0:
+        return null()
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return null()
+    member = py_dict_get(namespace, key)
+    py_decref(key)
+    return member
 
 
 def _property_own_name(descriptor):
@@ -1852,6 +1866,27 @@ def _object_namespace_add(namespace, name, value, wrap: int) -> int:
     return status
 
 
+def _type_namespace_build():
+    """A NEW dict of the members of type that this runtime implements."""
+    namespace = py_dict_new()
+    if ptr_is_null(namespace) != 0:
+        return null()
+    status: int = 0
+    status = status | _object_namespace_add(namespace, cstr("__call__"), _type_member_new(cstr("__call__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("__init__"), _type_member_new(cstr("__init__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("__setattr__"), _type_member_new(cstr("__setattr__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("__delattr__"), _type_member_new(cstr("__delattr__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("__instancecheck__"), _type_member_new(cstr("__instancecheck__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("__subclasscheck__"), _type_member_new(cstr("__subclasscheck__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("__subclasses__"), _type_member_new(cstr("__subclasses__")), 0)
+    status = status | _object_namespace_add(namespace, cstr("mro"), _type_member_new(cstr("mro")), 0)
+    if status != 0:
+        py_decref(namespace)
+        return _class_require_result(null(), cstr("type namespace"),
+                                     cstr("type namespace construction failed"))
+    return namespace
+
+
 def _object_namespace_build():
     """A NEW dict of object's members (CPython 3.15 ``vars(object)``)."""
     namespace = py_dict_new()
@@ -1906,34 +1941,49 @@ def _object_namespace_build():
 @c_abi_export("pcc_class_object_namespace")
 def _object_namespace():
     """object's namespace, borrowed from its scheduler root, or NULL with an exception."""
-    published = pcc_gc_load_ptr(null(), global_addr("pcc_object_namespace"))
+    return _root_namespace(0)
+
+
+def _root_namespace(of_type: int):
+    """The namespace of object, or of type: borrowed from its scheduler root,
+    built by the first call, NULL with an exception."""
+    slot = global_addr("pcc_object_namespace")
+    registered = global_addr("pcc_object_namespace_registered")
+    if of_type != 0:
+        slot = global_addr("pcc_type_namespace")
+        registered = global_addr("pcc_type_namespace_registered")
+    published = pcc_gc_load_ptr(null(), slot)
     if ptr_is_null(published) == 0:
         return published
     mutex = _object_namespace_mutex()
     if ptr_is_null(mutex) != 0 or pcc_mutex_lock(mutex) != 0:
         return _class_require_result(null(), cstr("object namespace"),
                                      cstr("object namespace lock failed"))
-    published = pcc_gc_load_ptr(null(), global_addr("pcc_object_namespace"))
+    published = pcc_gc_load_ptr(null(), slot)
     if ptr_is_null(published) == 0:
         pcc_mutex_unlock(mutex)
         return published
-    if load_i32(global_addr("pcc_object_namespace_registered"), 0) == 0:
-        handle = pcc_gc_scheduler_root_register_handle(global_addr("pcc_object_namespace"))
+    if load_i32(registered, 0) == 0:
+        handle = pcc_gc_scheduler_root_register_handle(slot)
         if ptr_is_null(handle) != 0:
             pcc_mutex_unlock(mutex)
             return _class_require_result(null(), cstr("object namespace"),
                                          cstr("object namespace root registration failed"))
-        store_i32(global_addr("pcc_object_namespace_registered"), 0, 1)
-    namespace = _object_namespace_build()
+        store_i32(registered, 0, 1)
+    namespace = null()
+    if of_type != 0:
+        namespace = _type_namespace_build()
+    else:
+        namespace = _object_namespace_build()
     if ptr_is_null(namespace) != 0:
         pcc_mutex_unlock(mutex)
         return null()
     pcc_py_gc_minor_graph_lock()
-    pcc_gc_store_root(global_addr("pcc_object_namespace"), namespace)
+    pcc_gc_store_root(slot, namespace)
     pcc_py_gc_minor_graph_unlock()
     py_decref(namespace)
     pcc_mutex_unlock(mutex)
-    return pcc_gc_load_ptr(null(), global_addr("pcc_object_namespace"))
+    return pcc_gc_load_ptr(null(), slot)
 
 
 @c_abi_export("pcc_class_object_member_name")
@@ -2210,9 +2260,11 @@ def py_member_owner_class(function):
         return null()
     owner = null()
     index: int = 0
-    while index <= 16 and ptr_is_null(owner) != 0:
+    while index <= 17 and ptr_is_null(owner) != 0:
         namespace = null()
-        if index == 13:
+        if index == 17:
+            namespace = pcc_gc_load_ptr(null(), global_addr("pcc_type_namespace"))
+        elif index == 13:
             namespace = pcc_gc_load_ptr(null(), global_addr("pcc_object_namespace"))
         else:
             namespace = pcc_gc_load_ptr(null(), _builtin_namespace_slot(index))
@@ -2223,8 +2275,6 @@ def py_member_owner_class(function):
             py_decref(held)
         index = index + 1
     py_decref(key)
-    if ptr_is_null(owner) != 0 and _type_method_name(text) != 0:
-        return global_load_ptr("pcc_type_cls_type")
     return owner
 
 
@@ -2250,6 +2300,8 @@ def pcc_class_owns_function(cls, function) -> int:
 
 
 def _namespace_class(index: int):
+    if index == 17:
+        return global_load_ptr("pcc_type_cls_type")
     if index == _DESCRIPTOR_NAMESPACE:
         return global_load_ptr("pcc_type_cls_property")
     if index == 15:

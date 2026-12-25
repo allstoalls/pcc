@@ -225,6 +225,7 @@ class SpecialCallModel(HandoffModel):
         self.calls = []
         self.error = 0
         self.registered = {}
+        self.frames = []
         self.registration_count = 0
         self.fail_registration = 0
         self.after_registration = None
@@ -252,6 +253,8 @@ class SpecialCallModel(HandoffModel):
             py_tuple_new=self.tuple_new,
             py_tuple_len=lambda value: self.load(value, abi.PYTUPLEOBJECT_LEN_OFFSET),
             py_tuple_set_item=self.tuple_set,
+            py_tuple_get=self.tuple_get,
+            py_decref=lambda value: self.drop_reference(value) if value in self.references else None,
             py_dict_len=lambda value: self.load(value, abi.PYDICTOBJECT_ITEM_COUNT_OFFSET),
             py_obj_call=self.raw_call,
             py_obj_call_default=self.raw_call,
@@ -272,6 +275,10 @@ class SpecialCallModel(HandoffModel):
             # No class is plain unless a test says so; the lookup itself is
             # covered by test_plain_class_calls.
             _plain_class_init=lambda cls: 0,
+            function_addr=lambda name: name,
+            global_addr=lambda name: name,
+            pcc_gc_frame_enter=lambda frame_map, roots: self.frames.append(roots),
+            pcc_gc_frame_leave=self.leave_frame,
             _object_typed_error=lambda before, value, after: setattr(
                 self, "error", self.exception(before + str(value) + after)),
         )
@@ -280,6 +287,7 @@ class SpecialCallModel(HandoffModel):
                  if isinstance(node, ast.FunctionDef)
                  and (node.name.startswith("_special_") or node.name in {
                      "py_obj_special_call_slots", "py_obj_call_slots", "_function_binds_instance",
+                     "py_obj_call_method_kwargs",
                  })}
         _functions(path, names, self.ns)
         _functions(ROOT / "pcc/runtime/py/py_call_splat_runtime.py",
@@ -287,7 +295,7 @@ class SpecialCallModel(HandoffModel):
         # Modeled functions have no vector descriptor. Let the actual
         # positional dispatch inspect that slot and select tuple binding.
         _functions(ROOT / "pcc/runtime/py/py_func.py", {
-            "py_func_try_vector_call_method", "py_obj_call_slots_sync",
+            "py_func_try_vector_call_method", "py_func_try_vector_call_keywords", "py_obj_call_slots_sync",
         }, self.ns)
 
     def load(self, base, offset=0):
@@ -327,6 +335,17 @@ class SpecialCallModel(HandoffModel):
         self.empty(slot)
         self.store(slot, 0, value)
         return slot
+
+    def tuple_get(self, value, index):
+        item = self.tuple_values(value)[index]
+        if item in self.references:
+            self.references[item] += 1
+        return item
+
+    def leave_frame(self, roots):
+        assert self.frames.pop() == roots
+        # What a frame owns is released or moved out before it goes.
+        assert all(self.load(roots, 8 * index) == 0 for index in range(7))
 
     def root_store(self, slot, value):
         previous = self.load(slot)

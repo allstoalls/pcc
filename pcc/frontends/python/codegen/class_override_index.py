@@ -145,6 +145,8 @@ BASE_MODULES = "base_modules"
 # What the subclasses that no module exports bind and move (inner_subclasses).
 INNER_SUBCLASS_NAMES = "inner_subclass_names"
 INNER_MOVED_FIELDS = "inner_moved_fields"
+# Among the names: one of those subclasses may keep any field elsewhere.
+FIELDS_MOVE = "."
 
 
 def value_binding_names(stmt):

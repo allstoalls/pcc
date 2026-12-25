@@ -151,6 +151,8 @@ py_gen_run_may_park_sync = extern("py_gen_run_may_park_sync", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_bound_method_self = extern("py_bound_method_self", (c_ptr,), c_ptr)
+pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
+pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 py_native_member_is_slot = extern("py_native_member_is_slot", (c_ptr,), c_int64)
 py_native_member_is_static = extern("py_native_member_is_static", (c_ptr,), c_int64)
@@ -2848,6 +2850,224 @@ def py_func_set_vector_entry(fn, descriptor) -> None:
     store_ptr(fn, _FUNC_VECTOR_DESCRIPTOR_OFFSET, descriptor)
 
 
+def _vector_finish_owned(frame, owned: int, entry_name, result):
+    """Release the keyword values that ``frame`` owns after its call."""
+    if ptr_is_null(result) != 0:
+        # Before the releases: a finalizer must not hide a silent NULL.
+        _func_runtime_error_if_unset(
+            entry_name, cstr("compiled native function returned NULL without exception"))
+    # The word of the captures, which nothing reads any more, roots what the
+    # call left, its result or its exception, while finalizers may run.
+    outcome = ptr_add(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE)
+    store_ptr(outcome, 0, result)
+    if ptr_is_null(result) != 0:
+        py_tls_exc_swap_slot(outcome)
+    index: int = 0
+    while index < _VECTOR_FRAME_MAX_ARGS:
+        if (owned & (1 << index)) != 0:
+            pcc_gc_store_root(ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE), null())
+        index = index + 1
+    py_clear_exception()
+    if ptr_is_null(result) != 0:
+        py_tls_exc_swap_slot(outcome)
+    return result
+
+
+def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs) -> int:
+    """Fill the words of the formals that got no positional argument.
+
+    Each takes the keyword of its name or its plain default. Returns the mask
+    of the words that own their value, or -1 when the call needs the binder:
+    it reports what is missing or left over, and calls dataclass factories.
+
+    The captures pair is written when a function is made and never replaced,
+    and the caller owns the function, or the pair that it saved, until the
+    call has returned. So the frame borrows a default as it borrows the inner
+    captures. A keyword's value is owned: the callee may reach the mapping.
+    """
+    sig = _tuple_borrow_known(captures, 1)
+    if _signature_valid(sig) == 0:
+        return -1
+    names = _tuple_borrow_known(sig, 1)
+    kinds = _tuple_borrow_known(sig, 2)
+    has_defaults = _tuple_borrow_known(sig, 3)
+    defaults = _tuple_borrow_known(sig, 4)
+    part: int = 1
+    while part <= 4:
+        values = _tuple_borrow_known(sig, part)
+        if _is_tuple(values) == 0 or load_i64(values, PYTUPLEOBJECT_LEN_OFFSET) != arity:
+            return -1
+        part = part + 1
+    keywords: int = 0
+    if _is_none_or_null(kwargs) == 0:
+        if _is_dict(kwargs) == 0:
+            return -1
+        keywords = py_dict_len(kwargs)
+    owned: int = 0
+    taken: int = 0
+    complete: int = 1
+    index: int = given
+    while index < arity:
+        word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
+        # PCC_FUNC_KIND_POS_ONLY takes no keyword.
+        if taken < keywords and ptr_eq(_tuple_borrow_known(kinds, index), int_to_ptr(3)) == 0:
+            store_ptr(word, 0, py_dict_get(kwargs, _tuple_borrow_known(names, index)))
+        if ptr_is_null(load_ptr(word, 0)) == 0:
+            taken = taken + 1
+            owned = owned | (1 << index)
+        elif _signature_default_kind(_tuple_borrow_known(has_defaults, index)) == 1:
+            store_ptr(word, 0, _tuple_borrow_known(defaults, index))
+        if ptr_is_null(load_ptr(word, 0)) != 0:
+            complete = 0
+            break
+        index = index + 1
+    if complete != 0 and taken == keywords and (keywords == 0 or py_err_occurred() == 0):
+        return owned
+    # The mapping still holds every value, so these releases free nothing.
+    index = given
+    while index < arity:
+        word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
+        if (owned & (1 << index)) != 0:
+            pcc_gc_store_root(word, null())
+        index = index + 1
+    return -1
+
+
+def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot, handled_out):
+    """The vector call of a call that is not exactly positional.
+
+    It covers formals left to their defaults, keywords, and a bound method,
+    whose pair holds the function and the receiver. A bound method only
+    forwards the context of its call, so its function runs as if called
+    itself. The positional values are
+    ``self_obj``, unless that is NULL, and ``n`` more: the items of the tuple
+    ``args``, or what stands in the slots that ``sources`` points at. The
+    caller has stored 0 in ``handled_out``.
+    """
+    function = method
+    receiver = null()
+    roles: int = load_i32(function, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (roles & (PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        return null()
+    if (roles & PY_FLAG_FUNC_TRANSPARENT_CALL) != 0:
+        if ptr_is_null(snapshot) == 0 or pcc_is_instance_bound_method(function) == 0:
+            return null()
+        bound = pcc_gc_load_ptr(function, ptr_add(function, 64))
+        if _is_tuple(bound) == 0 or load_i64(bound, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+            return null()
+        bound = _tuple_borrow_known(bound, 0)
+        if _is_tuple(bound) == 0 or load_i64(bound, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+            return null()
+        function = _tuple_borrow_known(bound, 0)
+        receiver = _tuple_borrow_known(bound, 1)
+        if ptr_is_null(receiver) != 0 or ptr_is_null(function) != 0 or is_tagged_int(function) != 0:
+            return null()
+        # The pair may hold the address of a C function instead.
+        if pcc_gc_pointer_is_managed(function) == 0:
+            return null()
+        if load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+            return null()
+        roles = load_i32(function, PYOBJECTHEADER_FLAGS_OFFSET)
+        if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
+                     | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+            return null()
+    descriptor = load_ptr(function, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0 or ptr_is_null(load_ptr(function, 80)) == 0:
+        return null()
+    first: int = 0
+    if ptr_is_null(receiver) == 0:
+        first = 1
+    if ptr_is_null(self_obj) == 0:
+        first = first + 1
+    given: int = first + n
+    # The formals, and how many of them, the last ones, are keyword-only.
+    shape: int = load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET)
+    arity: int = shape & 255
+    if n < 0 or given > arity - (shape >> 8) or arity > _VECTOR_FRAME_MAX_ARGS:
+        return null()
+    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
+    # Already-bound forwarding is a separate ABI, not a positional call.
+    if (context & 2) != 0:
+        return null()
+    captures = snapshot
+    if ptr_is_null(snapshot) != 0:
+        captures = pcc_gc_load_ptr(function, ptr_add(function, 64))
+        if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+            return null()
+    elif ptr_is_null(load_ptr(function, 56)) != 0 or _prepared_method_captures_valid(snapshot) == 0:
+        return null()
+    entry_name = load_ptr(function, 72)
+    if ptr_is_null(entry_name) != 0:
+        entry_name = cstr("<compiled native function>")
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    memset(frame, 0, _VECTOR_FRAME_BYTES)
+    pcc_gc_frame_enter(global_addr("pcc_vector_call_frame_map"), frame)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, _tuple_borrow_known(captures, 0))
+    if ptr_is_null(receiver) == 0:
+        store_ptr(frame, _VECTOR_FRAME_ARGS_SLOT * C_POINTER_SIZE, receiver)
+    if ptr_is_null(self_obj) == 0:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + first - 1) * C_POINTER_SIZE, self_obj)
+    index: int = 0
+    while index < n:
+        if ptr_is_null(sources) != 0:
+            value = _tuple_borrow_known(args, index)
+        else:
+            value = load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0)
+        if ptr_is_null(value) != 0:
+            pcc_gc_frame_leave(frame)
+            return null()
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + first + index) * C_POINTER_SIZE, value)
+        index = index + 1
+    owned: int = 0
+    named: int = 1 if _is_none_or_null(kwargs) == 0 else 0
+    if given < arity or named != 0:
+        owned = _vector_bind_rest(frame, captures, given, arity, kwargs)
+        if owned < 0:
+            pcc_gc_frame_leave(frame)
+            if named != 0 and py_err_occurred() != 0:
+                # A key's own comparison raised: that is the call's outcome.
+                store_i64(handled_out, 0, 1)
+            return null()
+    store_i64(handled_out, 0, 1)
+    # The same dynamic-call context py_func_call_kwargs gives a plain body.
+    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
+    result = call_ptr1(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    if owned != 0:
+        _vector_finish_owned(frame, owned, entry_name, result)
+    pcc_gc_frame_leave(frame)
+    if ptr_is_null(result) != 0:
+        _func_runtime_error_if_unset(
+            entry_name, cstr("compiled native function returned NULL without exception"))
+    return result
+
+
+@c_abi_export("py_func_try_vector_call_keywords")
+def py_func_try_vector_call_keywords(function, self_obj, args, kwargs, snapshot, handled_out):
+    """`py_func_try_vector_call_method` with a mapping of keywords, or NULL.
+
+    The caller owns the mapping too, and ``snapshot`` if it has one. Nothing
+    observable is done when 0 is stored; the general call then binds, or
+    reports what does not fit.
+    """
+    store_i64(handled_out, 0, 0)
+    if _is_none_or_null(kwargs) != 0 and ptr_is_null(snapshot) != 0:
+        return _try_vector_tuple_call(function, self_obj, args, null(), handled_out)
+    if ptr_is_null(function) != 0 or is_tagged_int(function) != 0 or py_err_occurred() != 0:
+        return null()
+    if load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    n: int = 0
+    if ptr_is_null(args) == 0:
+        if _is_tuple(args) == 0:
+            return null()
+        n = load_i64(args, PYTUPLEOBJECT_LEN_OFFSET)
+    return _vector_call_bound(function, self_obj, args, null(), n, kwargs, snapshot, handled_out)
+
+
 @c_abi_export("py_func_try_vector_call_method")
 def py_func_try_vector_call_method(method, self_obj, args, handled_out):
     """Call a resolved method or (NULL self) positional function value.
@@ -2856,8 +3076,9 @@ def py_func_try_vector_call_method(method, self_obj, args, handled_out):
     stores 0 and returns NULL, with nothing observable done, otherwise. It
     runs only for a plain function (no transparent, auto-park or
     continuation-factory role, no bound receiver) whose descriptor arity is
-    exactly the positional count including any receiver. Binding would be
-    the identity. The caller owns method, receiver and the immutable tuple
+    the positional count including any receiver, or more when the rest have
+    plain defaults, or for a bound method of such a function. Binding would
+    add no more than the defaults and the receiver. The caller owns method, receiver and the immutable tuple
     throughout the call. Only the tuple's elements, not the tuple, are
     visible to the entry.
     """
@@ -2880,23 +3101,22 @@ def _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out):
     if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return null()
     roles: int = load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
-                 | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
-        return null()
-    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
-    if ptr_is_null(descriptor) != 0:
-        return null()
-    if ptr_is_null(load_ptr(method, 80)) == 0:
-        return null()
     n: int = 0
     if ptr_is_null(args) == 0:
         if _is_tuple(args) == 0:
             return null()
         n = load_i64(args, PYTUPLEOBJECT_LEN_OFFSET)
     receiver_count: int = 0 if ptr_is_null(self_obj) != 0 else 1
-    if n < 0 or n > _VECTOR_FRAME_MAX_ARGS - receiver_count:
-        return null()
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0 or (roles & (
+            PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
+            | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        return _vector_call_bound(method, self_obj, args, null(), n, null(), snapshot, handled_out)
     if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != n + receiver_count:
+        return _vector_call_bound(method, self_obj, args, null(), n, null(), snapshot, handled_out)
+    if ptr_is_null(load_ptr(method, 80)) == 0:
+        return null()
+    if n < 0 or n > _VECTOR_FRAME_MAX_ARGS - receiver_count:
         return null()
     context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
     # Already-bound forwarding is a separate ABI, not a positional call.
@@ -3004,22 +3224,21 @@ def py_func_try_vector_call_method_roots(method, self_obj, sources, count: i64, 
     if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return null()
     roles: int = load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
-                 | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
-        return null()
-    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
-    if ptr_is_null(descriptor) != 0:
-        return null()
-    if ptr_is_null(load_ptr(method, 80)) == 0:
-        return null()
     n: int = int(count)
     if n < 0 or n + 1 > _VECTOR_FRAME_MAX_ARGS:
         return null()
     # Without a first formal in ``self_obj`` this is a call of no arguments.
-    arity: int = n + 1
+    given: int = n + 1
     if n == 0 and ptr_is_null(self_obj) != 0:
-        arity = 0
-    if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != arity:
+        given = 0
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0 or (roles & (
+            PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
+            | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        return _vector_call_bound(method, self_obj, null(), sources, n, null(), null(), handled_out)
+    if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != given:
+        return _vector_call_bound(method, self_obj, null(), sources, n, null(), null(), handled_out)
+    if ptr_is_null(load_ptr(method, 80)) == 0:
         return null()
     captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
     if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:

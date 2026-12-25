@@ -129,9 +129,18 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
     ),
     "multiprocessing": StdlibModuleStatus(
         "multiprocessing",
+        MODE_NATIVE_DYNAMIC,
+        "CPython's package over _multiprocessing and _posixshmem",
+        ("tests/python/test_native_library_ports.py",),
+        (
+            "macOS and Linux; ImportError on Windows",
+            "fork is refused while the program has other threads",
+        ),
+    ),
+    "tkinter": StdlibModuleStatus(
+        "tkinter",
         MODE_UNSUPPORTED,
-        "placeholder; process pool not implemented",
-        (),
+        "no port of _tkinter, which needs Tcl and Tk",
     ),
 }
 

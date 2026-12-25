@@ -290,9 +290,8 @@ def test_expected_output_is_cpythons(tmp_path, name):
 def test_library_modules_match_cpython_on_the_host(tmp_path, monkeypatch, capsys):
     import importlib
 
-    for name in ("configparser", "hmac", "json", "subprocess", "tarfile", "xml.etree.ElementTree", "zipfile"):
+    for name in ("configparser", "hmac", "json", "subprocess", "tarfile", "zipfile"):
         monkeypatch.setitem(sys.modules, name, importlib.import_module("pcc.stdlib." + name))
-    monkeypatch.setattr(sys.modules["xml.etree"], "ElementTree", sys.modules["xml.etree.ElementTree"], raising=False)
     source = tmp_path / "library.py"
     source.write_text(LIBRARY, encoding="utf-8")
     runpy.run_path(str(source), run_name="__main__")

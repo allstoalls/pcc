@@ -11,7 +11,7 @@ if _sys.platform == "darwin":
     from _locale_darwin import _compare, _conventions, _language_info, _set, _transform
 elif _sys.platform == "win32":
     from _locale_windows import *
-    from _locale_windows import _compare, _conventions, _set, _transform
+    from _locale_windows import _ansi_encoding, _compare, _conventions, _set, _transform
 else:
     from _locale_linux import *
     from _locale_linux import _compare, _conventions, _language_info, _set, _transform
@@ -86,10 +86,10 @@ def strxfrm(string, /):
 if _sys.platform == "win32":
     def getencoding():
         """Get the current locale encoding."""
-        return "utf-8"
+        return _ansi_encoding()
 
     def _getdefaultlocale():
-        return None, "utf-8"
+        return None, getencoding()
 else:
     def nl_langinfo(key, /):
         """Return the value for the locale information associated with key."""

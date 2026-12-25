@@ -1046,13 +1046,6 @@ def test_runpy_public_inventory_matches_cpython():
     assert port_runpy.__all__ == host_runpy.__all__
 
 
-def test_runpy_dynamic_execution_boundary_fails_closed():
-    with pytest.raises(NotImplementedError, match="fresh-namespace"):
-        port_runpy.run_module("example", run_name="__main__", alter_sys=True)
-    with pytest.raises(NotImplementedError, match="fresh-namespace"):
-        port_runpy.run_path("example.py", run_name="__main__")
-
-
 def test_pwd_struct_passwd_sequence_surface_matches_cpython():
     if host_pwd is None:
         # Record fixture data exercises a sequence type, not a fabricated NSS
@@ -1233,14 +1226,13 @@ def test_measured_build_tool_gap_has_exact_owned_or_excluded_disposition(windows
 
     assert len(MEASURED_BUILD_TOOL_GAP) == 34
     # CPython has pwd on POSIX systems only.
-    excluded = {"http", "pwd"}
+    excluded = {"pwd"}
     owned = MEASURED_BUILD_TOOL_GAP - excluded
     for module_name in sorted(owned):
         source = pipeline._locate_native_stdlib_module_source(module_name)
         assert source is not None, module_name
         normalized = source.replace("\\", "/")
         assert "/pcc/stdlib/" in normalized, (module_name, source)
-    assert pipeline._locate_native_stdlib_module_source("http") is None
 
 
 # --- compiled-mode contract -------------------------------------------------

@@ -351,7 +351,7 @@ def _expected(scenario, implementation):
     if scenario != 'consumers':
         return marker
     if implementation == 'native':
-        return 'implementation=pcc\ncache_tag=None\n' + marker
+        return 'implementation=pcc\ncache_tag=pcc-315\n' + marker
     return ('implementation=' + sys.implementation.name + '\n'
             + 'cache_tag=' + str(sys.implementation.cache_tag) + '\n' + marker)
 

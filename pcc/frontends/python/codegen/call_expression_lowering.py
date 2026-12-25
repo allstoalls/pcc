@@ -1489,6 +1489,9 @@ class CallExpressionLoweringMixin:
         )
         if (not expr.builtin_callee and live_import_name_slot(self, name) is not None
                 and not raw_pointer_import):
+            own = self._emit_imported_threading_call(expr, name)
+            if own is not None:
+                return own
             parked = self._emit_may_park_import_call(expr, name)
             if parked is not None:
                 return parked

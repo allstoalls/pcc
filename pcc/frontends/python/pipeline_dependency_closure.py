@@ -1834,8 +1834,9 @@ def _find_absolute_imports(source: str, include_function_bodies: bool, field_sta
         out.append("_pcc_eval")
     if (include_function_bodies and "_templatelib" not in seen
             and _pipeline_import_scan._source_uses_template_strings(source)):
-        seen.add("_templatelib")
-        out.append("_templatelib")
+        for name in ("_templatelib", "string.templatelib"):
+            seen.add(name)
+            out.append(name)
     # object.__reduce_ex__() and object.__reduce__() are functions of this
     # provider; a call through super() or of an instance may reach them.
     if (include_function_bodies and "_pcc_reduce" not in seen
@@ -2681,6 +2682,8 @@ _UNLINKED_PROVIDER_EDGES = {
     "calendar": ("_colorize", "argparse"),  # its command line
     "codecs": ("encodings", "warnings"),  # ``if _false:``; codecs.open
     "collections": ("copy",),
+    # Its command line; workers.
+    "compileall": ("argparse", "concurrent.futures", "concurrent.futures.process", "multiprocessing", "re"),
     "concurrent.futures": (  # each kind of executor
         "concurrent.futures.interpreter", "concurrent.futures.process", "concurrent.futures.thread"),
     "concurrent.futures._base": ("concurrent.futures.process", "concurrent.futures.thread"),  # its texts
@@ -2705,7 +2708,9 @@ _UNLINKED_PROVIDER_EDGES = {
     "logging.handlers": (
         "email", "email.message", "email.utils", "http", "http.client", "smtplib", "ssl"),
     "inspect": ("_pcc_eval", "builtins", "tokenize"),  # signature(eval_str=True); a block of source
-    "marshal": ("_pcc_frozendict", "struct"),  # floats, frozendict; no import needs them
+    # Code objects are for a program that runs source, which has _pcc_compile;
+    # no import needs frozendict or the floats that need struct.
+    "marshal": ("_pcc_compile", "_pcc_frozendict", "struct"),
     "operator": ("functools",),
     "pathlib": ("urllib", "warnings"),  # as_uri, from_uri
     "os": ("_os_fwalk", "_os_generic", "_os_programs"),
@@ -2718,6 +2723,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "platform": ("_ios_support", "argparse", "ctypes", "plistlib", "socket", "struct", "subprocess", "warnings"),
     "sysconfig": ("warnings",),  # expand_makefile_vars
     "posixpath": ("pwd",),  # expanduser
+    "py_compile": ("argparse",),  # its command line
     "random": ("hashlib",),  # the alternative to _sha2
     "_sitebuiltins": ("_pyrepl", "os", "pydoc"),  # license; help
     "shutil": ("bz2", "compression", "lzma", "tarfile", "zipfile", "zlib"),
@@ -2726,6 +2732,7 @@ _UNLINKED_PROVIDER_EDGES = {
     # sys lists all modules.
     "sys": ("_imp", "_pcc_breakpoint", "_pcc_watch", "_sys_tools", "_sys_windows", "asyncio.sslproto"),
     "tarfile": ("argparse", "runpy"),  # its command line
+    "_templatelib": ("string",),  # a template to copy or pickle; its literal links it
     "_thread": ("_pcc_site",),  # its exit is its own function
     "threading": ("_pcc_watch",),
     "time": ("_strptime",),
@@ -2740,7 +2747,7 @@ _UNLINKED_PROVIDER_EDGES = {
     "types": ("functools", "_collections_abc"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
-    "zipfile": ("argparse", "runpy"),  # its command line
+    "zipfile": ("argparse", "py_compile", "runpy"),  # PyZipFile; its command line
     "zipimport": ("importlib",),  # its get_resource_reader
     "xmlrpc.server": ("urllib.request",),  # its pages are never those of a module
 }
@@ -2779,10 +2786,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("ast", "get_source_segment", "re"),
     ("ast", ".unparse", "_ast_unparse"),
     # A tree that compile() gets, or changes for ast.parse(optimize=...).
-    ("ast.", "compile", "_pcc_tree"),
-    ("ast.", "optimize", "_pcc_tree"),
-    ("from ast import", "compile", "_pcc_tree"),
-    ("from ast import", "optimize", "_pcc_tree"),
+    ("ast", "compile", "_pcc_tree"),
+    ("ast", "optimize", "_pcc_tree"),
+    ("_ast", "compile", "_pcc_tree"),
+    ("_ast", "optimize", "_pcc_tree"),
     ("compile", "PyCF_ONLY_AST", "_pcc_tree"),
     ("asyncio", "ssl", "asyncio.sslproto"),
     ("asyncio", "sslproto", "asyncio.sslproto"),
@@ -2793,6 +2800,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("builtins", ".license", "_pyrepl.pager"),
     ("code", "import", "pydoc"),  # help() at the prompt
     ("collections", "UserDict", "copy"),
+    ("compileall", ".main", "argparse"),
+    ("compileall", ".main", "re"),
+    ("compileall", "workers", "concurrent.futures.process"),
+    ("compileall", "workers", "multiprocessing"),
     ("concurrent", "InterpreterPoolExecutor", "concurrent.futures.interpreter"),
     ("concurrent", "ProcessPoolExecutor", "concurrent.futures.process"),
     ("concurrent", "ThreadPoolExecutor", "concurrent.futures.thread"),
@@ -2841,6 +2852,8 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("platform", ".uname", "subprocess"),
     ("pkgutil", "iter_modules", "inspect"),
     ("pkgutil", "walk_packages", "inspect"),
+    ("py_compile", ".main", "argparse"),
+    ("py_compile", ".compile", "_pcc_eval"),
     ("pydoc", ".html", "urllib.request"),
     ("pydoc", ".HTMLDoc", "urllib.request"),
     ("pydoc", ".writedoc", "urllib.request"),
@@ -2889,6 +2902,8 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("weakref", "__deepcopy__", "copy"),
     ("zipapp", ".main", "argparse"),
     ("zipfile", ".main", "argparse"),
+    ("zipfile", "PyZipFile", "_pcc_eval"),
+    ("zipfile", "PyZipFile", "py_compile"),
     ("zipfile", ".main", "runpy"),
 ) + tuple([("sys", "." + name, "_sys_tools") for name in _SYS_TOOL_NAMES]) + tuple([
     ("pydoc", name, target)
@@ -2928,9 +2943,10 @@ def _linked_provider_edges(module_name, names):
 def _named_provider_edges(module_name, source):
     source = _without_inactive_runtime_imports(source)
     found = []
+    leaf = module_name.rsplit(".", 1)[-1]
     for provider, name, target in _NAMED_PROVIDER_EDGES:
         # __weakref__ in __slots__ is not a use of the module.
-        if (module_name == provider or module_name.endswith("_" + provider)
+        if (module_name == provider or leaf in ("_" + provider, "_py_" + provider)
                 or target in _UNLINKED_PROVIDER_EDGES.get(module_name, ())
                 or not _names_module(source.replace("__weakref__", ""), provider)):
             continue
@@ -2948,7 +2964,7 @@ def _named_provider_edges(module_name, source):
 
 def _names_module(source, module):
     package, _dot, name = module.rpartition(".")
-    return module in source or (
+    return _has_word(source, module) or (
         package != "" and "from " + package + " import " in source and _has_word(source, name))
 
 

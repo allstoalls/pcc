@@ -318,6 +318,12 @@ show("fromhex getattr", lambda: getattr(float, "fromhex")("0x1p3"))
 show("fromhex none", lambda: F.fromhex())
 show("fromhex two", lambda: F.fromhex("1", "2"))
 show("fromhex keyword", lambda: F.fromhex(string="1"))
+show("from_number", lambda: float.from_number(3))
+show("from_number bound", lambda: (1.5).from_number(2))
+show("from_number subclass", lambda: F.from_number(2))
+show("from_number text", lambda: float.from_number("1"))
+show("from_number none", lambda: float.from_number())
+show("from_number complex", lambda: complex.from_number(3))
 for k in range(I(2)):
     print("loop", k)
 '''

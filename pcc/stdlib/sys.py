@@ -196,6 +196,10 @@ __stdin__ = _native_sys.__stdin__
 __stdout__ = _native_sys.__stdout__
 __stderr__ = _native_sys.__stderr__
 path = _native_sys.path
+# The folder that starts sys.path, which runpy takes away for the library's
+# command lines, and that of the library's sources, which a program does not have.
+_path0 = path[0] if path else None
+_stdlib_dir = None
 byteorder: str = "little"
 
 # CPython keeps hexversion in step with version_info (a final release).  C
@@ -209,7 +213,7 @@ hexversion: int = (
 )
 maxsize: int = 9223372036854775807
 implementation = _SimpleNamespace(
-    name="pcc", cache_tag=None, version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
+    name="pcc", cache_tag="pcc-315", version=version_info, hexversion=hexversion, supports_isolated_interpreters=False)
 prefix = _native_sys.prefix
 base_prefix = _native_sys.base_prefix
 exec_prefix = prefix

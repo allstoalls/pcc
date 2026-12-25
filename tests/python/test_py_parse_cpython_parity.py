@@ -266,8 +266,10 @@ def test_template_string_fields_keep_their_source():
 
 
 @pytest.mark.parametrize("source", ("x = t'a{b}'", "x = f'{t\"{a}\"}'"))
-def test_a_template_string_is_compiled_but_not_run_from_source_text(source):
+def test_a_template_string_is_compiled_and_run_from_source_text(source):
     module = py_parse.parse(source, "case.py")
     assert "_templatelib" in repr(lift_module(module, "case.py", "case").body)
-    with pytest.raises(NotImplementedError, match="template strings"):
-        run_exec((source, {}), {})
+    expected, actual = {"a": 1, "b": 2}, {"a": 1, "b": 2}
+    exec(source, expected)
+    run_exec((source, actual), {})
+    assert repr(actual["x"]) == repr(expected["x"])

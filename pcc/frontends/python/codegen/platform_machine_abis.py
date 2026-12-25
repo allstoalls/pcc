@@ -59,6 +59,7 @@ PLATFORM_MACHINE_ABIS = {
     'FreeEnvironmentStringsW': ('(c_ptr,)', 'c_int'),
     'FreeLibrary': ('(c_ptr,)', 'c_int'),
     'GetActiveProcessorCount': ('(c_int,)', 'c_int'),
+    'GetACP': ('()', 'c_int'),
     'GetCommandLineW': ('()', 'c_ptr'),
     'GetComputerNameW': ('(c_ptr,c_ptr)', 'c_int'),
     'GetConsoleMode': ('(c_ptr,c_ptr)', 'c_int'),

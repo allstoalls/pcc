@@ -212,20 +212,21 @@ def test_function_metadata_uses_defining_namespace_and_rooted_setters():
 
 
 def test_static_definition_metadata_uses_defining_namespace():
-    # A static definition passes the defining module and qualname to the one
-    # runtime constructor, which initializes metadata on its own output slot.
+    # A static definition passes its code descriptor to the one runtime
+    # constructor, which initializes metadata on its own output slot. The
+    # descriptor begins with the defining module, the name and the qualname.
     text = _provider_module_ir("def target(value):\n    return value\npublished = target\n")
     call = re.search(r"call [^\n]*@py_func_new_static_def\(([^\n]*)\)", text)
     assert call is not None
-    # Interning may share either string with a traceback frame. Check
-    # constructor arguments 4 and 5, not which consumer named the pool entry.
-    arguments = call.group(1).rsplit(", ", 6)
-    assert len(arguments) == 7, call.group(1)
-    for argument, value in zip(arguments[1:3], ("provider", "target")):
-        assert argument.startswith("ptr @"), argument
-        symbol = argument[4:]
-        definition = re.search(r"(?m)^" + re.escape(symbol) + r" = [^\n]+", text)
-        assert definition is not None and _encoded_cstring(value) in definition.group(0), symbol
+    descriptor = re.search(r"ptr bitcast \(ptr (@\.pcc\.code\.[^ ]+) to ptr\)", call.group(1))
+    assert descriptor is not None, call.group(1)
+
+    def definition(symbol):
+        return re.search(r"(?m)^" + re.escape(symbol) + r" = [^\n]+", text).group(0)
+
+    fields = re.findall(r"ptr (@[^ ,\]]+)", definition(descriptor.group(1)))
+    for symbol, value in zip(fields[:3], ("provider", "target", "target"), strict=True):
+        assert _encoded_cstring(value) in definition(symbol), symbol
 
 
 def test_shared_call_method_registry_matches_live_signatures():

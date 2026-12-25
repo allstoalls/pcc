@@ -1860,6 +1860,7 @@ def assert_workflow_marker_permissions(text):
         "numpy-private-config-frontier": "      contents: read\n      actions: read\n",
         "pytest-markers": "      contents: read\n      actions: read\n",
         "pytest-coverage": "      contents: read\n      actions: read\n",
+        "pytest-stage1-prerequisites": "      contents: read\n      actions: read\n",
         "pcc-ab-qualification": "      contents: read\n",
         "pcc-compile-ab": "      contents: read\n      actions: read\n",
     }
@@ -1908,6 +1909,7 @@ def assert_workflow_job_budgets(text):
         "pcc1-package-parity": 200,
         "pytest-markers": 80,
         "pytest-coverage": 15,
+        "pytest-stage1-prerequisites": 5,
         "cpp17": 15,
         "pcc-ab-qualification": 5,
         "pcc-compile-ab": 200,

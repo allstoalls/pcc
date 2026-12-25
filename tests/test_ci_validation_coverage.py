@@ -34,7 +34,8 @@ def mutate(path, change):
 
 
 def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='reference', go_source=False, shared_handoff=False,
-          compile_batch=False, cpp_policy=False, elsewhere=None):
+          compile_batch=False, cpp_policy=False, cpp_darwin=False, elsewhere=None):
+    assert not cpp_darwin or cpp_policy
     root = tmp_path / 'checkout'
     root.mkdir()
     domain = 'cpp' if cpp_policy else ('shared' if shared_handoff else 'go')
@@ -63,6 +64,15 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
             'platforms': ['linux-aarch64'], 'tools': {'linux-aarch64': []}})
     if cpp_policy:
         manifest['overrides'] = []
+        if cpp_darwin:
+            # The ordinary Darwin lane owns two modeled source nodes: one
+            # ordinary batch and one independently constrained compile batch.
+            compile_file = 'tests/cpp/test_cpp_class_template_enums.py'
+            manifest['overrides'] = [
+                {'domain': 'cpp', 'lane': 'ordinary', 'nodeid': path + '::test_darwin',
+                 'platforms': ['macos-arm64'], 'tools': {'macos-arm64': ['clang']}}
+                for path in (module, compile_file)
+            ]
     if go_source:
         from tests.test_ci_validation_owners import ROOT, go_darwin_rows
         manifest, _ = owners.read_manifest(ROOT)
@@ -85,6 +95,8 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
     if cpp_policy:
         files = sorted([module, *[file for _label, file, _function, _nodes
                                  in runner.CPP_REFERENCE_EXACT_OWNERS]])
+        if cpp_darwin:
+            files = sorted(set(files) | {compile_file})
     put(root / owners.MANIFEST, manifest)
     _, sha = owners.read_manifest(root)
     current = dict(repository='example/pcc', sha='a' * 40, run_id='17', run_attempt='2')
@@ -133,6 +145,11 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
         # module reproduce the producer scheduling paths, not compiler output.
         base_rows = [entry for entry in raw if entry['function'] in {'test_ordinary', 'test_integration'}]
         assert len(base_rows) == 2
+        if cpp_darwin:
+            for path in (module, compile_file):
+                nodeid = path + '::test_darwin'
+                base_rows.append(dict(raw[0], file=path, lane='ordinary',
+                                      function='test_darwin', nodeid=nodeid, canonical_nodeid=nodeid))
         for _label, file, function, exact_nodes in runner.CPP_REFERENCE_EXACT_OWNERS:
             base_rows.extend(dict(file=file, function=function, nodeid=node,
                 canonical_nodeid=node, lane='reference', groups=[], gates=[],
@@ -446,6 +463,54 @@ def test_cpp_replay_uses_actual_campaign_reference_and_integration_policy(tmp_pa
     integration_inventory = directories[('integration', 'linux-x86_64')] / 'batch-000/inventory/gw1.json'
     integration_inventory.unlink()
     assert any('exact worker inventories required' in e for e in join(data)['errors'])
+
+
+def test_cpp_darwin_ordinary_replay_preserves_exact_workers_and_obligations(tmp_path, monkeypatch):
+    # Authored receipts exercise the actual aggregate owner/replay rules;
+    # their successful status is NOT a Darwin compiler execution receipt.
+    data = model(tmp_path, monkeypatch, cpp_policy=True, cpp_darwin=True)
+    result = join(data)
+    assert result['status'] == 'PASS', result
+    directory = data['directories'][('ordinary', 'macos-arm64')]
+    receipt_path = directory / 'receipt.json'
+    receipt = coverage.read(receipt_path)
+    assert [batch['workers'] for batch in receipt['batches']] == [4, 2]
+    expected = [
+        'tests/cpp/test_cpp_algorithm_copy.py::test_darwin',
+        'tests/cpp/test_cpp_class_template_enums.py::test_darwin',
+    ]
+    assert [row['nodeid'] for batch in receipt['batches'] for row in batch['outcomes']] == expected
+    observed = [row for row in result['obligations'] if row['platform'] == 'macos-arm64']
+    assert sorted(row['nodeid'] for row in observed) == expected
+    assert all(row['status'] == 'PASS' for row in observed)
+    batch = directory / 'batch-000'
+    inventory = batch / 'inventory/gw3.json'
+    original = inventory.read_bytes()
+    extra = inventory.with_name('gw4.json')
+    extra.write_bytes(original)
+    assert any('exact worker inventories required' in e for e in join(data)['errors'])
+    extra.unlink()
+    inventory.unlink()
+    assert any('exact worker inventories required' in e for e in join(data)['errors'])
+    inventory.write_bytes(original)
+
+    original_receipt = receipt_path.read_bytes()
+    mutate(receipt_path, lambda row: row['batches'][0].update(workers=6))
+    assert any('campaign summary differs' in e for e in join(data)['errors'])
+    receipt_path.write_bytes(original_receipt)
+
+    plan_path = directory / 'batch-plan.json'
+    original_plan = plan_path.read_bytes()
+    put(plan_path, [[], [expected[1]]])
+    assert any('batch plan differs' in e for e in join(data)['errors'])
+    plan_path.write_bytes(original_plan)
+
+    result_path = batch / 'result.json'
+    original_result = result_path.read_bytes()
+    mutate(result_path, lambda row: row.update(max_tree_rss_bytes=2 * runner.RSS))
+    assert any('incomplete/resource/cleanup guard' in e for e in join(data)['errors'])
+    result_path.write_bytes(original_result)
+    assert join(data)['status'] == 'PASS'
 
 
 def test_consistent_owner_deselection_remains_unresolved(tmp_path, monkeypatch):
