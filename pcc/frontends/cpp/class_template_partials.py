@@ -38,7 +38,9 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
     from pcc.frontends.cpp.class_templates import ClassTemplatePattern
     if previous is None or previous.kind != 'class-template' or previous.owner is not parent:
         unsupported(name.coord, 'partial class template requires its primary declaration in this namespace')
+    from pcc.frontends.cpp.class_templates import check_class_key
     primary = previous.dtype
+    check_class_key(primary, keyword.value, name)
     from pcc.frontends.cpp.template_defaults import has_default
     if any(map(has_default, parameters)):
         unsupported(name.coord, 'partial class template defaults are not implemented')

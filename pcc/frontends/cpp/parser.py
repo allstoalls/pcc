@@ -855,6 +855,7 @@ class CppParser:
                     member = member_type_if_present(self, dtype, name.coord, requires_typename=requires_typename)
                     if member is not None:
                         dtype = member
+                    if member is not None or len(name.parts) > 1:  # `typename C::template X<...>` names it itself.
                         requires_typename = False
                 else:
                     dtype = symbol.dtype
@@ -1393,7 +1394,14 @@ class CppParser:
 
     def _template_parameter_name(self, coord):
         """[temp.param]/1: the name is optional. An unnamed parameter declares nothing."""
-        return CppToken("ID", "", coord) if self._peek().value in (",", ">", "=") else self._identifier()
+        if self._peek().value in (",", ">", "="):
+            return CppToken("ID", "", coord)
+        name = self._identifier()
+        if getattr(self.scope.lookup_lexical(name.value), "stands_for_parameter", False):
+            # The parameter of an enclosing template, whose specialization is being bound ([temp.local]/6).
+            raise CppDiagnostic("cpp.template-parameter-shadowing",
+                                "declaration shadows template parameter '" + name.value + "'", name.coord)
+        return name
 
     def _value_parameter_type(self, parameters, scope):
         """The type of a non-type template parameter, which can depend on those before it."""
@@ -1546,18 +1554,18 @@ class CppParser:
             if member_definition is not None and constructor_templates.ahead(self, member_definition):
                 constructor_templates.parse(self, member_definition, tuple(parameters))
                 return
-            if self._peek().value == "using":
-                from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias_template
-                parse_alias_template(self, parameters, parent, member_definition)
-            elif self._peek().value in ("class", "struct"):
-                from pcc.frontends.cpp.class_templates import parse_declaration
-                parse_declaration(self, tuple(parameters), parent)
-            else:
-                from pcc.frontends.cpp import retained_variable_templates
             from pcc.frontends.cpp import conversion_templates
             if member_definition is not None and conversion_templates.ahead(self):
                 conversion_templates.parse(self, member_definition, tuple(parameters))
                 return
+            if self._peek().value == "using":
+                from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias_template
+                parse_alias_template(self, parameters, parent, member_definition)
+            elif self._peek().value in ("class", "struct", "union"):
+                from pcc.frontends.cpp.class_templates import parse_declaration
+                parse_declaration(self, tuple(parameters), parent, member_definition=member_definition)
+            else:
+                from pcc.frontends.cpp import retained_variable_templates
                 if retained_variable_templates.definition_ahead(self, member_definition, parent, parameters):
                     retained_variable_templates.parse_definition(self, tuple(parameters), parent)
                     return
@@ -2090,6 +2098,7 @@ class CppParser:
                       or befriending and parent.kind == "friend" and parent.definition.dtype.internal_linkage
                       or member_owner is not None and member_owner.dtype.internal_linkage)
         internal_signature = own_value_parameter = awaiting = False
+        from pcc.frontends.cpp.pending_signatures import later_member
         for signature_index, signature_type in enumerate((result_type,) + tuple(dtype for param, dtype in params)):
             plain = unqualified(signature_type)
             if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
@@ -2098,7 +2107,6 @@ class CppParser:
                         and (getattr(plain, "complete_layout", None) or retained and not dependent(plain))
                         and (member_definition is None or plain is not member_definition.dtype)):
                     require_complete(plain, name.coord)  # [dcl.fct.def.general]/2
-        from pcc.frontends.cpp.pending_signatures import later_member
                 if member_definition is not None and plain is member_definition.dtype and not plain.complete:
                     # The class is complete where a member function is defined
                     # or called; materialize_completed_class checks it then.
@@ -4577,7 +4585,10 @@ class CppParser:
             if template is None and partial_pattern and function_type_allowed:
                 from pcc.frontends.cpp.retained_types import partial_argument_here
                 nondeduced = partial_argument_here(self)
-            if template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
+            if (template is None and kept is None and nondeduced is None
+                    and (self._peek().value in _CLASS_KEYS or self._peek().value == "enum")):
+                is_type_argument = True  # `struct X`, which can declare X.
+            elif template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:
                     with self.cursor.tentative():
                         self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
@@ -4718,6 +4729,9 @@ class CppParser:
         from pcc.frontends.cpp.varargs import BUILTINS, parse_builtin
         if token.value in BUILTINS:
             return parse_builtin(self, token)
+        if token.value == "__builtin_offsetof":
+            from pcc.frontends.cpp.member_offsets import parse as parse_offsetof
+            return parse_offsetof(self, token)
         from pcc.frontends.cpp.builtins import FUNCTIONS, parse as parse_function
         if token.value in FUNCTIONS:
             return parse_function(self, token)
@@ -4738,9 +4752,6 @@ class CppParser:
             from pcc.frontends.cpp.const_casts import parse
             return parse(self, token)
         if token.value == "static_cast":
-        if token.value == "__builtin_offsetof":
-            from pcc.frontends.cpp.member_offsets import parse as parse_offsetof
-            return parse_offsetof(self, token)
             from pcc.frontends.cpp.static_casts import parse
             return parse(self, token)
         if token.value == "dynamic_cast":

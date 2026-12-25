@@ -27,7 +27,7 @@ CPP_DARWIN_FEATURES = {
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
     "callback_template_signatures": 1, "chrono_header": 2, "class_arrays": 1, "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
     "class_parameters": 7, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
-    "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 2, "class_temporaries": 10, "class_values": 18, "comma_expressions": 1, "common_type": 1, "completed_lifetime_rows": 7, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
+    "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 4, "class_temporaries": 10, "class_values": 18, "comma_expressions": 1, "common_type": 1, "completed_lifetime_rows": 7, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
     "constant_evaluation": 5, "constant_namespace_objects": 1, "constant_packs": 2, "constant_static_members": 4, "constant_tables": 2, "constexpr_member_functions": 14,
     "constructor_templates": 8, "conversion_functions": 13, "conversion_templates": 2, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deduced_results": 3, "default_member_initializer_classes": 1, "deleted_functions": 1, "deleting_destructors": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
@@ -39,7 +39,7 @@ CPP_DARWIN_FEATURES = {
     "implicit_members": 21, "indirect_class_calls": 2, "inherited_constructor_templates": 1, "inherited_constructors": 2, "inline_functions_across_units": 2, "inline_members_after_class": 1,
     "inline_variables": 3, "integer_formats": 1, "iterator_header": 8, "lambda_expressions": 40,
     "later_member_classes": 1, "library_header_forms": 5, "library_values": 6, "limits_headers": 2, "local_static_objects": 4, "logical_operator_functions": 1, "max_alignment": 2,
-    "mem_initializers": 2, "member_and_explicit_templates": 4, "member_function_template_instances": 19, "member_offsets": 2, "member_pointers": 1,
+    "mem_initializers": 2, "member_and_explicit_templates": 4, "member_class_templates": 4, "member_function_template_instances": 19, "member_offsets": 2, "member_pointers": 1,
     "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 4, "named_class_specializations": 6, "namespace_class_objects": 7,
     "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 1, "noexcept_operator": 3,
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "outer_specializations": 1, "outside_members": 2, "overload_sets": 1, "parameter_member_types": 3,
@@ -398,9 +398,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 835 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 888 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 371
+    assert len(grouped_native) == 841 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 894 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 373
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

@@ -60,6 +60,7 @@ class ClassTemplatePattern:
         self.name, self.parameters, self.scope = name, parameters, scope
         self.class_key, self.coord = class_key, coord
         self.qualified_name = scope.namespace_path() + (name,)
+        self.enclosing_class = None  # The class of a member template.
         # The parameters with the names that the definition gives them ([temp.param]/6).
         self.body_parameters = parameters
         self.partial_patterns = []
@@ -324,7 +325,41 @@ def named_template(parser, scope, path):
     return symbol
 
 
-def parse_declaration(parser, parameters, parent, *, explicit=False):
+def declare_template(parent, name, pattern, member_definition):
+    """The new name of a class template, a member of the class whose definition is `member_definition`."""
+    symbol = parent.declare(Symbol(name.value, 'class-template', name.coord, dtype=pattern))
+    if member_definition is not None:
+        owner = member_definition.dtype
+        symbol.class_owner, symbol.access = owner, member_definition.access
+        pattern.enclosing_class, pattern.qualified_name = owner, owner.qualified_name + (name.value,)
+    return symbol
+
+
+def check_class_key(pattern, keyword, name):
+    """[dcl.type.elab]/3: each declaration of a union says `union`."""
+    if (pattern.class_key == 'union') != (keyword == 'union'):
+        raise CppDiagnostic('cpp.class-key-mismatch',
+                            "'" + name.value + "' was declared with a different class-key", name.coord)
+
+
+def check_member_name(name, member_definition):
+    if member_definition is not None and name.value == member_definition.dtype.name:
+        raise CppDiagnostic('cpp.class-name-member',
+                            'a member class template cannot have its enclosing class name', name.coord)
+
+
+def definition_serial(pattern):
+    """What a definition at the cursor sees of the namespaces.
+
+    A member template of a specialization is declared with the specialization.
+    It sees what the enclosing template saw.
+    """
+    from pcc.frontends.cpp.sema import declaration_serial
+    instantiation = getattr(pattern.enclosing_class, 'instantiation', None)
+    return declaration_serial() if instantiation is None else instantiation.pattern.definition_serial
+
+
+def parse_declaration(parser, parameters, parent, *, explicit=False, member_definition=None):
     from pcc.frontends.cpp.declarators import parse_qualified_name
     header = parser.cursor.tokens[parser.template_header_start:parser.cursor.position]
     keyword = parser.cursor.take()
@@ -339,8 +374,9 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
         namespace = named_template(parser, parent, path).owner
     if any(parameter.name == name.value for parameter in parameters):
         raise CppDiagnostic('cpp.template-parameter-shadowing', 'a template parameter cannot have the template name', name.coord)
-    if parent.kind != 'namespace':
-        unsupported(keyword.coord, 'nested/local class templates are not implemented')
+    if parent.kind != 'namespace' and member_definition is None:
+        unsupported(keyword.coord, 'this declaration of a class template in a class or block is not implemented')
+    check_member_name(name, member_definition)
     previous = namespace.names.get(name.value)
     partial = parser._peek().value == '<'
     packs, parser.partial_variant = parser.partial_variant, None
@@ -352,13 +388,14 @@ def parse_declaration(parser, parameters, parent, *, explicit=False):
     elif previous is None:
         check_defaults(parameters)
         pattern = ClassTemplatePattern(name.value, parameters, parent, keyword.value, name.coord)
-        previous = parent.declare(Symbol(name.value, 'class-template', name.coord, dtype=pattern))
+        previous = declare_template(parent, name, pattern, member_definition)
     elif previous.kind != 'class-template':
         raise CppDiagnostic('cpp.redeclaration', 'class template conflicts with another declaration', name.coord)
     else:
         if previous.owner is not namespace:
             unsupported(name.coord, 'an imported class template cannot be redeclared in another namespace')
         pattern = previous.dtype
+        check_class_key(pattern, keyword.value, name)
         if parameter_key(pattern.parameters) != parameter_key(parameters):
             raise CppDiagnostic('cpp.redeclaration', 'class template parameter lists differ', name.coord)
         merge_defaults(pattern.parameters, parameters)
@@ -570,9 +607,8 @@ def _parse_members(parser, pattern, previous, keyword, name, partial):
     pattern.class_key = keyword.value
     from pcc.frontends.cpp.class_template_members import bind_patterns
     bind_patterns(parser, pattern)
-    from pcc.frontends.cpp.sema import declaration_serial
     pattern.member_tokens = tuple(parser.cursor.tokens[start:parser.cursor.position - 1])
-    pattern.definition_serial = declaration_serial()
+    pattern.definition_serial = definition_serial(pattern)
 
 
 def parse_alias_pattern(parser, owner, access):
@@ -804,7 +840,10 @@ def specialization(parser, symbol, arguments, coord):
     dtype = ClassType(pattern.name, pattern.qualified_name, coord,
                       internal_linkage=pattern.scope.internal_linkage or has_tu_local_type(arguments),
                       declaration_scope=pattern.scope)
+    dtype.is_union = pattern.class_key == 'union'
     dtype.template_origin, dtype.template_arguments = symbol, arguments
+    if pattern.enclosing_class is not None:
+        dtype.enclosing_class = pattern.enclosing_class
     # The ABI encoding is deterministic across TUs and preserves nominal and
     # integral-argument type identity; it is not a source spelling cache key.
     from pcc.frontends.cpp.types import _mangle_type
