@@ -230,10 +230,32 @@ def _emit_rooted_name_augassign(host, stmt, op, declared):
                 roots.append(host._emit_slot_call_operand(expr, "augassign.input"))
                 host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
                 host._cpy_operand_cleanup_block = host._try_err_block
+            join = None
+            if (op in host._INLINE_TAGGED_BINOPS and host.current_function is not None
+                    and isinstance(stmt.target.ty, (DynType, IntType, BoolType))
+                    and isinstance(stmt.value.ty, (DynType, IntType, BoolType))):
+                # Two tagged ints whose result is again a tagged int need no
+                # call: the immediate goes straight into the empty result
+                # root, as in the rooted binary operation.
+                slow = host.current_function.append_basic_block(name=host._fresh("augassign.slow"))
+                join = host.current_function.append_basic_block(name=host._fresh("augassign.join"))
+                fast_result = host._emit_tagged_int_fast_path(
+                    op,
+                    host.builder.load(roots[1], name=host._fresh("augassign.left")),
+                    host.builder.load(roots[2], name=host._fresh("augassign.right")),
+                    slow,
+                )
+                host.builder.store(fast_result, result)
+                host._slot_call_note_published(result)
+                host.builder.branch(join)
+                host.builder.position_at_end(slow)
             host._slot_call_runtime_call(
                 "py_obj_inplace_op", tuple(roots[1:]), result_slot=result,
                 suffix_args=(ir.Constant(_I64, code),), span=stmt.span,
             )
+            if join is not None:
+                host.builder.branch(join)
+                host.builder.position_at_end(join)
         host._store_unpack_root_target(stmt.target, result, DynType(name="dyn"))
         host._release_slot_call_roots(tuple(roots))
     finally:
