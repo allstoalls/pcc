@@ -15,7 +15,7 @@ from pcc.frontends.python.codegen.import_lowering import (
 from pcc.frontends.python.pipeline_import_policy import (
     compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
 )
-from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime
+from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime, _split_scaffold_import
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.symbol_names import identifier_symbol
 
@@ -199,8 +199,10 @@ class ModuleGlobalLoweringMixin:
                     # branches used ``return`` and silently abandoned the
                     # rest of the queue when one nested ImportFrom hit a
                     # scaffold/test-facade/unsafe/native-builtin shape.
-                    if self._is_extern_scaffold_import_module(import_module):
-                        self._register_extern_scaffold_imports(s)
+                    markers, s = _split_scaffold_import(self, s)
+                    if markers is not None:
+                        self._register_extern_scaffold_imports(markers)
+                    if s is None:
                         continue
                     if self._is_test_facade_import_module(import_module):
                         continue
@@ -423,8 +425,9 @@ class ModuleGlobalLoweringMixin:
                             self._native_extension_modules()[name] = slot
                 elif isinstance(s, ImportFrom):
                     module_name = self._resolve_relative_import(s)
+                    runtime_part = _split_scaffold_import(self, s)[1]
                     scaffold = (
-                        self._is_extern_scaffold_import_module(module_name)
+                        runtime_part is None
                         or module_name == "pcc.unsafe"
                         or self._is_test_facade_import_module(module_name)
                         or module_name.split(".", 1)[0] in ("__future__", "typing", "abc", "click")
@@ -434,7 +437,7 @@ class ModuleGlobalLoweringMixin:
                         or self._resolve_pcc_native_extension_path(module_name) is not None
                     ):
                         exports = (self._native_module_exports or {}).get(module_name, {})
-                        for imported, alias in self._filter_runtime_import_from_names(s):
+                        for imported, alias in self._filter_runtime_import_from_names(runtime_part):
                             if imported == "*" or compile_time_export(exports.get(imported, {})):
                                 continue
                             if module_name == "pcc" and imported in ("valueclass", "i64", "u64"):

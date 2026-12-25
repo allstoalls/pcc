@@ -15,7 +15,7 @@ from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_sca
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
 from pcc.frontends.python.codegen.core_helpers import builtin_function_names, recursion_counted_names
-from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
+from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, _split_scaffold_import
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
 from pcc.frontends.python.module_inputs import note_function_object
@@ -922,12 +922,15 @@ class GenerationLoweringMixin:
                         ):
                             remaining_import_names.append(binding)
                     stmt = ImportFrom(stmt.span, stmt.module, tuple(remaining_import_names), stmt.level)
+                markers, stmt = _split_scaffold_import(self, stmt)
+                if markers is not None:
+                    self._register_extern_scaffold_imports(markers)
                 compile_time_scaffold = (
                     import_module in _COMPILE_TIME_SCAFFOLD_MODULES
                     and import_module in (self._native_module_exports or {})
                 )
                 if self._freestanding_module and not (
-                    self._is_extern_scaffold_import_module(import_module)
+                    stmt is None
                     or import_module in _UNSAFE_SCAFFOLD_MODULES
                     or import_module in _TYPE_SCAFFOLD_MODULES
                     or compile_time_scaffold
@@ -938,8 +941,8 @@ class GenerationLoweringMixin:
                         "scaffolds: "
                         + import_module
                     )
-                if self._is_extern_scaffold_import_module(import_module):
-                    self._register_extern_scaffold_imports(stmt)
+                if stmt is None:
+                    pass
                 elif self._is_test_facade_import_module(import_module):
                     pass
                 elif import_module in _UNSAFE_SCAFFOLD_MODULES:

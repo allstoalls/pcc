@@ -12,6 +12,7 @@ from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, Boo
 from pcc.frontends.python.codegen.layer1_support import (
     _absolute_import_from_module,
     _import_from_binds_nothing_at_runtime,
+    _split_scaffold_import,
     _import_from_level_or_zero,
     _import_from_module_or_empty,
 )
@@ -1391,13 +1392,14 @@ class ImportLoweringMixin:
         case the names are compile-time markers and we register each
         one in a per-module registry without emitting any runtime IR."""
         import_module = _absolute_import_from_module(stmt)
-        if self._is_extern_scaffold_import_module(import_module):
-            self._register_extern_scaffold_imports(stmt)
-            self._emit_ir_scaffold_provider_init(import_module, stmt.names)
+        markers, runtime_part = _split_scaffold_import(self, stmt)
+        if markers is not None:
+            self._register_extern_scaffold_imports(markers)
+            self._emit_ir_scaffold_provider_init(import_module, markers.names)
             if import_module == self._IR_RUNTIME_COMPAT_MODULE:
                 helpers = []
                 unprovided = []
-                for name, alias in stmt.names:
+                for name, alias in markers.names:
                     if name not in self._IR_RUNTIME_COMPAT_HELPERS:
                         continue
                     if self._ir_runtime_compat_helper_export(name) is None:
@@ -1411,13 +1413,15 @@ class ImportLoweringMixin:
                 if unprovided:
                     if self._library_import_links_at_run_time(import_module):
                         self._emit_library_link_time_import_from(
-                            stmt, import_module, unprovided,
+                            markers, import_module, unprovided,
                         )
                     else:
                         _emit_unprovided_import_from_error(
                             self, import_module, unprovided, stmt.span,
                         )
+        if runtime_part is None:
             return
+        stmt = runtime_part
         if self._is_test_facade_import_module(import_module):
             return
         if import_module == "pcc.unsafe":
