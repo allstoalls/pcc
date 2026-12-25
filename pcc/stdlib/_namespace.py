@@ -91,6 +91,13 @@ def _module_init(self, *args, **kwargs):
     namespace["__spec__"] = None
 
 
+def _module_parameters(self, name, doc=None):
+    """What inspect.signature shows of ``_module_init``."""
+
+
+_module_init.__wrapped__ = _module_parameters
+
+
 def give_module_constructor(module_type):
     """Give the class of module objects its ``__init__``."""
     _set_class_attribute(module_type, "__init__", _module_init)

@@ -9,3 +9,5 @@ for arguments in ((), ("a",), (3,), (None,), ("a", "b"), ("a", "b", "c")):
         except TypeError as error:
             print(error)
 print(sorted(vars(module("x"))))
+import types, inspect
+print(inspect.signature(types.ModuleType), types.ModuleType("a", doc="b").__doc__)

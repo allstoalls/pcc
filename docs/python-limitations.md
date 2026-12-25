@@ -64,10 +64,9 @@ of a compiled dataclass has none.
   base class are compile errors.
 - A class whose fields had to be moved cannot also have a base from a C
   extension: this raises the lay-out conflict TypeError.
-- `vars(cls)` lists decorated methods in another order, and has no `__dict__`
-  and `__weakref__` descriptors. `Cls.__dict__` is not a live view.
-- `staticmethod` and `classmethod` objects take no attributes, and a class's
-  dictionary has a `property` for `functools.cached_property`.
+- `vars(cls)` has another order, and no `__dict__` and `__weakref__`
+  descriptors.
+- `staticmethod` and `classmethod` objects take no attributes.
 - Slot descriptors cannot be replaced or deleted. A metaclass with a non-empty
   `__slots__` is not supported.
 - `@final` does not set `__final__` on a class.
@@ -84,8 +83,8 @@ of a compiled dataclass has none.
 
 - `hashlib` has no `ripemd160`, `sm3` and `md5-sha1`, which CPython takes from
   OpenSSL.
-- `io`: `tell()` of a text file is a plain offset, the write buffer has 4096
-  bytes, and there is no `TextIOWrapper._CHUNK_SIZE`.
+- `io`: `tell()` of a text file is a plain offset, and the write buffer has
+  4096 bytes.
 - `decimal`: in 100,000 random operations, 55 results of transcendental
   functions differ from the C version in the last digit.
 - `pyexpat` limits an estimate of what Expat would allocate, and has no
