@@ -9,7 +9,9 @@ from pcc.frontends.python.builtin_function_values import (
     SITE_BUILTIN_MODULES,
 )
 from pcc.frontends.python.private_names import mangle_private_name
-from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
+from pcc.frontends.python.program_annotations import (
+    ENUM_CLASSES_MARKER, program_reads_annotations, set_program_reads_annotations,
+)
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import (
     COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, STAR_NAMES, VALUE_MODULES,
@@ -706,7 +708,7 @@ def _source_expands_every_enum(source: str) -> bool:
     import, so the ``enum`` module need not be in the program. ``source`` must
     be the original text: a masked string is no literal.
     """
-    if "enum" not in source or "class " not in source:
+    if "enum" not in source or "class " not in source or ENUM_CLASSES_MARKER in source:
         return False
     imported = False
     for line in source.splitlines():

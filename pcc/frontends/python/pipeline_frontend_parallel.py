@@ -15,7 +15,7 @@ from pcc.frontends.python.pipeline_closed_world import _closed_world_publish_ass
 from pcc.frontends.python.pipeline_closed_world import _read_global_writes_wire
 from pcc.frontends.python.codegen.library_files import library_source
 from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
-from pcc.frontends.python.library_attribute_writes import library_attribute_writes
+from pcc.frontends.python.library_facts import library_attribute_writes
 from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replaced_definitions
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end

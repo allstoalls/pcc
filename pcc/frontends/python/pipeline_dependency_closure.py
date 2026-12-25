@@ -96,7 +96,7 @@ def _ask(question: str, source, make):
     a kept answer then needs nothing but the file's digest."""
     if program_reads_annotations():
         question += " with annotations"
-    return _source_answers.answer(question, source, make)
+    return _source_question.answer(question, source, make)
 
 
 def _source_text(path: str) -> str:

@@ -19,6 +19,9 @@ import keyword
 import sys
 import types
 
+# The module is the same in every program (docs/compiler-cache-retention.md).
+__pcc_enum_classes__ = True
+
 __all__ = [
     "Format",
     "ForwardRef",

@@ -255,7 +255,6 @@ def annotate_descendant_class_facts(native_exports):
 # The class is of pcc's library, whose modules are compiled for any program.
 LIBRARY_CLASS = "library_class"
 _ANY_SUBCLASS = "*"
-_HOOKS = ("__getattribute__", "__setattr__")
 
 
 def open_library_classes(native_exports, library_modules):
@@ -266,22 +265,84 @@ def open_library_classes(native_exports, library_modules):
     itself. Each library class counts as one that a source the program reads
     when it runs may subclass (inner_subclasses): its methods are called
     directly behind a check of the receiver's own entry, and its fields are
-    found by name where an instance keeps them elsewhere. Hooks that see every
-    attribute stay named, and so do moved fields. The facts of a program's own
-    classes are complete by now and stay as they are. Call this last.
+    found by name where an instance keeps them elsewhere.
+
+    Two facts of a subclass still count, for that check does not see them: a
+    ``__getattribute__`` or ``__setattr__`` that the library class does not
+    have itself, and a field that is moved or hidden. LIBRARY_MOVED_FIELDS has
+    those of the library's own subclasses, for programs without them. What
+    the program's own classes record is complete by now and stays. Call this
+    last.
     """
-    for module_name, exports in native_exports.items():
-        for info in exports.values():
-            if (not isinstance(info, dict) or info.get("kind") != "class"
-                    or (info.get("owning_module", module_name) or module_name) not in library_modules):
+    from pcc.frontends.python.library_facts import LIBRARY_MOVED_FIELDS
+
+    records, parents = _export_class_graph(native_exports)
+
+    def adds_hook(key, hook):
+        pending = [key]
+        seen = set()
+        while pending:
+            member = pending.pop()
+            if member in seen:
                 continue
-            named = [hook for hook in _HOOKS if hook in info.get(DESCENDANT_METHODS, ())]
-            info[DESCENDANT_METHODS] = tuple([_ANY_SUBCLASS] + named)
-            named = [hook for hook in _HOOKS if hook in info.get(INNER_SUBCLASS_NAMES, ())]
-            info[INNER_SUBCLASS_NAMES] = tuple([_ANY_SUBCLASS] + named)
+            seen.add(member)
+            info = records[member]
+            if hook in info.get(CLASS_ATTRIBUTE_NAMES, ()):
+                return False
+            for method in info.get("methods", ()):
+                if method["name"] == hook:
+                    return False
+            pending.extend(parents.get(member, ()))
+        return True
+
+    for module_name, exports in native_exports.items():
+        for export_name, info in exports.items():
+            if not isinstance(info, dict) or info.get("kind") != "class":
+                continue
+            owner = info.get("owning_module", module_name) or module_name
+            if owner not in library_modules:
+                continue
+            key = owner + "." + info.get("class_name", export_name)
+            named = [_ANY_SUBCLASS]
+            if ("__getattribute__" in info.get(DESCENDANT_METHODS, ())
+                    and adds_hook(key, "__getattribute__")):
+                named.append("__getattribute__")
+            info[DESCENDANT_METHODS] = tuple(named)
+            # The two keys go to the end, wherever another step put them.
+            hooks = info.pop(INNER_SUBCLASS_NAMES, ())
+            named = [_ANY_SUBCLASS]
+            for hook in ("__getattribute__", "__setattr__"):
+                if hook in hooks and adds_hook(key, hook):
+                    named.append(hook)
+            info[INNER_SUBCLASS_NAMES] = tuple(named)
+            moved = set(LIBRARY_MOVED_FIELDS.get(key, ()))
+            moved.update(info.get(DESCENDANT_MOVED_FIELDS, ()))
+            info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved))
             info.pop(INNER_MOVED_FIELDS, None)
             info.pop(ASSIGNED_METHODS, None)
+            info.pop(LIBRARY_CLASS, None)
             info[LIBRARY_CLASS] = True
+    for module_name in library_modules:
+        if module_name in native_exports:
+            native_exports[module_name] = _in_fixed_order(module_name, native_exports[module_name])
+
+
+def _in_fixed_order(module_name, exports):
+    """The names that a module defines in its order, then those it imports:
+    the order in which these arrived follows the program's modules. A feature
+    of ``__future__`` is not among them: the program may not have that module,
+    and no module reads the name of another."""
+    ordered = {}
+    imported = []
+    for name, info in exports.items():
+        owner = info.get("owning_module", module_name) if isinstance(info, dict) else ""
+        if owner == module_name:
+            ordered[name] = info
+        elif owner != "__future__":
+            imported.append(name)
+    for name in sorted(imported):
+        ordered[name] = exports[name]
+    return ordered
 
 
 def own_class_descendant_facts(module_exports):
