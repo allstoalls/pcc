@@ -9,6 +9,12 @@ parser over every module of the tree.
 from __future__ import annotations
 
 import ast
+import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
 import time
 from pathlib import Path
 
@@ -247,6 +253,80 @@ def test_the_real_identities_have_the_intended_reach():
     native = set(identity.runtime_compiler_files(tree, "ir", native=True))
     assert steps["ir"] < native
     assert {path for path in native - steps["ir"] if not path.startswith("pcc/stdlib/")} == {"pcc/virtual_thread.py"}
+
+
+def test_darwin_arm64_objects_outlive_edits_of_the_other_targets(tmp_path):
+    """An edit makes the objects stale that it can change, and no others."""
+    files = set(identity.darwin_arm64_emitter_files(SourceTree(str(ROOT))))
+    copy = tmp_path / "tree"
+    shutil.copytree(ROOT / "pcc" / "backend", copy / "pcc" / "backend", ignore=shutil.ignore_patterns("__pycache__"))
+    for path in files:
+        (copy / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, copy / path)
+
+    def after_an_edit(path, host):
+        before = identity.bootstrap_object_cache_identity(copy, host)
+        source = copy / path
+        text = source.read_bytes()
+        source.write_bytes(text + b"\n# edited\n")
+        try:
+            return identity.bootstrap_object_cache_identity(copy, host) == before
+        finally:
+            source.write_bytes(text)
+
+    others = ("self_backend_x86_64_linux.py", "self_backend_x86_mir_select.py", "self_backend_win64_abi.py",
+              "x86_64_encode.py", "elf_x86_64.py", "coff_x86_64.py", "pe_x86_64.py", "arm64_elf_driver.py")
+    for name in others:
+        assert after_an_edit("pcc/backend/" + name, "arm64-apple-darwin"), name
+        assert not after_an_edit("pcc/backend/" + name, "x86_64-unknown-linux-gnu"), name
+    # What the emitter runs outside pcc/backend counts too.
+    for path in ("pcc/backend/self_backend_aarch64_darwin_regalloc.py", "pcc/backend/self_backend_aarch64_frame.py",
+                 "pcc/backend/native_object.py", "pcc/backend/self_backend_indexed_codec.py",
+                 "pcc/ir/optimization/tailcall_ir.py", "pcc/ir/support/_float_bits.py"):
+        assert not after_an_edit(path, "arm64-apple-darwin"), path
+
+
+def test_the_darwin_arm64_emitter_loads_nothing_outside_its_identity(tmp_path):
+    """Emit and encode one module in a fresh process, as a worker does, and
+    compare the modules it loaded with the files the identity covers."""
+    (tmp_path / "module.ll").write_text(textwrap.dedent("""
+        target triple = "arm64-apple-darwin"
+        declare double @outside(double)
+        define double @work(i64 %n, double %x) {
+        entry:
+          %positive = icmp sgt i64 %n, 0
+          br i1 %positive, label %more, label %done
+        more:
+          %y = call double @outside(double %x)
+          %z = fmul double %y, 1.5
+          ret double %z
+        done:
+          ret double %x
+        }
+    """))
+    program = tmp_path / "emit.py"
+    program.write_text(textwrap.dedent("""
+        import json, os, sys
+        from pcc.backend.self_backend_parse import parse_self_backend_module
+        from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
+        from pcc.backend.native_object import encode_native_object_from_sections
+        from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
+
+        module = parse_self_backend_module(open(sys.argv[2]).read())
+        encode_indexed_module_file(sys.argv[1], module)
+        transport = emit_aarch64_darwin_indexed_transport(module, optimize=True)
+        sections, undefined = transport.assemble_sections()
+        assert encode_native_object_from_sections(sections, undefined=undefined)
+        root = os.getcwd() + os.sep
+        files = [getattr(module, "__file__", None) or "" for module in list(sys.modules.values())]
+        print(json.dumps(sorted(path[len(root):] for path in files if path.startswith(root + "pcc" + os.sep))))
+    """))
+    ran = subprocess.run([sys.executable, str(program), str(tmp_path / "key.pidx"), str(tmp_path / "module.ll")],
+                         cwd=ROOT, text=True, capture_output=True, timeout=60, env=dict(os.environ, PYTHONPATH=str(ROOT)))
+    assert ran.returncode == 0, ran.stderr
+    loaded = set(json.loads(ran.stdout))
+    assert "pcc/backend/self_backend_aarch64_darwin.py" in loaded
+    assert loaded <= set(identity.darwin_arm64_emitter_files(SourceTree(str(ROOT))))
 
 
 def test_the_host_load_guard_stays_out_of_the_native_compiler():

@@ -2236,6 +2236,9 @@ def compile_parallel_uncached(
                     )
             kept_objects.limit_size()
             profile_end(profile, "multi_frontend_kept_objects_store", store_started)
+        from pcc.frontends.python import direct_object_cache
+
+        direct_object_cache.maintain()
         module_ir_texts = []
         for index, item in enumerate(module_ir_by_index):
             if item is None:
