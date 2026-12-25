@@ -8,7 +8,8 @@ The result follows from the compiler, the ``PCC_`` settings, the module's
 name, path and source, and from which of the names in its AST are modules of
 the program. A star import also reads the sources of the modules it names,
 and a module whose definitions others assign has a result of its own for
-these names (``replace_definitions``). A summary of the calls that may park follows from the same AST
+these names (``replace_definitions``). The place of a library module in the
+installation is left out of its key and of its files. A summary of the calls that may park follows from the same AST
 and the exports that all summaries read. Both live beside the objects of
 ``module_object_cache``, which owns the directory, its switch and its size.
 """
@@ -18,24 +19,30 @@ from __future__ import annotations
 import json
 import os
 
+from pcc.frontends.python.codegen.library_files import library_root, library_source
 from pcc.frontends.python.module_object_cache import (
-    _bytes_digest, _digest, _file_digest, _keep_newest, limit_size, program_settings,
+    _bytes_digest, _digest, _file_digest, _keep_newest, installed, limit_size, open_shared, portable,
+    program_settings,
 )
 from pcc.frontends.python.program_annotations import program_reads_annotations
 
-_SCHEMA = "pcc.module-exports.v1"
+_SCHEMA = "pcc.module-exports.v2"
 _SUFFIX = ".pcx"
 # A larger program shares its records only with itself: comparing the names of
-# a thousand modules for each of them costs more than it can save.
-_COMPARED_NAMES = 256
+# all its modules for each of them costs more than it can save. A program that
+# imports asyncio has about 260.
+_COMPARED_NAMES = 1024
 
 
 class ProgramExports:
     """The kept export and summary results of one program's modules."""
 
-    def __init__(self, directory: str, common: str, src_paths, module_names, ast_dir: str):
+    def __init__(self, directory: str, common: str, src_paths, module_names, ast_dir: str,
+                 library=None, library_common: str = ""):
         self._directory = directory
         self._common = common
+        self._library = library
+        self._library_common = library_common
         self._src_paths = src_paths
         self._names = [str(name) for name in module_names]
         self._known = set(self._names)
@@ -47,12 +54,14 @@ class ProgramExports:
         self._stars: dict = {}
         self._stored = 0
 
-    def _module_directory(self, index: int, kind: str) -> str:
-        key = self._keys.get(index)
+    def _module_directory(self, index: int, kind: str, common: str = "") -> str:
+        common = common or self._common
+        key = self._keys.get((index, common))
         if key is None:
             path = str(self._src_paths[index])
+            place = library_source(path)
             key = _digest("\n".join([
-                self._common, self._names[index], path, os.path.abspath(path), _file_digest(path),
+                common, self._names[index], place or path, place or os.path.abspath(path), _file_digest(path),
                 # A program of one module may choose its functions' ABI itself.
                 "alone" if len(self._names) == 1 else "",
                 # Its functions keep their annotations, and its enums stay
@@ -60,7 +69,7 @@ class ProgramExports:
                 "annotations" if program_reads_annotations() else "",
                 self._replaced.get(index, ""),
             ]))
-            self._keys[index] = key
+            self._keys[(index, common)] = key
         key = _digest(kind + "\n" + key)
         return os.path.join(self._directory, key[:2], key)
 
@@ -68,7 +77,8 @@ class ProgramExports:
         """From now on the module is the one whose definitions ``names`` are
         variables, because other modules assign them."""
         self._replaced[index] = "\t".join(sorted(names))
-        self._keys.pop(index, None)
+        self._keys.pop((index, self._common), None)
+        self._keys.pop((index, self._library_common), None)
         self._stars.pop(index, None)
 
     def _star_digest(self, module_name: str) -> str:
@@ -100,11 +110,18 @@ class ProgramExports:
     def _read(self, path: str) -> tuple:
         """``(names, stars, parts)`` of a whole record, else ``(None, [], [])``."""
         with open(path, "rb") as stream:
-            data = stream.read()
+            record = self._decoded(stream.read())
+        if record is None:
+            # A crash can leave a file without all of its bytes.
+            os.unlink(path)
+            return None, [], []
+        return record
+
+    def _decoded(self, data: bytes):
         end = data.find(b"\n")
         try:
             header = json.loads(data[:end].decode("utf-8")) if end > 0 else None
-            if (isinstance(header, list) and len(header) == 5 and header[0] == _SCHEMA
+            if (isinstance(header, list) and len(header) == 6 and header[0] == _SCHEMA
                     and header[1] == _bytes_digest(data[end + 1:])):
                 parts = []
                 start = end + 1
@@ -114,19 +131,22 @@ class ProgramExports:
                 return header[3], header[4], parts
         except ValueError:
             pass
-        # A crash can leave a file without all of its bytes.
-        os.unlink(path)
-        return None, [], []
+        return None
 
-    def _write(self, directory: str, name: str, names, stars, paths) -> None:
+    def _write(self, index: int, directory: str, name: str, names, stars, paths) -> None:
         temporary = ""
         try:
+            source = str(self._src_paths[index])
+            root = library_root(source)
             parts = []
             for path in paths:
                 with open(path, "rb") as stream:
-                    parts.append(stream.read())
+                    part = stream.read()
+                parts.append(portable(part, root) if root else part)
             contents = b"".join(parts)
-            header = [_SCHEMA, _bytes_digest(contents), [len(part) for part in parts], names, stars]
+            header = [
+                _SCHEMA, _bytes_digest(contents), [len(part) for part in parts], names, stars, library_source(source),
+            ]
             os.makedirs(directory, exist_ok=True)
             path = os.path.join(directory, name)
             temporary = path + "." + str(os.getpid()) + ".tmp"
@@ -148,10 +168,9 @@ class ProgramExports:
         """Write the files an export worker of this module would write."""
         try:
             directory = self._module_directory(index, "exports")
-            if not os.path.isdir(directory):
-                return False
+            present = sorted(os.listdir(directory)) if os.path.isdir(directory) else []
             exact = self._program[:32] + _SUFFIX
-            others = [name for name in sorted(os.listdir(directory)) if name.endswith(_SUFFIX) and name != exact]
+            others = [name for name in present if name.endswith(_SUFFIX) and name != exact]
             for name in [exact] + others:
                 path = os.path.join(directory, name)
                 if name == exact:
@@ -159,21 +178,38 @@ class ProgramExports:
                         continue
                 elif len(self._names) > _COMPARED_NAMES:
                     break
-                names, stars, parts = self._read(path)
-                if len(parts) != 3 or (name != exact and (not names or not self._same_answers(names, parts[2]))):
+                if not self._restored(index, self._read(path), name == exact, exports_path, edges_path):
                     continue
-                if not self._same_stars(stars):
-                    continue
-                self._stars[index] = stars
-                for target, part in zip((exports_path, edges_path, self._ast_path(index)), parts):
-                    with open(target, "wb") as stream:
-                        stream.write(part)
                 # What was used last is removed last.
                 os.utime(path)
                 return True
+            if self._shared(index):
+                directory = self._module_directory(index, "exports", self._library_common)
+                for name in self._library.names(directory):
+                    record = self._decoded(self._library.read(directory, name))
+                    if record is not None and self._restored(index, record, name == exact, exports_path, edges_path):
+                        return True
         except OSError:
             pass
         return False
+
+    def _shared(self, index: int) -> bool:
+        """Whether the installation may bring this module's results."""
+        return self._library is not None and library_root(str(self._src_paths[index])) != ""
+
+    def _restored(self, index: int, record, exact: bool, exports_path: str, edges_path: str) -> bool:
+        """Write a record's files if it answers for this program."""
+        names, stars, parts = record
+        if len(parts) != 3 or (not exact and (not names or not self._same_answers(names, parts[2]))):
+            return False
+        if not self._same_stars(stars):
+            return False
+        self._stars[index] = stars
+        root = library_root(str(self._src_paths[index]))
+        for target, part in zip((exports_path, edges_path, self._ast_path(index)), parts):
+            with open(target, "wb") as stream:
+                stream.write(installed(part, root) if root else part)
+        return True
 
     def store(self, index: int, exports_path: str, edges_path: str) -> None:
         """Keep the files that a worker of this one module wrote."""
@@ -186,29 +222,36 @@ class ProgramExports:
             return
         self._stars[index] = stars
         self._write(
-            self._module_directory(index, "exports"), self._program[:32] + _SUFFIX, names, stars,
+            index, self._module_directory(index, "exports"), self._program[:32] + _SUFFIX, names, stars,
             [exports_path, edges_path, self._ast_path(index)],
         )
 
     def restore_summary(self, index: int, exports_digest: str, summary_path: str) -> bool:
         """Write the summary a worker would make with these exports."""
         try:
-            path = os.path.join(self._module_directory(index, "summary"), self._summary_name(index, exports_digest))
-            if not os.path.isfile(path):
+            name = self._summary_name(index, exports_digest)
+            path = os.path.join(self._module_directory(index, "summary"), name)
+            found = os.path.isfile(path)
+            record = None
+            if found:
+                record = self._read(path)
+            elif self._shared(index):
+                directory = self._module_directory(index, "summary", self._library_common)
+                record = self._decoded(self._library.read(directory, name))
+            if record is None or len(record[2]) != 1:
                 return False
-            _names, _stars, parts = self._read(path)
-            if len(parts) != 1:
-                return False
+            root = library_root(str(self._src_paths[index]))
             with open(summary_path, "wb") as stream:
-                stream.write(parts[0])
-            os.utime(path)
+                stream.write(installed(record[2][0], root) if root else record[2][0])
+            if found:
+                os.utime(path)
             return True
         except OSError:
             return False
 
     def store_summary(self, index: int, exports_digest: str, summary_path: str) -> None:
         self._write(
-            self._module_directory(index, "summary"), self._summary_name(index, exports_digest), [], [],
+            index, self._module_directory(index, "summary"), self._summary_name(index, exports_digest), [], [],
             [summary_path],
         )
 
@@ -222,4 +265,8 @@ def open_program(src_paths, module_names, ast_dir: str, *, ir_scaffold_mode: str
     directory, settings = program_settings(str(ir_scaffold_mode), executable)
     if not directory or not ast_dir:
         return None
-    return ProgramExports(directory, _digest(_SCHEMA + "\n" + settings), src_paths, module_names, ast_dir)
+    library, library_settings = open_shared(directory, str(ir_scaffold_mode))
+    return ProgramExports(
+        directory, _digest(_SCHEMA + "\n" + settings), src_paths, module_names, ast_dir,
+        library, _digest(_SCHEMA + "\n" + library_settings),
+    )

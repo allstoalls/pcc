@@ -527,6 +527,9 @@ def run_codegen_worker(
                 if module_name == entry_module:
                     from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
                     codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
+                from pcc.frontends.python.codegen.library_files import linked_library_files
+                codegen._linked_library_files = linked_library_files(
+                    src_paths, module_names, module_name, entry_module)
                 codegen._program_module_names = (
                     program_names if isinstance(program_names, ProgramNames) else set(module_names)
                 )

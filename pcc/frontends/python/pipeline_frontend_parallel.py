@@ -917,6 +917,14 @@ def build_shared_exports(
             visible_module_name,
             visible_exports,
         )
+    from pcc.frontends.python.codegen.library_files import library_source
+
+    # A library function always has the entry that its object needs, so that
+    # the program's own uses do not decide what a library module compiles to.
+    function_object_uses = list(function_object_uses)
+    for source, name in zip(src_paths, module_names):
+        if name != entry_module and library_source(str(source)):
+            function_object_uses.append((name, "*"))
     apply_function_object_uses(native_exports, function_object_uses)
     _phase_end(profile, "multi_frontend_export_graph_merge", merge_started)
 
