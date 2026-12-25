@@ -1554,6 +1554,10 @@ class CppParser:
                 parse_declaration(self, tuple(parameters), parent)
             else:
                 from pcc.frontends.cpp import retained_variable_templates
+            from pcc.frontends.cpp import conversion_templates
+            if member_definition is not None and conversion_templates.ahead(self):
+                conversion_templates.parse(self, member_definition, tuple(parameters))
+                return
                 if retained_variable_templates.definition_ahead(self, member_definition, parent, parameters):
                     retained_variable_templates.parse_definition(self, tuple(parameters), parent)
                     return

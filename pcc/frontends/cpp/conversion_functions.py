@@ -82,7 +82,8 @@ def parse(parser, definition, explicit, constexpr, inline=False):
     if is_class_type(dtype):
         parser._complete_value_types((dtype,), definition)
     declared_only = parser._peek().value == ";"
-    awaiting = is_class_type(dtype) and not dtype.complete
+    # The class itself is complete where one of its functions is defined or called.
+    awaiting = is_class_type(dtype) and not dtype.complete and unqualified(dtype) is not definition.dtype
     if awaiting and not declared_only:
         _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
     if parser._peek().value != "{" and not declared_only or declared_only and constexpr:
@@ -195,6 +196,29 @@ def _callable(source):
             if function.method_const or not constant]
 
 
+def _specialized(source, needed):
+    """_callable() with the conversion function that each template gives for the type `needed`."""
+    found = []
+    for function, rank in _callable(source):
+        if function.template_parameters:
+            from pcc.frontends.cpp.conversion_templates import specialize
+            function = specialize(function, needed)
+        if function is not None:
+            found.append((function, rank))
+    return found
+
+
+def _preferred(functions):
+    """[over.match.best]/1.6-1.7: a function that no template gives is better, then the more specialized template."""
+    if len(functions) < 2:
+        return functions
+    plain = [function for function in functions if getattr(function, "template_origin", None) is None]
+    if plain:
+        return plain
+    from pcc.frontends.cpp.conversion_templates import more_specialized
+    return more_specialized(functions)
+
+
 def _result_rank(result, destination, types):
     """The standard conversion after the function. [over.match.copy]/1.2: a class only from itself or a derived class."""
     if not is_class_type(destination):
@@ -207,7 +231,7 @@ def select(source, destination, types, *, direct=False):
     """[over.match.conv]: the best functions for this conversion. More than one are ambiguous."""
     best, best_rank = [], None
     destination = unqualified(destination)
-    for function, object_rank in _callable(source):
+    for function, object_rank in _specialized(source, destination):
         result = result_type(function.conversion_type)
         rank = _result_rank(result, destination, types)
         if rank is None or function.conversion_explicit and not (direct and (rank == 0 or is_class_type(destination))):
@@ -218,14 +242,14 @@ def select(source, destination, types, *, direct=False):
             best, best_rank = [function], rank
         elif rank == best_rank:
             best.append(function)
-    return best
+    return _preferred(best)
 
 
 def select_referent(source, reference, *, direct=False):
     """[over.match.ref]: the best functions whose result this lvalue reference to a non-const type can refer to."""
     from pcc.frontends.cpp.references import base_compatible, directly_compatible
     found = []
-    for function, object_rank in _callable(source):
+    for function, object_rank in _specialized(source, reference.referent):
         result = function.conversion_type
         if isinstance(result, ReferenceType) and not result.rvalue and (direct or not function.conversion_explicit):
             if directly_compatible(result.referent, reference, True):
@@ -233,7 +257,7 @@ def select_referent(source, reference, *, direct=False):
             elif base_compatible(result.referent, reference, True):
                 found.append((object_rank, 1, function))
     best = min((rank[:2] for rank in found), default=None)
-    return [function for *rank, function in found if tuple(rank) == best]
+    return _preferred([function for *rank, function in found if tuple(rank) == best])
 
 
 def referent(parser, expression, reference, coord, *, direct=False):
@@ -350,7 +374,11 @@ def _only(source, types, accepted=None):
     chosen = None
     for function, _rank in _callable(source):
         result = result_type(function.conversion_type)
-        if (function.conversion_explicit or is_class_type(result)
+        if function.template_parameters and not getattr(result, "cpp_template_id_pattern", False):
+            raise CppDiagnostic("cpp.unsupported.class-operators",
+                                "a built-in operator for a class with a conversion function template is not implemented",
+                                function.coord)
+        if (function.template_parameters or function.conversion_explicit or is_class_type(result)
                 or accepted is not None and not accepted(result)):
             continue
         best = select(source, result, types)

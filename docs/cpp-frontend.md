@@ -1130,7 +1130,7 @@ indexes ([tests](../tests/cpp/test_cpp_member_offsets.py)).
 initialization and, for `bool`, in conditions and logical operators. A
 conversion function to a class competes with the converting constructors of that
 class. A function that gives a reference also binds a non-const reference. A class that is incomplete
-at the declaration, conversion function templates, and a built-in operator whose operand has several
+at the declaration, and a built-in operator whose operand has several
 conversion functions with no single choice are diagnosed
 ([tests](../tests/cpp/test_cpp_conversion_functions.py)).
 
@@ -1146,6 +1146,11 @@ defaulted comparison and the comparison algorithms and concepts are not implemen
 `std::bit_cast`. A `std::bit_cast` has no value in a constant expression
 ([tests](../tests/cpp/test_cpp_bit_header.py)).
 A `static constexpr` member of scalar type is used by value. The unit defines
+The type that a conversion needs gives the arguments of a conversion function template
+(`conversion_templates.py`, [temp.deduct.conv]). A function that is no template is better if the
+conversion is the same. Diagnosed are such a template that is defined outside its class, and a
+built-in operator for a class that has one ([tests](../tests/cpp/test_cpp_conversion_templates.py)).
+
 the object, as a weak definition, only if something needs its address. On
 Windows and for floating and function pointer constants that use is diagnosed. A class template member
 may take its initial value from an integral template parameter or a known

@@ -29,7 +29,7 @@ CPP_DARWIN_FEATURES = {
     "class_parameters": 7, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
     "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 2, "class_temporaries": 10, "class_values": 18, "comma_expressions": 1, "common_type": 1, "completed_lifetime_rows": 7, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
     "constant_evaluation": 5, "constant_namespace_objects": 1, "constant_packs": 2, "constant_static_members": 4, "constant_tables": 2, "constexpr_member_functions": 14,
-    "constructor_templates": 8, "conversion_functions": 13, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
+    "constructor_templates": 8, "conversion_functions": 13, "conversion_templates": 2, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deduced_results": 3, "default_member_initializer_classes": 1, "deleted_functions": 1, "deleting_destructors": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
     "dependent_template_bases": 2, "dependent_value_parameters": 1, "derived_class_values": 1, "dollar_identifiers": 1, "dynamic_initialization": 1,
     "dynamic_types": 2, "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
@@ -398,9 +398,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 832 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 885 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 367
+    assert len(grouped_native) == 834 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 887 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 369
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}

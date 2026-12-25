@@ -252,7 +252,6 @@ INVALID = (
      'int g(A);int g(B);int f(S s){return g(s);}', 'cpp.ambiguous-overload'),
 )
 GAPS = (
-    ('struct S{template<class T>operator T()const{return T();}};', None),
     ('struct S{operator int()=delete;};', 'cpp.unsupported.classes'),
 )
 

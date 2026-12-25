@@ -1608,6 +1608,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[classes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[values]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_converting_queries.py::test_programs_run_natively_with_owned_compile_assemble_and_link[conversion-functions]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
