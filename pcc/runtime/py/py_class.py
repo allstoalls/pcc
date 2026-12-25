@@ -3298,7 +3298,10 @@ def _descriptor_call_get(descriptor, obj, owner):
                         and load_i32(fget, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
                     handled = stack_alloc(8)
                     py_incref(fget)
+                    # The getter can rebind the name its receiver came from.
+                    py_incref(obj)
                     vector_result = py_func_try_vector_call_method(fget, obj, null(), handled)
+                    py_decref(obj)
                     py_decref(fget)
                     if load_i64(handled, 0) != 0:
                         return _class_require_result(

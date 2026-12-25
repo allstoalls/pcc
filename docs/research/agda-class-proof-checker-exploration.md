@@ -1214,6 +1214,8 @@ a proof that nothing depended on it:
 | [`setdefault_finds`, `setdefault_inserts`, `setdefault_keeps`](../../pcc/proof/transfers.py) | The counts that `dict.setdefault` makes in one table transaction are allowed steps |
 | [`borrowed_is_live`](../../pcc/proof/transfers.py) | A callback may use an argument without a count while a root slot of its caller keeps it |
 | [`dealloc_ends_as_before`](../../pcc/proof/dead_instance.py) | When `pcc_gc_free_dead_instance` answers yes, it leaves the state that noting, untracking and freeing leave. Otherwise those three steps run |
+| [`operand_lives`, `call_leaves_the_count`](../../pcc/proof/operand_owner.py) | A call that borrows an operand from a name keeps it alive, because the compiler takes a reference whenever the callee or a later operand can rebind the name. The call gives back that reference and no other |
+| [`slot_owns_what_its_flag_says`](../../pcc/proof/operand_owner.py) | After an assignment expression stores a borrowed value, the slot owns a reference exactly when its flag says so |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 
 `dealloc_ends_as_before` holds for any answers and any steps. It found that the
@@ -1221,15 +1223,17 @@ one step read its questions before it untracked the object, which can wait, and
 used the answers after it. It asks again now, as the three steps do.
 
 The tests of [the moves](../../tests/proof/test_transfers.py), of
-[the free](../../tests/proof/test_dead_instance.py) and of
-[the admission](../../tests/proof/test_admission.py) repeat the translations and
-refuse 28 wrong edits.
+[the free](../../tests/proof/test_dead_instance.py), of
+[the admission](../../tests/proof/test_admission.py) and of
+[the operands](../../tests/proof/test_operand_owner.py) repeat the translations
+and refuse 42 wrong edits.
 
 Assumed here: a set's table lock excludes other threads from its table, a sort's
 key list is its own, and a key's slot is one place of one owner. `setdefault` is
 proved about the model alone, and so are the sole reference and the borrowed
-argument. The admission follows calls by name through the runtime, where a
-function whose address is taken counts as called.
+argument. `operand_lives` assumes that no other thread rebinds the name between
+its read and the count that the call takes. The admission follows calls by name
+through the runtime, where a function whose address is taken counts as called.
 
 #### Objects that compiled code counts
 

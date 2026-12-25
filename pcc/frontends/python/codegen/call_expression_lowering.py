@@ -2832,6 +2832,7 @@ class CallExpressionLoweringMixin:
                         expr.args,
                         kwargs=expr.kwargs,
                         park_expr=expr,
+                        receiver_expr=receiver,
                     )
 
         # Runtime bindings shadow same-named FuncDefs. This matters for
@@ -3197,6 +3198,7 @@ class CallExpressionLoweringMixin:
                 param_ir_ty,
                 tuple(pinned_arg_temps),
                 (str(name).rsplit(".", 1)[-1], arg_def.name),
+                tuple(resolved_args[i + 1:]),
             )
             if direct_call_argument_is_managed(self, ast_arg, v, target_ty):
                 owned = getattr(self, "_last_call_arg_owned_temp", False)

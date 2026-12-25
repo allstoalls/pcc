@@ -15,6 +15,7 @@ from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_bindi
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
+from pcc.frontends.python.codegen.operand_owner import own_operand
 from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation, augmented_scalar_changes_type
 
 
@@ -1714,12 +1715,13 @@ class ExactIntLoweringMixin:
         obj = self._emit_expr(expr.obj)
         if obj in self._cpy_values:
             return None
+        obj = own_operand(self, expr.obj, obj, (expr.idx,), isinstance(obj_ty, DynType))
         exact_container = self._emit_exact_container_subscript_load_object(expr, obj)
         if exact_container is not None:
             got, _, _root, _root_ptr = exact_container
             return got
         if isinstance(obj_ty, DynType):
-            key_obj = self._emit_subscript_key_object(expr.idx)
+            key_obj = self._emit_index_beside_receiver(expr, obj)
             got = self.builder.call(
                 self.runtime["py_obj_getitem"],
                 [obj, key_obj],

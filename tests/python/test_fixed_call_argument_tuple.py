@@ -158,6 +158,7 @@ def test_fixed_call_arguments_native_all_gc(tmp_path, threaded_pcc_runtime_archi
 
 @pytest.mark.integration
 def test_fixed_argument_tuple_allocation_failure_retires_captured_owners(tmp_path, threaded_pcc_runtime_archive):
+    """The call takes the captured operands and makes a tuple only if it must."""
     _forced_tuple_failure(tmp_path, threaded_pcc_runtime_archive, literal=False)
 
 
@@ -205,19 +206,25 @@ main()
     function = re.search(r"^define [^\n]*@user_forced_tuple_oom_probe\([^\n]*\).*?^}", text, re.M | re.S)
     assert function is not None
     body = function.group(0)
-    assert len(_calls(body, "py_tuple_from_owned_roots")) == (2 if literal else 1)
+    assert len(_calls(body, "py_tuple_from_owned_roots")) == (1 if literal else 0)
+    assert len(_calls(body, "py_obj_call_value_roots")) == 1
     assert not _calls(body, "py_list_new") and not _calls(body, "py_tuple_from_list")
     # Reject construction before any owner moves, at the caller-side factory boundary.
     # All captured roots and generated error/cleanup code remain production IR.
-    # For fn((a, b)) only the inner pair fails. Keep the enclosing
-    # one-argument transfer and every error edge exactly as generated.
+    # For fn((a, b)) the pair itself fails and the call is never reached. For
+    # fn(a, b) the call fails before it takes an operand. Every error edge
+    # stays exactly as generated.
     replacement, replaced = re.subn(
-        r"@py_tuple_from_owned_roots\((?=ptr [^,\n]+, i64 2,)",
+        r"@py_tuple_from_owned_roots\((?=ptr [^,\n]+, i64 2,)" if literal
+        else r"@py_obj_call_value_roots\((?=ptr [^,\n]+, ptr [^,\n]+, i64 2,)",
         "@force_tuple_new_failure(", body,
     )
     assert replaced == 1
     patched = text[:function.start()] + replacement + text[function.end():]
-    patched += "\ndeclare i64 @force_tuple_new_failure(ptr, i64, ptr)\n"
+    parameters = "ptr %sources, i64 %count, ptr %output"
+    if not literal:
+        parameters = "ptr %callable, " + parameters
+    patched += "\ndeclare i64 @force_tuple_new_failure(" + re.sub(r" %\w+", "", parameters) + ")\n"
     verify_ir_text(patched)
     (tmp_path / "injected.ll").write_text(patched)
     message = "forced argument tuple failure"
@@ -225,7 +232,7 @@ main()
               + '@forced_message = private constant [' + str(len(message) + 1)
               + ' x i8] c"' + message + '\\00"\n'
               + 'declare ptr @py_exc_new(i64, ptr)\ndeclare void @py_raise_owned(ptr)\n'
-              + 'define i64 @force_tuple_new_failure(ptr %sources, i64 %count, ptr %output) {\nentry:\n'
+              + 'define i64 @force_tuple_new_failure(' + parameters + ') {\nentry:\n'
               + '  %error = call ptr @py_exc_new(i64 19, ptr @forced_message)\n'
               + '  call void @py_raise_owned(ptr %error)\n  ret i64 -1\n}\n')
     verify_ir_text(helper)

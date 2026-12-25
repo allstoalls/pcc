@@ -430,7 +430,8 @@ def direct_call_argument_reads_stable_root(host, expr, target_ty) -> bool:
     callee's frame covers it before any relocation. Only locals and
     parameters of an ordinary program function qualify; module globals,
     CPython values, every binding of a resumable body and runtime library
-    code (whose callees have no application gate) keep their pins. A mutable
+    code (whose callees have no application gate) keep their pins; a global,
+    or a local that a later argument rebinds, is owned (own_operand). A mutable
     closure capture is a boxed list, read through a subscript.
     """
     if not isinstance(expr, Name) or not isinstance(target_ty, DynType):

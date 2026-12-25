@@ -95,7 +95,7 @@ def _part_4(out):
     _append_method(out, '_discard_owned_local_gc_root', (('self', 'pos', False), ('name', 'pos', False), ('alloca', 'pos', False)))
     _append_method(out, '_emit_as_object', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_arg_for_abi_param', (('self', 'pos', False), ('ast_arg', 'pos', False), ('target_ty', 'pos', False), ('param_ir_ty', 'pos', False), ('contract_names', 'pos', True)))
-    _append_method(out, '_emit_arg_for_abi_param_with_cleanup', (('self', 'pos', False), ('ast_arg', 'pos', False), ('target_ty', 'pos', False), ('param_ir_ty', 'pos', False), ('pinned_pcc', 'pos', False), ('contract_names', 'pos', True)))
+    _append_method(out, '_emit_arg_for_abi_param_with_cleanup', (('self', 'pos', False), ('ast_arg', 'pos', False), ('target_ty', 'pos', False), ('param_ir_ty', 'pos', False), ('pinned_pcc', 'pos', False), ('contract_names', 'pos', True), ('later_args', 'pos', True)))
     _append_method(out, '_emit_builtin_runtime_isinstance', (('self', 'pos', False), ('obj_expr', 'pos', False), ('class_ident', 'pos', False), ('obj_val', 'pos', True)))
     _append_method(out, '_emit_call_args_tuple', (('self', 'pos', False), ('args', 'pos', False)))
 

@@ -32,6 +32,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_INT
+from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
 
 _DOUBLE = ir.DoubleType()
 _I64 = ir.IntType(64)
@@ -718,12 +719,16 @@ class UnaryCallLoweringMixin:
         param_ir_ty: ir.Type,
         pinned_pcc: tuple[tuple[ir.Value, bool], ...],
         contract_names=None,
+        later_args: tuple[Expr, ...] = (),
     ) -> ir.Value:
-        """Evaluate one ABI argument while unwinding earlier pointer args."""
+        """Evaluate one ABI argument while unwinding earlier pointer args.
+
+        ``later_args`` are evaluated after it and before the call.
+        """
         if not pinned_pcc:
-            return self._emit_arg_for_abi_param(
+            return self._own_abi_argument(ast_arg, target_ty, self._emit_arg_for_abi_param(
                 ast_arg, target_ty, param_ir_ty, contract_names,
-            )
+            ), later_args)
         previous_cpy_cleanup = getattr(
             self,
             "_cpy_operand_cleanup_block",
@@ -756,7 +761,7 @@ class UnaryCallLoweringMixin:
         self._try_err_block = pcc_cleanup
         self._cpy_operand_cleanup_block = cpy_cleanup
         try:
-            return self._emit_arg_for_abi_param(
+            value = self._emit_arg_for_abi_param(
                 ast_arg,
                 target_ty,
                 param_ir_ty,
@@ -765,6 +770,15 @@ class UnaryCallLoweringMixin:
         finally:
             self._try_err_block = previous_pcc_target
             self._cpy_operand_cleanup_block = previous_cpy_cleanup
+        return self._own_abi_argument(ast_arg, target_ty, value, later_args)
+
+    def _own_abi_argument(self, ast_arg, target_ty, value, later_args) -> ir.Value:
+        """Give the call a reference to an argument whose binding can change."""
+        if (self._last_call_arg_owned_temp or isinstance(target_ty, RawPointerType)
+                or not operand_can_lose_its_owner(self, ast_arg, value, later_args)):
+            return value
+        self._last_call_arg_owned_temp = True
+        return self._gc_retain(value, name=self._fresh("argument.owner"))
 
     def _is_native_set_dyn(self, ty: Type) -> bool:
         # A frozenset has none of set's mutators; its methods dispatch on

@@ -30,6 +30,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.operand_owner import own_operand
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -456,9 +457,9 @@ class BuiltinTypeAttrLoweringMixin:
         # Fallback through the builtin's runtime: an object with __len__
         # answers it; an unsized object raises CPython's TypeError (the
         # internal py_obj_len would silently answer 0).
-        boxed = marshal.marshal_to_object(
+        boxed = own_operand(self, arg, marshal.marshal_to_object(
             self.builder, self.module, self.runtime, obj, aty
-        )
+        ))
         result = self.builder.call(
             self.runtime["py_builtin_len"], [boxed], name=self._fresh("obj.len")
         )
@@ -492,10 +493,14 @@ class BuiltinTypeAttrLoweringMixin:
         native_exit = self.builder.block
         self.builder.branch(done_bb)
         self.builder.position_at_end(generic_bb)
-        generic = self.builder.call(
-            self.runtime["py_builtin_len"], [obj], name=self._fresh("len.generic")
-        )
         owned = self._owned_release_needed(obj, arg)
+        # Only this branch runs user code, which can rebind a global operand.
+        held = own_operand(self, arg, obj)
+        generic = self.builder.call(
+            self.runtime["py_builtin_len"], [held], name=self._fresh("len.generic")
+        )
+        if held is not obj:
+            self._gc_release(held)
         self._emit_post_call_err_check(
             self._expr_span_or_none(expr),
             pinned_release_on_error=((obj, True),) if owned else (),

@@ -1,0 +1,79 @@
+"""An operand outlives its call, and a rebound slot owns what its flag says."""
+from pathlib import Path
+
+import pytest
+
+from pcc.proof import extract_operand_owner as extract
+from pcc.proof.session import CheckError, Session
+from tests.proof.support import confirm_natively
+
+PROOF = Path(extract.__file__).parent
+
+RULE = 'operand_owner.py'
+RELEASE = 'ownership_lowering.py'
+WALRUS = 'stmt_misc_lowering.py'
+ARGUMENT = 'unary_call_lowering.py'
+FILES = {name for name, _ in extract.FUNCTIONS} | {extract.GETTER}
+
+
+def altered(file, old, new):
+    sources = {name: (extract.CODEGEN / name).read_text(encoding='utf-8') for name in FILES}
+    assert sources[file].count(old) == 1, (old, sources[file].count(old))
+    sources[file] = sources[file].replace(old, new)
+    return sources
+
+
+def test_the_projection_is_current():
+    assert (PROOF / 'operand_owner_source.py').read_text() == extract.translate()
+
+
+def test_the_theorems_check():
+    proof = str(PROOF / 'operand_owner.py')
+    Session().check_file(proof)
+    confirm_natively(proof)
+
+
+@pytest.mark.parametrize('old,new', [
+    ('def owns(shared: Bool, callee: Bool, active: Bool, stores: Bool) -> Bool:\n    if shared:\n        return bor(callee, active)',
+     'def owns(shared: Bool, callee: Bool, active: Bool, stores: Bool) -> Bool:\n    if shared:\n        return callee'),
+    ('return bor(callee, active)', 'return active'),
+    ('    return stores', '    return False'),
+    ('            return True\n        return False\n    return False', '            return False\n        return False\n    return False'),
+    ('            return True\n        return False\n    return False', '            return True\n        return True\n    return False'),
+    ('            return True\n        return False\n    return False', '            return True\n        return False\n    return True'),
+])
+def test_a_wrong_rule_has_no_proof(old, new):
+    source = extract.translate()
+    assert source.count(old) == 1, old
+    session = Session()
+    session._check_source('<altered rule>', 'pcc.proof.operand_owner_source', source.replace(old, new))
+    with pytest.raises(CheckError) as error:
+        session.load('pcc.proof.operand_owner')
+    assert Path(error.value.path).name == 'operand_owner.py'
+
+
+@pytest.mark.parametrize('file,old,new,term,value', [
+    (RULE, '(callee or bool(active)) and not', 'callee and not', 'shared', 'callee'),
+    (RULE, '(callee or bool(active)) and not', 'bool(active) and not', 'shared', 'active'),
+    (RELEASE, 'kept.add_incoming(ir.Constant(_I1, 1), keep_bb)', 'kept.add_incoming(ir.Constant(_I1, 0), keep_bb)', 'keep_bb', 'False'),
+    (RELEASE, 'kept.add_incoming(ir.Constant(_I1, 0), release_bb)', 'kept.add_incoming(ir.Constant(_I1, 1), release_bb)', 'release_bb', 'True'),
+])
+def test_the_projection_reads_the_decisions(file, old, new, term, value):
+    assert extract.project()[0][term] != value
+    assert extract.project(altered(file, old, new))[0][term] == value
+
+
+@pytest.mark.parametrize('file,old,new', [
+    (RULE, '            or host._value_is_never_gc_object(value)):\n        return False', '            or active):\n        return False'),
+    (RULE, "        if _name_is_stored_in(operand, expr.ident):\n            return True\n",
+     "        if _name_is_stored_in(operand, expr.ident):\n            return False\n"),
+    (RULE, '    host._note_owned_object_value(owned)\n', ''),
+    (RULE, 'if not isinstance(operand, PLAIN_OPERANDS)]', 'if isinstance(operand, BoolExpr)]'),
+    (ARGUMENT, "        self._last_call_arg_owned_temp = True\n        return self._gc_retain(", "        return self._gc_retain("),
+    (WALRUS, '                self.builder.store(kept, flag)\n            return\n', '                pass\n            return\n'),
+    (WALRUS, 'self.env[target.ident][0], incoming=value,', 'self.env[target.ident][0],'),
+    (extract.GETTER, '                    py_incref(obj)\n                    vector_result', '                    vector_result'),
+])
+def test_other_changes_are_refused(file, old, new):
+    with pytest.raises(extract.Unsupported, match='unsupported operand owner source'):
+        extract.translate(altered(file, old, new))

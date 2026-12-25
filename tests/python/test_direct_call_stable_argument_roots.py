@@ -10,7 +10,10 @@ An argument read from a local or parameter root of an ordinary activation stays
 alive through that slot, and nothing can rebind the slot while the callee runs.
 It needs no pin of its own, unless evaluating a later argument may reach an
 application gate: those arguments are pinned just before that evaluation.
-Owned temporaries, globals and resumable (generator) bodies keep their pins.
+An argument whose binding can change under the call holds a reference that the
+call releases: a module global, which the callee can rebind, and a local that a
+later argument rebinds. test_operand_owner.py runs such calls.
+Owned temporaries and resumable (generator) bodies keep their pins.
 """
 
 from __future__ import annotations
@@ -94,14 +97,15 @@ def test_direct_call_pins_only_unrooted_arguments(monkeypatch):
     # One collector: the tracked arguments are not pinned (item 2 (d)).
     assert not re.search(r"\bcall\b[^\n]*@pcc_gc_(?:un)?pin\(", text)
 
-    # The assignment expression rebinds ``a`` after its first read.
+    # The assignment expression rebinds ``a`` after its first read, so the
+    # call owns what it read. The last argument reads the new binding.
     (arguments, pinned), = calls["user_binding_rebound"]
-    assert pinned[0] == (arguments[0], False)
+    assert pinned[0] == (arguments[0], True)
     assert arguments[2] not in [value for value, _ in pinned]
 
-    # A module global can be rebound by the callee: it keeps its pin.
+    # A module global can be rebound by the callee: the call owns it.
     (arguments, pinned), = calls["user_binding_global_arg"]
-    assert pinned == [(arguments[0], False)]
+    assert pinned == [(arguments[0], True)]
 
     # A resumable body keeps the existing argument protocol.
     (arguments, pinned), = calls["user_binding_generator__gen_resume"]

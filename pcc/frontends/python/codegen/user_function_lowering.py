@@ -4018,6 +4018,7 @@ class UserFunctionLoweringMixin:
                 param_ir_ty,
                 tuple(pinned_arg_temps),
                 (str(display_name).rsplit(".", 1)[-1], arg_def.name),
+                tuple(resolved_args[index + 1:]),
             )
             if direct_call_argument_is_managed(self, ast_arg, v, target_ty):
                 owned = getattr(self, "_last_call_arg_owned_temp", False)

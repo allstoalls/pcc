@@ -11,6 +11,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, DictType, DynType, Expr, FloatType, IntType, ListExpr, ListType, Name, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
+from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS, own_operand
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 
 _I8 = ir.IntType(8)
@@ -315,7 +316,7 @@ class SubscriptLoweringMixin:
             # Slices and __index__ instances use the object subscript.
             return None
         if isinstance(obj_ty, (ListType, TupleType)):
-            idx = self._emit_index_expr_as_i64(expr.idx)
+            idx = self._emit_index_beside_receiver(expr, obj, as_i64=True)
             category = "list" if isinstance(obj_ty, ListType) else "tuple"
             got = self.builder.call(
                 self.runtime[getter], [obj, idx],
@@ -328,7 +329,7 @@ class SubscriptLoweringMixin:
                 if all(_same_type_kind(item, first) for item in obj_ty.elems):
                     elem_ty = first
         elif isinstance(obj_ty, DictType):
-            key_obj = self._emit_subscript_key_object(expr.idx)
+            key_obj = self._emit_index_beside_receiver(expr, obj)
             got = self.builder.call(
                 self.runtime[getter],
                 [obj, key_obj],
@@ -879,6 +880,7 @@ class SubscriptLoweringMixin:
             self._guard_cpy_value_not_null(result)
             return result
         obj_ty = expr.obj.ty
+        obj = own_operand(self, expr.obj, obj, (expr.idx,), isinstance(obj_ty, DynType))
         exact_container = self._emit_exact_container_subscript_load_object(expr, obj)
         if exact_container is not None:
             got, elem_ty, _root, _root_ptr = exact_container
@@ -901,24 +903,30 @@ class SubscriptLoweringMixin:
                 return got
             return self._coerce_from_object(got, elem_ty)
         if isinstance(obj_ty, StrType) and isinstance(expr.idx.ty, (IntType, BoolType)):
-            idx_obj = self._emit_as_object(expr.idx)
+            idx_obj = self._emit_index_beside_receiver(expr, obj)
             result = self.builder.call(
                 self.runtime["py_str_index"],
                 [obj, idx_obj],
                 name=self._fresh("str.idx"),
             )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._emit_post_call_err_check(
+                getattr(expr, "span", None),
+                release_on_error=(obj,) if self._owned_release_needed(obj, expr.obj) else (),
+            )
             self._gc_release_if_owned(obj, expr.obj)
             return result
         if (isinstance(obj_ty, (BytesType, ByteArrayType))
                 and isinstance(expr.idx.ty, (IntType, BoolType))):
-            idx_obj = self._emit_as_object(expr.idx)
+            idx_obj = self._emit_index_beside_receiver(expr, obj)
             got = self.builder.call(
                 self.runtime["py_bytes_getitem"],
                 [obj, idx_obj],
                 name=self._fresh("bytes.idx"),
             )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
+            self._emit_post_call_err_check(
+                getattr(expr, "span", None),
+                release_on_error=(obj,) if self._owned_release_needed(obj, expr.obj) else (),
+            )
             result = marshal.marshal_from_object(
                 self.builder,
                 self.module,
@@ -938,7 +946,7 @@ class SubscriptLoweringMixin:
         # Its key is a Python object, not a sequence's machine-sized index:
         # the object boundary also emits exact integer expressions in modules
         # that use extern/scaffold scalar lanes (for example, 1 << 70).
-        key_obj = self._emit_subscript_key_object(expr.idx)
+        key_obj = self._emit_index_beside_receiver(expr, obj)
         release_key = self._owned_release_needed(key_obj, expr.idx)
         release_receiver = self._owned_release_needed(obj, expr.obj)
         release_on_error = tuple(
@@ -960,6 +968,35 @@ class SubscriptLoweringMixin:
                 self._gc_release_if_owned(key_obj, expr.idx)
             self._gc_release_if_owned(obj, expr.obj)
         return result
+
+    def _emit_index_beside_receiver(self, expr: Subscript, obj: ir.Value, as_i64: bool = False) -> ir.Value:
+        """The index of ``expr``, releasing an owned receiver if it raises."""
+        if isinstance(expr.idx, PLAIN_OPERANDS) or not self._owned_release_needed(obj, expr.obj):
+            if as_i64:
+                return self._emit_index_expr_as_i64(expr.idx)
+            return self._emit_subscript_key_object(expr.idx)
+        previous_target = self._current_try_err_block()
+        previous_cpy_cleanup = getattr(self, "_cpy_operand_cleanup_block", None)
+        target = previous_target
+        if target is None:
+            target = self._ensure_fn_err_exit()
+        cleanup = self._make_cpy_operand_cleanup_block(
+            (), (), target, "subscript.receiver.cleanup", ((obj, True),),
+        )
+        cpy_cleanup = cleanup
+        if previous_cpy_cleanup is not None and previous_cpy_cleanup is not target:
+            cpy_cleanup = self._make_cpy_operand_cleanup_block(
+                (), (), previous_cpy_cleanup, "subscript.receiver.cpy.cleanup", ((obj, True),),
+            )
+        self._try_err_block = cleanup
+        self._cpy_operand_cleanup_block = cpy_cleanup
+        try:
+            if as_i64:
+                return self._emit_index_expr_as_i64(expr.idx)
+            return self._emit_subscript_key_object(expr.idx)
+        finally:
+            self._try_err_block = previous_target
+            self._cpy_operand_cleanup_block = previous_cpy_cleanup
 
     def _emit_subscript_key_object(self, expr: Expr) -> ir.Value:
         valueclass_payload = self._maybe_emit_valueclass_constructor_payload(
