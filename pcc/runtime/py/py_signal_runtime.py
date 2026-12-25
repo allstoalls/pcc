@@ -14,6 +14,8 @@ from pcc.unsafe import (
     atomic_load_i32,
     atomic_rmw_i32,
     atomic_rmw_i64,
+    atomic_store_i32,
+    atomic_store_i64,
     define_global_i32,
     define_global_ptr_null,
     define_thread_local_i32,
@@ -57,6 +59,15 @@ def py_signal_mark_main_thread() -> None:
     store_i32(global_addr("pcc_signal_main_thread"), 0, 1)
     pcc_signal_set_disposition(13, 1)  # SIGPIPE
     pcc_signal_set_disposition(25, 1)  # SIGXFSZ
+
+
+@c_abi_export("py_signal_after_fork")
+def py_signal_after_fork() -> None:
+    """In the new process of a fork the calling thread is the main one. What
+    arrived before the fork is for the old process."""
+    store_i32(global_addr("pcc_signal_main_thread"), 0, 1)
+    atomic_store_i32(global_addr("pcc_signal_pending"), 0, 0, "release")
+    atomic_store_i64(global_addr("pcc_signal_arrived"), 0, 0, "release")
 
 
 @c_abi_export("py_signal_on_main_thread")

@@ -357,6 +357,15 @@ def part(w: World, t: Nat) -> World:
     return Threads(w.stop, w.requested, w.owner, w.depth, w.epoch, w.parked, w.exited, monus(w.live, 1), w.next, moved(w, t, Away()))
 
 
+def only(t: Nat) -> Fn[Nat, Status]:
+    return setting(lambda _: Away(), t, Running())
+
+
+def fork(w: World) -> World:
+    """The new process of a fork. The thread that held the world is its only one."""
+    return Threads(False, False, 0, 0, w.epoch, 0, 0, 1, w.next, only(w.owner))
+
+
 def in_blocking(w: World) -> Fn[Nat, Nat]:
     return lambda t: outside(w.status(t))
 

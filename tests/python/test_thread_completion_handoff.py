@@ -236,3 +236,32 @@ def test_detacher_contending_final_raw_lock_owns_completed_handle():
     assert model.freed == model.allocated
     assert [owner for pointer, owner in model.disposals if pointer == handle] == ["detacher"]
     assert [owner for pointer, owner in model.disposals if pointer == state_lock] == ["detacher"]
+
+
+@pytest.mark.parametrize("ending", ["join", "detach"])
+def test_a_thread_that_a_fork_left_behind_ends_at_once(ending):
+    """The thread never runs its tail here, so whoever asks frees its handle
+    and waits for nothing."""
+    model = KernelModel()
+    model.namespace["pthread_join"] = lambda *arguments: pytest.fail("joined a thread of the other process")
+    assert model.start() == 0
+    handle = model.load("out", 0)
+    model.store("pcc_fork_generation_py", 0, 1)
+    model.store("pcc_fork_survivor_thread_id_py", 0, 5)
+    assert model.namespace["pcc_thread_vanished"](handle) == 1
+    if ending == "join":
+        assert model.namespace["pcc_thread_join"](handle, None) == 0
+    else:
+        model.namespace["pcc_thread_detach"](handle)
+    # What the thread was started with is its own.
+    assert model.allocated - model.freed == {model.start_record}
+
+
+def test_the_thread_that_forked_is_still_there():
+    model = KernelModel()
+    assert model.start() == 0
+    handle = model.load("out", 0)
+    model.store(handle, model.namespace["_HANDLE_THREAD_ID"], 5)
+    model.store("pcc_fork_generation_py", 0, 1)
+    model.store("pcc_fork_survivor_thread_id_py", 0, 5)
+    assert model.namespace["pcc_thread_vanished"](handle) == 0

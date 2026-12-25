@@ -10,7 +10,6 @@ Differences:
 - Direct calls such as ``threading.Event()`` make the runtime's own objects,
   which can also park a virtual thread. The classes below are their types;
   they serve subclasses and calls through another name.
-- ``os.fork`` requires that no other thread runs.
 - Trace and profile functions get events only from source that ``exec()``
   runs; in a program without such source, setting one raises
   NotImplementedError.
@@ -643,8 +642,8 @@ class Event:
 
     def _at_fork_reinit(self):
         # Private method called by Thread._after_fork()
-        # The runtime's own object has no _cond. Its lock is free, because
-        # fork() runs while there is one thread.
+        # The runtime's own object has no _cond. Its lock is one of the
+        # runtime's, which are free in a new process.
         cond = getattr(self, '_cond', None)
         if cond is not None:
             cond._at_fork_reinit()

@@ -19,7 +19,7 @@ that bring them back.
 | `builtins` | finite port | Live module namespace with core constants, callable values and type objects for dynamic attribute lookup; the builtins that `site` adds (`_pcc_site`, `_pcc_site_texts`) |
 | `sys` | partial | everything but the frames and exceptions of other threads and the allocator's statistics. `meta_path`, `path_hooks` and `path_importer_cache` are there in a program that names one of them (`_imp`). `settrace`, `setprofile`, `sys.monitoring` and `call_tracing` see the source that `exec` runs; compiled code gives no events, and a program without `compile`, `eval` or `exec` gets `NotImplementedError` (`_pcc_watch`). Lazy import modes, asyncgen hooks and coroutine origins can be asked for and switched off; switching one on raises `NotImplementedError` (`_sys_tools`). Programs link these when they name them |
 | `compile`, `eval`, `exec` | port | `_pcc_eval` parses (`_ast_parser`), compiles (`_pcc_symbols`, `_pcc_compile`) and runs source text with CPython's modes, flags, `optimize`, warnings and SyntaxErrors; `_pcc_frames` gives frames and tracebacks of the running source, `_pcc_watch` its trace, profile and monitoring events, `_pcc_jumps` a debugger's jumps. `_pcc_tree` checks and copies an `ast` tree that `compile` gets and folds the constants of an optimized one. The module's docstring lists what is missing |
-| `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). `fork` raises `RuntimeError` while other threads run. |
+| `os` | port | CPython 3.15's `Lib/os.py` over `posix`. `spawnv` and `popen` start their program in the runtime and do not import `subprocess`. A program holds the rare parts (`_os_programs`, `_os_fwalk`, `_os_generic`) when it may name one of their functions ([rule](../frontends/python/pipeline_os_links.py)). |
 | `posix` | port | CPython's `posixmodule.c` in Python over numbered system calls (`_posixcall`), with the names and values of macOS (`_posix_darwin`) or Linux (`_posix_linux`). `_posix_system` and `_posix_programs` are linked like the rare parts of `os`. No `extern` of a C library on Linux. |
 | `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
 | `errno` | complete | CPython's names and numbers for macOS, Linux and Windows |
@@ -86,7 +86,7 @@ that bring them back.
 | `resource` | port | macOS and Linux, with `prlimit` on Linux |
 | `fcntl`, `termios` | port | macOS and Linux |
 | `tty`, `pty` | CPython's file | see `unchanged_modules.README.md`; macOS and Linux |
-| `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`, which needs a program with one thread. |
+| `_posixsubprocess` | port | `fork_exec` for macOS and Linux. The child runs no Python code unless there is a `preexec_fn`. |
 | `select`, `selectors` | port | `select` is Modules/selectmodule.c in Python over system calls: `select`, `poll` and `kqueue` on macOS, `select`, `poll` and `epoll` on Linux, `select` on Windows. `selectors` is CPython's file |
 | `subprocess`, `tempfile` | CPython's file | see `unchanged_modules.README.md`. `subprocess` runs over `_posixsubprocess`; on Windows a smaller module of pcc's (`_subprocess_windows`) stands in for it, because there is no `_winapi` |
 | `zoneinfo`, `_zoneinfo` | CPython's files | see `unchanged_modules.README.md`. `_zoneinfo` gives the class the texts of CPython's C module |
@@ -95,7 +95,7 @@ that bring them back.
 | `email` | CPython's files | see `unchanged_modules.README.md` |
 | `_uuid` | port | Modules/_uuidmodule.c in Python over macOS's libSystem |
 | `mmap` | port | Modules/mmapmodule.c in Python; macOS and Linux |
-| `multiprocessing` | CPython's files | see `unchanged_modules.README.md`. A process that it starts with `spawn` or `forkserver` is the program itself with a command to do. `fork` works while the program has one thread, which `Queue` and `Pool` end; macOS and Linux |
+| `multiprocessing` | CPython's files | see `unchanged_modules.README.md`. A process that it starts with `spawn` or `forkserver` is the program itself with a command to do. macOS and Linux |
 | `_multiprocessing`, `_posixshmem` | port | Modules/_multiprocessing/semaphore.c and posixshmem.c in Python over the named semaphores and shared memory of the system; macOS and Linux. On Windows both raise `ImportError` |
 | `faulthandler` | port | macOS and Linux; on Windows only `dump_traceback` and `dump_traceback_later`. A handler and the watching thread write the frames of compiled functions. The C stack is not written: the text is that of a CPython without `backtrace()`. |
 | `tracemalloc`, `_tracemalloc` | port | CPython's file, see `unchanged_modules.README.md`, over the runtime's allocator. The sizes are those asked for, of every block given to the program and to the runtime since `start()`: objects and what lists, dicts and the like keep outside of them. Memory that a system library allocates is not counted. The numbers differ from CPython's, whose objects have other sizes. |

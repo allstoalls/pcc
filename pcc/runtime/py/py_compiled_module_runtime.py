@@ -324,11 +324,7 @@ def _claim_import(node) -> int:
     """1 runs the initializer, 0 re-enters, 2 sees a circular import, -1 fails."""
     if ptr_is_null(node) or atomic_load_i64(node, _INIT_COMPLETE, "acquire") != 0:
         return 0
-    current: int = py_virtual_thread_current_identity()
-    if current != 0:
-        current = 0 - current
-    else:
-        current = pcc_current_thread_id()
+    current: int = _import_identity()
     mutex = global_load_ptr("pcc_compiled_import_mutex")
     if current == 0 or pcc_mutex_lock(mutex) != 0:
         return -1
@@ -359,6 +355,24 @@ def _finish_import_claim(node) -> None:
         atomic_store_i64(node, _INIT_COMPLETE, 1, "release")
     pcc_cond_broadcast(global_load_ptr("pcc_compiled_import_changed"))
     pcc_mutex_unlock(mutex)
+
+
+def _import_identity() -> int:
+    current: int = py_virtual_thread_current_identity()
+    return 0 - current if current != 0 else pcc_current_thread_id()
+
+
+@c_abi_export("py_compiled_imports_after_fork")
+def py_compiled_imports_after_fork() -> None:
+    """In the new process of a fork: an import that another thread was running
+    begins again when it is asked for, because that thread is not here."""
+    current: int = _import_identity()
+    global_store_ptr("pcc_compiled_import_waiters", null())
+    node = global_load_ptr("pcc_compiled_module_inits")
+    while not ptr_is_null(node):
+        if load_i64(node, _INIT_OWNER) != current:
+            store_i64(node, _INIT_OWNER, 0)
+        node = load_ptr(node, 24)
 
 
 def _run_compiled_module_init(node, again: int) -> int:

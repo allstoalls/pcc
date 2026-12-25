@@ -20,6 +20,7 @@ _lock_acquire = extern("py_threading_lock_acquire_args", (c_obj, c_obj, c_obj), 
 _lock_release = extern("py_threading_lock_release", (c_obj,), c_int64)
 _rlock_release = extern("py_threading_rlock_release", (c_obj,), c_int64)
 _lock_locked = extern("py_threading_lock_locked", (c_obj,), c_int64)
+_lock_reinit = extern("py_threading_lock_reinit", (c_obj,), c_int64)
 _state_key = extern("py_threading_state_key", (), c_int64)
 _event_new = extern("py_threading_event_new", (), c_obj)
 _event_wait = extern("py_threading_event_wait", (c_ptr,), c_int64)
@@ -157,9 +158,7 @@ class lock:
         return f"<{'locked' if self.locked() else 'unlocked'} _thread.lock object at {hex(id(self))}>"
 
     def _at_fork_reinit(self, /):
-        # fork() runs while there is one thread.
-        if self.locked():
-            self.release()
+        _lock_reinit(self)
 
 
 class RLock:
@@ -249,9 +248,7 @@ class RLock:
             self.acquire()
 
     def _at_fork_reinit(self, /):
-        # fork() runs while there is one thread.
-        for _ in range(self._recursion_count()):
-            self.release()
+        _lock_reinit(_native_rlock(self))
 
 
 def _native_rlock(lock):
@@ -547,6 +544,16 @@ def exit():
 
 
 exit_thread = exit
+
+
+def _after_fork():
+    """In the new process of a fork, which has the calling thread alone."""
+    global _handles_lock, _main_ident
+    _handles_lock = _lock_new()  # another thread may have held it
+    _main_ident = get_ident()
+    for ident in list(_thread_states):
+        if ident != _main_ident:
+            _end_thread_locals(ident)
 
 
 def _count():

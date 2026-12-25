@@ -22,9 +22,8 @@ because that is what a program sees.
 - `ssl` and `sslproto` are imported by the first use of TLS, because `import
   ssl` takes as long as the rest of the package.
 - The loop learns of a child's end from the kernel (`EVFILT_PROC` or a pidfd)
-  or, without either, looks every few milliseconds. `preexec_fn` needs a process
-  with one thread, as `os.fork()` does, so it fails once the default executor
-  has run. Windows has no child processes and pipes here yet.
+  or, without either, looks every few milliseconds. Windows has no child
+  processes and pipes here yet.
 - `../_pcc_vthread_loop.py` has the loop that runs in a virtual thread, an
   extension of pcc; see `docs/virtual-threads.md`. `events.py`, `runners.py`
   and `tasks.py` keep the running loop, the current task and the current
