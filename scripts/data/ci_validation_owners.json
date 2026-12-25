@@ -4485,6 +4485,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_half_storage.py::test_programs_run_natively_with_owned_compile_assemble_and_link[arm-neon-scalar-types]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_half_storage.py::test_programs_run_natively_with_owned_compile_assemble_and_link[calls-classes-and-templates]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5256,6 +5263,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constexpr-constructors-at-run-time]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mem_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[injected-names-of-bases]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -6670,6 +6684,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-templates-with-assertions-and-expression-arguments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_signature_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[decltype-of-values]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

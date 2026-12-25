@@ -418,11 +418,13 @@ class _Reader:
         from pcc.frontends.cpp.parser import _KEYWORDS
         tokens = self.tokens
         self.class_template_id = False
-        if tokens[index].value == "decltype" and (len(self.parser.signature_parameters or ()) > 2
-                                                  or self.parser.encoding_signature):
-            self.needs_arguments = True
+        if tokens[index].value == "decltype":
             from pcc.frontends.cpp.retained_templates import attribute_end
-            return attribute_end(tokens, index), 0
+            end = attribute_end(tokens, index)
+            if (len(self.parser.signature_parameters or ()) > 2 or self.parser.encoding_signature
+                    or any(self._parameter(position) is not None for position in range(index, end))):
+                self.needs_arguments = True
+                return end, 0
         typename = tokens[index].value == "typename"
         index += typename
         parameter, depth, position = None, 0, (self._separator(index), 0)

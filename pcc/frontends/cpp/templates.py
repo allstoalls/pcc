@@ -473,6 +473,27 @@ def _deduce_array(formal, actual, bindings, explicit_count, exact):
     return _deduce_type_pattern(element, inner, bindings, explicit_count, True)
 
 
+def _named_by_tokens(dtype):
+    """The positions of the template parameters in the types that keep their tokens."""
+    dtype = _innermost(dtype)
+    if getattr(dtype, 'cpp_retained_type', False):
+        return dtype.named
+    if getattr(dtype, 'cpp_template_id_pattern', False):
+        return frozenset().union(*map(_named_by_tokens, dtype.arguments))
+    return frozenset()
+
+
+def _deduces_nothing(dtype):
+    """[temp.deduct.call]/4: a parameter with only non-deduced contexts takes any argument that converts to it."""
+    dtype = _innermost(dtype)
+    if getattr(dtype, 'cpp_retained_type', False):
+        return True
+    return (getattr(dtype, 'cpp_template_id_pattern', False) and getattr(dtype.symbol, 'template_parameter', None) is None
+            and bool(_named_by_tokens(dtype))
+            and all(getattr(argument, 'cpp_retained_argument', False) or not dependent(argument)
+                    or _deduces_nothing(argument) for argument in dtype.arguments))
+
+
 def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
     """Match one supported type pattern, not arbitrary value expressions.
 
@@ -534,11 +555,8 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
         if len(formal.arguments) != len(actual_arguments):
             return False
         for position, (parameter, argument) in enumerate(zip(formal.arguments, actual_arguments)):
-            if getattr(parameter, 'cpp_retained_argument', False):
-                continue  # [temp.deduct.type]/5.4: the call checks the substituted type.
-            if getattr(parameter, 'cpp_retained_type', False):
-                raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
-                                    'deducing from a template argument of this type is not implemented', parameter.coord)
+            if getattr(parameter, 'cpp_retained_argument', False) or getattr(parameter, 'cpp_retained_type', False):
+                continue  # [temp.deduct.type]/5.2,5.4: the call checks the substituted type.
             if getattr(parameter, 'cpp_omitted_default', False):
                 if not same_type(parameter.value(tuple(actual_arguments[:position])), argument):
                     return False
@@ -680,8 +698,8 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             continue
         if getattr(_innermost(parameter), 'cpp_template_member_type_pattern', False):
             continue  # [temp.deduct.type]/5: a nested-name-specifier is not deduced.
-        if getattr(_innermost(parameter), 'cpp_retained_type', False):
-            named_only |= _innermost(parameter).named
+        named_only |= _named_by_tokens(parameter)
+        if _deduces_nothing(parameter):
             continue
         if getattr(argument, 'cpp_braced_list', False):
             from pcc.frontends.cpp.braced_lists import deduction_pairs

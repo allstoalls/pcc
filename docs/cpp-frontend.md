@@ -244,8 +244,9 @@ compare 37 forms with the names of a C++17 reference. An expression without an
 encoding is diagnosed. An internal function gets a private name.
 
 The same holds for `V<T, N / 2>`, an expression inside the template-id of a
-parameter, for `V<T>` where the omitted default argument depends on `T`, and
-for a trailing `-> decltype(a == b)`. Deduction uses the other parameters. The
+parameter, for `V<T>` where the omitted default argument depends on `T`, for
+`decltype(T() * U())` as a type or a template argument, and for a trailing
+`-> decltype(a == b)`. Deduction uses the other parameters. The
 expression is then bound for the specialization, with the function parameters in
 scope for `decltype`, and must give the argument's type. Operands that are
 invalid there remove the candidate. The
@@ -951,7 +952,10 @@ A mem-initializer can be a braced list, for a member, a member array of scalars
 or the base. A constructor can delegate to another one of its class; an exception
 in its own body then destroys the object (`mem_initializers.py`). A `constexpr`
 constructor that delegates is diagnosed
-([mem-initializer tests](../tests/cpp/test_cpp_mem_initializers.py)).
+([mem-initializer tests](../tests/cpp/test_cpp_mem_initializers.py)). A derived
+class finds the injected-class-name of its base, so `Id(c)` can initialize the
+base `Id<crc, long>`. Where bases are several specializations of one template,
+the name needs its arguments.
 
 Parameters, results and locals can be rvalue references (`references.py`). They
 bind to an xvalue or to a temporary, which a local reference keeps for its
@@ -1344,7 +1348,8 @@ such as `[[nodiscard]]`, `[[maybe_unused]]` and C++20's `[[likely]]`, are accept
 wherever they can stand, without the warnings that they recommend. `__fp16` is the [binary16 storage type](../tests/cpp/test_cpp_half_storage.py)
 of AArch64 targets: a distinct type that each operation promotes to `float`. pcc
 rejects two calling forms that can leave the object: a class of one to four such
-members by value, and such an argument on the macOS stack.
+members by value, and such an argument on the macOS stack. `<arm_neon.h>` has
+only the scalar types `float16_t`, `float32_t` and `float64_t`.
 
 The owned `<limits>`, `<cfloat>` and `<float.h>` take every value from the
 target ([tests](../tests/cpp/test_cpp_limits_headers.py)). `__builtin_huge_val`,

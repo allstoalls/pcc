@@ -13,8 +13,9 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 INCLUDE = Path(__file__).resolve().parents[2] / 'pcc' / 'frontends' / 'cpp' / 'include'
 HEADERS = tuple(sorted(path.name for path in INCLUDE.iterdir()
                        if path.is_file() and not path.name.startswith('__pcc_')))
-# <variant> passes std::monostate by value, which this target does not implement.
-MISSING = {'aarch64-unknown-linux-gnu': ('variant',)}
+# <variant> passes std::monostate by value, which arm64 Linux does not implement.
+# <arm_neon.h> has an #error for other architectures.
+MISSING = {'aarch64-unknown-linux-gnu': ('variant',), 'x86_64-unknown-linux-gnu': ('arm_neon.h',)}
 
 
 def parse(names, target, standard):
@@ -32,5 +33,5 @@ def test_every_header_is_accepted_together(target, standard):
 def test_missing_headers_stay_diagnosed():
     for target, names in MISSING.items():
         for name in names:
-            with pytest.raises(CppDiagnostic):
+            with pytest.raises((CppDiagnostic, RuntimeError)):
                 parse([name], target, 'c++20')

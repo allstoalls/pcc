@@ -9,6 +9,9 @@
 #ifndef _PCC_CXX_CMATH
 #define _PCC_CXX_CMATH
 #include "__pcc_abs.h"
+#ifndef _WIN32 // The member functions of numeric_limits need COMDAT sections there.
+#include <limits> // Not required by the standard. Programs that specialize numeric_limits rely on it.
+#endif
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) type name(type);
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) type name(type, second);

@@ -50,6 +50,25 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('injected-names-of-bases', 82070799, r'''
+template <class D, class U> struct Id { U v; constexpr explicit Id(U u) : v(u) {} constexpr U id() const { return v; } };
+struct Crc final : Id<Crc, unsigned long> { constexpr Crc(unsigned long c) : Id(c) {} constexpr unsigned long sum() const { return Id::id() + this->Id::v; } };
+struct B { int b = 1; };
+namespace n { template <class T> struct B { T t = 7; B(T a) : t(a) {} B() {} static int size() { return sizeof(T); } }; struct P { int p; P(int a) : p(a) {} }; }
+struct Two : n::B<int>, n::B<long> { Two() : B<int>(1), B<long>(2) {} int sum() { return B<int>::t * 10 + B<long>::t + B<long>::size(); } };
+struct Mixed : n::B<char>, n::P { Mixed() : B{5}, P(6) {} B *self() { return this; } int both() { return P::p * 10 + B::size() + B<char>(4).t; } };
+struct Hides : n::B<int> { int f() { B x; return x.t; } int g() { ::B y; return y.b; } };
+struct Member : n::B<int> { int B = 3; int f() { return B; } };
+struct Far : Hides { int f() { B<short> x(4); B y(5); return x.t * 10 + y.t + B::t; } };
+template <class T> struct Derived : n::B<int> { T u; Derived(T a) : B(3), u(a) {} int f() { return B::t * 10 + u; } };
+int cpp_test_entry() {
+    static_assert(Crc(20).sum() == 40, "");
+    Two two; Mixed mixed; int result = Crc(4).sum() * 100 + two.sum();
+    result = result * 100 + mixed.self()->t + mixed.both();
+    result = result * 100 + Hides().f() * 10 + Hides().g();
+    return result * 10 + Member().f() + Far().f() + Derived<long>(4).f();
+}
+'''),
 )
 INVALID = (
     'struct S { int n; S() : S(1), n(2) {} S(int) {} };',

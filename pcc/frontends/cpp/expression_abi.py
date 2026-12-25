@@ -133,7 +133,7 @@ def _expression_of(kept):
         tokens = kept.tokens
         if is_decltype(kept):
             from pcc.frontends.cpp.retained_templates import attribute_end
-            tokens = tokens[1:]
+            tokens = tokens[2:-1]  # `(T())` with its parentheses would be a cast to a function type.
             if attribute_end(kept.tokens, 0) != len(kept.tokens):
                 _unsupported(kept.coord, "the symbol name of a member type of this decltype is not implemented")
         kept.encoding = _read(kept.parser, tokens, signature_scope(kept), kept.parameters, kept.serial,
@@ -143,8 +143,7 @@ def _expression_of(kept):
 
 def encode_decltype(kept, substitutions):
     node = _expression_of(kept)
-    inner = kept.tokens[2].value != "(" or not node.parenthesized
-    code = "Dt" if inner and node.kind in ("name", "member", "operand") else "DT"
+    code = "Dt" if not node.parenthesized and node.kind in ("name", "member", "operand") else "DT"
     return code + _encode(node, substitutions) + "E"
 
 

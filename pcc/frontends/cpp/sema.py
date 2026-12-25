@@ -354,8 +354,10 @@ class Scope:
                 class_type = getattr(scope, "class_type", None)
                 definition = getattr(class_type, "definition", None)
                 if definition is not None and definition.bases:
-                    from pcc.frontends.cpp.inheritance import visible_member
+                    from pcc.frontends.cpp.inheritance import injected_base, visible_member
                     direct = visible_member(definition, name)
+                    if direct is None:
+                        direct = injected_base(definition, name, coord)
                 if getattr(class_type, "cpp_class_pattern", False) and class_type.bases:
                     from pcc.frontends.cpp.base_graph import find_member
                     if find_member(class_type.bases[0].dtype, name)[0] is not None:

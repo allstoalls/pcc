@@ -272,6 +272,11 @@ def _signature_ahead(parser, parameters):
             continue
         if tokens[index].kind == "EOF" or not depth and value in (";", "{"):
             break
+        if value == "decltype":
+            specifiers.add("typename")
+            if opening is None:  # Its parentheses are not the declarator's.
+                index = attribute_end(tokens, index)
+                continue
         if value == "<" and opening is None and index >= list_end and names_template(parser, index - 1):
             list_end = arguments_end(parser, index, parameters)
             named = named_symbol(parser, index - 1)
