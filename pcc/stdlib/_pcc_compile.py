@@ -168,6 +168,8 @@ FAKE_GLOBALS = 107
 BIND_READER = 108
 LAZY_IMPORT = 109
 CONVERT = 110
+MAKE_INTERPOLATION = 111
+MAKE_TEMPLATE = 112
 
 _LEAVE = (JUMP, RETURN, RAISE, RERAISE)
 
@@ -1145,7 +1147,12 @@ class _Compiler:
 
     def begin_annotations(self, node):
         self.unit.argument_counts = (1, 1, 0)
+        with_values = _Label()
         self.emit(FAKE_GLOBALS, 0, node)
+        self.jump(JUMP_IF_FALSE, with_values, node)
+        self.emit(LOAD_FAST, 0, node)
+        self.emit(RETURN, 0, node)
+        self.mark(with_values)
 
     def end_annotations(self, node, flags):
         self.emit(RETURN, 0, node)
@@ -2064,7 +2071,8 @@ class _Compiler:
             self.mark(end)
         elif kind is ast.JoinedStr:
             self.expressions(node.values)
-            self.emit(JOIN, len(node.values), node)
+            if len(node.values) != 1:
+                self.emit(JOIN, len(node.values), node)
         elif kind is ast.FormattedValue:
             self.expression(node.value)
             if node.conversion != -1:
@@ -2114,9 +2122,45 @@ class _Compiler:
         elif kind is ast.Starred:
             self.fail("can't use starred expression here", node)
         elif kind is ast.TemplateStr:
-            unsupported("template strings")
+            self.template(node)
+        elif kind is ast.Interpolation:
+            self.expression(node.value)
+            if node.format_spec is not None:
+                self.expression(node.format_spec)
+            if node.conversion not in (-1, 115, 114, 97):
+                raise SystemError("Unrecognized conversion character " + str(node.conversion))
+            self.emit(MAKE_INTERPOLATION, (
+                node.str, None if node.conversion == -1 else chr(node.conversion),
+                node.format_spec is not None), node)
         else:
             raise SystemError("unknown expression " + kind.__name__)
+
+    def template(self, node):
+        """The strings of ``t"..."``, an empty one between two interpolations,
+        then the interpolations."""
+        strings = 0
+        after_string = False
+        for value in node.values:
+            if type(value) is ast.Interpolation:
+                if not after_string:
+                    self.constant("", node)
+                    strings += 1
+                after_string = False
+            else:
+                self.expression(value)
+                strings += 1
+                after_string = True
+        if not after_string:
+            self.constant("", node)
+            strings += 1
+        self.emit(BUILD_TUPLE, strings, node)
+        count = 0
+        for value in node.values:
+            if type(value) is ast.Interpolation:
+                self.expression(value)
+                count += 1
+        self.emit(BUILD_TUPLE, count, node)
+        self.emit(MAKE_TEMPLATE, 0, node)
 
     def jump_if(self, node, label, wanted):
         """Jump to ``label`` if the truth of ``node`` is ``wanted``."""
@@ -2959,10 +3003,6 @@ def _number(node):
     if type(node) is ast.Constant and type(node.value) in (int, float, complex):
         return node.value
     return None
-
-
-def unsupported(what):
-    raise NotImplementedError("compile(), eval() and exec() do not support " + what + " yet")
 
 
 def compile_tree(tree, filename, flags, optimize, warn):

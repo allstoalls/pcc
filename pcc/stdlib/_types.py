@@ -7,7 +7,7 @@ the file: their names only answer isinstance() and repr().
 from __future__ import annotations
 
 import _pcc_type_alias as _alias
-from _namespace import SimpleNamespace, give_module_constructor
+from _namespace import SimpleNamespace, give_module_constructor as _give_module_constructor
 from _pcc_async import async_generator as AsyncGeneratorType
 from _pcc_type_alias import GenericAlias, Union as UnionType
 
@@ -51,7 +51,7 @@ _add_class_method(MappingProxyType, "__class_getitem__", classmethod(GenericAlia
 # without calling it; a program's own ``ModuleType(name)`` runs the
 # initializer.
 ModuleType = type(_alias)
-give_module_constructor(ModuleType)
+_give_module_constructor(ModuleType)
 
 # --- code ---------------------------------------------------------------------
 

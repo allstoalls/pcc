@@ -2150,6 +2150,7 @@ def test_valueclass_attribute_payload_missing_publication_fails_closed(monkeypat
     host = SimpleNamespace(
         _maybe_emit_valueclass_constructor_payload=lambda actual, expr: None,
         _emit_expr_keeping_object=lambda expr: value,
+        _int_expr_needs_exact_object_boundary=lambda expr: False,
         _is_valueclass_payload_type=lambda actual: actual is ty,
         _new_slot_call_root=lambda label: root,
         _current_try_err_block=lambda: old_error,

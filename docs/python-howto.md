@@ -83,10 +83,9 @@ name of a field answers for that field, also when it is added later.
 `@dataclass(frozen=True)` installs both methods, so a store from outside the
 class raises `dataclasses.FrozenInstanceError` too.
 
-`typing` is resolved at compile time. A `TypeAlias` and a class statement
-deriving from `TypedDict` name typing forms for annotations and bind no
-run-time value: reading one as a value, such as calling a `TypedDict` class
-to build a dict, is a compile-time error.
+The names of `typing` are resolved at compile time to objects like CPython's.
+A `TypeAlias` is its value, and calling a `TypedDict` class makes a dict.
+Source that `exec` runs can import `typing` if the program imports it too.
 `float`, `bool` and `frozenset` parameters and the fields a dataclass
 `__init__` takes are not checked yet.
 

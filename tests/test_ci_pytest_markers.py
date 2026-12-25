@@ -364,8 +364,8 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert not (gate.ROOT / '.github/workflows/pytest-markers.yml').exists()
     assert 'workflow_run:' not in workflow and 'pull_request_target:' not in workflow
     marker_fields = {
-        'needs': '[ci-plan, other-platform-native-wheel, pcc1-package-parity]',
-        'if': "${{ !cancelled() && needs.ci-plan.result == 'success' }}",
+        'needs': '[ci-plan, other-platform-native-wheel, pcc1-package-parity, pytest-stage1-prerequisites]',
+        'if': "${{ !cancelled() && needs.ci-plan.result == 'success' && !(needs.pytest-stage1-prerequisites.result == 'success' && needs.pytest-stage1-prerequisites.outputs.jobs == '[]') }}",
     }
 
     def marker_job(text):
@@ -402,7 +402,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         'GIT_CONFIG_VALUE_1': 'lf',
     }
     assert 'contents: read' in job and 'actions: read' in job
-    assert 'include: ${{ fromJSON(needs.ci-plan.outputs.jobs) }}' in job
+    assert "include: ${{ fromJSON(needs.pytest-stage1-prerequisites.result == 'success' && needs.pytest-stage1-prerequisites.outputs.jobs || needs.ci-plan.outputs.jobs) }}" in job
     assert 'runs-on: ${{ matrix.runner }}' in job
     # ``uv run pcc`` in a test needs the installed command, not the checkout's directory.
     assert '        run: uv sync --frozen --dev\n' in job and '--collect-only' not in job
@@ -429,7 +429,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         'shared-source-validation', 'numpy-source-frontier', 'orjson-source-frontier', 'cpp17',
         'source-platform-validation', 'source-platform-native-validation', 'source-platform-coverage',
     }
-    report_jobs = {'numpy-private-config-frontier'}
+    report_jobs = {'numpy-private-config-frontier', 'pytest-stage1-prerequisites'}
 
     def assert_job_inventory(text):
         job_ids = re.findall(r'^  ([a-z][a-z0-9-]*):$', text.split('jobs:\n', 1)[1], re.M)

@@ -4,11 +4,18 @@ These files are CPython 3.15.3's own. What CPython writes in C below them is
 a Python port here: `_codecs`, `_multibytecodec` and the `_codecs_*` modules
 of the East Asian codecs, `binascii`, `unicodedata`, `_weakref`, `_hashlib`,
 `_blake2` and the `_md5`, `_sha1`, `_sha2` and `_sha3` modules, `zlib`,
-`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl`, `_scproxy` and `select`.
+`_bz2`, `_lzma`, `_zstd`, `_socket`, `_ssl`, `_scproxy`, `select` and
+`pyexpat`.
 `hashlib` itself is pcc's, because CPython's writes functions with `exec`. A
 program that only uses a single-byte codec holds its table (`_codec_tables`,
 `_codec_fallback`); the codec's `encodings.<name>` module is for a program
 that imports it.
+
+`_elementtree` is not ported, so `xml.etree.ElementTree` keeps its own Python
+classes, as in a CPython without that module. A program can see this in the
+texts of some errors, in `Element.keys()` and `items()`, which return views
+where the C class returns lists, in an `Element` that takes any attribute, and
+in `TreeBuilder.close()`, which refuses a tree without an element.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -79,6 +86,7 @@ that imports it.
 | `Lib/pickletools.py` | 95082 | `6f8b8bdd681d07e3d27add2d92e13d5b49492232d4c110fe8d64265226480d94` |
 | `Lib/pkgutil.py` | 16578 | `5df90db7c9682e3738e2b63cf105628d740fb8a461d15c90f8da3e2bbd224fc0` |
 | `Lib/platform.py` | 46704 | `6eea3ae748e936f61d298469b77086c07c0387117809f4864dfd48002648463c` |
+| `Lib/plistlib.py` | 30372 | `3ce0261737a709d18cfb9575918b1aeded331ce6e5268116dedeade044c6c581` |
 | `Lib/poplib.py` | 14727 | `a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f` |
 | `Lib/pprint.py` | 35949 | `fa053614940cf0021d688cf30bef1cdf6bd571887340931cea98b0ab3824f0fa` |
 | `Lib/profile.py` | 23347 | `81cacb01915af5ae1d7162c9d40031bbce2d273044bb02cb3e457149fca0c0e4` |
@@ -354,6 +362,11 @@ that imports it.
 | `Lib/wsgiref/types.py` | 1717 | `ba66d30ce511a88eba9b809616c51e12bf89c67972102e7d976b18557f7a6387` |
 | `Lib/wsgiref/util.py` | 5489 | `c38778f289f859523d703f8fcf9dd56647448c235dda439c17b32c33b0222f28` |
 | `Lib/wsgiref/validate.py` | 15036 | `4132f87dcf11a332f6ec5b051e68e59ff493dd6fdcc4f716ea72373734977a0a` |
+| `Lib/xml/__init__.py` | 612 | `2bc39585f90699558cbc6f4123d52980faaedb227f676628ee5c4299e94e5b98` |
+| `Lib/xml/utils.py` | 1245 | `952f92abc95dbfe329d6353676985d166333c8a6357fc8c50b3dffc3a13e1471` |
+| `Lib/xmlrpc/__init__.py` | 38 | `87ad5c8954dd56fbbca04517bf87477ff4dce575170c7dd1281d7ef1f4214ac8` |
+| `Lib/xmlrpc/client.py` | 48569 | `ca052dc6dc70af60518c94cfaeaf9b3dfcc7d82629d0323e0417fba40839978b` |
+| `Lib/xmlrpc/server.py` | 36842 | `56a5fd432aaab78c2b369d60daf6dc1934ccd9a93182c68e70252911c0604d58` |
 | `Lib/zipfile/__init__.py` | 92928 | `210a63aaad3105c3c8d22cbe4abd6690407f3f9e220ab01eba232436a7394316` |
 | `Lib/zipfile/__main__.py` | 58 | `e418cdbb27adf0063e3cec28179ac6b7bdb6ac743bb49d157f450551fcf38be2` |
 | `Lib/zoneinfo/__init__.py` | 917 | `9091c902b8d0385f835e9d393017f03b68f92fae7cbe1e31833b2911d65947e6` |
@@ -426,6 +439,26 @@ that imports it.
 | `Lib/multiprocessing/spawn.py` | 9659 | `e38307ad8d7a6107ca90a943e2d7a01c9a16fbe4cbac6d0f5087a8bfef4ebf2a` |
 | `Lib/multiprocessing/synchronize.py` | 12299 | `d77f983907f050516dceae8e25af70628c644b720d51ae13d10f8b46442645c2` |
 | `Lib/multiprocessing/util.py` | 19325 | `f54d44ee1d9698ff9c103fcb46b9c2a74e2f78b80c9ed87a4c68f6e20d1f9d55` |
+| `Lib/xml/dom/NodeFilter.py` | 936 | `9bfacbbb64e239a75591a7260b3ed86748eeb4366e6c40f3542753e79bace9a7` |
+| `Lib/xml/dom/__init__.py` | 4033 | `e7139ed583a7f60fbbc750044df4f1e3655371d8b8c4f80a43bff4aa3ba97857` |
+| `Lib/xml/dom/domreg.py` | 3451 | `826b02a803930834b96b1086cbee7db1d21c684f65dd3073706dc7bb5ba1a3e8` |
+| `Lib/xml/dom/expatbuilder.py` | 35777 | `63db48cce0a0e7d20b5d909b8c233dc0218f3348f519d8de87f2c5ec8e49de52` |
+| `Lib/xml/dom/minicompat.py` | 3367 | `42974c4c67803dfe80b016ff8aeea0d1e5c751703ab3aec5be765f4e534367be` |
+| `Lib/xml/dom/minidom.py` | 70704 | `b63921051b9a264d4d2b376e7e1e37bfd6c70df580341d0e9d3eeea692a28c7e` |
+| `Lib/xml/dom/pulldom.py` | 12281 | `0b1b6a3406194fde1d2b51e867a1747606188d1c1af55b7e800a281a25fffbc4` |
+| `Lib/xml/dom/xmlbuilder.py` | 12420 | `26883dc30a461cb6a3583bd79d363858059569c04e94e3787d4d028f5fab7354` |
+| `Lib/xml/etree/ElementInclude.py` | 6952 | `8e10c99668216701224831c82f13b36d29cd408554c19e34d290c351595df4ce` |
+| `Lib/xml/etree/ElementPath.py` | 14228 | `f9c2102cf56cf9859d34e69877ad4e8a04a0cdabb6390cf2189f04aa8101759f` |
+| `Lib/xml/etree/ElementTree.py` | 74887 | `dede9224e74469572574ccca718f974797a80031e747d4e9c9deec775b6c4080` |
+| `Lib/xml/etree/__init__.py` | 1605 | `91950edfb196c105d93886f8af7ea3c0a79e06a6b63be3e5a4ea09804e8672a6` |
+| `Lib/xml/etree/cElementTree.py` | 82 | `d0f57acab07fe4f9c116c3392d85946bac8e78608f409cea70005f16ea019b57` |
+| `Lib/xml/parsers/__init__.py` | 167 | `b88497adc30d5d5eda7789c25a2206ee9270c932d584d7ac42680325651da45c` |
+| `Lib/xml/parsers/expat.py` | 248 | `64e1947747c2874117a7458bba1f07c86620cc0ed9a4a4116d262878e4a2aa09` |
+| `Lib/xml/sax/__init__.py` | 3957 | `8cc9367d9a3489157dd89ece950abd5a0f0b55ffa8a99211596c942dd3b1856b` |
+| `Lib/xml/sax/_exceptions.py` | 4699 | `26564d5742496196d17a4a0ee135d28f652ec81742cf2fa4bff83e64323578ac` |
+| `Lib/xml/sax/expatreader.py` | 16276 | `38f98fd3ddf8e48458d4776d7c373d7142fb4e57d5648b4500048408edd99db1` |
+| `Lib/xml/sax/handler.py` | 15854 | `5d8b2355eae4e519f3938851878a5587b2ab884deebc0cf960a66a2923eb8f6a` |
+| `Lib/xml/sax/xmlreader.py` | 12685 | `06c01faae400b8c039543ce3cae2fbafe4eb7c7e8bf93b7c02842756dc0b02ff` |
 | `Lib/zipfile/_path/__init__.py` | 12002 | `fee319dde0f23390fa0fb549dffd88f186cd227ec1cab91e213325c88ac8e630` |
 | `Lib/zipfile/_path/_functools.py` | 789 | `2d9aeab7a6eed08e1bc7101b0ec36cd3b7dbe5a779fc835d1b583349d8532eff` |
 | `Lib/zipfile/_path/glob.py` | 3314 | `d84da9b313d40544a87657a0ea2f9cf719416fd3c3450724c5d2dde5b475d2b5` |

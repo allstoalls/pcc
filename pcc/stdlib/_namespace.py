@@ -65,13 +65,27 @@ class SimpleNamespace:
 _refuse_weakrefs(SimpleNamespace)
 
 
-def _module_init(self, name, doc=None):
+def _module_init(self, *args, **kwargs):
+    given = len(args) + len(kwargs)
+    if given > 2:
+        raise TypeError(f"module() takes at most 2 {'' if args else 'keyword '}arguments ({given} given)")
+    if not args and "name" not in kwargs:
+        raise TypeError("module() missing required argument 'name' (pos 1)")
+    values = [*args, None, None]
+    for key in kwargs:
+        if key != "name" and key != "doc":
+            raise TypeError(f"module() got an unexpected keyword argument {key!r}")
+        at = 0 if key == "name" else 1
+        if at < len(args):
+            raise TypeError(f"argument for module() given by name ({key!r}) and position ({at + 1})")
+        values[at] = kwargs[key]
+    name = values[0]
     if not isinstance(name, str):
         raise TypeError("module() argument 'name' must be str, not "
                         + ("None" if name is None else type(name).__name__))
     namespace = self.__dict__
     namespace["__name__"] = name
-    namespace["__doc__"] = doc
+    namespace["__doc__"] = values[1]
     namespace["__package__"] = None
     namespace["__loader__"] = None
     namespace["__spec__"] = None
