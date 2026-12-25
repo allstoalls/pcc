@@ -101,6 +101,13 @@ def test_runner_binds_metadata_before_collection_and_rechecks_after():
     assert source.index("final_source = identity()") < after
     assert 'if checked != annotation_inputs:' in source[after:]
     assert 'java_annotation_inputs_error=' in source[after:]
-    # The original strict project runner remains a separate owner.
+    # The original project runner shares input admission, not project
+    # acceptance. It must separately snapshot/recheck the originals, pass the
+    # verified annotation maps only to the upstream test compilation, and
+    # retain the strict incomplete-project result.
     project = (ROOT / "scripts/ci_java_primes_project.py").read_text()
-    assert "bind_java_annotation_inputs" not in project
+    assert "annotation = prepare_annotation_sources(directory)" in project
+    assert 'if stage == "upstream_test_compile" and annotation_sources is not None:' in project
+    assert 'report["annotation_inputs"]["after"] = verify_annotation_sources(annotation)' in project
+    assert '"project_accepted": False, "complete_build_closure": False' in project
+    assert "return 1  # Missing dependency/execution closure cannot become project PASS." in project
