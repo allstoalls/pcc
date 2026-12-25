@@ -27,6 +27,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     "class_alias_shadowing",
     "class_bases_assignment",
     "class_bases_rules",
+    "class_layout_descriptors",
     "class_receivers",
     "class_relations",
     "closure_context_managers",

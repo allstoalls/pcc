@@ -43,8 +43,10 @@ def keeps_program_annotations(name: str, path: str) -> bool:
 
 def a_module_reads_another(src_paths, module_names) -> bool:
     """Whether an application module that mentions no reader is in a program
-    with one that does."""
-    found = "pydoc" in module_names
+    with one that does. ``help()`` also shows how the classes are made."""
+    if "pydoc" in module_names:
+        return True
+    found = False
     silent = False
     for index in range(len(src_paths)):
         if not is_application_module(module_names[index], src_paths[index]):

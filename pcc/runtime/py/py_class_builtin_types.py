@@ -839,7 +839,7 @@ def py_bytes_type_new(tag: int) -> c_ptr:
 
 
 # int and float attributes, methods and special methods (py_number_members,
-# operations 1-61) follow the same pattern, with __new__ as tuple's. The data
+# operations 1-64) follow the same pattern, with __new__ as tuple's. The data
 # attributes (real, imag, numerator, denominator) are properties whose getter
 # is the member function, as CPython's getset descriptors bind on attribute
 # access; int.from_bytes and float.fromhex are classmethods. bool has no namespace of its own: its type object's base is int, so
@@ -847,7 +847,7 @@ def py_bytes_type_new(tag: int) -> c_ptr:
 # that type object in its MRO and its value in the appended payload owner
 # (py_number_payload), so the members reach its instances as well.
 _NUMBER_MEMBER_FIRST = 1
-_NUMBER_MEMBER_LAST = 63
+_NUMBER_MEMBER_LAST = 64
 _NUMBER_TYPE_DESCRIPTOR = 6
 
 
@@ -857,7 +857,7 @@ def _number_type_member_names(tag: int):
         return cstr(' real imag conjugate __add__ __sub__ __mul__ __truediv__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __hash__ __repr__ __getnewargs__ __format__ __complex__ from_number ')
     if tag == PY_TYPE_FLOAT:
         return cstr(' real imag conjugate as_integer_ratio is_integer hex fromhex from_number __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __round__ __format__ __new__ ')
-    return cstr(' real imag numerator denominator conjugate bit_length bit_count to_bytes from_bytes as_integer_ratio is_integer __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __and__ __or__ __xor__ __lshift__ __rshift__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __invert__ __index__ __round__ __format__ __new__ ')
+    return cstr(' real imag numerator denominator conjugate bit_length bit_count to_bytes from_bytes as_integer_ratio is_integer __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __and__ __or__ __xor__ __lshift__ __rshift__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __invert__ __index__ __round__ __format__ __sizeof__ __new__ ')
 
 
 def _number_type_name(tag: int):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
+from pcc.frontends.python.program_annotations import program_reads_annotations
 
 _DYN = pa.DynType("dyn")
 _STR = pa.StrType("str")
@@ -282,13 +283,14 @@ def _without_enum_import(stmt):
 
 
 def _imports_inspect(body) -> bool:
+    """Whether a module imports what shows how a class is made."""
     for stmt in body:
         if isinstance(stmt, pa.ImportFrom):
-            if stmt.module == "inspect" and not stmt.level:
+            if stmt.module in ("inspect", "pydoc") and not stmt.level:
                 return True
         elif isinstance(stmt, pa.Import):
             for name, _alias in stmt.names:
-                if name == "inspect":
+                if name in ("inspect", "pydoc"):
                     return True
     return False
 
@@ -299,10 +301,12 @@ def lower_intenum_classes(module):
     The module then needs no ``enum`` at run time and the import goes away. If
     a single enum is not one of literals, or the module names something else
     of ``enum``, the module gets its classes from pcc/stdlib/enum.py. So does
-    one that imports ``inspect``, which shows how a class is made and has
-    ``enum`` in the program anyway.
+    one that imports ``inspect`` or ``pydoc``, which show how a class is made
+    and have ``enum`` in the program anyway, and every module of a program
+    where another one reads the annotations: what reads them asks for the
+    members and the bases of a class too.
     """
-    if _imports_inspect(module.body):
+    if _imports_inspect(module.body) or program_reads_annotations():
         return module
     aliases = {}
     auto_names = set()

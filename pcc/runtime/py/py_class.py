@@ -183,6 +183,7 @@ pcc_descriptor_is_attribute = extern("pcc_descriptor_is_attribute", (c_ptr,), c_
 pcc_descriptor_new = extern("pcc_descriptor_new", (c_int64, c_ptr), c_ptr)
 pcc_class_slot_kept = extern("pcc_class_slot_kept", (c_ptr, c_ptr), c_int64)
 pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
+pcc_class_layout_members_fill = extern("pcc_class_layout_members_fill", (c_ptr,), c_int64)
 pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 pcc_slot_descriptor_access = extern("pcc_slot_descriptor_access", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 pcc_slot_descriptor_kind = extern("pcc_slot_descriptor_kind", (c_ptr,), c_int64)
@@ -2863,6 +2864,18 @@ def _public_members(attrs):
     return shown
 
 
+@c_abi_export("py_class_body_namespace")
+def py_class_body_namespace(cls):
+    """NEW view of the namespace of a class whose body runs. What __dict__ of
+    the finished class also shows depends on names the body can still bind."""
+    namespace = _class_body_vars(cls)
+    if ptr_is_null(namespace) != 0:
+        return null()
+    view = py_mappingproxy_new(namespace)
+    py_decref(namespace)
+    return view
+
+
 def _class_vars_proxy(cls):
     """``cls.__dict__``: a read-only view of its namespace. NEW reference."""
     namespace = _class_vars(cls)
@@ -2890,8 +2903,16 @@ def _dataclass_objects_made(cls) -> int:
 
 
 def _class_vars(cls):
-    """The class's own namespace, the descriptors of its slots included, as a
-    dict that nothing may write. NEW reference."""
+    """The class's own namespace, the descriptors of its slots, ``__dict__``
+    and ``__weakref__`` included, as a dict that nothing may write. NEW
+    reference."""
+    if pcc_class_layout_members_fill(cls) != 0:
+        return null()
+    return _class_body_vars(cls)
+
+
+def _class_body_vars(cls):
+    """_class_vars without what the layout of the instances adds."""
     if pcc_class_slot_members_fill(cls) != 0:
         return null()
     attrs = py_class_attrs_dict(cls, 0)
@@ -3048,6 +3069,10 @@ def _class_attr_lookup_in_mro(cls, name):
                     py_decref(found)
                     found = null()
         i = i + 1
+    if i > 1 and ptr_is_null(found) == 0 and _slot_precedes(cls, mro, i - 1, name) != 0:
+        # The slot of a subclass replaces what a base has under its name.
+        py_decref(found)
+        found = null()
     if owned != 0:
         py_decref(key)
     if _strs_eq(name, cstr("__qualname__")) != 0 and _member_tag(found) == PY_TYPE_STR:
@@ -3063,6 +3088,20 @@ def _class_attr_lookup_in_mro(cls, name):
     if _strs_eq(name, cstr("__dataclass_params__")) != 0:
         return pcc_dataclass_fields(cls, found, name, cstr("_params_of"))
     return found
+
+
+def _slot_precedes(cls, mro, count: int, name) -> int:
+    """Whether one of the first ``count`` classes of ``mro`` has the slot ``name``."""
+    if _lookup_field_index(cls, name) < 0:
+        return 0
+    index: int = 0
+    while index < count:
+        m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if (ptr_is_null(m) == 0 and _class_own_member(m, cstr("__slots__")) != 0
+                and _slots_declare(m, name) != 0):
+            return 1
+        index = index + 1
+    return 0
 
 
 def _generated_doc(owner, absent):
@@ -4380,6 +4419,13 @@ def _class_getattr_found(cls, name):
         value = _class_attr_lookup_in_mro(cls, name)
     if py_err_occurred() != 0:
         return null()
+    if _member_tag(value) == PY_TYPE_PROPERTY:
+        # An int's real is a property for its instances, and a descriptor
+        # for what reads the class.
+        shown = pcc_class_slot_member(cls, name)
+        if ptr_is_null(shown) == 0 or py_err_occurred() != 0:
+            py_decref(value)
+            return shown
     if ptr_is_null(value) == 0:
         bound = _classmethod_bind(value, cls)
         if ptr_eq(bound, value) == 0:
@@ -5476,7 +5522,7 @@ def py_class_metaclass_init(cls, unseen: int) -> int:
     if ptr_is_null(namespace) != 0:
         py_decref(args)
         return -1
-    own = _class_vars(cls)
+    own = _class_body_vars(cls)
     if ptr_is_null(own) == 0:
         py_dict_update(namespace, own)
         py_decref(own)
