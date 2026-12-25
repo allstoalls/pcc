@@ -161,6 +161,8 @@ def _runtime_signatures_part_2():
     "py_obj_hash": (_I64, [_PYOBJ], False),
     "py_instance_set_field": (_VOID, [_PYOBJ, _I32, _PYOBJ], False),
     "py_instance_assign_field": (_I64, [_PYOBJ, _I32, _PYOBJ], False),
+    "py_instance_set_field_named": (_I64, [_PYOBJ, _I32, _PYOBJ, _CSTR], False),
+    "py_instance_assign_field_named": (_I64, [_PYOBJ, _I32, _PYOBJ, _CSTR], False),
     "pcc_gc_telemetry": (_I64, [_I64], False),
     }
 
@@ -1304,6 +1306,7 @@ def _runtime_signatures_part_30():
     "py_unicode_error_get_field": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_unicode_error_set_field": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
     "py_unicode_error_format": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_class_mark_open_fields": (_VOID, [_PYOBJ], False),
     }
 
 
@@ -1410,6 +1413,7 @@ def _runtime_signatures_part_32():
     "py_instance_new": (_PYOBJ, [_PYOBJ], False),
     "py_object_new": (_PYOBJ, [_PYOBJ], False),
     "py_instance_get_field": (_PYOBJ, [_PYOBJ, _I32], False),
+    "py_instance_get_field_named": (_PYOBJ, [_PYOBJ, _I32, _CSTR], False),
     "py_instance_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_getattr_default": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_instance_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
