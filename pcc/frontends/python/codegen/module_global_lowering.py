@@ -7,6 +7,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BoolLit, DynType, Expr, For, FuncDef, If, Import, ImportFrom, IntLit, IntType, ListExpr, Name, Stmt, Try, Type, TupleExpr, UnaryOp, While, With
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_LISTS, SYS_ASSIGNABLE_STREAMS
+from pcc.frontends.python.codegen.cpy_import_state import library_looks_up_import
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import (
     _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
@@ -351,6 +352,9 @@ class ModuleGlobalLoweringMixin:
                         local_name = mod_name.split(".")[0]
                     else:
                         local_name = as_name or mod_name
+                    if library_looks_up_import(self, mod_name):
+                        self._plan_unprovided_import_global(local_name, mod_name)
+                        continue
                     if mod_name in getattr(self, "_sibling_module_inits", ()):
                         alias_module = mod_name
                         if as_name is None and "." in mod_name:

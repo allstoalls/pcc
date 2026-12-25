@@ -11,6 +11,7 @@ from pcc.frontends.python.compiled_module_imports import (
     compiled_module_import_targets_in_globals,
     missing_compiled_module_imports_message,
 )
+from pcc.frontends.python.library_imports import bind_program_modules, is_settled, library_imports
 from pcc.frontends.python.module_inputs import ProgramNames
 from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions, _closed_world_object_globals
 from pcc.frontends.python.pipeline_exports import module_export_view
@@ -446,9 +447,10 @@ def run_codegen_worker(
                 native_modules=program_names,
                 ir_scaffold_mode=ir_scaffold_mode,
             )
+            imports = library_imports(module_name, src_paths[index])
             external_for_this = {}
             for owner_name, exports in native_exports.items():
-                if owner_name != module_name:
+                if owner_name != module_name and not is_settled(imports, owner_name):
                     external_for_this[owner_name] = exports
             if host_batch and unique_external_class_preload is None:
                 # Reproduce the ordinary legacy singleton's root-excluded
@@ -523,25 +525,24 @@ def run_codegen_worker(
                         del mode_source
                         break
                 codegen._skip_program_main = module_name != entry_module
-                codegen._sibling_module_inits = sibling_inits
+                bind_program_modules(
+                    codegen, imports, sibling_inits,
+                    program_names if isinstance(program_names, ProgramNames) else set(module_names),
+                )
                 if module_name == entry_module:
                     from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
                     codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
                 from pcc.frontends.python.codegen.library_files import linked_library_files
                 codegen._linked_library_files = linked_library_files(
                     src_paths, module_names, module_name, entry_module)
-                codegen._program_module_names = (
-                    program_names if isinstance(program_names, ProgramNames) else set(module_names)
-                )
                 if module_uses_default_native_exports(module_name):
                     codegen_exports = copy_native_module_exports(
                         codegen._native_module_exports
                     )
                 else:
                     codegen_exports = {}
-                for owner_name, exports in native_exports.items():
-                    if owner_name != module_name:
-                        codegen_exports[owner_name] = exports
+                for owner_name, exports in external_for_this.items():
+                    codegen_exports[owner_name] = exports
                 codegen._native_module_exports = codegen_exports
                 codegen._own_class_descendant_facts = own_class_descendant_facts(
                     native_exports.get(module_name)
@@ -697,6 +698,7 @@ def run_codegen_worker(
                     module_name,
                     compiled_module_import_targets_in_globals(codegen.module.globals),
                     module_names,
+                    codegen._library_imports,
                 )
                 if closure_message:
                     raise _worker_failure(closure_message)

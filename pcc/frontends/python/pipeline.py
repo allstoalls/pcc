@@ -45,6 +45,7 @@ from pcc.frontends.python.codegen.class_override_index import own_class_descenda
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.port_abi_exports import PORT_ABI_NATIVE_EXPORTS
 from pcc.driver import paths as _pipeline_paths
+from pcc.frontends.python.library_imports import bind_program_modules, is_settled, library_imports
 from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python import source_question as _source_question
 from pcc.frontends.python import pipeline_profile as _pipeline_profile
@@ -3971,7 +3972,7 @@ _compiled_module_import_targets = _compiled_module_imports.compiled_module_impor
 
 
 def _check_compiled_module_imports_are_in_closure(
-    mod_name: str, ir_text: str, module_names
+    mod_name: str, ir_text: str, module_names, looked_up=None
 ) -> None:
     """Fail closed when a native module import names a module not compiled in.
 
@@ -3987,7 +3988,7 @@ def _check_compiled_module_imports_are_in_closure(
     ``contextmanager``/``nullcontext`` as values at module scope.
     """
     message = _compiled_module_imports.missing_compiled_module_imports_message(
-        mod_name, _compiled_module_import_targets(ir_text), module_names,
+        mod_name, _compiled_module_import_targets(ir_text), module_names, looked_up,
     )
     if message:
         raise PyPipelineError(message)
@@ -4414,9 +4415,10 @@ def _compile_program(
                 ir_scaffold_mode=ir_scaffold_mode,
             ):
                 any_needs_native_extension_exports = True
+            imports = library_imports(mod_name, src)
             external_for_this = {}
             for k, v in native_exports.items():
-                if k != mod_name:
+                if k != mod_name and not is_settled(imports, k):
                     external_for_this[k] = v
             if verbose:
                 _log(verbose, "type_infer[" + mod_name + "]")
@@ -4465,14 +4467,13 @@ def _compile_program(
                 prep_step = "skip_program_main"
                 codegen._skip_program_main = not is_entry
                 prep_step = "sibling_module_inits"
-                codegen._sibling_module_inits = sibling_inits
+                bind_program_modules(codegen, imports, sibling_inits, set(module_names))
                 if is_entry:
                     from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
                     codegen._program_start_calls = owned_program_start_calls(src_paths, module_names)
                 from pcc.frontends.python.codegen.library_files import linked_library_files
                 codegen._linked_library_files = linked_library_files(
                     src_paths, module_names, mod_name, entry_module)
-                codegen._program_module_names = set(module_names)
                 # Preserve the baseline native export registry and add cross-module
                 # exports from other files, excluding this module to avoid
                 # sibling self-reference during multi-file inference/linking.
@@ -4484,9 +4485,8 @@ def _compile_program(
                 else:
                     codegen_exports = {}
                 prep_step = "merge_closed_world_exports"
-                for k, v in native_exports.items():
-                    if k != mod_name:
-                        codegen_exports[k] = v
+                for k, v in external_for_this.items():
+                    codegen_exports[k] = v
                 prep_step = "store_exports"
                 codegen._native_module_exports = codegen_exports
                 codegen._own_class_descendant_facts = own_class_descendant_facts(
@@ -4523,7 +4523,7 @@ def _compile_program(
             _profile_end(profile, "multi_codegen_layer1", t, mod_name)
             _reject_cpython_bridge_calls(ir_text, "module " + mod_name)
             _check_compiled_module_imports_are_in_closure(
-                mod_name, ir_text, module_names
+                mod_name, ir_text, module_names, imports
             )
             total_ir_bytes_before_passes += len(ir_text)
             module_ir_texts.append((mod_name, ir_text))
