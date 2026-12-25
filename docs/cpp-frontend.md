@@ -945,7 +945,7 @@ operator function for the comma takes part if one is viable. One whose only
 parameters are enumerations is diagnosed
 ([comma tests](../tests/cpp/test_cpp_comma_expressions.py)).
 
-Each lambda-expression in a function body defines a closure class
+Each lambda-expression defines a closure class
 (`closures.py`). Automatic objects, `this` and init-captures can be captured,
 by copy or by reference, and a capture default captures what the body names.
 Copies are constructed in the closure object, which then has the destructor and
@@ -954,7 +954,8 @@ be deduced. Closures can be template arguments, and a specialization for one is
 local to the unit. The function of a generic lambda is a member template with a
 parameter for each `auto`, also for a pack such as `auto... xs`. An `auto` inside
 another type, as in `Box<auto>`, conversion to a function pointer, `*this`
-captures, copies of arrays, and lambdas outside functions are diagnosed
+captures, copies of arrays, lambdas in default arguments and default member
+initializers, and static closure objects with init-captures are diagnosed
 ([lambda tests](../tests/cpp/test_cpp_lambda_expressions.py)).
 
 Local arrays, member arrays and `new T[n]` can have elements with constructors

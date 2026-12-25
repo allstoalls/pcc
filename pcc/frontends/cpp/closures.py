@@ -16,7 +16,7 @@ unique name, so specializations for it are local to the unit too.
 deduced_results.py finds a result type that is not written. The function of a generic
 lambda is a member template with a parameter for each `auto`.
 
-A lambda outside a function, a pack or `*this` as a capture,
+A lambda in a default argument or default member initializer, a pack or `*this` as a capture,
 the copy of an object whose class is empty or has a copy constructor or a
 destructor, and the conversion to a function pointer stay explicit gaps.
 """
@@ -78,13 +78,13 @@ def expression(parser, coord):
     if (parser.parsing_template or parser.instantiating_template or parser.template_function is not None
             or getattr(parser, "class_template_method", None) is not None):
         unsupported(coord, "a lambda-expression is not implemented in this template definition")
-    if (parser.current_function is None and parser.member_function is None
-            or parser.default_argument_binding is not None
+    if (parser.default_argument_binding is not None
             or getattr(parser, "default_initializer_receivers", None) is not None):
-        unsupported(coord, "a lambda-expression outside a function body is not implemented")
+        unsupported(coord, "a lambda-expression in this default value is not implemented")
     # The initializer of a placeholder type is read twice and has one type.
     first = parser.cursor.tokens[parser.cursor.position - 1]
-    function = parser.current_function or parser.member_function
+    # An instance of a variable template has the parameters of its own.
+    function = parser.current_function or parser.member_function or parser.retained_parameters
     entry = parser.closures.get(id(first))
     if entry is not None and entry[0] is first and entry[1] is function:
         closure = entry[2]
@@ -99,6 +99,8 @@ def expression(parser, coord):
 def _define(parser, coord):
     from pcc.frontends.cpp.inline_constructors import _balanced, collect_body
     default, captures, this = _introducer(parser, coord)
+    if default is not None and parser.current_function is None and parser.member_function is None:
+        _invalid(coord, "a lambda-expression outside a function has no capture default")
     start = parser.cursor.position
     if parser._peek().value == "(":
         _balanced(parser, "(")

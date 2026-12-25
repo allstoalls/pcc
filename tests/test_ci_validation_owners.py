@@ -37,7 +37,7 @@ CPP_DARWIN_FEATURES = {
     "function_pointers": 8, "function_references": 1, "function_template_arguments": 3, "function_template_definitions": 22,
     "function_template_ordering": 1, "function_template_specializations": 1, "functional_header": 2, "gnu_attributes": 6, "goto": 1, "half_storage": 8, "hint_attributes": 1,
     "implicit_members": 21, "indirect_class_calls": 2, "inherited_constructor_templates": 1, "inherited_constructors": 2, "inline_functions_across_units": 2, "inline_members_after_class": 1,
-    "inline_variables": 3, "integer_formats": 1, "iterator_header": 8, "lambda_expressions": 44,
+    "inline_variables": 3, "integer_formats": 1, "iterator_header": 8, "lambda_expressions": 48,
     "later_member_classes": 1, "library_header_forms": 5, "library_values": 8, "limits_headers": 2, "local_static_objects": 4, "logical_operator_functions": 1, "max_alignment": 2,
     "mem_initializers": 3, "member_and_explicit_templates": 4, "member_class_templates": 4, "member_function_template_instances": 19, "member_offsets": 2, "member_pointers": 2,
     "member_template_definitions": 13, "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5, "named_class_specializations": 6, "namespace_class_objects": 7,
@@ -398,8 +398,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 935 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 988 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 939 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 992 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 386
     assert sum(entry["lane"] == "reference" for entry in reference) == 18
     native_ids = [entry["canonical_nodeid"] for entry in native]

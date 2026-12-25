@@ -225,6 +225,20 @@ int cpp_test_entry() { Item items[4] = {{4, 1}, {8, 2}, {15, 3}, {16, 4}}; int w
 #include <type_traits>
 int cpp_test_entry() { auto pick = [](auto a) { if constexpr (std::is_pointer_v<decltype(a)>) return *a; else return a; }; int x = 5; static_assert(std::is_same_v<decltype(pick(&x)), int>, ""); static_assert(std::is_same_v<decltype(pick(1.5)), double>, ""); static_assert(std::is_invocable_v<decltype(pick), int>, ""); auto fact = [](auto self, int n) -> int { return n < 2 ? 1 : n * self(self, n - 1); }; auto nothing = [](auto) {}; nothing(3); nothing("s"); static_assert(noexcept(nothing) , ""); return pick(&x) * 1000 + int(pick(2.5)) * 200 + fact(fact, 4); }
 '''),
+    ('namespace-constants', 11, r'''
+inline constexpr bool yes = [] { return sizeof(long) == 8; }(); constexpr int n = [](int a) { int s = 0; for (int i = 0; i <= a; ++i) s += i; return s; }(4); static_assert(yes && n == 10, ""); int cpp_test_entry() { return n + yes; }
+'''),
+    ('variable-template-instances', 127, r'''
+#include <limits>
+template <class T> inline constexpr bool small = [] { using L = std::numeric_limits<T>; if constexpr (L::is_specialized && !L::is_integer) { return L::digits < 30; } else { return false; } }(); static_assert(small<float> && !small<double> && !small<int>, ""); template <class T> constexpr int width = [](int k) { return int(sizeof(T)) * k; }(3); int cpp_test_entry() { return small<float> * 100 + width<long> + width<char>; }
+'''),
+    ('namespace-closures', 1841, r'''
+namespace lib { static const auto twice = [](int x) { return x * 2; }; const auto add = [](auto a, auto b) { return a + b; }; } struct S { static constexpr auto op = [](int v) { return v + 1; }; static constexpr int start = [] { return 7; }(); }; int start = [] { int r = 1; for (int i = 0; i < 5; ++i) r *= 2; return r; }();
+int cpp_test_entry() { int s = lib::twice(4) + lib::add(1, 2) + int(lib::add(1.5, 2.0) * 2); return s * 100 + start + S::op(1) + S::start; }
+'''),
+    ('closures-of-class-templates', 6612, r'''
+template <class T> struct Holder { static constexpr auto size = [](int k) { return int(sizeof(T)) * k; }; static constexpr int three = [] { return int(sizeof(T)) + 3; }(); }; int cpp_test_entry() { return Holder<long>::size(2) * 100 + Holder<char>::size(5) + Holder<short>::three * 1000 + Holder<int>::three; }
+'''),
 ]
 INVALID = [
     ('int main(){int x=3;int secret=4;auto f=[x](int y){return x+y+secret;};return f(1);}', 'cpp.lambda-uncaptured'),
@@ -254,10 +268,11 @@ INVALID = [
     ('int main(){int x=3;auto f=[](auto a){return a+x;};return f(1);}', 'cpp.lambda-uncaptured'),
     ('int main(){int x=3;auto f=[x](auto a){x=a;return x;};return f(1);}', 'cpp.const-assignment'),
     ('struct S{int v;int run()const{auto f=[this]{v=2;};f();return 1;}};int main(){S s{1};return s.run();}', 'cpp.const-assignment'),
+    ('int n=3;auto f=[=]{return n;};int main(){return f()-3;}', 'cpp.invalid-lambda-capture'),
 ]
 GAPS = [
     ('int main(){int(*p)(int)=[](int a){return a;};return p(1)-1;}', 'cpp.unsupported.class-values'),
-    ('auto f=[](int a){return a;};int main(){return f(1)-1;}', 'cpp.unsupported.lambda'),
+    ('auto f=[n=5]()mutable{return ++n;};int main(){return f()-6;}', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int v;int run(){auto f=[*this]{return v;};v=9;return f();}};int main(){S s{1};return s.run()-1;}', 'cpp.unsupported.lambda'),
     ('int main(){int a[2]={1,2};auto f=[a]{return a[1];};a[1]=5;return f()-2;}', 'cpp.unsupported.lambda'),
     ('int main(){static int k=3;auto f=[]{return ++k;};f();return f()-5;}', 'cpp.unsupported.lambda'),

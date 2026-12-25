@@ -5122,6 +5122,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[closures-of-class-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constants]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5276,6 +5283,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[namespace-closures]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[namespace-constants]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[namespace-objects]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5347,6 +5368,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[this]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[variable-template-instances]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
