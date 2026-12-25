@@ -8,11 +8,10 @@ final static field and a literal are borrowed; every other reference result is
 owned by the expression that uses it and dropped after that use. An operand
 borrowed from a local is retained first when a later operand assigns the local.
 
-Java throws through the shared return-address-mark walker. This first phase
-adds pass marks only: `try` is still rejected, so no landing can enter a Java
-frame. PccRuntime.uncaught retains its terminal reporting behavior; process
-exit still retires the abandoned frames. No handle cleanup has moved across
-a throw.
+Java uses the neutral return-address-mark walker. A compilation with a
+Java handler tracks expression owners in initialized entry slots and emits
+landings in ordinary Java frames; a no-handler compilation retains the pass
+route to the terminal report. Foreign-entry thunks remain unmarked.
 """
 from collections import deque
 
@@ -24,6 +23,7 @@ from .diagnostics import UnsupportedJava
 from .floating_semantics import converted_constant
 from .integer_semantics import emit_binary
 from .managed_objects import PRIMITIVE_SIZES
+from .source_exception_lowering import CatchFrame, InitializerBoundary, contains_handler
 from .source_floating_text import constant_text
 from .source_lowering import OPERATIONS, SourceLowerer
 from .source_native_arrays import MANAGED_TARGET, NativeArrayLowering
@@ -85,6 +85,10 @@ class ObjectLowerer(SourceLowerer):
         self.static_slots = {}
         self.lambdas = {}
         self.element = None
+        self.catch_frame = None
+        self.catch_enabled = any(contains_handler(method.body) for program in project.user_programs
+                                 for method in (*program.methods, *program.constructors) if method.body is not None)
+        self.initializer_boundary = InitializerBoundary() if self.catch_enabled else None
 
     # Emission worklist ---------------------------------------------------
 
@@ -105,6 +109,8 @@ class ObjectLowerer(SourceLowerer):
             self.runtime.bind_entries()
             if not self.pending:
                 break
+        if self.initializer_boundary is not None:
+            self.initializer_boundary.verify(self)
         self.runtime.finish()
         return JavaCompilation(self.module, self.program.name, entry,
                                tuple((method.token.text, method.descriptor) for method in self.program.methods),
@@ -158,7 +164,7 @@ class ObjectLowerer(SourceLowerer):
 
     # Frames --------------------------------------------------------------
 
-    def begin(self, method, function, result="void"):
+    def begin(self, method, function, result="void", *, initializer=False):
         self.function, self.method, self.result_type = function, method, result
         # Frame slots live in the entry block, which falls into the body last.
         self.entry = ir.IRBuilder(function.append_basic_block("entry"))
@@ -168,6 +174,19 @@ class ObjectLowerer(SourceLowerer):
         self.slots, self.borrowed, self.owned_slots = {}, {}, []
         self.this_handle = None
         self.null_trap = self.division_trap = None
+        self.catch_frame = CatchFrame(self) if self.catch_enabled and not initializer else None
+
+    def current_catch_frame(self):
+        frame = self.catch_frame
+        return frame if frame is not None and frame.function is self.function else None
+
+    def acquire_pending(self, value):
+        frame = self.current_catch_frame()
+        return frame.acquire(value) if frame is not None else value
+
+    def move_pending(self, value, *, required=False):
+        frame = self.current_catch_frame()
+        return frame.move(value, required=required) if frame is not None else value
 
     def entry_slot(self, dtype, initial=None):
         slot = self.entry.alloca(dtype)
@@ -180,6 +199,9 @@ class ObjectLowerer(SourceLowerer):
         if not self.builder.block.is_terminated:
             self.leave()
             self.builder.ret_void()
+        frame = self.current_catch_frame()
+        if frame is not None:
+            frame.finish()
         self.entry.branch(self.start)
 
     def owned_slot(self):
@@ -214,7 +236,9 @@ class ObjectLowerer(SourceLowerer):
             if not is_reference(binding.dtype):
                 self.builder.store(self.from_abi(argument, binding.dtype), self.slots[binding])
             elif binding in written:
-                self.builder.store(self.runtime.clone(self.builder, argument), self.slots[binding])
+                owner = self.acquire_pending(self.runtime.clone(self.builder, argument))
+                self.builder.store(owner, self.slots[binding])
+                self.move_pending(owner, required=True)
         plan = self.lambdas.get(method.owner)
         if plan is not None:
             self.load_captures(plan)
@@ -229,22 +253,26 @@ class ObjectLowerer(SourceLowerer):
         for slot in self.owned_slots:
             self.runtime.drop(self.builder, self.builder.load(slot))
 
-    def language_call(self, function, arguments, builder=None):
-        """A Java call whose exception may cross this frame (no landing yet)."""
+    def pass_call(self, function, arguments, builder=None):
+        """A Java call in a frame with no in-process owning cleanup."""
         b = self.builder if builder is None else builder
         site = self.runtime.external(SITE, ir.VoidType(), [I32])
         b.call(site, [ir.Constant(I32, 0)])
         return b.call(function, arguments)
 
-    def throw_handle(self, value):
-        """Move one owning Java handle to the terminal throw route.
+    def language_call(self, function, arguments, builder=None):
+        frame = self.current_catch_frame()
+        if self.initializer_boundary is not None:
+            handler = frame.active if frame is not None else None
+            self.initializer_boundary.record(self.function, function, handler, self.method.token)
+        if frame is None:
+            return self.pass_call(function, arguments, builder)
+        return frame.call(function, arguments, self.builder if builder is None else builder)
 
-        Null has no owning handle. The existing nullReference body constructs
-        a NullPointerException and enters this same route. A non-null handle
-        remains a registered managed root while the walker uses its opaque
-        address. The walker only passes Java frames in this phase and returns
-        at the first unmarked caller; the unmarked report call stays terminal.
-        """
+    def throw_handle(self, value):
+        """Transfer one owning handle; a local handler precedes the caller."""
+        if self.initializer_boundary is not None:
+            self.initializer_boundary.throws.add(self.function)
         b = self.builder
         throwing = self.function.append_basic_block("throw_nonnull")
         null_throw = self.function.append_basic_block("throw_null")
@@ -253,6 +281,15 @@ class ObjectLowerer(SourceLowerer):
         self.language_call(self.library(TRAPS, "nullReference", "()V"), [])
         b.unreachable()
         b.position_at_end(throwing)
+        current = self.current_catch_frame()
+        if current is not None:
+            current.raise_nonnull(value)
+        else:
+            self.resume_throw(value)
+
+    def resume_throw(self, value):
+        """After retiring this frame's owners, ask the neutral walker for its caller."""
+        b = self.builder
         frame = self.runtime.external("llvm.frameaddress.p0", POINTER, [I32])
         unwind = self.runtime.external("__pcc_unwind", ir.VoidType(), [POINTER, POINTER])
         frame_pointer = b.call(frame, [ir.Constant(I32, 0)])
@@ -286,9 +323,17 @@ class ObjectLowerer(SourceLowerer):
     def null_check(self, handle):
         if handle is self.this_handle:
             return
-        if self.null_trap is None:
-            self.null_trap = self.shared_trap("nullReference")
-        self.branch_to_trap(self.builder.icmp_unsigned("==", handle, NULL), self.null_trap)
+        frame = self.current_catch_frame()
+        if frame is None:
+            if self.null_trap is None:
+                self.null_trap = self.shared_trap("nullReference")
+            trap = self.null_trap
+        else:
+            key = (frame.active, "nullReference")
+            if key not in frame.traps:
+                frame.traps[key] = self.shared_trap("nullReference")
+            trap = frame.traps[key]
+        self.branch_to_trap(self.builder.icmp_unsigned("==", handle, NULL), trap)
 
     # Class initialization ------------------------------------------------
 
@@ -351,7 +396,7 @@ class ObjectLowerer(SourceLowerer):
 
     def lower_initializer(self, program, function):
         plan = self.project.analysis.static_plan(program)
-        self.begin(plan.method, function)
+        self.begin(plan.method, function, initializer=True)
         self.prepare_locals(plan.method)
         state = self.runtime.constant("__pcc_java_state_" + program.name.encode("utf-8").hex(), I64, word(0),
                                       writable=True)
@@ -446,7 +491,7 @@ class ObjectLowerer(SourceLowerer):
     def load_field(self, handle, field):
         place = self.field_place(handle, field)
         if is_reference(field.dtype):
-            return self.runtime.load_reference(self.builder, handle, place), True
+            return self.acquire_pending(self.runtime.load_reference(self.builder, handle, place)), True
         return self.load_scalar(place, field.dtype), False
 
     def store_field(self, handle, field, value):
@@ -464,19 +509,21 @@ class ObjectLowerer(SourceLowerer):
         # A final field is stored once: its handle stays valid for the program.
         if "final" in field.modifiers:
             return handle, False
-        return self.runtime.clone(self.builder, handle), True
+        return self.acquire_pending(self.runtime.clone(self.builder, handle)), True
 
     def store_static(self, field, value):
         slot = self.static_slot(field)
         if not is_reference(field.dtype):
             self.store_scalar(slot, field.dtype, value)
             return
-        self.replace(slot, self.runtime.clone(self.builder, value))
+        self.replace(slot, self.acquire_pending(self.runtime.clone(self.builder, value)))
 
     def replace(self, slot, handle):
         """Move an owned handle into a slot, retiring the previous one after the store."""
         previous = self.builder.load(slot)
         self.builder.store(handle, slot)
+        if handle is not NULL:
+            self.move_pending(handle, required=True)
         self.runtime.drop(self.builder, previous)
 
     def array_index(self, array, index):
@@ -494,7 +541,7 @@ class ObjectLowerer(SourceLowerer):
 
     def load_component(self, array, index, dtype):
         if is_reference(dtype):
-            return self.runtime.load_reference(self.builder, array, index), True
+            return self.acquire_pending(self.runtime.load_reference(self.builder, array, index)), True
         return self.load_scalar(self.component_place(array, index, dtype), dtype), False
 
     def component_place(self, array, index, dtype):
@@ -536,6 +583,7 @@ class ObjectLowerer(SourceLowerer):
 
     def release(self, value, owned):
         if owned:
+            self.move_pending(value, required=True)
             self.runtime.drop(self.builder, value)
 
     def discard(self, node):
@@ -546,14 +594,14 @@ class ObjectLowerer(SourceLowerer):
 
     def own(self, node):
         value, owned = self.value(node)
-        return value if owned else self.runtime.clone(self.builder, value)
+        return self.acquire_pending(value if owned else self.runtime.clone(self.builder, value))
 
     def hold(self, node, later=()):
         """A reference operand that stays valid while `later` operands run."""
         value, owned = self.value(node)
         binding = None if owned else borrowed_local(node)
         if binding is not None and any(binding == other for item in later for other in assigned_locals(item)):
-            return self.runtime.clone(self.builder, value), True
+            return self.acquire_pending(self.runtime.clone(self.builder, value)), True
         return value, owned
 
     def operand(self, node, later=()):
@@ -569,7 +617,8 @@ class ObjectLowerer(SourceLowerer):
         """(handle, owned) of a reference expression."""
         if node.string_constant is not None and is_reference(node.dtype):
             return self.string_literal(node.string_constant), False
-        return self.value_of(node.kind, node)
+        value, owned = self.value_of(node.kind, node)
+        return (self.acquire_pending(value) if owned else value), owned
 
     def value_of(self, kind, node):
         if kind == "group":
@@ -662,11 +711,19 @@ class ObjectLowerer(SourceLowerer):
         done = self.function.append_basic_block("reference_done")
         self.builder.cbranch(selected, *blocks)
         incoming = []
+        frame = self.current_catch_frame()
+        join = frame.slot() if frame is not None else None
         for block, arm in zip(blocks, arms):
             self.builder.position_at_end(block)
-            incoming.append((self.own(arm), self.builder.block))
+            owner = self.own(arm)
+            if join is not None:
+                frame.move_to_join(owner, join)
+            else:
+                incoming.append((owner, self.builder.block))
             self.builder.branch(done)
         self.builder.position_at_end(done)
+        if join is not None:
+            return frame.join(join), True
         result = self.builder.phi(POINTER)
         for value, block in incoming:
             result.add_incoming(value, block)
@@ -699,7 +756,7 @@ class ObjectLowerer(SourceLowerer):
         result = self.language_call(function, [left[0], right[0]])
         self.release(*left)
         self.release(*right)
-        return result, True
+        return self.acquire_pending(result), True
 
     def text(self, node, value, owned):
         """JLS 5.1.11 string conversion; a null String is handled by concat."""
@@ -712,11 +769,11 @@ class ObjectLowerer(SourceLowerer):
         if is_reference(node.dtype):
             result = self.language_call(self.library(TRAPS, "text", "(Ljava/lang/Object;)Ljava/lang/String;"), [value])
             self.release(value, owned)
-            return result, True
+            return self.acquire_pending(result), True
         dtype = node.dtype if node.dtype in ("boolean", "char", "long") else "int"
         lane = {"boolean": "Z", "char": "C", "int": "I", "long": "J"}[dtype]
         function = self.library(STRING.class_name, "valueOf", "(" + lane + ")Ljava/lang/String;")
-        return self.language_call(function, [self.to_abi(value, dtype)]), True
+        return self.acquire_pending(self.language_call(function, [self.to_abi(value, dtype)])), True
 
     def value_mutation(self, node):
         return self.mutate(node, True)
@@ -743,7 +800,7 @@ class ObjectLowerer(SourceLowerer):
         """JLS 15.9.4: initialization and allocation precede the arguments."""
         program = self.project.program_of(node.dtype.class_name)
         self.trigger(program.name)
-        handle = self.runtime.allocate(self.builder, self.runtime.descriptor(ClassType(program.name)), word(1))
+        handle = self.acquire_pending(self.runtime.allocate(self.builder, self.runtime.descriptor(ClassType(program.name)), word(1)))
         self.construct(handle, node.symbol.method, node.children)
         return handle, True
 
@@ -766,7 +823,7 @@ class ObjectLowerer(SourceLowerer):
             program.fields = tuple(SourceField(type(token)(name, token.filename, token.line, token.column), dtype,
                                                None, frozenset(("final",)), program.name, index)
                                    for index, (name, dtype) in enumerate(captures))
-        handle = self.runtime.allocate(self.builder, self.runtime.descriptor(ClassType(program.name)), word(1))
+        handle = self.acquire_pending(self.runtime.allocate(self.builder, self.runtime.descriptor(ClassType(program.name)), word(1)))
         fields = list(program.fields)
         if plan.this_type is not None:
             self.store_field(handle, fields.pop(0), self.this_handle)
@@ -780,12 +837,17 @@ class ObjectLowerer(SourceLowerer):
         instance, fields = self.this_handle, list(self.project.program_of(plan.program.name).fields)
         if plan.this_type is not None:
             slot = self.owned_slot()
-            self.builder.store(self.load_field(instance, fields.pop(0))[0], slot)
+            handle = self.load_field(instance, fields.pop(0))[0]
+            self.builder.store(handle, slot)
+            self.move_pending(handle, required=True)
             enclosing = self.builder.load(slot)
         else:
             enclosing = None
         for field, (_, inner) in zip(fields, plan.captures):
-            self.builder.store(self.load_field(instance, field)[0], self.slots[inner])
+            handle = self.load_field(instance, field)[0]
+            self.builder.store(handle, self.slots[inner])
+            if is_reference(inner.dtype):
+                self.move_pending(handle, required=True)
         self.this_handle = enclosing
 
     # Arrays --------------------------------------------------------------
@@ -803,7 +865,7 @@ class ObjectLowerer(SourceLowerer):
         """The array of the first extent, holding arrays of the remaining ones."""
         size, *rest = sizes
         count = self.builder.sext(size, I64)
-        array = self.runtime.allocate(self.builder, self.runtime.descriptor(dtype), count)
+        array = self.acquire_pending(self.runtime.allocate(self.builder, self.runtime.descriptor(dtype), count))
         if rest:
             index = self.entry_slot(I64)
             check, body, done = (self.function.append_basic_block(name) for name in ("rows", "row", "rows_done"))
@@ -815,7 +877,7 @@ class ObjectLowerer(SourceLowerer):
             row = self.nested_array(dtype.component, rest)
             current = self.builder.load(index)
             self.runtime.store_reference(self.builder, array, current, row)
-            self.runtime.drop(self.builder, row)
+            self.release(row, True)
             self.builder.store(self.builder.add(current, word(1)), index)
             self.builder.branch(check)
             self.builder.position_at_end(done)
@@ -823,7 +885,7 @@ class ObjectLowerer(SourceLowerer):
 
     def value_array_initializer(self, node):
         dtype = erased(node.dtype)
-        array = self.runtime.allocate(self.builder, self.runtime.descriptor(dtype), word(len(node.children)))
+        array = self.acquire_pending(self.runtime.allocate(self.builder, self.runtime.descriptor(dtype), word(len(node.children))))
         if is_reference(dtype.component):
             for index, child in enumerate(node.children):
                 value, owned = self.value(child)
@@ -873,7 +935,7 @@ class ObjectLowerer(SourceLowerer):
         if method.result == "void":
             return None, False
         if is_reference(method.result):
-            return result, True
+            return self.acquire_pending(result), True
         return self.from_abi(result, method.result), False
 
     def dispatch(self, invocation, receiver, lanes):
@@ -888,11 +950,15 @@ class ObjectLowerer(SourceLowerer):
         if "final" in method.modifiers or "final" in owner.modifiers:
             return self.function_of(method)
         table = self.runtime.descriptor_word(self.builder, lanes[0], TABLE_WORD, POINTER)
-        place = self.builder.gep(table, [word(8 * self.runtime.selector(method))])
+        selector = self.runtime.selector(method)
+        place = self.builder.gep(table, [word(8 * selector)])
         code = self.builder.load(self.builder.bitcast(place, POINTER.as_pointer()))
         signature = ir.FunctionType(self.lane(method.result), [
             POINTER, *(self.lane(dtype) for dtype in method.parameter_types)])
-        return self.builder.bitcast(code, signature.as_pointer())
+        function = self.builder.bitcast(code, signature.as_pointer())
+        if self.initializer_boundary is not None:
+            return self.initializer_boundary.virtual(function, selector)
+        return function
 
     # Assignment ----------------------------------------------------------
 
@@ -912,7 +978,7 @@ class ObjectLowerer(SourceLowerer):
         old, old_owned = load()
         if is_reference(dtype) and not old_owned and (node.value.startswith("post") or any(
                 target.symbol == item for child in rhs for item in assigned_locals(child))):
-            old, old_owned = self.runtime.clone(self.builder, old), True
+            old, old_owned = self.acquire_pending(self.runtime.clone(self.builder, old)), True
         if node.operation_type == "string":
             right = self.operand(rhs[0])
             value, owned = self.concatenate(self.text(target, old, old_owned), self.text(rhs[0], *right))
@@ -955,9 +1021,17 @@ class ObjectLowerer(SourceLowerer):
             return emit_binary(self.builder, OPERATIONS[operator], left, right)
         zero, one = ir.Constant(left.type, 0), ir.Constant(left.type, 1)
         if constant is None or constant == 0:
-            if self.division_trap is None:
-                self.division_trap = self.shared_trap("division")
-            self.branch_to_trap(self.builder.icmp_signed("==", right, zero), self.division_trap)
+            frame = self.current_catch_frame()
+            if frame is None:
+                if self.division_trap is None:
+                    self.division_trap = self.shared_trap("division")
+                trap = self.division_trap
+            else:
+                key = (frame.active, "division")
+                if key not in frame.traps:
+                    frame.traps[key] = self.shared_trap("division")
+                trap = frame.traps[key]
+            self.branch_to_trap(self.builder.icmp_signed("==", right, zero), trap)
         if constant is not None and constant not in (0, -1):
             return getattr(self.builder, OPERATIONS[operator])(left, right)
         # MIN / -1 overflows: divide by one instead and negate, or give zero.
@@ -976,7 +1050,7 @@ class ObjectLowerer(SourceLowerer):
     def box(self, value, primitive):
         lane = {"boolean": "Z", "byte": "B", "short": "S", "char": "C", "int": "I", "long": "J"}[primitive]
         function = self.library(BOX_NAMES[primitive], "valueOf", "(" + lane + ")L" + BOX_NAMES[primitive] + ";")
-        return self.language_call(function, [self.to_abi(value, primitive)])
+        return self.acquire_pending(self.language_call(function, [self.to_abi(value, primitive)]))
 
     def stored(self, put):
         """A store that copies: the value itself remains the expression's result."""
@@ -1007,7 +1081,7 @@ class ObjectLowerer(SourceLowerer):
             if not is_reference(target.dtype):
                 self.builder.store(value, slot)
                 return value, False
-            handle = value if owned else self.runtime.clone(self.builder, value)
+            handle = value if owned else self.acquire_pending(self.runtime.clone(self.builder, value))
             self.replace(slot, handle)
             return handle, False
         return lambda: (self.builder.load(slot), False), store, lambda: None
@@ -1107,7 +1181,7 @@ class ObjectLowerer(SourceLowerer):
             store = self.function.append_basic_block("pattern_match")
             self.builder.cbranch(conforms, store, done)
             self.builder.position_at_end(store)
-            self.replace(self.slots[node.pattern.symbol], self.runtime.clone(self.builder, value))
+            self.replace(self.slots[node.pattern.symbol], self.acquire_pending(self.runtime.clone(self.builder, value)))
             matched = self.builder.block
         self.builder.branch(done)
         self.builder.position_at_end(done)
@@ -1121,9 +1195,45 @@ class ObjectLowerer(SourceLowerer):
 
     # Statements ----------------------------------------------------------
 
+    def try_statement(self, node):
+        frame = self.current_catch_frame()
+        if frame is None:
+            raise AssertionError("checked try has no Java exception frame")
+        body, *catches = node.children
+        outer = frame.active
+        dispatch = self.function.append_basic_block("catch_dispatch")
+        done = self.function.append_basic_block("try_done")
+        frame.active = dispatch
+        try:
+            self.statement(body)
+        finally:
+            frame.active = outer
+        if not self.builder.block.is_terminated:
+            self.builder.branch(done)
+        self.builder.position_at_end(dispatch)
+        value = self.builder.load(frame.exception)
+        for clause in catches:
+            parameter, handler = clause.children
+            selected = self.function.append_basic_block("catch_selected")
+            next_clause = self.function.append_basic_block("catch_next")
+            conforms = self.runtime.conforms(self.builder, value, parameter.dtype)
+            self.builder.cbranch(conforms, selected, next_clause)
+            self.builder.position_at_end(selected)
+            frame.bind(value, self.slots[parameter.symbol])
+            self.statement(handler)
+            if not self.builder.block.is_terminated:
+                self.builder.branch(done)
+            self.builder.position_at_end(next_clause)
+        self.builder.branch(frame.target())
+        self.builder.position_at_end(done)
+        if not node.completes:
+            self.builder.unreachable()
+
     def statement(self, node):
         kind = node.kind
-        if kind == "var":
+        if kind == "try":
+            self.try_statement(node)
+        elif kind == "var":
             if node.children and is_reference(node.symbol.dtype):
                 self.replace(self.slots[node.symbol], self.own(node.children[0]))
             elif node.children:
@@ -1169,6 +1279,7 @@ class ObjectLowerer(SourceLowerer):
                 self.builder.store(NULL, slot)
             else:
                 value = self.own(child)
+                self.move_pending(value, required=True)
         elif node.children:
             value = self.to_abi(self.expression(node.children[0]), self.result_type)
         self.leave()
@@ -1252,7 +1363,7 @@ class ObjectLowerer(SourceLowerer):
             self.null_check(handle)
             code = self.dispatch(invocation, IteratorOperand(invocation), [handle])
             return self.language_call(code, [handle])
-        self.loop(node, lambda: step(has_next), lambda: (step(following), True))
+        self.loop(node, lambda: step(has_next), lambda: (self.acquire_pending(step(following)), True))
         self.replace(iterator, NULL)
 
 

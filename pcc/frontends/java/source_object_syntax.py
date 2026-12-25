@@ -375,8 +375,36 @@ class ObjectParser(SourceParser):
 
     # Expressions ---------------------------------------------------------
 
+    def try_statement(self):
+        """JLS 14.20, the ordinary single-class catch domain (no finally/resources)."""
+        token = self.expect("try")
+        if self.peek().text == "(":
+            token.error("try-with-resources requires shared exception unwinding of close and suppression",
+                        code="java.unsupported.runtime-statements")
+        body = self.block()
+        catches = []
+        while self.accept("catch"):
+            self.expect("(")
+            final = bool(self.accept("final"))
+            dtype = self.declaration_type(self.take())
+            if self.peek().text == "|":
+                self.peek().error("multi-catch requires checked-exception flow and union parameter types",
+                                  code="java.unsupported.runtime-statements")
+            name = self.identifier()
+            self.expect(")")
+            parameter = Node("catch_parameter", name, dtype, is_final=final)
+            catches.append(Node("catch", name, children=[parameter, self.block()]))
+        if self.peek().text == "finally":
+            token.error("try statements require shared exception unwinding of finally on every exit",
+                        code="java.unsupported.runtime-statements")
+        if not catches:
+            token.error("try requires a catch or finally clause")
+        return Node("try", token, children=[body, *catches])
+
     def statement(self, in_block=False):
         token = self.peek()
+        if token.text == "try":
+            return self.try_statement()
         if token.text != "assert":
             return super().statement(in_block)
         self.take()

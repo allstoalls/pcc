@@ -1,6 +1,6 @@
-"""Project the Java throw-only lowerer and shared pass marker into checked terms.
+"""Project the Java no-handler throw route and shared pass marker into checked terms.
 
-The projection is deliberately limited to the no-handler phase. It recognizes
+The projection is deliberately limited to the no-handler route and common terminal resume. It recognizes
 all statements of the two emitting helpers, the owning operand selection,
 and the actual throw statement. An unrecognized emitter or cleanup operation
 fails closed. The managed handle implementation is a source-bound premise,
@@ -141,9 +141,16 @@ def translate(path=LOWERING, unwind_path=UNWIND):
         raise ValueError("unsupported owning operand")
     exact(own[0], "value, owned = self.value(node)")
     ret = own[1]
-    if not isinstance(ret, ast.Return) or not isinstance(ret.value, ast.IfExp):
+    if (not isinstance(ret, ast.Return) or not isinstance(ret.value, ast.Call)
+            or ast.unparse(ret.value.func) != 'self.acquire_pending' or len(ret.value.args) != 1
+            or ret.value.keywords or not isinstance(ret.value.args[0], ast.IfExp)):
         raise ValueError("unsupported owning operand selection")
-    selection = ret.value
+    selection = ret.value.args[0]
+    pending = body(ms['acquire_pending'])
+    if len(pending) != 2:
+        raise ValueError('unsupported pending acquisition dispatch')
+    exact(pending[0], 'frame = self.current_catch_frame()')
+    exact(pending[1], 'return frame.acquire(value) if frame is not None else value')
     if ast.unparse(selection.test) != "owned":
         raise ValueError("unsupported owning operand condition")
     def selected(node):
@@ -160,7 +167,17 @@ def translate(path=LOWERING, unwind_path=UNWIND):
         raise ValueError("unsupported throw statement ownership")
     exact(transfer[0].body[0], "self.throw_handle(self.own(node.children[0]))")
 
-    call = body(ms["language_call"])
+    dispatch = body(ms['language_call'])
+    if len(dispatch) != 4:
+        raise ValueError('unprojectable Java frame call dispatch')
+    for statement, expected in zip(dispatch, (
+        'frame = self.current_catch_frame()',
+        'if self.initializer_boundary is not None:\n    handler = frame.active if frame is not None else None\n    self.initializer_boundary.record(self.function, function, handler, self.method.token)',
+        'if frame is None:\n    return self.pass_call(function, arguments, builder)',
+        'return frame.call(function, arguments, self.builder if builder is None else builder)',
+    )):
+        exact(statement, expected)
+    call = body(ms["pass_call"])
     if len(call) != 4:
         raise ValueError("unsupported pass-marker emitter")
     exact(call[0], "b = self.builder if builder is None else builder")
@@ -172,32 +189,39 @@ def translate(path=LOWERING, unwind_path=UNWIND):
     exact(call[3], "return b.call(function, arguments)")
 
     t = body(ms["throw_handle"])
-    if len(t) != 14:
+    if len(t) != 11:
         raise ValueError("unprojectable throw route or cleanup")
+    exact(t[0], 'if self.initializer_boundary is not None:\n    self.initializer_boundary.throws.add(self.function)')
     for i, text in enumerate((
         "b = self.builder", 'throwing = self.function.append_basic_block("throw_nonnull")',
         'null_throw = self.function.append_basic_block("throw_null")',
         'b.cbranch(b.icmp_unsigned("==", value, NULL), null_throw, throwing)',
         'b.position_at_end(null_throw)',
         'self.language_call(self.library(TRAPS, "nullReference", "()V"), [])',
-    )):
+    ), 1):
         exact(t[i], text)
-    null_terminal = ending(t[6])
-    exact(t[7], 'b.position_at_end(throwing)')
-    exact(t[8], 'frame = self.runtime.external("llvm.frameaddress.p0", POINTER, [I32])')
-    exact(t[9], 'unwind = self.runtime.external("__pcc_unwind", ir.VoidType(), [POINTER, POINTER])')
-    frame = t[10]
+    null_terminal = ending(t[7])
+    exact(t[8], 'b.position_at_end(throwing)')
+    exact(t[9], 'current = self.current_catch_frame()')
+    exact(t[10], 'if current is not None:\n    current.raise_nonnull(value)\nelse:\n    self.resume_throw(value)')
+    resume = body(ms['resume_throw'])
+    if len(resume) != 7:
+        raise ValueError('unprojectable Java resume route')
+    exact(resume[0], 'b = self.builder')
+    exact(resume[1], 'frame = self.runtime.external("llvm.frameaddress.p0", POINTER, [I32])')
+    exact(resume[2], 'unwind = self.runtime.external("__pcc_unwind", ir.VoidType(), [POINTER, POINTER])')
+    frame = resume[3]
     if not isinstance(frame, ast.Assign) or ast.unparse(frame.targets[0]) != "frame_pointer" or not isinstance(frame.value, ast.Call) or ast.unparse(frame.value.func) != "b.call" or len(frame.value.args) != 2 or ast.unparse(frame.value.args[0]) != "frame" or not isinstance(frame.value.args[1], ast.List) or len(frame.value.args[1].elts) != 1:
         raise ValueError("unsupported frame-address route")
     frame_index = number(frame.value.args[1].elts[0])
-    walk = arguments(t[11], "b.call")
+    walk = arguments(resume[4], "b.call")
     if len(walk) != 2 or ast.unparse(walk[0]) != "unwind" or not isinstance(walk[1], ast.List) or len(walk[1].elts) != 2 or ast.unparse(walk[1].elts[1]) != "frame_pointer":
         raise ValueError("unsupported neutral walker route")
     walk_owner = owner(walk[1].elts[0])
-    report = arguments(t[12], "b.call")
+    report = arguments(resume[5], "b.call")
     if len(report) != 2 or ast.unparse(report[0]) != "self.library(TRAPS, 'uncaught', '(Ljava/lang/Throwable;)V')" or not isinstance(report[1], ast.List) or len(report[1].elts) != 1:
         raise ValueError("unsupported terminal report route")
-    report_owner = owner(report[1].elts[0]); terminal = ending(t[13])
+    report_owner = owner(report[1].elts[0]); terminal = ending(resume[6])
     # Every user object-domain method has an internal body and the original
     # public ABI thunk. Check the complete boundary emitter and the mapping
     # from internal calls/vtables to bodies, not an inferred language identity.

@@ -1,0 +1,86 @@
+"""Source extraction and checked protocol mutation controls; never execute a mutant."""
+from pathlib import Path
+
+import pytest
+
+from pcc.proof import extract_java_catch as extract
+from pcc.proof.session import CheckError, Session
+
+
+def test_current_java_catch_source_and_kernel():
+    assert extract.OUTPUT.read_text() == extract.translate()
+    Session().check_file(str(extract.OUTPUT.with_name('java_catch.py')))
+
+
+@pytest.mark.parametrize('old,new', [
+    ('for slot in reversed(slots):', 'for slot in slots:'),
+    ('b.store(NULL, slot)\n            self.lowerer.runtime.drop(b, value)',
+     'self.lowerer.runtime.drop(b, value)\n            b.store(NULL, slot)'),
+    ('b.store(value, slot)\n        b.store(NULL, self.exception)',
+     'b.store(NULL, self.exception)\n        b.store(value, slot)'),
+    ('b.store(value, self.exception)\n        self.move(value, required=True)',
+     'self.move(value, required=True)\n        b.store(value, self.exception)'),
+    ('b.store(owner, self.exception)\n        b.branch(self.cleanup())',
+     'b.branch(self.cleanup())\n        b.store(owner, self.exception)'),
+    ('b.store(NULL, self.exception)\n        lowerer.resume_throw(value)',
+     'lowerer.resume_throw(value)\n        b.store(NULL, self.exception)'),
+])
+def test_reordered_owner_protocol_has_no_proof(tmp_path, old, new):
+    text = extract.FRAME.read_text()
+    assert text.count(old) == 1
+    mutant = tmp_path / 'source_exception_lowering.py'
+    mutant.write_text(text.replace(old, new))
+    projected = extract.translate(frame_path=mutant)
+    assert projected != extract.translate()
+    session = Session()
+    session._check_source('<mutant>', 'pcc.proof.java_catch_source', projected)
+    with pytest.raises(CheckError) as rejected:
+        session.load('pcc.proof.java_catch')
+    assert Path(rejected.value.path).name == 'java_catch.py'
+
+
+@pytest.mark.parametrize('owner,old,new', [
+    ('frame', 'self.pending[value] = slot', 'self.pending[value] = self.exception'),
+    ('frame', 'slot = self.lowerer.entry_slot(POINTER, NULL)', 'slot = self.lowerer.entry_slot(POINTER)'),
+    ('frame', 'self.move(value, required=True)', 'self.move(value)'),
+    ('lowerer', 'self.builder.cbranch(conforms, selected, next_clause)', 'self.builder.cbranch(conforms, next_clause, selected)'),
+    ('lowerer', 'handle = self.acquire_pending(self.runtime.allocate(self.builder, self.runtime.descriptor(ClassType(program.name)), word(1)))\n        self.construct',
+     'handle = self.runtime.allocate(self.builder, self.runtime.descriptor(ClassType(program.name)), word(1))\n        self.construct'),
+    ('lowerer', 'self.move_pending(value, required=True)\n            self.runtime.drop(self.builder, value)', 'self.runtime.drop(self.builder, value)'),
+    ('frame', 'if unknown or reached & unsafe:', 'if False:'),
+])
+def test_unreviewed_or_missing_ownership_routes_refused(tmp_path, owner, old, new):
+    path = extract.FRAME if owner == 'frame' else extract.LOWERING
+    text = path.read_text()
+    assert text.count(old) >= 1
+    mutant = tmp_path / path.name
+    mutant.write_text(text.replace(old, new, 1))
+    with pytest.raises(ValueError):
+        if owner == 'frame':
+            extract.translate(frame_path=mutant)
+        else:
+            extract.translate(lowering_path=mutant)
+
+
+@pytest.mark.parametrize('file,key,old,new', [
+    ('source_syntax.py', 'base_parser',
+     'children.append(self.statement(in_block=True))',
+     'children.append(self.statement(in_block=False))'),
+    ('source_sema.py', 'base_sema',
+     'assigned = self.statements(node.children, assigned)',
+     'assigned = self.statements(node.children, set())'),
+    ('source_blank_final.py', 'blank_final',
+     'point = self.point(incoming, kill=bit, da_generate=bit)',
+     'point = self.point(incoming, da_generate=bit)'),
+])
+def test_inherited_catch_flow_dependencies_are_locked(monkeypatch, file, key, old, new):
+    # Change only an inherited source read. No changed program is compiled.
+    target = extract.ROOT / 'frontends/java' / file
+    genuine = Path.read_text
+    source = genuine(target)
+    assert source.count(old) == 1
+    def read(path, *args, **kwargs):
+        return source.replace(old, new) if path == target else genuine(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read)
+    with pytest.raises(ValueError, match='unreviewed Java catch source inventory: ' + key):
+        extract.translate()

@@ -13,8 +13,8 @@ def test_current_java_throw_projection_and_kernel():
 
 
 @pytest.mark.parametrize('old,new', [
-    ('return value if owned else self.runtime.clone(self.builder, value)',
-     'return self.runtime.clone(self.builder, value) if owned else value'),
+    ('return self.acquire_pending(value if owned else self.runtime.clone(self.builder, value))',
+     'return self.acquire_pending(self.runtime.clone(self.builder, value) if owned else value)'),
     ('b.call(site, [ir.Constant(I32, 0)])', 'b.call(site, [ir.Constant(I32, 1)])'),
     ('b.call(site, [ir.Constant(I32, -1)])', 'b.call(site, [ir.Constant(I32, 0)])'),
     ('b.call(body, list(function.args), tail=False)', 'b.call(body, list(function.args), tail=True)'),

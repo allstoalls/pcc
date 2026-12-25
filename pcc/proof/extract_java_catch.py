@@ -1,0 +1,309 @@
+"""Project the ordinary Java catch ownership protocol from actual lowerer ASTs.
+
+The generated terms represent *registered handle tokens* and the per-slot
+clear/drop event sequence. The extractor recognizes the actual cleanup,
+publication and selection emitters; changed core order either produces a
+changed term or is rejected here. The rest of the owning expression inventory,
+callee/guard classification, source flow and pre-existing runtime/mark ABI are
+locked to the reviewed source. This is not a proof of target code generation,
+an arbitrary changed Python emitter, or a concurrent collector.
+"""
+from pathlib import Path
+import ast
+import copy
+import hashlib
+import sys
+
+from .extract_java_throw import ROOT, LOWERING, body, digest, exact, methods, translate as throw_projection
+
+FRAME = ROOT / 'frontends/java/source_exception_lowering.py'
+OUTPUT = Path(__file__).with_name('java_catch_source.py')
+CORE = frozenset(('call', 'raise_nonnull', 'bind', 'drop_slots', 'finish'))
+# Each hash pins the full AST outside the core emitters translated below.
+# Reviewed as a closed inventory: all normal acquisitions/moves, the entry
+# slots, branch joins, borrowed slots, graph/guard gates and typed catch flow.
+# Do not roll these forward without auditing those owners again.
+LOCKS = {
+    'lowerer': 'bfee5b757599408aa6d9fa369e3358bd4b1e493783bd29b09231677e695b18a3',
+    'frame': '0e14a2cf6e80d4bb96b0ae726049a27f4de84bcbd89e70a9a020e94721703f73',
+    'sema': '7eaa5167829712e9ee28bb389dec775e817368fdd3ce2c15a00deffbf800b948',
+    # Includes the reviewed marker-annotation changes in ObjectParser and
+    # SourceParser. Ordinary statement/declaration/block routes still match.
+    'parser': '676e546fd62b94557530b28a3317ce3bbe16c56d1eed61a729acfd2a969add74',
+    'base_parser': 'ec2cdf7fa3606d6199ac5f5a6e4b90e4f407b49f0fd6f51abe381766bac4f4c1',
+    'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
+    'blank_final': '769ecd06b22cc8312fe3b7a8218d864bac4b311ccebb93c4f6d97da61ef0c47d',
+    'runtime': '29e5c05fbd4ef474895796530f8edeec0045742e2d4b3ca98db980e6a5f217ce',
+    'managed_ir': '89d547c5c477c024a831751c7eaf82cc1d0db8362c98d2c720bfb3812d0942d0',
+    'managed_runtime': '899ef70ae9caeb1ecc787d72917624873a3746bc8055b72f05417b4b5f6c2c15',
+    'backend': '682d470c81989e2cb15b776676390f9ec86c9506ea2e5457d1aeaeeaa1632971',
+}
+
+
+def locked_digest(tree, owner='', excluded=frozenset()):
+    cloned = copy.deepcopy(tree)
+    if owner:
+        cls = next(x for x in cloned.body if isinstance(x, ast.ClassDef) and x.name == owner)
+        cls.body = [x for x in cls.body if not (isinstance(x, ast.FunctionDef) and x.name in excluded)]
+    return digest(cloned)
+
+
+def lock_sources(lowering, frame):
+    trees = {
+        'lowerer': locked_digest(lowering, 'ObjectLowerer', {'try_statement'}),
+        'frame': locked_digest(frame, 'CatchFrame', CORE),
+        'sema': digest(ast.parse((ROOT/'frontends/java/source_object_sema.py').read_text())),
+        'parser': digest(ast.parse((ROOT/'frontends/java/source_object_syntax.py').read_text())),
+        'base_parser': digest(ast.parse((ROOT/'frontends/java/source_syntax.py').read_text())),
+        'base_sema': digest(ast.parse((ROOT/'frontends/java/source_sema.py').read_text())),
+        'blank_final': digest(ast.parse((ROOT/'frontends/java/source_blank_final.py').read_text())),
+        'runtime': digest(ast.parse((ROOT/'frontends/java/source_object_runtime.py').read_text())),
+        'managed_ir': digest(ast.parse((ROOT/'ir/managed.py').read_text())),
+        'managed_runtime': digest(ast.parse((ROOT/'runtime/py/py_shared_managed.py').read_text())),
+        'backend': digest(ast.parse((ROOT/'backend/self_backend_unwind.py').read_text())),
+    }
+    for key, value in trees.items():
+        if value != LOCKS[key]:
+            raise ValueError('unreviewed Java catch source inventory: ' + key + ' ' + value)
+    return trees
+
+
+def require_body(node, expected):
+    actual = body(node)
+    if len(actual) != len(expected):
+        raise ValueError('unsupported Java catch emitter: ' + node.name)
+    for statement, text in zip(actual, expected):
+        exact(statement, text)
+
+
+def project_events(statements, available):
+    """Read actual operations in source order, never sort or infer missing events."""
+    found = []
+    for statement in statements:
+        spelling = ast.unparse(statement)
+        if spelling not in available:
+            raise ValueError('unprojectable exception owner operation: ' + spelling)
+        found.append(available[spelling])
+    if len(found) != len(available) or len(set(found)) != len(available):
+        raise ValueError('missing or duplicate exception owner operation')
+    return '[' + ', '.join(found) + ']'
+
+
+def translate(lowering_path=LOWERING, frame_path=FRAME):
+    # Preserve the separately checked public foreign boundary and terminal
+    # frame-address/opaque-owner theorem of J1 at the actual source.
+    throw_projection(lowering_path)
+    lowerer = ast.parse(Path(lowering_path).read_text())
+    frame = ast.parse(Path(frame_path).read_text())
+    locks = lock_sources(lowerer, frame)
+    f = methods(frame, 'CatchFrame')
+    drop = body(f['drop_slots'])
+    if len(drop) != 2 or not isinstance(drop[1], ast.For):
+        raise ValueError('unprojectable pending slot scan')
+    exact(drop[0], 'b = self.lowerer.builder')
+    loop = drop[1]
+    if ast.unparse(loop.target) != 'slot' or loop.orelse or len(loop.body) != 3:
+        raise ValueError('unprojectable pending slot scan body')
+    reverse = ast.unparse(loop.iter)
+    if reverse not in ('reversed(slots)', 'slots'):
+        raise ValueError('unknown pending slot iteration order')
+    exact(loop.body[0], 'value = b.load(slot)')
+    pair = project_events(loop.body[1:], {'b.store(NULL, slot)':'Clear(index)', 'self.lowerer.runtime.drop(b, value)':'Drop(owner)'})
+    bind = body(f['bind'])
+    if len(bind) != 5:
+        raise ValueError('unprojectable catch binding')
+    exact(bind[0], 'b = self.lowerer.builder')
+    exact(bind[1], 'previous = b.load(slot)')
+    binding = project_events(bind[2:], {'b.store(value, slot)':'InstallCatch(owner)', 'b.store(NULL, self.exception)':'ClearDelivery()', 'self.lowerer.runtime.drop(b, previous)':'Drop(previous)'})
+    raise_body = body(f['raise_nonnull'])
+    if len(raise_body) != 4:
+        raise ValueError('unprojectable local throw')
+    exact(raise_body[0], 'b = self.lowerer.builder')
+    raising = project_events(raise_body[1:], {'b.store(value, self.exception)':'InstallDelivery(owner)', 'self.move(value, required=True)':'ClearPending()', 'b.branch(self.cleanup())':'EnterCleanup()'})
+    call = body(f['call'])
+    if len(call) != 16:
+        raise ValueError('unprojectable landing call')
+    for stmt, spelling in zip(call[:11], (
+        'self.number += 1', 'number = ir.Constant(I32, self.number)', 'b = builder',
+        'site = self.lowerer.runtime.external(SITE, ir.VoidType(), [I32])',
+        'landing = self.lowerer.runtime.external(LANDING, POINTER, [I32])',
+        'b.call(site, [number])', 'result = b.call(function, arguments)', 'owner = b.call(landing, [number])',
+        'incoming = self.function.append_basic_block("exception_incoming")',
+        'normal = self.function.append_basic_block("exception_normal")',
+        'b.cbranch(b.icmp_unsigned("==", owner, NULL), normal, incoming)',
+    )):
+        exact(stmt, spelling)
+    exact(call[11], 'b.position_at_end(incoming)')
+    incoming = project_events(call[12:14], {'b.store(owner, self.exception)':'InstallDelivery(owner)', 'b.branch(self.cleanup())':'EnterCleanup()'})
+    # The normal branch must be sealed before the return of the actual call
+    # result. Check these separately rather than accepting a second call.
+    exact(call[14], 'b.position_at_end(normal)')
+    exact(call[15], 'return result')
+    m = methods(lowerer, 'ObjectLowerer')
+    selection = body(m['try_statement'])
+    if len(selection) != 15:
+        raise ValueError('unprojectable ordinary catch dispatch')
+    # Exact source order and actual branch polarity, enclosing target, and
+    # catch-binding transfer are part of the theorem's matching premise.
+    for statement, text in zip(selection, (
+        'frame = self.current_catch_frame()',
+        'if frame is None:\n    raise AssertionError("checked try has no Java exception frame")',
+        'body, *catches = node.children', 'outer = frame.active',
+        'dispatch = self.function.append_basic_block("catch_dispatch")',
+        'done = self.function.append_basic_block("try_done")', 'frame.active = dispatch',
+        'try:\n    self.statement(body)\nfinally:\n    frame.active = outer',
+        'if not self.builder.block.is_terminated:\n    self.builder.branch(done)',
+        'self.builder.position_at_end(dispatch)', 'value = self.builder.load(frame.exception)',
+        'for clause in catches:\n    parameter, handler = clause.children\n    selected = self.function.append_basic_block("catch_selected")\n    next_clause = self.function.append_basic_block("catch_next")\n    conforms = self.runtime.conforms(self.builder, value, parameter.dtype)\n    self.builder.cbranch(conforms, selected, next_clause)\n    self.builder.position_at_end(selected)\n    frame.bind(value, self.slots[parameter.symbol])\n    self.statement(handler)\n    if not self.builder.block.is_terminated:\n        self.builder.branch(done)\n    self.builder.position_at_end(next_clause)',
+        'self.builder.branch(frame.target())', 'self.builder.position_at_end(done)',
+        'if not node.completes:\n    self.builder.unreachable()',
+    )):
+        exact(statement, text)
+    finish = body(f['finish'])
+    if len(finish) != 11:
+        raise ValueError('unprojectable frame cleanup finish')
+    for statement, text in zip(finish[:6], (
+        'if self.pending:\n    raise AssertionError("Java expression left a pending owner on a normal path")',
+        'lowerer = self.lowerer', 'b = lowerer.builder', 'saved = b.block',
+        'for target, block in self.cleanups.items():\n    b.position_at_end(block)\n    self.drop_slots(self.pending_slots)\n    b.branch(target)',
+        'b.position_at_end(self.escape)',
+    )): exact(statement, text)
+    exact(finish[6], 'self.drop_slots(lowerer.owned_slots)')
+    exact(finish[7], 'value = b.load(self.exception)')
+    escaping = project_events(finish[8:10], {'b.store(NULL, self.exception)':'ClearDelivery()', 'lowerer.resume_throw(value)':'Resume(owner)'})
+    exact(finish[10], 'b.position_at_end(saved)')
+    scan = 'append(events, drop_pair(slot))' if reverse == 'reversed(slots)' else 'append(drop_pair(slot), events)'
+    headers = '\n'.join('# ' + k + ' ' + v for k,v in locks.items())
+    return f'''"""Generated Java catch source protocol. Owned handle tokens, not GC objects."""
+from __future__ import annotations
+from dataclasses import dataclass
+from pcc.proof.lists import append
+from pcc.proof.memory import Null, Ptr
+from pcc.proof.runtime import Bool, Data, Nat
+
+{headers}
+
+class Slot(Data):
+    pass
+
+@dataclass(frozen=True)
+class AtSlot(Slot):
+    index: Nat
+    owner: Ptr
+
+class Action(Data):
+    pass
+
+@dataclass(frozen=True)
+class Clear(Action):
+    index: Nat
+
+@dataclass(frozen=True)
+class Drop(Action):
+    owner: Ptr
+
+@dataclass(frozen=True)
+class InstallCatch(Action):
+    owner: Ptr
+
+@dataclass(frozen=True)
+class InstallDelivery(Action):
+    owner: Ptr
+
+@dataclass(frozen=True)
+class ClearDelivery(Action):
+    pass
+
+@dataclass(frozen=True)
+class ClearPending(Action):
+    pass
+
+@dataclass(frozen=True)
+class EnterCleanup(Action):
+    pass
+
+@dataclass(frozen=True)
+class RetireLocals(Action):
+    pass
+
+@dataclass(frozen=True)
+class Resume(Action):
+    owner: Ptr
+
+class Result(Data):
+    pass
+
+@dataclass(frozen=True)
+class Cleaned(Result):
+    slots: list[Slot]
+    events: list[Action]
+    locals: list[Slot]
+    exception: Ptr
+
+
+def drop_pair(slot: Slot) -> list[Action]:
+    match slot:
+        case AtSlot(index, owner):
+            return {pair}
+
+
+def finish_one(slot: Slot, rest: Result) -> Result:
+    match slot, rest:
+        case (AtSlot(index, owner), Cleaned(slots, events, locals, exception)):
+            return Cleaned([AtSlot(index, Null()), *slots], {scan}, locals, exception)
+
+
+def clean_pending(slots: list[Slot], locals: list[Slot], exception: Ptr) -> Result:
+    match slots:
+        case []:
+            return Cleaned([], [], locals, exception)
+        case [slot, *rest]:
+            return finish_one(slot, clean_pending(rest, locals, exception))
+
+
+def bind_owner(owner: Ptr, previous: Ptr) -> list[Action]:
+    return {binding}
+
+
+def raise_local(owner: Ptr) -> list[Action]:
+    return {raising}
+
+
+def capture_landing(owner: Ptr) -> list[Action]:
+    return {incoming}
+
+
+def escape_owner(owner: Ptr) -> list[Action]:
+    return append([RetireLocals()], {escaping})
+
+class Route(Data):
+    pass
+
+@dataclass(frozen=True)
+class Selected(Route):
+    index: Nat
+    owner: Ptr
+
+@dataclass(frozen=True)
+class Enclosing(Route):
+    owner: Ptr
+
+
+def select(matches: list[Bool], owner: Ptr, index: Nat) -> Route:
+    match matches:
+        case []:
+            return Enclosing(owner)
+        case [found, *rest]:
+            if found:
+                return Selected(index, owner)
+            return select(rest, owner, index + 1)
+'''
+
+
+if __name__ == '__main__':
+    text = translate()
+    if len(sys.argv) == 2 and sys.argv[1] == '--check':
+        if OUTPUT.read_text() != text:
+            raise SystemExit('Java catch projection is stale')
+    else:
+        OUTPUT.write_text(text)
