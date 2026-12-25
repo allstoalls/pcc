@@ -918,7 +918,7 @@ A braced list can be an argument, a returned value or the initializer of a
 scalar or a class (`braced_lists.py`). The type of the selected parameter
 decides what the list makes. Overload resolution ranks lists by
 [over.ics.list], and constructors that take a `std::initializer_list` come
-before the others ([over.match.list]). The array of such a list belongs to the
+before the others ([over.match.list]), also when they are templates that deduce the element. The array of such a list belongs to the
 enclosing block, or to the full-expression if its elements have destructors.
 Aggregates with a destructor, and list arguments that leave out the braces of a
 subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
@@ -1177,8 +1177,15 @@ program that uses `std::shared_mutex` must link with the system's.
 `std::thread`, `std::this_thread` and `std::condition_variable` use the POSIX threads of the same
 targets ([tests](../tests/cpp/test_cpp_thread_and_system_headers.py)). `std::system_error` reports a thread
 that cannot start. `condition_variable_any`, `jthread` and `<future>` are not provided. `<csignal>`, `<signal.h>`, `<dirent.h>`, `<dlfcn.h>` and `<sys/time.h>` declare functions of
-the C library on macOS arm64 and 64-bit Linux. `<cxxabi.h>` declares `abi::__cxa_demangle` alone, which pcc does
+the C library on macOS arm64 and 64-bit Linux, and so do `<fcntl.h>`, `<unistd.h>`, `<pthread.h>`, `<sched.h>`,
+`<sys/mman.h>` and `<execinfo.h>` ([tests](../tests/cpp/test_cpp_posix_headers.py)). Each has a selection: there is
+no `fork`, `struct flock` or attribute of a thread. `<cxxabi.h>` declares `abi::__cxa_demangle` alone, which pcc does
 not define: a program that calls it has to link with a library that does.
+
+`<random>` has `random_device`, `seed_seq`, the linear congruential and Mersenne twister engines and the
+uniform, Bernoulli, normal and exponential distributions ([tests](../tests/cpp/test_cpp_random_header.py)). The engines
+give the numbers of the standard. The standard leaves the algorithms of the distributions open, so their
+numbers can differ from those of another library.
 
 `std::vector<T>` and `std::vector<bool>` have the members of C++17, and
 `std::erase` and `std::erase_if` of C++20. An iterator of a vector is a pointer,

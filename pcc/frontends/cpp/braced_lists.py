@@ -204,11 +204,15 @@ def deduction_pairs(parameter, source):
     if array_type(pattern) and source.initializer.clauses:
         bound = (ArrayType("char", pattern.bound), ArrayType("char", len(source.initializer.clauses)))
         return [bound] + _element_pairs(pattern.element, source)
+    return _element_pairs(pattern.arguments[0], source) if _list_pattern(pattern) else []
+
+
+def _list_pattern(dtype):
+    """Whether this is std::initializer_list<P'> with a parameter of a function template in P'."""
+    pattern = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
     symbol = getattr(pattern, "symbol", None)
-    if (not getattr(pattern, "cpp_template_id_pattern", False) or symbol.name != "initializer_list"
-            or symbol.owner is None or symbol.owner.namespace_path() != ("std",)):
-        return []
-    return _element_pairs(pattern.arguments[0], source)
+    return (getattr(pattern, "cpp_template_id_pattern", False) and symbol.name == "initializer_list"
+            and symbol.owner is not None and symbol.owner.namespace_path() == ("std",))
 
 
 def _element_pairs(element, source):
@@ -268,7 +272,8 @@ def _resolve(group, arguments, types, coord):
 
 def _takes_list(constructor):
     """[dcl.init.list]/2: an initializer-list constructor."""
-    if not constructor.parameters or list_element(constructor.parameters[0]) is None:
+    if not constructor.parameters or (list_element(constructor.parameters[0]) is None
+                                      and not _list_pattern(constructor.parameters[0])):
         return False
     defaults = getattr(constructor, "default_arguments", ())
     return len(constructor.parameters) == 1 or (

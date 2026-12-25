@@ -175,6 +175,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
             return True
         if value == "[" and tokens[index - 1].kind == "ID" and _names_type(parser, tokens[index - 2], names):
             return True  # An array of block scope.
+        if value == "[" and _names_class_object(parser, tokens, index - 1):
+            return True  # An `operator[]`.
         if value in names and tokens[index - 1].value in ("(", "const") and following in (")", "*"):
             # `(T)x` and `(T *)x`, not the operand of `sizeof(T)`.
             opening = index - 1 - (tokens[index - 1].value == "const")
@@ -195,6 +197,18 @@ def _names_type(parser, token, names):
         return True
     symbol = parser.scope.lookup(token.value) if token.kind == "ID" else None
     return symbol is not None and symbol.kind == "type"
+
+
+def _names_class_object(parser, tokens, index):
+    """Whether the token is the name of a declared object or data member of class type."""
+    from pcc.frontends.cpp.classes import is_class_type
+    if tokens[index].kind != "ID" or tokens[index - 1].value in (".", "->", ":", "::"):
+        return False
+    symbol = parser.scope.lookup(tokens[index].value)
+    dtype = getattr(symbol, "dtype", None)
+    if symbol is None or symbol.kind == "type" or dtype is None:
+        return False
+    return is_class_type(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
 
 
 _SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",

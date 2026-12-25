@@ -7,6 +7,9 @@
 #define _PCC_CXX_STDLIB_H
 #include "cstdlib"
 using std::atexit;
+#ifndef _WIN32
+extern "C" int mkstemp(char *); // POSIX
+#endif
 using std::at_quick_exit;
 using std::bsearch;
 using std::qsort;

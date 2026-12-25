@@ -9,8 +9,10 @@
 // Both are 64 bits wide, but overloads and mangled names tell them apart.
 #ifdef __APPLE__
 using off_t = long long;
+using mode_t = unsigned short;
 #else
 using off_t = long;
+using mode_t = unsigned int;
 #endif
 using ssize_t = __PTRDIFF_TYPE__;
 using pid_t = int;

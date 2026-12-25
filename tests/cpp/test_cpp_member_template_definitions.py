@@ -122,6 +122,15 @@ template<class T> struct A {}; template<class T, class Al> class D; template<cla
   public: int v = 3; }; template<class T, class C = D<T>> struct Q { C c; }; int cpp_test_entry() { Q<int> q;
   return q.c.v; }
 '''),
+    ('member-subscript', 61163, r'''
+#include <vector>
+#include <string>
+std::vector<int> table{5, 6, 7}; class Bag { std::vector<int> v; std::string s;
+  public: Bag() : v{1, 2, 3}, s("abc") {} template<class T> void copy(T out) const {
+  for (unsigned i = 0; i < v.size(); ++i, ++out) *out = v[i]; } template<class T> T pick(T i) { v[i] += 10;
+  return v[i] + s[i] + table[i]; } }; template<class T> T global(T i) { return table[i] + 1; }
+  int cpp_test_entry() { Bag b; int t[3]; b.copy(t); return t[2] + b.pick(1) * 10 + global(0) * 10000; }
+'''),
 )
 INVALID = (
     'struct M{template<class T>int f(T);};template<>int M::f<int>(int){return 1;}template<>int M::f<int>(int){return 2;}',

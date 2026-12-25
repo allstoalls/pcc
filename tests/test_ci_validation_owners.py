@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CPP_DARWIN_FEATURES = {
     "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 5, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 2, "anonymous_union_defaults": 2, "array_argument_lists": 4, "array_references": 4, "asm_statements": 4, "assignment_functions": 5,
     "assignment_lvalues": 5, "assignment_operands": 9, "assignment_order": 6, "atomic_header": 10,
-    "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34, "braced_lists": 21,
+    "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34, "braced_lists": 22,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
     "callback_template_signatures": 2, "chrono_header": 2, "class_arrays": 1, "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
     "class_parameters": 9, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
@@ -40,10 +40,10 @@ CPP_DARWIN_FEATURES = {
     "inline_variables": 3, "integer_formats": 1, "iterator_header": 8, "lambda_expressions": 49,
     "later_member_classes": 1, "library_header_forms": 5, "library_values": 8, "limits_headers": 2, "local_static_objects": 4, "logical_operator_functions": 1, "max_alignment": 2,
     "mem_initializers": 3, "member_and_explicit_templates": 4, "member_class_templates": 4, "member_function_template_instances": 20, "member_offsets": 2, "member_pointers": 2,
-    "member_template_definitions": 18, "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5, "named_class_specializations": 6, "namespace_class_objects": 7,
+    "member_template_definitions": 19, "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5, "named_class_specializations": 6, "namespace_class_objects": 7,
     "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 6, "noexcept_operator": 3,
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "ordered_containers": 14, "outer_specializations": 1, "outside_definitions": 5, "outside_members": 2, "overload_sets": 1, "parameter_member_types": 3,
-    "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "qualified_member_access": 2, "qualified_template_types": 3, "range_loops": 12,
+    "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "posix_headers": 5, "qualified_member_access": 2, "qualified_template_types": 3, "random_header": 6, "range_loops": 12,
     "ranges_header": 3, "ratio_header": 1, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "restricted_pointers": 1,
     "result_paths": 1, "retained_class_templates": 11, "returned_lists_and_function_names": 2, "rvalue_references": 34,
     "same_object_initialization": 18, "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
@@ -398,9 +398,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1138 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1191 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 408
+    assert len(grouped_native) == 1151 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1204 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 412
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
     # model row each; their original parametrizations and gates stay intact.

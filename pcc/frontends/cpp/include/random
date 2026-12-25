@@ -1,0 +1,452 @@
+// C++17 <random>, N4659 [rand]: linear_congruential_engine and
+// mersenne_twister_engine with their predefined types, random_device, seed_seq,
+// generate_canonical and the uniform, Bernoulli, normal and exponential
+// distributions.
+//
+// The standard fixes the numbers of the engines and of seed_seq. It leaves the
+// algorithms of the distributions open, so their results can differ from those
+// of another library. The other engines, the engine adaptors, the other
+// distributions, and input and output are not provided, so a use of them is
+// diagnosed.
+#ifndef _PCC_CXX_RANDOM
+#define _PCC_CXX_RANDOM
+#if !defined(__APPLE__) && !defined(__linux__)
+#error "pcc: <random> has no source of random numbers for this platform"
+#endif
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+extern "C" int getentropy(void *, size_t);
+namespace std {
+
+class random_device {
+public:
+    typedef unsigned int result_type;
+    random_device() {}
+    explicit random_device(const string &) {}
+    random_device(const random_device &) = delete;
+    random_device &operator=(const random_device &) = delete;
+    static constexpr result_type min() { return 0; }
+    static constexpr result_type max() { return 0xFFFFFFFFu; }
+    double entropy() const noexcept { return 32; }
+    result_type operator()() {
+        result_type __value;
+        if (getentropy(&__value, sizeof(__value)) != 0) throw runtime_error("random_device got no random number");
+        return __value;
+    }
+};
+
+class seed_seq {
+    vector<uint_least32_t> __v;
+public:
+    typedef uint_least32_t result_type;
+    seed_seq() {}
+    template<class T> seed_seq(initializer_list<T> __l) : seed_seq(__l.begin(), __l.end()) {}
+    template<class It> seed_seq(It __first, It __last) {
+        for (; __first != __last; ++__first) __v.push_back(static_cast<uint_least32_t>(*__first));
+    }
+    seed_seq(const seed_seq &) = delete;
+    void operator=(const seed_seq &) = delete;
+    size_t size() const noexcept { return __v.size(); }
+    template<class Out> void param(Out __out) const {
+        for (size_t __i = 0; __i < __v.size(); ++__i, ++__out) *__out = __v[__i];
+    }
+    // [rand.util.seedseq]/8.
+    template<class It> void generate(It __begin, It __end) {
+        if (__begin == __end) return;
+        for (It __i = __begin; __i != __end; ++__i) *__i = 0x8b8b8b8bu;
+        const size_t __n = __end - __begin, __s = __v.size();
+        const size_t __t = __n >= 623 ? 11 : __n >= 68 ? 7 : __n >= 39 ? 5 : __n >= 7 ? 3 : (__n - 1) / 2;
+        const size_t __p = (__n - __t) / 2, __q = __p + __t, __m = __s + 1 > __n ? __s + 1 : __n;
+        for (size_t __k = 0; __k < __m; ++__k) {
+            uint_least32_t __r = 1664525u * __mixed(__begin[__k % __n] ^ __begin[(__k + __p) % __n]
+                                                    ^ __begin[(__k + __n - 1) % __n]);
+            __begin[(__k + __p) % __n] = __word(__begin[(__k + __p) % __n] + __r);
+            __r += __k == 0 ? __s : __k <= __s ? __k % __n + __v[__k - 1] : __k % __n;
+            __begin[(__k + __q) % __n] = __word(__begin[(__k + __q) % __n] + __r);
+            __begin[__k % __n] = __word(__r);
+        }
+        for (size_t __k = __m; __k < __m + __n; ++__k) {
+            uint_least32_t __r = 1566083941u * __mixed(__word(uint_least64_t(__begin[__k % __n])
+                                                              + __begin[(__k + __p) % __n]
+                                                              + __begin[(__k + __n - 1) % __n]));
+            __begin[(__k + __p) % __n] = __word(__begin[(__k + __p) % __n] ^ __r);
+            __r -= __k % __n;
+            __begin[(__k + __q) % __n] = __word(__begin[(__k + __q) % __n] ^ __r);
+            __begin[__k % __n] = __word(__r);
+        }
+    }
+private:
+    static uint_least32_t __word(uint_least64_t __x) { return static_cast<uint_least32_t>(__x); }
+    static uint_least32_t __mixed(uint_least32_t __x) { return __x ^ (__x >> 27); }
+};
+
+// x * a + c modulo m, for x, a and c below m. m == 0 is the modulus of the type.
+template<class U> constexpr U __linear_step(U __x, U __a, U __c, U __m) {
+    if (__m == 0) return U(__x * __a + __c);
+    if (static_cast<unsigned long long>(__m) >> 32 == 0) {
+        const unsigned long long __product = static_cast<unsigned long long>(__x) * __a;
+        return static_cast<U>((__product + __c) % __m);
+    }
+    U __sum = __c; // One bit of the multiplier after the other, so nothing overflows.
+    for (; __a != 0; __a >>= 1) {
+        if (__a & 1) __sum = __sum >= __m - __x ? __sum - (__m - __x) : __sum + __x;
+        __x = __x >= __m - __x ? __x - (__m - __x) : __x + __x;
+    }
+    return __sum;
+}
+
+template<class UIntType, UIntType a, UIntType c, UIntType m> class linear_congruential_engine {
+    UIntType __x;
+public:
+    typedef UIntType result_type;
+    static constexpr result_type multiplier = a;
+    static constexpr result_type increment = c;
+    static constexpr result_type modulus = m;
+    static constexpr result_type default_seed = 1u;
+    static constexpr result_type min() { return c == 0u ? 1u : 0u; }
+    static constexpr result_type max() { return m - 1u; }
+    linear_congruential_engine() { seed(default_seed); }
+    explicit linear_congruential_engine(result_type __s) { seed(__s); }
+    explicit linear_congruential_engine(seed_seq &__q) { seed(__q); }
+    void seed(result_type __s = default_seed) {
+        __x = m == 0 ? __s : __s % (m == 0 ? 1 : m);
+        if (c % (m == 0 ? 2 : m) == 0 && __x == 0) __x = 1;
+    }
+    void seed(seed_seq &__q) {
+        // [rand.eng.lcong]/6: as many words as a value below m needs, after three others.
+        int __words = 1;
+        if (static_cast<unsigned long long>(m - 1) >> 32 != 0) __words = 2;
+        uint_least32_t __a[5];
+        __q.generate(__a, __a + __words + 3);
+        unsigned long long __sum = 0;
+        for (int __j = 0; __j < __words; ++__j) __sum |= static_cast<unsigned long long>(__a[__j + 3]) << 32 * __j;
+        seed(static_cast<result_type>(m == 0 ? __sum : __sum % (m == 0 ? 1 : m)));
+    }
+    result_type operator()() { return __x = __linear_step<UIntType>(__x, a, c, m); }
+    void discard(unsigned long long __z) { for (; __z != 0; --__z) (*this)(); }
+    friend bool operator==(const linear_congruential_engine &__l, const linear_congruential_engine &__r) {
+        return __l.__x == __r.__x;
+    }
+    friend bool operator!=(const linear_congruential_engine &__l, const linear_congruential_engine &__r) {
+        return __l.__x != __r.__x;
+    }
+};
+typedef linear_congruential_engine<uint_fast32_t, 16807, 0, 2147483647> minstd_rand0;
+typedef linear_congruential_engine<uint_fast32_t, 48271, 0, 2147483647> minstd_rand;
+typedef minstd_rand default_random_engine;
+
+template<class UIntType, size_t w, size_t n, size_t m, size_t r, UIntType a, size_t u, UIntType d, size_t s, UIntType b,
+         size_t t, UIntType c, size_t l, UIntType f>
+class mersenne_twister_engine {
+    UIntType __state[n];
+    size_t __next;
+    static constexpr UIntType __mask = w == sizeof(UIntType) * 8 ? UIntType(-1)
+                                                               : UIntType((UIntType(1) << w % (sizeof(UIntType) * 8)) - 1);
+    static constexpr UIntType __low = (UIntType(1) << r) - 1;
+    void __twist() {
+        for (size_t __k = 0; __k < n; ++__k) {
+            const UIntType __y = (__state[__k] & ~__low & __mask) | (__state[(__k + 1) % n] & __low);
+            __state[__k] = __state[(__k + m) % n] ^ (__y >> 1) ^ (__y & 1 ? a : 0);
+        }
+        __next = 0;
+    }
+public:
+    typedef UIntType result_type;
+    static constexpr size_t word_size = w;
+    static constexpr size_t state_size = n;
+    static constexpr size_t shift_size = m;
+    static constexpr size_t mask_bits = r;
+    static constexpr UIntType xor_mask = a;
+    static constexpr size_t tempering_u = u;
+    static constexpr UIntType tempering_d = d;
+    static constexpr size_t tempering_s = s;
+    static constexpr UIntType tempering_b = b;
+    static constexpr size_t tempering_t = t;
+    static constexpr UIntType tempering_c = c;
+    static constexpr size_t tempering_l = l;
+    static constexpr UIntType initialization_multiplier = f;
+    static constexpr result_type default_seed = 5489u;
+    static constexpr result_type min() { return 0; }
+    static constexpr result_type max() { return __mask; }
+    mersenne_twister_engine() { seed(default_seed); }
+    explicit mersenne_twister_engine(result_type __value) { seed(__value); }
+    explicit mersenne_twister_engine(seed_seq &__q) { seed(__q); }
+    void seed(result_type __value = default_seed) {
+        __state[0] = __value & __mask;
+        for (size_t __i = 1; __i < n; ++__i)
+            __state[__i] = (f * (__state[__i - 1] ^ (__state[__i - 1] >> (w - 2))) + __i % n) & __mask;
+        __next = n;
+    }
+    void seed(seed_seq &__q) {
+        const size_t __k = (w + 31) / 32;
+        uint_least32_t __a[n * ((w + 31) / 32)];
+        __q.generate(__a, __a + n * __k);
+        bool __zero = true;
+        for (size_t __i = 0; __i < n; ++__i) {
+            unsigned long long __sum = 0;
+            for (size_t __j = 0; __j < __k; ++__j) __sum |= static_cast<unsigned long long>(__a[__k * __i + __j]) << 32 * __j;
+            __state[__i] = static_cast<UIntType>(__sum) & __mask;
+            if (__i == 0 ? (__state[0] & ~__low & __mask) != 0 : __state[__i] != 0) __zero = false;
+        }
+        if (__zero) __state[0] = UIntType(1) << (w - 1);
+        __next = n;
+    }
+    result_type operator()() {
+        if (__next == n) __twist();
+        UIntType __z = __state[__next++];
+        __z ^= (__z >> u) & d;
+        __z ^= (__z << s) & b;
+        __z ^= (__z << t) & c;
+        __z ^= (__z & __mask) >> l;
+        return __z & __mask;
+    }
+    void discard(unsigned long long __z) { for (; __z != 0; --__z) (*this)(); }
+    friend bool operator==(const mersenne_twister_engine &__x, const mersenne_twister_engine &__y) {
+        mersenne_twister_engine __l(__x), __r(__y);
+        if (__l.__next == n) __l.__twist();
+        if (__r.__next == n) __r.__twist();
+        if (__l.__next != __r.__next) return false;
+        for (size_t __i = 0; __i < n; ++__i) if (__l.__state[__i] != __r.__state[__i]) return false;
+        return true;
+    }
+    friend bool operator!=(const mersenne_twister_engine &__x, const mersenne_twister_engine &__y) { return !(__x == __y); }
+};
+typedef mersenne_twister_engine<uint_fast32_t, 32, 624, 397, 31, 0x9908b0df, 11, 0xffffffff, 7, 0x9d2c5680, 15, 0xefc60000,
+                                18, 1812433253> mt19937;
+typedef mersenne_twister_engine<uint_fast64_t, 64, 312, 156, 31, 0xb5026f5aa96619e9ULL, 29, 0x5555555555555555ULL, 17,
+                                0x71d67fffeda60000ULL, 37, 0xfff7eee000000000ULL, 43, 6364136223846793005ULL> mt19937_64;
+
+// [rand.util.canonical]: enough calls for `bits` random bits, a value below 1.
+template<class RealType, size_t bits, class URBG> RealType generate_canonical(URBG &__g) {
+    const size_t __digits = numeric_limits<RealType>::digits;
+    const size_t __wanted = bits < __digits ? bits : __digits;
+    const long double __range = static_cast<long double>(URBG::max() - URBG::min()) + 1;
+    size_t __log = 0;
+    for (long double __r = __range; __r >= 2; __r /= 2) ++__log;
+    const size_t __calls = (__wanted + __log - 1) / __log;
+    RealType __sum = 0, __scale = 1;
+    for (size_t __k = 0; __k < (__calls == 0 ? 1 : __calls); ++__k) {
+        __sum += RealType(__g() - URBG::min()) * __scale;
+        __scale *= RealType(__range);
+    }
+    __sum /= __scale;
+    return __sum < 1 ? __sum : RealType(1) - numeric_limits<RealType>::epsilon() / 2;
+}
+
+// 64 random bits from any generator.
+template<class URBG> unsigned long long __random_bits(URBG &__g) {
+    const unsigned long long __span = URBG::max() - URBG::min();
+    if (__span == ~0ULL) return __g() - URBG::min();
+    // The largest power of two that fits gives whole bits; other values are rejected.
+    int __width = 0;
+    while (__width < 63 && ((2ULL << __width) - 1) <= __span) ++__width;
+    unsigned long long __result = 0;
+    for (int __have = 0; __have < 64;) {
+        const unsigned long long __value = __g() - URBG::min();
+        if (__value >> __width != 0) continue;
+        __result = __width == 64 ? __value : __result << __width | __value;
+        __have += __width;
+    }
+    return __result;
+}
+
+template<class IntType = int> class uniform_int_distribution {
+    IntType __a, __b;
+public:
+    typedef IntType result_type;
+    class param_type {
+        IntType __a, __b;
+    public:
+        typedef uniform_int_distribution distribution_type;
+        explicit param_type(IntType __x = 0, IntType __y = numeric_limits<IntType>::max()) : __a(__x), __b(__y) {}
+        result_type a() const { return __a; }
+        result_type b() const { return __b; }
+        friend bool operator==(const param_type &__l, const param_type &__r) { return __l.__a == __r.__a && __l.__b == __r.__b; }
+        friend bool operator!=(const param_type &__l, const param_type &__r) { return !(__l == __r); }
+    };
+    uniform_int_distribution() : __a(0), __b(numeric_limits<IntType>::max()) {}
+    explicit uniform_int_distribution(IntType __x, IntType __y = numeric_limits<IntType>::max()) : __a(__x), __b(__y) {}
+    explicit uniform_int_distribution(const param_type &__p) : __a(__p.a()), __b(__p.b()) {}
+    void reset() {}
+    result_type a() const { return __a; }
+    result_type b() const { return __b; }
+    param_type param() const { return param_type(__a, __b); }
+    void param(const param_type &__p) { __a = __p.a(); __b = __p.b(); }
+    result_type min() const { return __a; }
+    result_type max() const { return __b; }
+    template<class URBG> result_type operator()(URBG &__g) { return __pick(__g, __a, __b); }
+    template<class URBG> result_type operator()(URBG &__g, const param_type &__p) { return __pick(__g, __p.a(), __p.b()); }
+    friend bool operator==(const uniform_int_distribution &__l, const uniform_int_distribution &__r) {
+        return __l.__a == __r.__a && __l.__b == __r.__b;
+    }
+    friend bool operator!=(const uniform_int_distribution &__l, const uniform_int_distribution &__r) { return !(__l == __r); }
+private:
+    template<class URBG> static result_type __pick(URBG &__g, IntType __x, IntType __y) {
+        const unsigned long long __span = static_cast<unsigned long long>(__y) - static_cast<unsigned long long>(__x);
+        unsigned long long __mask = __span, __value;
+        for (int __shift = 1; __shift < 64; __shift *= 2) __mask |= __mask >> __shift;
+        do __value = __random_bits(__g) & __mask; while (__value > __span);
+        return static_cast<IntType>(static_cast<unsigned long long>(__x) + __value);
+    }
+};
+
+template<class RealType = double> class uniform_real_distribution {
+public:
+    typedef RealType result_type;
+    class param_type {
+        RealType __a, __b;
+    public:
+        typedef uniform_real_distribution distribution_type;
+        explicit param_type(RealType __x = 0, RealType __y = 1) : __a(__x), __b(__y) {}
+        result_type a() const { return __a; }
+        result_type b() const { return __b; }
+        friend bool operator==(const param_type &__l, const param_type &__r) { return __l.__a == __r.__a && __l.__b == __r.__b; }
+        friend bool operator!=(const param_type &__l, const param_type &__r) { return !(__l == __r); }
+    };
+    uniform_real_distribution() {}
+    explicit uniform_real_distribution(RealType __x, RealType __y = 1) : __p(__x, __y) {}
+    explicit uniform_real_distribution(const param_type &__q) : __p(__q) {}
+    void reset() {}
+    result_type a() const { return __p.a(); }
+    result_type b() const { return __p.b(); }
+    param_type param() const { return __p; }
+    void param(const param_type &__q) { __p = __q; }
+    result_type min() const { return __p.a(); }
+    result_type max() const { return __p.b(); }
+    template<class URBG> result_type operator()(URBG &__g) { return (*this)(__g, __p); }
+    template<class URBG> result_type operator()(URBG &__g, const param_type &__q) {
+        for (;;) {
+            const RealType __x = __q.a()
+                + (__q.b() - __q.a()) * std::generate_canonical<RealType, numeric_limits<RealType>::digits>(__g);
+            if (__x < __q.b() || !(__q.a() < __q.b())) return __x; // The sum can round to b.
+        }
+    }
+    friend bool operator==(const uniform_real_distribution &__l, const uniform_real_distribution &__r) { return __l.__p == __r.__p; }
+    friend bool operator!=(const uniform_real_distribution &__l, const uniform_real_distribution &__r) { return !(__l == __r); }
+private:
+    param_type __p;
+};
+
+class bernoulli_distribution {
+public:
+    typedef bool result_type;
+    class param_type {
+        double __p;
+    public:
+        typedef bernoulli_distribution distribution_type;
+        explicit param_type(double __x = 0.5) : __p(__x) {}
+        double p() const { return __p; }
+        friend bool operator==(const param_type &__l, const param_type &__r) { return __l.__p == __r.__p; }
+        friend bool operator!=(const param_type &__l, const param_type &__r) { return !(__l == __r); }
+    };
+    bernoulli_distribution() {}
+    explicit bernoulli_distribution(double __x) : __p(__x) {}
+    explicit bernoulli_distribution(const param_type &__q) : __p(__q) {}
+    void reset() {}
+    double p() const { return __p.p(); }
+    param_type param() const { return __p; }
+    void param(const param_type &__q) { __p = __q; }
+    result_type min() const { return false; }
+    result_type max() const { return true; }
+    template<class URBG> result_type operator()(URBG &__g) { return (*this)(__g, __p); }
+    template<class URBG> result_type operator()(URBG &__g, const param_type &__q) {
+        return std::generate_canonical<double, 53>(__g) < __q.p();
+    }
+    friend bool operator==(const bernoulli_distribution &__l, const bernoulli_distribution &__r) { return __l.__p == __r.__p; }
+    friend bool operator!=(const bernoulli_distribution &__l, const bernoulli_distribution &__r) { return !(__l == __r); }
+private:
+    param_type __p;
+};
+
+template<class RealType = double> class exponential_distribution {
+public:
+    typedef RealType result_type;
+    class param_type {
+        RealType __lambda;
+    public:
+        typedef exponential_distribution distribution_type;
+        explicit param_type(RealType __x = 1) : __lambda(__x) {}
+        RealType lambda() const { return __lambda; }
+        friend bool operator==(const param_type &__l, const param_type &__r) { return __l.__lambda == __r.__lambda; }
+        friend bool operator!=(const param_type &__l, const param_type &__r) { return !(__l == __r); }
+    };
+    exponential_distribution() {}
+    explicit exponential_distribution(RealType __x) : __p(__x) {}
+    explicit exponential_distribution(const param_type &__q) : __p(__q) {}
+    void reset() {}
+    RealType lambda() const { return __p.lambda(); }
+    param_type param() const { return __p; }
+    void param(const param_type &__q) { __p = __q; }
+    result_type min() const { return 0; }
+    result_type max() const { return numeric_limits<RealType>::infinity(); }
+    template<class URBG> result_type operator()(URBG &__g) { return (*this)(__g, __p); }
+    template<class URBG> result_type operator()(URBG &__g, const param_type &__q) {
+        return -std::log(RealType(1) - std::generate_canonical<RealType, numeric_limits<RealType>::digits>(__g)) / __q.lambda();
+    }
+    friend bool operator==(const exponential_distribution &__l, const exponential_distribution &__r) { return __l.__p == __r.__p; }
+    friend bool operator!=(const exponential_distribution &__l, const exponential_distribution &__r) { return !(__l == __r); }
+private:
+    param_type __p;
+};
+
+// The polar method makes two values from two uniform ones. The second waits for the next call.
+template<class RealType = double> class normal_distribution {
+public:
+    typedef RealType result_type;
+    class param_type {
+        RealType __mean, __stddev;
+    public:
+        typedef normal_distribution distribution_type;
+        explicit param_type(RealType __x = 0, RealType __y = 1) : __mean(__x), __stddev(__y) {}
+        RealType mean() const { return __mean; }
+        RealType stddev() const { return __stddev; }
+        friend bool operator==(const param_type &__l, const param_type &__r) {
+            return __l.__mean == __r.__mean && __l.__stddev == __r.__stddev;
+        }
+        friend bool operator!=(const param_type &__l, const param_type &__r) { return !(__l == __r); }
+    };
+    normal_distribution() : __saved(0), __full(false) {}
+    explicit normal_distribution(RealType __x, RealType __y = 1) : __p(__x, __y), __saved(0), __full(false) {}
+    explicit normal_distribution(const param_type &__q) : __p(__q), __saved(0), __full(false) {}
+    void reset() { __full = false; }
+    RealType mean() const { return __p.mean(); }
+    RealType stddev() const { return __p.stddev(); }
+    param_type param() const { return __p; }
+    void param(const param_type &__q) { __p = __q; }
+    result_type min() const { return -numeric_limits<RealType>::infinity(); }
+    result_type max() const { return numeric_limits<RealType>::infinity(); }
+    template<class URBG> result_type operator()(URBG &__g) { return (*this)(__g, __p); }
+    template<class URBG> result_type operator()(URBG &__g, const param_type &__q) {
+        if (__full) {
+            __full = false;
+            return __saved * __q.stddev() + __q.mean();
+        }
+        RealType __u, __v, __s;
+        do {
+            __u = 2 * std::generate_canonical<RealType, numeric_limits<RealType>::digits>(__g) - 1;
+            __v = 2 * std::generate_canonical<RealType, numeric_limits<RealType>::digits>(__g) - 1;
+            __s = __u * __u + __v * __v;
+        } while (__s >= 1 || __s == 0);
+        const RealType __f = std::sqrt(-2 * std::log(__s) / __s);
+        __saved = __v * __f;
+        __full = true;
+        return __u * __f * __q.stddev() + __q.mean();
+    }
+    friend bool operator==(const normal_distribution &__l, const normal_distribution &__r) {
+        return __l.__p == __r.__p && __l.__full == __r.__full && (!__l.__full || __l.__saved == __r.__saved);
+    }
+    friend bool operator!=(const normal_distribution &__l, const normal_distribution &__r) { return !(__l == __r); }
+private:
+    param_type __p;
+    RealType __saved;
+    bool __full;
+};
+}
+#endif

@@ -161,6 +161,17 @@ int f(const S&s){return s.k;}
 static int check(){S s{A(1),2};return s.k-12+f({3,A(4)})-34;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('list-constructor-templates', 19532110, r'''
+#include <initializer_list>
+#include <string>
+struct Sum { int total; int kind; template<class T> Sum(std::initializer_list<T> l) : total(0), kind(1) {
+  for (T v : l) total += int(v); } Sum(int a, int b) : total(a * b), kind(2) {} Sum() : total(5), kind(3) {} };
+  struct Both { int kind; template<class T> Both(std::initializer_list<T>, int k = 4) : kind(k) {}
+  Both(std::initializer_list<int>) : kind(6) {} Both(std::string, int) : kind(7) {} }; int cpp_test_entry() {
+  Sum a{1, 2, 3}, b{4, 5}, c(4, 5), d{}, e = {'a', 'b'}; Both f{1, 2}, g{1.5, 2.5}, h{std::string("x"), 3};
+  Sum *n = new Sum{7}; int r = a.total + b.kind * 10 + c.total * 100 + d.kind * 10000 + e.total * 100000 + n->total;
+  delete n; return r + f.kind * 3 + g.kind * 5 + h.kind * 7; }
+'''),
 ]
 INVALID = [
     ('struct E{int k;explicit E(int k):k(k){}};int f(E e){return e.k;}int main(){return f({3});}', 'cpp.explicit-copy-list'),

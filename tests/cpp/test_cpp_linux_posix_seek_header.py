@@ -38,7 +38,7 @@ def test_owned_linux_posix_types_retains_signed_offset_and_c_linkage(target):
     assert seek.language_linkage == "C" and seek.c_name == "lseek"
     assert seek.dtype == "long" and seek.parameters == ("int", "long", "int")
     assert not seek.defined
-    assert "read" not in parser.scope.names and "mode_t" not in parser.scope.names
+    assert "fork" not in parser.scope.names and "key_t" not in parser.scope.names
 
 
 @pytest.mark.parametrize("target", TARGETS)
