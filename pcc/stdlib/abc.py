@@ -1,6 +1,9 @@
 """pcc.stdlib.abc — narrow ``abc`` skeleton."""
 from __future__ import annotations
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("get_cache_token",)
+
 _cache_token = 0
 
 

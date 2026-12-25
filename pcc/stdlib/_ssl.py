@@ -16,6 +16,9 @@ from pcc.unsafe import (
     stack_alloc as _stack_alloc, store_i8 as _store_i8, store_i32 as _store_i32, store_i64 as _store_i64,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _call = _o.call
 _call_int = _o.call_int
 

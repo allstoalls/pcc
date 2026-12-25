@@ -11,6 +11,9 @@ code object of CPython or of a compiled function is refused.
 this module, and not when only importlib does.
 """
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 version = 6
 
 _REF = 0x80

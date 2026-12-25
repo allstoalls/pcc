@@ -6,6 +6,9 @@ import sys
 import _pcc_symbols
 from _ast_parser import future_flags, parse_source, placed_error
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # Like C code, only the recursive function counts toward the recursion limit.
 __pcc_recursion_counts__ = ("_entry",)
 

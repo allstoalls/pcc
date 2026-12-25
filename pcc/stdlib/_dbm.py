@@ -13,6 +13,9 @@ from _compression_library import (
     open_library as _open_library,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 library = "GNU gdbm"
 
 _new_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)

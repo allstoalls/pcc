@@ -10,6 +10,9 @@ Some of this can actually be useful on non-Posix systems too, e.g.
 for manipulation of the pathname component of URLs.
 """
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("normpath", "splitroot")
+
 # Strings representing various path-related bits and pieces.
 # These are primarily for export; internally, they are hardcoded.
 # Should be set before imports for resolving cyclic dependency.

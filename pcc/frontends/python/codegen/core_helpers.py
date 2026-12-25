@@ -10,7 +10,7 @@ from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointe
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.runtime_call_effects import NO_SAFEPOINT_RUNTIME_FUNCTIONS
 from pcc.frontends.python.private_names import source_name
-from pcc.frontends.python.py_ast import Assign, Name, StrLit, TupleExpr
+from pcc.frontends.python.py_ast import Assign, FuncDef, If, Name, StrLit, Try, TupleExpr
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I1 = ir.IntType(1)
@@ -38,6 +38,45 @@ def recursion_counted_names(module):
                             names.add(element.value)
                     return names
     return None
+
+
+def builtin_function_names(module) -> frozenset:
+    """The module's functions that ``__pcc_builtin_functions__`` makes builtin
+    functions, as they are in CPython, which has them in C.
+
+    True stands for every function of the module and a tuple for those it
+    names. The value of such a function does not bind as a method, has no
+    ``__code__`` and shows as ``<built-in function name>``.
+    """
+    for statement in module.body:
+        if not isinstance(statement, Assign) or len(statement.targets) != 1:
+            continue
+        target = statement.targets[0]
+        if not isinstance(target, Name) or target.ident != "__pcc_builtin_functions__":
+            continue
+        if isinstance(statement.value, TupleExpr):
+            return frozenset([element.value for element in statement.value.elems if isinstance(element, StrLit)])
+        return _defined_function_names(module.body)
+    return frozenset()
+
+
+def _defined_function_names(body) -> frozenset:
+    names: set = set()
+    pending = list(body)
+    while pending:
+        statement = pending.pop()
+        if isinstance(statement, FuncDef):
+            if not statement.name.startswith("__"):
+                names.add(statement.name)
+        elif isinstance(statement, If):
+            pending.extend(statement.body)
+            pending.extend(statement.else_body)
+        elif isinstance(statement, Try):
+            pending.extend(statement.body)
+            for handler in statement.handlers:
+                pending.extend(handler.body)
+            pending.extend(statement.else_body)
+    return frozenset(names)
 
 
 def _instruction_opname_text(instr) -> str:

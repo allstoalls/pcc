@@ -3,6 +3,9 @@
 import sys as _sys
 from time import time as _time
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "win32":
     raise ImportError("_multiprocessing is not implemented for Windows")
 

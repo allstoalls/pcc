@@ -14,7 +14,7 @@ from pcc.frontends.python.py_ast import Assign, AugAssign, ClassDef, Delete, Rai
 from pcc.frontends.python.py_ast import Call, ListExpr, TupleExpr, augmented_scalar_changes_type
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
-from pcc.frontends.python.codegen.core_helpers import recursion_counted_names
+from pcc.frontends.python.codegen.core_helpers import builtin_function_names, recursion_counted_names
 from pcc.frontends.python.codegen.layer1_support import _import_from_binds_nothing_at_runtime, _import_from_module_or_empty, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python import pipeline_memory
@@ -322,6 +322,7 @@ class GenerationLoweringMixin:
         setattr(self, "_ast_body", module.body)
         setattr(self, "_module_bound_builtin_names", module_bound_builtin_names(module))
         setattr(self, "_recursion_counted_names", recursion_counted_names(module))
+        setattr(self, "_builtin_function_names", builtin_function_names(module))
         setattr(self, "_try_err_block", None)
         if not reuse_initial_ir:
             setattr(self, "module", ir.Module(name=module.name or "pcc_py_module"))

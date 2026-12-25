@@ -19,6 +19,9 @@ from _namespace import SimpleNamespace as _SimpleNamespace, give_module_construc
 from pcc.extern import c_int64, c_obj, extern
 from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _recursion_limit_c: "extern" = extern("py_sys_getrecursionlimit", (), c_int64)
 _recursion_set_c: "extern" = extern("py_sys_setrecursionlimit", (c_int64,), c_int64)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)

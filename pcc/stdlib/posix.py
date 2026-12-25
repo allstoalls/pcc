@@ -15,6 +15,9 @@ from pcc.unsafe import (
 import _posixcall as _k
 from pcc.stdlib import _structseq
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 try:
     from _os_generic import GenericAlias as _GenericAlias
 except ImportError:

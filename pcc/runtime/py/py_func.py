@@ -432,7 +432,8 @@ def py_func_new_static_def(
     lease. ``doc`` is null or an immortal static str; ``role`` is 0,
     PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY or
     PY_FLAG_FUNC_TRANSPARENT_CALL, with PY_FLAG_FUNC_ASYNC and
-    PY_FLAG_FUNC_YIELDS added for the kind of function; ``cache`` is
+    PY_FLAG_FUNC_YIELDS added for the kind of function and
+    PY_FLAG_FUNC_BUILTIN for one that CPython has in C; ``cache`` is
     null or the definition-cache global. output_slot follows
     ``py_func_new_signature_slots``: a distinct, registered EMPTY owning
     root; on failure it may own a result the caller must clean up.
@@ -442,7 +443,8 @@ def py_func_new_static_def(
     if ptr_is_null(signature_desc) != 0 or ptr_is_null(output_slot) != 0 or ptr_is_null(load_ptr(output_slot, 0)) == 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("invalid static definition"))
         return -1
-    entry_role: int = role - (role & (PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS))
+    # 0x20000000 is PY_FLAG_FUNC_BUILTIN.
+    entry_role: int = role - (role & (PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS | 0x20000000))
     if entry_role != 0 and entry_role != 8388608 and entry_role != 67108864 and entry_role != 16777216:
         py_runtime_error_if_unset(cstr("function construction"), cstr("invalid static definition"))
         return -1

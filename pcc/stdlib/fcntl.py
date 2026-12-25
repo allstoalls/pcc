@@ -6,6 +6,9 @@ import sys as _sys
 
 import _posixcall as _k
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 F_DUPFD = 0
 F_GETFD = 1
 F_SETFD = 2

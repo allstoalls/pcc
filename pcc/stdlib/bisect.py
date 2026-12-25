@@ -1,6 +1,9 @@
 """pcc.stdlib.bisect - small pure Python bisection helpers."""
 from __future__ import annotations
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("bisect_left", "bisect_right", "insort_left", "insort_right")
+
 
 def bisect_left(a, x, lo: int = 0, hi=None):
     if hi is None:

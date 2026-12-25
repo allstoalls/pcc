@@ -3,6 +3,9 @@
 # pcc runs machine code: these functions describe CPython's instructions.
 from operator import index as _index
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 ENABLE_SPECIALIZATION = 1
 
 # opcode: (effect, change for each unit of the argument, change for an odd

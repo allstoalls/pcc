@@ -20,6 +20,9 @@ from _namespace import give_module_constructor
 
 from pcc.extern import c_int64, c_obj, c_str, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # CPython's _imp is C code: none of its functions counts toward the recursion
 # limit or has a frame.
 __pcc_recursion_counts__ = ()

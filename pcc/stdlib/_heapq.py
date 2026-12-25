@@ -5,9 +5,8 @@ and a comparison that changes the length of the heap is an error.
 """
 from __future__ import annotations
 
-from pcc.extern import c_obj, c_str, extern
-
-_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
 
 __all__ = [
     "heapify", "heapify_max", "heappop", "heappop_max", "heappush", "heappush_max", "heappushpop",
@@ -324,15 +323,3 @@ def heapify_max(heap, /):
     while pos > 0:
         pos -= 1
         _siftup_max(heap, pos)
-
-
-_publish_builtin(heappush, "_heapq", "heappush", "_heapq.heappush")
-_publish_builtin(heappop, "_heapq", "heappop", "_heapq.heappop")
-_publish_builtin(heapreplace, "_heapq", "heapreplace", "_heapq.heapreplace")
-_publish_builtin(heappushpop, "_heapq", "heappushpop", "_heapq.heappushpop")
-_publish_builtin(heapify, "_heapq", "heapify", "_heapq.heapify")
-_publish_builtin(heappush_max, "_heapq", "heappush_max", "_heapq.heappush_max")
-_publish_builtin(heappop_max, "_heapq", "heappop_max", "_heapq.heappop_max")
-_publish_builtin(heapreplace_max, "_heapq", "heapreplace_max", "_heapq.heapreplace_max")
-_publish_builtin(heappushpop_max, "_heapq", "heappushpop_max", "_heapq.heappushpop_max")
-_publish_builtin(heapify_max, "_heapq", "heapify_max", "_heapq.heapify_max")

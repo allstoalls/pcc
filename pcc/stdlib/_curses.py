@@ -18,6 +18,9 @@ from pcc.unsafe import (
     store_i32 as _store_i32, store_i64 as _store_i64,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _has_buffer = _extern("PyObject_CheckBuffer", (_c_obj,), _c_int)
 
 _library = _open_library(

@@ -16,6 +16,9 @@ from keyword import iskeyword as _iskeyword
 
 from pcc.extern import c_int64, c_obj, c_void, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("_count_elements",)
+
 __all__ = [
     'ChainMap',
     'Counter',

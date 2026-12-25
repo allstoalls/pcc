@@ -3,6 +3,9 @@
 from _clibrary import direct as _direct, int_argument as _int_argument, octets_address as _octets_address, signed as _signed
 from _multiprocessing import _EINTR, _check_signals, _entry, _errno, _failure, _name_argument, _open_named
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _shm_open, _shm_unlink = _entry(b"shm_open\0"), _entry(b"shm_unlink\0")
 
 

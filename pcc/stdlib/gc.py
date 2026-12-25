@@ -25,13 +25,15 @@ from __future__ import annotations
 import gc as _native_gc
 from operator import index as _index
 
-from pcc.extern import c_int32, c_int64, c_obj, c_str, extern
+from pcc.extern import c_int32, c_int64, extern
+
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
 
 # The compiler sends a call with arguments it cannot check here, so these two
 # call the runtime directly.
 _collect: "extern" = extern("pcc_gc_collect", (c_int32,), c_int64)
 _set_threshold: "extern" = extern("py_gc_set_threshold", (c_int32, c_int32, c_int32), None)
-_publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
 
 DEBUG_STATS = 1
 DEBUG_COLLECTABLE = 2
@@ -215,23 +217,3 @@ def unfreeze():
 def get_freeze_count():
     """Return the number of objects in the permanent generation."""
     return _native_gc.get_freeze_count()
-
-
-_publish_builtin(collect, "gc", "collect", "gc.collect")
-_publish_builtin(enable, "gc", "enable", "gc.enable")
-_publish_builtin(disable, "gc", "disable", "gc.disable")
-_publish_builtin(isenabled, "gc", "isenabled", "gc.isenabled")
-_publish_builtin(get_count, "gc", "get_count", "gc.get_count")
-_publish_builtin(get_stats, "gc", "get_stats", "gc.get_stats")
-_publish_builtin(get_threshold, "gc", "get_threshold", "gc.get_threshold")
-_publish_builtin(set_threshold, "gc", "set_threshold", "gc.set_threshold")
-_publish_builtin(get_debug, "gc", "get_debug", "gc.get_debug")
-_publish_builtin(set_debug, "gc", "set_debug", "gc.set_debug")
-_publish_builtin(get_objects, "gc", "get_objects", "gc.get_objects")
-_publish_builtin(get_referents, "gc", "get_referents", "gc.get_referents")
-_publish_builtin(get_referrers, "gc", "get_referrers", "gc.get_referrers")
-_publish_builtin(is_tracked, "gc", "is_tracked", "gc.is_tracked")
-_publish_builtin(is_finalized, "gc", "is_finalized", "gc.is_finalized")
-_publish_builtin(freeze, "gc", "freeze", "gc.freeze")
-_publish_builtin(unfreeze, "gc", "unfreeze", "gc.unfreeze")
-_publish_builtin(get_freeze_count, "gc", "get_freeze_count", "gc.get_freeze_count")

@@ -7,6 +7,9 @@ import _posixcall as _k
 from posix import _exit, fork as _fork
 from _posix_programs import _Program, _environment_list
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 
 def _dup_above(descriptor, opened):
     """A copy above the standard descriptors, closed by an exec."""

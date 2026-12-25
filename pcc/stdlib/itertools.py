@@ -29,6 +29,9 @@ combinations(p, r)
 combinations_with_replacement(p, r)
 """
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # The iterator classes of CPython's Modules/itertoolsmodule.c.
 
 _UNSET = object()

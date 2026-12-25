@@ -336,7 +336,7 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     import re
 
     from pcc.frontends.python.codegen.class_gen import ClassLowering
-    from pcc.frontends.python.codegen.unary_call_lowering import (
+    from tests.python.builtin_type_members import (
         NATIVE_DICT_NAMESPACE_MEMBERS,
         NATIVE_EXCEPTION_NAMESPACE_MEMBERS,
         NATIVE_OBJECT_NAMESPACE_MEMBERS,

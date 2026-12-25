@@ -2,6 +2,9 @@
 
 from _hash_blocks import Hash as _Hash, MISSING as _MISSING, start as _start
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _GIL_MINSIZE = 2048
 
 

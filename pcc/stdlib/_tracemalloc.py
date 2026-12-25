@@ -10,6 +10,9 @@ from _thread import allocate_lock as _allocate_lock
 from pcc.extern import c_int64, c_obj, c_rawptr, c_void, extern
 from pcc.unsafe import free as _free, load_i64 as _load, malloc as _malloc, strlen as _strlen
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _set_hook = extern("pcc_allocator_set_trace", (c_int64,), c_void)
 _clear = extern("pcc_memory_trace_clear", (), c_void)
 _pause = extern("pcc_memory_trace_pause", (c_int64,), c_void)

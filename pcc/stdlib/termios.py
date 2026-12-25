@@ -11,6 +11,9 @@ import sys as _sys
 import _posixcall as _k
 from pcc.unsafe import load_i32, load_i64, load_i8, stack_alloc, store_i32, store_i64, store_i8
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _termios_darwin import *
     _POSIX_VDISABLE = 255
