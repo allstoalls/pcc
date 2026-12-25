@@ -148,3 +148,25 @@ except ZeroDivisionError as error:
     traceback = error.__traceback__.tb_next
     debugger.interaction(None, traceback)
 shown(out.getvalue())
+
+# From one source into another and back, by "return" and "next".
+FILES = {
+    "shapes": "class A:\n    def __repr__(self):\n        return 'A'\n",
+    "report": "def show(value):\n    text = repr(value)\n    return [text]\ndef twice(value):\n    yield show(value)\n"
+              "    yield from (show(value) for i in range(1))\n",
+    "main": "def main():\n    found = list(twice(A()))\n    return found\nmain()\n",
+}
+names = {}
+for name in FILES:
+    linecache.cache[name] = len(FILES[name]), None, FILES[name].splitlines(True), name
+    if name != "main":
+        exec(compile(FILES[name], name, "exec"), names)
+output = io.StringIO()
+commands = "b A.__repr__", "continue", "return", "next", "return", "next", "return", "where", "up", "up", "return", "next"
+debugger = pdb.Pdb(stdin=io.StringIO("\n".join(commands) + "\ncontinue\n" * 2),
+                   stdout=output, nosigint=True, readrc=False)
+debugger.use_rawinput = False
+debugger.canonic = lambda filename: filename
+debugger.run(compile(FILES["main"], "main", "exec"), names)
+print("two sources")
+shown(output.getvalue())

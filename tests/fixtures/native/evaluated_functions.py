@@ -133,6 +133,66 @@ for closure in None, (), cells[:1], list(cells), (1, 2):
     except TypeError as error:
         print(error)
 
+# Cells of variables without a value.
+exec('''
+def outer():
+    def read():
+        return x
+    cell = read.__closure__[0]
+    try:
+        print(cell.cell_contents)
+    except ValueError as error:
+        print("empty", error)
+    print(cell == types.CellType(), repr(cell).startswith("<cell at"))
+    try:
+        read()
+    except NameError as error:
+        print(error)
+    x = 1
+    print(read(), read.__closure__[0].cell_contents, cell.cell_contents)
+    del read.__closure__[0].cell_contents
+    try:
+        print(read())
+    except NameError as error:
+        print(error)
+    try:
+        print(x)
+    except NameError as error:
+        print(error)
+    read.__closure__[0].cell_contents = 5
+    print(x, read(), read.__closure__[0] is read.__closure__[0], read.__closure__[0] == read.__closure__[0])
+    return read
+outer()
+''', {"types": types})
+exec("def outer():\n    x = 1\n    def inner():\n        nonlocal x\n        print(x)\n        x = 8\n    return inner\n", names)
+inner = names["outer"]().__code__
+for cell in (types.CellType(3), types.CellType()):
+    try:
+        exec(inner, {}, closure=(cell,))
+        print(cell.cell_contents)
+    except NameError as error:
+        print(error)
+
+
+def compiled():
+    def read():
+        return late
+
+    try:
+        exec(inner, {}, closure=read.__closure__)
+    except NameError as error:
+        print(error)
+    try:
+        print(read())
+    except NameError as error:
+        print(error)
+    late = 2
+    exec(inner, {}, closure=read.__closure__)
+    print(read(), late)
+
+
+compiled()
+
 
 # A source gives its class other bases, compiled ones.
 class Quiet:

@@ -51,9 +51,16 @@ def show_code(function, code):
         _function_code(function, code)
 
 
-def described(execution, code):
-    """A generator or coroutine of the evaluator, with the names of ``code``."""
+# The frames whose generator waits in ``yield from`` or ``await`` for another
+# one, their ``value``, by the identity of that. They are not entered meanwhile.
+waiting = {}
+
+
+def described(execution, state):
+    """The generator or coroutine that runs ``state``, with its names."""
+    state.generator = _weakref.ref(execution)
     if _NATIVE:
+        code = state.code
         address = code._definition
         if not address:
             texts = (code._name, code._qualname, code._filename, " ".join(code._varnames))
@@ -68,9 +75,11 @@ def described(execution, code):
     return execution
 
 
-def described_async(execution, code):
+def described_async(execution, state):
     """The same for an async generator."""
+    state.generator = _weakref.ref(execution)
     if _NATIVE:
+        code = state.code
         execution.__name__ = code._name
         execution.__qualname__ = code._qualname
         execution.ag_code = code
@@ -163,8 +172,9 @@ def leave(state):
     view = state.view
     if view is not None:
         # Like CPython, keep the callers that somebody may ask for: only
-        # those of this kind, as the others are copies of what is running.
-        caller = view.caller = None if state.is_suspended else _state_below(state)
+        # those of this kind, as the others are copies of what is running. The
+        # frame of a generator keeps none.
+        caller = view.caller = _state_below(state) if state.generator is None else None
         if caller is not None and caller.view is None:
             caller.view = _View()
         view.below = None
@@ -173,6 +183,26 @@ def leave(state):
     else:
         _running.pop()
     state.record = 0
+
+
+def _delegating(state):
+    """The frame whose generator waits for that of ``state``, or None."""
+    if state.generator is None or not waiting:
+        return None
+    generator = state.generator()
+    if generator is None:
+        return None
+    outer = waiting.get(id(generator))
+    if outer is not None and outer.value is generator:
+        return outer
+    if type(generator).__name__ == "async_generator":
+        # The other one waits for what __anext__(), asend() and the like gave.
+        for outer in list(waiting.values()):
+            step = outer.value
+            if type(step).__name__.startswith("async_generator_") and (
+                    getattr(step, "_generator", None) is generator or outer.stack and outer.stack[-1] is generator):
+                return outer
+    return None
 
 
 def _state_below(state):
@@ -185,13 +215,31 @@ def _state_below(state):
 
 
 def _back(state):
+    outer = _delegating(state)
+    entered = state
     if not state.record:
-        caller = state.view.caller
-        return None if caller is None else shown(caller)
+        if state.value is not None:
+            # A frame that waits runs when the one that it waits for does.
+            for entered in running():
+                inner = entered
+                while inner is not None and inner is not state:
+                    inner = _delegating(inner)
+                if inner is not None:
+                    break
+            else:
+                entered = None
+        if state.value is None or entered is None:
+            caller = state.view.caller
+            return None if caller is None else shown(caller)
+    return _beneath(entered) if outer is None else shown(outer)
+
+
+def _beneath(state):
+    """What called the running ``state``, or the frames that wait for it."""
     if _NATIVE:
         # The runtime copies a frame of compiled code: a debugger that walks
         # there again has to meet the same object.
-        found = state.view.below
+        found = view(state).below
         if found is None:
             found = state.view.below = _caller(state.record)
         return found
@@ -225,9 +273,9 @@ def active():
 
 def at(depth):
     """sys._getframe(depth) for the code that called the evaluator."""
-    if _NATIVE:
+    if _NATIVE and not waiting:
         return sys._getframe(depth)
-    found = shown(_running[-1])
+    found = sys._getframe(0) if _NATIVE else shown(_running[-1])
     while depth:
         found = found.f_back
         if found is None:
@@ -265,6 +313,11 @@ class frame(_FrameType):
     @property
     def f_code(self):
         return self._state.code
+
+    @property
+    def f_generator(self):
+        generator = self._state.generator
+        return None if generator is None else generator()
 
     @property
     def f_globals(self):
