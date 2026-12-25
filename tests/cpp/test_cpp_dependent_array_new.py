@@ -129,7 +129,6 @@ INVALID = (
 )
 SYNTAX_GAPS = (
     ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2];}};void run(S<int>*p){p->f(2);}', 'cpp.unsupported.array-new'),
-    ('unevaluated-array-new', 'template<class T>struct S{int f(){return sizeof(new T[2]);}};void run(S<int>*p){p->f();}', 'cpp.unsupported.allocation'),
 )
 
 

@@ -1,4 +1,4 @@
-"""Nominal namespace enums and checked enumerator constant semantics.
+"""Nominal enumerations and checked enumerator constant semantics.
 
 N4659 [dcl.enum], [conv.prom] and [over.ics.rank] distinguish enum identity,
 underlying storage, promotion range and enumerator types during a definition.
@@ -8,8 +8,10 @@ not a host compiler query; short-enum and MSVC policies are not inferred.
 
 This module shares Scope/Symbol and the typed constant-fact owner. It neither
 rewrites enum declarations into source text nor invokes a C parser/evaluator.
-Local and dependent enum declarations remain explicit capability boundaries.
-Namespace and class enums need no C storage declaration.
+Dependent enum declarations remain explicit capability boundaries.
+An enumeration needs no C storage declaration. One of a block, and an unnamed
+one of a namespace, has no linkage: functions with it in their signature are
+internal. An enum-specifier can also begin the declaration of objects or typedefs.
 Unnamed class identity uses Itanium 5.1.5.5 lexical
 ordinals; no synthetic identifier is inserted into source name lookup.
 """
@@ -87,7 +89,7 @@ class EnumType:
                  declaration_scope=None, internal_linkage=False, types=None):
         self.name = name
         self.unnamed_ordinal = None
-        self.unnamed_at_namespace = False
+        self.local_name = None  # As for a class in a function (types.local_entity).
         self.qualified_name = tuple(qualified_name)
         self.coord = coord
         self.scoped = scoped
@@ -95,7 +97,7 @@ class EnumType:
         self.fixed = self.underlying is not None
         self.declaration_scope = declaration_scope
         self.enclosing_class = getattr(declaration_scope, "class_type", None)
-        self.internal_linkage = internal_linkage
+        self.internal_linkage = internal_linkage or getattr(self.enclosing_class, "internal_linkage", False)
         self.scope = Scope(declaration_scope, kind="enum", name=name)
         self.enumerators = []
         self.defined = False
@@ -267,16 +269,36 @@ def enum_name_ahead(parser):
         tokens[position + 2].value not in ("{", ";", ":") or tokens[position + 3].value == ":"))
 
 
+def _body_ahead(parser):
+    """The index after the name of the enumeration that is defined here, or None for a name of an enumeration."""
+    tokens, index = parser.cursor.tokens, parser.cursor.position + 1
+    if tokens[index].value in ("class", "struct"):
+        index += 1
+    if tokens[index].kind == "ID":
+        index += 1
+    return index if tokens[index].value in ("{", ":") and tokens[index + 1].value != ":" else None
+
+
+def declared_alone(parser):
+    """Whether the `enum` here starts a declaration that declares nothing else."""
+    from pcc.frontends.cpp.inline_constructors import collect_body
+    body = _body_ahead(parser)
+    if body is None:
+        return not enum_name_ahead(parser)
+    with parser.cursor.tentative():
+        parser.cursor.position = body
+        while parser._peek().value not in ("{", ";") and parser._peek().kind != "EOF":
+            parser.cursor.take()
+        if parser._peek().value == "{":
+            collect_body(parser)
+        return parser._peek().value == ";"
+
+
 def parse_enum_specifier(parser, *, typedef=False):
     """An enum-specifier or elaborated enum name inside a decl-specifier-seq."""
     from pcc.frontends.cpp.declarators import parse_qualified_name
-    tokens, position = parser.cursor.tokens, parser.cursor.position
-    body = position + (2 if tokens[position + 1].kind == "ID" else 1)
-    if tokens[body].value in ("{", ":") and tokens[body + 1].value != ":":
-        if not typedef:
-            raise CppDiagnostic("cpp.unsupported.enum-declarators",
-                                "enum definitions with object declarators are not implemented", tokens[position].coord)
-        return parse_enum(parser, typedef=True)
+    if _body_ahead(parser) is not None:
+        return parse_enum(parser, typedef=typedef, declared=True)
     keyword = parser._expect("enum")
     path = parse_qualified_name(parser.cursor, parser._identifier)
     symbol = parser.scope.resolve_name(path, elaborated_type=True)
@@ -301,20 +323,28 @@ def _typedef_name(parser, coord):
                         "an unnamed enum requires a single direct typedef name", coord)
 
 
-def parse_enum(parser, *, typedef=False):
-    """Consume a namespace or class enum without runtime storage.
+def parse_enum(parser, *, typedef=False, declared=False):
+    """Consume an enumeration, which has no runtime storage.
 
-    A typedef declaration keeps its declarator and receives the type.
+    A declaration of a typedef or an object keeps its declarators and receives the type.
     """
     keyword = parser._expect("enum")
     if parser.parsing_template or parser.template_function is not None:
         raise CppDiagnostic("cpp.unsupported.enum-templates", "dependent enum declarations are not implemented", keyword.coord)
-    if parser.scope.kind not in ("namespace", "class"):
-        raise CppDiagnostic("cpp.unsupported.enum-scope", "local enum declarations are not implemented", keyword.coord)
-    if parser.scope.kind == "class":
-        owner = getattr(parser.scope, "class_type", None)
+    parent = parser.scope
+    before = [token.value for token in parser.cursor.tokens[max(0, parser.cursor.position - 3):parser.cursor.position - 1]]
+    if before[-1:] in (["("], [","], ["<"]) and before != ["for", "("]:
+        raise CppDiagnostic("cpp.type-definition", "an enumeration cannot be defined in a parameter or a type-id",
+                            keyword.coord)
+    while declared and parser.current_function is None and parent.kind not in ("namespace", "class"):
+        parent = parent.parent  # From the scope of a declarator.
+    local = parent.kind not in ("namespace", "class")
+    if local and parser.current_function is None:
+        raise CppDiagnostic("cpp.unsupported.enum-scope", "an enum declaration is not implemented here", keyword.coord)
+    if parent.kind == "class":
+        owner = getattr(parent, "class_type", None)
         definition = getattr(owner, "definition", None)
-        if definition is None or definition.scope is not parser.scope:
+        if definition is None or definition.scope is not parent:
             raise CppDiagnostic("cpp.unsupported.enum-scope",
                                 "class enum declaration requires its enclosing nominal class scope", keyword.coord)
     scoped = False
@@ -341,7 +371,6 @@ def parse_enum(parser, *, typedef=False):
         underlying = "int"
     if not anonymous and not scoped and underlying is None and parser._peek().value == ";":
         raise CppDiagnostic("cpp.unsupported.enum-elaborated-declaration", "unfixed forward or elaborated enum declarations are not implemented", name.coord)
-    parent = parser.scope
     enclosing_class = getattr(parent, "class_type", None)
     if anonymous:
         # No opaque unnamed declaration exists. In particular enum : int;
@@ -357,10 +386,12 @@ def parse_enum(parser, *, typedef=False):
             if enclosing_class is not None:
                 raise CppDiagnostic("cpp.unsupported.enum-declarators",
                                     "unnamed member enum typedefs are not implemented", coord)
+        elif local:
+            pass
         elif enclosing_class is None:
-            # [basic.link] No typedef-name for linkage. Publish only the
-            # enumerators and keep this distinct type out of external ABIs.
-            dtype.unnamed_at_namespace = True
+            # [basic.link]: no typedef name gives it linkage. Clang encodes it as this name.
+            dtype.qualified_name = owner_name + ("$_" + str(parser.unnamed_enums),)
+            parser.unnamed_enums += 1
             dtype.internal_linkage = True
         else:
             definition = enclosing_class.definition
@@ -406,11 +437,15 @@ def parse_enum(parser, *, typedef=False):
             if not dtype.fixed:
                 raise CppDiagnostic("cpp.unsupported.enum-elaborated-declaration", "unfixed enum requires a definition; elaborated enum declarations are not implemented", name.coord)
             return None
+    if local and dtype.local_name is None:
+        from pcc.frontends.cpp.local_static_objects import local_name
+        dtype.internal_linkage = True
+        dtype.local_name = local_name(parser.current_function, None if dtype.name == "<unnamed enum>" else dtype.name)
     if parser._peek().value != "{":
         raise CppDiagnostic("cpp.unsupported.enum-declarators", "enum definition followed by object declarators is not implemented", parser._peek().coord)
     dtype.begin_definition()
     parser._expect("{")
-    parser.scope = dtype.scope
+    enclosing, parser.scope = parser.scope, dtype.scope
     try:
         if not parser._accept("}"):
             while True:
@@ -428,8 +463,9 @@ def parse_enum(parser, *, typedef=False):
                 if parser._accept("}"):
                     break
     finally:
-        parser.scope = parent
-    if typedef:
+        parser.scope = enclosing
+    if declared:
+        parser.defined_types += 1
         dtype.finish(parser.types)
         return dtype
     if parser._peek().value != ";":

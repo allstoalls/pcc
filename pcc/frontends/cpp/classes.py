@@ -32,7 +32,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    TYPE_WORDS, ConstType, PointerType, ReferenceType, array_type, contains_function, pointer_type,
+    TYPE_WORDS, ConstType, PointerType, ReferenceType, array_type, contains_function, local_entity, pointer_type,
     qualify_const, unqualified, volatile_qualified,
 )
 
@@ -71,6 +71,8 @@ class ClassType:
         self.is_final = False
         # What the body of a lambda-expression can name, if this is its class (closures.py).
         self.closure = None
+        # The function around this class, its name there and the discriminator (types.local_entity).
+        self.local_name = None
         # The classes that name this class as a friend.
         self.friend_of = []
         # Functions declared with this class before its definition (pending_signatures.py).
@@ -504,13 +506,13 @@ def _declare_class(parser, keyword, name):
     if previous is None:
         dtype = ClassType(
             name.value, (enclosing.qualified_name if enclosing is not None else parser.scope.namespace_path()) + (name.value,), name.coord,
-            internal_linkage=parser.scope.namespace().internal_linkage,
+            internal_linkage=parser.scope.namespace().internal_linkage or getattr(enclosing, "internal_linkage", False),
             declaration_scope=parser.scope,
         )
         dtype.is_union = keyword.value == "union"
-        if getattr(enclosing, "instantiation", None) is not None:
+        if getattr(enclosing, "instantiation", None) is not None or enclosing is not None and local_entity(enclosing):
             # Itanium 5.1.2: a nested-name under this specialization.
-            dtype.instantiation, dtype.enclosing_class = enclosing.instantiation, enclosing
+            dtype.instantiation, dtype.enclosing_class = getattr(enclosing, "instantiation", None), enclosing
             dtype.c_tag = enclosing.c_tag + "_" + str(len(name.value)) + name.value
         previous = parser.scope.declare(Symbol(name.value, "type", name.coord, dtype=dtype))
         previous.class_declaration = True
@@ -579,12 +581,18 @@ def parse_elaborated_type(parser):
     if parser._peek().value == "{":
         _unsupported(keyword, "a class definition is not implemented in this declaration")
     symbol = parser.scope.resolve_name(path, elaborated_type=True)
+    if (parser._peek().value == ";" and parser.current_function is not None and parser.scope.kind == "block"
+            and len(path.parts) == 1 and not path.global_scope):
+        symbol = None  # [basic.scope.pdecl]/7: `struct S;` declares the name in this scope.
     if symbol is not None:
         return _class_for_key(symbol, keyword, path.identifier)
     if path.global_scope or len(path.parts) != 1:
         raise CppDiagnostic("cpp.undeclared", "qualified class has not been declared", path.coord)
     if parser.current_function is not None:
-        _unsupported(keyword, "a class first named inside a function is not implemented")
+        dtype = _declare_class(parser, keyword, path.identifier)
+        _name_local(parser, dtype)
+        parser.introduced_classes.append(_forward_declaration(dtype, path.coord))
+        return dtype
     # A tentative parse may declare the name too: no expression begins with a class-key.
     scope = parser.scope
     parser.scope = scope.namespace()
@@ -596,12 +604,25 @@ def parse_elaborated_type(parser):
     return dtype
 
 
+def _name_local(parser, dtype):
+    """Name the class, which was declared in this function, unless an earlier declaration did."""
+    from pcc.frontends.cpp.local_static_objects import local_name
+    if dtype.local_name is None:
+        dtype.internal_linkage = True
+        dtype.c_tag = parser._fresh_projection_name("__pcc_cpp_local_class_")
+        dtype.local_name = local_name(parser.current_function, None if dtype.name == "<unnamed>" else dtype.name)
+
+
 def _local_class(parser, keyword):
-    """A class of data members, defined in a function ([class.local]).
+    """A class that is defined in a function ([class.local]).
 
     It has no linkage, so nothing outside the function can name it. Its C tag
-    is unique: each instantiation of a template defines its own class.
+    is unique: each instantiation of a template defines its own class. Its
+    functions are static functions of this unit, bound where the class is
+    complete. They see the names around the class, but no automatic object.
     """
+    from pcc.frontends.cpp.inline_constructors import _balanced
+    from pcc.frontends.cpp.retained_class_templates import enter, leave
     if parser.template_function is not None or parser.cursor.tentative_depth:
         _unsupported(keyword, "local classes are not implemented in this context")
     if parser._peek().value == "{":
@@ -609,18 +630,59 @@ def _local_class(parser, keyword):
         dtype.is_union = keyword.value == "union"
     else:
         dtype = _declare_class(parser, keyword, parser._identifier())
-    dtype.internal_linkage = True
-    dtype.c_tag = parser._fresh_projection_name("__pcc_cpp_local_class_")
-    declaration = _parse_class_definition(parser, keyword, dtype)
+    _name_local(parser, dtype)
+    start = parser.cursor.position
+    while parser._peek().value not in ("{", ";") and parser._peek().kind != "EOF":
+        parser.cursor.take()
+    _balanced(parser, "{")
+    tokens = parser.cursor.tokens[start:parser.cursor.position]
+    saved = enter(parser, tokens, parser.scope, parser.retained_parameters,
+                  parser.scope.global_scope().definition_horizon)
+    try:
+        declaration = _parse_class_definition(parser, keyword, dtype)
+    finally:
+        leave(parser, saved)
     definition = dtype.definition
-    if (definition.method_declarations or definition.nested_declarations
-            or definition.friend_classes or definition.friend_declarations or definition.member_templates
-            or any(symbol.kind not in ("member", "type", "enumerator")
-                   for symbol in definition.scope.names.values())
-            or any(getattr(member, "default_initializer_tokens", None) for member in definition.members)):
-        _unsupported(keyword, "only plain data members are supported in local classes")
-    parser.introduced_classes.append(declaration)
+    for symbol in definition.scope.names.values():
+        if getattr(symbol, "static_data_member", False):
+            raise CppDiagnostic("cpp.invalid-local-class", "a local class cannot have a static data member", symbol.coord)
+    if definition.member_templates or any(symbol.kind == "class-template" for symbol in definition.scope.names.values()):
+        raise CppDiagnostic("cpp.invalid-local-class", "a local class cannot have a member template", keyword.coord)
+    if definition.friend_classes or definition.friend_declarations:
+        _unsupported(keyword, "friends of local classes are not implemented")
+    for declared in project_class_declarations(declaration, definition):
+        (parser.closure_definitions if isinstance(declared, c_ast.FuncDef) else parser.introduced_classes).append(declared)
     return dtype
+
+
+def outer_object(parser, symbol, coord):
+    """What the name of an object of an enclosing function denotes in a local class, or None for another name.
+
+    [class.local]/1: a function of the class cannot odr-use an automatic object.
+    """
+    from pcc.frontends.cpp.constants import KNOWN
+    owner = getattr(parser.member_function, "class_owner", None)
+    while owner is not None and getattr(owner, "local_name", None) is None:
+        owner = getattr(owner, "enclosing_class", None)
+    if owner is None or symbol.kind != "value" or symbol.owner is None:
+        return None
+    scope = owner.declaration_scope
+    while scope is not None and scope is not symbol.owner:
+        scope = scope.parent
+    if scope is None or scope.kind == "namespace" or getattr(symbol, "class_owner", None) is not None:
+        return None
+    if getattr(symbol, "value_only_constant", False) or getattr(symbol, "inline_object", None) is not None:
+        return None
+    if getattr(symbol, "jump_entry", None) == "static":
+        return None
+    fact = symbol.constant_fact if isinstance(symbol.dtype, ConstType) else None
+    if fact is not None and fact.status == KNOWN and symbol.initialization_complete:
+        from pcc.frontends.cpp.static_data_members import outer_value
+        return outer_value(parser, symbol, "cpp.local-class-automatic", coord)
+    if not parser.unevaluated_depth:
+        raise CppDiagnostic("cpp.local-class-automatic", "a local class cannot use the automatic object '" + symbol.name
+                            + "' of the enclosing function", coord)
+    return None
 
 
 def parse_elaborated_alias_type(parser, declarations, *, typedef=False):
@@ -862,9 +924,10 @@ def _parse_class_definition(parser, keyword, dtype):
                 _append_member(definition, parser._function(member_definition=definition))
                 continue
             if token.value == "enum":
-                from pcc.frontends.cpp.enums import parse_enum
-                parse_enum(parser)
-                continue
+                from pcc.frontends.cpp.enums import declared_alone, parse_enum
+                if declared_alone(parser):
+                    parse_enum(parser)
+                    continue
             if (token.value == dtype.name
                     and parser.cursor.tokens[parser.cursor.position + 1].value == "("):
                 from pcc.frontends.cpp.constructors import parse_constructor

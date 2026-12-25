@@ -51,6 +51,8 @@ def test_cstdlib_has_complete_typed_declarations_not_runtime_implementations():
     assert parser.scope.names['abort'].overloads[0].nonthrowing
     assert parser.scope.names['abort'].overloads[0].noreturn
     assert len(parser.scope.names['std'].namespace_scope.names['atexit'].overloads) == 2
+    assert 'posix_memalign' in parser.scope.names
+    assert 'posix_memalign' not in preprocess_cpp('#include <cstdlib>\n', target_triple='x86_64-pc-windows-msvc')
     assert not any(s.defined for name in ('malloc','strtod','div','abort')
                    for s in parser.scope.names[name].overloads)
 

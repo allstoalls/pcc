@@ -10,7 +10,7 @@ the class is a gap.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.inline_constructors import DeferredConstructor
-from pcc.frontends.cpp.inline_methods import own_definition, static_definitions
+from pcc.frontends.cpp.inline_methods import own_definition
 from pcc.frontends.cpp.types import ConstType, PointerType
 
 
@@ -19,9 +19,6 @@ class DefaultedConstructorDefinition(DeferredConstructor):
 
 
 def defer_definition(definition, symbol, parameter_scope, declaration, this):
-    if symbol.internal_linkage and not static_definitions(symbol.class_owner):
-        raise CppDiagnostic('cpp.unsupported.class-linkage',
-                            'defaulted constructors require distinct internal-linkage definition ownership', symbol.coord)
     symbol.defined = True
     symbol.constructor_deleted = False
     symbol.constructor_trivial = None  # Determined only after class completion.
@@ -106,8 +103,6 @@ def request_definition(parser, symbol):
     context = getattr(symbol, 'defaulted_definition', None)
     if context is None or parser.unevaluated_depth:
         return
-    from pcc.frontends.cpp.implicit_members import require_linkage
-    require_linkage(symbol.class_owner.definition, symbol, symbol.coord)
     # The common call owner has already checked selection/access/deletion and
     # all supported effects. Use the session's sole worklist, not a C1 queue.
     parser.instance_registry.request((symbol, ()), symbol, context)

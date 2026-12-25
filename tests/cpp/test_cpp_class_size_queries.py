@@ -179,13 +179,10 @@ INVALID = (
      'int f(Box<bool>*p){return p->size();}', 'cpp.invalid-operands'),
     ('definition-point-undeclared', 'template<class T>int f(){return sizeof(missing);}', 'cpp.undeclared'),
 )
-BOUNDARIES = (
-    ('dependent-array-type', 'template<class T>int f(){return sizeof(T[2]);}', 'cpp.unsupported.array-templates'),
-)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + BOUNDARIES,
-                         ids=[row[0] for row in INVALID + BOUNDARIES])
+@pytest.mark.parametrize('name,source,code', INVALID,
+                         ids=[row[0] for row in INVALID])
 def test_invalid_or_unowned_sizeof_stops_before_ir(name, source, code, monkeypatch):
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
 

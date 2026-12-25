@@ -114,17 +114,15 @@ def test_local_static_boundaries(name, source, code):
 
 
 def test_static_projection_retains_storage_and_normalizes_cpp_constant_proof():
-    tree = CppParser().parse('void f(){const int seed=17;static int n=seed+25;}')
-    function, = [node for node in tree.ext if isinstance(node, c_ast.FuncDef)]
-    static = function.body.block_items[1]
+    tree = CppParser().parse('int f(){const int seed=17;static int n=seed+25;return n;}')
+    static, = [node for node in tree.ext if isinstance(node, c_ast.Decl) and node.init is not None]
     assert static.storage == ['static']
     assert isinstance(static.init, c_ast.Cast)
     assert isinstance(static.init.expr, c_ast.Constant) and static.init.expr.value == '42'
 
 
 def test_sibling_static_names_have_distinct_c_projection_identity():
-    tree = CppParser().parse('void f(){{static int n=17;}{static int n=25;}}')
-    function, = [node for node in tree.ext if isinstance(node, c_ast.FuncDef)]
-    first, second = [block.block_items[0] for block in function.body.block_items]
+    tree = CppParser().parse('void f(){{static int n=17;n++;}{static int n=25;n++;}}')
+    first, second = [node for node in tree.ext if isinstance(node, c_ast.Decl) and node.init is not None]
     assert first.storage == second.storage == ['static']
     assert first.name != second.name

@@ -432,8 +432,8 @@ Member function templates are bound the same way if the class is, or if they
 are `constexpr`, have default arguments or use one of the forms listed for
 function templates (`retained_member_templates.py`).
 Explicit arguments work in `x.f<A>()`, `x.template f<A>()` and `C::f<A>()`.
-Partial ordering between member templates, and overload sets with an ellipsis,
-are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
+Partial ordering selects between member templates that are both static, or have the same object
+qualifiers. Overload sets with an ellipsis are diagnosed ([member tests](../tests/cpp/test_cpp_member_function_template_instances.py)).
 
 The last parameter of a class template, a variable template or an alias template in a
 namespace can be a pack of types or of integral and enumeration constants, also of a type
@@ -551,6 +551,7 @@ Ordinary and placement new accept `T`, `T()`, `T(args)` and `T{args}` for
 scalars, aggregates and classes, and `p->~T()` of a scalar type does nothing. A
 braced initializer of `new T[n]` is diagnosed
 ([tests](../tests/cpp/test_cpp_new_initializers.py)).
+An unevaluated `new`, as in `decltype` or `noexcept`, calls no allocation function.
 On macOS arm64, `pcc.build(..., kind="sharedlib")` supplies the same weak
 allocation defaults as an executable when the C++ objects need them.
 The [shared library tests](../tests/c/test_owned_shared_api.py) check that
@@ -1231,7 +1232,7 @@ integral constant. The [template tests](../tests/cpp/test_cpp_class_template_sta
 check that separate specializations own distinct objects on ELF and that
 `sizeof` does not instantiate their storage. One declaration may hold
 several declarators. Static functions inside `extern "C"`, also when they are declared again without
-`static`, `typedef enum`, elaborated types, local classes of data members, declarations of class objects
+`static`, `typedef enum`, elaborated types, declarations of class objects
 defined elsewhere, and `<sys/types.h>` on macOS arm64 are accepted.
 
 A class in an unnamed namespace can define its member functions, constructors
@@ -1240,7 +1241,16 @@ specializations of templates for such a class and functions of other classes wit
 such a class in their signature. Its `static constexpr` members
 can also have class type, as in `static constexpr auto op = Or{};`. The
 [tests](../tests/cpp/test_cpp_unit_local_classes.py) check two such classes with
-one name. Classes of a function body still cannot have member functions.
+one name. Such a class can also have static data members of any type.
+
+A function can define classes and enumerations. The classes can have member functions, constructors,
+a destructor, virtual functions, bases and nested classes. The functions are internal, and their names
+follow the local entities of the Itanium C++ ABI. They can use the types, the enumerators, the static
+objects and the values of the constants around the class. A use of an automatic object is diagnosed.
+A class can be named before its definition in the block. An unnamed enumeration, a declaration such as
+`enum E {A} e = A;` and `typedef enum {A} T;` are accepted at namespace, class and block scope. Friend
+declarations in a local class and an object that a block declares `extern` are diagnosed
+([tests](../tests/cpp/test_cpp_block_types.py)).
 
 A default member initializer can be `= value`, `= {}` or `{...}`, also for
 arrays and for class members. It is checked when the class is
@@ -1307,6 +1317,8 @@ such as `std::cos(long double)` calls the C function of its type, here `cosl`.
 An integral argument converts to `double`, and so do two arguments of different
 types unless one is a `long double`. The targets without coalesced inline
 definitions lack these conversions.
+They also define `M_PI` and the other constants of the POSIX header, on Windows only after
+`_USE_MATH_DEFINES`.
 
 `<stdalign.h>`, `<stdbool.h>`, `<wchar.h>` and `<cwchar>` are provided. The first
 two define only their feature macros, because `alignas`, `bool`, `true` and

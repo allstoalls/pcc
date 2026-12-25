@@ -18,7 +18,7 @@ from pcc.frontends.cpp.types import OPERATOR_CODES
 
 COMPARISONS = ('==', '!=', '<', '>', '<=', '>=')
 ALLOCATION_FUNCTIONS = ('operator new', 'operator new[]', 'operator delete', 'operator delete[]')
-COMPOUND_ASSIGNMENTS = ('+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=')
+COMPOUND_ASSIGNMENTS = ('+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>=')
 
 
 def declaration_name(parser):

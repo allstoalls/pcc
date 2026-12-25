@@ -362,6 +362,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_assignment_operands.py::test_programs_run_natively_with_owned_compile_assemble_and_link[shift-assignment-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_assignment_operands.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-objects]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -636,6 +643,244 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_block_thread_local.py::test_units_share_the_object_of_an_inline_function",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[block-enums-2]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constructors]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[dynamic-statics]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[elaborated]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[enum-in-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[enum-objects]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[enum-operators]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[enum-templates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[first-look]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[forward-local]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-lambda]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-member-function]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-template]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[inline-function]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[internal-signatures]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lambda-in-method]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[library]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[member-enums-with-objects]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[methods]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[nested-local]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[operators]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[outer-names]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[raii]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[recursion-and-references]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[same-name-two-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[self-reference]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-local-in-method]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[statics-in-closures]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[statics-in-switch]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[thread-local]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[throw-local]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[unnamed-enum-signature]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[unnamed-with-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_block_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[virtual-local]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -1035,6 +1280,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_class_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[converted-constructor-arguments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[converted-results-in-member-calls]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_class_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[converted-results]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -1567,6 +1826,48 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[conditional-lvalues-of-constants]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-unnamed-namespaces-handler]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-unnamed-namespaces-internal-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-unnamed-namespaces-internal-objects]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-unnamed-namespaces-internal-reference]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-unnamed-namespaces-later-definition]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_constant_static_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[in-unnamed-namespaces-unevaluated]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -2183,6 +2484,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_dynamic_initialization.py::test_programs_run_natively_with_owned_compile_assemble_and_link[order-of-initialization]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dynamic_initialization.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-members-of-internal-classes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dynamic_initialization.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-members-of-library-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4625,6 +4940,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_template_ordering.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-members-and-defaults]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_function_template_specializations.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deleted-primary-template]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5360,6 +5682,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_lambda_expressions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-object]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5739,6 +6068,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_member_function_template_instances.py::test_programs_run_natively_with_owned_compile_assemble_and_link[selected-by-a-dependent-alias]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_member_function_template_instances.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-member-order]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -6144,7 +6480,42 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_new_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[deduced-types]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_new_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[noexcept]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_new_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[placement-and-heap]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_new_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[static-objects]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_new_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[unevaluated-array]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_new_initializers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[unevaluated]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -8140,6 +8511,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_template_argument_lanes.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_template_argument_lanes.py::test_programs_run_natively_with_owned_compile_assemble_and_link[sizes-of-dependent-arrays]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

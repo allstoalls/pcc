@@ -267,11 +267,8 @@ def bind_patterns(parser, owner):
             setattr(parser, field, value)
 
 
-def has_tu_local_type(types, *, unnamed_namespaces=True):
-    """Inspect type identity only, never instantiate a specialization's layout.
-
-    Without `unnamed_namespaces`, only types that have no unique name in the unit count.
-    """
+def has_tu_local_type(types):
+    """Whether another unit cannot name one of these types. No specialization's layout is instantiated."""
     from pcc.frontends.cpp.templates import IntegralArgument
     from pcc.frontends.cpp.types import ArrayType, FunctionType
     pending, seen = list(types), set()
@@ -283,11 +280,7 @@ def has_tu_local_type(types, *, unnamed_namespaces=True):
         if id(dtype) in seen:
             continue
         seen.add(id(dtype))
-        if getattr(dtype, 'internal_linkage', False) and unnamed_namespaces:
-            return True
-        scope = getattr(dtype, 'declaration_scope', None)
-        if (scope is not None and scope.kind not in ('namespace', 'class')
-                and getattr(dtype, 'closure', None) is None):
+        if getattr(dtype, 'internal_linkage', False):
             return True
         if isinstance(dtype, PointerType):
             pending.append(dtype.pointee)

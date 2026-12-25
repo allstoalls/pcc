@@ -291,6 +291,9 @@ def bind(parser, expression, destination, coord, *, allow_class=False):
         from pcc.frontends.cpp.function_pointers import select
         expression = select(parser, expression, destination, coord)
     expression = referred_object(expression, destination)
+    if expression.only_value is not None and directly_compatible(expression.dtype, destination, expression.lvalue):
+        from pcc.frontends.cpp.static_data_members import no_outer_object
+        no_outer_object(expression, coord)
     if destination.rvalue and not function_type(destination.referent):
         if not expression.lvalue:
             if conversion_rank(expression.dtype, destination, False, parser.types, expression.null_pointer) is None:
@@ -421,6 +424,13 @@ def materialize_arguments(parser, arguments, parameters, coord, *, result_type=N
             result.append(made[0])
             declarations.append(made[1])
             continue
+        if is_class_type(target) and is_class_type(argument.dtype) and unqualified(argument.dtype) is not unqualified(target):
+            from pcc.frontends.cpp.class_result_guards import pending_node
+            if pending_node(argument.node):  # The object that a constructor of the parameter's class refers to.
+                from pcc.frontends.cpp.class_temporaries import materialize as materialize_temporary
+                held, construction = materialize_temporary(parser, argument, coord)
+                declarations.append(construction)
+                argument = xvalue(held, coord)
         value = None
         if isinstance(target, ReferenceType):
             argument = referred_object(argument, target)

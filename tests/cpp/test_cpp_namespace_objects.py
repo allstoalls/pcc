@@ -81,7 +81,6 @@ INVALID = (
 
 UNIMPLEMENTED = (
     'inline int value=42;',
-    'namespace{extern int value;}',
     'struct S{};int S;',
     'int S;struct S{};',
     'int E;enum E{A};',

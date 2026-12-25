@@ -120,9 +120,7 @@ def declare_destructor(definition, name, *, encode_name=True, exception_specific
     symbol.method_static = symbol.method_const = False
     symbol.internal_linkage = owner.internal_linkage
     if encode_name:
-        # Empty member-name encoding is the fixed suffix 0Ev. Keep the same
-        # namespace/type prefix as other members but encode complete-object D1.
-        symbol.c_name = mangle_member(owner, "", ())[:-3] + "D1Ev"
+        symbol.c_name = mangle_member(owner, "", (), special="D1")
     definition.destructor = symbol
     return symbol
 
@@ -232,10 +230,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)
         return function_declaration
     if inline_definition:
-        from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
-        if owner.internal_linkage and not static_definitions(owner):
-            raise CppDiagnostic("cpp.unsupported.class-linkage",
-                                "in-class destructors of internal-linkage classes require distinct definition ownership", name.coord)
+        from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition
         from pcc.frontends.cpp.inline_constructors import collect_body
         own_definition(symbol)
         definition.inline_methods.append(DeferredMethod(

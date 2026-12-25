@@ -239,6 +239,16 @@ int cpp_test_entry() { int s = lib::twice(4) + lib::add(1, 2) + int(lib::add(1.5
     ('closures-of-class-templates', 6612, r'''
 template <class T> struct Holder { static constexpr auto size = [](int k) { return int(sizeof(T)) * k; }; static constexpr int three = [] { return int(sizeof(T)) + 3; }(); }; int cpp_test_entry() { return Holder<long>::size(2) * 100 + Holder<char>::size(5) + Holder<short>::three * 1000 + Holder<int>::three; }
 '''),
+    ('static-members', 7030812, r'''
+#include <atomic>
+struct G { static std::atomic<const int *> state; static bool on; static int n; static void set(const int *p);
+  static int all(int k) { auto f = [&](int a) { return n * a + k + (on ? 1 : 0); }; auto g = [=] { return n + k; };
+  auto h = [] { return n; }; return f(2) + g() * 100 + h() * 10000; } }; std::atomic<const int *> G::state{nullptr};
+  bool G::on{false}; int G::n = 3;
+void G::set(const int *p) { static bool once [[maybe_unused]] = [&]() { state.store(p, std::memory_order_release);
+  on = true; return true; }(); }
+int cpp_test_entry() { static int v = 7; G::set(&v); return *G::state.load() * 1000000 + G::all(5); }
+'''),
 ]
 INVALID = [
     ('int main(){int x=3;int secret=4;auto f=[x](int y){return x+y+secret;};return f(1);}', 'cpp.lambda-uncaptured'),
@@ -275,7 +285,6 @@ GAPS = [
     ('auto f=[n=5]()mutable{return ++n;};int main(){return f()-6;}', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int v;int run(){auto f=[*this]{return v;};v=9;return f();}};int main(){S s{1};return s.run()-1;}', 'cpp.unsupported.lambda'),
     ('int main(){int a[2]={1,2};auto f=[a]{return a[1];};a[1]=5;return f()-2;}', 'cpp.unsupported.lambda'),
-    ('int main(){static int k=3;auto f=[]{return ++k;};f();return f()-5;}', 'cpp.unsupported.lambda'),
     ('int f(int a=[]{return 3;}()){return a;}int main(){return f()-3;}', 'cpp.unsupported.lambda'),
 ]
 

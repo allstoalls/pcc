@@ -201,7 +201,6 @@ INVALID = (
 )
 GAPS = (
     ('template <class A> struct S { template <class T> struct X; }; template <class A> template <class T> struct S<A>::X { T v; }; S<int>::X<int> x;', 'cpp.unsupported.templates'),
-    ('template <class T> struct N { T *v; }; int f() { N<struct local> n; return 1; }', 'cpp.unsupported.classes'),
 )
 
 

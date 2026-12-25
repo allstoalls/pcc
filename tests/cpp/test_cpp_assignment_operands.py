@@ -149,6 +149,18 @@ int cpp_test_entry() { int r = n::doubled; n::set(S::make<char>()); r = r * 10 +
 struct T { int v; T(int x = 5) : v(x) {} T &operator=(T &&o) { v = o.v; o.v = 0; return *this; } T(T &&o) : v(o.v) {} }; struct A { int a, b; }; struct U { T t; A a; T *p; int n; void reset() { t = {}; a = {}; n = t.v; t = {n + 2}; a = {n, t.v}; this->t = {t.v * 2}; (*this).a = {a.b, a.a}; } };
 int cpp_test_entry() { U u; u.t = {9}; u.a = {1, 2}; u.reset(); return u.t.v * 1000 + u.a.a * 100 + u.a.b * 10 + u.n; }
 '''),
+    ('shift-assignment-functions', 41211024, r'''
+struct U { unsigned v;
+U &operator<<=(int n) { v <<= n; return *this; } };
+U &operator>>=(U &u, int n) { u.v >>= n; return u; }
+struct W { int v; };
+inline W &operator<<=(W &w, int n);
+W &operator<<=(W &w, int n) { w.v += n; return w; }
+template <class T> T twice(T t) { t <<= 1; t >>= 0; return t; }
+int cpp_test_entry() { U u{3}; (u <<= 4) >>= 1;
+W w{5}; w <<= 2; w <<= 3; operator<<=(w, 100);
+int i = 3; i <<= 2; return u.v + w.v * 100 + i * 100000 + twice(U{2}).v * 10000000; }
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

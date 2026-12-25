@@ -119,11 +119,10 @@ def test_static_array_boundaries(name, source, code):
 
 def test_static_array_projection_normalizes_leaves_and_preserves_unknown_alias():
     parser = CppParser()
-    tree = parser.parse('using A=int[];void f(){const int seed=17;static A a={seed,seed+8};static A b={42};}')
+    tree = parser.parse('using A=int[];int f(){const int seed=17;static A a={seed,seed+8};static A b={42};return a[0]+b[0];}')
     assert isinstance(parser.scope.names['A'].dtype, ArrayType)
     assert parser.scope.names['A'].dtype.bound is None
-    function, = [node for node in tree.ext if isinstance(node, c_ast.FuncDef)]
-    first, second = function.body.block_items[1:]
+    first, second = [node for node in tree.ext if isinstance(node, c_ast.Decl) and node.init is not None]
     assert first.storage == second.storage == ['static']
     assert first.name != second.name
     assert first.type.dim.value == '2' and second.type.dim.value == '1'
@@ -135,8 +134,7 @@ def test_static_array_projection_normalizes_leaves_and_preserves_unknown_alias()
 
 def test_uninitialized_static_array_keeps_compact_zero_storage_projection():
     tree = CppParser().parse('void f(){static int a[1000000];}')
-    function, = [node for node in tree.ext if isinstance(node, c_ast.FuncDef)]
-    declaration, = function.body.block_items
+    declaration, = [node for node in tree.ext if isinstance(node, c_ast.Decl)]
     assert declaration.storage == ['static']
     assert declaration.type.dim.value == '1000000'
     assert declaration.init is None

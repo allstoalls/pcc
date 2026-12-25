@@ -31,22 +31,26 @@ A const member of integral or enumeration type can have its constant initializer
 ([class.static.data]/3). That is no definition: reading it needs none, and any other use names the
 object that the namespace-scope definition, which repeats no initializer, provides.
 
-Explicit gaps: in-class initializers of inline members, arrays
-of unknown bound in the class and of class type, string initialization of
-arrays, unions, local classes, members that are not constexpr in unnamed
-namespaces and in implicit instantiations, and several declarators in one
-declaration.
+The members of a class with internal linkage are `static` objects of the unit.
+One whose class has a constructor or a destructor is initialized before main
+like a namespace object of that class (dynamic_initialization.py).
+
+Explicit gaps: in-class initializers of inline members, arrays of unknown bound
+in the class and of class type, string initialization of arrays, unions,
+members that are not constexpr in implicit instantiations, and several
+declarators in one declaration. A local class cannot have such members
+([class.local]/4).
 Original implementation; no upstream compiler source is copied.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.function_pointers import pointer_to_function
 from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.members import mangle_member
-from pcc.frontends.cpp.objects import check_static_record, define, static_initializer
+from pcc.frontends.cpp.objects import define, static_initializer
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.templates import same_type
 from pcc.frontends.cpp.types import ConstType, array_type, is_enum_type, qualify_const, unqualified
@@ -107,6 +111,18 @@ def used_by_value(parser, expression):
     return expression
 
 
+def outer_value(parser, symbol, code, coord):
+    """The value of a constant of an enclosing function, in a class there. Its object is out of reach."""
+    expression = constant_value(parser, symbol, coord)
+    expression.only_value = code
+    return expression
+
+
+def no_outer_object(expression, coord):
+    raise CppDiagnostic(expression.only_value, "only the value of '" + expression.symbol.name
+                        + "' can be used here, not its object in the enclosing function", coord)
+
+
 def has_inline_definitions(parser):
     """Whether the target can emit one definition of an inline constant in
     several units. Without it, such a constant is used by value only."""
@@ -139,9 +155,12 @@ def _constant_object(parser, symbol, declarations):
 
 def _constant_reference(parser, symbol, declarations):
     """[class.static.data]/3: the object of a constant with its initializer in the class has a definition elsewhere."""
-    if symbol.object_declaration is None and not symbol.internal_linkage:
+    if symbol.internal_linkage and not symbol.defined:
+        raise CppDiagnostic("cpp.undefined-object", "'" + symbol.name + "' has internal linkage, and this unit uses "
+                            "its object without a definition", symbol.coord)
+    if symbol.object_declaration is None:
         symbol.object_declaration = parser._decl(symbol.c_name, symbol.dtype, symbol.coord)
-        symbol.object_declaration.storage = ["extern"]
+        symbol.object_declaration.storage = ["static" if symbol.internal_linkage else "extern"]
         declarations.append(symbol.object_declaration)
     return symbol.object_declaration is not None
 
@@ -286,8 +305,6 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
                             storage.coord if storage is not None else coord)
     owner = definition.dtype
     internal = getattr(owner, "internal_linkage", False)
-    if internal and constexpr is None:
-        _gap("static data members of internal-linkage classes require ODR-use tracking", coord)
     if getattr(parser, "class_template_instance", None) is not None or parser.parsing_template:
         _gap("static data members of class templates require per-specialization definitions", coord)
     if thread is not None and constexpr is not None:
@@ -332,6 +349,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None):
         symbol.constant_fact = proof
         symbol.initialization_complete = True
         return None
+    # A member with internal linkage becomes static with its definition. A use without one stays undefined.
     declaration = parser._decl(symbol.c_name, dtype, coord)
     declaration.storage = ["extern"] if thread is None else ["extern", "thread_local"]
     symbol.object_declaration = declaration
@@ -357,7 +375,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
                             "a static data member definition cannot repeat a storage class", storage.coord)
     symbol = owner.scope.names.get(name.value)
     if is_class_type(dtype) and constexpr is None:
-        check_static_record(dtype, coord)
+        require_complete(dtype, coord)
     if symbol is None or not getattr(symbol, "static_data_member", False):
         raise CppDiagnostic("cpp.no-matching-member",
                             "definition does not match a declared static data member", coord)
@@ -397,6 +415,8 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
         elif constexpr is not None:
             from pcc.frontends.cpp.inline_variables import define_member
             return define_member(parser, symbol, dtype, inline, coord)
+        elif is_class_type(dtype) and not trivial_special_members(dtype):
+            return _construct(parser, symbol, dtype, coord)
         else:
             starts = ("=", "{") if array_type(dtype) or is_class_type(dtype) else ("=", "{", "(")
             init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in starts, False, coord)
@@ -417,7 +437,32 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
     definition = parser._decl(symbol.c_name, dtype, coord)
     definition.init = init
     definition.storage = [] if thread is None else ["thread_local"]
+    if symbol.internal_linkage:
+        definition.storage = ["static", *definition.storage]
+        if symbol.object_declaration is not None:  # Its type can lack the bound that the definition gives.
+            symbol.object_declaration.type = parser._decl(symbol.c_name, dtype, coord).type
+            symbol.object_declaration.storage = list(definition.storage)
     return definition
+
+
+def _construct(parser, symbol, dtype, coord):
+    """The definition of a member whose class has constructors or a destructor, as at namespace scope."""
+    from pcc.frontends.cpp.dynamic_initialization import define_object
+    from pcc.frontends.cpp.inline_variables import constant_construction
+    from pcc.frontends.cpp.objects import defined
+    if symbol.thread_local:
+        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
+                            "a thread_local member of a class with special members is not implemented", coord)
+    symbol.defined = True
+    definition = parser._decl(symbol.c_name, dtype, coord)
+    definition.init = constant_construction(parser, dtype, coord)
+    if definition.init is None:
+        definition.init = define_object(parser, symbol, dtype)
+    symbol.initialization_complete = True
+    if symbol.internal_linkage:
+        symbol.object_declaration.storage = ["static"]
+    symbol.object_declaration.type = parser._scalar_type(symbol.c_name, unqualified(dtype), coord)
+    return defined(parser, symbol, definition, unqualified(dtype))
 
 
 def object_member_access(parser, expression, operator, symbol, member):

@@ -176,9 +176,6 @@ GAPS = (
     ('array-of-a-temporary',
      'struct S{int data[2];};S mk();int f(){return mk().data[1];}',
      'cpp.unsupported.class-temporaries'),
-    ('local-class-member-function',
-     'int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}',
-     'cpp.unsupported.class-linkage'),
 )
 
 

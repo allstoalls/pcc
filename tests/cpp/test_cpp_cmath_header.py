@@ -5,6 +5,7 @@ without a runtime.  A separate integration test admits the real PCC archive
 and executes the original program against a separate C++17 system oracle.
 This does not qualify all cmath operations, NumPy or a native pcc1 build.
 """
+import math
 import os
 import shutil
 import subprocess
@@ -101,6 +102,25 @@ def test_cmath_integral_arguments_convert_to_double():
     tail = ('double probe(long n,float y){return std::sqrt(n)+std::floor(true)+std::pow(y,2)+std::fmax(n,y)'
             '+std::ldexp(3,2)+std::atan2(1,2);}')
     assert object_symbols(HEAD+tail)[1] == {'sqrt', 'floor', 'pow', 'fmax', 'ldexp', 'atan2'}
+
+
+@pytest.mark.parametrize('header', ('math.h', 'cmath'))
+def test_cmath_constants_are_the_nearest_doubles(header):
+    values = {'M_E': math.e, 'M_LOG2E': 1 / math.log(2), 'M_LOG10E': math.log10(math.e), 'M_LN2': math.log(2),
+              'M_LN10': math.log(10), 'M_PI': math.pi, 'M_PI_2': math.pi / 2, 'M_PI_4': math.pi / 4,
+              'M_1_PI': 1 / math.pi, 'M_2_PI': 2 / math.pi, 'M_2_SQRTPI': 2 / math.sqrt(math.pi),
+              'M_SQRT2': math.sqrt(2), 'M_SQRT1_2': math.sqrt(0.5)}
+    text = preprocess_cpp('#include <%s>\n' % header + ''.join('@%s %s\n' % (name.lower(), name) for name in values),
+                          target_triple=TARGET)
+    found = dict(line[1:].split() for line in text.splitlines() if line.startswith('@m_'))
+    assert {name.upper(): float(value) for name, value in found.items()} == values
+
+
+def test_windows_declares_the_constants_on_request():
+    source = '#include <cmath>\n@pi M_PI\n'
+    windows = 'x86_64-pc-windows-msvc'
+    assert '@pi M_PI' in preprocess_cpp(source, target_triple=windows)
+    assert '@pi 3.14' in preprocess_cpp('#define _USE_MATH_DEFINES\n' + source, target_triple=windows)
 
 
 @pytest.mark.parametrize('source', ('enum class E {a};int main(){return int(std::sqrt(E::a));}',

@@ -181,6 +181,35 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('converted-results', 1678, r'''
+#include <string>
+#include <vector>
+template <class T> struct View { const T *p; unsigned long n; View() : p(nullptr), n(0) {}
+  View(const std::vector<T> &v) : p(v.data()), n(v.size()) {} T sum() const { T t{};
+  for (unsigned long i = 0; i < n; i++) t += p[i]; return t; } }; struct Len { unsigned long n;
+  Len(const std::string &s) : n(s.size()) {} };
+std::vector<int> upto(int k) { std::vector<int> v; for (int i = 1; i <= k; i++) v.push_back(i); return v; }
+  std::string word() { return "abcdef"; } int free2(View<int> a, View<int> b) { return a.sum() * 100 + b.sum(); }
+  struct S { int m(View<int> a, Len l) const { return a.sum() * 10 + l.n; } static int s(View<int> a) {
+  return a.sum(); } S(View<int> a, Len l) : k(a.sum() + l.n) {} int k; int operator()(View<int> a) const {
+  return a.sum() + k; } int operator+(View<int> a) const { return k - a.sum(); } virtual int w(View<int> a) {
+  return a.sum() * 2; } virtual ~S() {} };
+int cpp_test_entry() { S s(upto(4), word()); int r = free2(upto(3), upto(4));
+  r += s.m(upto(5), word()) * 3 + S::s(upto(6)) + s(upto(2)) * 7 + (s + upto(3)) * 11 + s.w(upto(3)) * 13;
+  auto f = [](View<int> v, Len l) { return v.sum() * l.n; };
+  return r + f(upto(7), word()) + s.m(upto(1), std::string("xy")); }
+'''),
+    ('converted-results-in-member-calls', 198, r'''
+#include <vector>
+template <class T> struct Ref { const T *p; unsigned long n;
+  Ref(const std::vector<T> &v) : p(v.data()), n(v.size()) {} Ref(const T *q, unsigned long m) : p(q), n(m) {} };
+using R = Ref<int>; inline std::vector<int> twice(R r) { std::vector<int> v;
+  for (unsigned long i = 0; i < r.n; i++) v.push_back(r.p[i] * 2); return v; }
+struct T { std::vector<int> s{1, 2, 3}; int sum = 0; R sizes() const { return R(s); } void set(R a, R b) {
+  for (unsigned long i = 0; i < a.n; i++) sum += a.p[i] + b.p[i] * 10; } void run(int k) { switch (k) { case 1: {
+  set(sizes(), twice(sizes())); break; } default: set(twice(sizes()), sizes()); } } };
+int cpp_test_entry() { T t; t.run(1); t.run(2); return t.sum; }
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

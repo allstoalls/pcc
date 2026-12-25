@@ -382,6 +382,22 @@ def _substitution(index):
             return "S" + number + "_"
 
 
+def local_entity(dtype):
+    """How a class in a function, or a member class of one, is encoded (Itanium C++ ABI 5.1.6), or None.
+
+    Returns the function, the names from the class in the function to this one, and the discriminator.
+    """
+    names = []
+    while dtype is not None:
+        ordinal, local = getattr(dtype, "unnamed_ordinal", None), getattr(dtype, "local_name", None)
+        if local is not None:
+            return local[0], [local[1], *reversed(names)], local[2]
+        names.append("Ut" + (str(ordinal - 1) if ordinal else "") + "_" if ordinal is not None
+                     else str(len(dtype.name)) + dtype.name)
+        dtype = getattr(dtype, "enclosing_class", None)
+    return None
+
+
 def _named_by_its_class(enclosing_class):
     """Whether a member's path of names does not say which class this enclosing one is."""
     while enclosing_class is not None:
@@ -393,10 +409,10 @@ def _named_by_its_class(enclosing_class):
 
 
 def _mangle_class(dtype, substitutions):
-    if getattr(dtype, "unnamed_at_namespace", False):
-        from pcc.frontends.cpp.diagnostics import CppDiagnostic
-        raise CppDiagnostic("cpp.unsupported.anonymous-enums",
-                            "unnamed namespace-scope enum has no external ABI name", dtype.coord)
+    local = local_entity(dtype)
+    if local is not None:
+        function, names, discriminator = local
+        return "Z" + function + "E" + (names[0] if len(names) == 1 else "N" + "".join(names) + "E") + discriminator
     parts = dtype.qualified_name
     ordinal = getattr(dtype, "unnamed_ordinal", None)
     # Itanium 5.1.5.5: this is an unnamed-type-name, not a source-name.
@@ -534,6 +550,7 @@ OPERATOR_CODES = {
     "operator<=": (None, "le"), "operator>=": (None, "ge"), "operator+=": (None, "pL"), "operator-=": (None, "mI"),
     "operator*=": (None, "mL"), "operator/=": (None, "dV"), "operator%=": (None, "rM"), "operator&=": (None, "aN"),
     "operator|=": (None, "oR"), "operator^=": (None, "eO"), "operator=": (None, "aS"), "operator[]": (None, "ix"),
+    "operator<<=": (None, "lS"), "operator>>=": (None, "rS"),
     "operator()": ("cl", "cl"), "operator<<": (None, "ls"), "operator>>": (None, "rs"),
     "operator->": ("pt", None), "operator<=>": (None, "ss"), "operator,": (None, "cm"),
     "operator&&": (None, "aa"), "operator||": (None, "oo"),

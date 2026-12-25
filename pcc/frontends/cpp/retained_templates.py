@@ -577,11 +577,8 @@ def require_specialization(parser, selected, coord):
     from pcc.frontends.cpp.class_template_members import has_tu_local_type
     types = tuple(dtype for dtype in selected.template_arguments if not isinstance(dtype, VALUE_ARGUMENTS))
     if has_tu_local_type(types):
-        # No other unit can name this specialization. A local class has no unique name even here.
+        # No other unit can name this specialization.
         selected.internal_linkage = True
-        if has_tu_local_type(types, unnamed_namespaces=False):
-            raise CppDiagnostic("cpp.unsupported.class-linkage",
-                                "template arguments with internal or no linkage are not implemented", coord)
     for dtype in (selected.dtype,) + selected.parameters:
         if array_type(dtype):
             raise CppDiagnostic("cpp.unsupported.array-templates",

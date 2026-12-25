@@ -295,7 +295,6 @@ class CopyMember(DeferredMember):
         parser.class_template_declarations.append(declaration)
 
     def request(self, parser, coord):
-        require_linkage(self.definition, self.symbol, coord)
         parser.instance_registry.request((self.symbol, ()), self.symbol, self)
 
     def bind(self, parser):
@@ -429,19 +428,6 @@ def in_class(parser, definition, symbol, body):
         leave(parser, saved)
 
 
-def require_linkage(definition, symbol, coord):
-    """The definition needs a name that no other class can have."""
-    from pcc.frontends.cpp.class_template_members import has_tu_local_type
-    from pcc.frontends.cpp.inline_methods import static_definitions
-    owner = definition.dtype
-    instantiation = getattr(owner, "instantiation", None)
-    arguments = getattr(owner if instantiation is None else instantiation.dtype, "template_arguments", ())
-    if (symbol.internal_linkage and not static_definitions(owner)
-            or arguments and has_tu_local_type(arguments, unnamed_namespaces=not symbol.internal_linkage)):
-        raise CppDiagnostic("cpp.unsupported.class-linkage",
-                            "the implicit members of this local class are not implemented", coord)
-
-
 def _assigned(parser, target, source, coord):
     """The statement `target = source` for a class with assignment functions."""
     from pcc.frontends.cpp.class_values import assign
@@ -497,24 +483,17 @@ def copied(parser, dtype, address, source, coord):
 
 
 def declare(parser, definition):
-    """The destructor and the default constructor that this class needs and does not declare.
-
-    A class of internal linkage whose members have no static definitions keeps
-    its gaps: its functions would need names of their own.
-    """
+    """The destructor and the default constructor that this class needs and does not declare."""
     from pcc.frontends.cpp.default_constructors import declare_implicit_default_constructor
     from pcc.frontends.cpp.default_destructors import declare_implicit_destructor
-    from pcc.frontends.cpp.inline_methods import static_definitions
     from pcc.frontends.cpp.member_initialization import requires_destruction
     from pcc.frontends.cpp.virtual_functions import base_without_destructor
-    owner = definition.dtype
-    definable = not owner.internal_linkage or static_definitions(owner)
     declarations = []
     if definition.destructor is None:
         virtual = definition.dynamic and base_without_destructor(definition)
-        if virtual or definable and any(requires_destruction(part.dtype) for part in _parts(definition)):
+        if virtual or any(requires_destruction(part.dtype) for part in _parts(definition)):
             declarations.append(declare_implicit_destructor(parser, definition, virtual=virtual))
-    if definable and _needs_default_constructor(definition):
+    if _needs_default_constructor(definition):
         declarations.append(declare_implicit_default_constructor(parser, definition))
     return declarations
 

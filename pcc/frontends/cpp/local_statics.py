@@ -17,6 +17,7 @@ these types. Those in constructors and destructors stay gated.
 object starts from the constant initializer ([basic.start.static]/2), so
 reaching the declaration does nothing.
 """
+import copy
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -58,11 +59,7 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
     position, names = parser.cursor.position, dict(parser.scope.names)
     try:
         declaration = _constant(parser, owner, dtype, storage, for_init=for_init, constexpr=constexpr, thread=thread)
-        if not parser.switch_contexts or not isinstance(declaration, c_ast.Decl):
-            return declaration
-        # The C switch owner rejects an initialized declaration that dispatch crosses.
-        parser.static_storage.append(declaration)
-        return c_ast.EmptyStatement(keyword.coord)
+        return _at_file_scope(parser, declaration) if isinstance(declaration, c_ast.Decl) else declaration
     except CppDiagnostic as error:
         # An object that a jump can pass has its constant value nevertheless ([basic.start.static]/2).
         unknown = parser.switch_contexts and not getattr(error, 'proven', False) and not is_class_type(dtype)
@@ -77,6 +74,21 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         parser.scope.names.update(names)
         from pcc.frontends.cpp.local_static_objects import declare as declare_object
         return declare_object(parser, owner, dtype, name, for_init)
+
+
+def _at_file_scope(parser, declaration):
+    """Define the object, whose name is unique, outside its function.
+
+    A closure and a class in the function can then name it, and no C switch
+    crosses its initializer. That comes after everything that it can name.
+    """
+    announced = copy.copy(declaration)
+    announced.init = None
+    parser.static_storage.append(announced)
+    if declaration.init is not None:
+        parser.inline_constant_objects.append(declaration)
+    parser.function_projection_names.add(declaration.name)
+    return c_ast.EmptyStatement(declaration.coord)
 
 
 def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):

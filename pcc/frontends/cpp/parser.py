@@ -24,7 +24,7 @@ from pcc.frontends.cpp.sema import (
 from pcc.frontends.cpp.classes import (
     ClassType, c_class_type, default_initialize,
     elaborated_type_ahead, is_class_type, member_access, parse_class,
-    parse_elaborated_alias_type, parse_elaborated_type,
+    outer_object, parse_elaborated_alias_type, parse_elaborated_type,
     project_class_declarations, require_complete,
 )
 from pcc.frontends.cpp.initializers import (
@@ -36,7 +36,7 @@ from pcc.frontends.cpp.constants import (
     pointer_equality_fact, unary_fact, unmodeled,
 )
 from pcc.frontends.cpp.conditional_expressions import expression_sequence
-from pcc.frontends.cpp.enums import enum_name_ahead, parse_enum, parse_enum_specifier
+from pcc.frontends.cpp.enums import declared_alone, parse_enum, parse_enum_specifier
 from pcc.frontends.cpp.attributes import without_hints
 from pcc.frontends.cpp.arrays import (
     const_array_elements, deduce_list_bound, lower_array_initializer, make_array_type,
@@ -53,7 +53,7 @@ from pcc.frontends.cpp.types import (
     composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
     pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
 )
-from pcc.frontends.cpp.inline_methods import define_outside, static_definitions
+from pcc.frontends.cpp.inline_methods import define_outside
 from pcc.frontends.cpp.parameter_packs import require_implemented
 from pcc.frontends.cpp.string_literals import encoding_prefix
 from pcc.frontends.cpp.user_literals import joined
@@ -211,6 +211,8 @@ class Expression:
         self.xvalue_object = None
         # Whether this lvalue is an inline constant that no object holds.
         self.by_value = False
+        # The diagnostic code for a use of the object of this constant, which belongs to an enclosing function.
+        self.only_value = None
         # Whether this is a throw-expression, for [expr.cond]/2.
         self.throws = False
 
@@ -301,6 +303,8 @@ class CppParser:
         self.storage_name = None
         # The declarations of these objects, which follow the records of their types.
         self.static_storage = []
+        self.unnamed_enums = 0  # Unnamed enumerations of namespaces so far.
+        self.defined_types = 0  # Enumerations defined in the type of a declaration so far.
         self.destroying_functions = []
         self.function_names = {}
         self.function_name_objects = []
@@ -345,10 +349,6 @@ class CppParser:
                 self.function_projection_names.add(callee)
         self.cursor = TokenCursor(tokens)
         declarations = self._declarations()
-        for symbol in self.namespace_objects:
-            if symbol.internal_linkage and not symbol.defined:
-                raise CppDiagnostic("cpp.unsupported.internal-object-declaration",
-                                    "undefined internal objects need ODR-use tracking", symbol.coord)
         from pcc.frontends.cpp.retained_class_templates import order_records
         instances = self.instance_registry.drain(self._bind_entry)
         instances = [item for item in instances if item is not None] + self.closure_definitions
@@ -390,6 +390,8 @@ class CppParser:
         from pcc.frontends.cpp.class_result_guards import seal_projection
         from pcc.frontends.cpp.exceptions import finish as finish_exceptions
         unit = seal_projection(c_ast.FileAST(declarations), self.has_class_result_plans, self.open_temporaries)
+        from pcc.frontends.cpp.objects import require_internal_definitions
+        require_internal_definitions(self, unit)
         return finish_exceptions(self, unit)
 
     def _bind_entry(self, entry):
@@ -465,7 +467,7 @@ class CppParser:
             elif value in _CLASS_KEYS and not elaborated_type_ahead(self):
                 declaration = parse_class(self)
                 declarations.extend(project_class_declarations(declaration, self.last_class_definition))
-            elif value == "enum" and not enum_name_ahead(self):
+            elif value == "enum" and declared_alone(self):
                 parse_enum(self)
             elif value == "static_assert":
                 from pcc.frontends.cpp.static_asserts import parse as parse_static_assert
@@ -1139,9 +1141,9 @@ class CppParser:
         first = self._peek()
         if first.value in ("static", "thread_local", "alignas"):
             return True
-        if first.value in _CLASS_KEYS or first.value == "const" and (
-                self.cursor.tokens[self.cursor.position + 1].value in _CLASS_KEYS):
-            return True  # no expression begins with a class-key
+        if first.value in (*_CLASS_KEYS, "enum") or first.value == "const" and (
+                self.cursor.tokens[self.cursor.position + 1].value in (*_CLASS_KEYS, "enum")):
+            return True  # no expression begins with one of these
         # A single builtin followed by a plain declarator name and its
         # delimiter needs no tentative AST. The committed parse still
         # validates the type, enters the name and checks the initializer.
@@ -1808,7 +1810,7 @@ class CppParser:
         return_parent = self.scope
         return_lookup = Scope(return_parent)
         return_lookup.deferred_member_access = []
-        self.scope = return_lookup
+        self.scope, defined_types = return_lookup, self.defined_types
         try:
             # A template of this lane can return a class template-id.
             self.dependent_member_types = self.function_template_type_patterns = retained
@@ -2087,6 +2089,9 @@ class CppParser:
             return objects
         if array_type(result_type) or function_type(result_type):
             raise CppDiagnostic("cpp.invalid-function-return", "a function cannot return an array or function", name.coord)
+        if self.defined_types != defined_types:
+            raise CppDiagnostic("cpp.type-definition", "the result type of a function cannot define an enumeration",
+                                name.coord)
         explicit_static = (member_owner is None and storage is not None and storage.value == "static")
         if member_owner is None and storage is not None and template_parameters and not (retained and explicit_static):
             raise CppDiagnostic("cpp.unsupported.function-storage",
@@ -2133,13 +2138,9 @@ class CppParser:
                 pointee = unqualified(pointee.referent if isinstance(pointee, ReferenceType)
                                       else pointee.pointee if pointer_type(pointee) else pointee.element)
             internal_signature = internal_signature or befriending and getattr(pointee, "internal_linkage", False)
-            if isinstance(pointee, ClassType) and pointee.internal_linkage and not (
-                    unit_local and (static_definitions(pointee) or member_owner is not None
-                                    and member_owner.dtype.closure is not None)):
+            if ((isinstance(pointee, ClassType) or is_enum_type(pointee)) and pointee.internal_linkage
+                    and not unit_local):
                 internal_signature = True
-            if is_enum_type(pointee) and pointee.internal_linkage and not unit_local:
-                raise CppDiagnostic("cpp.unsupported.enum-linkage",
-                                    "function signatures involving internal-linkage enum types are not implemented", name.coord)
         if (member_owner is None and name.value == "main" and self.language_linkage is not None
                 and (not function_scope.namespace_path() or self.language_linkage == "C")):
             raise CppDiagnostic("cpp.main-language-linkage",
@@ -2254,10 +2255,6 @@ class CppParser:
             if storage is not None and (member_definition is None or storage.value != "static"):
                 raise CppDiagnostic("cpp.invalid-member-storage",
                                     "only an in-class declaration may specify static for a member function", storage.coord)
-            if (member_definition is not None and definition and member_owner.dtype.internal_linkage
-                    and not static_definitions(member_owner.dtype)):
-                raise CppDiagnostic("cpp.unsupported.class-linkage",
-                                    "in-class methods of internal-linkage classes require distinct definition ownership", name.coord)
             if member_definition is None and not definition:
                 raise CppDiagnostic("cpp.member-definition-required", "an out-of-class member declaration must be a definition", name.coord)
         if member_owner is None and name.value == "main" and not function_scope.namespace_path() and params:
@@ -2710,9 +2707,9 @@ class CppParser:
                 self.cursor.tokens[self.cursor.position + 1].kind == "STRING_LITERAL"):
             raise CppDiagnostic("cpp.linkage-scope",
                                 "language linkage specifications are not block declarations", token.coord)
-        if token.value == "enum":
-            raise CppDiagnostic("cpp.unsupported.enum-local-scope",
-                                "local enum identity and ABI naming are not implemented", token.coord)
+        if token.value == "enum" and declared_alone(self):
+            parse_enum(self)
+            return c_ast.EmptyStatement(token.coord)
         if token.value == "namespace" or token.value == "inline":
             self._namespace()
             return None
@@ -4231,6 +4228,9 @@ class CppParser:
 
     def _unary_expression(self, operator, expression, coord):
         result = self._unary_result(operator, expression, coord)
+        if operator == "&" and expression.only_value is not None:
+            from pcc.frontends.cpp.static_data_members import no_outer_object
+            no_outer_object(expression, coord)
         if operator == "&" and expression.rvalue_object:
             result.rvalue_object = True
         if operator == "&":
@@ -4873,9 +4873,10 @@ class CppParser:
         if symbol is not None:
             from pcc.frontends.cpp.closures import active, captured
             closure = active(self)
-            captured_object = None if closure is None else captured(self, closure, symbol, token.coord)
-            if captured_object is not None:
-                return captured_object
+            enclosing_object = (outer_object(self, symbol, token.coord) if closure is None
+                                else captured(self, closure, symbol, token.coord))
+            if enclosing_object is not None:
+                return enclosing_object
         if symbol is not None and symbol.kind == "variable-template":
             from pcc.frontends.cpp.retained_variable_templates import parse_use as parse_retained, retained
             from pcc.frontends.cpp.variable_templates import parse_use

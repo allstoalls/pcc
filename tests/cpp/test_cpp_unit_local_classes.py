@@ -4,7 +4,7 @@ In-class functions and constants of a class in an unnamed namespace, template
 specializations for such a class, constant block statics of inline functions,
 braced default member initializers, and the lvalue that an assignment gives.
 N4659 [basic.link], [class.mfct], [class.static.data], [dcl.inline]/6,
-[class.mem], [expr.ass]. GAPS are valid C++17 that is not implemented; INVALID
+[class.mem], [expr.ass]. INVALID
 must be rejected by both compilers.
 """
 import pytest
@@ -139,10 +139,6 @@ INVALID = (
     ('struct At{long v;At(const At&o):v(o.v+1){}At(int,int):v(1){}};int main(){At b{5};return b.v;}', 'cpp.no-viable-overload'),
     ('int main(){const int a=1;int b;(b=2)=a;(a=b);return 0;}', 'cpp.const-assignment'),
 )
-GAPS = (
-    ('namespace{struct A{static int n;};int A::n=4;}int main(){return A::n;}', 'cpp.unsupported.static-data-members'),
-    ('int f(){struct L{int a;int get(){return a;}};L x{1};return x.get();}', 'cpp.unsupported.class-linkage'),
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -170,19 +166,19 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source', [source for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
+def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path)
-    assert rejected is not valid, message
+    assert rejected, message
 
 
 def test_shared_block_constants_have_their_itanium_names():

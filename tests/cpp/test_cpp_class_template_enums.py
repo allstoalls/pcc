@@ -54,9 +54,6 @@ INVALID = {
     "private-enumerator-outside": ("template<int N> class P{enum{K=N};};int main(){return P<1>::K;}",
                                    "cpp.member-access"),
 }
-GAPS = {
-    "enum-object-declarator": ("template<int N> struct P{enum{K=N} k;};P<1> p;", "cpp.unsupported.enum-declarators"),
-}
 
 
 def lower(source):
@@ -82,14 +79,6 @@ def test_each_specialization_folds_its_own_enumerator_value():
 @pytest.mark.parametrize("name", INVALID)
 def test_invalid_class_template_enum_originals_are_ordinary_errors(name):
     source, code = INVALID[name]
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(source)
-    assert caught.value.code == code
-
-
-@pytest.mark.parametrize("name", GAPS)
-def test_unmodeled_class_template_enums_keep_an_explicit_capability_code(name):
-    source, code = GAPS[name]
     with pytest.raises(CppDiagnostic) as caught:
         lower(source)
     assert caught.value.code == code
@@ -124,9 +113,9 @@ def test_class_template_enum_originals_execute_against_explicit_cpp17_reference(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS])
+@pytest.mark.parametrize("name", INVALID)
 def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = INVALID[name][0] if name in INVALID else GAPS[name][0]
+    source = INVALID[name][0]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],

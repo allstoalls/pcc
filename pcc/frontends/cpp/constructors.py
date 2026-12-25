@@ -14,7 +14,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete, require_enclosing_scope
 from pcc.frontends.cpp.declarators import DeclaratorParser, QualifiedName, parse_qualified_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.inline_methods import define_outside, own_definition, static_definitions
+from pcc.frontends.cpp.inline_methods import define_outside, own_definition
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.sema import Scope, Symbol, resolve_overload
@@ -39,11 +39,7 @@ def constructor_ahead(parser):
 
 
 def _complete_name(owner, parameters):
-    # An empty ordinary member name gives a unique final `0E` separator;
-    # replace only that member encoding, retaining the common type substitutions.
-    encoded = mangle_member(owner, "", parameters)
-    position = len(mangle_member(owner, "", ())) - 3
-    return encoded[:position] + "C1E" + encoded[position + 2:]
+    return mangle_member(owner, "", parameters, special="C1")
 
 
 def _declaration(parser, symbol, params, parameter_symbols, defining):
@@ -207,9 +203,6 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
         defer_definition(definition, symbol, parameter_scope, declaration, this)
         return declaration
     if inline_definition:
-        if owner.internal_linkage and not static_definitions(owner):
-            raise CppDiagnostic("cpp.unsupported.class-linkage",
-                                "in-class constructors of internal-linkage classes require distinct definition ownership", name.coord)
         from pcc.frontends.cpp.inline_constructors import DeferredConstructor, collect_definition
         tokens = collect_definition(parser)
         own_definition(symbol)

@@ -19,7 +19,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import same_type
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, _mangle_type, encoded_operator, unqualified,
+    ConstType, PointerType, ReferenceType, _mangle_type, encoded_operator, local_entity, unqualified,
 )
 
 
@@ -36,17 +36,23 @@ def encoded_qualifiers(method):
 
 
 def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None, conversion=None,
-                  reference=None):
+                  reference=None, special=None):
+    """The symbol of a member. `special` is the code of a constructor or destructor."""
     substitutions = [] if substitutions is None else substitutions
+    local = local_entity(unqualified(owner))
     prefix = _mangle_type(unqualified(owner), substitutions)
     # Use the type owner's real namespace/template-prefix substitution order.
     # Only nested-name framing is removed; template-argument E remains intact.
     if prefix.startswith("N") and prefix.endswith("E"):
         prefix = prefix[1:-1]
-    encoded_name = (encoded_member_name(name, parameters) if conversion is None
+    encoded_name = (special or encoded_member_name(name, parameters) if conversion is None
                     else "cv" + _mangle_type(conversion, substitutions))
-    encoded = ("_ZN" + ("K" if const else "") + {None: "", "&": "R", "&&": "O"}[reference]
-               + prefix + encoded_name + "E")
+    qualifiers = ("K" if const else "") + {None: "", "&": "R", "&&": "O"}[reference]
+    if local is None:
+        encoded = "_ZN" + qualifiers + prefix + encoded_name + "E"
+    else:  # Itanium 5.1.6: the function comes first, and the discriminator last.
+        function, names, discriminator = local
+        encoded = "_ZZ" + function + "EN" + qualifiers + "".join(names) + encoded_name + "E" + discriminator
     return encoded + ("".join(_mangle_type(unqualified(t), substitutions)
                               for t in parameters) + ("z" if variadic else "") or "v")
 

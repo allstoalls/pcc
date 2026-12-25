@@ -191,6 +191,11 @@ int cpp_test_entry() {
   return trace;
 }
 '''),
+    ('sizes-of-dependent-arrays', 1106408, r'''
+struct S { char c[3]; }; template <class T> int f() { return sizeof(T[2]) + alignof(T) * 100; }
+  template <class T> struct N { T *v; }; int cpp_test_entry() { N<struct local> n{nullptr};
+  return f<int>() + f<S>() * 1000 + (n.v == nullptr) * 1000000; }
+'''),
 )
 INVALID = (
     'struct S{int v;};template<class T>T plus(T a,T b){return a+b;}S g(S a){return plus(a,a);}',
@@ -204,10 +209,6 @@ INVALID = (
     'enum E{a,b};template<class T>T f(T x){return x+1;}int g(){return f(a);}',
     'enum class E{a,b};template<class T>int f(T x){return x+1;}int g(){return f(E::a);}',
     'template<class T>int f(T x){return 1;}int g(){return f<int&>(3);}',
-)
-GAPS = (
-    ('template<class T>int f(T t){struct L{T held;int twice(){return held+held;}}l{t};return l.twice();}'
-     'int g(){return f(1);}', 'cpp.unsupported.class-linkage'),
 )
 
 
@@ -250,10 +251,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

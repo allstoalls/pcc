@@ -13,7 +13,7 @@ from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
@@ -71,6 +71,21 @@ int cpp_test_entry() {
     h = h * 11 % 1000003 + N::shown + again * 3 + counter;
     return (int)(h % 1000003);
 }
+'''),
+    ('static-members-of-library-classes', 32104, r'''
+#include <mutex>
+#include <unordered_map>
+#include <string>
+struct K { static std::mutex mutex_; static std::unordered_map<void *, int> map_; static std::string name; };
+std::mutex K::mutex_; std::unordered_map<void *, int> K::map_;
+  std::string K::name = "a longer name than fits in place";
+int cpp_test_entry() { std::lock_guard<std::mutex> g(K::mutex_); K::map_[&K::name] = 4;
+  return K::map_.size() * 100 + K::map_[&K::name] + K::name.size() * 1000; }
+'''),
+    ('static-members-of-internal-classes', 99, r'''
+namespace { struct V { int a; V(int x) : a(x) {} ~V() { a = 0; } }; int f() { return 9; } struct K { static V v;
+  static V *get() { return &v; } }; V K::v(f()); }
+int cpp_test_entry() { return K::v.a * 10 + K::get()->a; }
 '''),
 )
 ADMITTED = (
@@ -176,7 +191,8 @@ def units(source, target='arm64-apple-darwin'):
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
     linux = units(source, 'x86_64-unknown-linux-gnu')
-    assert compile_host_cpp(linux) == compile_host_cpp(linux)
+    artifact = compile_host_cpp(linux, owned_support_assembly=(TRAPPING_LIBRARY,))
+    assert artifact == compile_host_cpp(linux, owned_support_assembly=(TRAPPING_LIBRARY,))
 
 
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])

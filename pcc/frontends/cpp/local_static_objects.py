@@ -29,13 +29,28 @@ def _mutable(dtype):
     return dtype if isinstance(dtype, ReferenceType) else unqualified(dtype)
 
 
+def _encoding(function):
+    return function.c_name[2:] if function.c_name.startswith("_Z") else str(len(function.c_name)) + function.c_name
+
+
+def _numbered(seen):
+    return "" if not seen else "_" + str(seen - 1) if seen <= 10 else "__" + str(seen - 1) + "_"
+
+
 def shared_name(owner, name):
     """The name of the object `name` that all units defining `owner` share (Itanium C++ ABI 5.1.6)."""
     seen = owner.shared_statics.get(name, 0)
     owner.shared_statics[name] = seen + 1
-    encoding = owner.c_name[2:] if owner.c_name.startswith("_Z") else str(len(owner.c_name)) + owner.c_name
-    discriminator = "" if not seen else "_" + str(seen - 1) if seen <= 10 else "__" + str(seen - 1) + "_"
-    return "Z" + encoding + "E" + str(len(name)) + name + discriminator
+    return "Z" + _encoding(owner) + "E" + str(len(name)) + name + _numbered(seen)
+
+
+def local_name(function, name):
+    """The parts of the name of a class in `function`: its encoding, the name in it, and the discriminator."""
+    seen = function.local_classes.get(name, 0)
+    function.local_classes[name] = seen + 1
+    if name is None:
+        return _encoding(function), "Ut" + (str(seen - 1) if seen else "") + "_", ""
+    return _encoding(function), str(len(name)) + name, _numbered(seen)
 
 
 def declare(parser, owner, dtype, name, for_init):

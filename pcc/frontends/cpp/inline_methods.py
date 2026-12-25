@@ -8,24 +8,13 @@ guards remain boundaries. No source token is rewritten.
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
 
-def static_definitions(owner):
-    """Whether the functions that the class `owner` defines are static in this unit.
-
-    They are if the class is in an unnamed namespace, or has a template argument
-    from one. The class of a lambda-expression has a name that is unique in the
-    unit. Another local class has none, so its functions stay a gap.
-    """
-    if owner.closure is not None:
-        return True
-    scope = owner.declaration_scope
-    while scope is not None and scope.kind == 'class':
-        scope = scope.parent
-    return owner.internal_linkage and (scope is None or scope.kind == 'namespace')
-
-
 def own_definition(symbol):
-    """Give a member function that its class defines the linkage of that definition."""
-    if not symbol.static_definition and not static_definitions(symbol.class_owner):
+    """Give a member function that its class defines the linkage of that definition.
+
+    It is static in this unit if the class is in an unnamed namespace or in a
+    function, or has a template argument that is.
+    """
+    if not symbol.static_definition and not symbol.class_owner.internal_linkage:
         symbol.definition_linkage = 'external_odr'
 
 

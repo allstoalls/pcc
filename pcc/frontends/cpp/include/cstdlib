@@ -32,6 +32,9 @@ int at_quick_exit(__pcc_c_exit_handler*) noexcept;
 char* getenv(const char*);
 int system(const char*);
 void* aligned_alloc(size_t, size_t);
+#ifndef _WIN32
+int posix_memalign(void**, size_t, size_t);
+#endif
 void* calloc(size_t, size_t);
 void free(void*) noexcept;
 void* malloc(size_t) noexcept;

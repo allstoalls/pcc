@@ -56,9 +56,9 @@ def parser_for(source, target=LINUX.target_triple, scope=None):
     """Use the real lexer, expression parser, constant facts and Scope owner."""
     parser = CppParser(target)
     parser.scope = Scope() if scope is None else scope
-    parser.template_function = None
+    parser.template_function = parser.current_function = parser.member_function = None
     parser.parsing_template = False
-    parser.constant_skipped = 0
+    parser.constant_skipped = parser.unnamed_enums = parser.defined_types = 0
     parser.full_expression, parser.temporary_storage, parser.open_temporaries = None, None, {}
     parser.cursor = TokenCursor(parser._tokenize(source, "enum-model.cpp"))
     return parser

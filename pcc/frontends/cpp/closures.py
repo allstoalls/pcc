@@ -418,17 +418,15 @@ def captured(parser, closure, symbol, coord):
         return None
     if getattr(symbol, "value_only_constant", False) or getattr(symbol, "inline_object", None) is not None:
         return None
-    if getattr(symbol, "jump_entry", None) == "static":
-        if not symbol.c_name.startswith("_ZZ"):
-            unsupported(coord, "a static object of the enclosing function is not implemented in a closure")
+    if getattr(symbol, "jump_entry", None) == "static" or getattr(symbol, "static_data_member", False):
         return None
     capture = closure.capture_of(symbol)
     fact = symbol.constant_fact if isinstance(symbol.dtype, ConstType) else None
     known = fact is not None and fact.status == KNOWN and symbol.initialization_complete
     if capture is None:
         if known:
-            from pcc.frontends.cpp.static_data_members import constant_value
-            return constant_value(parser, symbol, coord)
+            from pcc.frontends.cpp.static_data_members import outer_value
+            return outer_value(parser, symbol, "cpp.lambda-uncaptured", coord)
         raise CppDiagnostic("cpp.lambda-uncaptured",
                             "a closure cannot use the object '" + symbol.name + "' that it does not capture", coord)
     result = _member(parser, closure, capture, coord)

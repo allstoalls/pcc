@@ -159,6 +159,13 @@ template<class T>int gt(P<T[3]>a){return 100;}
 static int check(){int x[2]={5,6};P<int[]>q=mk(x);return q.p[1]+q.k()+gt(q)-12;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('static-member-order', 321104, r'''
+struct C{template<class T,class U=T>U f(T a){return U(a)/2;}template<class T>static int g(T*p){return sizeof(*p);}template<class T>static int g(T p){return 100;}
+template<class T>static int h(const T&){return 1;} template<class T>static int h(T*){return 2;}
+  template<class T>static int h(const T*){return 3;}
+  int run(){int x=0;const int y=0;return h(x)+h(&x)*10+h(&y)*100;}};
+int cpp_test_entry(){C c;int x;if(c.f(5)!=2)return 1;if(c.f<int,double>(5)!=2.5)return 2;return C::g(&x)+C::g(x)+c.run()*1000;}
+'''),
 ]
 INVALID = [
     ('class C{template<class T>using P=T*;};int main(){int x=4;C::P<int>p=&x;return 0;}', 'cpp.member-access'),
@@ -167,7 +174,6 @@ INVALID = [
     ('template<class T>struct M{int f(){return 1;}};template<class T>using A=M<T>;int main(){return A<int>::f();}', 'cpp.nonstatic-member-without-object'),
 ]
 GAPS = [
-    ('struct C{template<class T,class U=T>U f(T a){return U(a)/2;}template<class T>static int g(T*p){return sizeof(*p);}template<class T>static int g(T p){return 100;}};int main(){C c;int x;if(c.f(5)!=2)return 1;if(c.f<int,double>(5)!=2.5)return 2;return C::g(&x)-4+C::g(x)-100;}', 'cpp.unsupported.template-ordering'),
     ('struct C{template<class T>typename T::type f(T a){return a.v;}template<class T>int f(T*a){return *a+1;}int f(...){return 7;}};struct H{typedef int type;int v;};int main(){C c;H h={5};int x=2;return c.f(h)+c.f(&x)+c.f(1)-15;}', 'cpp.unsupported.variadic-functions'),
     ('struct C{template<class T>void bad(T a){a.nothing();}template<class T>int f(T a){return undeclared_name(a);}};int main(){return 0;}', 'cpp.unsupported.dependent-lookup'),
 ]

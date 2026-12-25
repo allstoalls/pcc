@@ -424,11 +424,7 @@ class DeferredMember:
         self.bound, self.requested = None, False
 
     def request(self, parser, coord):
-        from pcc.frontends.cpp.class_template_members import has_tu_local_type
         symbol, self.requested = self.pending.symbol, True
-        if has_tu_local_type(self.instantiation.dtype.template_arguments + (symbol.dtype,) + symbol.parameters,
-                             unnamed_namespaces=False):
-            unsupported(coord, "TU-local nominal arguments/signatures require local specialization identity and linkage")
         parser.instance_registry.request((symbol, ()), symbol, self)
 
     def bind(self, parser):

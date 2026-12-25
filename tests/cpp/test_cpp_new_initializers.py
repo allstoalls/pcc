@@ -41,6 +41,52 @@ static void program() {
 }
 int cpp_test_entry() { program(); return recorded(); }
 '''),
+    ('unevaluated', 861524, r'''
+#include <memory>
+#include <vector>
+struct S { int a; S(int x) : a(x) {} ~S() {} }; struct A { int x, y; };
+template <class T> T *make(T v) { auto p = new T(v); return p; }
+int cpp_test_entry() { auto p = new S(3); static auto q = new std::vector<S>(); q->push_back(*p);
+  auto *r = new A{1, 2}; auto n = new int[4]; n[2] = 5; auto z = make(6);
+int t = p->a + r->y * 10 + n[2] * 100 + (int)q->size() * 1000 + *z * 10000 + sizeof(new char) * 100000;
+  decltype(new S(1)) w = p; t += w == p; t += noexcept(new int) * 7; delete p; delete r; delete[] n; delete z;
+  return t; }
+'''),
+    ('noexcept', 508111010, r'''
+#include <new>
+#include <vector>
+struct N { int a; N(int x) noexcept : a(x) {} ~N() {} }; struct T { int a; T(int x) : a(x) {} T() noexcept : a(1) {}
+  ~T() {} };
+template <class T> struct Box { T *p; Box() : p(new T(1)) {} ~Box() { delete p; } bool quiet() {
+  return noexcept(new T(1)); } int size() { return sizeof(new T(1)); } bool still() {
+  return noexcept(new (std::nothrow) T(1)); } };
+int cpp_test_entry() { int r = 0; r += noexcept(new N(1)); r += noexcept(new (std::nothrow) N(1)) * 10;
+  r += noexcept(new (std::nothrow) T(1)) * 100; r += noexcept(new (std::nothrow) T()) * 1000;
+  r += noexcept(new (std::nothrow) int(3)) * 10000; r += noexcept(new (std::nothrow) int[3]) * 100000;
+  r += noexcept(new int[3]) * 2; Box<N> b; Box<T> c; Box<int> d;
+  r += (b.quiet() + c.quiet() + d.quiet() + b.size()) * 1000000;
+  r += (b.still() + c.still() * 2 + d.still() * 4) * 100000000; return r; }
+'''),
+    ('static-objects', 8535, r'''
+#include <string>
+#include <memory>
+struct R { std::string n; int k; R(std::string s, int k) : n(std::move(s)), k(k) {} }; R &registry() {
+  static auto *r = new R("abc", 4); return *r; } struct F { int v = 3; }; int &counter() {
+  static auto &f = *new F(); return f.v; } auto &both() { static auto p = std::unique_ptr<R>(new R("x", 9));
+  return *p; }
+int cpp_test_entry() { registry().k++; counter() += 2; both().k--;
+  return registry().k + registry().n.size() * 10 + counter() * 100 + both().k * 1000; }
+'''),
+    ('deduced-types', 85228521, r'''
+struct A { int x, y; }; struct V { virtual int f() { return 1; } virtual ~V() {} }; struct D : V {
+  int f() override { return 2; } }; template <class T> T *fresh(T t) { return new T(t); }
+int cpp_test_entry() { auto a = new A{1, 2}; decltype(new A{3, 4}) b = a; auto v = new int[3]{4, 5, 6};
+  auto w = new int[]{7, 8}; V *p = new D; auto q = new D(); int *f = fresh(5);
+  int r = b->x + b->y * 10 + v[1] * 100 + w[1] * 1000 + p->f() * 10000 + q->f() * 100000 + *f * 1000000 + sizeof(decltype(*new D)) * 10000000; delete a; delete[] v; delete[] w; delete p; delete q; delete f; return r; }
+'''),
+    ('unevaluated-array', 16016, r'''
+template<class T>struct S{int f(int n){return sizeof(new T[2])+noexcept(new T[n])*100+sizeof(new T[n]);}};int cpp_test_entry(){S<int> s;S<char> t; return s.f(1)*1000+t.f(2);}
+'''),
 )
 # Rejected by both compilers.
 INVALID = (

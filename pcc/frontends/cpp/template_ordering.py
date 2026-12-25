@@ -9,7 +9,7 @@ ranking. It is called only after ordinary conversion sequences tie. Source
 parameters omit `this`; argument_count counts explicitly supplied source call
 arguments, not default arguments or the implicit object.
 
-It orders function templates of a namespace and non-static member templates
+It orders function templates of a namespace and member templates
 whose parameters are template parameters, types without one, and pointers,
 const, arrays, functions and class template-ids of them. A template-id may have expressions as
 arguments. Other shapes return None, which must
@@ -160,7 +160,7 @@ def compare_template_order(first, second, argument_count, reversed_parameters=(F
 
     Pass declaration origins (survey.template_origin), not instantiated method
     parameter lists. Both functions must have the same class owner, or none, and
-    identical non-static object qualifiers. The member templates of a class
+    identical object qualifiers, or both are static. The member templates of a class
     template specialization that has its own declarations are such members too.
     Return types do not affect
     ordering. A 0 result is proved equality/incomparability, never permission to
@@ -172,8 +172,10 @@ def compare_template_order(first, second, argument_count, reversed_parameters=(F
             or getattr(owner, 'template_origin', None) is not None and getattr(owner, 'instantiation', None) is None
             or type(argument_count) is not int or argument_count < 0):
         return None
+    if getattr(first, 'method_static', False) != getattr(second, 'method_static', False):
+        return None
     for item in (first, second):
-        if (getattr(item, 'method_static', False) or getattr(item, 'variadic', False)
+        if (getattr(item, 'variadic', False)
                 or getattr(item, 'method_volatile', False)
                 or not item.template_parameters
                 or argument_count > len(item.parameters)

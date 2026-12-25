@@ -8,7 +8,7 @@ the generated member cleanup, and never emit unused member references.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import element_class
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
+from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition
 
 
 class DefaultedDestructorDefinition(DeferredMethod):
@@ -33,9 +33,6 @@ def declare_implicit_destructor(parser, definition, *, virtual):
 
 
 def defer_definition(definition, symbol, scope, declaration, this):
-    if symbol.internal_linkage and not static_definitions(symbol.class_owner):
-        raise CppDiagnostic('cpp.unsupported.class-linkage',
-                            'defaulted destructors require distinct internal-linkage definition ownership', symbol.coord)
     symbol.defined = True
     symbol.destructor_defaulted = True
     symbol.destructor_user_provided = False
@@ -112,8 +109,6 @@ def request_definition(parser, symbol, coord):
     if pending is None or parser.unevaluated_depth:
         return
     require_usable(symbol, coord)
-    from pcc.frontends.cpp.implicit_members import require_linkage
-    require_linkage(symbol.class_owner.definition, symbol, coord)
     if pending.function is None:
         from pcc.frontends.cpp.destructors import complete_body
         body = complete_body(

@@ -75,7 +75,7 @@ def _declaration(parser, symbol, coord):
 
 def parse(parser, definition, explicit, constexpr, inline=False):
     from pcc.frontends.cpp.inline_constructors import collect_body
-    from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition, static_definitions
+    from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition
     from pcc.frontends.cpp.members import declare_member_function
 
     dtype, const, nonthrowing, coord = _declarator(parser)
@@ -88,9 +88,6 @@ def parse(parser, definition, explicit, constexpr, inline=False):
         _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
     if parser._peek().value != "{" and not declared_only or declared_only and constexpr:
         _unsupported("this declaration of a conversion function is not implemented", parser._peek().coord)
-    if not declared_only and definition.dtype.internal_linkage and not static_definitions(definition.dtype):
-        raise CppDiagnostic("cpp.unsupported.class-linkage",
-                            "in-class methods of internal-linkage classes require distinct definition ownership", coord)
     symbol = Symbol(name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=())
     symbol.conversion_type = dtype
     symbol.conversion_explicit = explicit

@@ -145,8 +145,6 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
         raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
     if parser._peek().value == '(':
         raise CppDiagnostic('cpp.unsupported.new-type-id', 'parenthesized allocation type-ids are not implemented', coord)
-    if parser.unevaluated_depth and not in_class_template:
-        raise CppDiagnostic('cpp.unsupported.allocation', 'unevaluated new-expressions are not implemented', coord)
     from pcc.frontends.cpp.deduction_guides import allocated_type
     dtype = allocated_type(parser) or parser._abstract_pointer_type(parser._type(check_lowering=False))
     if in_class_template and parser._peek().value == '[':
@@ -170,8 +168,6 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
         raise CppDiagnostic('cpp.unsupported.allocation', 'braced new-initializers are not implemented here', coord)
     kind, arguments = _new_initializer(parser, dtype, coord, pattern=in_class_template)
     if in_class_template:
-        if parser.unevaluated_depth:
-            raise CppDiagnostic('cpp.unsupported.allocation', 'unevaluated new-expressions are not implemented', coord)
         # Member Patterns are instantiated with the specialization's types.
         result = PointerType(dtype)
         children = ([count] if count is not None else []) + arguments

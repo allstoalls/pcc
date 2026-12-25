@@ -159,9 +159,12 @@ def parse(parser, definition):
             invalid(token, "a friend declaration cannot use '" + token.value + "'")
     if tokens[name - 1].value == '~':
         unsupported(tokens[name], 'a destructor as a friend is not implemented')
-    if _local(definition):
-        unsupported(tokens[friend], 'friend functions of local classes are not implemented')
     end = _end(tokens, opening)
+    if _local(definition):
+        if tokens[end - 1].value == '}':
+            raise CppDiagnostic('cpp.invalid-local-class', 'a local class cannot define a friend function',
+                                tokens[friend].coord)  # [class.friend]/6
+        unsupported(tokens[friend], 'friend functions of local classes are not implemented')
     kept = tuple(tokens[start:friend]) + tuple(tokens[friend + 1:end])
     definition.friend_declarations.append(FriendDeclaration(
         kept, name - 1 - start, opening - 1 - start, parser.language_linkage))

@@ -113,6 +113,76 @@ int cpp_test_entry() {
     return (int)((h + (long)p->i + (long)Plain::open.i + (limits<float>::tenth == 0.1f)) % 1000003);
 }
 '''),
+    ('in-unnamed-namespaces-internal-members', 129061842, r'''
+namespace {
+struct H {
+static int count;
+static const char *name;
+static thread_local int each;
+static int list[3];
+static const int fixed = 6;
+static int next() { return ++count + each++; } };
+int H::count = 4;
+const char *H::name = "xyz";
+thread_local int H::each = 10;
+int H::list[] = {1, 2, 3};
+const int H::fixed;
+struct Unused {
+static int never; }; }
+int cpp_test_entry() { H h; H::list[1] = 9;
+const int *p = &H::fixed; return H::next() + H::next() * 100 + h.count * 10000 + H::name[1] + H::list[1] * 1000000 + sizeof(H::list) * 10000000 + *p; }
+'''),
+    ('in-unnamed-namespaces-internal-objects', 385385, r'''
+namespace {
+struct V { int a; };
+int start() { return 8; }
+class K {
+static V v;
+static int later;
+static V w;
+public: static int sum() { return v.a + later * 10 + w.a * 100; }
+static K &get() {
+static K k; return k; } };
+V K::v = {5};
+int K::later = start();
+V K::w = {3}; }
+int cpp_test_entry() { return K::sum() + K::get().sum() * 1000; }
+'''),
+    ('in-unnamed-namespaces-handler', 21, r'''
+struct Handler { virtual ~Handler() {} virtual int run() { return 1; } };
+struct Other : Handler { int run() override { return 2; } };
+namespace {
+class Thread { public: static Handler *get() { return handler_; }
+static void set(Handler *h) { handler_ = h; } private: static thread_local Handler *handler_; };
+thread_local Handler *Thread::handler_ = nullptr; }
+int cpp_test_entry() { Other o;
+int r = Thread::get() == nullptr; Thread::set(&o); return r + Thread::get()->run() * 10; }
+'''),
+    ('in-unnamed-namespaces-internal-reference', 6, r'''
+namespace {
+struct H {
+static const int fixed = 6; };
+const int H::fixed;
+int get(const int &r) { return r; } }
+int cpp_test_entry() { return get(H::fixed); }
+'''),
+    ('in-unnamed-namespaces-later-definition', 73, r'''
+namespace {
+struct H {
+static int v;
+static const int c = 3;
+static int get() { return v; } };
+const int *at() { return &H::c; } }
+int cpp_test_entry() { return H::get() * 10 + *at(); }
+namespace { int H::v = 7;
+const int H::c; }
+'''),
+    ('in-unnamed-namespaces-unevaluated', 10, r'''
+namespace {
+struct H {
+static int v; }; extern int w; }
+int cpp_test_entry() { decltype(H::v) a = 1; return sizeof(H::v) + sizeof(w) + a + noexcept(H::v); }
+'''),
 )
 ADMITTED = (
     'struct C{float r,i;};\nextern "C" int f(C a[], C *b);\nint g(C *p){return f(p,p);}',
@@ -177,7 +247,6 @@ GAPS = (
     ('template<class T> struct L;\ntemplate<> struct L<int>{static const float x;};\nconstexpr float L<int>::x=1;float g(){return L<int>::x;}', 'cpp.unsupported.inline-variables'),
     ('struct S{static constexpr float x=1.5f;};const float*p=&S::x;', 'cpp.unsupported.static-data-members'),
     ('struct S{static constexpr float x=1.5f;};float f(const float&r){return r;}float g(){return f(S::x);}', 'cpp.unsupported.static-data-members'),
-    ('struct T{T(){}int a;};struct S{static T u;};T S::u;', 'cpp.unsupported.static-class-lifetime'),
 )
 
 

@@ -65,6 +65,15 @@ int cpp_test_entry() {
     return hash;
 }
 '''),
+    ('static-members-and-defaults', 3412, r'''
+#include <type_traits>
+template <class A, class B> int copy(A a, A b, B c) { return 1; }
+  template <class A, class B> int copy(A *a, A *b, B *c, std::enable_if_t<std::is_same_v<std::remove_const_t<A>, B>> * = nullptr) { return 2; }
+struct X { template <class A, class B> static int go(A a, A b, B c) { return 3; }
+  template <class A, class B> static int go(A *a, A *b, B *c, std::enable_if_t<std::is_same_v<std::remove_const_t<A>, B>> * = nullptr) { return 4; } };
+int cpp_test_entry() { int v[2]; const int *p = v; long l;
+  return copy(p, p, v) + copy(p, p, &l) * 10 + X::go(p, p, v) * 100 + X::go(p, p, &l) * 1000; }
+'''),
 )
 ADMITTED = (
     'template<class T> static int f(T x,T y){return 11;}\ntemplate<class T,class U> static int f(T x,U y){return 22;}\nint g(){return f(1,2);}',

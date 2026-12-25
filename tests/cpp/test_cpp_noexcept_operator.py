@@ -159,7 +159,5 @@ def test_a_condition_is_bound_only_where_it_is_needed():
     parse("template<class T> struct S { T v; int f() noexcept(noexcept(v.none())) { return 1; } }; S<int> s;")
 
 
-def test_unevaluated_new_expressions_are_diagnosed():
-    with pytest.raises(CppDiagnostic) as caught:
-        parse("bool b = noexcept(new int);")
-    assert caught.value.code == "cpp.unsupported.allocation"
+def test_an_ordinary_new_expression_can_throw():
+    parse("static_assert(!noexcept(new int));")

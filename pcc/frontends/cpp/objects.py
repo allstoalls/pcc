@@ -146,6 +146,21 @@ def static_value(parser, expression, dtype, coord):
     return floating_constants.node(proof.value, dtype, coord), proof
 
 
+def require_internal_definitions(parser, unit):
+    """[basic.def.odr]/4: no other unit can define an object with internal linkage that this one uses."""
+    missing = {symbol.c_name: symbol for symbol in parser.namespace_objects
+               if symbol.internal_linkage and not symbol.defined}
+    pending = [unit] if missing else []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, c_ast.UnaryOp) and node.op in ("sizeof", "_Alignof"):
+            continue
+        if isinstance(node, c_ast.ID) and node.name in missing:
+            raise CppDiagnostic("cpp.undefined-object", "'" + missing[node.name].name
+                                + "' has internal linkage, and this unit uses it without a definition", node.coord)
+        pending += [child for _, child in node.children()]
+
+
 def static_array_initializer(parser, dtype, coord, element=None):
     """`= { ... }`, `{ ... }` or `= "text"` of an array with static storage.
 
@@ -327,14 +342,6 @@ def _const_default_elements(dtype):
     while array_type(dtype):
         dtype = dtype.element
     return is_class_type(dtype) and unqualified(dtype).definition.const_default_constructible
-
-
-def check_static_record(dtype, coord):
-    """A complete class whose special members are trivial needs no code at exit."""
-    require_complete(dtype, coord)
-    if not trivial_special_members(dtype):
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "a static class object requires a class with trivial special members", coord)
 
 
 def _constant_class_initializer(parser, owner, coord):
@@ -533,7 +540,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
                                         "a thread_local class object that needs code at the start or end of a thread "
                                         "is not implemented", coord)
             symbol.initialization_complete = True
-            return _defined(parser, symbol, decl, unqualified(dtype), first)
+            return defined(parser, symbol, decl, unqualified(dtype), first)
         init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
                                         has_initializer, constexpr, coord)
         if completed is not dtype:
@@ -558,7 +565,7 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     return decl if first or definition else None
 
 
-def _defined(parser, symbol, decl, dtype, first):
+def defined(parser, symbol, decl, dtype, first=False):
     """The zero-initialized definition of an object that the unit constructs before main."""
     # A const object is not in read-only storage: its constructor writes it.
     decl.type = parser._scalar_type(symbol.c_name, dtype, symbol.coord)

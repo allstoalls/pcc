@@ -107,7 +107,6 @@ def test_original_class_declaration_is_preserved_and_gets_a_real_enum_type():
     ('struct S{enum:int;};', 'cpp.enum-definition-required'),
     ('struct S{enum{};};', 'cpp.enum-member-name-required'),
     ('struct S{enum:int{};};', 'cpp.enum-member-name-required'),
-    ('struct S{enum{} object;};', 'cpp.unsupported.enum-declarators'),
     ('struct S{enum class{A};};', 'cpp.enum-name-required'),
     ('struct S{enum struct:int{A};};', 'cpp.enum-name-required'),
     ('class S{enum{A=42};};int f(){return S::A;}', 'cpp.member-access'),
@@ -115,8 +114,6 @@ def test_original_class_declaration_is_preserved_and_gets_a_real_enum_type():
     ('struct S{int A;enum{A};};', 'cpp.redeclaration'),
     ('struct S{enum{S};};', 'cpp.class-name-member'),
     ('struct S{enum:float{A};};', 'cpp.enum-underlying-type'),
-    ('struct S{enum{A} value;};', 'cpp.unsupported.enum-declarators'),
-    ('enum{A};int f(decltype(A));', 'cpp.unsupported.enum-linkage'),
 ))
 def test_anonymous_enum_invalid_or_unimplemented_routes_are_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:
@@ -124,11 +121,12 @@ def test_anonymous_enum_invalid_or_unimplemented_routes_are_explicit(source, cod
     assert error.value.code == code
 
 
-def test_namespace_enum_has_no_invented_abi_name():
+def test_unnamed_namespace_enums_have_distinct_names_without_linkage():
     parser = CppParser()
-    parser.parse('enum{A};')
-    with pytest.raises(CppDiagnostic, match='cpp.unsupported.anonymous-enums'):
-        mangle_function('f', (parser.scope.names['A'].dtype,))
+    parser.parse('enum{A};enum{B};')
+    first, second = (parser.scope.names[name].dtype for name in 'AB')
+    assert first.internal_linkage and second.internal_linkage
+    assert mangle_function('f', (first, second)) == '_Z1f3$_03$_1'
 
 
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[item[0] for item in PROGRAMS])
