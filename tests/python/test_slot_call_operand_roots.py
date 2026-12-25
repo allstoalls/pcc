@@ -427,8 +427,10 @@ def probe():
 
 
 def test_nested_literal_operands_use_slot_producers():
-    text = _emit("""def probe():
-    return slot_operand_probe(([1, 2], {'answer': 3}, {4, 5}))
+    text = _emit("""def item():
+    return 4
+def probe():
+    return slot_operand_probe(([1, 2], {'answer': 3}, {item(), 5}))
 """)
     assert _calls(text, "py_list_append")
     assert _calls(text, "py_dict_set")
@@ -491,7 +493,9 @@ def probe():
     first = slot_operand_probe({1, 2})
     return ({3, 4}, first)
 """)
-    assert len(_calls(shadowed, "py_set_add")) == 4
+    # The operand is filled item by item, the other display from its table.
+    assert len(_calls(shadowed, "py_set_add")) == 2
+    assert len(_calls(shadowed, "py_set_from_static_items")) == 1
     probe = re.search(r"^define [^\n]*@user_[^\n(]*_probe\([^\n]*\) \{(.*?)^\}", shadowed, re.M | re.S)
     assert probe is not None
     shadow_calls = re.findall(r"\bcall\b[^\n]*@user_[^\n(]*_set\(", probe.group(1))

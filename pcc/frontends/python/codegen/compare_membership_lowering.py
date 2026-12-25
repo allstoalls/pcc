@@ -1872,6 +1872,26 @@ class CompareMembershipLoweringMixin:
             if lhs is lhs_raw and not self._owned_release_needed(lhs, expr.lhs):
                 lhs = self._gc_retain(lhs, name=self._fresh("membership.lhs.retain"))
             pcc_live = ((lhs, True),)
+        rhs = expr.rhs
+        if not lhs_is_cpy and isinstance(rhs, Call) and rhs.is_set_literal and rhs.args:
+            table = self._static_constant_table(getattr(rhs.args[0], "elems", None), "set")
+            if table is not None:
+                # A display of constants is only searched: no set is built
+                # for a small int or a str.
+                status = self.builder.call(
+                    self.runtime["py_static_set_contains"], [*table, lhs],
+                    name=self._fresh("static.contains"),
+                )
+                self._emit_post_call_err_check(
+                    getattr(expr, "span", None), pinned_release_on_error=pcc_live,
+                )
+                self._gc_release(lhs)
+                contains = self.builder.icmp_signed(
+                    "!=", status, ir.Constant(status.type, 0), name=self._fresh("in.i1"),
+                )
+                if expr.op == "not in":
+                    return self.builder.not_(contains, name=self._fresh("not_in"))
+                return contains
         borrowed_container = None
         if (not lhs_is_cpy
                 and isinstance(expr.lhs, StrLit)

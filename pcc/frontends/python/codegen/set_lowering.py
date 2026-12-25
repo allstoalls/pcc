@@ -632,14 +632,21 @@ class SetLoweringMixin:
             self._leave_container_temp_root(root)
             self._note_owned_object_value(result)
             return result
+        arg = expr.args[0] if expr.args else None
+        if isinstance(arg, (ListExpr, TupleExpr)):
+            constant = self._maybe_emit_static_constant_sequence(
+                arg.elems, "py_set_from_static_items", "set",
+            )
+            if constant is not None:
+                self._emit_post_call_err_check(expr.span)
+                return constant
         new_set = self.builder.call(
             self.runtime["py_set_new"],
             [],
             name=self._fresh("set.new"),
         )
-        if not expr.args:
+        if arg is None:
             return new_set
-        arg = expr.args[0]
         if isinstance(arg, (ListExpr, TupleExpr)):
             root = self._enter_container_temp_root(new_set, self._fresh("set.literal"))
             old_err = self._current_try_err_block()

@@ -1282,6 +1282,15 @@ class LiteralLoweringMixin:
 
     def _maybe_emit_static_constant_sequence(self, elems, runtime_name, label):
         """Static data plus one call for an all-constant sequence, or None."""
+        table = self._static_constant_table(elems, label)
+        if table is None:
+            return None
+        return self.builder.call(
+            self.runtime[runtime_name], list(table), name=self._fresh(label + ".static"),
+        )
+
+    def _static_constant_table(self, elems, label):
+        """The address and length of a table of constant objects, or None."""
         if not elems:
             return None
         constants = []
@@ -1304,11 +1313,7 @@ class LiteralLoweringMixin:
             gv, [zero, zero], inbounds=True,
             name=self._fresh("static." + label + ".items"),
         )
-        return self.builder.call(
-            self.runtime[runtime_name],
-            [base, ir.Constant(_I64, len(constants))],
-            name=self._fresh(label + ".static"),
-        )
+        return base, ir.Constant(_I64, len(constants))
 
     def _emit_dict_literal(self, expr: DictExpr) -> ir.Value:
         # ``{**m, ...}`` — the lift encodes a ``**mapping`` splat as a pair whose

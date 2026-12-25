@@ -718,6 +718,8 @@ def _runtime_signatures_part_16():
 def _runtime_signatures_part_17():
     return {
     "py_unpack_into_roots": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
+    "py_set_from_static_items": (_PYOBJ, [_CSTR, _I64], False),
+    "py_static_set_contains": (_I64, [_CSTR, _I64, _PYOBJ], False),
     "py_set_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_symmetric_difference_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_set_issubset": (_I64, [_PYOBJ, _PYOBJ], False),
