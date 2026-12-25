@@ -3661,8 +3661,12 @@ class CppParser:
         self._require_value(rhs)
         left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
         if member_pointer_type(left) or member_pointer_type(right):
-            from pcc.frontends.cpp.member_pointers import reject_operator
-            reject_operator(operator, lhs, rhs, coord)
+            from pcc.frontends.cpp import member_pointers
+            if operator not in ("&&", "||"):
+                return member_pointers.binary(self, operator, lhs, rhs, coord)
+            lhs, rhs = (member_pointers.tested(self, side, coord) if member_pointer_type(side.dtype) else side
+                        for side in (lhs, rhs))
+            left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
         if any(is_enum_type(t) and t.scoped for t in (left, right)):
             if self.template_function is not None:
                 raise CppDiagnostic("cpp.unsupported.enum-templates",

@@ -305,6 +305,23 @@ struct __pcc_call<void_t<decltype(std::__pcc_operand<F>()(std::__pcc_operand<Arg
     static constexpr bool nonthrowing = noexcept(std::__pcc_operand<F>()(std::__pcc_operand<Args>()...));
     using type = decltype(std::__pcc_operand<F>()(std::__pcc_operand<Args>()...));
 };
+// [func.require]/1.1,1.3: a call of a member function, whose object or a pointer to it is the first argument.
+template<class F, class Object, class... Args>
+struct __pcc_call<void_t<decltype((std::__pcc_operand<Object>().*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...))>,
+                  F, Object, Args...> {
+    static constexpr bool value = true;
+    static constexpr bool nonthrowing =
+        noexcept((std::__pcc_operand<Object>().*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
+    using type = decltype((std::__pcc_operand<Object>().*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
+};
+template<class F, class Object, class... Args>
+struct __pcc_call<void_t<decltype(((*std::__pcc_operand<Object>()).*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...))>,
+                  F, Object, Args...> {
+    static constexpr bool value = true;
+    static constexpr bool nonthrowing =
+        noexcept(((*std::__pcc_operand<Object>()).*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
+    using type = decltype(((*std::__pcc_operand<Object>()).*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
+};
 template<class To> void __pcc_convert(To) noexcept;
 // Whether the result converts to R as if by returning it.
 template<class R, class Call, bool = Call::value, bool = is_void<R>::value> struct __pcc_call_to {

@@ -12,9 +12,12 @@ A call decodes both forms, because the value may come from another compiler.
 adjustment is zero. `object.*pointer` has no value of its own: it can only be
 called ([expr.mptr.oper]/6).
 
+A pointer is null if its first field is zero and it marks no virtual function.
+Equal pointers have equal fields, but the adjustment of a null one is ignored.
+
 Pointers to data members, overloaded, template and virtual functions behind
 `&C::f`, conversions between the pointers of a base and a derived class,
-comparisons, and targets with the Microsoft representation keep a diagnostic.
+and targets with the Microsoft representation keep a diagnostic.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
@@ -256,17 +259,53 @@ def convert(parser, expression, dtype, coord):
                 unsupported(coord, "converting a member pointer of a base class is not implemented")
         raise CppDiagnostic("cpp.invalid-conversion", "this value does not convert to the member pointer type", coord)
     if unqualified(dtype) == "bool":
-        unsupported(coord, "testing a member pointer is not implemented")
+        return tested(parser, expression, coord).node
     raise CppDiagnostic("cpp.invalid-conversion", "a member pointer does not convert to this type", coord)
 
 
-def reject_operator(operator, left, right, coord):
-    """[expr.eq]/4 and [conv.bool] are the only uses with a builtin operator."""
-    same = unqualified(left.dtype) == unqualified(right.dtype) or any(
-        operand.null_pointer or unqualified(operand.dtype) == "nullptr" for operand in (left, right))
-    if operator in ("==", "!=") and same or operator in ("&&", "||"):
-        unsupported(coord, "comparing or testing a member pointer is not implemented")
-    raise CppDiagnostic("cpp.invalid-operands", "this operator does not accept a member pointer", coord)
+def tested(parser, expression, coord):
+    """[conv.bool]: whether the pointer is not null."""
+    from pcc.frontends.cpp.parser import Expression
+    parser._require_value(expression)
+    name = parser._fresh_projection_name("__pcc_cpp_member_")
+    held = parser._decl(name, unqualified(expression.dtype), coord, expression.node)
+    return Expression(c_ast.StmtExpr(c_ast.Compound([held, c_ast.BinaryOp(
+        "!=", _nonzero(parser, name, coord), c_ast.Constant("int", "0", coord), coord)], coord), coord), "bool",
+        constant_fact=not_constant("bool", "a member pointer value", coord))
+
+
+def _nonzero(parser, name, coord):
+    """A number that is zero if the pointer in this variable is null."""
+    function = _long(_field(name, "function", coord), coord)
+    if not _arm_variant(parser, coord):
+        return function
+    return c_ast.BinaryOp("|", function, c_ast.BinaryOp(
+        "&", _field(name, "adjustment", coord), c_ast.Constant("int", "1", coord), coord), coord)
+
+
+def binary(parser, operator, left, right, coord):
+    """[expr.eq]/4: `==` and `!=`, the only operators that take a member pointer itself."""
+    from pcc.frontends.cpp.parser import Expression
+    dtype = unqualified((left if member_pointer_type(left.dtype) else right).dtype)
+    others = [operand for operand in (left, right) if unqualified(operand.dtype) != dtype]
+    if operator not in ("==", "!=") or any(
+            not (operand.null_pointer or unqualified(operand.dtype) == "nullptr") for operand in others):
+        if operator in ("==", "!=") and all(member_pointer_type(operand.dtype) for operand in (left, right)):
+            unsupported(coord, "comparing member pointers of different types is not implemented")
+        raise CppDiagnostic("cpp.invalid-operands", "this operator does not accept a member pointer", coord)
+    names = [parser._fresh_projection_name("__pcc_cpp_member_") for _ in range(2)]
+    held = [parser._decl(name, dtype, coord, convert(parser, operand, dtype, coord))
+            for name, operand in zip(names, (left, right))]
+
+    def same(member):
+        return c_ast.BinaryOp("==", _field(names[0], member, coord), _field(names[1], member, coord), coord)
+
+    null = c_ast.BinaryOp("==", _nonzero(parser, names[0], coord), _nonzero(parser, names[1], coord), coord)
+    null = c_ast.BinaryOp("&&", null, c_ast.UnaryOp("!", _nonzero(parser, names[0], coord), coord), coord)
+    equal = c_ast.BinaryOp("||", null, c_ast.BinaryOp("&&", same("function"), same("adjustment"), coord), coord)
+    result = equal if operator == "==" else c_ast.UnaryOp("!", equal, coord)
+    return Expression(c_ast.StmtExpr(c_ast.Compound([*held, result], coord), coord), "bool",
+                      constant_fact=not_constant("bool", "a member pointer value", coord))
 
 
 def constant_fields(parser, expression, dtype, coord):

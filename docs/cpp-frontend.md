@@ -339,7 +339,7 @@ copyable, and one without a usable default constructor is not trivial
 specializations ([tests](../tests/cpp/test_cpp_common_type.py)). `<type_traits>`
 lacks
 `aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to members, and the type of
+`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to data members, and the type of
 a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noexcept`.
 
 ### Class templates and member templates bound per specialization
@@ -696,11 +696,11 @@ constructor, and a function of another member class, that does so is diagnosed
 
 A pointer to a non-static member function has the layout that the Itanium C++
 ABI gives it on each target (`member_pointers.py`). `&C::f`, null values, tables
-of such pointers and calls through `.*` and `->*` work. A call also follows a
+of such pointers, calls through `.*` and `->*`, `==`, `!=` and conversion to `bool` work.
+A call also follows a
 virtual function that another compiler stored there. Pointers to data members,
 `&C::f` for an overloaded, template or virtual function, conversion to a derived
-class's pointer, comparisons, use as a condition and Windows targets are
-diagnosed. `f<int>` is also a value for a static member template `f`.
+class's pointer and Windows targets are diagnosed. `f<int>` is also a value for a static member template `f`.
 
 ### Jumps
 
@@ -1014,8 +1014,9 @@ least as strong as the order the caller names. The operators of `std::atomic`,
 `not_fn`, the function objects with their transparent forms, and `std::hash` for the arithmetic
 types, enumerations and pointers ([tests](../tests/cpp/test_cpp_functional_header.py)).
 `std::function` keeps its target on the heap and takes any copyable object that it can call.
-`bind`, `mem_fn`, the searchers, `target_type` and calls through pointers to members are not
-provided.
+`std::invoke`, `std::function` and `std::call_once` also call a pointer to a member function with an
+object, or a pointer to one, as the first argument, but not with a `reference_wrapper`. `bind`,
+`mem_fn`, the searchers, `target_type` and pointers to data members are not provided.
 
 `<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
 `at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
@@ -1073,9 +1074,11 @@ member function template can take classes by value
 
 ### `<mutex>`, `<shared_mutex>`, `<vector>`, `<memory>` and `<complex>`
 
-`std::mutex`, `std::shared_mutex` and `std::lock_guard` use the POSIX locks of
+`std::mutex`, `std::recursive_mutex` and `std::shared_mutex` use the POSIX locks of
 the system's C library, with its layouts on macOS arm64, Linux x86-64 and Linux
-arm64. Other targets are an `#error`. A lock that fails ends the program; it
+arm64. Other targets are an `#error`. `lock_guard`, `unique_lock`, `shared_lock`,
+`scoped_lock`, `std::lock`, `std::try_lock` and `call_once` are provided, the timed
+mutexes and functions are not. A lock that fails ends the program; it
 does not throw `std::system_error`. A mutex and a `std::atomic` at namespace scope have their
 value before any code runs. Smart pointers there are diagnosed, because that needs constant
 evaluation of their constructors. pcc's own Linux C library has no reader-writer locks, so a

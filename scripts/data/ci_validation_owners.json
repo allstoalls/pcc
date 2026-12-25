@@ -4422,6 +4422,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_functional_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[member-functions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_gnu_attributes.py::test_programs_run_natively_with_owned_compile_assemble_and_link[class-templates]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5458,6 +5465,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_member_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[comparisons]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_member_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[member-pointers]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5592,6 +5606,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_mutex_and_vector_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[global-constexpr-mutex]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_mutex_and_vector_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lock-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -7272,6 +7293,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_string_class.py::test_programs_run_natively_with_owned_compile_assemble_and_link[construction-changes-and-searches]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_string_class.py::test_programs_run_natively_with_owned_compile_assemble_and_link[names-from-other-headers]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

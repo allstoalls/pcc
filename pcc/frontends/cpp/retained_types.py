@@ -452,9 +452,10 @@ class _Reader:
 
     def _separator(self, index):
         """The index after the `::` at `index`, or `index`."""
+        from pcc.frontends.cpp.declarators import separator_at
         if self.tokens[index].value == "::":
             return index + 1
-        return index + 2 if self.tokens[index].value == self.tokens[index + 1].value == ":" else index
+        return index + 2 if separator_at(self.tokens, index) else index
 
     def _parameter(self, index):
         """The template parameter that this token names."""

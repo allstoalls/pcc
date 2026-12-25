@@ -8,7 +8,7 @@
  *
  * The overloads for volatile objects, the conversion, assignment and
  * arithmetic operators, pointer arithmetic,
- * atomic_flag, is_always_lock_free and the specializations for other types
+ * atomic_flag and the specializations for other types
  * are not provided, so a use of them is diagnosed. The exception specifications are
  * absent: the frontend has no noexcept operator that could observe them.
  */
@@ -27,6 +27,7 @@ typedef enum memory_order {
 template<class T>
 struct atomic {
   typedef T value_type;
+  static constexpr bool is_always_lock_free = true;
 
   atomic() = default;
   constexpr atomic(T __desired) noexcept : __value(__desired) {}

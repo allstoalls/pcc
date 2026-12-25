@@ -9,6 +9,7 @@
 
 #include <__pcc_constexpr20.h>
 #include <cstddef>
+#include <initializer_list>
 #include <type_traits>
 
 namespace std {

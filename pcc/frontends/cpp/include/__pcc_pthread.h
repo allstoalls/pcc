@@ -32,7 +32,20 @@ typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
 #error "pcc: the layout of this platform's POSIX locks is unknown"
 #endif
 
+// Large enough for the attributes of each of these systems.
+typedef struct { long __sig; char __opaque[8]; } pthread_mutexattr_t;
+#if defined(__APPLE__)
+#define _PCC_MUTEX_RECURSIVE 2
+#else
+#define _PCC_MUTEX_RECURSIVE 1
+#endif
+
 extern "C" {
+int pthread_mutexattr_init(pthread_mutexattr_t *);
+int pthread_mutexattr_settype(pthread_mutexattr_t *, int);
+int pthread_mutexattr_destroy(pthread_mutexattr_t *);
+int pthread_mutex_init(pthread_mutex_t *, const pthread_mutexattr_t *);
+int sched_yield();
 int pthread_mutex_lock(pthread_mutex_t *);
 int pthread_mutex_trylock(pthread_mutex_t *);
 int pthread_mutex_unlock(pthread_mutex_t *);

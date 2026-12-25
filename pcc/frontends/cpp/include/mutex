@@ -1,17 +1,20 @@
-/* PCC-owned C++17 mutex and lock_guard ([thread.mutex]).
+/* PCC-owned C++17 <mutex> ([thread.mutex], [thread.lock], [thread.once]).
  *
  * A lock that fails, which the standard reports as a system_error exception,
- * ends the program. adopt_lock, recursive_mutex, the timed
- * mutexes, unique_lock, scoped_lock, lock, try_lock and call_once are not
- * provided.
+ * ends the program. The timed mutexes are not provided.
  */
 #ifndef PCC_OWNED_CPP_MUTEX
 #define PCC_OWNED_CPP_MUTEX
 
 #pragma GCC system_header
 
+#include <__pcc_invoke.h>
+#include <__pcc_locks.h>
 #include <__pcc_pthread.h>
+#include <atomic>
 #include <cstdlib>
+#include <tuple>
+#include <utility>
 
 namespace std {
 
@@ -39,12 +42,39 @@ class mutex {
 };
 static_assert(sizeof(mutex) == sizeof(pthread_mutex_t), "std::mutex has the size of the platform's lock");
 
+class recursive_mutex {
+ public:
+  typedef pthread_mutex_t *native_handle_type;
+
+  recursive_mutex() {
+    pthread_mutexattr_t __kind;
+    if (::pthread_mutexattr_init(&__kind) || ::pthread_mutexattr_settype(&__kind, _PCC_MUTEX_RECURSIVE)
+        || ::pthread_mutex_init(&__lock, &__kind) || ::pthread_mutexattr_destroy(&__kind))
+      ::abort();
+  }
+  ~recursive_mutex() { ::pthread_mutex_destroy(&__lock); }
+  recursive_mutex(const recursive_mutex &) = delete;
+  recursive_mutex &operator=(const recursive_mutex &) = delete;
+
+  void lock() {
+    if (::pthread_mutex_lock(&__lock))
+      ::abort();
+  }
+  bool try_lock() noexcept { return ::pthread_mutex_trylock(&__lock) == 0; }
+  void unlock() { ::pthread_mutex_unlock(&__lock); }
+  native_handle_type native_handle() { return &__lock; }
+
+ private:
+  pthread_mutex_t __lock;
+};
+
 template<class _Mutex>
 class lock_guard {
  public:
   typedef _Mutex mutex_type;
 
   explicit lock_guard(mutex_type &__m) : __held(&__m) { __held->lock(); }
+  lock_guard(mutex_type &__m, adopt_lock_t) : __held(&__m) {}
   ~lock_guard() { __held->unlock(); }
   lock_guard(const lock_guard &) = delete;
   lock_guard &operator=(const lock_guard &) = delete;
@@ -52,6 +82,114 @@ class lock_guard {
  private:
   mutex_type *__held;
 };
+
+template<class _First, class _Second>
+inline int try_lock(_First &__first, _Second &__second) {
+  unique_lock<_First> __held(__first, try_to_lock);
+  if (!__held.owns_lock())
+    return 0;
+  if (!__second.try_lock())
+    return 1;
+  __held.release();
+  return -1;
+}
+
+template<class _First, class _Second, class _Third, class... _More>
+inline int try_lock(_First &__first, _Second &__second, _Third &__third, _More &...__more) {
+  unique_lock<_First> __held(__first, try_to_lock);
+  if (!__held.owns_lock())
+    return 0;
+  int __failed = std::try_lock(__second, __third, __more...);
+  if (__failed >= 0)
+    return __failed + 1;
+  __held.release();
+  return -1;
+}
+
+// These hold no lock while they wait for another one.
+template<class _First, class _Second>
+inline void lock(_First &__first, _Second &__second) {
+  while (true) {
+    unique_lock<_First> __held(__first);
+    if (__second.try_lock()) {
+      __held.release();
+      return;
+    }
+    __held.unlock();
+    ::sched_yield();
+  }
+}
+
+template<class _First, class _Second, class _Third, class... _More>
+inline void lock(_First &__first, _Second &__second, _Third &__third, _More &...__more) {
+  while (true) {
+    unique_lock<_First> __held(__first);
+    if (std::try_lock(__second, __third, __more...) < 0) {
+      __held.release();
+      return;
+    }
+    __held.unlock();
+    ::sched_yield();
+  }
+}
+
+template<class... _Mutexes>
+class scoped_lock {
+ public:
+  explicit scoped_lock(_Mutexes &...__m) : __held(__m...) { std::lock(__m...); }
+  explicit scoped_lock(adopt_lock_t, _Mutexes &...__m) : __held(__m...) {}
+  ~scoped_lock() { std::apply([](_Mutexes &...__m) { (__m.unlock(), ...); }, __held); }
+  scoped_lock(const scoped_lock &) = delete;
+  scoped_lock &operator=(const scoped_lock &) = delete;
+
+ private:
+  tuple<_Mutexes &...> __held;
+};
+
+template<>
+class scoped_lock<> {
+ public:
+  explicit scoped_lock() {}
+  explicit scoped_lock(adopt_lock_t) {}
+  scoped_lock(const scoped_lock &) = delete;
+  scoped_lock &operator=(const scoped_lock &) = delete;
+};
+
+template<class _Mutex>
+class scoped_lock<_Mutex> {
+ public:
+  typedef _Mutex mutex_type;
+
+  explicit scoped_lock(mutex_type &__m) : __held(&__m) { __held->lock(); }
+  explicit scoped_lock(adopt_lock_t, mutex_type &__m) : __held(&__m) {}
+  ~scoped_lock() { __held->unlock(); }
+  scoped_lock(const scoped_lock &) = delete;
+  scoped_lock &operator=(const scoped_lock &) = delete;
+
+ private:
+  mutex_type *__held;
+};
+
+struct once_flag {
+  constexpr once_flag() noexcept : __done(false), __running() {}
+  once_flag(const once_flag &) = delete;
+  once_flag &operator=(const once_flag &) = delete;
+
+  atomic<bool> __done;
+  mutex __running;
+};
+
+// A call that throws leaves the flag as it is, so another call can run its function.
+template<class _Function, class... _Args>
+inline void call_once(once_flag &__flag, _Function &&__function, _Args &&...__args) {
+  if (__flag.__done.load(memory_order_acquire))
+    return;
+  lock_guard<mutex> __running(__flag.__running);
+  if (__flag.__done.load(memory_order_relaxed))
+    return;
+  std::__pcc_invoke(std::forward<_Function>(__function), std::forward<_Args>(__args)...);
+  __flag.__done.store(true, memory_order_release);
+}
 
 }
 
