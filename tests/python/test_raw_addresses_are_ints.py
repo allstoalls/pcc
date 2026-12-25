@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import subprocess
 import os
+import re
 import textwrap
 from pathlib import Path
 
@@ -284,6 +285,88 @@ def test_raw_addresses_execute_as_ints_on_the_self_backend(tmp_path: Path) -> No
     done = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert done.stdout == _PROBE_EXPECTED
+
+
+_LINUX, _DARWIN, _WINDOWS = "x86_64-unknown-linux-gnu", "arm64-apple-macosx11.0", "x86_64-pc-windows-msvc"
+
+# Operations that hand addresses to the system, by the targets that have them.
+# ``a`` and ``b`` have no static type; each is an address wherever it stands.
+_SYSTEM_OPERATIONS = (
+    ((_LINUX, _DARWIN, _WINDOWS), (
+        "access(a, 0)", "change_directory(a)", "chmod_file(a, 0)", "clock_gettime(0, a)", "cpu_query(a, 8)",
+        "fstat_fields(0, a)", "getcwd(a, 8)", "getenv(a)", "is_symlink(a)", "lstat_fields(a, b)",
+        "lstat_kind(a)", "mkdir(a, 0)", "mkdir_at(a, 0, 0)", "nanosleep(a, b)", "open_file(a, 0, 0)",
+        "open_file_flags(a, 0, 0, 0)", "open_pipe(a)", "open_readonly(a)", "poll_many(a, 1, 0)",
+        "readlink(a, b, 8)", "rename_file(a, b)", "setenv(a, b, 1)", "socket_bind(0, a, 8)",
+        "socket_connect(0, a, 8)", "socket_getsockopt(0, 0, 0, a, 4)", "socket_peername(0, a, 8)",
+        "socket_recv(0, a, 8, 0)", "socket_recvfrom(0, a, 8, 0, b, a)", "socket_send(0, a, 8, 0)",
+        "socket_sendto(0, a, 8, 0, b, 8)", "socket_setsockopt(0, 0, 0, a, 4)", "socket_sockname(0, a, 8)",
+        "spawn_process(a, b, a, 0)", "spawn_process_pipe(a, b, a, 0, b)",
+        "spawn_process_redirect(a, b, a, b, 0, 1, 2, 0, 3)", "stat_fields(a, b)", "stat_kind(a)",
+        "stat_mtime(a)", "stat_size(a)", "strlen(a)", "symlink_file(a, b, 0)", "terminal_window_size(0, a)",
+        "uname(a)", "uname_field(a, 0)", "unlinkat(a, 0)", "unsetenv(a)", "utime_file(a, b)",
+        "utimens_file(a, b, 0)", "waitpid(0, a, 0)", "write_no_sigpipe(0, a, 8)",
+    )),
+    ((_LINUX,), ("epoll_wait(0, a, 1, 0)",)),
+    ((_LINUX, _DARWIN), ("publish_environ(a)",)),
+    ((_WINDOWS,), ("windows_full_path(a, b, 8)", "windows_real_path(a, b, 8)", "windows_socket_poll_many(a, 1, 0)")),
+    ((_DARWIN,), ("darwin_libsystem_symbol(a)", "kevent_call(0, a, 0, b, 0, a)", "sha256_compress_block(a, b, a)")),
+)
+
+
+@pytest.mark.parametrize("target", (_LINUX, _DARWIN, _WINDOWS))
+def test_system_operations_decode_a_dynamic_address(tmp_path, target):
+    operations = [item for targets, items in _SYSTEM_OPERATIONS if target in targets for item in items]
+    names = sorted({item.partition("(")[0] for item in operations})
+    source = tmp_path / "operations.py"
+    output = tmp_path / "operations.ll"
+    source.write_text("from pcc.unsafe import " + ", ".join(names) + "\n" + "".join(
+        f"def operation_{index}(a, b):\n    return {item}\n" for index, item in enumerate(operations)
+    ), encoding="utf-8")
+    compile_python(str(source), str(output), emit_llvm_only=True, python_library=True,
+                   backend="self", ir_scaffold_mode="on", target_triple=target)
+    text = output.read_text(encoding="utf-8")
+    decoded = {}
+    for index, item in enumerate(operations):
+        body = text.split(f"@user_operations_operation_{index}(", 1)[1].split("\n}", 1)[0]
+        decoded[item] = len(re.findall(r"%unsafe\.dyn\.is_tagged\S* = icmp", body))
+    assert decoded == {item: len(re.findall(r"\b[ab]\b", item)) for item in operations}
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_system_operations_reach_dynamic_addresses(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "files.py"
+    binary = tmp_path / "files"
+    source.write_text(textwrap.dedent("""
+        from pcc.unsafe import (
+            access, close, cstr, getenv, load_i8, mkdir, open_file, ptr_is_null, readlink, rename_file, setenv,
+            stack_alloc, stat_kind, strlen, symlink_file, unlinkat, unsetenv, write,
+        )
+
+        def change(folder, moved, link, buffer):
+            print(mkdir(folder, 448), access(folder, 0), rename_file(folder, moved), access(folder, 0) < 0)
+            print(symlink_file(moved, link, 1), readlink(link, buffer, 16), load_i8(buffer, 0), stat_kind(link))
+            print(unlinkat(link, 0), unlinkat(moved, 1), stat_kind(moved))
+
+        def store(path, text):
+            fd = open_file(path, 1, 1)
+            print(write(fd, text, strlen(text)), close(fd), unlinkat(path, 0))
+
+        def environment(name, value):
+            print(setenv(name, value, 1), strlen(getenv(name)), unsetenv(name), ptr_is_null(getenv(name)) != 0)
+
+        def main():
+            change(cstr("folder"), cstr("moved"), cstr("link"), stack_alloc(16))
+            store(cstr("text"), cstr("words"))
+            environment(cstr("PCC_DYNAMIC_ADDRESS"), cstr("value"))
+
+        main()
+        """).lstrip(), encoding="utf-8")
+    compile_python(str(source), str(binary), ir_scaffold_mode="on", backend="self",
+                   runtime_archive=str(pcc_runtime_archive))
+    done = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "0 0 0 True\n0 5 109 2\n0 0 0\n5 0 0\n0 5 0 True\n"
 
 
 @pytest.mark.parametrize("directive", ["", "__pcc_runtime_port__ = True\n"])
