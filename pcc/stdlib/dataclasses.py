@@ -25,6 +25,7 @@ _frozen_instance_error_class = extern("py_frozen_instance_error_class", (), c_ob
 _freeze_fields = extern("py_class_freeze_fields", (c_obj, c_str), c_int64)
 _with_signature = extern("py_func_with_signature", (c_obj, c_obj, c_str), c_obj)
 _own_member = extern("pcc_class_own_member", (c_obj, c_str), c_int64)
+_linked_module = extern("py_linked_module_import", (c_str,), c_obj)
 
 try:
     # The class the runtime raises for a store to a frozen dataclass.
@@ -86,7 +87,8 @@ class Field:
     """What a dataclass knows of one field.
 
     ``type`` of a compiled class's field is missing when the module that
-    defines the class was compiled without its annotations.
+    defines the class was compiled without its annotations, or when they name
+    something undefined and the program does not have annotationlib.
     """
 
     __slots__ = (
@@ -188,13 +190,25 @@ def _compiled_field(owner, name, flags):
         if cls is object:
             break
         try:
-            annotations = cls.__annotations__
-        except (AttributeError, NotImplementedError):
+            annotations = _annotations_of(cls)
+        except (AttributeError, NotImplementedError, NameError):
             continue
         if name in annotations:
             made.type = annotations[name]
             break
     return made
+
+
+def _annotations_of(cls):
+    """The annotations of the class; as in CPython, what names something
+    undefined is a ForwardRef."""
+    try:
+        return cls.__annotations__
+    except NameError:
+        library = _linked_module("annotationlib") if _HAS_RUNTIME else None
+        if library is None:
+            raise
+        return library.get_annotations(cls, format=library.Format.FORWARDREF)
 
 
 def _declared_of(cls):
@@ -580,7 +594,7 @@ def _process_class(cls, init, repr, eq, order, unsafe_hash, frozen, match_args, 
 
     # The class's own annotations; a compiled class whose module holds none
     # raises NotImplementedError here.
-    annotations = cls.__annotations__
+    annotations = _annotations_of(cls)
     own = []
     seen_kw_only = False
     for name in annotations:

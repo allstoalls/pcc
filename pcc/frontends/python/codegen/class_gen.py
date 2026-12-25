@@ -4058,10 +4058,27 @@ class ClassLowering:
             is_async=False,
         )
 
-    def _dataclass_types(self, statement: Assign, user_has_init: bool) -> Assign:
+    def _inherited_dataclass(self, name: str):
+        """The dataclass whose fields the class ``name`` has: itself, or the
+        first one among its bases when it is no dataclass."""
+        pending = [name]
+        seen = {}
+        while pending:
+            current = pending.pop(0)
+            info = self.classes.get(current)
+            if info is None or current in seen:
+                continue
+            seen[current] = True
+            if info.dataclass_init_args is not None:
+                return info
+            pending = list(self._class_declared_base_names(info)) + pending
+        return None
+
+    def _dataclass_types(self, cd: ClassDef, statement: Assign, user_has_init: bool) -> Assign:
         """The annotation texts a dataclass publishes for its docstring, with
         the module of each imported class. A leading "!" says that the
-        constructor is the program's own; line ``__init__`` has its parameters."""
+        decorator writes no constructor; line ``__init__`` has the parameters
+        of the program's own."""
         lines = []
         for line in statement.value.value.split("\n"):
             name, _tab, text = line.partition("\t")
@@ -4078,7 +4095,8 @@ class ClassLowering:
                 resolved += info.owning_module + "." + info.name + piece[end:]
             lines.append(name + "\t" + resolved if name else "")
         if user_has_init and not any(line.startswith("__init__\t") for line in lines):
-            lines.append("__init__\t" + UNKNOWN)
+            # init=False: object's constructor, or that of a base.
+            lines.append("__init__\t" + (UNKNOWN if cd.bases else ""))
         value = ("!" if user_has_init else "") + "\n".join(lines)
         return Assign(
             statement.span, statement.targets,
@@ -4104,12 +4122,10 @@ class ClassLowering:
         for base_expr in reversed(cd.bases):
             if not _is_ast_node(base_expr, Name):
                 continue
-            base_info = self.classes.get(base_expr.ident)
+            base_info = self._inherited_dataclass(base_expr.ident)
             if base_info is None:
                 continue
             base_args = base_info.dataclass_init_args
-            if base_args is None:
-                continue
             base_arguments = {}
             for default_index, a in enumerate(base_args):
                 if a.name not in ("", "self"):
@@ -4416,8 +4432,8 @@ class ClassLowering:
         )
 
         # Only add a synthetic __init__ if the user didn't define one
-        # themselves.
-        user_has_init = any(
+        # themselves or ask for none (init=False).
+        user_has_init = not options["init"] or any(
             _is_ast_node(s, FuncDef) and s.name == "__init__" for s in remaining_body
         )
         # Field declarations remain separate from the live constructor. A
@@ -4441,7 +4457,7 @@ class ClassLowering:
                 StrLit(span, StrType(name="str"), chosen), None,
             ))
         if types_statement is not None:
-            new_body.append(self._dataclass_types(types_statement, user_has_init))
+            new_body.append(self._dataclass_types(cd, types_statement, user_has_init))
         if not user_has_init:
             new_body.append(synthetic_init)
         existing_methods = {s.name for s in new_body if _is_ast_node(s, FuncDef)}
@@ -10132,7 +10148,7 @@ def _dataclass_params_text(cd: ClassDef, body) -> str:
 
 
 def _dataclass_options(cd: ClassDef) -> dict:
-    opts = {"frozen": False, "order": False, "eq": True, "repr": True, "unsafe_hash": False}
+    opts = {"init": True, "frozen": False, "order": False, "eq": True, "repr": True, "unsafe_hash": False}
     for dec in cd.decorators:
         if not _is_call_node(dec):
             continue
@@ -10142,6 +10158,8 @@ def _dataclass_options(cd: ClassDef) -> dict:
         for name, value in dec.kwargs:
             if _classgen_str_eq(name, "frozen") and _is_ast_node(value, BoolLit):
                 opts["frozen"] = bool(value.value)
+            elif _classgen_str_eq(name, "init") and _is_ast_node(value, BoolLit):
+                opts["init"] = bool(value.value)
             elif _classgen_str_eq(name, "order") and _is_ast_node(value, BoolLit):
                 opts[name] = bool(value.value)
             elif _classgen_str_eq(name, "match_args") and _is_ast_node(value, BoolLit):
