@@ -30,8 +30,7 @@ string, has its result converted.
 - The runtime's own report of an uncaught exception has no spelling
   suggestions.
 - `sys._getframe` does not see a generator expression that is inlined into
-  `next()` or `list()`. Under `yield from` and `await`, `f_back` skips the
-  outer generators. `f_locals` is an ordinary dictionary.
+  `next()` or `list()`. `f_locals` is an ordinary dictionary.
 - Debuggers (`bdb`, `pdb`), `profile` and `trace` stop in and count the source
   that `exec` runs, not compiled functions.
 - `inspect.getclosurevars` raises NotImplementedError.
