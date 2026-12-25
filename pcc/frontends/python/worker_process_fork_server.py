@@ -53,13 +53,13 @@ class ForkedWorker:
     """The part of ``subprocess.Popen`` that the worker pools use."""
 
     def __init__(self, server, pid):
-        self._server = server
+        self.server = server
         self.pid = pid
         self.returncode = None
 
     def poll(self):
         if self.returncode is None:
-            self.returncode = self._server.exit_code(self.pid)
+            self.returncode = self.server.exit_code(self.pid)
         return self.returncode
 
     def wait(self, timeout=None):
@@ -114,6 +114,14 @@ class _Server:
                     self.workers.add(event[1])
                     return ForkedWorker(self, event[1])
                 raise OSError(event[1], os.strerror(event[1]))
+
+    def wait_for_exit(self, pids, seconds):
+        """Return when one of these workers has ended or ``seconds`` are over."""
+        if not any(pid in self._codes for pid in pids):
+            try:
+                self._events(seconds)
+            except OSError:
+                pass  # The server is gone; ``exit_code`` answers for it.
 
     def exit_code(self, pid):
         """The exit code of the worker ``pid``, or None while it runs."""
@@ -213,6 +221,16 @@ def fork_worker(argv, env):
         if _server is not None and not _server.workers:
             close_server()
         return None
+
+
+def wait_for_exit(processes, seconds):
+    """Wait at most ``seconds`` for one of these workers to end. False at once
+    when none is a server's: nothing else tells when it ends."""
+    forked = [process for process in processes if isinstance(process, ForkedWorker)]
+    if not forked:
+        return False
+    forked[0].server.wait_for_exit([process.pid for process in forked], seconds)
+    return True
 
 
 def server_resident_bytes():

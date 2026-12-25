@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -275,6 +276,44 @@ def test_the_pools_run_and_stop_forked_workers(package, tmp_path):
     first, second = specs("ok", "0")
     assert pool._host_chained_pool([first], [1], [second], [str(tmp_path / "ok0")], (1, 0, 1), 1, 2) == 0
     assert not fork_server._server.workers
+
+
+def test_the_pools_do_not_poll_for_forked_workers(package, tmp_path):
+    def polled(_seconds):
+        raise AssertionError("a pool slept while a server could wake it")
+
+    env = [name + "=" + value for name, value in os.environ.items()]
+    specs = [(command("ok", tmp_path / str(index)), env) for index in range(6)]
+    host = {"os": os, "subprocess": subprocess, "sys": sys, "time": SimpleNamespace(sleep=polled)}
+    assert host_pool.host_pool(specs[:3], 2, **host) == 0
+    assert host_pool.host_weighted_pool(specs[:3], [1, 1, 1], 2, 2, **host) == 0
+    assert host_pool.host_chained_pool(
+        specs[:2], [1, 1], specs[2:4], ["", ""], 1, 2, 2, followup_reservation=lambda *_: 1, **host) == 0
+
+
+def test_a_wait_ends_with_a_worker(package, tmp_path):
+    def waits(processes):
+        started = time.monotonic()
+        assert fork_server.wait_for_exit(processes, 20)
+        return time.monotonic() - started
+
+    slow = fork_server.fork_worker(command("sleep", tmp_path / "a"), dict(os.environ))
+    quick = fork_server.fork_worker(command("ok", tmp_path / "b"), dict(os.environ))
+    assert waits([slow, quick]) < 10
+    assert (slow.poll(), quick.poll()) == (None, 0)
+    started = time.monotonic()
+    assert fork_server.wait_for_exit([slow], 0.05) and 0.04 < time.monotonic() - started < 10
+    # An exit that was read before the wait began.
+    quick = fork_server.fork_worker(command("ok", tmp_path / "c"), dict(os.environ))
+    while quick.pid not in quick.server._codes:
+        quick.server._events(20)
+    assert waits([slow, quick]) < 10 and quick.poll() == 0
+    # The server's own end is the workers' too.
+    quick.server._process.kill()
+    assert waits([slow]) < 10 and slow.poll() == -signal.SIGKILL
+    fresh = subprocess.Popen([sys.executable, "-c", "pass"])
+    assert not fork_server.wait_for_exit([fresh], 20)
+    assert fresh.wait(timeout=20) == 0
 
 
 def test_the_server_and_its_workers_end_with_the_coordinator(package, tmp_path):

@@ -63,6 +63,16 @@ def _signal_group(process, number, *, os, subprocess, sys):
             raise
 
 
+def _wait_for_exit(active, *, sys, time):
+    """Give the workers 10 ms, or less when one of them says that it ends."""
+    if sys.platform != "win32":
+        from pcc.frontends.python.worker_process_fork_server import wait_for_exit
+
+        if wait_for_exit([process for _index, process in active], 0.01):
+            return
+    time.sleep(0.01)
+
+
 def host_pool(specs, width, *, os, subprocess, sys, time):
     """CPython's standard process API implements the host platform boundary."""
     active = []
@@ -90,7 +100,7 @@ def host_pool(specs, width, *, os, subprocess, sys, time):
                 active.append((next_index, process))
                 next_index += 1
             if active:
-                time.sleep(0.01)
+                _wait_for_exit(active, sys=sys, time=time)
     finally:
         if active:
             for _index, process in active:
@@ -140,7 +150,7 @@ def host_weighted_pool(
                 active.append((selected, process))
                 available -= reservations[selected]
             if active:
-                time.sleep(0.01)
+                _wait_for_exit(active, sys=sys, time=time)
     finally:
         for _index, process in active:
             _signal_group(process, 15, os=os, subprocess=subprocess, sys=sys)
@@ -216,7 +226,7 @@ def host_chained_pool(
                 active.append((selected, process))
                 available -= weights[selected]
             if active:
-                time.sleep(0.01)
+                _wait_for_exit(active, sys=sys, time=time)
     finally:
         for _index, process in active:
             _signal_group(process, 15, os=os, subprocess=subprocess, sys=sys)
