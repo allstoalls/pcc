@@ -207,6 +207,48 @@ template<class T> struct is_polymorphic : integral_constant<bool, __is_polymorph
 template<class T> struct is_abstract : integral_constant<bool, __is_abstract(T)> {};
 template<class T> struct is_final : integral_constant<bool, __is_final(T)> {};
 template<class T> struct is_aggregate : integral_constant<bool, __is_aggregate(T)> {};
+// External GNU compilers may provide the legacy trivial-destructor query
+// without the three complete destructibility builtins. PCC's own intrinsic
+// path is unchanged: it does not advertise the legacy builtin.
+#if defined(__GNUC__) && !defined(__clang__) && defined(__has_builtin)
+#if __has_builtin(__has_trivial_destructor) && (!__has_builtin(__is_destructible) || !__has_builtin(__is_trivially_destructible) || !__has_builtin(__is_nothrow_destructible))
+#define _PCC_EXTERNAL_DESTRUCTIBILITY 1
+#endif
+#endif
+#ifdef _PCC_EXTERNAL_DESTRUCTIBILITY
+template<bool Valid, bool Trivial, bool Nothrow> struct __pcc_destruct_status {
+    static constexpr bool valid = Valid;
+    static constexpr bool trivially_valid = Trivial;
+    static constexpr bool nothrow_valid = Nothrow;
+};
+template<class T> T& __pcc_destruct_operand() noexcept;
+template<class T, class = void> struct __pcc_destruct_expr
+    : __pcc_destruct_status<false, false, false> {};
+template<class T> struct __pcc_destruct_expr<T, void_t<decltype(std::__pcc_destruct_operand<T>().~T())>>
+    : __pcc_destruct_status<true, __has_trivial_destructor(T),
+                           noexcept(std::__pcc_destruct_operand<T>().~T())> {};
+// [meta.unary.prop]: void, functions, and unknown-bound arrays are false;
+// references and scalars are true; known-bound arrays ask about the element.
+// Only a complete object reaches the destructor expression. The expression
+// checks access and deletion, which the legacy triviality builtin alone cannot.
+template<class T, bool = is_void<T>::value || is_function<T>::value,
+         bool = is_scalar<T>::value>
+struct __pcc_destruct_object : __pcc_destruct_expr<T> {
+    static_assert(sizeof(T) > 0, "destructibility requires a complete object type");
+};
+template<class T> struct __pcc_destruct_object<T, true, false>
+    : __pcc_destruct_status<false, false, false> {};
+template<class T> struct __pcc_destruct_object<T, false, true>
+    : __pcc_destruct_status<true, true, true> {};
+template<class T> struct __pcc_destruct_query : __pcc_destruct_object<T> {};
+template<class T> struct __pcc_destruct_query<T&> : __pcc_destruct_status<true, true, true> {};
+template<class T> struct __pcc_destruct_query<T&&> : __pcc_destruct_status<true, true, true> {};
+template<class T> struct __pcc_destruct_query<T[]> : __pcc_destruct_status<false, false, false> {};
+template<class T, decltype(sizeof(0)) N> struct __pcc_destruct_query<T[N]> : __pcc_destruct_query<T> {};
+#define _PCC_DESTRUCTION(PREFIX, T) __pcc_destruct_query<T>::PREFIX##valid
+#else
+#define _PCC_DESTRUCTION(PREFIX, T) __is_##PREFIX##destructible(T)
+#endif
 #define _PCC_CONSTRUCTION(PREFIX) \
     template<class T, class... Args> struct is_##PREFIX##constructible \
         : integral_constant<bool, __is_##PREFIX##constructible(T, Args...)> {}; \
@@ -225,7 +267,7 @@ template<class T> struct is_aggregate : integral_constant<bool, __is_aggregate(T
         : integral_constant<bool, __is_##PREFIX##assignable(typename add_lvalue_reference<T>::type, \
                                                             typename add_rvalue_reference<T>::type)> {}; \
     template<class T> struct is_##PREFIX##destructible \
-        : integral_constant<bool, __is_##PREFIX##destructible(T)> {}; \
+        : integral_constant<bool, _PCC_DESTRUCTION(PREFIX, T)> {}; \
     template<class T, class... Args> inline constexpr bool is_##PREFIX##constructible_v \
         = __is_##PREFIX##constructible(T, Args...); \
     template<class T> inline constexpr bool is_##PREFIX##default_constructible_v \
@@ -241,11 +283,13 @@ template<class T> struct is_aggregate : integral_constant<bool, __is_aggregate(T
     template<class T> inline constexpr bool is_##PREFIX##move_assignable_v \
         = is_##PREFIX##move_assignable<T>::value; \
     template<class T> inline constexpr bool is_##PREFIX##destructible_v \
-        = __is_##PREFIX##destructible(T);
+        = _PCC_DESTRUCTION(PREFIX, T);
 _PCC_CONSTRUCTION()
 _PCC_CONSTRUCTION(trivially_)
 _PCC_CONSTRUCTION(nothrow_)
 #undef _PCC_CONSTRUCTION
+#undef _PCC_DESTRUCTION
+#undef _PCC_EXTERNAL_DESTRUCTIBILITY
 
 // [meta.unary.prop.query]
 template<class T> struct alignment_of : integral_constant<unsigned long, alignof(T)> {};

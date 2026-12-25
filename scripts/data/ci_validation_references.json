@@ -3153,6 +3153,12 @@
       }
     },
     "tests/cpp/test_cpp_complex_header.py": {
+      "test_external_type_traits_destructibility": {
+        "activity": "external-reference",
+        "reason": [
+          "Compile-only type-trait assertions against independent system and owned header settings using the selected external C++ compiler. No product is executed."
+        ]
+      },
       "test_scalar_complex_originals_match_separate_system_cxx17": {
         "activity": "external-reference",
         "reason": [
