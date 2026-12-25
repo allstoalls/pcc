@@ -1439,13 +1439,13 @@
     },
     {
       "id": "java.override-annotation-model",
-      "title": "@Override marker annotations checked against Object, awaiting CI",
+      "title": "@Override and @Deprecated marker annotations, awaiting CI",
       "chapter_ids": [
         "JLS-9",
         "JLS-8",
         "JLS-4"
       ],
-      "scope": "Execution-unrun model-only obligations: a marker @Override (or @java.lang.Override) among member modifiers is recorded on its method and checked once types resolve (JLS 9.6.4.4, 8.4.8). With extends/implements gated, Object is the only supertype: the method must match toString, hashCode, finalize or clone with a compatible result and no weaker access, then reaches the existing Object inherited-method boundary. A static method, no matching method, an incompatible result, weaker access, a repeated marker and @Override on a class, field or constructor are ordinary errors. equals(Object) needs the Object type; other annotations, element values, annotation interfaces and annotations outside member modifiers stay java.unsupported.annotations. The annotation has no runtime effect and no class-file attribute is modeled.",
+      "scope": "Execution-unrun model-only obligations: a marker @Override (or @java.lang.Override) among member modifiers is recorded on its method and checked once types resolve (JLS 9.6.4.4, 8.4.8). With extends/implements gated, Object is the only supertype: the method must match toString, hashCode, finalize or clone with a compatible result and no weaker access, then reaches the existing Object inherited-method boundary. A static method, no matching method, an incompatible result, weaker access, a repeated marker and @Override on a class, field or constructor are ordinary errors. equals(Object) needs the Object type. A marker @Deprecated (JLS 9.6.4.6) is checked for its place on a class, field, constructor or method and for repetition, and changes nothing else. Other annotations, element values, annotation interfaces and annotations outside member modifiers stay java.unsupported.annotations. The annotation has no runtime effect and no class-file attribute is modeled.",
       "status": "missing",
       "tests": [
         "tests/java/test_source_override_annotations.py"
@@ -1623,7 +1623,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_object_types.py",
@@ -3523,7 +3523,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3541,7 +3541,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3595,11 +3595,11 @@
           },
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3637,7 +3637,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3651,7 +3651,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3687,7 +3687,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3727,11 +3727,11 @@
           },
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3785,7 +3785,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3799,7 +3799,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3821,7 +3821,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3895,7 +3895,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3931,11 +3931,11 @@
           },
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3977,7 +3977,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -3999,7 +3999,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4021,7 +4021,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4035,11 +4035,11 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4067,11 +4067,11 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4115,7 +4115,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_sema.py",
@@ -4123,7 +4123,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4155,7 +4155,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4209,7 +4209,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_sema.py",
@@ -4217,7 +4217,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4247,7 +4247,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4261,7 +4261,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4275,11 +4275,11 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4323,7 +4323,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4365,7 +4365,7 @@
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4379,11 +4379,11 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_object_syntax.py",
-            "sha256": "0264b625960afe8b926a30168c4588f470d005cf7ee2fc3f11122a42b17adeac"
+            "sha256": "ecfd58f82205870d52646cc4383ba6bdbc61dcffaadfc77a45f4c4ebca68b5b3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4411,7 +4411,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           },
           {
             "path": "pcc/frontends/java/source_throw_model.py",
@@ -4429,7 +4429,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       },
@@ -4443,7 +4443,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_syntax.py",
-            "sha256": "0da5abfe26d98a5a0b5c5f8b2a1063a31d93b3263fbef46fcf3223b7215243ee"
+            "sha256": "fb623d22561e199f710b638b3832a4fdcd757936f386b66e291206cd46a3ff0e"
           }
         ]
       }

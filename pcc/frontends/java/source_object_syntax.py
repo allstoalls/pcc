@@ -193,16 +193,15 @@ class ObjectParser(SourceParser):
             if self.accept(";"):
                 continue
             mods = self.modifiers()
-            override = self.last_override
             token = self.peek()
             if token.text in {"class", "interface", "enum", "record"} and (
                     token.text != "record" or is_name(self.peek(1)) and self.peek(2).text in {"(", "<"}):
-                self.require_no_override("a class")
+                self.check_annotations("a class")
                 members.append(self.class_declaration(mods, package, program.imports, program.static_imports,
                                                       enclosing=program, enclosing_names=enclosing_names))
                 continue
             if token.text == "{":
-                self.require_no_override("an initializer")
+                self.check_annotations("an initializer")
                 if program.is_interface or mods - {"static"}:
                     token.error("invalid initializer")
                 block = self.block()
@@ -215,8 +214,7 @@ class ObjectParser(SourceParser):
                 continue
             if token.text == "default" and program.is_interface:
                 self.take()
-                mods = mods | self.modifiers() | {"default"}
-                override = override or self.last_override
+                mods = mods | self.modifiers(self.annotations) | {"default"}
                 token = self.peek()
             if token.text == "<":
                 token.error("generic methods require type-argument inference",
@@ -225,7 +223,7 @@ class ObjectParser(SourceParser):
                 token.error(token.text + " fields require the Java memory model or serialization",
                             code="java.unsupported.special-method-modifiers")
             if token.text == program.simple_name and self.peek(1).text == "(":
-                self.require_no_override("a constructor")
+                self.check_annotations("a constructor")
                 self.take()
                 if program.is_interface or mods - {"public", "private", "protected"}:
                     token.error("invalid constructor modifier")
@@ -235,9 +233,9 @@ class ObjectParser(SourceParser):
             result_type = self.array_suffix(self.declaration_type(result))
             name = self.identifier()
             if self.peek().text == "(":
-                methods.append(self.method_rest(program, name, result_type, mods, override))
+                methods.append(self.method_rest(program, name, result_type, mods, self.annotations.get("Override")))
                 continue
-            self.require_no_override("a field")
+            self.check_annotations("a field")
             if result_type == "void":
                 result.error("a field cannot have void type")
             if mods - {"public", "private", "protected", "static", "final"}:
