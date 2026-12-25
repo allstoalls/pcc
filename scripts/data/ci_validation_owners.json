@@ -124,6 +124,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_alias_substitution_failures.py::test_programs_run_natively_with_owned_compile_assemble_and_link[default-template-arguments]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_alias_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[alias-pack]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

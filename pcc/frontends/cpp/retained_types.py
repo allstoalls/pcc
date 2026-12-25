@@ -63,6 +63,11 @@ def _named(dtype):
     return set(getattr(dtype, "named", ()))
 
 
+def invalid_expression(error):
+    """[temp.deduct]/8: whether the tokens form no valid expression, and not a definition instantiated on the way."""
+    return error.code in _INVALID_OPERANDS and "while instantiating" not in error.message
+
+
 class _Retained:
     """Tokens of a signature and the parameters that they can name."""
 
@@ -133,8 +138,7 @@ class _Retained:
                                     parser._peek().coord)
             return result
         except CppDiagnostic as error:
-            if (error.code in _INVALID_OPERANDS
-                    and "while instantiating" not in error.message):
+            if invalid_expression(error):
                 raise SubstitutionFailure(error.code, error.message, error.coord)
             raise noted(error, self.note)
         finally:

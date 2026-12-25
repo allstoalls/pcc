@@ -60,6 +60,29 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('default-template-arguments', 1541615170, r'''
+#include <type_traits>
+#include <utility>
+''' + RECORDER + r'''
+struct Data { static const int k = 3; int *data() const { return nullptr; } };
+struct Empty {};
+template <class T> struct View {
+  template <class C, class U = decltype(std::declval<C>().data()), class = std::enable_if_t<std::is_same_v<U, T *>>>
+  View(const C &) {}
+};
+template <class C, int N = C::k> int constant(const C &) { return N; }
+template <class C> int constant(C *) { return 5; }
+int callee(int);
+template <class C, class U = decltype(callee(std::declval<C>()))> int called(C) { return 1; }
+template <class C, class... X> int called(C, X...) { return 2; }
+int cpp_test_entry() {
+  printf("%d %d %d\n", std::is_constructible_v<View<int>, Data>, std::is_constructible_v<View<int>, Empty>, std::is_constructible_v<View<long>, Data>);
+  Empty e;
+  printf("%d %d\n", constant(Data()), constant(&e));
+  printf("%d %d\n", called(1), called(Empty()));
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'template<class T> T &&v(); template<class T> using M = decltype(v<T &>().x); template<class T> constexpr M<T> f(T &&t) { return t.x; } int g() { return f(1); }',
