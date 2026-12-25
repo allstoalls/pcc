@@ -281,6 +281,8 @@ def _linked(tmp_path, text):
     ("import reprlib\nprint(reprlib.repr(1))\n", "_pcc_eval", False),
     # Every module's globals lead to builtins, and a computed name to its eval.
     ("import reprlib\nprint(getattr(getattr(reprlib, input()), input()))\n", "_pcc_eval", True),
+    ("import json\nprint(json.dumps(1))\n", "_typing_forms", False),
+    ("import json\nprint(sentinel('S') | int)\n", "_typing_forms", True),
     ("import logging\nexec(input())\n", "pickle", True),
 ])
 def test_a_rare_import_links_for_a_program_that_reaches_it(tmp_path, text, rare, linked):
