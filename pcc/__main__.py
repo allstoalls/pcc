@@ -8,13 +8,19 @@ def _try_metadata_worker():
     # metadata import lazy so non-worker commands use the normal CLI owner.
     from pcc.frontends.python.pipeline_frontend_metadata_worker import try_run_owned_metadata_worker
 
-    return try_run_owned_metadata_worker(sys.argv[2])
+    # A process runs one worker for each manifest, until one fails.
+    handled, status = False, 0
+    for manifest_path in sys.argv[2:]:
+        handled, status = try_run_owned_metadata_worker(manifest_path)
+        if not handled or status != 0:
+            break
+    return handled, status
 
 
 _handled_metadata_worker = False
 if (
     __name__ == "__main__"
-    and len(sys.argv) == 3
+    and len(sys.argv) >= 3
     and sys.argv[1] == "--pcc-python-multi-codegen-worker"
 ):
     _handled_metadata_worker, _worker_status = _try_metadata_worker()

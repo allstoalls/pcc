@@ -96,12 +96,14 @@ def _failed_worker_message(stage: str, exc, result_bindings) -> str:
         # Error transport is best effort; even an unreadable command field
         # must leave the original process failure as the cause.
         failed_command = None
+    # A command can run several workers. The ones that ended well before the
+    # failure left results without an error.
     for command, result_path in result_bindings:
         if failed_command == command:
             detail = _read_worker_error(result_path)
             if detail:
                 message += ": " + detail
-            break
+                break
     return message
 
 
@@ -165,6 +167,16 @@ def _bounded_native_export_chunks(src_paths):
     if chunk:
         chunks.append(chunk)
     return chunks
+
+
+def _worker_batches(workers, worker_modules, src_paths) -> list:
+    """The ``workers`` for one module each, as groups that share a process.
+
+    A process of the native compiler takes as long to start as to export a
+    small module. The bounds are those of one worker for several modules.
+    """
+    sources = [src_paths[worker_modules[worker]] for worker in workers]
+    return [[workers[position] for position in chunk] for chunk in _bounded_native_export_chunks(sources)]
 
 
 def _copy_frontend_artifact_file(source: str, destination: str) -> None:
@@ -698,7 +710,6 @@ def build_shared_exports(
     os.makedirs(export_dir, exist_ok=True)
     result_paths: list[str] = []
     manifest_paths: list[str] = []
-    commands: list[str] = []
     worker_modules: list[int] = []
     export_batch_size = 0
     result_by_module: dict[int, str] = {}
@@ -712,7 +723,8 @@ def build_shared_exports(
         oversized_modules.update(chunk)
     if kept_exports is not None:
         # A result that an earlier compile kept needs no worker. The others
-        # get one worker each, whose result can be kept.
+        # get one worker each, whose result can be kept. run_chunks lets a
+        # process run several of them.
         kept_started = _phase_begin(profile)
         chunks, oversized_chunk_count = _restore_kept_exports(
             kept_exports, export_dir, tmp, chunks, oversized_chunk_count, result_by_module,
@@ -752,13 +764,14 @@ def build_shared_exports(
         worker_modules.append(chunk[0])
         if kept_exports is not None:
             result_by_module[chunk[0]] = result_path
+        return worker_index
+
+    def worker_command(workers) -> str:
         command_parts = [shell_quote_arg(part) for part in worker_prefix]
         command_parts.append(shell_quote_arg(worker_arg))
-        command_parts.append(shell_quote_arg(manifest_path))
-        commands.append(
-            worker_env_prefix() + " " + join_strings(command_parts, " ")
-        )
-        return worker_index
+        for worker_index in workers:
+            command_parts.append(shell_quote_arg(manifest_paths[worker_index]))
+        return worker_env_prefix() + " " + join_strings(command_parts, " ")
 
     for chunk in chunks:
         if len(chunk) > export_batch_size:
@@ -775,8 +788,19 @@ def build_shared_exports(
                 run_worker_manifest_in_process, pipeline_error, "export",
             )
             return
-        oversized = [commands[index] for index in indices if index in serial_workers]
-        safe = [commands[index] for index in indices if index not in serial_workers]
+        oversized = [worker_command([index]) for index in indices if index in serial_workers]
+        result_bindings = [(command, result_paths[index]) for command, index in zip(
+            oversized, [index for index in indices if index in serial_workers])]
+        batches = [[index] for index in indices if index not in serial_workers]
+        # The pool of a guarded build admits each worker by its one manifest.
+        if (kept_exports is not None
+                and _worker_tree_budget_bytes(os.environ.get(_WORKER_TREE_BUDGET_ENV, "")) <= 0):
+            batches = _worker_batches([batch[0] for batch in batches], worker_modules, src_paths)
+        safe = []
+        for batch in batches:
+            command = worker_command(batch)
+            safe.append(command)
+            result_bindings.extend([(command, result_paths[index]) for index in batch])
         try:
             if oversized:
                 run_worker_commands(oversized, max_parallel=1)
@@ -784,7 +808,7 @@ def build_shared_exports(
                 run_worker_commands(safe, max_parallel=safe_parallel)
         except subprocess.CalledProcessError as exc:
             raise pipeline_error(
-                _failed_worker_message("export", exc, list(zip(commands, result_paths)))) from exc
+                _failed_worker_message("export", exc, result_bindings)) from exc
 
     def store_results(workers):
         for worker_index in workers:

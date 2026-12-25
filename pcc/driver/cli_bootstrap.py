@@ -10705,13 +10705,17 @@ def _bootstrap_cli_main_impl(
             deferred_run(raw_argv[1])
         return 0
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-python-multi-codegen-worker":
-        if len(raw_argv) != 2:
+        if len(raw_argv) < 2:
             _write_text(
                 "Error: --pcc-python-multi-codegen-worker requires a manifest path",
                 err=True,
             )
             return 2
-        return _run_python_multi_codegen_worker(raw_argv[1])
+        for manifest_path in raw_argv[1:]:
+            worker_status = _run_python_multi_codegen_worker(manifest_path)
+            if worker_status != 0:
+                return worker_status
+        return 0
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-self-backend-emit-worker":
         if len(raw_argv) not in (3, 5):
             _write_text(
