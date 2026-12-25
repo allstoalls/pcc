@@ -38,7 +38,8 @@ _UNCHANGED = (
     "tokenize", "trace", "tracemalloc", "tty", "types", "urllib/error", "urllib/parse", "urllib/request",
     "urllib/response", "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser",
     "wsgiref/__init__", "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types",
-    "wsgiref/util", "wsgiref/validate", "xml/parsers/__init__", "xml/parsers/expat", "zipapp", "zipimport",
+    "wsgiref/util", "wsgiref/validate", "xml/parsers/__init__", "xml/parsers/expat", "xmlrpc/__init__",
+    "xmlrpc/client", "xmlrpc/server", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
     for folder in ()
