@@ -60,6 +60,21 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('own-class', 2019117109, r'''
+''' + RECORDER + r'''
+struct Step {
+  int v;
+  Step next();
+  Step twice() { return next().next(); }
+  static Step from(Step s, int by);
+};
+Step Step::next() { return Step{v + 1}; }
+Step Step::from(Step s, int by) { return Step{s.v * by}; }
+int cpp_test_entry() {
+  printf("%d %d %d\n", Step{3}.next().v, Step{3}.twice().v, Step::from(Step{4}, 5).v);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'struct I; I to(int); int f() { to(3); return 1; }',

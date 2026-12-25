@@ -7,7 +7,6 @@
 
 #include <__pcc_addressof.h>
 #include <cstddef>
-#include <limits>
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -153,7 +152,7 @@ private:
         return __a.max_size();
     }
     template<class B> static size_type __max_size(const B &, long) noexcept {
-        return numeric_limits<size_type>::max() / sizeof(value_type);
+        return static_cast<size_type>(-1) / sizeof(value_type);  // size_type is unsigned.
     }
     template<class B> static auto __select(const B &__a, int) -> decltype(__a.select_on_container_copy_construction()) {
         return __a.select_on_container_copy_construction();

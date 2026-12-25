@@ -21,7 +21,7 @@ MAC = "macos-arm64"
 ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
 CPP_DARWIN_FEATURES = {
-    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 2, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 1, "anonymous_union_defaults": 1, "array_references": 4, "assignment_functions": 4,
+    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 2, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 2, "anonymous_union_defaults": 2, "array_references": 4, "assignment_functions": 4,
     "assignment_lvalues": 5, "assignment_operands": 5, "assignment_order": 6, "atomic_header": 3,
     "base_tail_padding": 1, "bit_header": 2, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 5, "braced_lists": 21,
     "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
@@ -31,7 +31,7 @@ CPP_DARWIN_FEATURES = {
     "constant_evaluation": 5, "constant_namespace_objects": 1, "constant_packs": 2, "constant_static_members": 4, "constant_tables": 2, "constexpr_member_functions": 14,
     "constructor_templates": 8, "conversion_functions": 13, "conversion_templates": 2, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 5,
     "deduced_results": 3, "default_member_initializer_classes": 1, "deleted_functions": 1, "deleting_destructors": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
-    "dependent_template_bases": 2, "dependent_value_parameters": 1, "derived_class_values": 1, "dollar_identifiers": 1, "dynamic_initialization": 1,
+    "dependent_template_bases": 2, "dependent_value_parameters": 2, "derived_class_values": 1, "dollar_identifiers": 1, "dynamic_initialization": 1,
     "dynamic_types": 2, "empty_class_values": 3, "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
     "external_variable_templates": 3, "friend_functions": 2, "function_parameter_packs": 4,
     "function_pointers": 8, "function_references": 1, "function_template_arguments": 3, "function_template_definitions": 22,
@@ -43,7 +43,7 @@ CPP_DARWIN_FEATURES = {
     "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 4, "named_class_specializations": 6, "namespace_class_objects": 7,
     "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 1, "noexcept_operator": 3,
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "outer_specializations": 1, "outside_members": 2, "overload_sets": 1, "parameter_member_types": 3,
-    "partial_template_ids": 4, "pending_signatures": 1, "pointer_constants": 1, "pointer_templates": 1, "qualified_member_access": 1, "qualified_template_types": 3, "range_loops": 12,
+    "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "qualified_member_access": 1, "qualified_template_types": 3, "range_loops": 12,
     "ranges_header": 3, "ratio_header": 1, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "restricted_pointers": 1,
     "result_paths": 1, "retained_class_templates": 10, "returned_lists_and_function_names": 2, "rvalue_references": 34,
     "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 10, "smart_pointers": 2, "source_positions": 1, "specialization_bodies": 7,
@@ -398,8 +398,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 842 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 895 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 846 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 899 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 373
     assert sum(entry["lane"] == "reference" for entry in reference) == 17
     native_ids = [entry["canonical_nodeid"] for entry in native]

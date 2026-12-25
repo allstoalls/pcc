@@ -129,7 +129,7 @@ INVALID = (
     ('template <class T> struct buf { T *p; }; template <class T> int f(buf<T> *b) { return 1; } int g(buf<int> *b) { return f<long>(b); }', 'cpp.no-viable-overload'),
 )
 GAPS = (
-    ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; }', 'cpp.unsupported.class-templates'),
+    ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; } int g(A::In<int> *p) { return f<A>(p); }', 'cpp.unsupported.templates'),
     ('struct A { struct B { typedef int type; }; }; template <class T> int f(typename T::B::type *x) { return *x; } int g(int *p) { return f<A>(p); }', 'cpp.unsupported.templates'),
 )
 

@@ -75,6 +75,22 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('class-templates', 2115718742, r'''
+''' + RECORDER + r'''
+template <class T> struct First { union { T a = 5; long b; }; };
+template <class T> struct Second {
+  int k = 2;
+  union { T a; long b = 7; };
+  Second() {}
+  Second(T x) : a(x) {}
+};
+int cpp_test_entry() {
+  First<int> f;
+  Second<int> s, t(4);
+  printf("%d %ld %d %d\n", f.a, s.b, t.a, s.k + t.k);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'struct S { union { int a = 1; int b = 2; }; };',
@@ -89,7 +105,6 @@ GAPS = (
     ('union U { int a = 5; long b; };', 'cpp.unsupported.classes'),
     ('struct S { union { int a = 5; long b; } u; };', 'cpp.unsupported.classes'),
     ('int f() { union { int a = 5; long b; }; return a; }', 'cpp.unsupported.classes'),
-    ('template <class T> struct S { union { T a = 5; long b; }; }; S<int> s;', 'cpp.unsupported.classes'),
     ('struct S { int n; union { int a = 3; long b; }; }; int f() { S s{1, {5}}; return s.a; }', 'cpp.unsupported.unions'),
 )
 
