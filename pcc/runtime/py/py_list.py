@@ -1629,10 +1629,19 @@ def _list_slice_gc0(lst, lo, hi, step):
         if py_err_occurred() != 0:
             return null()
     bounds = stack_alloc(16)
-    want: int = 4
+    # The room to allocate, by the length at this moment. The list may change
+    # before the copy, which checks the room again.
+    _normalize_delete_slice_scalars(
+        lo_none, hi_none, raw_lo, raw_hi, step_v,
+        atomic_load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, "relaxed"),
+        bounds, ptr_add(bounds, 8),
+    )
+    want: int = _slice_count(load_i64(bounds, 0), load_i64(bounds, 8), step_v)
     out = null()
     done: int = 0
     while done == 0:
+        if want < 4:
+            want = 4
         out = py_list_new(want)
         if ptr_is_null(out):
             return null()
