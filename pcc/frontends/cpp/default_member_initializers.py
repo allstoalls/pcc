@@ -11,6 +11,7 @@ class temporaries, and that of a class member, is bound for each constructor.
 from copy import deepcopy
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.cpp.anonymous_unions import default_variant, field as member_field, is_unnamed
 from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
@@ -77,6 +78,7 @@ def bind(parser, definition):
             tokens = getattr(member, 'default_initializer_tokens', None)
             if tokens is None:
                 continue
+            member = default_variant(member)
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', member.coord),))
             parser.default_initializer_receivers = []
             if is_class_type(member.dtype) or constructed_array(member.dtype) or (
@@ -140,7 +142,7 @@ def array_stores(parser, member, this):
     if constructed(member.dtype):
         return array_member(parser, member, this, {})
     if not bound_anew(member):
-        field = c_ast.StructRef(c_ast.ID(this.c_name, member.coord), '->', c_ast.ID(member.c_name, member.coord), member.coord)
+        field = member_field(c_ast.ID(this.c_name, member.coord), '->', member, member.coord)
         return [zero_array_member(parser, member.dtype, field, member.coord)]
     stores = ArrayList(array_list(parser, member, this)).stores(parser, member, this)
     return [end_statement(parser, c_ast.Compound(stores, member.coord), member.coord)]
@@ -237,7 +239,7 @@ def _scalar_value(parser, member):
 def nonthrowing(parser, member):
     """[except.spec]/7: whether no call of this initializer can throw."""
     from pcc.frontends.cpp.exceptions import calls_nonthrowing
-    node = getattr(member, 'default_initializer_node', None)
+    node = getattr(default_variant(member), 'default_initializer_node', None)
     return node is None or calls_nonthrowing(parser, node)
 
 
@@ -249,6 +251,9 @@ def _clone(member, node, receiver):
 
 def omitted(member, coord):
     """[dcl.init.aggr]/8: the C initializer of a member for which an aggregate's list has no clause."""
+    if is_unnamed(member):
+        variant = default_variant(member)
+        return c_ast.InitList([c_ast.NamedInitializer([c_ast.ID(variant.c_name, coord)], omitted(variant, coord))], coord)
     if is_class_type(member.dtype) or bound_anew(member) or member.default_initializer_receivers:
         unsupported(coord)
     if array_type(member.dtype):

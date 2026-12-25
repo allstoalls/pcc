@@ -63,6 +63,7 @@ class ClassType:
         self.definition = None
         # Fixed by the first declaration's class-key ([dcl.type.elab]/3).
         self.is_union = False
+        self.member_union = False  # The union of a `union { ... };` or `union { ... } a;` in a class.
         self.requested_alignment = 0
         self.empty_base_alignment = 0
         # A class-virt-specifier belongs to this canonical nominal identity,
@@ -923,7 +924,7 @@ def _parse_class_definition(parser, keyword, dtype):
                 symbol.member_alignment = alignment
                 if alignment and bit_field is not None:
                     raise CppDiagnostic("cpp.invalid-alignment", "alignas cannot apply to a bit-field", token.coord)
-                if dtype.is_union and parser._peek().value in ("=", "{"):
+                if dtype.is_union and parser._peek().value in ("=", "{") and not dtype.member_union:
                     _unsupported(parser._peek(), "union default member initializers are not implemented")
                 if parser._peek().value in ("=", "{"):
                     if isinstance(unqualified(member_type), ReferenceType):
@@ -931,7 +932,10 @@ def _parse_class_definition(parser, keyword, dtype):
                                             "the default member initializer of a reference is not implemented",
                                             member.coord)
                     from pcc.frontends.cpp.default_member_initializers import collect
-                    symbol.default_initializer_tokens = collect(parser)
+                    if dtype.is_union:  # The enclosing class binds it (anonymous_unions.py).
+                        symbol.variant_initializer_tokens = collect(parser)
+                    else:
+                        symbol.default_initializer_tokens = collect(parser)
                 prior_data = True
                 if not parser._accept(","):
                     break
@@ -1009,7 +1013,7 @@ def _unnamed_member_class(parser, definition):
         _unsupported(keyword, "unnamed member classes of class templates are not implemented")
     dtype = ClassType("<unnamed>", owner.qualified_name + ("<unnamed>",), keyword.coord,
                       internal_linkage=owner.internal_linkage, declaration_scope=parser.scope)
-    dtype.is_union = keyword.value == "union"
+    dtype.is_union = dtype.member_union = keyword.value == "union"
     dtype.unnamed_ordinal = definition.unnamed_type_count
     definition.unnamed_type_count += 1
     dtype.c_tag = owner.c_tag + "_unnamed_" + str(dtype.unnamed_ordinal)
@@ -1027,6 +1031,9 @@ def _unnamed_member_class(parser, definition):
         declare(parser, definition, nested, keyword)
         parser._expect(";")
         return
+    for member in nested.members:
+        if getattr(member, "variant_initializer_tokens", None) is not None:
+            _unsupported(member, "union default member initializers are not implemented")
     base = qualify_const(dtype) if const else dtype
     while True:
         member, member_type = parser._declarator(base)

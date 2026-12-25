@@ -6,6 +6,11 @@ declared again in the class scope with the path of unnamed objects that leads
 to it. Only the unnamed object is a member for layout, copies and aggregate
 initialization.
 
+One of the members can have a default member initializer ([class.mem]/9),
+which a constructor or an aggregate uses if nothing else initializes the
+union. The unnamed object then counts as a member with such an initializer,
+and `default_variant()` names the member that it initializes.
+
 The union has public non-static data members with trivial special members
 only. An anonymous structure is a GNU extension and is not implemented.
 """
@@ -43,6 +48,22 @@ def declare(parser, definition, union, keyword):
         member.access, member.mutable, member.class_owner = definition.access, symbol.mutable, owner
         member.unnamed_path = (storage,) + unnamed_path(symbol)
         definition.scope.declare(member)
+        tokens = getattr(symbol, "variant_initializer_tokens", None)
+        if tokens is not None:
+            if default_variant(storage) is not storage:
+                raise CppDiagnostic("cpp.invalid-default-member-initializer",
+                                    "two members of one union have a default member initializer", symbol.coord)
+            member.default_initializer_tokens = storage.default_initializer_tokens = tokens
+            storage.default_variant = member
+        if definition.dtype.is_union and default_variant(storage) is not storage or (
+                getattr(symbol, "default_initializer_tokens", None) is not None):
+            raise CppDiagnostic("cpp.unsupported.classes", "a default member initializer in an anonymous union that is "
+                                "itself a member of a union is not implemented", symbol.coord)
+
+
+def default_variant(member):
+    """The member that the default member initializer of `member` initializes."""
+    return getattr(member, "default_variant", member)
 
 
 def unnamed_path(member):
@@ -61,14 +82,16 @@ def initialized_member(member, initializers):
     """The member that a constructor initializes in the place of `member`.
 
     For an unnamed object this is the union member that a mem-initializer
-    names, or None when there is none: such a union is left uninitialized.
+    names, or else the one with a default member initializer. Without any,
+    None: such a union is left uninitialized.
     """
     if not is_unnamed(member):
         return member
     for target in initializers:
         if unnamed_path(target)[:1] == (member,):
             return target
-    return None
+    variant = default_variant(member)
+    return None if variant is member else variant
 
 
 def is_unnamed(member):

@@ -48,6 +48,9 @@ def _constructed_member(member):
     from pcc.frontends.cpp.class_values import trivially_copied
     from pcc.frontends.cpp.default_member_initializers import bound_anew
     from pcc.frontends.cpp.empty_values import empty_value
+    from pcc.frontends.cpp.anonymous_unions import default_variant
+    if default_variant(member) is not member:
+        return _constructed_member(default_variant(member))
     if bound_anew(member) or getattr(member, "default_initializer_receivers", ()):
         return True
     dtype = unqualified(member.dtype)
@@ -103,13 +106,14 @@ def _members(parser, owner, address, clauses, coord):
 
 
 def _member(parser, member, this, clauses, coord):
-    from pcc.frontends.cpp.anonymous_unions import field as member_field
+    from pcc.frontends.cpp.anonymous_unions import default_variant, field as member_field
     from pcc.frontends.cpp.empty_values import element_conversion
     from pcc.frontends.cpp.initializers import _zero_initializer, initialize_element
     field = member_field(c_ast.ID(this.c_name, coord), "->", member, coord)
     without, dtype = clauses.skip_omitted(), unqualified(member.dtype)
     if without and getattr(member, "default_initializer_tokens", None) is not None:
-        return _default(parser, member, this, field, coord)
+        member = default_variant(member)
+        return _default(parser, member, this, member_field(c_ast.ID(this.c_name, coord), "->", member, coord), coord)
     if is_class_type(dtype):
         return class_member(parser, dtype, field, clauses, without, coord)
     if array_type(dtype):

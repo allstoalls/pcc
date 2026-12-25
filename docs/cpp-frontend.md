@@ -963,7 +963,10 @@ variable that is not `const`, a pointer or an array of pointers is diagnosed
 ([tests](../tests/cpp/test_cpp_inline_variables.py)).
 
 A class may have anonymous unions of trivial members (`anonymous_unions.py`).
-Their members belong to the scope of the class. Copy and move members can be
+Their members belong to the scope of the class. One of them can have a default member
+initializer, which a constructor or an aggregate uses if nothing else initializes the union
+([tests](../tests/cpp/test_cpp_anonymous_union_defaults.py)). Such an initializer in a union with a
+name, or in a nested anonymous union, is diagnosed. Copy and move members can be
 defaulted in the class (`defaulted_copies.py`). Anonymous structures are
 diagnosed.
 
@@ -972,7 +975,8 @@ diagnosed.
 A block can declare `constexpr` and `static constexpr` objects of arithmetic,
 enumeration and pointer type with `=` and of class type (`block_constexpr.py`), and `static`
 objects of scalar type with a constant initializer or of trivial class type
-without one (`local_statics.py`). Any other object
+without one (`local_statics.py`). The type can be `auto`, `const auto *` or another placeholder
+type that the initializer completes. Any other object
 with static storage in a block is initialized when control first reaches it
 (`local_static_objects.py`, [tests](../tests/cpp/test_cpp_local_static_objects.py)): one thread
 does it while others wait, a later call tries again if it throws, and the destructor runs at

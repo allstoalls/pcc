@@ -51,7 +51,8 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         raise CppDiagnostic('cpp.invalid-storage-specifier',
                             'multiple storage class specifiers', parser._peek().coord)
     storage = ['static', 'thread_local'] if thread else ['static']
-    dtype = parser._type(storage_specifiers=[keyword])
+    from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead, deduced_type
+    dtype = deduced_type(parser) if placeholder_ahead(parser) else parser._type(storage_specifiers=[keyword])
     if constant:
         dtype = qualify_const(dtype)
     position, names = parser.cursor.position, dict(parser.scope.names)
@@ -118,8 +119,8 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         name.value, 'value', name.coord, dtype=dtype,
         c_name=parser._fresh_projection_name('__pcc_cpp_static_'),
     ))
-    proof = None
     symbol.thread_local = thread
+    proof = None
     if constexpr:
         from pcc.frontends.cpp.block_constexpr import initializer as constant_initializer
         initializer, proof = constant_initializer(parser, dtype, name.coord)
