@@ -1,6 +1,5 @@
 """First-class str search methods: CPython, strict IR, and admitted five-GC gates."""
 from __future__ import annotations
-import ast
 from pathlib import Path
 import re
 import pytest
@@ -9,7 +8,6 @@ from tests.python.owned_regression_support import (
 )
 from tests.python.test_shared_call_binding import _emit
 from tests.owned_ir_validation import verify_ir_text
-from py_class_sources import joined_source_path
 
 ROOT = Path(__file__).resolve().parents[2]
 PROGRAMS = {
@@ -183,69 +181,6 @@ def test_detached_search_native_five_gc(case, python_program_compiler, request,
                          python_program_compiler, mode, explicit_owned_runtime, capfd)
 
 
-def test_string_descriptor_runtime_strict_ir(tmp_path):
-    from pcc.frontends.python.pipeline import compile_python
-    source = joined_source_path(ROOT / 'pcc/runtime/py/py_class.py')
-    tree = ast.parse(source.read_text())
-    functions = {node.name:node for node in tree.body if isinstance(node,ast.FunctionDef)}
-    selected = {name for name in functions if name.startswith(('_str_method_', '_str_type_'))}
-    selected.update(('py_str_getattr','py_str_type_new','_special_bind_attribute',
-                     'py_instance_bind_method','_instance_bind_method_body','_instance_bound_method_entry'))
-    # Preserve the actual changed body and private-helper closure. Other public
-    # ABI calls are declared with the same signatures and resolved by the real
-    # runtime in the later native gate; this test emits and verifies IR only.
-    exports = {}
-    for name,node in functions.items():
-        for decorator in node.decorator_list:
-            if isinstance(decorator,ast.Call) and isinstance(decorator.func,ast.Name) and decorator.func.id=='c_abi_export':
-                exports[name] = decorator.args[0].value
-    aliases = {
-        'py_class_new':'extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)',
-        'py_class_add_method':'extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)',
-        'py_class_write_namespace_slots':'extern("py_class_write_namespace_slots", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)',
-        'py_obj_special_call_slots':'extern("py_obj_special_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)',
-        'py_class_is_str_subclass':'extern("py_class_is_str_subclass", (c_ptr,), c_int64)',
-    }
-    exported={symbol:name for name,symbol in exports.items()}
-    todo=list(selected)
-    while todo:
-        node=functions[todo.pop()]
-        # A helper is in the closure when it is called, passed as a value or
-        # named by its exported address
-        # (``py_func_new_bound(function_addr("pcc_str_member_entry"), ...)``).
-        for reference in ast.walk(node):
-            name=None
-            if isinstance(reference,ast.Name) and isinstance(reference.ctx,ast.Load):
-                name=reference.id
-            elif (isinstance(reference,ast.Call) and isinstance(reference.func,ast.Name)
-                    and reference.func.id=='function_addr' and reference.args
-                    and isinstance(reference.args[0],ast.Constant)):
-                name=exported.get(reference.args[0].value)
-            if name in functions and name not in selected and name not in aliases:
-                selected.add(name);todo.append(name)
-    tree.body=[n for n in tree.body if not isinstance(n,ast.FunctionDef) or n.name in selected]
-    tree.body.extend(ast.parse('\n'.join(name+' = '+value for name,value in aliases.items())).body)
-    scoped=tmp_path/'py_runtime_str_descriptor'/'py'/'str_descriptor.py'
-    scoped.parent.mkdir(parents=True)
-    scoped.write_text(ast.unparse(tree))
-    output=tmp_path/'str_descriptor.ll'
-    compile_python(str(scoped), str(output), backend='self',
-                   emit_llvm_only=True, python_library=True)
-    text=output.read_text()
-    verify_ir_text(text)
-    has_stub = 'strict.nolib.stub' in text
-    assert not has_stub, 'strict runtime stub emitted'
-    assert not re.search(r'\bcall\b[^\n]*@py_cpy_', text)
-    assert re.search(r'^define[^\n]*@py_str_getattr\(ptr[^,]*, ptr[^)]*\)',text,re.M)
-    assert re.search(r'^define[^\n]*@py_str_type_new\(\)',text,re.M)
-    # The method bounds use CPython's method message (py_method_bound_i64).
-    for symbol in ('py_method_bound_i64','py_str_tailmatch_range','pcc_gc_root_copy_lease',
-                   'pcc_gc_take_slot'):
-        assert re.search(r'\bcall\b[^\n]*@'+symbol+r'\(',text),symbol
-    # One collector: py_class takes no pinned slot (d5667304c).
-    assert not re.search(r'\bcall\b[^\n]*@pcc_gc_take_pinned_slot\(',text)
-
-
 @pytest.mark.parametrize('expression', (
     'str.startswith("a")', 'str.endswith("a")', 'str.count("a")',
 ))
@@ -258,11 +193,14 @@ def test_shadowed_str_keeps_ordinary_receiver_lookup(expression):
     assert '@py_obj_getattr(' in text
 
 
-@pytest.mark.parametrize('module, entry', [
-    ('py_class', r'@py_instance_bind_method\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)'),
-    ('py_class_builtin_types', r'@py_str_getattr\(ptr[^,]*, ptr[^)]*\)'),
+@pytest.mark.parametrize('module, entries, called', [
+    ('py_class', (r'py_instance_bind_method\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)',), ()),
+    ('py_class_special', (), ('pcc_gc_root_copy_lease', 'pcc_gc_take_slot')),
+    # The method bounds use CPython's method message (py_method_bound_i64).
+    ('py_class_builtin_types', (r'py_str_getattr\(ptr[^,]*, ptr[^)]*\)', r'py_str_type_new\(\)'),
+     ('py_method_bound_i64', 'py_str_tailmatch_range', 'pcc_gc_take_slot')),
 ])
-def test_full_class_runtime_strict_ir(tmp_path, module, entry):
+def test_full_class_runtime_strict_ir(tmp_path, module, entries, called):
     from pcc.frontends.python.pipeline import compile_python
     output=tmp_path/(module+'.ll')
     compile_python(str(ROOT/'pcc/runtime/py'/(module+'.py')),str(output),
@@ -272,7 +210,12 @@ def test_full_class_runtime_strict_ir(tmp_path, module, entry):
     has_stub='strict.nolib.stub' in text
     has_cpy=bool(re.search(r'\bcall\b[^\n]*@py_cpy_', text))
     assert not has_stub and not has_cpy
-    assert re.search(r'^define[^\n]*'+entry,text,re.M)
+    for entry in entries:
+        assert re.search(r'^define[^\n]*@'+entry,text,re.M),entry
+    for symbol in called:
+        assert re.search(r'\bcall\b[^\n]*@'+symbol+r'\(',text),symbol
+    # One collector: py_class takes no pinned slot (d5667304c).
+    assert not re.search(r'\bcall\b[^\n]*@pcc_gc_take_pinned_slot\(',text)
 
 
 def test_unbound_descriptor_lookup_precedes_operands():

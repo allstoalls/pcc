@@ -55,6 +55,8 @@ class NamespaceMemory(DictMemory):
             'py_class_init_subclass': self.init_subclass,
             # No base here has a metaclass that makes the class instead.
             '_bases_hooked_metaclass': lambda bases: None,
+            # Nor does one come from a C extension.
+            '_has_c_type_base': lambda bases: 0,
             '_ptr_is_class': lambda value: isinstance(value, Object) and value.alive and value.tag == abi.PY_TYPE_CLASS,
             '_ptr_can_have_header': lambda value: isinstance(value, Object) and value.alive,
             # This model is the general slot protocol; the GC0 transaction

@@ -48,8 +48,8 @@ def test_pcc_py_scalar_and_object_constructors_route_through_pcc_gc_alloc():
             "pcc_gc_alloc(120, 10, 0)",
             "pcc_gc_alloc(size, load_i32(cls, 92), 0)",
         ],
-        # weakref: 56 bytes since the referent's cached hash @48 (a5cd28b73).
-        "pcc/runtime/py/py_weakref.py": ["_WEAKREF_BYTES = 56",
+        # weakref: 64 bytes, the referent's cached hash @48 and the owner @56.
+        "pcc/runtime/py/py_weakref.py": ["_WEAKREF_BYTES = 64",
                                          "pcc_gc_alloc(_WEAKREF_BYTES, 21, 0)"],
         # exception: 72 bytes since the instance dict @64.
         "pcc/runtime/py/py_exc_objects.py": ["pcc_gc_alloc(88, 12, 0)"],
