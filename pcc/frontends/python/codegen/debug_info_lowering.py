@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 
 from pcc.ir.compat import ir
+from pcc.frontends.python.builtin_function_values import BUILTIN_SOURCE_FILE
 from pcc.frontends.python.py_ast import Module as AstModule
 
 
@@ -41,14 +42,15 @@ def debug_source_path(module: AstModule, explicit_source_path: str = "") -> str:
     """Use the producer's actual input path, or an original parser span.
 
     Module.name is an import identity without directories or extension; it
-    must never be substituted for a debugger source-file identity.
+    must never be substituted for a debugger source-file identity. The
+    wrappers of builtins that the module uses as values come from no file.
     """
     if explicit_source_path:
         return explicit_source_path
     for statement in module.body:
         span = getattr(statement, "span", None)
         path = getattr(span, "file", "")
-        if path:
+        if path and path != BUILTIN_SOURCE_FILE:
             return path
     return "<module>"
 
