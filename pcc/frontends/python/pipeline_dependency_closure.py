@@ -2783,10 +2783,10 @@ _NAMED_PROVIDER_EDGES = tuple([
     ("ast", "get_source_segment", "re"),
     ("ast", ".unparse", "_ast_unparse"),
     # A tree that compile() gets, or changes for ast.parse(optimize=...).
-    ("ast.", "compile", "_pcc_tree"),
-    ("ast.", "optimize", "_pcc_tree"),
-    ("from ast import", "compile", "_pcc_tree"),
-    ("from ast import", "optimize", "_pcc_tree"),
+    ("ast", "compile", "_pcc_tree"),
+    ("ast", "optimize", "_pcc_tree"),
+    ("_ast", "compile", "_pcc_tree"),
+    ("_ast", "optimize", "_pcc_tree"),
     ("compile", "PyCF_ONLY_AST", "_pcc_tree"),
     ("asyncio", "ssl", "asyncio.sslproto"),
     ("asyncio", "sslproto", "asyncio.sslproto"),
@@ -2961,7 +2961,7 @@ def _named_provider_edges(module_name, source):
 
 def _names_module(source, module):
     package, _dot, name = module.rpartition(".")
-    return module in source or (
+    return _has_word(source, module) or (
         package != "" and "from " + package + " import " in source and _has_word(source, name))
 
 

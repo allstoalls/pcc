@@ -1,6 +1,8 @@
 """threading is a compiled module whose classes a program can subclass."""
 
+import ast
 import re
+from pathlib import Path
 
 import pytest
 
@@ -25,9 +27,59 @@ def test_a_program_using_only_native_objects_compiles_no_provider(tmp_path, sour
 
 def test_a_program_with_threads_compiles_a_small_provider(tmp_path):
     modules = _closure(tmp_path, "import threading\nthreading.Thread(target=print).start()\n")
-    assert {"threading", "_thread"} <= modules
-    # traceback, warnings, functools and weakref bring in the parser and re.
-    assert not {"builtins", "types", "re", "os", "traceback", "warnings", "functools", "weakref"} & modules
+    # The current owned provider registers its after-fork hook through os
+    # and its lazy deprecated methods directly import warnings.
+    assert {"threading", "_thread", "os", "warnings"} <= modules
+    # Do not pull in the unrelated parser, traceback and container providers.
+    assert not {"builtins", "types", "re", "traceback", "functools", "weakref"} & modules
+
+
+def test_threading_os_and_warning_edges_have_source_owners():
+    source = Path(__file__).resolve().parents[2] / "pcc/stdlib/threading.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    # The actual module initialization registers a fork hook when the target
+    # supplies register_at_fork; it is not merely mentioned in a docstring.
+    registration = ast.parse(
+        'if hasattr(_os, "register_at_fork"):\n'
+        '    _os.register_at_fork(after_in_child=_after_fork)\n'
+    ).body[0]
+    assert any(
+        isinstance(node, ast.Import) and any(
+            alias.name == "os" and alias.asname == "_os" for alias in node.names
+        ) for node in tree.body
+    )
+    assert any(ast.dump(node) == ast.dump(registration) for node in tree.body)
+
+    # These local imports are present in the current source even though other
+    # deprecated methods only look in sys.modules. The closure must retain
+    # their provider; this does not certify native warning behavior.
+    for class_name, method_name, replacement in (
+        ("Condition", "notifyAll", "notify_all"),
+        ("Event", "isSet", "is_set"),
+    ):
+        owner, = (node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == class_name)
+        method, = (node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == method_name)
+        assert any(
+            isinstance(node, ast.Import) and any(
+                alias.name == "warnings" and alias.asname is None for alias in node.names
+            ) for node in method.body
+        )
+        calls = [node for node in ast.walk(method) if isinstance(node, ast.Call)]
+        assert any(
+            isinstance(node.func, ast.Attribute) and node.func.attr == "warn"
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "warnings"
+            and len(node.args) >= 2 and isinstance(node.args[1], ast.Name)
+            and node.args[1].id == "DeprecationWarning"
+            for node in calls
+        )
+        # By name or through getattr: the runtime's own condition has the method, not this class's fields.
+        assert any(
+            ast.dump(node.func) in (
+                ast.dump(ast.parse(form, mode="eval").body)
+                for form in ("self." + replacement, "getattr(self, " + repr(replacement) + ")")
+            )
+            for node in calls
+        )
 
 
 PROGRAM = '''\

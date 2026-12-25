@@ -203,8 +203,18 @@ def close_child_handles(handles: c_ptr) -> None:
 @c_abi_export("pcc_windows_process_spawn")
 def spawn(path: c_ptr, argv: c_ptr, envp: c_ptr, child_input: c_ptr,
           child_output: c_ptr, child_error: c_ptr, directory: c_ptr) -> i64:
+    return spawn_with_command(path, argv, envp, child_input, child_output,
+                              child_error, directory, null())
+
+
+@c_abi_export("pcc_windows_process_spawn_with_command")
+def spawn_with_command(path: c_ptr, argv: c_ptr, envp: c_ptr, child_input: c_ptr,
+                       child_output: c_ptr, child_error: c_ptr, directory: c_ptr,
+                       raw_command: c_ptr) -> i64:
+    if not ptr_is_null(raw_command) and shell_application_absolute(path) == 0:
+        return -22
     wide = utf16(path)
-    command = command_line(argv)
+    command = command_line(argv) if ptr_is_null(raw_command) else utf16(raw_command)
     environment = environment_block(envp)
     # NULL keeps the parent's working directory.
     wide_directory = null()
@@ -235,7 +245,8 @@ def spawn(path: c_ptr, argv: c_ptr, envp: c_ptr, child_input: c_ptr,
         store_i8(startup, index, 0)
         index = index + 1
     store_i32(startup, 0, 104)
-    store_i32(startup, 60, 256)
+    # cmd.exe is hidden like CPython shell=True (wShowWindow is zero).
+    store_i32(startup, 60, 256 if ptr_is_null(raw_command) else 257)
     index = 0
     while index < 3:
         store_ptr(handles, index * 8, null())
@@ -406,6 +417,39 @@ def spawn_process_pipe(path: c_ptr, argv: c_ptr, envp: c_ptr,
     return status
 
 
+@c_abi_export("pcc_windows_shell_application_absolute")
+def shell_application_absolute(path: c_ptr) -> i64:
+    # Refuse a relative or device-namespace image at the owned OS boundary,
+    # even if a caller bypasses the Python wrapper. The caller normalizes /.
+    if ptr_is_null(path):
+        return 0
+    size: i64 = length(path)
+    if size < 3:
+        return 0
+    index: i64 = 0
+    while index < size:
+        byte: i64 = load_i8(path, index) & 255
+        if byte < 32 or byte == 34:
+            return 0
+        index = index + 1
+    first: i64 = load_i8(path, 0)
+    if ((65 <= first and first <= 90) or (97 <= first and first <= 122)) \
+            and load_i8(path, 1) == 58 and load_i8(path, 2) == 92:
+        return 1
+    if first != 92 or load_i8(path, 1) != 92:
+        return 0
+    if load_i8(path, 2) == 92:
+        return 0
+    index = 2
+    while index < size and load_i8(path, index) != 92:
+        index = index + 1
+    if index == 3 and (load_i8(path, 2) == 46 or load_i8(path, 2) == 63):
+        return 0
+    if index + 1 >= size or load_i8(path, index + 1) == 92:
+        return 0
+    return 1
+
+
 @c_abi_export("pcc_win_spawn_process_redirect")
 def spawn_process_redirect(path: c_ptr, argv: c_ptr, envp: c_ptr, directory: c_ptr,
                            stdin_fd: i64, stdout_fd: i64, stderr_fd: i64,
@@ -418,6 +462,14 @@ def spawn_process_redirect(path: c_ptr, argv: c_ptr, envp: c_ptr, directory: c_p
             or (stdout_fd >= 0 and ptr_to_int(child_output) == -1)
             or (stderr_fd >= 0 and ptr_to_int(child_error) == -1)):
         return -9  # EBADF: not an open descriptor
+    if flags & 4:
+        if flags != 4 or ptr_is_null(argv):
+            return -22
+        if ptr_is_null(load_ptr(argv, 0)) or ptr_is_null(load_ptr(argv, 8)) \
+                or not ptr_is_null(load_ptr(argv, 16)):
+            return -22
+        return spawn_with_command(path, argv, envp, child_input, child_output,
+                                  child_error, directory, load_ptr(argv, 8))
     return spawn(path, argv, envp, child_input, child_output, child_error, directory)
 
 

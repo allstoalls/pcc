@@ -167,17 +167,22 @@ def test_threadsanitizer_reports_a_race_on_a_pcc_thread(tmp_path):
         #include <stdint.h>
 
         static int64_t shared = 0;
+        /* Relaxed: they make the two loops overlap and order nothing. */
+        static int started = 0, done = 0;
 
         static void *worker(void *arg) {
             (void)arg;
-            for (int i = 0; i < 1000; i++) shared++;
+            __atomic_store_n(&started, 1, __ATOMIC_RELAXED);
+            while (!__atomic_load_n(&done, __ATOMIC_RELAXED)) shared++;
             return 0;
         }
 
         int main(void) {
             PccThreadHandle *t = 0;
             if (pcc_thread_start(&t, worker, 0) != 0) return 1;
+            while (!__atomic_load_n(&started, __ATOMIC_RELAXED)) {}
             for (int i = 0; i < 1000; i++) shared++;
+            __atomic_store_n(&done, 1, __ATOMIC_RELAXED);
             return pcc_thread_join(t, 0) == 0 ? 0 : 4;
         }
         """).lstrip(), encoding="utf-8")

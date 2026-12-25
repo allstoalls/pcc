@@ -1,0 +1,207 @@
+"""Project the ownership mask of a vector call from py_func.py.
+
+``_vector_bind_rest`` fills the words of the formals that got no positional
+argument. It sets the bit of a word that owns its value, the value of a
+keyword. One loop releases those words when the call goes to the binder after
+all, and one in ``_vector_finish_owned`` when the function has returned.
+
+This translator reads from the source which bit the first loop sets, which
+bit and which word the other two take, where each loop starts and how it
+steps. A digest covers everything else in the two functions and in their
+caller. After a change there, review the projection and run this module with
+``--locks``. A mask is a list of its set bits; it has room for them, because
+a frame has at most eight words. ``named`` and ``plain`` stand for what the
+lookup and the signature say, so the theorems hold for every call.
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+from pathlib import Path
+import sys
+
+SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_func.py'
+FUNCTIONS = ('_vector_bind_rest', '_vector_finish_owned', '_vector_call_bound')
+CONSTANTS = ('_VECTOR_FRAME_BYTES', '_VECTOR_FRAME_CAPTURES_SLOT', '_VECTOR_FRAME_ARGS_SLOT')
+
+
+class Unsupported(ValueError):
+    pass
+
+
+def require(ok, what):
+    if not ok:
+        raise Unsupported('unsupported keyword word source: ' + what)
+
+
+def digest(node):
+    return hashlib.sha256(ast.dump(node, include_attributes=False).encode()).hexdigest()
+
+
+def number(node):
+    """A position as a term, over ``index``, ``given`` and numbers."""
+    if isinstance(node, ast.Constant) and type(node.value) is int and node.value >= 0:
+        return str(node.value)
+    if isinstance(node, ast.Name) and node.id in ('index', 'given'):
+        return node.id
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return number(node.left) + ' + ' + number(node.right)
+    raise Unsupported('unsupported keyword word source: position ' + ast.unparse(node))
+
+
+def taken(parent, field):
+    """The term of a position, which the digest then leaves out."""
+    term = number(getattr(parent, field))
+    setattr(parent, field, ast.Constant(0))
+    return term
+
+
+def bit(node):
+    """The position ``p`` of ``1 << p``."""
+    require(isinstance(node, ast.BinOp) and isinstance(node.op, ast.LShift) and ast.unparse(node.left) == '1', 'bit')
+    return taken(node, 'right')
+
+
+def word(node):
+    """The position ``p`` of a frame word."""
+    require(isinstance(node, ast.Call) and ast.unparse(node.func) == 'ptr_add' and len(node.args) == 2, 'word')
+    offset = node.args[1]
+    require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Mult) and isinstance(offset.left, ast.BinOp)
+            and ast.unparse(offset.left.left) == '_VECTOR_FRAME_ARGS_SLOT', 'word offset')
+    return taken(offset.left, 'right')
+
+
+def loop(body, test, position):
+    """The ``position``-th loop with this test, and the term it starts from."""
+    found = [i for i, node in enumerate(body) if isinstance(node, ast.While) and ast.unparse(node.test) == test]
+    require(len(found) > position and found[position] > 0, 'loop while ' + test)
+    before, node = body[found[position] - 1], body[found[position]]
+    require(isinstance(before, (ast.Assign, ast.AnnAssign)) and before.value is not None, 'loop start')
+    target = before.target if isinstance(before, ast.AnnAssign) else before.targets[0]
+    require(ast.unparse(target) == 'index', 'loop index')
+    last = node.body[-1]
+    require(isinstance(last, ast.Assign) and ast.unparse(last.targets[0]) == 'index', 'loop step')
+    return node, taken(before, 'value'), taken(last, 'value')
+
+
+def release(body, test, position):
+    node, start, step = loop(body, test, position)
+    checks = [item for item in node.body if isinstance(item, ast.If)]
+    require(len(checks) == 1 and not checks[0].orelse and len(checks[0].body) == 1, 'release check')
+    check = checks[0].test
+    require(isinstance(check, ast.Compare) and isinstance(check.left, ast.BinOp)
+            and isinstance(check.left.op, ast.BitAnd), 'release test')
+    held = bit(check.left.right)
+    call = checks[0].body[0].value
+    require(isinstance(call, ast.Call) and ast.unparse(call.func) == 'pcc_gc_store_root', 'release store')
+    if isinstance(call.args[0], ast.Name):
+        assigned = [item for item in node.body if isinstance(item, ast.Assign)
+                    and ast.unparse(item.targets[0]) == call.args[0].id]
+        require(len(assigned) == 1, 'released word')
+        return start, step, held, word(assigned[0].value)
+    return start, step, held, word(call.args[0])
+
+
+def project(text=None):
+    tree = ast.parse(SOURCE.read_text(encoding='utf-8') if text is None else text)
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in FUNCTIONS}
+    values = {ast.unparse(node.targets[0]): node.value for node in tree.body
+              if isinstance(node, ast.Assign) and len(node.targets) == 1}
+    require(len(functions) == len(FUNCTIONS), 'functions')
+    for node in functions.values():
+        if ast.get_docstring(node) is not None:
+            node.body = node.body[1:]
+    bind, finish = functions['_vector_bind_rest'].body, functions['_vector_finish_owned'].body
+    filling, start, step = loop(bind, 'index < arity', 0)
+    require(start == 'given', 'first formal to fill')
+    owning = [node for node in ast.walk(filling) if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == 'owned']
+    require(len(owning) == 1 and isinstance(owning[0].value, ast.BinOp)
+            and isinstance(owning[0].value.op, ast.BitOr), 'owned bit')
+    words = values.get('_VECTOR_FRAME_MAX_ARGS')
+    require(isinstance(words, ast.Constant) and type(words.value) is int and 0 < words.value < 64, 'frame words')
+    terms = {
+        'bound': (step, bit(owning[0].value.right)),
+        'refused': release(bind, 'index < arity', 1),
+        'finished': release(finish, 'index < _VECTOR_FRAME_MAX_ARGS', 0),
+        'words': words.value,
+    }
+    locks = {name: digest(node) for name, node in functions.items()}
+    for name in CONSTANTS:
+        require(name in values, name)
+        locks[name] = digest(values[name])
+    return terms, locks
+
+
+LOCKS = {
+    '_vector_finish_owned': 'ba5d6f2b3172af546c02a0f2f9321990a600ac8f18c8cb6bd84fd050b1c99d6a',
+    '_vector_bind_rest': 'f0cb16d0783edec7519ca712e3dbe00bba7d4c93077b9d6a9183d0dd021193c4',
+    '_vector_call_bound': 'f4ce5fc1d89e6fec8f5dd66306f8f39aca731c8c07413a3df3d14c9b3ebb792d',
+    '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
+    '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
+    '_VECTOR_FRAME_ARGS_SLOT': 'dcce64221460ae02ade35eabf689c8afe44d59a36c7cf9a2a9db244a4284ded2',
+}
+
+WALK = '''
+def {name}(owned: list[Nat], index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            if holds(owned, {held}):
+                return [{word}, *{name}(owned, {step}, words - 1)]
+            return {name}(owned, {step}, words - 1)
+
+
+def {name}_from(given: Nat) -> Nat:
+    return {start}
+'''
+
+HEADER = '''"""How a vector call binds keywords and releases them, projected from py_func.py.
+
+Generated by python -m pcc.proof.extract_keyword_words. Do not edit.
+"""
+from __future__ import annotations
+from pcc.proof.prelude import bor
+from pcc.proof.runtime import Bool, Fn, Nat
+
+
+def holds(owned: list[Nat], bit: Nat) -> Bool:
+    match owned:
+        case []:
+            return False
+        case [first, *rest]:
+            return bor(bit == first, holds(rest, bit))
+
+
+def bound(named: Fn[Nat, Bool], plain: Fn[Nat, Bool], index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            if named(index):
+                return [{bit}, *bound(named, plain, {step}, words - 1)]
+            if plain(index):
+                return bound(named, plain, {step}, words - 1)
+            return []
+'''
+
+
+def translate(text=None):
+    terms, locks = project(text)
+    changed = [name for name in locks if locks[name] != LOCKS.get(name)]
+    require(not changed, 'changed control or owner: ' + ', '.join(changed))
+    step, owned = terms['bound']
+    out = [HEADER.format(bit=owned, step=step)]
+    for name in ('refused', 'finished'):
+        start, step, held, released = terms[name]
+        out.append(WALK.format(name=name, start=start, step=step, held=held, word=released))
+    out.append(f'\ndef finished_words() -> Nat:\n    return {terms["words"]}\n')
+    return '\n'.join(out)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--locks']:
+        for name, value in project()[1].items():
+            print(f"    '{name}': '{value}',")
+    else:
+        sys.stdout.write(translate())
