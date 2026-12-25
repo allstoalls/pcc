@@ -9,6 +9,9 @@ import enum
 from . import exceptions
 from . import mixins
 
+# The module is the same in every program (docs/compiler-cache-retention.md).
+__pcc_enum_classes__ = True
+
 class _ContextManagerMixin:
     async def __aenter__(self):
         await self.acquire()
