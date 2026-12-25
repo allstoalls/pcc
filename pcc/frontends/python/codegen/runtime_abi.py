@@ -882,6 +882,11 @@ def _runtime_signatures_part_20():
     "py_compiled_module_register_component": (_I64, [_CSTR, _PTR], False),
     "py_compiled_module_runs_again": (_I64, [_CSTR], False),
     "py_compiled_module_note_file": (_VOID, [_CSTR, _CSTR], False),
+    }
+
+
+def _runtime_signatures_part_21():
+    return {
     "py_main_module_publish": (_I64, [_CSTR], False),
     "py_main_module": (_PYOBJ, [], False),
     "py_main_module_register": (_VOID, [_CSTR, _CSTR, _PTR], False),
@@ -890,11 +895,6 @@ def _runtime_signatures_part_20():
     "py_main_module_package": (_PYOBJ, [], False),
     "py_main_module_describe": (_VOID, [_CSTR], False),
     "py_main_module_relative_import": (_I64, [_I64], False),
-    }
-
-
-def _runtime_signatures_part_21():
-    return {
     "py_compiled_module_import_by_name": (_PYOBJ, [_CSTR], False),
     "py_linked_module_import": (_PYOBJ, [_CSTR], False),
     "py_import_from_error": (_VOID, [_PYOBJ, _CSTR, _CSTR], False),
@@ -993,6 +993,11 @@ def _runtime_signatures_part_22():
     "py_obj_async_iter": (_PYOBJ, [_PYOBJ], False),
     "py_obj_async_next": (_PYOBJ, [_PYOBJ], False),
     "py_asyncio_sleep": (_PYOBJ, [_PYOBJ], False),
+    }
+
+
+def _runtime_signatures_part_23():
+    return {
     "py_continuation_class": (_PYOBJ, [], False),
     "py_continuation_new": (_PYOBJ, [_PTR, _PTR, _PTR], False),
     "py_continuation_new_typed": (_PYOBJ, [_PTR, _PTR, _PTR], False),
@@ -1000,11 +1005,6 @@ def _runtime_signatures_part_22():
     "py_continuation_unmount": (_I64, [_PYOBJ, _PTR, _PTR], False),
     "py_continuation_is_mounted": (_I64, [_PYOBJ], False),
     "py_continuation_resume_pc": (_PTR, [_PYOBJ], False),
-    }
-
-
-def _runtime_signatures_part_23():
-    return {
     "py_continuation_resume_abi": (_I64, [_PYOBJ], False),
     "py_continuation_slot_count": (_I64, [_PYOBJ], False),
     "py_continuation_get_slot": (_PYOBJ, [_PYOBJ, _I64], False),
