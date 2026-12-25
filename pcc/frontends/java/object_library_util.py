@@ -706,6 +706,43 @@ public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, Ser
     public Iterator<E> iterator() { return map.keySet().iterator(); }
 }
 """
+# JDK8u512 Collections.emptyList contract. Both private singleton values
+# have no element storage, publication or mutable element path. The only
+# unchecked conversions below are the retyping of these immutable empty
+# views; user unchecked casts remain unsupported. The ordinary Java static
+# initializer/managed root owner is unchanged.
+SOURCES["java/util/Collections"] = """
+package java.util;
+import java.io.Serializable;
+public final class Collections {
+    private Collections() {}
+    private static final Iterator<?> EMPTY_ITERATOR = new EmptyIterator<Object>();
+    private static final List<?> EMPTY_LIST = new EmptyList<Object>();
+
+    public static final <T> List<T> emptyList() { return (List<T>) EMPTY_LIST; }
+
+    private static final class EmptyIterator<E> implements Iterator<E> {
+        private EmptyIterator() {}
+        public boolean hasNext() { return false; }
+        public E next() { throw new NoSuchElementException(); }
+        public void remove() { throw new IllegalStateException(); }
+    }
+
+    private static final class EmptyList<E> extends AbstractList<E> implements RandomAccess, Serializable {
+        private EmptyList() {}
+        public int size() { return 0; }
+        public boolean isEmpty() { return true; }
+        public boolean contains(Object value) { return false; }
+        public boolean containsAll(Collection<?> other) { return other.isEmpty(); }
+        public Object[] toArray() { return new Object[0]; }
+        public Iterator<E> iterator() { return (Iterator<E>) Collections.EMPTY_ITERATOR; }
+        public E get(int index) { throw new IndexOutOfBoundsException("Index: " + index); }
+        public boolean equals(Object other) { return other instanceof List && ((List<?>) other).isEmpty(); }
+        public int hashCode() { return 1; }
+    }
+}
+"""
+
 SOURCES["java/util/Objects"] = """
 package java.util;
 public final class Objects {
