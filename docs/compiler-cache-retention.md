@@ -104,6 +104,15 @@ stands for a module of the program exactly where it did before. A module with
 star imports also needs the sources they read to be the same. One whose
 definitions another module assigns has results of its own for those names.
 
+After an edit of the compiler no object is found that way, and every module
+goes through the frontend again. On arm64 macOS a worker of the host compiler
+then looks for the object that the same backend made of the same IR, and runs
+the backend only when there is none. The key has the backend's sources, the
+module as the backend receives it, the target and the settings. What is stored
+for this is a reference of about 200 bytes to the kept object, not a second
+copy. The counter `multi_frontend_kept_kernel_hits` of `--profile-json` says
+how many modules a compile took this way.
+
 One file there holds what the texts of all sources say about their imports,
 at most 4096 answers for each compiler and its settings. The passes that find
 a program's modules scan and parse only the sources that are not in it.

@@ -931,6 +931,12 @@ def run_codegen_worker(
                                 direct_module, direct_target, ir_dir, index,
                             )
                             direct_cached_object = direct_object_cache.read(direct_cache_path)
+                            if not direct_cache_path:
+                                from pcc.frontends.python import kernel_objects
+
+                                direct_cached_object = kernel_objects.find(
+                                    direct_module, direct_target, ir_dir, index,
+                                )
                         if direct_cached_object is not None:
                             if worker_timing:
                                 sys.stderr.write(
