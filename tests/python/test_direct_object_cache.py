@@ -51,11 +51,13 @@ def test_settings_of_the_frontend_are_left_to_the_kernel_here_only(monkeypatch):
     assert sorted(set(asked_first) - set(here)) == ["PCC_OWNED_STDLIB_ONLY=1", "PCC_SELF_LINK=cc"]
 
 
-def test_cache_limits_and_test_switches_stay_out_of_the_key(monkeypatch):
+def test_cache_limits_link_caches_and_test_switches_stay_out_of_the_key(monkeypatch):
     before = direct_object_cache._keyed_settings()
     monkeypatch.setenv("PCC_COMPILER_CACHE_HIGH_BYTES", "1")
     monkeypatch.setenv("PCC_CACHE_TOTAL_HIGH_BYTES", "1")
     monkeypatch.setenv("PCC_TEST_NO_NATIVE_PROVISIONING", "1")
+    monkeypatch.setenv("PCC_LIBRARY_LINK_CACHE_DIR", "off")
+    monkeypatch.setenv("PCC_RUNTIME_LINK_CACHE_DIR", "/elsewhere")
     assert direct_object_cache._keyed_settings() == before
 
 
