@@ -42,6 +42,9 @@ import sys as _sys
 
 from pcc.extern import c_int, c_int64, c_obj, c_void, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _disposition = extern("pcc_signal_disposition", (c_int64,), c_int64)
 _set_disposition = extern("pcc_signal_set_disposition", (c_int64, c_int64), c_int64)
 _swap_wakeup_fd = extern("pcc_signal_swap_wakeup_fd", (c_int64,), c_int64)

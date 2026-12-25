@@ -489,7 +489,7 @@ def _statement(block, statement):
         others = []
         for target in statement.targets:
             if isinstance(target, Name):
-                out.append(block.delete(span, target.ident))
+                out.append(block.delete(target.span, target.ident))
             else:
                 others.append(_read(block, target))
         if others:
@@ -926,6 +926,7 @@ def _run_statement(block, statement, rewritten):
     function = FuncDef(
         span=span, name=block.function, args=tuple(args), return_ty=dyn,
         body=rewritten, decorators=(_name(span, "staticmethod"),),
+        source_name=block.class_name,  # it runs as the class body
     )
     bound = []
     for name in collect_scope_bindings((statement,)):

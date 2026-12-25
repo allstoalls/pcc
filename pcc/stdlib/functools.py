@@ -17,6 +17,9 @@ __all__ = ['update_wrapper', 'wraps', 'WRAPPER_ASSIGNMENTS', 'WRAPPER_UPDATES',
            'partial', 'partialmethod', 'singledispatch', 'singledispatchmethod',
            'cached_property', 'Placeholder']
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("cmp_to_key", "reduce")
+
 import weakref  # only its ref, which links nothing
 from abc import get_cache_token
 from threading import RLock, get_ident

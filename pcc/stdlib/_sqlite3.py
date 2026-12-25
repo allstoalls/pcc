@@ -28,6 +28,9 @@ from pcc.unsafe import (
 )
 from weakref import ref as _ref
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _new_bytes = _extern("py_bytes_new", (_c_rawptr, _c_int64), _c_obj)
 _has_buffer = _extern("PyObject_CheckBuffer", (_c_obj,), _c_int)
 _int_to_i64 = _extern("py_int_to_i64", (_c_obj, _c_rawptr), _c_int64)

@@ -1,147 +1,100 @@
-# pcc for Python — Limitations
+# Where a compiled program differs from CPython
 
-> Superseded. This page describes the April 2026 design, which fell back to
-> libpython. pcc now aims to replace CPython, including its standard library and
-> native extensions. See the
-> [replacement contract](compat/pcc1-cpython-replacement-matrix.json) and
-> [package status](compat/package-status.md).
+This page lists what a program compiled by pcc does differently from CPython
+3.15.3, checked on macOS arm64 with host pcc on 2026-12-25. An error is said
+to be one; the rest are results that differ. The files and names of the
+standard library, with the modules that are absent, are in
+[the library's README](../pcc/stdlib/README.md), and native packages in the
+[package status](compat/package-status.md).
 
-Current (2026-04-20). Tracked against
-`docs/plans/python-frontend-plan.md`. Everything here is a deliberate
-scope choice or a known future-phase item, not an accidental bug.
+pcc also goes further than CPython in places, such as the depth of recursion
+that a program may reach. Those are not listed.
 
-## Never planned (out of scope)
+## Parameter annotations are contracts
 
-- `eval` / `exec` / `compile` on user-provided strings at runtime.
-- `__import__` hooks, import-time metaclasses, import finders.
-- Full CPython stdlib replacement — we either compile it natively
-  (typed subset) or fall through to libpython.
-- C extension ABI replacement — pcc does NOT reimplement the CPython
-  C-ext ABI. Third-party `.so` modules load through the same
-  libpython we link against.
-- PEP 703 no-GIL. We inherit CPython's GIL when libpython is linked.
+A value that is not an instance of a parameter's annotated builtin type raises
+TypeError when the function is entered, and an `int` passed to a `float`
+parameter becomes a float ([how-to](python-howto.md#1-run-a-typed-function-fast)).
+CPython runs both calls unchanged. An operator of a `str` or `int` subclass
+whose result is not of the builtin's kind, such as a `__lt__` that returns a
+string, has its result converted.
 
-## Phase 3 (OOP + exceptions) — known gaps
+## Compiled code has no byte code
 
-| Feature | Status |
-|---|---|
-| Class + single inheritance | ✅ |
-| Multiple inheritance (base-declared order) | ✅ |
-| `super().method()` single-step lookup | ✅ |
-| Full C3 linearization for diamond super() | ❌ `mro_super_chain` pending |
-| `isinstance(obj, Cls)` | ✅ |
-| `@property` getter + setter | ✅ |
-| `@staticmethod` | ✅ |
-| `@classmethod` full support | ⚠️ framework in place; blocked on class-variable reads like `Cls.count` |
-| Class-level variable read/write (`Widget.kind`) | ❌ pending |
-| Dunder `__eq__/__ne__/__lt__/__le__/__gt__/__ge__/__add__/__sub__/__mul__/__truediv__/__floordiv__/__mod__/__len__/__getitem__/__call__` | ✅ |
-| Dunder `__iter__` / `__next__` (user-class iteration) | ✅ |
-| Dunder `__hash__` / `__str__` | ❌ pending |
-| `__dunder` name mangling | ❌ pending (`inherit_private_like`) |
-| `type(x)` builtin / `type(x).__name__` | ❌ pending |
-| `try` / `except E:` / `except E as e:` / `else` / `finally` | ✅ |
-| Raising builtin exception with message | ✅ |
-| Bare `raise` (re-raise) | ✅ |
-| `raise X from Y` — `__cause__` chain | ❌ `raise_from` pending |
-| `raise Y` inside `except X:` — `__context__` chain | ❌ `raise_new_in_except` pending |
-| Traceback with frames | ⚠️ runtime has `py_exc_append_frame` but codegen doesn't call it yet |
-| Uncaught exception exit code | ⚠️ inherits whatever C++ runtime decides; needs explicit top-level terminate |
+- A compiled function's code object has no `co_names`, `co_consts` or byte
+  code. `FunctionType` takes it only with the globals of its own module.
+  Assigning another `f.__code__` raises NotImplementedError.
+- In a traceback, compiled frames have carets but no `colno` and
+  `end_colno`. The variables of a compiled function that was left are gone,
+  and `tb_frame.f_back` is None.
+- The runtime's own report of an uncaught exception has no spelling
+  suggestions.
+- `sys._getframe` does not see a generator expression that is inlined into
+  `next()` or `list()`. Under `yield from` and `await`, `f_back` skips the
+  outer generators. `f_locals` is an ordinary dictionary.
+- Debuggers (`bdb`, `pdb`), `profile` and `trace` stop in and count the source
+  that `exec` runs, not compiled functions.
+- `inspect.getclosurevars` raises NotImplementedError.
+- `.pyc` files hold pcc's own code objects, which CPython refuses, as pcc does
+  CPython's.
 
-## Phase 4 (CPython fallback) — known gaps
+## Annotations
 
-| Feature | Status |
-|---|---|
-| `import X` at module scope | ✅ |
-| `import X` inside function body | ✅ |
-| `import X.Y` dotted import (binds top-level `X`) | ✅ |
-| `from X import Y` | ✅ |
-| `import X as Y` / `from X import Y as Z` | ✅ |
-| `module.attr` read | ✅ |
-| `module.attr = val` write | ✅ native builtin modules |
-| Chained attribute read `a.b.c` | ✅ |
-| `module.fn(args)` with 0..3 args (typed scalars) | ✅ |
-| `module.fn(args)` with 4+ args (tuple build) | ✅ |
-| `module.fn(*args)` splat | ❌ pending |
-| `module.fn(**kwargs)` splat | ❌ pending |
-| `cpy_val[k]` subscript read | ✅ |
-| `cpy_val[k] = v` subscript write | ❌ pending |
-| `len(cpy_val)` | ✅ |
-| `for x in cpy_val` (iter protocol) | ✅ |
-| `if cpy_val` truthy check | ✅ |
-| `with cpy_val as var: ...` happy path | ✅ |
-| `with cpy_val as var: ...` exception-exit through `__exit__` | ❌ pending |
-| Decorator on user function (`@lru_cache`) | ❌ pending |
-| Generator function (`yield`) | ❌ pending |
-| Async / `await` | ❌ out of scope for Phase 4 |
+Compiled functions keep their annotations in a program that has code to read
+them (`__annotations__`, `inspect.signature`, `help`). The functions of pcc's
+own library keep theirs only in a module that reads them itself. The signature
+of a compiled dataclass has none.
 
-## Python runtime types — known gaps
+## Namespaces and imports
 
-| Feature | Status |
-|---|---|
-| `int` (arbitrary precision via bignum fallback) | ✅ |
-| `float` (IEEE 754 double) | ✅ |
-| `bool`, `None` singletons | ✅ |
-| `str` (UTF-8, indexing, slicing, `.join/.split/.strip/.replace/.startswith/.endswith/.find`, `len`, `in`) | ✅ |
-| `bytes` literals (`b"..."`) | ❌ no BytesLit AST node; lowered as latin-1 `str` (breaks non-ASCII) |
-| `list[T]` (typed list with append, indexing, slicing, sort) | ⚠️ sort not user-visible via `.sort()` method yet |
-| `dict[K,V]` (insertion-ordered) | ✅ |
-| `set[T]` | ✅ |
-| `tuple` | ✅ |
+- Compiled code does not see a name written through `globals()`, `vars()` or a
+  module's `__dict__` where the compiler knew the name's value. The same holds
+  for a method of another module that `setattr` replaces under a computed name.
+- `del sys.modules[name]` and another import run a linked module again; a C
+  extension with single-phase initialization raises RuntimeError then.
+- What a replaced `builtins.__import__` returns does not matter for a module
+  that is linked.
+- `import *` does not bind every name that its module binds conditionally.
+- `sys.warnoptions` is always empty, and `sys._current_frames` has the calling
+  thread alone.
 
-## CLI / build-system
+## Classes
 
-| Area | Status |
-|---|---|
-| `pcc foo.py -o foo` basic entry | ✅ |
-| `pcc --emit-llvm foo.py -o foo.ll` | ✅ |
-| Multi-file modules (`import mymodule`) | ❌ pending — only stdlib imports tested |
-| Cross-compilation flags | ⚠️ pcc has the framework for C cross-compilation; not validated for Python frontend |
-| Debug info (DWARF) | ❌ pending |
-| `python3-config` auto-link for Phase 4 | ✅ |
+- `complex`, `enumerate`, `filter`, `map`, `reversed`, `super` and `zip` as a
+  base class are compile errors.
+- A class whose fields had to be moved cannot also have a base from a C
+  extension: this raises the lay-out conflict TypeError.
+- `vars(cls)` has another order, and no `__dict__` and `__weakref__`
+  descriptors.
+- `staticmethod` and `classmethod` objects take no attributes.
+- Slot descriptors cannot be replaced or deleted. A metaclass with a non-empty
+  `__slots__` is not supported.
+- `@final` does not set `__final__` on a class.
+- `~True`, where the compiler knows the operand is a bool, gives the right
+  number without the DeprecationWarning, and is a compile error as an argument.
 
-## Known shape-gaps vs CPython semantics
+## Virtual threads
 
-These are cases where pcc's behavior *could* diverge from CPython's —
-call them out if you hit one:
+- An `Event` or `Condition` made through a value (`make = threading.Event;
+  make()`) or from a subclass blocks its carrier thread while it waits. A
+  direct call and an imported name let the carrier run another thread.
 
-- `str(exc)` returns an empty `""` when the exception has no message,
-  but pcc's runtime has no shared empty-PyStrObject singleton yet, so
-  `str(ValueError())` prints `<null>` in pcc output while CPython
-  prints the empty line. Tracked in `py_obj_stubs.c::py_obj_str`.
-- Numerical precision for bignum overflow during arithmetic in untyped
-  code: pcc's phase-2 tagged-int fallback hits overflow and promotes
-  to heap bignum correctly, but `python -c 'print(10**40)'` through
-  pcc hasn't been formally verified yet.
-- Builtin parameter annotations are contracts (see
-  [the how-to](python-howto.md#1-run-a-typed-function-fast)): a value that
-  is not an instance of the annotated builtin type raises TypeError when the
-  function is entered, and an `int` passed to a `float` parameter becomes a
-  float. CPython runs both calls unchanged. An override on a `str` or `int`
-  subclass whose result is not the builtin's kind (a `__lt__` returning a
-  string) is converted to it.
-- `print(f)` on a CPython float may format differently than
-  CPython's `print()` — pcc goes through `py_cpy_to_pcc_str` which
-  uses `PyObject_Str`, so output matches CPython for supported types.
+## Single modules
 
-## Testing surface
-
-Acceptance harness:
-
-```
-tests/py_corpus/
-  phase1/  # 25 typed MVP tests
-  phase2/  # 30 true-semantics tests
-  phase3/  # 45 OOP + exceptions tests
-  phase4/  # 37 CPython fallback tests
-  run_pcc.py  # full end-to-end runner (compile + run + diff)
-```
-
-Current pass rate (2026-04-20):
-
-- phase1: 23/25
-- phase2: 15/30
-- phase3: 31/45
-- phase4: 37/37
-- **total: 106 / 137**
-
-IR-pass suite (`tests/test_ir_passes_*.py`): 884+ passing.
+- `hashlib` has no `ripemd160`, `sm3` and `md5-sha1`, which CPython takes from
+  OpenSSL.
+- `io`: `tell()` of a text file is a plain offset, and the write buffer has
+  4096 bytes.
+- `decimal`: in 100,000 random operations, 55 results of transcendental
+  functions differ from the C version in the last digit.
+- `pyexpat` limits an estimate of what Expat would allocate, and has no
+  `expat_CAPI`. Parsing runs at about 2 MB/s.
+- `xml.etree.ElementTree` has the Python classes, because there is no
+  `_elementtree`; the library's README lists what a program sees of that.
+- `faulthandler` writes neither the C stack nor thread names.
+- `socket` encodes a host name that is not ASCII only in a program that names
+  `idna`, and has no Bluetooth or Hyper-V addresses.
+- `asyncio.tools` and `python -m asyncio` raise ImportError, because they read
+  the memory of another CPython process.
+- On Windows, `subprocess` is a smaller implementation, and `mmap`, `ctypes`,
+  `_multiprocessing`, `winreg`, `_wmi`, `winsound` and `_overlapped` are absent.

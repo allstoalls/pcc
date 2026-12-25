@@ -11,7 +11,9 @@ from pcc.frontends.python.builtin_function_values import (
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
-from pcc.frontends.python.typing_values import COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, VALUE_MODULES
+from pcc.frontends.python.typing_values import (
+    COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, STAR_NAMES, VALUE_MODULES,
+)
 
 
 def _source_class_names(source: str) -> list[str]:
@@ -485,6 +487,53 @@ def _source_typing_value_modules(source: str) -> list[str]:
             if names[local] in VALUE_MODULES and VALUE_MODULES[names[local]] not in found and ('"' + local + '"' in source or "'" + local + "'" in source):
                 found.append(VALUE_MODULES[names[local]])
     return found
+
+
+def _source_reads_typing_module(source: str) -> bool:
+    """Whether ``source`` uses the module typing as a value, or a name of it
+    that typing_values.py leaves to the module: ``getattr(typing, name)``,
+    ``typing.__all__``."""
+    if "typing" not in source:
+        return False
+    text = _source_import_discovery_text(source)
+    modules = _typing_imports(text)[1]
+    if not modules:
+        return False
+    literals = source.splitlines()
+    for number, line in enumerate(text.splitlines()):
+        if line.strip().startswith(("import ", "from ", "del ")):
+            continue
+        for module in modules:
+            at = line.find(module)
+            while at >= 0:
+                end = at + len(module)
+                rest = line[end:].lstrip()
+                if (at > 0 and (line[at - 1].isalnum() or line[at - 1] in "_.")
+                        or rest[:1] == "=" and rest[:2] != "=="
+                        or line[end:end + 1].isalnum() or line[end:end + 1] == "_"):
+                    pass
+                elif rest[:1] == ".":
+                    if _leading_name(rest[1:].lstrip()) not in STAR_NAMES:
+                        return True
+                elif not line[:at].endswith("getattr(") or not _names_literal(literals[number][end:]):
+                    return True
+                at = line.find(module, end)
+    return False
+
+
+def _leading_name(text: str) -> str:
+    end = 0
+    while end < len(text) and (text[end].isalnum() or text[end] == "_"):
+        end += 1
+    return text[:end]
+
+
+def _names_literal(rest: str) -> bool:
+    """Whether ``rest``, what follows ``getattr(typing``, is ``, "Any")`` or
+    the like, which _reads_member finds."""
+    rest = rest.lstrip(", ")
+    return (rest[:1] in ("'", '"') and _leading_name(rest[1:]) in VALUE_MODULES
+            and rest[len(_leading_name(rest[1:])) + 2:].lstrip()[:1] == ")")
 
 
 def _reads_member(source: str, modules, name: str) -> bool:

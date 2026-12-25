@@ -11,6 +11,9 @@ from _expat import (
     ExpatError, _ERRORS, _LAZY, _Dtd, _long, _string, xmlparser as XMLParserType,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 EXPAT_VERSION = "expat_2.11.0"
 version_info = (2, 11, 0)
 native_encoding = "UTF-8"

@@ -2650,6 +2650,10 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
         source, provider, _native_stdlib_root_for_path(source_path) is not None)
 
 
+_TYPING_MODULES = (
+    "_typing", "_typing_aliases", "_typing_collections", "_typing_contexts", "_typing_dicts", "_typing_forms",
+    "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols", "_typing_tuples",
+)
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.
 _UNLINKED_PROVIDER_EDGES = {
@@ -2745,10 +2749,17 @@ _UNLINKED_PROVIDER_EDGES = {
         "unicodedata",
     ),
     "types": ("functools", "_collections_abc"),
+    # Only source that runs reads the module, or a computed getattr.
+    "typing": _TYPING_MODULES + ("_pcc_type_alias", "sys"),
+    "_typing_dicts": ("_pcc_eval", "annotationlib", "builtins"),
+    "_typing_tuples": ("_pcc_eval", "annotationlib", "builtins"),
     "weakref": ("atexit", "copy"),
     "zipapp": ("argparse",),  # its command line
     "zipfile": ("argparse", "py_compile", "runpy"),  # PyZipFile; its command line
     "zipimport": ("importlib",),  # its get_resource_reader
+    "xml.sax": ("builtins", "xml.sax.expatreader"),  # make_parser, which imports by name
+    "xml.sax.saxutils": ("urllib",),  # prepare_input_source, for a source that is no file
+    "xml.sax.xmlreader": ("xml.sax.saxutils",),  # IncrementalParser.parse
     "xmlrpc.server": ("urllib.request",),  # its pages are never those of a module
 }
 
@@ -2779,6 +2790,15 @@ _NAMED_PROVIDER_EDGES = tuple([
         ("typing", "evaluate"), ("typing", "evaluate_forward_ref"), ("typing", "get_type_hints"),
     )
     for target in ("annotationlib", "_pcc_eval", "builtins")
+]) + tuple([
+    ("xml.sax", name, "xml.sax.expatreader") for name in ("make_parser", "parse", "parseString", "expatreader")
+]) + tuple([
+    (provider, name, target)
+    for provider, name, targets in (
+        ("xml.sax.saxutils", "prepare_input_source", ("urllib.parse", "urllib.request")),
+        ("xml.sax.xmlreader", "IncrementalParser", ("urllib.parse", "urllib.request", "xml.sax.saxutils")),
+    )
+    for target in targets
 ]) + (
     ("ast", ".main", "argparse"),
     ("ast", ".dump", "_colorize"),
@@ -2959,6 +2979,11 @@ def _named_provider_edges(module_name, source):
         # A library module that only writes about the other does not use it.
         if used and (_locate_native_stdlib_module_source(module_name) is None or _imports_module(source, provider)):
             found.append(target)
+    if (_imports_module(source, "typing")
+            and (_pipeline_import_scan._source_names_builtin(source, _pipeline_import_scan._EVALUATOR_BUILTINS)
+                 or _pipeline_import_scan._source_reads_typing_module(source))):
+        # The source it runs, or getattr(), can read any name of typing.
+        found.extend(_TYPING_MODULES + ("annotationlib", "sys"))
     return found
 
 

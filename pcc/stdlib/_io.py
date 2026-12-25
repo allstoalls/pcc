@@ -19,6 +19,9 @@ from errno import EAGAIN as _would_block
 from _codecs import lookup
 from pcc.extern import c_int64, c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 DEFAULT_BUFFER_SIZE = 128 * 1024
 
 # The builtins themselves. Importing the builtins module for them would link

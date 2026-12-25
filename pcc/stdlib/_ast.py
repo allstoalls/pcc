@@ -4,6 +4,9 @@ CPython makes them in C (``Python/Python-ast.c``) from the grammar in
 ``Python.asdl``, which their docstrings show. :mod:`ast` publishes them.
 """
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 PyCF_ALLOW_TOP_LEVEL_AWAIT = 0x2000
 PyCF_ONLY_AST = 0x400
 PyCF_TYPE_COMMENTS = 0x1000

@@ -5,6 +5,9 @@ import sys
 from json import scanner
 from pcc.extern import c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("scanstring",)
+
 # A valid document's value, or None: then the decoder below does the work.
 _try_loads = extern("pcc_json_try_loads", (c_obj,), c_obj)
 

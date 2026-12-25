@@ -11,6 +11,9 @@ import _contextvars
 import _thread
 from _py_warnings import _match_filename, _next_external_frame, _is_internal_filename
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # (action, message, category, module, line): ``message`` and ``module`` are
 # None, the exact text or a compiled regular expression.
 filters = [

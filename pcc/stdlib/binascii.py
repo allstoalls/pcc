@@ -5,6 +5,9 @@ A port of Modules/binascii.c, with its results, error messages and limits.
 
 import sys as _sys
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 __all__ = [
     "ASCII85_ALPHABET", "BASE32HEX_ALPHABET", "BASE32_ALPHABET", "BASE64_ALPHABET", "BASE85_ALPHABET",
     "BINHEX_ALPHABET", "CRYPT_ALPHABET", "Error", "Incomplete", "URLSAFE_BASE64_ALPHABET", "UU_ALPHABET",

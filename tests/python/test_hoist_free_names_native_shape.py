@@ -46,7 +46,9 @@ def test_compiled_free_name_analysis_stays_in_closed_world(tmp_path):
     ir = (ir_dir / "pcc_frontends_python_codegen_hoist_free_names.ll").read_text(
         encoding="utf-8"
     )
-    assert not re.search(r"\bcall [^\n]*@py_obj_call\(", ir)
+    # Every entry module ends the program through what threading registered.
+    analysis = re.sub(r"^define internal void @_pcc_py_program_end\(.*?^}", "", ir, flags=re.S | re.M)
+    assert not re.search(r"\bcall [^\n]*@py_obj_call\(", analysis)
     assert "ptr %callback" not in ir
 
 

@@ -17,6 +17,9 @@ from pcc.unsafe import (
     store_ptr as _store_ptr,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 ZSTD_c_compressionLevel = 100
 ZSTD_c_windowLog = 101
 ZSTD_c_hashLog = 102

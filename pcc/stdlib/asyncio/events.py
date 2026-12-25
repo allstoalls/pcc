@@ -1,5 +1,8 @@
 """Event loop and event loop policy."""
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("_get_running_loop", "_set_running_loop", "get_event_loop", "get_running_loop")
+
 # Contains code from https://github.com/MagicStack/uvloop/tree/v0.16.0
 # SPDX-License-Identifier: PSF-2.0 AND (MIT OR Apache-2.0)
 # SPDX-FileCopyrightText: Copyright (c) 2015-2021 MagicStack Inc.  http://magic.io

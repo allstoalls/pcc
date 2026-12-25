@@ -335,7 +335,7 @@ def _hoist_decorated_definition(fd, hoisted_name, decorators, scope_names):
     while index > 0:
         index -= 1
         value = _Call(
-            span=fd.span,
+            span=decorators[index].span,
             ty=_DYN,
             func=_Name(span=fd.span, ty=_DYN, ident=names[index]),
             args=(value,),
@@ -751,7 +751,7 @@ class _HoistLoweringPass:
             "sibling_effective_free_names_calls": 0,
             "sibling_effective_free_names_cache_hits": 0,
         }
-        flattened = lift_nested_classes(ast_module, hoisted_qualnames)
+        flattened = lift_nested_classes(ast_module, hoisted_qualnames, self._outer_class_statements)
         if flattened is not ast_module:
             ast_module = flattened
             setattr(self, "ast_module", ast_module)
@@ -2409,9 +2409,7 @@ class _HoistLoweringPass:
             """Mark generator functions for lazy state-machine lowering."""
             if not body_has_yield(fd.body):
                 return fd
-            if class_name is None:
-                # These are names of the module: a method must not make a
-                # generator of the function that shares its name.
+            if class_name is None:  # a method is not the function of its name
                 generator_func_names.add(fd.name)
             return clone_funcdef(fd, fd.name, fd.args, _DYN, fd.body)
 

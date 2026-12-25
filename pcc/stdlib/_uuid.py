@@ -6,6 +6,9 @@ its version 1 values itself there.
 from pcc.extern import c_obj, c_rawptr, c_void, c_int64, extern
 from pcc.unsafe import stack_alloc
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 has_uuid_generate_time_safe = 0
 has_stable_extractable_node = 0
 

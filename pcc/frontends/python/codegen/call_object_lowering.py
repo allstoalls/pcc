@@ -42,6 +42,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
+from pcc.frontends.python.codegen.class_body_scope import class_frame_follows
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
 from pcc.frontends.python.codegen.builtin_exceptions import (
@@ -1066,7 +1067,7 @@ class CallObjectLoweringMixin:
         source_line = ir.Constant(_CSTR, None)
         line = ir.Constant(_I32, 0)
         carets = ir.Constant(_I64, 0)
-        if self._stands_for_c_code():
+        if self._stands_for_c_code() or class_frame_follows(self):
             span = None
         if span is not None:
             function_name = self._pooled_cstr_ptr(self._traceback_func_name(), ".tb.func")

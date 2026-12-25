@@ -29,6 +29,9 @@ from operator import index as _index
 
 from pcc.extern import c_int64, c_obj, extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _mappingproxy = type(type.__dict__)
 
 MAGIC = 20230612

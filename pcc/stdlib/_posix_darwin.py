@@ -4,6 +4,9 @@ from pcc.unsafe import load_i32, load_i64, load_i8, stack_alloc, strlen
 
 import _posixcall as _k
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 NODEV = -1
 O_ACCMODE = 3
 O_APPEND = 8

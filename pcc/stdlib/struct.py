@@ -8,6 +8,9 @@ Unsupported shapes fail before producing partial bytes.
 """
 from __future__ import annotations
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("_clearcache", "calcsize", "iter_unpack", "pack", "pack_into", "unpack", "unpack_from")
+
 try:
     from pcc.stdlib._pcc_float_bits import _bits_to_float16, _bits_to_float32, _bits_to_float64, _float16_to_bits, _float32_to_bits, _float64_to_bits
 except ImportError:

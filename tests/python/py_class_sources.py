@@ -1,4 +1,4 @@
-"""The five py_class runtime modules, read as one source.
+"""The six py_class runtime modules, read as one source.
 
 A test that models or inspects class functions finds them by name; which of
 the modules holds a function does not matter to it.
@@ -11,6 +11,7 @@ from pathlib import Path
 RUNTIME_PY = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
 PY_CLASS_MODULES = (
     "py_class", "py_class_members", "py_class_create", "py_class_special", "py_class_builtin_types",
+    "py_class_bases",
 )
 _EXTERN = re.compile(r"^(\w+) = extern\(")
 _CONSTANT = re.compile(r"^(\w+) = ")
@@ -56,7 +57,7 @@ def _joined_runtime():
 
 
 def joined_source_path(path):
-    """``path``, or for the repository's py_class.py a file with all five
+    """``path``, or for the repository's py_class.py a file with all the
     modules. That file is for reading: it does not compile as one module."""
     if Path(path).resolve() != RUNTIME_PY / "py_class.py":
         return path

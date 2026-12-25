@@ -19,7 +19,7 @@ export graph and records on each base class the names a subclass may bind
 
 ``exec`` of a source that is known only when the program runs can subclass
 any class and bind any name. So can a source file that a loader or an import
-runs (pipeline_import_links.py).
+runs (pipeline_import_links.py), and an assignment to ``__bases__``.
 
 ``class Both(first, second)`` over values, and ``type(name, bases, {})``, put
 two classes together that the program's text does not relate. Either can
@@ -329,7 +329,7 @@ def subclass_rows(raw_mod, module_name: str, aliases: dict, library: bool, sourc
 
 def needs_class_graph(src_path: str) -> bool:
     """Whether a program of one module makes a class over a base that its text
-    does not name. Only a compile with a class graph guards against that one."""
+    does not name, or gives one other bases. Only a compile with a class graph guards against that one."""
     try:
         with open(src_path, "r", encoding="utf-8") as file:
             source = file.read()
@@ -343,7 +343,10 @@ def needs_class_graph(src_path: str) -> bool:
     for stmt in raw_mod.body:
         if type(stmt) is _ClassDef:
             known.add(stmt.name)
-    for _module, name, paths, _bound, _shadows in subclass_rows(raw_mod, "", {}, False, source):
+    from pcc.frontends.python.pipeline_closed_world import _closed_world_raw_module_attribute_writes
+
+    for _module, name, paths, _bound, _shadows in _closed_world_raw_module_attribute_writes(
+            raw_mod, "", False, False, source)[2]:
         if name in ("", MAYBE):
             return True
         for path in paths:

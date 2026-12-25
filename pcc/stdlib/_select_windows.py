@@ -5,6 +5,9 @@ from pcc.unsafe import (
     free as _free, load_i32 as _load_i32, malloc as _malloc, ptr_is_null as _ptr_is_null, store_i32 as _store_i32,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _SET_SIZE = 512  # FD_SETSIZE
 _READABLE = 1 | 8 | 16   # POLLIN; a closed or failed connection reads too
 _WRITABLE = 4            # POLLOUT

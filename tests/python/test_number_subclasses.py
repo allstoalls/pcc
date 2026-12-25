@@ -32,7 +32,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.frontends.python.codegen.unary_call_lowering import (
+from tests.python.builtin_type_members import (
     NATIVE_COMPLEX_TYPE_MEMBERS,
     NATIVE_FLOAT_TYPE_MEMBERS,
     NATIVE_INT_TYPE_MEMBERS,

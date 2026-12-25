@@ -8,6 +8,9 @@ from _hash_blocks import (
     scrypt_mix as _scrypt_mix, start as _start,
 )
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 _GIL_MINSIZE = 2048
 
 openssl_md_meth_names = frozenset(_ALGORITHMS) | {"blake2b", "blake2s"}

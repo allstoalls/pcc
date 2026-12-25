@@ -236,7 +236,9 @@ class TokenizerIter:
         error = SyntaxError("unexpected EOF in multi-line statement")
         error.filename = self._filename
         error.lineno = self._lineno
-        error.offset = len(self._text.encode("utf-8"))     # bytes, as in CPython
+        # CPython's buffer holds the lines since the token began, and nothing
+        # between tokens. It counts bytes.
+        error.offset = len(self._text.encode("utf-8")) if self._start >= 0 else 0
         error.end_lineno = self._lineno
         raise error
 

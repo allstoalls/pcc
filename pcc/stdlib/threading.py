@@ -29,6 +29,9 @@ from time import monotonic as _time
 from pcc.extern import c_int64, c_obj, c_ptr, extern
 from pcc.stdlib import _structseq
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = ("excepthook",)
+
 __all__ = ['get_ident', 'active_count', 'Condition', 'current_thread',
            'enumerate', 'main_thread', 'TIMEOUT_MAX',
            'Event', 'Lock', 'RLock', 'Semaphore', 'BoundedSemaphore', 'Thread',

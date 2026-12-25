@@ -1,4 +1,4 @@
-"""py_class.py and the four modules split off it stay one unit.
+"""py_class.py and the modules beside it stay one unit.
 
 Runtime modules cannot import each other: a function of another module is an
 extern declaration and a shared constant is written out again. These checks

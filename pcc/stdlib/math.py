@@ -16,6 +16,9 @@ from __future__ import annotations
 from pcc.extern import extern, c_double, c_int, c_int64, c_obj, c_ptr, c_str
 from pcc.unsafe import f64_bits, load_i32, stack_alloc
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 # Owned binary64 routines (pcc/runtime/py/freestanding_libc_numeric.py).
 sqrt_c: "extern" = extern("sqrt", (c_double,), c_double)
 pow_c: "extern" = extern("pow", (c_double, c_double), c_double)

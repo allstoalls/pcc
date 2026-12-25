@@ -22,6 +22,9 @@ from _pcc_type_alias import GenericAlias as _GenericAlias
 from pcc.extern import c_obj, c_rawptr, extern
 from pcc.unsafe import abi_constant, ptr_to_int, store_i8
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 __all__ = ["array", "ArrayType", "typecodes"]
 
 # The bytes of a bytes or bytearray object.

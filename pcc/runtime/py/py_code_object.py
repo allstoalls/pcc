@@ -387,25 +387,46 @@ def py_func_set_code(func, code) -> int:
     return 0
 
 
-@c_abi_export("py_func_globals")
-def py_func_globals(func):
-    """NEW ``func.__globals__``: its module's namespace. NULL without an
-    exception for a function that no definition made."""
-    descriptor = py_func_definition(func)
-    if ptr_is_null(descriptor) != 0:
-        return null()
-    namespace = py_module_attrs_dict(load_ptr(descriptor, CODE_MODULE), 1)
-    if ptr_is_null(namespace) == 0:
-        py_incref(namespace)
-    return namespace
-
-
 def _is_source_function(descriptor) -> int:
     """Whether it is a wrapper of _pcc_eval, which runs source text."""
     module = load_ptr(descriptor, CODE_PUBLIC_MODULE)
     if ptr_is_null(module) != 0 or strcmp(module, cstr("_pcc_eval")) != 0:
         return 0
     return 1 if strcmp(load_ptr(descriptor, CODE_NAME), cstr("function")) == 0 else 0
+
+
+def _source_member(descriptor, captures, name):
+    """NEW attribute ``name`` of what the evaluator keeps of a function of
+    source text: the one variable of its wrapper."""
+    held = py_tuple_get(captures, 0)
+    first: int = load_i64(load_ptr(descriptor, CODE_CAPTURED), 16)
+    record = py_tuple_get(held, first >> 1)
+    py_decref(held)
+    if _tag(record) == PY_TYPE_LIST:
+        variable = record
+        record = py_list_get(variable, 0)
+        py_decref(variable)
+    member = py_obj_getattr(record, name)
+    py_decref(record)
+    return member
+
+
+@c_abi_export("py_func_globals")
+def py_func_globals(func):
+    """NEW ``func.__globals__``: its module's namespace, or the one that
+    source text runs in. NULL without an exception for a function that no
+    definition made."""
+    descriptor = py_func_definition(func)
+    if ptr_is_null(descriptor) != 0:
+        return null()
+    if _is_source_function(descriptor) != 0:
+        captures = pcc_gc_load_ptr(func, ptr_add(func, _FUNC_CAPTURES))
+        if _tag(captures) == PY_TYPE_TUPLE and py_tuple_len(captures) == 2:
+            return _source_member(descriptor, captures, cstr("global_names"))
+    namespace = py_module_attrs_dict(load_ptr(descriptor, CODE_MODULE), 1)
+    if ptr_is_null(namespace) == 0:
+        py_incref(namespace)
+    return namespace
 
 
 @c_abi_export("py_func_closure")
@@ -423,19 +444,9 @@ def py_func_closure(func):
         none = global_load_ptr("py_None")
         py_incref(none)
         return none
-    held = py_tuple_get(captures, 0)
     if _is_source_function(descriptor) != 0:
-        # Its one variable is what the evaluator keeps of the function.
-        first: int = load_i64(load_ptr(descriptor, CODE_CAPTURED), 16)
-        record = py_tuple_get(held, first >> 1)
-        py_decref(held)
-        if _tag(record) == PY_TYPE_LIST:
-            variable = record
-            record = py_list_get(variable, 0)
-            py_decref(variable)
-        cells = py_obj_getattr(record, cstr("closure"))
-        py_decref(record)
-        return cells
+        return _source_member(descriptor, captures, cstr("closure"))
+    held = py_tuple_get(captures, 0)
     cells = py_tuple_new(count)
     index: int = 0
     while ptr_is_null(cells) == 0 and index < count:

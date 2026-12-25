@@ -3414,6 +3414,8 @@ class UserFunctionLoweringMixin:
             if doc is None:
                 static_words = None
         code = code_descriptor_pointer(self, fd, qualname, captured)
+        # Only a function of the module can be a builtin function.
+        function_name = qualname if label == "function" else ""
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3432,7 +3434,7 @@ class UserFunctionLoweringMixin:
                         emit_static_aggregate_descriptor(self, static_words, "func.sig"),
                         code,
                         doc if doc is not None else ir.Constant(_CSTR, None),
-                        ir.Constant(_I64, function_header_flags(self, fd)),
+                        ir.Constant(_I64, function_header_flags(self, fd, function_name)),
                         cache, self._as_gc_ptr(output),
                     ],
                     name=self._fresh(label + ".construction.status"),
@@ -3531,7 +3533,7 @@ class UserFunctionLoweringMixin:
             )
             self._cpy_operand_cleanup_block = self._try_err_block
             current = self.builder.load(output, name=self._fresh(label + ".current"))
-            emit_function_auto_park_role(self, fd, current)
+            emit_function_auto_park_role(self, fd, current, function_name)
             if cache_gv is not None:
                 self.builder.call(self.runtime["py_incref"], [current])
                 self.builder.store(current, cache_gv)
@@ -3778,8 +3780,10 @@ class UserFunctionLoweringMixin:
                 borrowed_values.add(index)
         fn_obj = self._emit_native_func_value(name, name, fn, ())
         self._set_decorated_function_annotate(fn_obj, ast_func_def)
+        definition_span = self.module.source_span
         for index in reversed(range(len(decorators))):
             dec = decorators[index]
+            self.module.source_span = dec.span
             if index in factories:
                 decorator_callable = factories[index]
                 apply_args = self.builder.call(
@@ -3831,6 +3835,7 @@ class UserFunctionLoweringMixin:
                 ),
                 kwargs=(),
             )
+        self.module.source_span = definition_span
         return fn_obj
 
     def _emit_decorated_user_function_call(

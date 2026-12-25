@@ -358,6 +358,7 @@ py_os_error_new = extern("py_os_error_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_file_type_kind = extern("py_file_type_kind", (c_ptr,), c_int64)
+py_func_definition = extern("py_func_definition", (c_ptr,), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -2338,9 +2339,27 @@ def _library_c_type(cls, name):
         if is_tagged_int(value) == 0 and load_i32(value, 8) == PY_TYPE_STR and strcmp(py_str_utf8(value), module) == 0:
             same = 1
         py_decref(value)
+    if same != 0 and strcmp(module, cstr("datetime")) == 0:
+        # _pydatetime.py's classes say they are datetime's.
+        same = _defined_in_datetime(attrs, found)
     if same != 0:
         return full
     return name
+
+
+def _defined_in_datetime(attrs, found) -> int:
+    """Whether __repr__ of the class with the namespace ``attrs`` is compiled
+    from datetime.py. ``found`` is an empty scratch word."""
+    store_ptr(found, 0, null())
+    if pcc_dict_get_name_bytes(attrs, cstr("__repr__"), 8, found) != 1:
+        return 1
+    value = load_ptr(found, 0)
+    definition = py_func_definition(value)
+    here: int = 1
+    if ptr_is_null(definition) == 0 and strcmp(load_ptr(definition, 0), cstr("datetime")) != 0:
+        here = 0
+    py_decref(value)
+    return here
 
 
 def _obj_type_name_cstr(o):
@@ -6124,6 +6143,9 @@ def _builtin_type_special(o, name):
         return null()
     kind: int = _type_special_kind(name)
     if kind == 0:
+        return null()
+    if tag != PY_TYPE_FUNC and tag != PY_TYPE_WEAKREF and strcmp(name, cstr("__call__")) == 0:
+        # Every class has a __call__, bound to itself, from type.
         return null()
     if (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE and tag != PY_TYPE_DICT and tag != PY_TYPE_SET
             and tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY

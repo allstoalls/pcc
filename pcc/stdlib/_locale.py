@@ -6,6 +6,9 @@ from operator import index as _index
 
 from pcc.extern import c_int64 as _c_int64, c_obj as _c_obj, extern as _extern
 
+# CPython has these functions in C.
+__pcc_builtin_functions__ = True
+
 if _sys.platform == "darwin":
     from _locale_darwin import *
     from _locale_darwin import _compare, _conventions, _language_info, _set, _transform
