@@ -8,6 +8,7 @@ lowering and object emission. Existing provenance receipts remain authoritative.
 import os
 import json
 import sys
+import time
 from pathlib import Path
 from pcc.backend.self_backend_target_match import (
     is_x86_64_linux_triple, require_self_backend_target, target_os_name,
@@ -635,6 +636,89 @@ def _manifest_matches_config(receipt: dict, runtime_dir: str, target: str, confi
     return not _manifest_configuration_mismatch_reason(receipt, runtime_dir, target, config)
 
 
+_VERIFIED_SCHEMA = "pcc.verified-runtime-archive.v1"
+_VERIFIED_SUFFIX = ".verified"
+# A file written while its timestamp still equals an earlier write's would keep
+# its state. Only what was already this old before the check is recorded.
+_SETTLED_NS = 2_000_000_000
+
+
+def _file_states(paths: list) -> list:
+    """Each path with its file's inode, size and write and change times."""
+    lines = []
+    for path in paths:
+        state = os.stat(path)
+        lines.append(",".join([str(value) for value in (
+            state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns)]) + "\t" + path)
+    return lines
+
+
+def _verifier_files() -> list:
+    """The files that decide what the check answers for given contents."""
+    if sys.implementation.name == "cpython":
+        from pcc.backend import ar
+        from pcc.tools import runtime_archive_provenance
+
+        return [os.path.realpath(__file__), os.path.realpath(str(ar.__file__)),
+                os.path.realpath(str(runtime_archive_provenance.__file__))]
+    launched = str(sys.executable or "")
+    return [launched] if os.path.isabs(launched) else []
+
+
+def _verified_manifest(archive: str, runtime_dir: str) -> dict:
+    """``verify_runtime_archive_manifest``, but unchanged files are not read again.
+
+    Every compile in a checkout asks this of the archive's 220 members and the
+    source of each. After a check that passed, the state of every file it read
+    is recorded beside the archive. While all of them are the same, the
+    manifest is what it was. Any other state, and a record that cannot be
+    read, makes the check run again.
+    """
+    from pcc.tools.runtime_archive_provenance import (
+        capi_inventory_path_for_archive, manifest_path_for_archive, verify_runtime_archive_manifest,
+    )
+
+    record = archive + _VERIFIED_SUFFIX
+    manifest_path = str(manifest_path_for_archive(Path(archive)))
+    root = os.path.realpath(runtime_dir)
+    verifier = _verifier_files()
+    header = "\t".join([_VERIFIED_SCHEMA, sys.implementation.name, root] + verifier)
+    if verifier:
+        try:
+            with open(record, encoding="utf-8") as stream:
+                lines = stream.read().split("\n")
+            if (len(lines) > 2 and lines[0] == header and lines[-1] == "end"
+                    and lines[1:-1] == _file_states([line.split("\t")[1] for line in lines[1:-1]])):
+                with open(manifest_path, encoding="utf-8") as stream:
+                    return json.loads(stream.read())
+        except (OSError, ValueError, IndexError):
+            pass
+    started = int(time.time()) * 1_000_000_000
+    manifest = verify_runtime_archive_manifest(Path(archive), runtime_root=Path(runtime_dir))
+    if verifier:
+        try:
+            paths = verifier + [archive, manifest_path, str(capi_inventory_path_for_archive(Path(archive)))]
+            for member in manifest["members"]:
+                source = str(member["source"]).split("/")
+                paths.append(os.path.join(root, *source[2:]))
+            _record_verified(record, header, paths, started)
+        except (OSError, KeyError, TypeError, AttributeError):
+            pass  # such as an archive in a directory that cannot be written
+    return manifest
+
+
+def _record_verified(record: str, header: str, paths: list, started: int) -> None:
+    lines = _file_states(paths)
+    for line in lines:
+        fields = line.split("\t")[0].split(",")
+        if max(int(fields[2]), int(fields[3])) > started - _SETTLED_NS:
+            return
+    temporary = record + "." + str(os.getpid()) + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as stream:
+        stream.write("\n".join([header] + lines + ["end"]))
+    os.replace(temporary, record)
+
+
 def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: str = "",
                           wheel_matches=None, explicit_archive: str | None = None) -> str:
     """Reuse only a source/codegen/target/configuration-matched owned archive."""
@@ -682,7 +766,7 @@ def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: st
                 with open(candidate + ".provenance.json", encoding="utf-8") as stream:
                     receipt = json.loads(stream.read())
             else:
-                receipt = verify_runtime_archive_manifest(Path(candidate), runtime_root=Path(runtime_dir))
+                receipt = _verified_manifest(candidate, runtime_dir)
             mismatch = _manifest_configuration_mismatch_reason(receipt, runtime_dir, target, config)
             if not mismatch and not installed:
                 mismatch = manifest_codegen_staleness_reason(receipt)
