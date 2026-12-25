@@ -143,6 +143,28 @@ def _is_test(source, position, end):
             or source.endswith(("os.name == '", 'os.name == "'), 0, position))
 
 
+def _is_deletion(line, alias):
+    """Whether the statement ``del os, sys`` only unbinds the name."""
+    if not line.startswith("del "):
+        return False
+    for item in line[4:].split("#", 1)[0].split(","):
+        if item.strip() == alias:
+            return True
+    return False
+
+
+def _is_no_use(source, position, end):
+    """Whether a library module has the word in a comment, in a name such as
+    ``/etc/os-release`` or in a class that binds it to itself, ``os = os``."""
+    if source.startswith(("-", "/"), end):
+        return True
+    alias = source[position:end]
+    before = source[source.rfind("\n", 0, position) + 1:position]
+    if before.strip() == alias + " =" and (end == len(source) or source[end] in " \n"):
+        return True
+    return "#" in before and "'" not in before and '"' not in before
+
+
 def _quoted_words(source):
     """The words that are whole strings in the text."""
     words = []
@@ -183,7 +205,11 @@ def _names_of(source, library):
                 elif library and _is_test(source, position, end):
                     pass
                 elif end < len(source) and source[end] == ".":
-                    used.append(_word_at(source, end + 1))
+                    name = _word_at(source, end + 1)
+                    if not library or name != "__file__":
+                        used.append(name)
+                elif _is_deletion(line, alias) or library and _is_no_use(source, position, end):
+                    pass
                 elif not (_is_import(source, position) or source.startswith(" as ", end)):
                     return None
             position = source.find(alias, end)
