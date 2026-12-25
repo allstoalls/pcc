@@ -922,6 +922,37 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
     else:
         assert gate.run(args)['status'] == 'PASS'
         assert len(admitted) == len(executions) == 1
+        if not shard:
+            # The admitted compiler fixture is inert. Reporting must take place
+            # after the existing guard timing and never on an existing cancellation.
+            real_observer = gate.print_failed_tests
+            for primary in (TimeoutError("original guard"), KeyboardInterrupt(), SystemExit(7)):
+                os.environ.clear()
+                clock = [10.0]
+                calls = []
+                args.out = tmp_path / type(primary).__name__
+
+                def fail_guard(directory, *unused, **options):
+                    clock[0] += 2.0
+                    (directory / "result.json").write_text("{}")
+                    (directory / "live.jsonl").write_text("null\n")
+                    raise primary
+
+                def observe(path):
+                    calls.append(path)
+                    clock[0] += 20.0
+                    real_observer(path)
+
+                monkeypatch.setattr(gate, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+                monkeypatch.setattr(gate, "run_guarded", fail_guard)
+                monkeypatch.setattr(gate, "print_failed_tests", observe)
+                with pytest.raises(type(primary)) as error:
+                    gate.run(args)
+                assert error.value is primary
+                retained = json.loads((args.out / "receipt.json").read_text())
+                assert retained["status"] == "FAIL" and retained["guard_elapsed_s"] == 2.0
+                assert retained["guard_result_sha256"] == gate.digest(args.out / "pytest/result.json")
+                assert len(calls) == (1 if isinstance(primary, Exception) else 0)
 
 
 @pytest.mark.parametrize("policy", ("marker", "pressure", "prior"))

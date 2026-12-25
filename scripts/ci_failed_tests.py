@@ -8,32 +8,51 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import stat
 
 LIMIT = 60
+MAX_BYTES = 16 * 1024 * 1024
+MAX_LINE_BYTES = 1024 * 1024
 
 
 def failed_tests(live_report: Path) -> list[str]:
-    """One line for each failed phase that ``pytest_live_report`` recorded."""
+    """Observe the first LIMIT+1 distinct failed phases; never read unbounded logs."""
     failed = {}
-    for line in live_report.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue  # The writer was stopped inside its last line.
-        if row.get("event") not in ("report", "subtest", "collection") or row["outcome"] != "failed":
-            continue
-        reason = (row.get("longrepr") or "").strip().splitlines()[-1:]
-        failed.setdefault((row["nodeid"], row.get("when", "collection")), reason[0] if reason else "")
+    if not stat.S_ISREG(live_report.lstat().st_mode):
+        raise ValueError("not a regular report")
+    remaining = MAX_BYTES
+    with live_report.open("rb") as stream:
+        while len(failed) <= LIMIT:
+            line = stream.readline(min(MAX_LINE_BYTES, remaining) + 1)
+            if not line:
+                break
+            if len(line) > min(MAX_LINE_BYTES, remaining) or not line.endswith(b"\n"):
+                raise ValueError("incomplete or oversized report")
+            remaining -= len(line)
+            row = json.loads(line.decode("utf-8"))
+            if not isinstance(row, dict):
+                raise ValueError("invalid report row")
+            if row.get("event") not in ("report", "subtest", "collection") or row["outcome"] != "failed":
+                continue
+            nodeid, when, reason = row["nodeid"], row.get("when", "collection"), row.get("longrepr")
+            if not isinstance(nodeid, str) or not isinstance(when, str) or when not in (
+                    "setup", "call", "teardown", "collection") or reason is not None and not isinstance(reason, str):
+                raise ValueError("invalid failed phase")
+            last = (reason or "").strip().splitlines()[-1:]
+            failed.setdefault((nodeid, when), last[0] if last else "")
     return [f"FAILED {nodeid[:300]} [{when}] {reason[:200]}" for (nodeid, when), reason in failed.items()]
 
 
 def print_failed_tests(live_report: Path) -> None:
-    """Never replaces the failure that the caller reports."""
+    """Never replaces the failure that the caller reports with a diagnostic fault."""
     try:
         lines = failed_tests(live_report)
-    except (OSError, KeyError, TypeError) as error:
-        print(f"no list of failed tests: {type(error).__name__}", flush=True)
-        return
-    print(f"{len(lines)} failed test phases in {live_report.parent.name}", flush=True)
-    for line in lines[:LIMIT]:
-        print(line, flush=True)
+        count = f"more than {LIMIT}" if len(lines) > LIMIT else str(len(lines))
+        print(f"{count} failed test phases in {live_report.parent.name}", flush=True)
+        for line in lines[:LIMIT]:
+            print(line, flush=True)
+    except Exception as error:
+        try:
+            print(f"no list of failed tests: {type(error).__name__}", flush=True)
+        except Exception:
+            pass

@@ -656,10 +656,11 @@ def run(args):
             except BaseException:
                 pass
         started = time.monotonic()
+        guard_failed = False
         try:
             run_guarded(directory, args.marker, env, args.platform, partition=partition)
-        except BaseException:
-            print_failed_tests(reports / "live.jsonl")
+        except Exception:
+            guard_failed = True
             raise
         finally:
             receipt["guard_elapsed_s"] = time.monotonic() - started
@@ -681,6 +682,8 @@ def run(args):
                            command, TIMEOUTS[args.marker], args.platform, timing_fresh)
                 except BaseException:
                     pass
+            if guard_failed:
+                print_failed_tests(reports / "live.jsonl")
         if partition == "pressure":
             require(json.loads((reports / "receipt.json").read_text())["status"] == "PASS",
                     "the pressure owner did not finish its own checks")
