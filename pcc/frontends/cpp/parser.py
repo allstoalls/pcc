@@ -438,7 +438,7 @@ class CppParser:
     def _declarations(self, namespace_body=False, single=False):
         from pcc.frontends.cpp.explicit_instantiations import (
             ahead as explicit_instantiation_ahead,
-            class_declaration_ahead as class_instantiation_declaration_ahead,
+            declaration_ahead as instantiation_declaration_ahead,
         )
         from pcc.frontends.cpp.outside_members import (
             define_function as define_specialization_function, function_ahead as specialization_function_ahead,
@@ -476,7 +476,7 @@ class CppParser:
             elif value == "template" and explicit_instantiation_ahead(self):
                 from pcc.frontends.cpp.explicit_instantiations import parse as parse_instantiation
                 parse_instantiation(self)
-            elif value == "extern" and class_instantiation_declaration_ahead(self):
+            elif value == "extern" and instantiation_declaration_ahead(self):
                 from pcc.frontends.cpp.explicit_instantiations import parse_declaration
                 parse_declaration(self)
             elif value == "template":
@@ -1747,14 +1747,14 @@ class CppParser:
         virtual_specifier = member_constexpr = thread_specifier = None
         attributes = []
         from pcc.frontends.cpp.retained_templates import declaration_ahead, definition_ahead
-        from pcc.frontends.cpp.retained_member_templates import ahead as retained_member_ahead
+        from pcc.frontends.cpp.retained_member_templates import ahead as retained_member_ahead, outside_ahead
         variant, self.pack_variant = self.pack_variant, None
         retained = variant is not None or bool(template_parameters) and (
             noreturn or retained_member_ahead(self, member_definition, template_parameters)
             if member_definition is not None else noreturn or self.outside_member is not None
             or declaration_scope is not None and declaration_scope.kind in ("namespace", "friend")
             and (declaration_scope.kind == "friend" or definition_ahead(self, template_parameters)
-                 or declaration_ahead(self, template_parameters)))
+                 or declaration_ahead(self, template_parameters) or outside_ahead(self, template_parameters)))
         while (self._peek().value in ("extern", "static", "__attribute__")
                or self._peek().value == "constexpr" and (
                    retained or member_definition is not None or not template_parameters and (

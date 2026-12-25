@@ -143,7 +143,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         if not depth:
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
-                      "auto", "try", "throw", "noexcept", "volatile", "static_assert", "<=>")
+                      "auto", "try", "throw", "noexcept", "volatile", "static_assert", "<=>", "static", "thread_local")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if condition_declaration_ahead(tokens, index) or deduces_class(parser, tokens, index):
@@ -250,7 +250,15 @@ def class_result_ahead(parser, index):
 
 
 def _signature_ahead(parser, parameters):
-    """Where the declarator of this function template ends, and what it contains."""
+    """Where the declarator of this function template ends, and what it contains. None if it names a member."""
+    index, specifiers, opening = declarator_ahead(parser, parameters)
+    named_member = specifiers is not None and "operator" not in specifiers and (
+        parser.cursor.tokens[opening - 2].value in (":", "::"))
+    return index, None if named_member else specifiers
+
+
+def declarator_ahead(parser, parameters):
+    """The same for any function template, with the place of the `(` before its parameters."""
     from pcc.frontends.cpp.operators import name_end
     from pcc.frontends.cpp.retained_types import ahead as retained_type_ahead, arguments_end
     from pcc.frontends.cpp.template_defaults import named_symbol, names_template
@@ -298,7 +306,7 @@ def _signature_ahead(parser, parameters):
         elif value == "operator" and opening is None and not depth:
             index = name_end(tokens, index)
             if tokens[index].value != "(":
-                return index, None  # an allocation or conversion function
+                return index, None, None  # an allocation or conversion function
             specifiers.add(value)
             opening, depth = index, 1
         elif opening is None:
@@ -307,6 +315,8 @@ def _signature_ahead(parser, parameters):
             specifiers.add("parameter reference")
         elif value in ("&", "&&"):
             specifiers.add("reference")
+            if value == "&&" and tokens[index - 1].value in names:
+                specifiers.add("forwarding reference")
             if tokens[index - 1].value == "(" and depth > 1:
                 specifiers.add("array reference")
         elif value == "noexcept" and closed and not depth:
@@ -332,12 +342,12 @@ def _signature_ahead(parser, parameters):
         if depth > 1 and value == "(" and tokens[index + 1].value == "*" and not closed:
             specifiers.add("callback")
         index += 1
-    if (opening is None or "[" in specifiers or "operator" not in specifiers and (
-            tokens[opening - 1].kind != "ID" or tokens[opening - 2].value in (":", "::"))):
-        return index, None
+    if (opening is None or "[" in specifiers
+            or "operator" not in specifiers and tokens[opening - 1].kind != "ID"):
+        return index, None, None
     if _declared_here(parser, tokens[opening - 1].value, parameters):
         specifiers.add("redeclaration")
-    return index, specifiers
+    return index, specifiers, opening
 
 
 def _unnamed(tokens, end, names):

@@ -365,7 +365,7 @@ def _constant_class_initializer(parser, owner, coord):
     require_usable(selected, coord, object_type=owner)
     bindings = getattr(selected, "constexpr_member_initializers", None)
     if (not selected.constexpr or bindings is None or len(bindings) != len(definition.members)
-            or definition.destructor is not None):
+            or definition.calls_destructor()):
         raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                             "constant construction needs a proven constructor and trivial destruction", coord)
     args = expand(parser, selected, args, coord)

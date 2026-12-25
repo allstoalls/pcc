@@ -156,7 +156,7 @@ def trivial_special_members(dtype, derived=False):
     definition = plain.definition
     if definition is None:
         return False
-    return (not definition.constructors.overloads and definition.destructor is None
+    return (not definition.constructors.overloads and not definition.calls_destructor()
             and not definition.dynamic
             and (derived or not definition.bases)
             and all([trivial_special_members(specifier.dtype, True) for specifier in definition.bases])
@@ -214,6 +214,7 @@ class ClassDefinition:
         self.unnamed_type_count = 0
         self.constructors = Symbol(dtype.name, "function", dtype.coord)
         self.destructor = None
+        self.trivial_destructor = False  # A public `~C() = default;` that destroys nothing.
         # Virtual members in declaration order: the table entry order.
         self.virtual_functions = []
         # The BaseSpecifiers of the direct bases (base_graph.py).
@@ -281,6 +282,10 @@ class ClassDefinition:
         symbol.unnamed_object = True
         symbol.access, symbol.mutable, symbol.class_owner = self.access, False, self.dtype
         self.members.append(symbol)
+
+    def calls_destructor(self):
+        """Whether this class declares a destructor that is not trivial ([class.dtor]/6) or not usable everywhere."""
+        return self.destructor is not None and not self.trivial_destructor
 
     def finish(self):
         from pcc.frontends.cpp.member_initialization import require_declared_constructor

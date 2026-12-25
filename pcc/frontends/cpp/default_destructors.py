@@ -55,6 +55,8 @@ def bind_definition(definition):
     symbol.destructor_trivial = not (getattr(symbol, "method_virtual", False) or any(
         requires_destruction(part.dtype) for part in (*definition.bases, *definition.members)))
     symbol.destructor_deleted = _member_deletion(definition)
+    definition.trivial_destructor = (symbol.destructor_trivial and not symbol.destructor_deleted
+                                     and symbol.access == 'public')
 
 
 def _member_deletion(definition):

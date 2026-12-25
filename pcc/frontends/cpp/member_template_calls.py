@@ -92,6 +92,7 @@ def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
                            parameters=(object_pointer_type(method),) + method.parameters)
         candidate.neutral_object = getattr(method, 'method_static', False)
         candidate.template_origin = method.template_origin
+        candidate.explicitly_specialized = getattr(method, 'explicitly_specialized', False)
         candidate.variadic = method.variadic
         candidate.member_origin = method
         candidate.deleted = getattr(method, 'deleted', False)
@@ -158,6 +159,9 @@ def call(parser, group, receiver, arguments, coord, *, explicit=None, named=Fals
         parser.lowered.select(selected, lambda at: request_selected(parser, selected, at))
     elif selected.template_origin is not None and not parser.unevaluated_depth:
         selected = request_selected(parser, selected, coord)
+    if parser.unevaluated_depth:
+        from pcc.frontends.cpp.exceptions import declare_nonthrowing
+        declare_nonthrowing(parser, selected)
     single = single_overload(group, selected, coord)
     if is_static:
         return call_static_member(parser, single, actuals, coord,

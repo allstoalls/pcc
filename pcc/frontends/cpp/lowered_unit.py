@@ -230,7 +230,7 @@ def temporaries(parser):
              if isinstance(declaration, c_ast.Decl)}
     for symbol in parser.full_expression.objects.values() if parser.full_expression is not None else []:
         # [basic.types]/10: a literal type has a trivial destructor.
-        if unqualified(symbol.dtype).definition.destructor is None:
+        if not unqualified(symbol.dtype).definition.calls_destructor():
             found[symbol.c_name] = parser._decl(symbol.c_name, symbol.dtype, symbol.coord)
     return found
 

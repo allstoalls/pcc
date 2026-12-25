@@ -180,7 +180,8 @@ instantiations are weak definitions. So is a member that is defined after its cl
 and says `inline` in the class, at the definition or at both
 ([tests](../tests/cpp/test_cpp_inline_members_after_class.py)). A unit emits only those that it calls or
 whose address it needs, so a header adds no reference to what its unused inline
-functions call. An explicit instantiation is always emitted. A branch of an
+functions call. An explicit instantiation is always emitted. `extern template int f<int>(int);`
+is accepted, and a unit still defines the specializations that it uses. A branch of an
 `if` statement that a constant condition never takes is checked, but it is not
 emitted unless a label leads into it. A call in a dead operand of `?:`, `&&` or
 `||` still needs a definition. The
@@ -395,6 +396,15 @@ add default template arguments. Diagnosed are a member of a class template with 
 member function defined as defaulted after its class, a constexpr one that the class only
 declares, and the mere declaration of an explicitly specialized member
 ([tests](../tests/cpp/test_cpp_outside_members.py)).
+
+A member template of an ordinary class can be declared in the class, also with
+`noexcept` or a dependent type, and defined after it. `template <> int C::f<int>(int)`
+declares or defines one specialization, and `template int C::f(long);` instantiates one
+([tests](../tests/cpp/test_cpp_member_template_definitions.py)). The same for a member
+template of a class template's specialization, for constructors and inside the class is
+diagnosed. Templates can have static and `thread_local` locals, one object for each
+specialization. A public `~C() = default;` that destroys nothing leaves a class trivially
+copyable and literal ([tests](../tests/cpp/test_cpp_trivial_destructors.py)).
 
 A class can have class templates as members, also unions, templates with a pack and partial
 specializations. A member of a class template is a template of its own for each specialization of

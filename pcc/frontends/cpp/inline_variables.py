@@ -148,7 +148,7 @@ def _gap_in(error):
 def _evaluable(dtype):
     """[basic.types]/10: a literal type has a trivial destructor."""
     definition = unqualified(dtype).definition
-    return definition is not None and definition.destructor is None
+    return definition is not None and not definition.calls_destructor()
 
 
 def _modeled_object(parser, dtype, coord):
@@ -157,7 +157,7 @@ def _modeled_object(parser, dtype, coord):
     from pcc.frontends.cpp.objects import braced_clauses, static_element
     owner = unqualified(dtype)
     require_complete(dtype, coord)
-    if owner.is_union or owner.definition.destructor is not None:
+    if owner.is_union or owner.definition.calls_destructor():
         _gap("a constant object of this class type is not implemented", coord)
     token = parser._peek()
     if token.value not in ("=", "{", "("):
@@ -190,7 +190,7 @@ def constant_construction(parser, dtype, coord):
     errors in it and the constexpr constructors that have no modeled values.
     """
     definition = unqualified(dtype).definition
-    if definition.destructor is not None or not any(
+    if definition.calls_destructor() or not any(
             getattr(constructor, "constexpr", False) for constructor in definition.constructors.overloads):
         return None
     cursor = parser.cursor

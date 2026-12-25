@@ -35,7 +35,7 @@ def trivially_copied(dtype):
         return False
     definition = owner.definition
     if (not definition.members and not definition.bases or definition.dynamic
-            or definition.destructor is not None
+            or definition.calls_destructor()
             or getattr(owner, "template_origin", None) is not None
             and getattr(owner, "instantiation", None) is None):
         return False

@@ -102,7 +102,6 @@ STATIC_GAP = 'cpp.unsupported.static-initialization-analysis'
 DEFERRED = (
     ('inline-constructor', 'struct S{S(){static int n=0;}};int f(){S s;return 0;}', STATIC_GAP),
     ('inline-destructor', 'struct S{~S(){static int n=0;}};int f(){S s;return 0;}', STATIC_GAP),
-    ('function-template', 'template<class T>int f(T x){static int n=0;return n;}', STATIC_GAP),
     ('reordered-storage', 'void f(){int static n=42;}', 'cpp.unsupported.syntax'),
 )
 
