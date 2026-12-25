@@ -321,6 +321,53 @@ def test_automatic_scan_is_bounded_and_persists_cursor(tmp_path: Path):
     assert terminal["completed_entries"] == 4
 
 
+def _worker_object(root: Path, shard: str, size: int, used_ns: int) -> Path:
+    entry = root / "direct" / shard / (shard + "0" * 62 + ".pco")
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_bytes(b"o" * size)
+    _write_used(entry, used_ns)
+    return entry
+
+
+def _graph(root: Path, index: int, size: int, used_ns: int) -> Path:
+    entry = root / "frontend-ir" / "module-actions" / _digest(index)
+    action = entry / "actions" / "aa" / _digest(index)
+    action.mkdir(parents=True)
+    (action / "artifact.bin").write_bytes(b"a" * size)
+    (entry / "state.json").write_text("{}", encoding="utf-8")
+    _write_used(entry, used_ns)
+    return entry
+
+
+def test_a_scan_in_steps_sees_every_kind_of_entry(tmp_path: Path):
+    """``direct`` sorts between the shards ``dd`` and ``e0`` of the root, so a
+    cursor that compared paths would skip the shards on one side of it."""
+    entries = [_frontend_entry(tmp_path, 1, 8, _NOW_NS), _graph(tmp_path, 2, 8, _NOW_NS)]
+    for shard in ("01", "dd", "e0", "ff"):
+        entries.append(_worker_object(tmp_path, shard, 8, _NOW_NS))
+        entries.append(_object_entry(tmp_path, int(shard, 16) << 248, 8, _NOW_NS))
+    policy = _policy(high=10_000, low=9_000, scan_limit=1)
+
+    for step in range(len(entries) + 1):
+        report = retention.maintain_cache(tmp_path, policy=policy, automatic=True, now_ns=_NOW_NS + step)
+
+    assert report["index_complete"] is True
+    state = json.loads((tmp_path / ".pcc-cache-retention" / "state.json").read_text())
+    assert sorted(state["entries"]) == sorted(entry.relative_to(tmp_path).as_posix() for entry in entries)
+
+
+def test_program_graphs_count_and_the_oldest_goes_as_a_whole(tmp_path: Path):
+    old = _graph(tmp_path, 1, 100, _NOW_NS - 2 * _DAY_NS)
+    new = _graph(tmp_path, 2, 100, _NOW_NS - _DAY_NS)
+    unfinished = _graph(tmp_path, 3, 100, _NOW_NS - 3 * _DAY_NS)
+    (unfinished / "state.json").unlink()
+
+    report = retention.maintain_cache(tmp_path, policy=_policy(high=150, low=120), now_ns=_NOW_NS)
+
+    assert report["victims"] == [old.relative_to(tmp_path).as_posix()]
+    assert not old.exists() and new.is_dir() and unfinished.is_dir()
+
+
 def test_recent_marker_refreshes_an_older_persisted_index_row(tmp_path: Path):
     refreshed = _object_entry(tmp_path, 110, 20, _NOW_NS - 20 * _DAY_NS)
     victim = _object_entry(tmp_path, 111, 20, _NOW_NS - 10 * _DAY_NS)

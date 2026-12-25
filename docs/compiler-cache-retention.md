@@ -1,7 +1,9 @@
 # Compiler cache retention
 
 The Python frontend IR cache and self-backend object cache share one bounded
-lifecycle. Repository bootstraps normally use
+lifecycle. So do the objects that codegen workers keep in the `direct`
+directory of the object cache, and the graphs of modules in
+`frontend-ir/module-actions`, each of which is one entry. Repository bootstraps normally use
 `build/bootstrap-pytest-object-cache`; installed compilers default to
 `~/.cache/pcc/self-backend-object-cache`. The cache remains content-addressed;
 retention metadata never participates in compiler output keys.
@@ -11,8 +13,11 @@ Default policy:
 - prune when completed entries exceed 10 GiB;
 - continue toward an 8 GiB low-water mark;
 - expire entries unused for more than 30 days;
-- scan at most 512 entries per automatic maintenance pass;
+- scan at most 2048 entries per automatic maintenance pass;
 - run automatic maintenance at most once every five minutes per cache root.
+
+A compile asks for automatic maintenance when its codegen workers have
+finished, whether they made objects or found them.
 
 Successful cache use writes an explicit `.pcc-last-used` marker. Filesystem
 atime is not used. Readers hold adjacent leases owned by the calling compiler
@@ -59,13 +64,23 @@ Configuration is shared by repository and per-user roots:
 | `PCC_COMPILER_CACHE_HIGH_BYTES` | `10737418240` | Combined high-water mark. |
 | `PCC_COMPILER_CACHE_LOW_BYTES` | `8589934592` | Target after a size-triggered prune. |
 | `PCC_COMPILER_CACHE_MAX_UNUSED_DAYS` | `30` | Explicit unused-age limit. |
-| `PCC_COMPILER_CACHE_SCAN_LIMIT` | `512` | Maximum entries inspected by one automatic pass. |
+| `PCC_COMPILER_CACHE_SCAN_LIMIT` | `2048` | Maximum entries inspected by one automatic pass. |
 | `PCC_COMPILER_CACHE_AUTO_INTERVAL_SECONDS` | `300` | Minimum interval between automatic passes. |
 
 CLI policy flags override these values for one status/prune invocation. A sole
 recent entry larger than the high-water mark is retained to avoid an immediate
 publish/prune loop; expired entries remain eligible. The current publisher's
 entry is always explicitly protected during automatic maintenance.
+
+## What makes a worker's object stale
+
+An object in `direct` is used again when the module's indexed IR, the target,
+the `PCC_` settings that can change it and the sources of its emitter are the
+same. On Darwin arm64 those sources are what that emitter can load, read from
+the import statements, so an edit of the x86-64, ELF or PE backend costs no
+object. An edit of a Python frontend file costs only the objects of modules
+whose IR it changes. Settings for linking, tests and cache limits are not in
+the key.
 
 ## Module objects
 
