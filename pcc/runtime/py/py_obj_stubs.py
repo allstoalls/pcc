@@ -182,7 +182,8 @@ py_instance_getattr = extern("py_instance_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_iterable_ask_length = extern("py_iterable_ask_length", (c_ptr,), c_int64)
+py_list_extend_items = extern("py_list_extend_items", (c_ptr, c_ptr), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
@@ -1353,11 +1354,13 @@ def _buffer_object_fill(slots, mutable: int) -> int:
         else:
             py_raise_type_named_error(cstr("cannot convert '"), load_ptr(source, 0), cstr("' object to bytes"))
         return -1
+    if mutable == 0 and py_iterable_ask_length(source) != 0:
+        return -1
     # The items go into a list, which the sequence path converts.
     store_ptr(leaf, 0, py_list_new(0))
     if _buffer_adopt(slots, _BUFFER_LEAF) != 0:
         return -1
-    py_list_extend(load_ptr(leaf, 0), load_ptr(item, 0))
+    py_list_extend_items(load_ptr(leaf, 0), load_ptr(item, 0))
     if py_err_occurred() != 0:
         return -1
     _buffer_drop(slots, _BUFFER_ITEM)

@@ -105,7 +105,8 @@ class ListBuiltinLoweringMixin:
                         suffix_args=(ir.Constant(_I64, 0),), span=expr.span,
                     )
                     self._slot_call_runtime_call(
-                        "py_list_extend", (sequence, source), span=expr.span,
+                        "py_list_extend_items" if tuple_result else "py_list_extend",
+                        (sequence, source), span=expr.span,
                     )
                     if tuple_result:
                         self._slot_call_runtime_call(
