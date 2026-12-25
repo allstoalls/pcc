@@ -29,8 +29,8 @@ _UNCHANGED = (
     "heapq", "hmac", "html/__init__", "html/entities", "html/parser", "http/__init__", "http/client",
     "http/cookiejar", "http/cookies", "http/server", "imaplib", "io", "json/__main__", "json/tool",
     "keyword", "locale", "logging/config", "lzma", "mailbox", "mimetypes", "netrc", "nturl2path", "numbers",
-    "opcode", "optparse", "pdb", "pickletools", "pkgutil", "platform", "poplib", "pprint", "profile",
-    "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
+    "opcode", "optparse", "pdb", "pickletools", "pkgutil", "platform", "plistlib", "poplib", "pprint",
+    "profile", "profiling/__init__", "profiling/tracing/__init__", "profiling/tracing/__main__",
     "profiling/tracing/_utils", "pstats", "pty", "py_compile", "pyclbr", "pydoc", "pydoc_data/__init__",
     "pydoc_data/module_docs", "pydoc_data/topics", "quopri", "reprlib", "rlcompleter", "sched", "secrets",
     "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket", "socketserver", "ssl",
@@ -39,11 +39,10 @@ _UNCHANGED = (
     "tty", "types", "urllib/error", "urllib/parse", "urllib/request", "urllib/response",
     "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser", "wsgiref/__init__",
     "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types", "wsgiref/util",
-    "wsgiref/validate", "xml/parsers/__init__", "xml/parsers/expat", "xmlrpc/__init__", "xmlrpc/client",
-    "xmlrpc/server", "zipapp", "zipimport",
+    "wsgiref/validate", "xmlrpc/__init__", "xmlrpc/client", "xmlrpc/server", "zipapp", "zipimport",
 ) + tuple(sorted(
     path.relative_to(_STDLIB).with_suffix("").as_posix()
-    for folder in ("multiprocessing",)
+    for folder in ("multiprocessing", "xml")
     for path in (_STDLIB / folder).rglob("*.py")))
 
 _PROGRAMS = {
