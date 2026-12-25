@@ -11,7 +11,9 @@ from pcc.frontends.python.compiled_module_imports import (
     compiled_module_import_targets_in_globals,
     missing_compiled_module_imports_message,
 )
-from pcc.frontends.python.library_imports import bind_program_modules, is_settled, library_imports
+from pcc.frontends.python.library_imports import (
+    bind_program_modules, is_settled, library_imports, modules_without_extension,
+)
 from pcc.frontends.python.module_inputs import ProgramNames
 from pcc.frontends.python.pipeline_closed_world import _closed_world_boxed_int_functions, _closed_world_object_globals
 from pcc.frontends.python.pipeline_exports import module_export_view
@@ -442,12 +444,12 @@ def run_codegen_worker(
                 )
             ast_module = parsed_modules[index]
             publish_worker_resource("ast:" + str(index))
+            imports = library_imports(module_name, src_paths[index])
             needs_native_extension_exports = module_imports_native_extension(
                 ast_module,
-                native_modules=program_names,
+                native_modules=modules_without_extension(imports, program_names),
                 ir_scaffold_mode=ir_scaffold_mode,
             )
-            imports = library_imports(module_name, src_paths[index])
             external_for_this = {}
             for owner_name, exports in native_exports.items():
                 if owner_name != module_name and not is_settled(imports, owner_name):
