@@ -43,6 +43,8 @@ class BufferModel:
         self.failure = failure
         self.persistent_token = persistent_token
         self.before_cas = None
+        self.long_format = 0
+        self.managed = {}
         self.write_observer = None
         self.namespace = dict(
             i64=int, c_ptr=int,
@@ -81,6 +83,8 @@ class BufferModel:
             pcc_py_gc_minor_graph_lock=lambda: self.lock(1),
             pcc_py_gc_minor_graph_unlock=lambda: self.lock(-1),
             pcc_platform_abort=lambda: pytest.fail("unexpected runtime abort"),
+            py_memoryview_format=lambda view: self.long_format or view + abi.PYMEMORYVIEWOBJECT_FORMAT_OFFSET,
+            pcc_capi_managed_buffer_exporter=lambda base: self.managed.get(base, 0),
             _runtime_error=lambda message: self.errors.append(("runtime", message)),
             _value_error=lambda message: self.errors.append(("value", message)),
             _type_error=lambda message: self.errors.append(("type", message)),
@@ -96,7 +100,7 @@ class BufferModel:
             self.namespace["pcc_gc_memoryview_initialize_owned_buffer"] = lambda *args: 0
         load_functions(
             RUNTIME / "py_capi_buffer_runtime.py",
-            {"pcc_PyMemoryView_GET_BUFFER", "pcc_memoryview_free_owned_buffer"},
+            {"pcc_PyMemoryView_GET_BUFFER", "pcc_PyMemoryView_GET_BASE", "pcc_memoryview_free_owned_buffer"},
             self.namespace,
         )
         load_functions(
@@ -360,5 +364,29 @@ def test_other_collectors_keep_refresh_contract_without_gc3_metadata(backend):
     assert model.load(buffer, 56) == model.load(buffer, 48) + 8
     assert model.get_public() == buffer  # Existing cached-address refresh contract.
     assert not model.registered and not any(model.leases.values())
+    model.dispose(buffer)
+    model.assert_no_resources()
+
+
+@pytest.mark.parametrize("base_first", (False, True))
+def test_the_record_names_the_exporter_of_a_managed_buffer(base_first):
+    """obj is the object that exported the memory, not the capsule that keeps its
+    Py_buffer, and format is the whole text, whichever accessor ran last."""
+    model = BufferModel()
+    model.managed[model.EXPORTER] = 7000
+    model.long_format = 8000
+    base = model.namespace["pcc_PyMemoryView_GET_BASE"]
+    if base_first:
+        assert base(model.OUTER) == 7000
+    buffer = model.get_public()
+    for _again in range(2):
+        assert (model.load(buffer, 8), model.load(buffer, 40)) == (7000, 8000)
+        assert base(model.OUTER) == 7000
+    # A base without a managed buffer is the exporter itself.
+    model.managed.clear()
+    model.long_format = 0
+    assert base(model.OUTER) == model.EXPORTER
+    assert model.load(buffer, 8) == model.EXPORTER
+    assert model.load(buffer, 40) == model.OUTER + abi.PYMEMORYVIEWOBJECT_FORMAT_OFFSET
     model.dispose(buffer)
     model.assert_no_resources()

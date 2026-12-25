@@ -24,6 +24,10 @@ Owned surface (stable C ABI names):
   PyMemoryView_Check,
   PyMemoryView_FromObject, PyMemoryView_FromMemory
 
+py_memoryview_new takes the views of extension objects from
+pcc_capi_exporter_view. The base of such a view is a capsule that owns the
+exporter's Py_buffer.
+
 Public object type tags come from the generated ``py_abi_constants`` module.
 Private buffer flags remain owned here:
   PyBUF_WRITABLE 0x0001, PyBUF_FORMAT 0x0004, PyBUF_ND 0x0008,
@@ -59,6 +63,7 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     define_global_ptr_null,
+    function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -86,6 +91,11 @@ PyType_GetSlot = extern("PyType_GetSlot", (c_ptr, c_int32), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
+py_memoryview_over_items = extern(
+    "py_memoryview_over_items", (c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_int64, c_ptr), c_ptr)
+pcc_py_capsule_new = extern("pcc_py_capsule_new", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_py_capsule_is_valid = extern("pcc_py_capsule_is_valid", (c_ptr, c_ptr), c_int32)
+pcc_py_capsule_get_pointer = extern("pcc_py_capsule_get_pointer", (c_ptr, c_ptr), c_ptr)
 py_memoryview_is_contiguous = extern("py_memoryview_is_contiguous", (c_ptr,), c_int64)
 py_memoryview_is_fortran_contiguous = extern("py_memoryview_is_fortran_contiguous", (c_ptr,), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -477,6 +487,98 @@ def pcc_capi_exporter_bytes(obj) -> c_ptr:
     return out
 
 
+# ---- views of an extension's memory -------------------------------------------------
+#
+# The base of such a view is a capsule with the Py_buffer that the exporter
+# filled. It is _PyManagedBuffer of CPython: every view made from the first one
+# holds it too, and the exporter gets its buffer back with the last of them.
+
+
+def _managed_buffer(base) -> c_ptr:
+    """The Py_buffer that a view's base manages, or NULL for another base."""
+    if pcc_py_capsule_is_valid(base, cstr("pcc.managedbuffer")) == 0:
+        return null()
+    return pcc_py_capsule_get_pointer(base, cstr("pcc.managedbuffer"))
+
+
+@c_abi_typed_export("pcc_capi_managed_buffer_free", "void", ("ptr",))
+def pcc_capi_managed_buffer_free(capsule) -> None:
+    buffer = _managed_buffer(capsule)
+    if not ptr_is_null(buffer):
+        PyBuffer_Release(buffer)
+        PyMem_Free(buffer)
+
+
+@c_abi_typed_export("pcc_capi_managed_buffer_exporter", "ptr", ("ptr",))
+def pcc_capi_managed_buffer_exporter(base) -> c_ptr:
+    """The object whose memory a managed base shows, borrowed; NULL for another base."""
+    buffer = _managed_buffer(base)
+    if ptr_is_null(buffer):
+        return null()
+    return load_ptr(buffer, 8)
+
+
+def _view_of_buffer(base, buffer) -> c_ptr:
+    """memoryobject.c mbuf_add_view and init_shape_strides: a NEW view of ``buffer``, which ``base`` manages."""
+    ndim: int = load_i32(buffer, 36)
+    if ndim > 64:
+        _value_error(cstr("memoryview: number of dimensions must not exceed 64"))
+        return null()
+    suboffsets = load_ptr(buffer, 64)
+    axis: int = 0
+    while not ptr_is_null(suboffsets) and axis < ndim:
+        if load_i64(suboffsets, axis * 8) >= 0:
+            py_raise_owned(py_exc_new(62, cstr("memoryview: suboffsets are not supported")))  # PY_EXC_BUFFERERROR
+            return null()
+        axis = axis + 1
+    itemsize: int = load_i64(buffer, 24)
+    text = load_ptr(buffer, 40)
+    if ptr_is_null(text):
+        text = cstr("B")
+    shape = load_ptr(buffer, 48)
+    if ptr_is_null(shape):
+        # Only a buffer of one dimension may leave out its shape.
+        shape = stack_alloc(8)
+        store_i64(shape, 0, load_i64(buffer, 16) // itemsize if itemsize > 0 else 0)
+    start = load_ptr(buffer, 0)
+    if ptr_is_null(start):
+        start = buffer  # An empty buffer without an address; a view without one is released.
+    view = py_memoryview_over_items(base, start, text, itemsize, load_i32(buffer, 32), ndim, shape)
+    if ptr_is_null(view):
+        return null()
+    strides = load_ptr(buffer, 56)
+    if not ptr_is_null(strides):
+        memcpy(ptr_add(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET + ndim * 8), strides, ndim * 8)
+    store_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET, load_i64(buffer, 16))
+    return view
+
+
+@c_abi_typed_export("pcc_capi_exporter_view", "ptr", ("ptr",))
+def pcc_capi_exporter_view(obj) -> c_ptr:
+    """A NEW memoryview of the memory that a C object exports; NULL, without an
+    exception when its type exports none."""
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return null()
+    actual = pcc_capi_cext_type_for_object(obj)
+    if ptr_is_null(actual) or ptr_is_null(PyType_GetSlot(actual, 1)):  # bf_getbuffer
+        return null()
+    buffer = PyMem_Malloc(80)
+    if ptr_is_null(buffer):
+        _runtime_error(cstr("out of memory creating buffer view"))
+        return null()
+    if PyObject_GetBuffer(obj, buffer, 0x011C) != 0:  # PyBUF_FULL_RO
+        PyMem_Free(buffer)
+        return null()
+    base = pcc_py_capsule_new(buffer, cstr("pcc.managedbuffer"), function_addr("pcc_capi_managed_buffer_free"))
+    if ptr_is_null(base):
+        PyBuffer_Release(buffer)
+        PyMem_Free(buffer)
+        return null()
+    view = _view_of_buffer(base, buffer)
+    py_decref(base)
+    return view
+
+
 @c_abi_typed_export("PyMemoryView_Check", "i32", ("ptr",))
 def PyMemoryView_Check(obj) -> int:
     if ptr_is_null(obj) or is_tagged_int(obj):
@@ -525,12 +627,27 @@ def pcc_memoryview_free_owned_buffer(buffer_view) -> None:
     PyMem_Free(buffer_view)
 
 
+def _refresh_record(obj) -> None:
+    """Write a view's record again, with the format and the object that
+    memoryview.format and .obj give. The collector's projection of a view knows
+    neither a long format nor a managed buffer."""
+    pcc_gc_memoryview_refresh_owned_buffer(obj)
+    bits: int = atomic_load_i64(obj, 24, "acquire")
+    base = pcc_gc_load_ptr(obj, ptr_add(obj, 16))  # view->base
+    if bits == 0 or ptr_is_null(base):
+        return
+    store_ptr(int_to_ptr(bits), 40, py_memoryview_format(obj))
+    exporter = pcc_capi_managed_buffer_exporter(base)
+    if not ptr_is_null(exporter):
+        store_ptr(int_to_ptr(bits), 8, exporter)
+
+
 def _memoryview_owned_buffer(obj) -> c_ptr:
     bits: int = atomic_load_i64(
         obj, 24, "acquire"
     )
     if bits != 0:
-        pcc_gc_memoryview_refresh_owned_buffer(obj)
+        _refresh_record(obj)
         return int_to_ptr(bits)
 
     base = pcc_gc_load_ptr(
@@ -561,8 +678,9 @@ def _memoryview_owned_buffer(obj) -> c_ptr:
     )
     if installed != 0:
         pcc_memoryview_free_owned_buffer(candidate)
-        pcc_gc_memoryview_refresh_owned_buffer(obj)
+        _refresh_record(obj)
         return int_to_ptr(installed)
+    _refresh_record(obj)
     return candidate
 
 
@@ -571,8 +689,14 @@ def pcc_PyMemoryView_GET_BASE(obj) -> c_ptr:
     if PyMemoryView_Check(obj) == 0:
         _type_error(cstr("expected memoryview"))
         return null()
-    pcc_gc_memoryview_refresh_owned_buffer(obj)
-    return pcc_gc_load_ptr(obj, ptr_add(obj, 16))  # view->base
+    _refresh_record(obj)
+    base = pcc_gc_load_ptr(obj, ptr_add(obj, 16))  # view->base
+    if ptr_is_null(base):
+        return base
+    exporter = pcc_capi_managed_buffer_exporter(base)
+    if not ptr_is_null(exporter):
+        return exporter
+    return base
 
 
 # --- pcc_PyMemoryView_GET_BUFFER -------------------------------------

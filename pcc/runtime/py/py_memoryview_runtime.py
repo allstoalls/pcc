@@ -100,6 +100,8 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_memoryview_free_owned_buffer = extern("pcc_memoryview_free_owned_buffer", (c_ptr,), c_void)
+pcc_capi_exporter_view = extern("pcc_capi_exporter_view", (c_ptr,), c_ptr)
+pcc_capi_managed_buffer_exporter = extern("pcc_capi_managed_buffer_exporter", (c_ptr,), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_bytearray_view_export = extern("py_bytearray_view_export", (c_ptr, c_int64), c_void)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
@@ -419,6 +421,9 @@ def py_memoryview_new(source):
                 return view
             if py_err_occurred() != 0:
                 return null()
+            exported = pcc_capi_exporter_view(source)
+            if ptr_is_null(exported) == 0 or py_err_occurred() != 0:
+                return exported
             return py_raise_type_named_error(
                 cstr("memoryview: a bytes-like object is required, not '"), source, cstr("'"))
         source = held
@@ -529,6 +534,10 @@ def py_memoryview_exporter(view):
         return null()
     base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
     if _tag(base) != PY_TYPE_BYTES and _tag(base) != PY_TYPE_BYTEARRAY:
+        exporter = pcc_capi_managed_buffer_exporter(base)
+        if ptr_is_null(exporter) == 0:
+            py_incref(exporter)
+            return exporter
         if py_obj_special_state(base, cstr("__pcc_exporter__")) == 1:
             return py_obj_getattr(base, cstr("__pcc_exporter__"))
     py_incref(base)

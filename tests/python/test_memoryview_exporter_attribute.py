@@ -18,7 +18,7 @@ class ViewModel:
             null=lambda: 0, ptr_is_null=lambda value: int(value == 0),
             ptr_eq=lambda a, b: int(a == b), ptr_add=lambda base, offset: base + offset,
             is_tagged_int=lambda value: value & 1, cstr=lambda text: text,
-            stack_alloc=self.address, memcpy=self.copy,
+            stack_alloc=self.address, memcpy=self.copy, strlen=self.strlen,
             load_i8=self.load, load_i32=self.load, load_i64=self.load, load_ptr=self.load,
             store_i8=self.store, store_i32=self.store, store_i64=self.store, store_ptr=self.store,
             atomic_load_i64=lambda base, offset, order: self.load(base, offset),
@@ -60,6 +60,12 @@ class ViewModel:
         if isinstance(base, str):
             return ord(base[offset]) if offset < len(base) else 0
         return self.memory.get(base + offset, 0)
+
+    def strlen(self, text):
+        length = 0
+        while self.load(text, length):
+            length += 1
+        return length
 
     def store(self, base, offset, value):
         self.memory[base + offset] = value

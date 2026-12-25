@@ -23,6 +23,8 @@ CASES = {
     "class_slots": ("capi_class_slots_probe.c", "iterprobe", {"_PyCallable_Check"}),
     # Classes and builtin types handed to C code and back.
     "class_values": ("capi_class_values_probe.c", "capi_class_values", {"_PyObject_IsInstance"}),
+    # memoryview() of the memory that C objects export, with every kind of layout.
+    "exported_views": ("capi_exported_views_probe.c", "viewprobe", {"_PyMemoryView_FromObject", "_PyObject_GetBuffer"}),
     # Every format unit of PyArg_Parse* with accepted and refused values.
     "argument_units": ("capi_argument_units_probe.c", "argparse_probe", {"_PyArg_ParseTuple"}),
     # __doc__, __text_signature__ and inspect.signature of C callables.
