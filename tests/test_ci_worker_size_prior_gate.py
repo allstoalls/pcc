@@ -1909,7 +1909,7 @@ def assert_workflow_job_budgets(text):
         "windows-rss-publication": 10,
         "other-platform-native-wheel": 360,
         "pcc1-package-parity": 200,
-        "pytest-markers": 80,
+        "pytest-markers": 150,  # 120-minute integration shard plus 30 minutes for setup/upload.
         "pytest-coverage": 15,
         "pytest-stage1-prerequisites": 5,
         "cpp17": 15,
