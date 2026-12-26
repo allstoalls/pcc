@@ -2351,6 +2351,42 @@ def py_incref(o) -> None:
     _py_incref_checked_tail(o)
 
 
+@c_abi_export("pcc_gc_counts_alone")
+def pcc_gc_counts_alone() -> int:
+    """Whether the process has one thread, and its counts need no probe, no
+    log and no check: what a lookup without locks asks first."""
+    return load_i32(global_addr("pcc_sole_thread"), 0) == 1 and _gc0_owner_fast_path() != 0
+
+
+@c_abi_export("pcc_gc_retain_alone")
+def pcc_gc_retain_alone(value) -> int:
+    """Count one more reference to ``value``, an object, if no other thread
+    can run; 0 when that is not known, and then nothing is counted.
+
+    A reader of a field takes the owner's lock because a writer in another
+    thread can drop the last reference between the load and the count. With
+    one thread nothing runs between them, and the count is what
+    pcc_gc_retain_plan_prepare_locked does for an ordinary object: the same
+    tags and states as in py_incref. pcc/proof/lone_reader.py.
+    """
+    if pcc_gc_counts_alone() == 0:
+        return 0
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if not (
+        (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+        or tag == PY_TYPE_CPY_HANDLE
+        or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
+    ):
+        return 0
+    if (load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 1
+    count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)
+    if count < 0:
+        return 0
+    store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)
+    return 1
+
+
 def _py_incref_checked_tail(o) -> None:
     # Keep prepared records and the checked/moving paths out of the common
     # reference-update frame. This body retains the original validation order.

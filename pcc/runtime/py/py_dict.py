@@ -98,6 +98,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
+pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_py_gc_minor_graph_lock = extern(
     "pcc_py_gc_minor_graph_lock", (), c_void
 )
@@ -1507,6 +1508,24 @@ def pcc_dict_get_name_bytes(d, text, length: int, result_slot) -> int:
             status = 0
     _dict_read_unlock(d)
     return status
+
+
+@c_abi_export("pcc_dict_name_value_alone")
+def pcc_dict_name_value_alone(d, text, length: int, h: int, result_slot) -> int:
+    """pcc_dict_get_name_bytes for a caller that knows the hash ``h`` of the
+    name and that no other thread runs (pcc_gc_counts_alone): nothing changes
+    the table between the probe and the count, so it takes no lock."""
+    if not _ptr_is_dict(d):
+        return -1
+    insert_slot = stack_alloc(8)
+    ix: int = _dict_probe_fast0(d, text, 3, h, insert_slot, length)
+    if ix < 0:
+        return 0 if ix == -1 and load_i64(insert_slot, 0) >= 0 else -1
+    value = load_ptr(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
+    if ptr_is_null(value) != 0 or (is_tagged_int(value) == 0 and pcc_gc_retain_alone(value) == 0):
+        return -1
+    store_ptr(result_slot, 0, value)
+    return 1
 
 
 @c_abi_export("py_dict_from_static_pairs")

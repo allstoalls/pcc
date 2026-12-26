@@ -120,6 +120,7 @@ from pcc.unsafe import (
     malloc,
     memcpy,
     memmove,
+    logical_shift_right_i64,
     memset,
     null,
     ptr_add,
@@ -279,6 +280,10 @@ pcc_gc_backend4_zpage_retarget_owner_payload_span = extern(
 pcc_gc_pointer_is_managed = extern(
     "pcc_gc_pointer_is_managed", (c_ptr,), c_int64
 )
+pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
+pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
 pcc_capi_held_value = extern("pcc_capi_held_value", (c_ptr, c_int64), c_ptr)
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
@@ -1778,10 +1783,13 @@ def py_bound_method_self(bound):
 # The shared class epoch retires every entry on class mutation, relocation or
 # deallocation, and the name is copied into the entry so a hit never reads a
 # caller buffer or a freed class-owned spelling.
-#   +0 class  +8 epoch  +12 kind  +16 payload  +24 name bytes (NUL-terminated)
+#   +0 class  +8 epoch  +12 kind  +16 payload  +24 name bytes, filled with NUL
+#   +64 the hash of a str with this name  +72 the length of the name
+#   +76 1 when a lookup has asked everything that comes before this record:
+#       no builtin or exception member and no `__getattribute__`
 define_thread_local_ptr_null("py_attr_resolution_table")
 _ATTR_RES_ENTRIES = 16384
-_ATTR_RES_ENTRY_SIZE = 64
+_ATTR_RES_ENTRY_SIZE = 80
 _ATTR_RES_NAME_MAX = 39
 _ATTR_RES_FIELD = 1
 _ATTR_RES_METHOD = 2
@@ -1846,24 +1854,25 @@ def _attr_res_find_any(cls, name):
         return null()
     if load_i32(entry, 8) != _class_attr_cache_epoch():
         return null()
-    # Eight bytes per test. The entry's word holds the terminator when
-    # (a - 0x01..) & ~a & 0x80.. is nonzero; its lowest set bit marks the
-    # first NUL, and only the bytes up to that one have to match.
+    # Eight bytes per test while the record's name has them, then its last
+    # bytes with the terminator. A name that ends earlier differs in the word
+    # where it ends.
+    length: int = load_i32(entry, 72)
     offset: int = 0
-    while offset <= _ATTR_RES_NAME_MAX:
+    while offset <= length:
         if ((ptr_to_int(name) + offset) & 4095) > 4088:
             # The word would reach past the name into the next page.
             if _strs_eq(ptr_add(entry, 24), name) == 0:
                 return null()
             return entry
-        a: i64 = i64(load_i64(entry, 24 + offset))
-        b: i64 = i64(load_i64(name, offset))
-        ends: i64 = (a - 72340172838076673) & (a ^ -1) & -9187201950435737472
-        if ends != 0:
-            if ((a ^ b) & (ends ^ (ends - 1))) != 0:
+        ours: i64 = i64(load_i64(entry, 24 + offset))
+        theirs: i64 = i64(load_i64(name, offset))
+        if length - offset < 8:
+            wanted: i64 = i64(logical_shift_right_i64(-1, (7 - (length - offset)) * 8))
+            if ((ours ^ theirs) & wanted) != 0:
                 return null()
             return entry
-        if a != b:
+        if ours != theirs:
             return null()
         offset = offset + 8
     return null()
@@ -1926,11 +1935,73 @@ def _attr_res_store(cls, name, kind: int, payload: int, epoch: int) -> None:
     store_ptr(entry, 0, cls)
     store_i32(entry, 8, epoch)
     store_i64(entry, 16, payload)
+    memset(ptr_add(entry, 24), 0, _ATTR_RES_NAME_MAX + 1)
+    name_hash: int = -3750763034362895579  # as pcc_dict_get_name_bytes
     i: int = 0
-    while i <= length:
+    while i < length:
         store_i8(entry, 24 + i, load_i8(name, i))
+        name_hash = (name_hash ^ (load_i8(name, i) & 255)) * 1099511628211
         i = i + 1
+    if name_hash == -1:
+        name_hash = -2
+    store_i64(entry, 64, name_hash)
+    store_i32(entry, 72, length)
+    store_i32(entry, 76, 0)
     store_i32(entry, 12, kind)
+
+
+def _attr_res_note_asked(cls, name) -> None:
+    """The lookup that just ended asked for a builtin member, an exception
+    member and `__getattribute__` of `cls` and found none, as every lookup of
+    `name` does until the epoch changes."""
+    if pcc_gc_counts_alone() == 0:
+        return
+    entry = _attr_res_find_any(cls, name)
+    if ptr_is_null(entry) == 0 and load_i32(entry, 76) == 0:
+        store_i32(entry, 76, 1)
+
+
+@c_abi_export("pcc_class_attr_load_alone")
+def _attr_load_alone(inst, name, out_self):
+    """`inst.name` (a new reference) from the resolution record of its class,
+    while the process has one thread; NULL when the ordinary lookup has to
+    decide, and then nothing has happened.
+
+    Only a field that is bound, a name that the class does not have and the
+    instance's own dict has, and with `out_self` a plain method: it is the
+    function, and `inst` goes to `out_self`. pcc/proof/attr_load.py.
+    """
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or ptr_is_null(name) != 0:
+        return null()
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return null()
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    entry = _attr_res_find_any(cls, name)
+    if ptr_is_null(entry) != 0 or load_i32(entry, 76) == 0:
+        return null()
+    kind: int = load_i32(entry, 12)
+    if kind == _ATTR_RES_FIELD:
+        field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE)
+        if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
+            return field
+        return null()
+    if kind != _ATTR_RES_ABSENT and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0):
+        return null()
+    found: int = 0
+    own = _instance_dict_of(inst, cls)
+    if ptr_is_null(own) == 0:
+        value_slot = stack_alloc(C_POINTER_SIZE)
+        found = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
+        if found > 0:
+            return load_ptr(value_slot, 0)
+    if found != 0 or kind != _ATTR_RES_METHOD:
+        return null()
+    function = load_ptr(entry, 16)
+    if pcc_gc_retain_alone(function) == 0:
+        return null()
+    store_ptr(out_self, 0, inst)
+    return function
 
 
 @c_abi_export("pcc_class_attr_res_hold")
@@ -5645,7 +5716,7 @@ def py_instance_get_field(inst, idx: int):
     if load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
         if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0:
             return null()
-        if pcc_gc_pointer_is_managed(inst) == 0:
+        if pcc_gc_granule_is_object_start(inst) != 1 and pcc_gc_pointer_is_managed(inst) == 0:
             return null()
         tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
@@ -5661,6 +5732,9 @@ def py_instance_get_field(inst, idx: int):
         if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0:
             if (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
                 return _instance_missing_field_lookup(inst, idx)
+        word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, "relaxed")
+        if (word & 1) != 0 or (word != 0 and pcc_gc_retain_alone(int_to_ptr(word)) != 0):
+            return int_to_ptr(word)
         field_out = stack_alloc(C_POINTER_SIZE)
         if _instance_field_load(
             inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, field_out,
@@ -5787,6 +5861,9 @@ def py_obj_get_declared_field(obj, name):
     stored field of its class. `name` must be an immutable image constant."""
     offset: int = _field_site_offset(obj, name)
     if (offset & 1) != 0:
+        word: int = atomic_load_i64(obj, offset - 1, "relaxed")
+        if (word & 1) != 0 or (word != 0 and pcc_gc_retain_alone(int_to_ptr(word)) != 0):
+            return int_to_ptr(word)
         out = stack_alloc(C_POINTER_SIZE)
         if _instance_field_load(obj, offset - 1, out) != 0:
             return null()
@@ -5908,6 +5985,9 @@ def _instance_field_load(inst, offset: int, out) -> int:
         or ptr_eq(immediate, global_addr("py_true_storage")) != 0
         or ptr_eq(immediate, global_addr("py_false_storage")) != 0
     ):
+        store_ptr(out, 0, immediate)
+        return 0
+    if pcc_gc_retain_alone(immediate) != 0:
         store_ptr(out, 0, immediate)
         return 0
     if _fields_lock_themselves() != 0:
@@ -6720,7 +6800,9 @@ def py_instance_getattr(inst, name):
     if _instance_exc_member(cls, name) != 0:
         return py_exc_state_attr(inst, name)
     if _no_getattribute_known(cls) != 0:
-        return _instance_getattr_default(inst, cls, name)
+        value = _instance_getattr_default(inst, cls, name)
+        _attr_res_note_asked(cls, name)
+        return value
     return _instance_getattr_uncached(inst, cls, name, null())
 
 
@@ -6739,7 +6821,9 @@ def py_instance_getattr_for_call(inst, name, out_self):
     if _instance_exc_member(cls, name) != 0:
         return py_exc_state_attr(inst, name)
     if _no_getattribute_known(cls) != 0:
-        return _instance_getattr_default_body(inst, cls, name, null(), null(), out_self)
+        value = _instance_getattr_default_body(inst, cls, name, null(), null(), out_self)
+        _attr_res_note_asked(cls, name)
+        return value
     return _instance_getattr_uncached(inst, cls, name, out_self)
 
 

@@ -1235,6 +1235,9 @@ a proof that nothing depended on it:
 | [`dealloc_ends_as_before`](../../pcc/proof/dead_instance.py) | When `pcc_gc_free_dead_instance` answers yes, it leaves the state that noting, untracking and freeing leave. Otherwise those three steps run |
 | [`operand_lives`, `call_leaves_the_count`](../../pcc/proof/operand_owner.py) | A call that borrows an operand from a name keeps it alive, because the compiler takes a reference whenever the callee or a later operand can rebind the name. The call gives back that reference and no other |
 | [`slot_owns_what_its_flag_says`](../../pcc/proof/operand_owner.py) | After an assignment expression stores a borrowed value, the slot owns a reference exactly when its flag says so |
+| [`one_thread_until_then`, `same_count`](../../pcc/proof/lone_reader.py) | A thread that finds that the process has one thread loads a field and counts it without the owner's lock: no other thread was there since the load, and the count is that of the reader under the lock |
+| [`same_answer`, `finds_the_name`](../../pcc/proof/attr_load.py) | An attribute read from the record of its class is what the whole lookup gives, and a record is found for its own name only |
+| [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 
 `dealloc_ends_as_before` holds for any answers and any steps. It found that the

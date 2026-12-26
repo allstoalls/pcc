@@ -65,6 +65,8 @@ def test_the_theorems_say_that_no_update_is_lost():
     ("freestanding_process_threads.py", 'define_global_i32("pcc_sole_thread", 0)', "", "nobody_else_writes"),
     ("py_gc_backend.py", "__pcc_runtime_port__ = True\n", '__pcc_runtime_port__ = True\n\n\ndef again():\n    store_i32(global_addr("pcc_sole_thread"), 0, 1)\n',
      "nobody_else_writes"),
+    ("py_gc_backend.py", "__pcc_runtime_port__ = True\n", '__pcc_runtime_port__ = True\n\n\ndef where():\n    return global_addr("pcc_sole_thread")\n',
+     "nobody_else_writes"),
 ])
 def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, name, old, new, fact):
     text = extract_sole_thread.translate(runtime_with(tmp_path, name, old, new))

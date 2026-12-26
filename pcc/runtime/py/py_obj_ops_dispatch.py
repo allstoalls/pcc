@@ -6245,6 +6245,7 @@ def _builtin_getattr_for_call(o, name, out_self):
 
 
 pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr, c_ptr), c_ptr)
+pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 
 def _object_member_names():
@@ -6558,6 +6559,9 @@ def _getattr_missing(o, name, fallback):
 
 @c_abi_export("py_obj_getattr")
 def py_obj_getattr(o, name):
+    result = pcc_class_attr_load_alone(o, name, null())
+    if ptr_is_null(result) == 0:
+        return result
     result = _py_obj_getattr_impl(o, name, null())
     if ptr_is_null(result) != 0:
         # The error can come from a __getattr__ or a property.
@@ -6567,6 +6571,9 @@ def py_obj_getattr(o, name):
 
 @c_abi_export("py_obj_getattr_with_default")
 def py_obj_getattr_with_default(o, fallback, name):
+    result = pcc_class_attr_load_alone(o, name, null())
+    if ptr_is_null(result) == 0:
+        return result
     return _py_obj_getattr_impl(o, name, fallback)
 
 

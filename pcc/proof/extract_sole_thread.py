@@ -22,6 +22,7 @@ ENTRY = ("freestanding_c_linux_start.py", "pcc_c_linux_start")
 START = ("freestanding_linux_threads.py", "pthread_create")
 FOREIGN = ("freestanding_linux_static_loader.py", "dlopen")
 SPAWN = "pcc_linux_thread_spawn"
+READS = f"load_i32(global_addr('{WORD}'), 0)"
 
 
 def says(value):
@@ -98,13 +99,14 @@ def translate(root=RUNTIME):
             matches = sum(isinstance(node, ast.Call) and plain(node) == required[name] for node in ast.walk(tree))
             others = others and mentions == 1 and matches == 1
         else:
-            others = others and mentions == 0
+            reads = sum(isinstance(node, ast.Call) and plain(node) == READS for node in ast.walk(tree))
+            others = others and mentions == reads
     parts = [HEADER]
     for title, text, value in (
         ("entry_says_one_before_all", "The process entry writes 1 before any code but the thread pointer's.", first),
         ("start_says_more_first", "The one place that starts a thread has written -1.", start),
         ("foreign_code_says_more_first", "The library loader has written -1 before it runs foreign code.", foreign),
-        ("nobody_else_writes", "The runtime names the word nowhere else.", others),
+        ("nobody_else_writes", "The runtime only reads the word elsewhere.", others),
     ):
         parts.append(f'\n\ndef {title}() -> Bool:\n    """{text}"""\n    return {value}\n')
     return "".join(parts)

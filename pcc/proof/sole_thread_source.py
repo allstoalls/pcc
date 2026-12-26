@@ -24,5 +24,5 @@ def foreign_code_says_more_first() -> Bool:
 
 
 def nobody_else_writes() -> Bool:
-    """The runtime names the word nowhere else."""
+    """The runtime only reads the word elsewhere."""
     return True

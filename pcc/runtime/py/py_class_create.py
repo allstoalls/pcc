@@ -258,6 +258,7 @@ py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 _attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
+pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
 _no_getattribute_known = extern("pcc_class_no_getattribute_known", (c_ptr,), c_int64)
 _attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
 _str_member_call_direct = extern("pcc_str_member_call_direct", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
@@ -2993,6 +2994,9 @@ def py_obj_load_method(obj, name, out_self):
     caller evaluates arguments, exactly like the attribute load it replaces.
     """
     store_ptr(out_self, 0, null())
+    loaded = pcc_class_attr_load_alone(obj, name, out_self)
+    if ptr_is_null(loaded) == 0:
+        return loaded
     if _ptr_is_instance(obj):
         cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
         if ptr_is_null(cls) == 0:
