@@ -75,6 +75,7 @@ def test_the_theorems_say_that_both_lookups_agree():
 
 
 @pytest.mark.parametrize("function, old, new", [
+    ("_attr_res_slot", "slot * _ATTR_RES_ENTRY_SIZE", "slot * 64"),
     ("_attr_load_alone", " or load_i32(entry, 76) == 0", ""),
     ("_attr_load_alone", "if found != 0 or kind", "if kind"),
     ("_attr_load_alone", "pcc_gc_counts_alone() == 0 or ", ""),
@@ -88,6 +89,15 @@ def test_another_lookup_is_refused(tmp_path, function, old, new):
 
 @pytest.mark.parametrize("function, old, new, fact", [
     ("_attr_res_store", "    store_i32(entry, 76, 0)\n", "", "new_records_are_not_asked"),
+    ("_attr_res_store", "1099511628211", "1", "new_records_are_not_asked"),
+    ("_attr_res_store", "    store_i32(entry, 12, kind)",
+     "    store_i32(entry, 12, kind)\n    cell = entry\n    store_i32(cell, 76, 1)", "new_records_are_not_asked"),
+    ("_attr_res_store", "    store_i32(entry, 12, kind)",
+     "    pcc_thread_safepoint()\n    store_i32(entry, 12, kind)", "new_records_are_not_asked"),
+    ("_instance_getattr_uncached", "    probe_epoch: int",
+     "    cell = _attr_res_find_any(cls, name)\n    store_i32(cell, 76, 1)\n    probe_epoch: int", "asked_is_noted_last"),
+    ("py_instance_getattr", "    if not _ptr_is_instance(inst):",
+     "    return null()\n    if not _ptr_is_instance(inst):", "asked_is_noted_last"),
     ("py_instance_getattr", "    if _instance_exc_member(cls, name) != 0:\n        return py_exc_state_attr(inst, name)\n", "", "asked_is_noted_last"),
     ("_instance_getattr_uncached", "    probe_epoch: int", "    entry = _attr_res_find_any(cls, name)\n    store_i32(entry, 76, 1)\n    probe_epoch: int", "asked_is_noted_last"),
     ("_instance_getattr_default_body", "            return _instance_dict_attr(inst, cls, name)\n", "            return null()\n", "full_lookup_as_modelled"),
@@ -96,6 +106,26 @@ def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, function, old
     text = extract_attr_load.translate(runtime_with(tmp_path, function, old, new))
     body = text.split(f"def {fact}() -> Bool:")[1].split("def ")[0]
     assert body.rstrip().endswith("return False")
+    with pytest.raises(CheckError):
+        check_lookup(text)
+
+
+def check_lookup(source):
+    session = Session()
+    session.check_source("observed", source)
+    proof = (PROOF / "attr_load.py").read_text("utf-8")
+    session.check_source("lookup", proof.replace("from pcc.proof.attr_load_source import", "from observed import"))
+
+
+def test_the_unmodified_lookup_passes_the_same_check():
+    check_lookup(extract_attr_load.translate())
+
+
+def test_a_shorter_record_cannot_hold_the_checked_flag(tmp_path):
+    text = SOURCE.read_text("utf-8")
+    (tmp_path / SOURCE.name).write_text(text.replace("_ATTR_RES_ENTRY_SIZE = 80", "_ATTR_RES_ENTRY_SIZE = 64"))
+    with pytest.raises(extract_attr_load.Unsupported, match="record layout"):
+        extract_attr_load.translate(tmp_path)
 
 
 def test_a_wrong_model_has_no_proof():

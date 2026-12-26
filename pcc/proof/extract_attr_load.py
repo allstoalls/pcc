@@ -54,8 +54,15 @@ if pcc_gc_retain_alone(function) == 0:
 store_ptr(out_self, 0, inst)
 return function
 '''
-#: ``py_instance_getattr`` from the checked class on; py_instance_getattr_for_call differs in the call of the body.
+#: Both getters have to ask for the same class and name they later publish.
 GETTER = '''
+if not _ptr_is_instance(inst):
+    return null()
+if ptr_is_null(name) != 0:
+    return null()
+cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+if ptr_is_null(cls) != 0:
+    return null()
 member: int = _builtin_member_code(cls, name)
 if member != 0:
     return _builtin_member(inst, cls, member)
@@ -136,11 +143,42 @@ while offset <= length:
     offset = offset + 8
 return null()
 '''
-STORE = [
-    "store_i32(entry, 12, 0)", "store_ptr(entry, 0, cls)", "store_i32(entry, 8, epoch)", "store_i64(entry, 16, payload)",
-    "memset(ptr_add(entry, 24), 0, _ATTR_RES_NAME_MAX + 1)", "store_i64(entry, 64, name_hash)", "store_i32(entry, 72, length)",
-    "store_i32(entry, 76, 0)", "store_i32(entry, 12, kind)",
-]
+#: Check the entire publication in execution order, including the name copy
+#: and hash. A list of selected writes cannot rule out aliases or callbacks.
+SLOT = '''
+slot: int = ((ptr_to_int(cls) >> 4) ^ ptr_to_int(name)) & (_ATTR_RES_ENTRIES - 1)
+return ptr_add(table, slot * _ATTR_RES_ENTRY_SIZE)
+'''
+STORE = '''
+length: int = strlen(name)
+if length > _ATTR_RES_NAME_MAX:
+    return
+table = global_load_ptr("py_attr_resolution_table")
+if ptr_is_null(table) != 0:
+    table = malloc(_ATTR_RES_ENTRIES * _ATTR_RES_ENTRY_SIZE)
+    if ptr_is_null(table) != 0:
+        return
+    memset(table, 0, _ATTR_RES_ENTRIES * _ATTR_RES_ENTRY_SIZE)
+    global_store_ptr("py_attr_resolution_table", table)
+entry = _attr_res_slot(table, cls, name)
+store_i32(entry, 12, 0)
+store_ptr(entry, 0, cls)
+store_i32(entry, 8, epoch)
+store_i64(entry, 16, payload)
+memset(ptr_add(entry, 24), 0, _ATTR_RES_NAME_MAX + 1)
+name_hash: int = -3750763034362895579
+i: int = 0
+while i < length:
+    store_i8(entry, 24 + i, load_i8(name, i))
+    name_hash = (name_hash ^ (load_i8(name, i) & 255)) * 1099511628211
+    i = i + 1
+if name_hash == -1:
+    name_hash = -2
+store_i64(entry, 64, name_hash)
+store_i32(entry, 72, length)
+store_i32(entry, 76, 0)
+store_i32(entry, 12, kind)
+'''
 
 
 def texts(source):
@@ -160,9 +198,7 @@ def branch(body, test):
 
 
 def getter(function, body, out):
-    found = lines(function.body)
-    wanted = [line for line in texts(GETTER.format(body=body, out=out))]
-    return found[-len(wanted):] == wanted and found[-len(wanted) - 1] == "if ptr_is_null(cls) != 0:\n    return null()"
+    return lines(function.body) == texts(GETTER.format(body=body, out=out))
 
 
 def full_lookup(functions):
@@ -184,7 +220,8 @@ def writes(functions, offset):
     """The functions that store the word at ``offset`` of a record."""
     return {
         name for name, function in functions.items() for node in ast.walk(function)
-        if isinstance(node, ast.Call) and ast.unparse(node).startswith(f"store_i32(entry, {offset}, ")
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "store_i32"
+        and len(node.args) >= 2 and ast.unparse(node.args[1]) == str(offset)
     }
 
 
@@ -195,15 +232,20 @@ def translate(root=RUNTIME):
     for name, wanted in (("_attr_load_alone", LOAD), ("_attr_res_find_any", FIND)):
         if lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
-    stores = [ast.unparse(node) for node in ast.walk(functions["_attr_res_store"])
-              if isinstance(node, ast.Expr) and ast.unparse(node).startswith(("store_i32(entry", "store_i64(entry", "store_ptr(entry", "memset(ptr_add"))]
+    layout = [ast.unparse(node) for node in module.body
+              if isinstance(node, ast.Assign) and any(ast.unparse(target) in (
+                  "_ATTR_RES_ENTRY_SIZE", "_ATTR_RES_NAME_MAX") for target in node.targets)]
+    if layout != ["_ATTR_RES_ENTRY_SIZE = 80", "_ATTR_RES_NAME_MAX = 39"]:
+        raise Unsupported("attribute record layout")
+    if lines(functions["_attr_res_slot"].body) != texts(SLOT):
+        raise Unsupported("_attr_res_slot")
     facts = {
         "asked": lines(functions["_attr_res_note_asked"].body) == texts(NOTE)
         and writes(functions, 76) == {"_attr_res_note_asked", "_attr_res_store"}
         and getter(functions["py_instance_getattr"], "_instance_getattr_default(inst, cls, name)", "null()")
         and getter(functions["py_instance_getattr_for_call"], "_instance_getattr_default_body(inst, cls, name, null(), null(), out_self)", "out_self"),
         "full": full_lookup(functions),
-        "fresh": stores[:5] + stores[-4:] == STORE,
+        "fresh": lines(functions["_attr_res_store"].body) == texts(STORE),
         "epoch": True,  # FIND compares it
     }
     return MODEL.format(**facts)

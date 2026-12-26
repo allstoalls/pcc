@@ -42,9 +42,12 @@ ATOMS = {
 }
 ALONE_COUNTS = "store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)"
 PREPARE_COUNTS = "new_rc: int = pcc_refcount_incref(o)"
-#: Statements that change no count.
+#: No calls into the runtime between a successful gate and an unlocked retain.
+ALONE_READS = {
+    "tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)",
+    "count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)",
+}
 QUIET = {
-    "tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)",
     "_py_refcount_prepared_reset(prepared, o)", "backend: int = 0", "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)",
     "flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)", "store_ptr(prepared, 0, o)", "store_i64(prepared, 8, tag)",
     "store_i64(prepared, 16, flags)", "store_i64(prepared, 24, backend)", "store_i64(prepared, 48, 1)",
@@ -104,11 +107,19 @@ def outcome(body, numbers, counts, questions, done=False):
     for statement in body:
         text = ast.unparse(statement)
         if text == counts:
+            if done:
+                raise Unsupported(text)
             done = True
         elif isinstance(statement, ast.Return):
-            answer = "True" if statement.value is not None and ast.unparse(statement.value) == "1" else "False"
-            return "".join(branches) + f"Both({answer}, {done})"
-        elif isinstance(statement, ast.If) and text.startswith(CONFIGURED):
+            # Callers test nonzero. A different integer or a call is not
+            # the refusal represented by False in the model.
+            if counts == ALONE_COUNTS:
+                if text not in ("return 0", "return 1"):
+                    raise Unsupported(text)
+            elif statement.value is not None:
+                raise Unsupported(text)
+            return "".join(branches) + f"Both({text == 'return 1'}, {done})"
+        elif counts == PREPARE_COUNTS and isinstance(statement, ast.If) and text.startswith(CONFIGURED):
             if any(ast.unparse(line) not in QUIET for line in statement.body + statement.orelse):
                 raise Unsupported(text)
         elif isinstance(statement, ast.If) and not statement.orelse and condition(statement.test, numbers) in NEVER:
@@ -116,9 +127,16 @@ def outcome(body, numbers, counts, questions, done=False):
         elif isinstance(statement, ast.If) and not statement.orelse and ends(statement.body):
             taken = asked(condition(statement.test, numbers), questions)
             branches.append(f"{outcome(statement.body, numbers, counts, questions, done)} if {taken} else ")
-        elif text not in QUIET:
+        elif text not in (ALONE_READS if counts == ALONE_COUNTS else QUIET):
             raise Unsupported(text)
+    if counts == ALONE_COUNTS:
+        raise Unsupported("retain must return a decision")
     return "".join(branches) + f"Both(False, {done})"
+
+
+def statements(function):
+    """Only a real docstring may precede the statements we model."""
+    return function.body[1:] if ast.get_docstring(function) is not None else function.body
 
 
 def translate(root=RUNTIME):
@@ -127,15 +145,12 @@ def translate(root=RUNTIME):
         if isinstance(item, ast.Assign) and isinstance(item.value, ast.Constant) and isinstance(item.value.value, int):
             numbers[item.targets[0].id] = item.value.value
     functions = {item.name: item for item in module(root, SOURCE).body if isinstance(item, ast.FunctionDef)}
-    gate = functions["_gc0_owner_fast_path"].body
-    if ast.unparse(gate[1]) != GATE_BODY:
-        raise Unsupported(ast.unparse(gate[1]))
-    asks = functions["pcc_gc_counts_alone"].body
-    if ast.unparse(asks[-1]) != ALONE_BODY or len(asks) != 2:
-        raise Unsupported(ast.unparse(asks[-1]))
-    alone = functions["pcc_gc_retain_alone"].body[1:]
-    if ast.unparse(alone[0]) != f"if {GATE}:\n    return 0":
-        raise Unsupported(ast.unparse(alone[0]))
+    for name, body in (("_gc0_owner_fast_path", GATE_BODY), ("pcc_gc_counts_alone", ALONE_BODY)):
+        if [ast.unparse(stmt) for stmt in statements(functions[name])] != [body]:
+            raise Unsupported(name)
+    alone = statements(functions["pcc_gc_retain_alone"])
+    if not alone or ast.unparse(alone[0]) != f"if {GATE}:\n    return 0":
+        raise Unsupported("pcc_gc_retain_alone")
     parts, questions = [], []
     for name, text, body, counts in (
         ("alone", "``pcc_gc_retain_alone`` behind its gate: whether it answers 1, and whether it counted.", alone[1:], ALONE_COUNTS),

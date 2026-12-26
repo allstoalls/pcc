@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -14,12 +15,12 @@ PROOF = Path(lone_reader_source.__file__).parent
 SOURCE = extract_lone_reader.SOURCE
 
 
-def runtime_with(folder, old, new):
+def runtime_with(folder, old, new, function="pcc_gc_retain_alone"):
     for path in RUNTIME.glob("*.py"):
         if path.name != SOURCE:
             (folder / path.name).symlink_to(path)
     text = (RUNTIME / SOURCE).read_text("utf-8")
-    start = text.index("def pcc_gc_retain_alone(")
+    start = text.index(f"def {function}(")
     end = text.index("\n\n\n", start)
     body = text[start:end]
     assert body.count(old) == 1, body.count(old)
@@ -106,8 +107,28 @@ def test_a_wrong_source_has_no_proof(tmp_path, old, new):
 
 @pytest.mark.parametrize("old, new", [
     ("pcc_gc_counts_alone() == 0", "_gc0_owner_fast_path() == 0"),
+    ("if count < 0:\n        return 0", "if count < 0:\n        return 2"),
+    ("if count < 0:\n        return 0", "if count < 0:\n        return callback()"),
+    ("    count: int =", "    backend = pcc_gc_backend()\n    count: int ="),
     ("    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)\n", "    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)\n    pcc_thread_safepoint()\n"),
 ])
 def test_an_unknown_statement_is_refused(tmp_path, old, new):
     with pytest.raises(extract_lone_reader.Unsupported):
         extract_lone_reader.translate(runtime_with(tmp_path, old, new))
+
+
+@pytest.mark.parametrize("function", ["_gc0_owner_fast_path", "pcc_gc_counts_alone", "pcc_gc_retain_alone"])
+def test_only_a_docstring_can_precede_the_gate(tmp_path, function):
+    source = (RUNTIME / SOURCE).read_text("utf-8")
+    definition = next(item for item in ast.parse(source).body
+                      if isinstance(item, ast.FunctionDef) and item.name == function)
+    assert ast.get_docstring(definition)
+    doc = ast.get_source_segment(source, definition.body[0])
+    # A comment-only edit cannot change the proof input.
+    assert extract_lone_reader.translate(runtime_with(tmp_path, doc, "# no docstring", function)) == (
+        extract_lone_reader.translate()
+    )
+    other = tmp_path / "early"
+    other.mkdir()
+    with pytest.raises(extract_lone_reader.Unsupported, match=function):
+        extract_lone_reader.translate(runtime_with(other, doc, "return 1", function))
