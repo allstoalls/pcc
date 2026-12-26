@@ -91,23 +91,6 @@ class NativeSystemLoweringMixin:
         # either the caller's next operand or operand cleanup can park.
         return self._emit_owned_unary_runtime_call(expr, "py_shlex_split")
 
-    def _emit_native_sysconfig_call(self, expr: Call) -> Optional[ir.Value]:
-        attr = expr.func
-        assert isinstance(attr, Attr)
-        if (
-            not isinstance(attr.obj, Name)
-            or self._native_builtin_module_for_name(attr.obj.ident) != "sysconfig"
-            or attr.name != "get_config_var"
-            or len(expr.args) != 1
-            or expr.kwargs
-        ):
-            return None
-        return self.builder.call(
-            self.runtime["py_sysconfig_get_config_var"],
-            [self._emit_as_object(expr.args[0])],
-            name=self._fresh("sysconfig.get_config_var"),
-        )
-
     def _native_builtin_stream_kind_for_expr(
         self,
         expr: Expr,

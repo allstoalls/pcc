@@ -2169,7 +2169,6 @@ int64_t pcc_chained_worker_process_pool(
 int64_t py_subprocess_run_timeout(
     PyObject *argv, int32_t capture_output, int64_t timeout_ms
 );
-PyObject *py_sysconfig_get_config_var(PyObject *name);
 PyObject *py_os_listdir(PyObject *path);
 PyObject *py_shlex_split(PyObject *text);
 PyObject *py_shutil_which(PyObject *name);

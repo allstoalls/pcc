@@ -1203,7 +1203,6 @@ def _runtime_signatures_part_27():
     "py_os_getpid": (_PYOBJ, [], False),
     "py_msvcrt_locking": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_os_kill": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_sysconfig_get_config_var": (_PYOBJ, [_PYOBJ], False),
     "py_os_listdir": (_PYOBJ, [_PYOBJ], False),
     "py_shlex_split": (_PYOBJ, [_PYOBJ], False),
     "py_file_fdopen_function": (_PYOBJ, [], False),

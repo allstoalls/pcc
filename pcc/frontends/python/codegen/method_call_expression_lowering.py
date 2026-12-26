@@ -1768,9 +1768,6 @@ class MethodCallExpressionLoweringMixin:
         native_shlex_call = self._emit_native_shlex_call(expr)
         if native_shlex_call is not None:
             return native_shlex_call
-        native_sysconfig_call = self._emit_native_sysconfig_call(expr)
-        if native_sysconfig_call is not None:
-            return native_sysconfig_call
         native_os_environ_call = self._emit_native_os_environ_call(expr)
         if native_os_environ_call is not None:
             return native_os_environ_call
