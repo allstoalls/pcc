@@ -323,7 +323,12 @@ def _file_sha256(path: str) -> str:
 def target_id(host_target_triple: str) -> str:
     import platform
 
-    machine = platform.machine().lower()
+    if sys.platform == "win32":
+        from pcc.frontends.python.pipeline_targets import windows_host_machine
+
+        machine = windows_host_machine()
+    else:
+        machine = platform.machine().lower()
     if machine in ("amd64", "x64"):
         machine = "x86_64"
     return f"{sys.platform}:{machine}:{host_target_triple}"

@@ -20,9 +20,21 @@ def platform_link_flags(platform: Optional[str] = None) -> list[str]:
     return []
 
 
+def windows_host_machine() -> str:
+    """Read the host architecture without running a Windows version probe."""
+    # platform.machine() can initialize uname(), which runs cmd /c ver
+    # when WMI is unavailable. The locked CPython platform provider exposes
+    # its architecture-only query (WMI then the WOW64-aware environment).
+    # Use that same query without asking for release/version information.
+    machine = str(platform._get_machine_win32() or "").lower()
+    if not machine or machine == "unknown":
+        raise PipelineTargetError("cannot identify the Windows host architecture")
+    return machine
+
+
 def host_target_triple() -> str:
     """Canonical host ABI shared by frontend and object emission, without cc."""
-    machine = platform.machine().lower()
+    machine = windows_host_machine() if sys.platform == "win32" else platform.machine().lower()
     if machine in ("amd64", "x64"):
         machine = "x86_64"
     if sys.platform == "darwin":

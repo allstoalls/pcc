@@ -1626,10 +1626,8 @@ def _default_self_link_mode() -> str:
     machine = None
     if sys.platform == "win32":
         try:
-            import platform
-
-            machine = str(platform.machine() or "")
-        except (AttributeError, OSError) as exc:
+            machine = _pipeline_targets.windows_host_machine()
+        except (AttributeError, OSError, _pipeline_targets.PipelineTargetError) as exc:
             raise PyPipelineError("cannot identify the Windows host architecture for self-link selection") from exc
     elif sys.platform == "darwin" or sys.platform.startswith("linux"):
         try:

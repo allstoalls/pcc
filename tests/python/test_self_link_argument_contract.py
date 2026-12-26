@@ -176,6 +176,8 @@ def test_default_self_link_mode_is_owned_on_each_supported_host(
         lambda: SimpleNamespace(machine=machine),
     )
     monkeypatch.setattr(platform, "machine", lambda: machine)
+    if host_platform == "win32":
+        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine)
     assert pipeline._default_self_link_mode() == expected
 
 
@@ -184,6 +186,8 @@ def test_unsupported_default_host_fails_instead_of_selecting_cc(monkeypatch, hos
     monkeypatch.setattr(pipeline.sys, "platform", host_platform)
     monkeypatch.setattr(pipeline.os, "uname", lambda: SimpleNamespace(machine=machine))
     monkeypatch.setattr(platform, "machine", lambda: machine)
+    if host_platform == "win32":
+        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine)
     monkeypatch.delenv("PCC_SELF_LINK", raising=False)
     with pytest.raises(pipeline.PyPipelineError, match="does not support host target"):
         pipeline._resolve_self_link_mode()
@@ -248,6 +252,8 @@ def test_default_route_links_real_small_objects_without_host_tools(tmp_path, mon
     monkeypatch.setattr(pipeline.sys, "platform", host_platform)
     monkeypatch.setattr(pipeline.os, "uname", lambda: SimpleNamespace(machine=machine))
     monkeypatch.setattr(platform, "machine", lambda: machine)
+    if host_platform == "win32":
+        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine)
     monkeypatch.delenv("PCC_SELF_LINK", raising=False)
 
     def forbidden(command, **kwargs):

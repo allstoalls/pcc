@@ -34,6 +34,91 @@ def test_host_target_is_owned_and_matches_object_emission(
     assert _host_target_triple() == expected
 
 
+@pytest.mark.parametrize("module_name", ["platform", "pcc.stdlib.platform"])
+@pytest.mark.parametrize("native_arch,process_arch,expected", [
+    ("", "AMD64", "x86_64"),
+    ("AMD64", "x86", "x86_64"),
+    ("ARM64", "AMD64", "arm64"),
+])
+def test_windows_compiler_architecture_does_not_query_os_version(
+    monkeypatch, module_name, native_arch, process_arch, expected,
+):
+    import importlib
+    import sys
+
+    platform = importlib.import_module(module_name)
+    monkeypatch.setattr(pipeline_targets, "platform", platform)
+
+    from pcc.frontends.python import pipeline_runtime_archive
+    from pcc.tools.ir_to_obj import _host_target_triple
+
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def no_wmi(*args):
+        raise OSError("WMI unavailable")
+
+    monkeypatch.setattr(platform, "_wmi_query", no_wmi)
+    monkeypatch.setenv("PROCESSOR_ARCHITEW6432", native_arch)
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", process_arch)
+
+    def forbid_version_probe():
+        pytest.fail("compiler architecture discovery must not call platform.machine")
+
+    monkeypatch.setattr(platform, "machine", forbid_version_probe)
+    monkeypatch.setattr(platform, "_syscmd_ver", forbid_version_probe)
+    triple = expected + "-pc-windows-msvc"
+    assert pipeline_targets.host_target_triple() == triple
+    assert _host_target_triple() == triple
+    assert pipeline_runtime_archive.target_id(triple) == (
+        "win32:" + expected + ":" + triple
+    )
+    if expected == "x86_64":
+        assert pipeline._default_self_link_mode() == "pcc"
+    else:
+        with pytest.raises(pipeline.PyPipelineError, match="does not support host target"):
+            pipeline._default_self_link_mode()
+
+
+@pytest.mark.parametrize("module_name", ["platform", "pcc.stdlib.platform"])
+def test_windows_compiler_architecture_retains_wmi_precedence(monkeypatch, module_name):
+    import importlib
+    import sys
+
+    platform = importlib.import_module(module_name)
+    monkeypatch.setattr(pipeline_targets, "platform", platform)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "x86")
+    monkeypatch.setenv("PROCESSOR_ARCHITEW6432", "")
+    monkeypatch.setattr(platform, "_wmi_query", lambda *args: ("9",))
+    assert pipeline_targets.host_target_triple() == "x86_64-pc-windows-msvc"
+
+
+@pytest.mark.parametrize("module_name", ["platform", "pcc.stdlib.platform"])
+def test_windows_missing_compiler_architecture_is_not_guessed(monkeypatch, module_name):
+    import importlib
+    import sys
+
+    platform = importlib.import_module(module_name)
+    monkeypatch.setattr(pipeline_targets, "platform", platform)
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def no_wmi(*args):
+        raise OSError("WMI unavailable")
+
+    monkeypatch.setattr(platform, "_wmi_query", no_wmi)
+    monkeypatch.delenv("PROCESSOR_ARCHITEW6432", raising=False)
+    monkeypatch.delenv("PROCESSOR_ARCHITECTURE", raising=False)
+
+    def forbid_version_probe():
+        pytest.fail("missing architecture must not start a version probe")
+
+    monkeypatch.setattr(platform, "machine", forbid_version_probe)
+    with pytest.raises(pipeline_targets.PipelineTargetError, match="Windows host architecture"):
+        pipeline_targets.host_target_triple()
+    with pytest.raises(pipeline.PyPipelineError, match="Windows host architecture"):
+        pipeline._default_self_link_mode()
+
+
 def test_module_target_text_is_inserted_replaced_and_idempotent(tmp_path: Path):
     path = tmp_path / "module.ll"
     path.write_text("define i32 @f() { ret i32 0 }\n", encoding="utf-8")
