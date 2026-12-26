@@ -244,3 +244,103 @@ def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monke
     assert score["base"] == score["control"] == score["cpython"] == 10
     assert score["trial"] == 6 and score["wins"] == 5 and score["verdict"] == "gain"
     assert (out / "plan.json").is_file() and (out / "report.json").is_file()
+
+
+@pytest.mark.parametrize("fault", [
+    "", "image", "execution", "control", "samefile", "mutable", "new_input", "failed", "tree_limit",
+])
+def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkeypatch, fault):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from scripts import pcc_optimization_trials as trials, perf_host_load, run_process_tree_sample
+
+    root = tmp_path / "toolchain"
+    root.mkdir()
+    source = tmp_path / "source"
+    source.mkdir()
+    script = source / "run.py"
+    script.write_text("print(42)")
+    archive = tmp_path / "runtime.a"
+    archive.write_bytes(b"runtime")
+    reference = tmp_path / "reference"
+    reference.write_bytes(b"app")
+    compilers = {arm: tmp_path / arm for arm in trials.ARMS}
+    for arm, path in compilers.items():
+        path.write_text("base" if arm != "trial" else "test")
+    if fault == "samefile":
+        compilers["control"] = compilers["base"]
+    elif fault == "control":
+        compilers["control"].write_text("other")
+    monkeypatch.setattr(user.ab, "TIME_BINARY", tmp_path / "timer")
+    user.ab.TIME_BINARY.write_bytes(b"timer")
+    monkeypatch.setattr(user.ab, "build_source_files", lambda path: [])
+    monkeypatch.setattr("scripts.run_pcc_stage1_build._require_immutable_source", lambda *args: None)
+    monkeypatch.setattr(trials, "try_exclusive_file_lock", lambda *args: nullcontext(True))
+    monkeypatch.setattr(trials, "_quiet", lambda deadline: [1, 2, 3])
+    monkeypatch.setattr(perf_host_load, "sample", lambda: None)
+    monkeypatch.setattr(user, "check_native_linkage", lambda binary: [])
+    cache_dirs = set()
+    loads = iter([1] * 3 + [25] + [1] * 15)
+    monkeypatch.setattr(perf_host_load, "window", lambda *args: {"background_percent": next(loads)})
+
+    def sample(args):
+        assert not args.performance_lock and args.max_tree_rss_bytes == 100000
+        assert args.timeout == 30
+        command = args.command
+        assert command[:3] == ["--", "/usr/bin/env", "-i"]
+        index = command.index(str(user.ab.TIME_BINARY))
+        env = dict(token.split("=", 1) for token in command[3:index])
+        assert env["PATH"] == "/nonexistent"
+        assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
+        assert env["PCC_SOURCE_ROOT"] == str(root)
+        assert "PCC_WORKER_TREE_BUDGET_BYTES" not in env
+        assert not any("JOBS" in key or "WORKERS" in key for key in env)
+        assert env["PCC_PY_FRONTEND_IR_CACHE_DIR"] not in cache_dirs
+        cache_dirs.add(env["PCC_PY_FRONTEND_IR_CACHE_DIR"])
+        assert command[-3:-1] == [str(script), "-o"]
+        app = Path(command[-1])
+        assert not app.exists()
+        app.write_bytes(b"bad" if fault == "image" else b"app")
+        if fault == "new_input":
+            archive.write_bytes(b"different")
+        seconds = 6 if command[-4] == str(compilers["trial"]) else 10
+        Path(command[index + 3]).write_text(
+            f"real {seconds}\nuser 4\nsys 1\n300 maximum resident set size\n"
+            "400 instructions retired\n500 cycles elapsed\n300 peak memory footprint\n"
+        )
+        return dict(status="MEMORY_LIMIT" if fault == "tree_limit" else "COMPLETE",
+                    returncode=int(fault == "failed"), peak_tree_rss_bytes=600, peak_process_count=4)
+
+    def run(command, *, env, cwd, timeout):
+        assert command[-1] == "-V"
+        native = command[0] != user.sys.executable
+        assert not native or Path(command[0]).parent == cwd
+        stdout = "bad" if native and fault == "execution" else "42"
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(run_process_tree_sample, "run", sample)
+    monkeypatch.setattr(user.ab, "_run_process", run)
+    script.chmod(0o444)
+    if fault != "mutable":
+        source.chmod(0o555)
+    out = tmp_path / "results"
+    try:
+        with pytest.raises((ValueError, RuntimeError)) if fault else nullcontext():
+            report = user.compare_compilers(
+                script, compilers, root, archive, reference, out,
+                factor="workers", arguments=("-V",), timeout=30, rss_limit=100000,
+            )
+    finally:
+        source.chmod(0o755)
+        script.chmod(0o644)
+    if fault:
+        assert not (out / "report.json").exists()
+        return
+    assert len(cache_dirs) == 19  # warmup, a rejected busy arm, five triples
+    result = trials.audit(report)
+    assert result["selected"] == "trial"
+    assert result["excluded"] == 1
+    assert result["metrics"]["elapsed_s"]["wins"] == 5
+    assert all(row["tree_rss_bytes"] == 600 for attempt in report["attempts"]
+               for row in attempt["rows"].values())

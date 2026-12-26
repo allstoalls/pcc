@@ -358,6 +358,114 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
     return report
 
 
+def _compile_application(compiler, script, root, archive, directory, timeout, rss_limit):
+    """Measure a fresh public invocation, with an external process-tree limit."""
+    from scripts import perf_host_load as host, run_process_tree_sample as sampler
+
+    env = environment(directory, root, archive, host=False)
+    env.update(PCC_HOST_PCC="/nonexistent", PCC_HOST_PYTHON="/nonexistent",
+               LD="/nonexistent", AR="/nonexistent")
+    binary = directory / "application"
+    clock = directory / "time"
+    # Keep enforcement outside the timed compiler. Passing a bootstrap
+    # worker budget through to pcc1 would select a different scheduler.
+    args = sampler._parser().parse_args([
+        "--no-performance-lock", "--cwd", str(directory),
+        "--result", str(directory / "tree.json"), "--samples", str(directory / "samples.tsv"),
+        "--stdout", str(directory / "stdout"), "--stderr", str(directory / "stderr"),
+        "--timeout", str(timeout), "--max-tree-rss-bytes", str(rss_limit),
+        "--darwin-preflight-reserve-bytes", str(4 << 30),
+        "--", "/usr/bin/env", "-i", *(k + "=" + v for k, v in env.items()),
+        str(ab.TIME_BINARY), "-lp", "-o", str(clock), str(compiler), str(script), "-o", str(binary),
+    ])
+    before = host.sample()
+    tree = sampler.run(args)
+    load = host.window(before, host.sample(), os.cpu_count())
+    if tree["status"] != "COMPLETE" or tree["returncode"] != 0:
+        raise RuntimeError(f"compiler failed in {directory}: {tree['status']}, exit {tree['returncode']}")
+    metrics = ab.parse_time_output(clock.read_text())
+    return dict(**metrics, elapsed_s=metrics["wall_s"], tree_rss_bytes=tree["peak_tree_rss_bytes"],
+                peak_processes=tree["peak_process_count"]), load, binary
+
+
+def compare_compilers(script, compilers, root, archive, reference, out, *, factor,
+                      arguments=(), libraries=None, pairs=5, timeout=1800, rss_limit=15 << 30):
+    """Compare ordinary pcc1 builds of a sealed application to a checked pcc0 image.
+
+    All compilers use the same read-only source root and runtime. The caller
+    supplies independent base and control compilers, a trial and a reference
+    executable. The trial runner owns the common lock for each full triple.
+    """
+    from scripts import pcc_optimization_trials as trials, run_process_tree_sample as sampler
+    from scripts.run_pcc_stage1_build import _require_immutable_source
+
+    if set(compilers) != set(trials.ARMS) or timeout <= 0 or rss_limit <= 0:
+        raise ValueError("need three compilers with positive timeout and process-tree limit")
+    if len({(p.stat().st_dev, p.stat().st_ino) for p in compilers.values()}) != 3:
+        raise ValueError("need independent compilers")
+    if not all(p.is_absolute() for p in [script, root, archive, out, reference, *compilers.values()]):
+        raise ValueError("use absolute paths for all benchmark inputs")
+    if libraries is not None and not libraries.is_absolute():
+        raise ValueError("use an absolute path for staged libraries")
+    if out.is_relative_to(script.parent) or out.is_relative_to(root):
+        raise ValueError("outputs must be outside the sealed source trees")
+
+    def identity():
+        _require_immutable_source(root, ab)
+        arms = {name: trials.sha(binary) for name, binary in compilers.items()}
+        if arms["control"] != arms["base"] or arms["base"] == arms["trial"]:
+            raise ValueError("need a byte-identical control and a distinct trial")
+        sources = {}
+        for path in [script.parent, *script.parent.rglob("*")]:
+            if path.is_symlink() or path.stat().st_mode & 0o222:
+                raise ValueError(f"unsealed application input: {path}")
+            if path.is_file():
+                sources[str(path.relative_to(script.parent))] = trials.sha(path)
+        tools = [Path(__file__), Path(sampler.__file__), Path(sys.executable), ab.TIME_BINARY]
+        deps = {} if libraries is None else {p.name: trials.sha(p) for p in libraries.iterdir()}
+        return dict(arms=arms, entry=script.name, arguments=list(arguments),
+                    objects={"application": trials.sha(reference)}, inputs=trials.digest(sources),
+                    toolchain=trials.digest({str(p.relative_to(root)): trials.sha(p)
+                                             for p in ab.build_source_files(root)}),
+                    runtime=trials.sha(archive), libraries=deps, rss_limit=rss_limit,
+                    observer={str(p): trials.sha(p) for p in tools})
+
+    for image in [reference, *compilers.values()]:
+        check_native_linkage(image)
+    if libraries is not None:
+        for library in libraries.iterdir():
+            check_native_linkage(library)
+
+    answers = set()
+
+    def execute(command, path, *, native=False):
+        env = _program_environment(path)
+        if native and libraries is not None:
+            env["DYLD_LIBRARY_PATH"] = str(libraries)
+        result = ab._run_process([*command, *arguments], env=env, cwd=path, timeout=60)
+        if result.returncode:
+            raise RuntimeError(f"{command[0]} exited {result.returncode}: {result.stderr[-1000:]}")
+        return result.stdout, result.stderr
+
+    def measure_one(arm, path):
+        metrics, load, binary = _compile_application(
+            compilers[arm], script, root, archive, path, timeout, rss_limit,
+        )
+        check_native_linkage(binary)
+        # Run the exact bytes from each timed compilation. A matching
+        # compiler exit code alone does not certify the user's program.
+        expected = execute([sys.executable, "-B", "-E", "-s", "-S", str(script)], path)
+        answers.add(expected)
+        if len(answers) != 1 or execute([str(binary)], path, native=True) != expected:
+            raise ValueError(f"application output differs for {arm}")
+        metrics.update(objects={"application": trials.sha(binary)}, answer=trials.digest(expected))
+        return metrics, load
+
+    args = argparse.Namespace(case="emit", workers="auto", factor=factor, rounds=1,
+                              pairs=pairs, timeout=timeout * 3 * (pairs + 2), output=out, replay=None)
+    return trials.run(args, identity, measure_one)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pcc1", type=Path, required=True)
