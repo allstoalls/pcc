@@ -198,7 +198,9 @@ def _compile_lua_file(fname):
         processed = CEvaluator._system_cpp(
             src,
             base_dir=lua_src_dir,
-            cpp_args=LUA_CPP_ARGS,
+            # This is preprocessing for the PCC parser with fake libc,
+            # not a GCC parser that already knows __builtin_va_list.
+            cpp_args=(*LUA_CPP_ARGS, "-U__GNUC__"),
         )
         processed = _TYPEDEF_CLEANUP.sub("", processed)
         stage = "preprocess"
