@@ -21,7 +21,8 @@ from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
-from scripts.numpy_source_frontier import digest
+from scripts import numpy_source_templates as templates
+from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
 
@@ -66,6 +67,33 @@ def _header(folder, build, report, compiler, runtime, artifacts):
     for path in expected:
         _verified(folder / "generated" / path, meson.CPU_SHA256, artifacts)
     return {key: cpu[key] for key in ("source_sha256", "driver_sha256", "values_sha256", "header_sha256")}
+
+
+def _templates(folder, build, report, compiler, runtime, artifacts):
+    jobs = templates.destinations(build)
+    record = report.get("source_templates")
+    _require(isinstance(record, dict) and record.get("sources") == templates.SOURCE_SHA256
+             and record.get("destinations") == jobs, "NumPy template rules differ")
+    hashes = record.get("products")
+    _require(isinstance(hashes, dict) and set(hashes) == set(jobs.values())
+             and inventory_digest(hashes) == templates.RESULT_SHA256,
+             "NumPy template product inventory differs")
+    source = templates.source_files(build.parents[2])
+    work = folder / "source-renderer"
+    _require(templates.source_files(work) == source, "NumPy template inputs differ")
+    renderer = record.get("renderer")
+    _require(meson.is_renderer_record(renderer) and renderer.get("owner") == ("pcc1" if compiler else "pcc0")
+             and renderer.get("driver_sha256") == source[templates.GENERATOR]
+             and renderer.get("compiler_sha256") == compiler and renderer.get("runtime_sha256") == runtime,
+             "wrong NumPy template renderer owner or inputs")
+    tool = (work / templates.GENERATOR).with_name("render")
+    _verified(tool, renderer["renderer_sha256"], artifacts)
+    _require(check_native_linkage(tool) == renderer["libraries"], "template renderer linkage differs")
+    for name, expected in hashes.items():
+        _verified(work / "build/pcc-package/meson-build" / Path(name).stem, expected, artifacts)
+    for dest, name in jobs.items():
+        _verified(folder / "generated" / dest, hashes[name], artifacts)
+    return jobs
 
 
 def _generated(folder, build, reference, replay, artifacts, compiler, runtime):
@@ -253,10 +281,15 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
                  and report["target"] == "arm64-apple-darwin"
                  and re.fullmatch("[0-9a-f]{40}", report["revision"]), "unexpected configuration")
         header = _header(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
+        jobs = _templates(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
         replay = report["cython"]
         generated = _generated(folder, build, reference, replay, artifacts,
                                compiler and compiler["sha256"], runtime)
         objects = _objects(folder, build, report, generated, artifacts)
+        compiled = {Path(row["source"]) for row in report["units"]}
+        expected = {folder / "generated" / dest for dest in jobs if dest.endswith((".c", ".cpp"))}
+        _require({p for p in compiled if p.is_relative_to(folder / "generated")} == expected,
+                 "compiled NumPy source template inventory differs")
         links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
                           limited_api=replay["limited_api"], cython=replay["sha256"],
@@ -264,6 +297,7 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
     for key in sides[0]:
         _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
     return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
+                source_templates=len(set(jobs.values())), template_destinations=len(jobs),
                 cython_outputs=len(generated), objects=len(objects), extensions=len(links))
 
 

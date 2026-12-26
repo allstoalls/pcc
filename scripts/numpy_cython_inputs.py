@@ -1,14 +1,12 @@
 """Prepare the Cython package trees specified by NumPy 2.4.4's Meson rules."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 import shutil
 
 from scripts import numpy_meson_renderer as renderer
-from scripts.numpy_source_config import sha
-from scripts.numpy_source_frontier import digest
+from scripts.numpy_source_frontier import digest, inventory_digest
 
 
 # numpy/meson.build and numpy/random/meson.build copy these ten sources.
@@ -44,17 +42,13 @@ def _package(root):
             if p.suffix in (".pyx", ".pxd", ".pxi") or p.name == "__init__.py"}
 
 
-def _fingerprint(files):
-    return sha(json.dumps(files, sort_keys=True, separators=(",", ":")).encode())
-
-
 def source_plan(source):
     package = _package(source)
     rules = {name: _file(source / name) for name in (
         "numpy/meson.build", "numpy/random/meson.build", *PROVIDER,
         *(name + ".in" for name in TEMPLATES),
     )}
-    if _fingerprint(package) != PACKAGE_SHA256 or _fingerprint(rules) != RULES_SHA256:
+    if inventory_digest(package) != PACKAGE_SHA256 or inventory_digest(rules) != RULES_SHA256:
         raise ValueError("NumPy Cython sources or Tempita rules differ from the pinned release")
     return package, {name: package[name] for name in COPIES}, dict(TEMPLATES), rules
 
@@ -72,7 +66,7 @@ def prepare(source, stage, directory, *, compiler, archive):
     package, copies, outputs, rules = source_plan(source)
     _copy(source, stage, package)
     _copy(source, directory, copies)
-    record = {"package_sha256": _fingerprint(package), "rules_sha256": _fingerprint(rules),
+    record = {"package_sha256": inventory_digest(package), "rules_sha256": inventory_digest(rules),
               "copies": copies, "templates": outputs}
     if outputs:
         work = stage / "tempita"
@@ -98,16 +92,14 @@ def prepare(source, stage, directory, *, compiler, archive):
 def verify_inputs(source, stage, directory, record):
     """Check both package spellings, including files imported only as dependencies."""
     package, copies, outputs, rules = source_plan(source)
-    if (not isinstance(record, dict) or record.get("package_sha256") != _fingerprint(package)
-            or record.get("rules_sha256") != _fingerprint(rules)
+    if (not isinstance(record, dict) or record.get("package_sha256") != inventory_digest(package)
+            or record.get("rules_sha256") != inventory_digest(rules)
             or record.get("copies") != copies or record.get("templates") != outputs
             or _package(stage) != package or _package(directory) != {**copies, **outputs}):
         raise ValueError("Cython input inventory differs from the source plan")
     if outputs:
         facts = record.get("renderer")
-        if not isinstance(facts, dict) or set(facts) != {
-            "owner", "compiler_sha256", "runtime_sha256", "driver_sha256", "renderer_sha256", "libraries",
-        }:
+        if not renderer.is_renderer_record(facts):
             raise ValueError("missing or invalid Tempita renderer evidence")
         work = stage / "tempita"
         for name in PROVIDER:
@@ -151,7 +143,7 @@ def dependencies(directory, output, source):
         hashes[key] = _file(path)
     if headers is not None:
         includes = {p.relative_to(headers).as_posix(): _file(p) for p in headers.rglob("*.pxd")}
-        if _fingerprint(includes) != INCLUDES_SHA256:
+        if inventory_digest(includes) != INCLUDES_SHA256:
             raise ValueError("Cython declaration package differs from pinned inputs")
     if source not in hashes:
         raise ValueError(f"Cython dependency file omits the main source: {source}")

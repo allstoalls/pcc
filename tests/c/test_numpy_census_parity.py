@@ -40,6 +40,12 @@ def _fixture(tmp_path, monkeypatch):
         dict(type="shared module", name="_sample.test", target_sources=[], filename=[str(build / target)])
     ]).encode())
     _write(build / "build.ninja", f"build {target}: link {output}\n".encode())
+    src = "numpy/_core/src/common/example.h.src"
+    out = "numpy/_core/example.h"
+    jobs = {out: src}
+    monkeypatch.setattr(parity.templates, "destinations", lambda build: jobs)
+    monkeypatch.setattr(parity.templates, "source_files",
+                        lambda root: {parity.templates.GENERATOR: "a" * 64})
     monkeypatch.setattr(parity.head, "build_plan", lambda root: root)
     monkeypatch.setattr(parity.head, "validate_plan", lambda plan: None)
     monkeypatch.setattr(parity.meson, "plan", lambda *_: dict(cpu_values={}, source_sha256={}))
@@ -72,8 +78,8 @@ def _fixture(tmp_path, monkeypatch):
                  sha256=source_sha, reference_sha256=source_sha, options=["-M", "-3"],
                  depfile_sha256=dep_sha, dependencies={"configured/" + module: package[module]})
         ])
-        replay["inputs"] = dict(package_sha256=parity.inputs._fingerprint(package),
-                                rules_sha256=parity.inputs._fingerprint({}), copies=package, templates={})
+        replay["inputs"] = dict(package_sha256=parity.inventory_digest(package),
+                                rules_sha256=parity.inventory_digest({}), copies=package, templates={})
         parity._materialize_pcc_capi_include(directory, execute=True)
         product = directory / "objects" / output
         row = dict(output=output, source=str(work / generated), language="C", group="other",
@@ -89,9 +95,18 @@ def _fixture(tmp_path, monkeypatch):
                     status="linked", objects=1, defines_init=True, missing=[], unavailable_imports=[],
                     archive_unresolved=[], runtime_sha256=runtime, framework_args=[],
                     image_sha256=_write(directory / "site" / target, b"image"))
+        stage = directory / "source-renderer"
+        product = _write(stage / "build/pcc-package/meson-build/example.h", b"ready")
+        _write(directory / "generated" / out, b"ready")
+        source_renderer = dict(owner=owner, compiler_sha256=compiler and compiler["sha256"],
+                               runtime_sha256=runtime, driver_sha256="a" * 64, libraries=[],
+                               renderer_sha256=_write((stage / parity.templates.GENERATOR).with_name("render")))
+        src_record = dict(renderer=source_renderer, products={src: product}, destinations=jobs,
+                          sources=parity.templates.SOURCE_SHA256)
+        monkeypatch.setattr(parity.templates, "RESULT_SHA256", parity.inventory_digest(src_record["products"]))
         record = dict(compiler=compiler, configuration="scalar", target="arm64-apple-darwin",
                       defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
-                      cython=replay, units=[row], links={target: link})
+                      source_templates=src_record, cython=replay, units=[row], links={target: link})
         _write(directory / "census.json", json.dumps(record).encode())
     return build, archive, reference, host, native
 
@@ -99,6 +114,7 @@ def _fixture(tmp_path, monkeypatch):
 def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypatch):
     args = _fixture(tmp_path, monkeypatch)
     result = parity.compare(*args)
+    assert result["source_templates"] == result["template_destinations"] == 1
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
 
 
@@ -140,6 +156,10 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("same-deps", "reused output"), ("reference-deps", "reused Cython dependency"),
     ("reference", "file differs"), ("generator", "Cython job inventory"),
     ("implicit", "invalid compile"), ("stale", "file differs"),
+    ("src-header", "file differs"), ("src-owner", "template renderer owner"),
+    ("src-rule", "template rules differ"), ("src-no-proof", "template rules differ"),
+    ("src-copy", "reused output"), ("src-products", "template product inventory"),
+    ("src-incomplete", "template renderer owner"), ("src-injected", "template renderer owner"),
     ("alias", "reused output"), ("command", "unexpected native compiler"),
     ("include", "wrong compile command"), ("different", "disagree on objects"),
     ("link", "invalid extension link"), ("link-owner", "invalid extension link"),
@@ -182,6 +202,24 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         unit["implicit"] = ["undeclared"]
     elif fault == "stale":
         _write(product, b"modified")
+    elif fault == "src-incomplete":
+        del data["source_templates"]["renderer"]["renderer_sha256"]
+    elif fault == "src-injected":
+        data["source_templates"]["renderer"]["compiler_path"] = "other"
+    elif fault == "src-owner":
+        data["source_templates"]["renderer"]["owner"] = "pcc0"
+    elif fault == "src-rule":
+        data["source_templates"]["destinations"] = {}
+    elif fault == "src-no-proof":
+        del data["source_templates"]
+    elif fault == "src-products":
+        data["source_templates"]["products"] = {}
+    elif fault == "src-copy":
+        path = native / "generated/numpy/_core/example.h"
+        path.unlink()
+        path.hardlink_to(host / "generated/numpy/_core/example.h")
+    elif fault == "src-header":
+        _write(native / "generated/numpy/_core/example.h", b"old")
     elif fault == "alias":
         product.unlink()
         product.hardlink_to(host / "objects" / unit["output"])
@@ -230,7 +268,7 @@ def test_template_receipt_covers_both_the_driver_and_dependency(tmp_path, monkey
             _write(work / Path(name).relative_to("numpy/_build_utils"), b"generator")
         _write(folder / "cython/build/pcc-package/meson-build" / dependency, b"product")
         data = report["cython"]["inputs"]
-        data.update(rules_sha256=parity.inputs._fingerprint(rules), templates=templates)
+        data.update(rules_sha256=parity.inventory_digest(rules), templates=templates)
         data["renderer"] = dict(
             owner="pcc1" if folder == native else "pcc0", runtime_sha256=parity.digest(archive),
             compiler_sha256=report["compiler"] and report["compiler"]["sha256"],

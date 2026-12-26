@@ -12,7 +12,7 @@ import sys
 from scripts.bootstrap_parity import native_environment
 from scripts.numpy_private_config_plan import plan
 from scripts.numpy_source_config import MESON_ROOT, STOCK_RENDER, sha
-from scripts.numpy_source_frontier import MANIFEST, digest
+from scripts.numpy_source_frontier import MANIFEST, digest, inventory_digest
 from scripts.numpy_source_private_config import CPU_TEMPLATE
 from scripts.verify_nolibpython import check_native_linkage
 
@@ -43,7 +43,7 @@ def _mesonbuild_digest(source: Path) -> str:
         if not path.is_file():
             raise ValueError(f"invalid mesonbuild input: {relative}")
         entries[relative.as_posix()] = digest(path)
-    return sha(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode())
+    return inventory_digest(entries)
 
 
 def _run(argv, work, env, label, timeout):
@@ -54,6 +54,13 @@ def _run(argv, work, env, label, timeout):
     if result.returncode:
         detail = (work / (label + ".stderr")).read_text(errors="replace")
         raise RuntimeError(f"NumPy renderer {label} failed ({result.returncode}) in {work}\n{detail[-2000:]}")
+
+
+def is_renderer_record(record):
+    """The exact provenance published for one compiled generator."""
+    return isinstance(record, dict) and set(record) == {
+        "owner", "compiler_sha256", "runtime_sha256", "driver_sha256", "renderer_sha256", "libraries",
+    }
 
 
 @contextmanager

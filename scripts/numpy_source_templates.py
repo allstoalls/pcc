@@ -1,11 +1,14 @@
-"""One bounded original Meson template input for the unchanged alloc.c lane."""
+"""Original NumPy source template expansion for the compiler census and alloc.c."""
 from __future__ import annotations
 
 import hashlib
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import time
+
+from scripts.numpy_source_frontier import digest, inventory_digest
 
 GENERATOR = 'numpy/_build_utils/process_src_template.py'
 TEMPLATE = 'numpy/_core/src/common/templ_common.h.src'
@@ -93,3 +96,96 @@ def produce(source, manifest, out, *, run, env, cwd, timeout, rss_limit, report,
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError, TimeoutError) as exc:
         report['reason'] = str(exc)
         return None
+
+
+# Stock NumPy 2.4.4. The first digest includes both Meson files and the
+# original Python generator and processor. The second binds one output per
+# template, including its original relative #line path.
+SOURCE_SHA256 = "ec6ff4509004ccab8a9fa8eb3182186ecad7c22fe352bb3605778119ae9e52e1"
+RESULT_SHA256 = "02531c86d743e0995e08be85a02f9273699c71674dc597ca7d8c11d72f429411"
+
+
+def source_files(root):
+    """Pin all nested template inputs along with their two Python producers."""
+    files = [root / name for name in (GENERATOR, PROCESSOR, BUILD, CORE_BUILD)]
+    files.extend(sorted((root / "numpy/_core/src").rglob("*.src")))
+    hashes = {}
+    for path in files:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError(f"missing or indirect NumPy source template input: {path}")
+        hashes[path.relative_to(root).as_posix()] = digest(path)
+    if inventory_digest(hashes) != SOURCE_SHA256:
+        raise ValueError("NumPy source templates or generator differ from the pinned release")
+    return hashes
+
+
+def destinations(build):
+    """Read only the generator edges. Never invoke a command from build.ninja."""
+    files = source_files(build.parents[2])
+    jobs = {}
+    consumers = set()
+    names = {Path(p).stem for p in files if p.endswith(".src")}
+    for line in (build / "build.ninja").read_text().splitlines():
+        if not line.startswith("build "):
+            continue
+        if ": CUSTOM_COMMAND " not in line:
+            consumers.update(item for item in line.partition(": ")[2].split()
+                             if item.startswith("numpy/_core/") and item.rsplit("/", 1)[-1] in names)
+            continue
+        output, _, inputs = line[6:].partition(": CUSTOM_COMMAND ")
+        raw = inputs.split(" | ", 1)[0]
+        if not raw.endswith(".src"):
+            continue
+        name = raw.removeprefix("../../../")
+        dest = Path(output)
+        if (raw != "../../../" + name or name not in files
+                or not re.fullmatch(r"numpy/_core/(?:[a-zA-Z0-9_+.-]+\.p/)?[a-zA-Z0-9_.]+", output)
+                or dest.name != Path(name).stem or output in jobs):
+            raise ValueError(f"unexpected NumPy template rule: {line}")
+        jobs[output] = name
+    if set(jobs.values()) != {name for name in files if name.endswith(".src")}:
+        raise ValueError("incomplete NumPy template rules")
+    if set(jobs) != consumers:
+        raise ValueError("NumPy template producers and consumers differ")
+    return jobs
+
+
+def render_sources(build, generated, jobs, *, compiler, archive):
+    """Expand each stock input once and publish independent files for all consumers."""
+    from scripts import numpy_meson_renderer as renderer
+
+    if jobs != destinations(build):
+        raise ValueError("NumPy template input plan differs from the configured graph")
+    source = build.parents[2]
+    work = generated.parent / "source-renderer"
+    cwd = work / "build/pcc-package/meson-build"
+    cwd.mkdir(parents=True)
+    for name in source_files(source):
+        path = work / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / name, path)
+    source_files(work)
+    with renderer.built_renderer(work / GENERATOR, compiler=compiler, archive=archive) as built:
+        binary, env, facts = built
+        hashes = {}
+        for index, name in enumerate(sorted(set(jobs.values()))):
+            output = cwd / Path(name).stem
+            if output.exists() or output.is_symlink():
+                raise ValueError(f"duplicate or pre-existing template product: {output}")
+            renderer._run([str(binary), "../../../" + name, "--outfile", output.name],
+                          cwd, env, f"expand-{index}", 60)
+            if output.is_symlink() or not output.is_file():
+                raise ValueError(f"missing or indirect template product: {output}")
+            hashes[name] = digest(output)
+    if inventory_digest(hashes) != RESULT_SHA256:
+        raise ValueError("NumPy template output differs from the pinned rendering")
+    if jobs != destinations(build) or source_files(source) != source_files(work):
+        raise ValueError("NumPy template inputs changed during rendering")
+    for relative, name in jobs.items():
+        path = generated / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as target:
+            target.write((cwd / Path(name).stem).read_bytes())
+        if digest(path) != hashes[name]:
+            raise ValueError(f"NumPy template product changed: {path}")
+    return dict(renderer=facts, sources=SOURCE_SHA256, products=hashes, destinations=jobs)

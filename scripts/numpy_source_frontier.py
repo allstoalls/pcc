@@ -36,6 +36,12 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def inventory_digest(files):
+    """Bind canonical relative file names to their content hashes."""
+    data = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
 def source_path(root, name):
     if (not isinstance(name, str) or "\\" in name or ":" in name
             or "\0" in name or any(part in ("", ".", "..") for part in name.split("/"))):

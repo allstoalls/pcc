@@ -59,13 +59,15 @@ IMPLICIT = "warning: implicit declaration of function "
 UNIT_TIMEOUT = 240
 
 
-def copy_generated(build, destination, *, replay_cython=False):
+def copy_generated(build, destination, *, replay_cython=False, templates=()):
     """Copy Meson's generated sources and headers, without its products."""
     products = (
         "*.pyx.c", "*.pyx.c.dep", "*.pyx", "*.pxd", "*.pxi", "__init__.py", "__pycache__",
     ) if replay_cython else ()
+    # Exclude every previous copy, including headers in per-target folders.
+    names = {Path(name).name for name in templates}
     shutil.copytree(build, destination, ignore=shutil.ignore_patterns(
-        "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products))
+        "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products, *names))
 
 
 def use_scalar_configuration(source, generated, *, compiler=None, archive=None):
@@ -505,7 +507,11 @@ def main(argv=None):
         compiler_digest = hashlib.sha256(compiler.read_bytes()).hexdigest()
     require_implicit_diagnostics(out / "probe", target, compiler)
     generated = out / "generated"
-    copy_generated(build, generated, replay_cython=options.cython is not None)
+    from scripts import numpy_source_templates as templates
+
+    expand_templates = bool(options.link_runtime or (options.cython and not options.only))
+    jobs = templates.destinations(build) if expand_templates else {}
+    copy_generated(build, generated, replay_cython=options.cython is not None, templates=jobs)
     owned_headers = {}
     renderer = None
     if options.linux_config_runtime:
@@ -519,8 +525,13 @@ def main(argv=None):
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
+    if expand_templates:
+        src_templates = templates.render_sources(
+            build, generated, jobs, compiler=compiler, archive=archive or options.linux_config_runtime,
+        )
     if options.cython:
         from scripts.numpy_cython_replay import regenerate
+
         replay = regenerate(build, generated, units, options.cython,
                             reference=options.cython_reference, limited_api=options.cython_limited_api,
                             zstd=options.cython_zstd, compiler=compiler,
@@ -557,6 +568,13 @@ def main(argv=None):
         }
     if options.cython:
         report["cython"] = replay
+    if expand_templates:
+        expected_runtime = renderer["runtime_sha256"] if renderer else config_runtime
+        if (src_templates["renderer"]["compiler_sha256"] != compiler_digest
+                or src_templates["renderer"]["runtime_sha256"] != expected_runtime):
+            raise ValueError("NumPy template renderer compiler or runtime changed")
+        verify_headers({generated / dest: src_templates["products"][name] for dest, name in jobs.items()})
+        report["source_templates"] = src_templates
     if options.link_runtime:
         owner = "native" if compiler else "host"
         report["claim"] = f"{owner} pcc object emission and extension links, no import or execution"

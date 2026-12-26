@@ -449,6 +449,18 @@ and records the Meson package, renderer, inputs and header digests. The
 also regenerates the reference independently. Other configured inputs still
 come from the supplied Meson directory unless explicitly regenerated.
 
+A complete census with `--link-runtime` or `--cython` also
+[expands the stock source templates](../scripts/numpy_source_templates.py).
+PCC builds NumPy's `process_src_template.py` with its original
+`conv_template.py` processor. The renderer reads each of the 38 templates
+once under the original relative name. The census reads producer and
+consumer paths from Meson's Ninja graph and writes separate copies for
+each target. It never runs the commands recorded in that graph. The
+[template test](../tests/c/test_numpy_meson_templates.py) compares each
+result with a separate CPython rendering. A partial `--only` check retains
+the configured C and C++ templates. The C API tables, dispatch headers
+and platform configuration still need a configured build directory.
+
 On Linux x86-64, `--linux-config-runtime /path/to/libpy_runtime_pcc_py.a`
 replaces the copied Meson public and private headers with PCC-proved
 headers from the same source and runtime. The reference Meson build must
@@ -529,10 +541,10 @@ A successful link still requires independent loading and execution checks.
 After two full scalar builds with the same runtime and Cython reference,
 [compare the local products](../scripts/numpy_census_parity.py) before
 testing each site's imports. Give the host directory first. The comparison
-rechecks the Meson and Tempita renderers, both Cython package trees, nine
-generated C sources, 177 objects and 19 linked libraries against both sets
-of files. Keep both producers'
-runtime include directories available. A separate checkout can verify
+rechecks the Meson, source template and Tempita renderers, each destination
+of a generated template, both Cython package trees, nine Cython outputs,
+177 objects and 19 linked libraries against both sets of files. Keep both
+producers' runtime include directories available. A separate checkout can verify
 the builds if its runtime and Python C API headers match the inputs.
 
 ```bash
