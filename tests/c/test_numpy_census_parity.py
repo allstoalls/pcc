@@ -1,0 +1,149 @@
+"""A matching summary does not establish independent NumPy products."""
+import json
+from pathlib import Path
+import shlex
+
+import pytest
+
+from scripts import numpy_census_parity as parity
+
+
+def _write(path, data=b"test"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return parity.digest(path)
+
+
+def _fixture(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    build = root / "numpy-2.4.4/build/pcc-package/meson-build"
+    reference, archive = root / "reference", root / "runtime.a"
+    host, native = root / "host", root / "native"
+    runtime = _write(archive)
+    target = "numpy/_sample.test.so"
+    header = "meson_cpu/" + parity.meson.CPU_HEADER
+    module, generated, output = "numpy/input.pyx", "numpy/input.pyx.c", "numpy/input.o"
+    _write(build / module)
+    _write(reference / generated, b"source")
+    _write(build / header, b"original")
+    _write(build / "compile_commands.json", json.dumps([
+        dict(file=module, directory=str(build), output=generated, command=f"cython -3 {module} -o {generated}"),
+        dict(file=generated, output=output, command=f"cc -c {generated} -o {output}"),
+    ]).encode())
+    _write(build / "meson-info/intro-targets.json", json.dumps([
+        dict(type="shared module", name="_sample.test", target_sources=[], filename=[str(build / target)])
+    ]).encode())
+    _write(build / "build.ninja", f"build {target}: link {output}\n".encode())
+    monkeypatch.setattr(parity.head, "build_plan", lambda root: root)
+    monkeypatch.setattr(parity.head, "validate_plan", lambda plan: None)
+    monkeypatch.setattr(parity.meson, "plan", lambda *_: dict(cpu_values={}, source_sha256={}))
+    monkeypatch.setattr(parity.meson, "_mesonbuild_digest", lambda _: parity.meson.MESONBUILD_SHA256)
+    monkeypatch.setattr(parity.meson, "CPU_SHA256", parity.meson.sha(b"header"))
+    monkeypatch.setattr(parity, "check_native_linkage", lambda path: [])
+    monkeypatch.setattr(parity, "linked_libraries", lambda data: ["libpython"] if data == b"foreign" else [])
+    monkeypatch.setattr(parity, "pcc_native_extension_suffix", lambda tag: ".test.so")
+    for directory in (host, native):
+        owner = "pcc0" if directory == host else "pcc1"
+        compiler = None
+        if directory == native:
+            compiler = dict(path=str(root / "pcc1"), sha256=_write(root / "pcc1"))
+        render = directory / "cpu-renderer"
+        header_sha = _write(render / parity.meson.CPU_HEADER, b"header")
+        _write(directory / "generated" / header, b"header")
+        cpu = dict(owner=owner, compiler_sha256=compiler and compiler["sha256"],
+                   runtime_sha256=runtime, headers=[header], header_sha256=header_sha,
+                   mesonbuild_sha256=parity.meson.MESONBUILD_SHA256, source_sha256={},
+                   driver_sha256=_write(render / "render.py", parity.meson.STOCK_RENDER.encode()),
+                   values_sha256=_write(render / "values.json", b"{}"),
+                   renderer_sha256=_write(render / "render"), libraries=[])
+        tool = directory / "cython-bin"
+        work = directory / "cython/build/pcc-package/meson-build"
+        source_sha = _write(work / generated, b"source")
+        replay = dict(tool=str(tool), sha256=_write(tool), libraries=[], limited_api="0x030e0000", outputs=[
+            dict(source=module, source_sha256=_write(work / module), output=generated, status="generated",
+                 sha256=source_sha, reference_sha256=source_sha, options=["-3"])
+        ])
+        product = directory / "objects" / output
+        row = dict(output=output, source=str(work / generated), language="C", group="other",
+                   implicit=[], error="", status="object", source_sha256=source_sha,
+                   object_sha256=_write(product, b"object"))
+        driver = [compiler["path"]] if compiler else ["python", "-m", "pcc"]
+        argv = [*driver, "--target=arm64-apple-darwin", "--backend=self", "--no-cache", "--emit-obj",
+                str(product), f"--cpp-arg=-I{directory / 'pcc-capi-include'}",
+                f"--cpp-arg=-I{parity._pcc_runtime_include_dir()}",
+                "--cpp-arg=-DPy_LIMITED_API=0x030e0000", row["source"]]
+        _write(product.with_name(product.name + ".log"), shlex.join(argv).encode())
+        link = dict(owner="native pcc" if compiler else "host pcc", matches_host_link=bool(compiler),
+                    status="linked", objects=1, defines_init=True, missing=[], unavailable_imports=[],
+                    archive_unresolved=[], runtime_sha256=runtime, framework_args=[],
+                    image_sha256=_write(directory / "site" / target, b"image"))
+        record = dict(compiler=compiler, configuration="scalar", target="arm64-apple-darwin",
+                      defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
+                      cython=replay, units=[row], links={target: link})
+        _write(directory / "census.json", json.dumps(record).encode())
+    return build, archive, reference, host, native
+
+
+def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypatch):
+    args = _fixture(tmp_path, monkeypatch)
+    result = parity.compare(*args)
+    assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
+
+
+@pytest.mark.parametrize("fault, message", [
+    ("compiler", "file differs"), ("owner", "CPU renderer owner"),
+    ("inventory", "CPU header inventory"), ("header", "file differs"),
+    ("reference", "file differs"), ("generator", "Cython job inventory"),
+    ("implicit", "invalid compile"), ("stale", "file differs"),
+    ("alias", "reused output"), ("command", "unexpected native compiler"),
+    ("include", "wrong compile command"), ("different", "disagree on objects"),
+    ("link", "invalid extension link"), ("link-owner", "invalid extension link"),
+    ("foreign", "libpython"), ("omitted", "extension inventory"),
+])
+def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault, message):
+    args = _fixture(tmp_path, monkeypatch)
+    build, archive, reference, host, native = args
+    data = json.loads((native / "census.json").read_bytes())
+    unit = data["units"][0]
+    link = data["links"]["numpy/_sample.test.so"]
+    product = native / "objects" / unit["output"]
+    if fault == "compiler":
+        _write(Path(data["compiler"]["path"]), b"other")
+    elif fault == "owner":
+        data["cpu_renderer"]["owner"] = "pcc0"
+    elif fault == "inventory":
+        data["cpu_renderer"]["headers"] = []
+    elif fault == "header":
+        _write(native / "generated" / data["cpu_renderer"]["headers"][0], b"old")
+    elif fault == "reference":
+        _write(reference / data["cython"]["outputs"][0]["output"], b"old")
+    elif fault == "generator":
+        data["cython"]["outputs"] *= 2
+    elif fault == "implicit":
+        unit["implicit"] = ["undeclared"]
+    elif fault == "stale":
+        _write(product, b"modified")
+    elif fault == "alias":
+        product.unlink()
+        product.hardlink_to(host / "objects" / unit["output"])
+    elif fault == "command":
+        _write(product.with_name(product.name + ".log"), b"wrong-driver -m pcc")
+    elif fault == "include":
+        log = product.with_name(product.name + ".log")
+        log.write_bytes(log.read_bytes().replace(b"pcc-capi-include", b"foreign-include"))
+    elif fault == "different":
+        unit["object_sha256"] = _write(product, b"other")
+    elif fault == "link":
+        link["unavailable_imports"] = ["missing"]
+    elif fault == "link-owner":
+        link["owner"] = "host pcc"
+    elif fault == "foreign":
+        link["image_sha256"] = _write(native / "site/numpy/_sample.test.so", b"foreign")
+    elif fault == "omitted":
+        data["links"].clear()
+        other = json.loads((host / "census.json").read_bytes())
+        other["links"].clear()
+        _write(host / "census.json", json.dumps(other).encode())
+    _write(native / "census.json", json.dumps(data).encode())
+    with pytest.raises(ValueError, match=message):
+        parity.compare(*args)

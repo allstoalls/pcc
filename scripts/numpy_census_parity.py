@@ -1,0 +1,212 @@
+"""Compare two full scalar NumPy censuses against the configured build.
+
+Run as python -m scripts.numpy_census_parity BUILD RUNTIME CYTHON_REFERENCE HOST NATIVE.
+Read the local artifacts without running either compiler or trusting summary
+counts. Import, execution and a clean Meson setup have separate checks.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import shlex
+
+from pcc.package.build_exec import _materialize_pcc_capi_include, _pcc_runtime_include_dir
+from pcc.package.metadata import current_platform_tag
+from pcc.package.schema import pcc_native_extension_suffix
+from scripts import numpy_compile_census as census, numpy_cython_replay as cython
+from scripts import numpy_head_gate as head, numpy_meson_renderer as meson
+from scripts.numpy_source_frontier import digest
+from scripts.verify_nolibpython import check_native_linkage, linked_libraries
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _verified(path, expected, artifacts=None):
+    _require(path.is_file() and path.resolve() == path and path.stat().st_size > 0,
+             f"expected a regular nonempty file: {path}")
+    if artifacts is not None:
+        info = path.stat()
+        key = info.st_dev, info.st_ino
+        _require(key not in artifacts, f"reused output: {path}")
+        artifacts.add(key)
+    _require(digest(path) == expected, f"file differs from receipt: {path}")
+
+
+def _header(folder, build, report, compiler, runtime, artifacts):
+    cpu = report["cpu_renderer"]
+    source = build.parents[2]
+    expected = sorted(p.relative_to(build).as_posix() for p in build.rglob(meson.CPU_HEADER))
+    proof = meson.plan(source, json.loads(meson.MANIFEST.read_bytes()))
+    _require(cpu["source_sha256"] == proof["source_sha256"]
+             and cpu["driver_sha256"] == meson.sha(meson.STOCK_RENDER.encode())
+             and cpu["values_sha256"] == meson.sha(json.dumps(proof["cpu_values"], sort_keys=True).encode()),
+             "Meson renderer inputs differ")
+    _require(expected and cpu["headers"] == expected, "CPU header inventory differs")
+    _require(cpu["owner"] == ("pcc1" if compiler else "pcc0")
+             and cpu["compiler_sha256"] == compiler and cpu["runtime_sha256"] == runtime,
+             "wrong CPU renderer owner or runtime")
+    _require(cpu["header_sha256"] == meson.CPU_SHA256
+             and cpu["mesonbuild_sha256"] == meson.MESONBUILD_SHA256,
+             "CPU header or Meson package differs from pinned inputs")
+    work = folder / "cpu-renderer"
+    _verified(work / "render", cpu["renderer_sha256"], artifacts)
+    _require(check_native_linkage(work / "render") == cpu["libraries"], "renderer linkage differs")
+    _verified(work / "render.py", cpu["driver_sha256"])
+    _verified(work / "values.json", cpu["values_sha256"])
+    _verified(work / meson.CPU_HEADER, meson.CPU_SHA256, artifacts)
+    for path in expected:
+        _verified(folder / "generated" / path, meson.CPU_SHA256, artifacts)
+    return {key: cpu[key] for key in ("source_sha256", "driver_sha256", "values_sha256", "header_sha256")}
+
+
+def _generated(folder, build, reference, replay, artifacts):
+    tool = Path(replay["tool"])
+    _verified(tool, replay["sha256"], artifacts)
+    _require(check_native_linkage(tool) == replay["libraries"], "Cython linkage differs")
+    _require(replay["limited_api"] == "0x030e0000", "wrong Cython limited API")
+    jobs = cython._jobs(build)
+    rows = replay["outputs"]
+    _require(jobs and len(jobs) == len(rows) and {Path(r["output"]) for r in rows} == set(jobs),
+             "Cython job inventory differs")
+    root = folder / "cython"
+    directory = root / build.relative_to(build.parents[2])
+    outputs = {}
+    for row in rows:
+        name = Path(row["output"])
+        flags, source = jobs[name]
+        staged = root / source.relative_to(build.parents[2]) if source.is_absolute() else directory / source
+        _require(row["status"] == "generated" and row["options"] == flags
+                 and directory / row["source"] == staged
+                 and row.get("reference_sha256") == row["sha256"], f"Cython job differs: {name}")
+        _verified(build / source, row["source_sha256"])
+        _verified(staged, row["source_sha256"])
+        _verified(reference / name, row["sha256"])
+        _verified(directory / name, row["sha256"], artifacts)
+        _require(not (reference / name).samefile(directory / name), f"reused Cython reference: {name}")
+        outputs[name] = directory / name
+    return outputs
+
+
+def _object_command(product, source, compiler, includes, defines):
+    log = product.with_name(product.name + ".log")
+    with log.open() as stream:
+        argv = shlex.split(stream.readline())
+    if compiler:
+        _require(argv and argv[0] == compiler["path"], f"unexpected native compiler: {product}")
+        args = argv[1:]
+    else:
+        _require(argv[1:3] == ["-m", "pcc"], f"expected host pcc: {product}")
+        args = argv[3:]
+    expected = ["--target=arm64-apple-darwin", "--backend=self", "--no-cache",
+                "--emit-obj", str(product), *("--cpp-arg=-I" + str(p) for p in includes),
+                *("--cpp-arg=" + flag for flag in defines), str(source)]
+    _require(args == expected, f"wrong compile command: {product}")
+
+
+def _objects(folder, build, report, generated, artifacts):
+    rows = report["units"]
+    directory = folder / "generated"
+    expected = census.read_units(build, directory)
+    _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
+    objects = {}
+    used = set()
+    headers = [_materialize_pcc_capi_include(folder, execute=False), _pcc_runtime_include_dir()]
+    for unit, row in zip(expected, rows):
+        name = unit["output"]
+        _require(name == row["output"] and name not in objects
+                 and not Path(name).is_absolute() and ".." not in Path(name).parts,
+                 f"unexpected or duplicate object: {name}")
+        source = Path(unit["source"])
+        defines = list(unit["defines"])
+        if source.name.endswith(".pyx.c"):
+            key = source.relative_to(directory)
+            _require(key in generated, f"unmeasured Cython input: {source}")
+            source = generated[key]
+            used.add(key)
+            defines.append("-DPy_LIMITED_API=" + report["cython"]["limited_api"])
+        _require(source == Path(row["source"]) and row["status"] == "object"
+                 and row["implicit"] == [] and not row["error"]
+                 and row["language"] == unit["language"] and row["group"] == unit["group"],
+                 f"invalid compile: {name}")
+        _verified(source, row["source_sha256"])
+        product = folder / "objects" / name
+        _verified(product, row["object_sha256"], artifacts)
+        _object_command(product, source, report["compiler"], [*headers, *unit["includes"]], defines)
+        objects[name] = row["source_sha256"], row["object_sha256"]
+    _require(used == set(generated), "uncompiled Cython output")
+    return objects
+
+
+def _links(folder, build, rows, objects, native, runtime, artifacts):
+    targets = census.extension_modules(build)
+    _require(targets and len(rows) == len(targets) and set(rows) == {t for t, _ in targets},
+             "extension inventory differs")
+    suffix = pcc_native_extension_suffix(current_platform_tag())
+    images = {}
+    for target, name in targets:
+        row = rows[target]
+        output, inputs = head.module_link_inputs(build, name)
+        _require(output == target and inputs and all(key in objects for key in inputs)
+                 and len(inputs) == row["objects"] and row["runtime_sha256"] == runtime
+                 and row["framework_args"] == census.core_framework_args(build, target),
+                 f"link inputs differ: {target}")
+        _require(row["owner"] == ("native pcc" if native else "host pcc")
+                 and (not native or row.get("matches_host_link") is True)
+                 and row["status"] == "linked" and row["defines_init"] is True
+                 and row["missing"] == row["archive_unresolved"] == row["unavailable_imports"] == [],
+                 f"invalid extension link: {target}")
+        image = folder / "site" / Path(target).parent / (name + suffix)
+        _verified(image, row["image_sha256"], artifacts)
+        # PCC extension symbols resolve from the executable, so check the
+        # libraries here. The executable linkage rule is stricter.
+        libraries = linked_libraries(image.read_bytes())
+        _require(not any("python" in lib.lower() for lib in libraries), f"libpython in {name}")
+        images[target] = row["image_sha256"]
+    return images
+
+
+def compare(build: Path, archive: Path, reference: Path, host: Path, native: Path):
+    build, archive, reference, host, native = (p.resolve(strict=True) for p in (
+        build, archive, reference, host, native))
+    head.validate_plan(head.build_plan(build.parents[2]))
+    _require(meson._mesonbuild_digest(build.parents[2]) == meson.MESONBUILD_SHA256,
+             "Meson package changed")
+    runtime = digest(archive)
+    artifacts = set()
+    sides = []
+    for folder, is_native in ((host, False), (native, True)):
+        report = json.loads((folder / "census.json").read_bytes())
+        compiler = report["compiler"]
+        _require((isinstance(compiler, dict) if is_native else compiler is None), "wrong compiler owner")
+        if is_native:
+            path = Path(compiler["path"])
+            _verified(path, compiler["sha256"])
+            check_native_linkage(path)
+        _require(report["numpy"] == build.parents[2].name
+                 and report["configuration"] == "scalar" and report["defines"] == []
+                 and report["target"] == "arm64-apple-darwin"
+                 and re.fullmatch("[0-9a-f]{40}", report["revision"]), "unexpected configuration")
+        header = _header(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
+        replay = report["cython"]
+        generated = _generated(folder, build, reference, replay, artifacts)
+        objects = _objects(folder, build, report, generated, artifacts)
+        links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
+        sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
+                          limited_api=replay["limited_api"], cython=replay["sha256"],
+                          objects=objects, extensions=links))
+    for key in sides[0]:
+        _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
+    return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
+                cython_outputs=len(generated), objects=len(objects), extensions=len(links))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("build", "archive", "reference", "host", "native"):
+        parser.add_argument(name, type=Path)
+    print(json.dumps(compare(**vars(parser.parse_args())), indent=2))
