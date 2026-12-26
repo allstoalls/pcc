@@ -115,6 +115,10 @@ def _generated(folder, build, reference, replay, artifacts, compiler, runtime):
         key = ("source/" + source.relative_to(build.parents[2]).as_posix()
                if source.is_absolute() else "configured/" + source.as_posix())
         _require("-M" in flags or "--depfile" in flags, f"missing Cython dependency rule: {name}")
+        depfile = name.with_suffix(name.suffix + ".dep")
+        _verified(directory / depfile, row.get("depfile_sha256"), artifacts)
+        _require(not (directory / depfile).samefile(reference / depfile),
+                 f"reused Cython dependency file: {name}")
         actual = inputs.dependencies(directory, name, key)
         _require(actual == row.get("dependencies") == inputs.dependencies(reference, name, key),
                  f"Cython dependencies differ: {name}")

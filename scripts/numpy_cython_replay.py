@@ -94,6 +94,7 @@ def _generate(tool, directory, flags, source, output, reference, library_env):
         if dependencies[key] != row["source_sha256"]:
             raise ValueError(f"Cython source changed during generation: {source}")
         row["dependencies"] = dependencies
+        row["depfile_sha256"] = hashlib.sha256(depfile.read_bytes()).hexdigest()
     row["status"] = "generated"
     return row
 

@@ -61,7 +61,9 @@ UNIT_TIMEOUT = 240
 
 def copy_generated(build, destination, *, replay_cython=False):
     """Copy Meson's generated sources and headers, without its products."""
-    products = ("*.pyx.c", "*.pyx", "*.pxd", "*.pxi", "__init__.py", "__pycache__") if replay_cython else ()
+    products = (
+        "*.pyx.c", "*.pyx.c.dep", "*.pyx", "*.pxd", "*.pxi", "__init__.py", "__pycache__",
+    ) if replay_cython else ()
     shutil.copytree(build, destination, ignore=shutil.ignore_patterns(
         "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products))
 

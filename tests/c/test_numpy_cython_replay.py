@@ -32,6 +32,7 @@ def recorded(tmp_path, monkeypatch):
         entries.append({"command": f"cc -c {output} -o {output}.o", "file": output,
                         "output": output + ".o", "directory": str(build)})
         (build / output).write_text("stale")
+        (build / (output + ".dep")).write_text("stale declarations")
     (build / "compile_commands.json").write_text(json.dumps(entries))
     # Use this miniature source plan instead of the pinned release.
     package = replay.numpy_cython_inputs._package(source)
@@ -103,6 +104,10 @@ def test_no_recorded_c_is_reused(recorded, tmp_path, monkeypatch):
     report = replay.regenerate(build, copy, units, tool, limited_api="0x030e0000")
     assert seen == ["input", "expanded"]
     assert not (copy / "numpy/random/expanded.pyx").exists()
+    assert not list(copy.rglob("*.pyx.c.dep"))
+    for row, unit in zip(report["outputs"], units, strict=True):
+        depfile = Path(unit["source"] + ".dep")
+        assert row["depfile_sha256"] == hashlib.sha256(depfile.read_bytes()).hexdigest()
     assert (build / "numpy/random/expanded.pyx").read_text() == "stale configured source"
     assert [Path(unit["source"]).read_text() for unit in units] == ["fresh input", "fresh expanded"]
     assert all(unit["defines"] == ["-DPy_LIMITED_API=0x030e0000"] for unit in units)
