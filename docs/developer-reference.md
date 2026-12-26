@@ -433,8 +433,8 @@ The proof directory and census record the runtime and header hashes. This
 does not make the reference Meson or Cython steps native, or verify links.
 Qualify current `pcc0` and `pcc1` independently on the same
 checkout, inputs and flags. Use a separate output directory for each.
-The census sets `PCC_C_WARN_IMPLICIT_DECLARATIONS=1` in both compiler
-processes. It verifies the diagnostic with a declared call and a call
+Both compilers diagnose implicit declarations by default.
+The census verifies the diagnostic with a declared call and a call
 without a prototype before accepting any objects. Rebuild an older
 `pcc1` that cannot report the missing prototype.
 

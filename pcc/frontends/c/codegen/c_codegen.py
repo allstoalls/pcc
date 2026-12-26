@@ -1846,13 +1846,11 @@ class CCodeGenerator(
         alias = self._BUILTIN_SYMBOL_ALIASES.get(name)
         if alias is not None:
             name = alias
-        # Keep the traditional C fallback, but allow either compiler to
-        # report calls that needed it. Known libc signatures are typed.
+        # Diagnose the C89 implicit declaration before the call can be
+        # mistaken for a checked ABI. Known libc signatures are typed.
         if name not in LIBC_FUNCTIONS:
-            import os
-            if os.environ.get("PCC_C_WARN_IMPLICIT_DECLARATIONS") == "1":
-                import sys
-                print("warning: implicit declaration of function " + name, file=sys.stderr)
+            import sys
+            print("warning: implicit declaration of function " + name, file=sys.stderr)
         function_type, ret_ir = self._implicit_function_ir_type(
             name, call_arg_count=call_arg_count
         )

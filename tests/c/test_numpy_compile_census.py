@@ -101,7 +101,7 @@ def test_census_observes_implicit_calls_through_the_c_frontend(tmp_path):
     census.require_implicit_diagnostics(tmp_path / "probe", host_target_triple(), None)
 
 
-def test_implicit_diagnostics_are_opt_in_and_do_not_change_the_object(tmp_path, monkeypatch):
+def test_implicit_diagnostics_are_unconditional_and_do_not_change_the_object(tmp_path, monkeypatch):
     source = tmp_path / "call.c"
     source.write_text("int f(int x) { return unknown(x); }\n")
     product = tmp_path / "call.o"
@@ -109,15 +109,16 @@ def test_implicit_diagnostics_are_opt_in_and_do_not_change_the_object(tmp_path, 
                "--emit-obj", str(product), str(source)]
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     monkeypatch.delenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", raising=False)
-    quiet = subprocess.run(command, check=True, text=True, capture_output=True, timeout=30)
-    assert census.IMPLICIT not in quiet.stderr
+    first = subprocess.run(command, check=True, text=True, capture_output=True, timeout=30)
+    assert first.stderr.splitlines().count(census.IMPLICIT + "unknown") == 1
     expected = product.read_bytes()
     assert expected
-    product.unlink()
-    monkeypatch.setenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", "1")
-    diagnostic = subprocess.run(command, check=True, text=True, capture_output=True, timeout=30)
-    assert census.IMPLICIT + "unknown" in diagnostic.stderr.splitlines()
-    assert product.read_bytes() == expected
+    for legacy in ("0", "1"):
+        product.unlink()
+        monkeypatch.setenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", legacy)
+        result = subprocess.run(command, check=True, text=True, capture_output=True, timeout=30)
+        assert result.stderr == first.stderr
+        assert product.read_bytes() == expected
 
 
 @pytest.mark.parametrize("status,symbols", [
@@ -322,7 +323,8 @@ def test_core_link_separates_framework_from_capi_and_missing_symbols(tmp_path):
 
 # The stand-in compiler is a shell script.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_census_runs_a_native_compiler_without_other_programs(recorded_build, tmp_path):
+def test_census_runs_a_native_compiler_without_other_programs(recorded_build, tmp_path, monkeypatch):
+    monkeypatch.delenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", raising=False)
     generated = tmp_path / "generated"
     census.copy_generated(recorded_build, generated)
     good, _implicit, broken, _other = census.read_units(recorded_build, generated)
@@ -330,7 +332,7 @@ def test_census_runs_a_native_compiler_without_other_programs(recorded_build, tm
     compiler = tmp_path / "pcc1"
     compiler.write_text("""#!/bin/sh
 for argument; do [ "$previous" = --emit-obj ] && object=$argument; previous=$argument; done
-[ "$PCC_C_WARN_IMPLICIT_DECLARATIONS" = 1 ] || exit 2
+[ -z "$PCC_C_WARN_IMPLICIT_DECLARATIONS" ] || exit 2
 case $argument in *broken.c) echo "Error: no such name" >&2; exit 1;; esac
 echo "$PATH $CC ${PYTHONPATH-unset} $PCC_REPO_ROOT" > "$object"
 """)

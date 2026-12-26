@@ -69,8 +69,7 @@ def test_linux_linked_pyinit_uses_regular_by_name_import(tmp_path, pcc_runtime_a
     script = tmp_path / "driver.py"
     script.write_text(DRIVER)
     env = dict(os.environ, PCC_NO_AUTO_PCC1="1", PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive),
-               CC="/nonexistent", CXX="/nonexistent", PCC_SELF_LINK="pcc",
-               PCC_C_WARN_IMPLICIT_DECLARATIONS="1")
+               CC="/nonexistent", CXX="/nonexistent", PCC_SELF_LINK="pcc")
     command = [sys.executable, "-m", "pcc", "--backend=self", "--no-cache"]
 
     def compile_checked(args):

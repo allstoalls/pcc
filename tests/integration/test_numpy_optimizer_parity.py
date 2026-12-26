@@ -78,7 +78,6 @@ def test_numpy_xerbla_optimizer_parity(tmp_path, monkeypatch):
     target = host_target_triple()
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     monkeypatch.setenv("PCC_DISABLE_PARALLEL", "1")
-    monkeypatch.setenv("PCC_C_WARN_IMPLICIT_DECLARATIONS", "1")
     for index, unit in enumerate(units):
         directory = tmp_path / str(index)
         directory.mkdir()

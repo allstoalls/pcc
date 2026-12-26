@@ -246,7 +246,7 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
     # No compiler to delegate to: every object here comes from pcc.
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1",
                PCC_NO_AUTO_PCC1="1", PCC_DISABLE_PARALLEL="1",
-               PCC_C_WARN_IMPLICIT_DECLARATIONS="1", PATH="/nonexistent",
+               PATH="/nonexistent",
                PCC_REPO_ROOT=str(ROOT), PCC_SOURCE_ROOT=str(ROOT),
                CC="/nonexistent", CXX="/nonexistent")
     if compiler:
