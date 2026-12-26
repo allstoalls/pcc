@@ -118,6 +118,9 @@ def test_pipeline_facade_reexports_path_helpers_without_copying_logic():
     pipeline_source = Path(pipeline.__file__).read_text(encoding="utf-8")
     assert "def _bootstrap_append_install_prefix_candidates(" not in pipeline_source
     assert "def _runtime_dir_has_runtime_files(" not in pipeline_source
+    assert pipeline_source.index(") = _resolve_runtime_paths(__file__)") < pipeline_source.index(
+        '_pipeline_paths.bind_native_compiler_package_root(sys.modules.get("pcc"), _PCC_DIR)')
+
 
 
 def test_module_name_and_root_are_derived_from_package_files(tmp_path):
@@ -241,3 +244,57 @@ def test_interpreter_builtin_module_wins_over_a_file_of_its_name(tmp_path):
     stdlib = Path(pipeline.__file__).resolve().parents[2] / "stdlib"
     assert pipeline_paths.resolve_module_src(str(stdlib), "gc") == str(stdlib / "gc.py")
     assert pipeline_paths.entry_module_name_from_src(str(stdlib / "gc.py")) == "pcc.stdlib.gc"
+
+
+def test_native_relocated_package_path_reaches_real_implicit_runtime(tmp_path, monkeypatch):
+    """The linked package's build-time path must not override the selected root."""
+    from importlib import import_module, invalidate_caches
+    from importlib.machinery import ModuleSpec
+    from types import ModuleType
+    import pytest
+
+    package_root = _make_pcc_package(tmp_path / "installed")
+    leaf = package_root / "runtime" / "py" / "py_abi_constants.py"
+    leaf.parent.mkdir(parents=True)
+    abi_source = Path(pipeline_paths.__file__).resolve().parents[1] / "runtime" / "py" / "py_abi_constants.py"
+    leaf.write_bytes(abi_source.read_bytes())
+    name = "_pcc_relocated_path_probe"
+    package = ModuleType(name)
+    stale = [str(tmp_path / "absent-build-checkout" / "pcc")]
+    package.__path__ = stale
+    package.__spec__ = ModuleSpec(name, loader=None, is_package=True)
+    package.__spec__.submodule_search_locations = stale
+    monkeypatch.setitem(sys.modules, name, package)
+    original_runtime = sys.implementation
+    invalidate_caches()
+    with pytest.raises(ModuleNotFoundError, match="runtime"):
+        import_module(name + ".runtime.py.py_abi_constants")
+
+    # CPython's host import system was not relocated; the native entry alone
+    # may rebind its own already initialized linked package.
+    pipeline_paths.bind_native_compiler_package_root(package, str(package_root))
+    assert package.__path__ is stale
+    monkeypatch.setattr(sys, "implementation", SimpleNamespace(name="pcc"))
+    pipeline_paths.bind_native_compiler_package_root(package, str(tmp_path / "missing"))
+    assert package.__path__ is stale
+    pipeline_paths.bind_native_compiler_package_root(package, str(package_root))
+    assert package.__path__ == [str(package_root)]
+    assert package.__spec__.submodule_search_locations is package.__path__
+    prior = package.__path__
+    pipeline_paths.bind_native_compiler_package_root(package, str(package_root))
+    assert package.__path__ is prior
+
+    monkeypatch.setattr(sys, "implementation", original_runtime)
+    try:
+        provider = import_module(name + ".runtime.py.py_abi_constants")
+        assert Path(provider.__file__).resolve() == leaf.resolve()
+        from pcc.runtime.py import py_abi_constants as expected_abi
+        assert provider.C_POINTER_SIZE == expected_abi.C_POINTER_SIZE
+        assert provider.PY_TYPE_TUPLE == expected_abi.PY_TYPE_TUPLE
+        assert Path(provider.__file__).read_bytes() == abi_source.read_bytes()
+        assert not (leaf.parent / "__init__.py").exists()
+        assert not (leaf.parent.parent / "__init__.py").exists()
+    finally:
+        for module_name in list(sys.modules):
+            if module_name.startswith(name + "."):
+                sys.modules.pop(module_name, None)

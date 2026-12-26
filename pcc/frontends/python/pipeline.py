@@ -293,6 +293,10 @@ def _resolve_pcc_dir_from_environment() -> str:
     _PY_RUNTIME_DIR,
     _PY_RUNTIME_DIR_CANDIDATES,
 ) = _resolve_runtime_paths(__file__)
+# The installed compiler's linked package metadata may still identify its
+# build checkout. Bind its import search path before loading codegen owners.
+if sys.implementation.name == "pcc":
+    _pipeline_paths.bind_native_compiler_package_root(sys.modules.get("pcc"), _PCC_DIR)
 (
     _PY_RUNTIME_DIR_CANDIDATE_1,
     _PY_RUNTIME_DIR_CANDIDATE_2,

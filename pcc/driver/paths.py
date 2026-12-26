@@ -385,6 +385,24 @@ def resolve_pcc_dir_from_environment(pipeline_file: str) -> str:
     return raw_pcc_dir
 
 
+def bind_native_compiler_package_root(package, pcc_dir: str) -> None:
+    """Make native compiler imports use the same selected package as codegen."""
+    # A linked package's __path__ initially names its build-time source
+    # directory. The wheel relocates that package; its runtime and runtime.py
+    # namespace parents must be found below the admitted installed root, not
+    # below an absent checkout. Leave ordinary CPython imports untouched.
+    if (sys.implementation.name != "pcc" or package is None
+            or not pcc_dir_has_source_files(pcc_dir)):
+        return
+    search = getattr(package, "__path__", None)
+    if search != [pcc_dir]:
+        search = [pcc_dir]
+        package.__path__ = search
+    spec = getattr(package, "__spec__", None)
+    if spec is not None and getattr(spec, "submodule_search_locations", None) is not None:
+        spec.submodule_search_locations = search
+
+
 def resolve_runtime_paths(
     pipeline_file: str,
 ) -> tuple[str, str, str, tuple[str, str, str, str, str]]:
