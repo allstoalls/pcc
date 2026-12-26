@@ -21,7 +21,7 @@ from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
-from scripts import numpy_source_templates as templates
+from scripts import numpy_api_targets as api, numpy_source_templates as templates
 from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
@@ -94,6 +94,35 @@ def _templates(folder, build, report, compiler, runtime, artifacts):
     for dest, name in jobs.items():
         _verified(folder / "generated" / dest, hashes[name], artifacts)
     return jobs
+
+
+def _api_targets(folder, build, report, compiler, runtime, artifacts):
+    record = report.get("api_targets")
+    _require(isinstance(record, dict) and record.get("sources") == api.SOURCE_SHA256,
+             "missing or different NumPy API source inventory")
+    api.check_rules(build)
+    work = folder / "api-renderers"
+    source = api.source_files(build.parents[2])
+    _require(api.source_files(work / "source") == source, "NumPy API input copy differs")
+    tools = record.get("renderers")
+    _require(isinstance(tools, dict) and set(tools) == set(api.TARGETS),
+             "missing or extra NumPy API generator")
+    for script, tool in tools.items():
+        _require(meson.is_renderer_record(tool) and tool["owner"] == ("pcc1" if compiler else "pcc0")
+                 and tool["compiler_sha256"] == compiler and tool["runtime_sha256"] == runtime
+                 and tool["driver_sha256"] == source[script], "wrong NumPy API generator or inputs")
+        image = work / Path(script).stem / "render"
+        _verified(image, tool["renderer_sha256"], artifacts)
+        _require(check_native_linkage(image) == tool["libraries"], "API generator linkage differs")
+    hashes = record.get("products")
+    _require(isinstance(hashes, dict) and set(hashes) == set(api.PRODUCTS)
+             and inventory_digest(hashes) == api.RESULT_SHA256, "NumPy API product inventory differs")
+    for name, expected in hashes.items():
+        for directory in (work / "products", folder / "generated" / api.CORE):
+            path = directory / name
+            _verified(path, expected, artifacts)
+            _require(path.stat().st_nlink == 1, f"reused API product: {name}")
+    return hashes
 
 
 def _generated(folder, build, reference, replay, artifacts, compiler, runtime):
@@ -199,6 +228,7 @@ def _objects(folder, build, report, generated, artifacts):
     directory = folder / "generated"
     expected = census.read_units(build, directory)
     _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
+    api.check_consumers(build.parents[2], directory, expected)
     objects = {}
     used = set()
     capi = _materialize_pcc_capi_include(folder, execute=False)
@@ -282,6 +312,7 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
                  and re.fullmatch("[0-9a-f]{40}", report["revision"]), "unexpected configuration")
         header = _header(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
         jobs = _templates(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
+        products = _api_targets(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
         replay = report["cython"]
         generated = _generated(folder, build, reference, replay, artifacts,
                                compiler and compiler["sha256"], runtime)
@@ -293,12 +324,13 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
                           limited_api=replay["limited_api"], cython=replay["sha256"],
-                          objects=objects, extensions=links))
+                          api=products, objects=objects, extensions=links))
     for key in sides[0]:
         _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
     return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
                 source_templates=len(set(jobs.values())), template_destinations=len(jobs),
-                cython_outputs=len(generated), objects=len(objects), extensions=len(links))
+                api_products=len(products), cython_outputs=len(generated),
+                objects=len(objects), extensions=len(links))
 
 
 if __name__ == "__main__":

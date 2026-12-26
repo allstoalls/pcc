@@ -64,9 +64,9 @@ def is_renderer_record(record):
 
 
 @contextmanager
-def built_renderer(driver, *, compiler, archive, package=None):
+def built_renderer(driver, *, compiler, archive, package=None, work=None):
     """Compile a generator once, isolate execution and recheck its inputs on success."""
-    work = driver.parent
+    work = driver.parent if work is None else work
     renderer = work / ("render.exe" if os.name == "nt" else "render")
     if renderer.exists() or renderer.is_symlink():
         raise ValueError("expected a fresh renderer output")

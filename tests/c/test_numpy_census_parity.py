@@ -54,6 +54,10 @@ def _fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(parity, "check_native_linkage", lambda path: [])
     monkeypatch.setattr(parity, "linked_libraries", lambda data: ["libpython"] if data == b"foreign" else [])
     monkeypatch.setattr(parity, "pcc_native_extension_suffix", lambda tag: ".test.so")
+    rules = {name: "c" * 64 for name in parity.api.TARGETS}
+    monkeypatch.setattr(parity.api, "check_rules", lambda build: None)
+    monkeypatch.setattr(parity.api, "source_files", lambda source: rules)
+    monkeypatch.setattr(parity.api, "check_consumers", lambda *_: None)
     for directory in (host, native):
         owner = "pcc0" if directory == host else "pcc1"
         compiler = None
@@ -104,9 +108,23 @@ def _fixture(tmp_path, monkeypatch):
         src_record = dict(renderer=source_renderer, products={src: product}, destinations=jobs,
                           sources=parity.templates.SOURCE_SHA256)
         monkeypatch.setattr(parity.templates, "RESULT_SHA256", parity.inventory_digest(src_record["products"]))
+        api_work = directory / "api-renderers"
+        generators = {}
+        for script in parity.api.TARGETS:
+            generators[script] = dict(runtime_sha256=runtime, owner=owner, libraries=[],
+                                      compiler_sha256=compiler and compiler["sha256"],
+                                      driver_sha256=rules[script],
+                                      renderer_sha256=_write(api_work / Path(script).stem / "render"))
+        products = {}
+        for name in parity.api.PRODUCTS:
+            products[name] = _write(api_work / "products" / name)
+            _write(directory / "generated" / parity.api.CORE / name)
+        monkeypatch.setattr(parity.api, "RESULT_SHA256", parity.inventory_digest(products))
+        api_targets = dict(sources=parity.api.SOURCE_SHA256, products=products, renderers=generators)
         record = dict(compiler=compiler, configuration="scalar", target="arm64-apple-darwin",
                       defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
-                      source_templates=src_record, cython=replay, units=[row], links={target: link})
+                      source_templates=src_record, api_targets=api_targets, cython=replay,
+                      units=[row], links={target: link})
         _write(directory / "census.json", json.dumps(record).encode())
     return build, archive, reference, host, native
 
@@ -115,6 +133,7 @@ def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypa
     args = _fixture(tmp_path, monkeypatch)
     result = parity.compare(*args)
     assert result["source_templates"] == result["template_destinations"] == 1
+    assert result["api_products"] == 6
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
 
 
@@ -160,6 +179,10 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("src-rule", "template rules differ"), ("src-no-proof", "template rules differ"),
     ("src-copy", "reused output"), ("src-products", "template product inventory"),
     ("src-incomplete", "template renderer owner"), ("src-injected", "template renderer owner"),
+    ("api-missing", "source inventory"), ("api-driver", "API generator or inputs"),
+    ("api-compiler", "API generator or inputs"), ("api-product", "file differs"),
+    ("api-copy", "reused API product"), ("api-table", "product inventory"),
+    ("api-partial", "extra NumPy API generator"), ("api-runtime", "API generator or inputs"),
     ("alias", "reused output"), ("command", "unexpected native compiler"),
     ("include", "wrong compile command"), ("different", "disagree on objects"),
     ("link", "invalid extension link"), ("link-owner", "invalid extension link"),
@@ -218,6 +241,21 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         path = native / "generated/numpy/_core/example.h"
         path.unlink()
         path.hardlink_to(host / "generated/numpy/_core/example.h")
+    elif fault == "api-missing":
+        del data["api_targets"]
+    elif fault in ("api-driver", "api-compiler", "api-runtime"):
+        field = fault.removeprefix("api-") + "_sha256"
+        data["api_targets"]["renderers"][parity.api.UFUNC][field] = "f" * 64
+    elif fault == "api-product":
+        _write(native / "generated/numpy/_core/__multiarray_api.c", b"old")
+    elif fault == "api-copy":
+        name = "generated/numpy/_core/__ufunc_api.h"
+        (native / name).unlink()
+        (native / name).hardlink_to(host / name)
+    elif fault == "api-table":
+        del data["api_targets"]["products"]["__ufunc_api.h"]
+    elif fault == "api-partial":
+        del data["api_targets"]["renderers"][parity.api.DOC]
     elif fault == "src-header":
         _write(native / "generated/numpy/_core/example.h", b"old")
     elif fault == "alias":

@@ -59,13 +59,14 @@ IMPLICIT = "warning: implicit declaration of function "
 UNIT_TIMEOUT = 240
 
 
-def copy_generated(build, destination, *, replay_cython=False, templates=()):
+def copy_generated(build, destination, *, replay_cython=False, templates=(), api_products=()):
     """Copy Meson's generated sources and headers, without its products."""
     products = (
         "*.pyx.c", "*.pyx.c.dep", "*.pyx", "*.pxd", "*.pxi", "__init__.py", "__pycache__",
     ) if replay_cython else ()
     # Exclude every previous copy, including headers in per-target folders.
     names = {Path(name).name for name in templates}
+    names.update(api_products)
     shutil.copytree(build, destination, ignore=shutil.ignore_patterns(
         "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products, *names))
 
@@ -507,11 +508,12 @@ def main(argv=None):
         compiler_digest = hashlib.sha256(compiler.read_bytes()).hexdigest()
     require_implicit_diagnostics(out / "probe", target, compiler)
     generated = out / "generated"
-    from scripts import numpy_source_templates as templates
+    from scripts import numpy_api_targets as api, numpy_source_templates as templates
 
     expand_templates = bool(options.link_runtime or (options.cython and not options.only))
     jobs = templates.destinations(build) if expand_templates else {}
-    copy_generated(build, generated, replay_cython=options.cython is not None, templates=jobs)
+    copy_generated(build, generated, replay_cython=options.cython is not None,
+                   templates=jobs, api_products=api.PRODUCTS if expand_templates else ())
     owned_headers = {}
     renderer = None
     if options.linux_config_runtime:
@@ -526,6 +528,10 @@ def main(argv=None):
     units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
     if expand_templates:
+        api_targets = api.render(
+            build, generated, compiler=compiler, archive=archive or options.linux_config_runtime,
+        )
+        api.check_consumers(source, generated, units)
         src_templates = templates.render_sources(
             build, generated, jobs, compiler=compiler, archive=archive or options.linux_config_runtime,
         )
@@ -575,6 +581,11 @@ def main(argv=None):
             raise ValueError("NumPy template renderer compiler or runtime changed")
         verify_headers({generated / dest: src_templates["products"][name] for dest, name in jobs.items()})
         report["source_templates"] = src_templates
+        for tool in api_targets["renderers"].values():
+            if tool["compiler_sha256"] != compiler_digest or tool["runtime_sha256"] != expected_runtime:
+                raise ValueError("NumPy API generator compiler or runtime changed")
+        verify_headers({generated / api.CORE / name: value for name, value in api_targets["products"].items()})
+        report["api_targets"] = api_targets
     if options.link_runtime:
         owner = "native" if compiler else "host"
         report["claim"] = f"{owner} pcc object emission and extension links, no import or execution"

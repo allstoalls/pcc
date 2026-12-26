@@ -501,8 +501,16 @@ consumer paths from Meson's Ninja graph and writes separate copies for
 each target. It never runs the commands recorded in that graph. The
 [template test](../tests/c/test_numpy_meson_templates.py) compares each
 result with a separate CPython rendering. A partial `--only` check retains
-the configured C and C++ templates. The C API tables, dispatch headers
-and platform configuration still need a configured build directory.
+the configured C and C++ templates.
+
+The full census also [runs four C API generators](../scripts/numpy_api_targets.py)
+using the selected compiler. It checks the upstream generator package, 54
+scanned sources and nested templates, then creates the umath code, docstrings
+and both multiarray and ufunc tables. The six outputs must be fresh. The
+two core consumers must resolve them in the generated include directory.
+The [generator test](../tests/c/test_numpy_api_targets.py) compares them with
+a separate CPython run. Dispatch headers, platform configuration and build
+rules still come from a configured Meson directory.
 
 On Linux x86-64, `--linux-config-runtime /path/to/libpy_runtime_pcc_py.a`
 replaces the copied Meson public and private headers with PCC-proved
