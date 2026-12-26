@@ -96,6 +96,30 @@ def test_run_after_same_stamp_import_replacement(native_cli, tmp_path):
     assert _run(native_cli, [str(source)]) == "2\n"
 
 
+def test_run_cache_observes_importable_build_directory(native_cli, tmp_path):
+    """An importable directory can have the same name as a build output."""
+    root = tmp_path / "app"
+    directory = root / "build"
+    directory.mkdir(parents=True)
+    source = root / "entry.py"
+    source.write_text("from build import settings\ndef main(): return settings.answer()\nprint(main())\n")
+    dependency = directory / "settings.py"
+    dependency.write_text("def answer(): return 1\n")
+    assert _run(native_cli, [str(source)]) == "1\n"
+    cache = native_cli[3]
+    assert len(set(cache.rglob("entry"))) == 1
+    before = dependency.stat()
+    replacement = tmp_path / "replacement"
+    replacement.write_text("def answer(): return 2\n")
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(dependency)
+    assert _run(native_cli, [str(source)]) == "2\n"
+    products = set(cache.rglob("entry"))
+    assert len(products) == 2
+    assert _run(native_cli, [str(source)]) == "2\n"
+    assert set(cache.rglob("entry")) == products
+
+
 def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path):
     """https://docs.python.org/3.15/library/sys.html#sys.executable"""
     from scripts.verify_nolibpython import check_native_linkage

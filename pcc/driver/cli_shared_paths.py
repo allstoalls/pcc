@@ -9,7 +9,7 @@ import os
 import sys
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v50"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v51"
 
 
 def _is_object_link_input(argument):
@@ -52,9 +52,11 @@ def _iter_py_sources_under(root: str, cycles=None):
             with os.scandir(current) as entries:
                 for entry in entries:
                     name = entry.name
+                    # Names such as build and dist can be packages, even
+                    # without __init__.py. Only prune hidden tool directories
+                    # here. An explicit search root is always visited.
                     if name in (
-                        ".git", ".hg", ".mypy_cache", ".pytest_cache", ".ruff_cache",
-                        "__pycache__", "build", "dist", ".venv", "venv",
+                        ".git", ".hg", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".venv",
                     ):
                         continue
                     try:

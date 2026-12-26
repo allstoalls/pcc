@@ -104,7 +104,7 @@ def test_source_walk_matches_both_entry_points():
         expected = shared._iter_py_sources_under(target)
         inputs = Path(target)
         files = inputs.rglob("*.py") if inputs.is_dir() else [inputs]
-        reference = sorted(str(path) for path in files if "__pycache__" not in path.parts)
+        reference = sorted(str(path) for path in files)
         assert expected == reference and expected, root
         assert cli_bootstrap._iter_py_sources_under(target) == expected
         assert cli_core._iter_py_sources_under(target) == expected

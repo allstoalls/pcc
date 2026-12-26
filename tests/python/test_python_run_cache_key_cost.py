@@ -93,6 +93,49 @@ def test_replacement_with_preserved_size_and_mtime_changes_key(tmp_path, monkeyp
     assert key(entry) != before
 
 
+@pytest.mark.parametrize("package", ["build", "dist", "venv", "__pycache__"])
+@pytest.mark.parametrize("regular", [True, False])
+def test_source_identity_includes_packages_named_like_output_dirs(tmp_path, monkeypatch, key, package, regular):
+    monkeypatch.delenv("PCC_PACKAGE_SITE", raising=False)
+    entry = tmp_path / "main.py"
+    entry.write_text(f"from {package} import settings\nprint(settings.answer)\n")
+    directory = tmp_path / package
+    directory.mkdir()
+    if regular:
+        (directory / "__init__.py").write_text("")
+    dep = directory / "settings.py"
+    missing = key(entry)
+    dep.write_text("answer = 41\n")
+    present = key(entry)
+    assert missing != present
+    previous = dep.stat()
+    new = tmp_path / "changed"
+    new.write_text("answer = 42\n")
+    os.utime(new, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    new.replace(dep)
+    changed = key(entry)
+    assert changed != present and changed == key(entry)
+    dep.unlink()
+    assert key(entry) == missing
+
+
+def test_hidden_tool_directory_needs_an_explicit_import_root(tmp_path, monkeypatch, key):
+    monkeypatch.delenv("PCC_PACKAGE_SITE", raising=False)
+    entry = tmp_path / "main.py"
+    entry.write_text("import settings\n")
+    previous = key(entry)
+    site = tmp_path / ".venv" / "site-packages"
+    site.mkdir(parents=True)
+    dep = site / "settings.py"
+    dep.write_text("answer = 41\n")
+    assert key(entry) == previous
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+    explicit = key(entry)
+    assert explicit != previous
+    dep.write_text("answer = 142\n")
+    assert key(entry) != explicit
+
+
 def test_search_root_order_participates_even_for_identical_files(tmp_path, monkeypatch, key):
     main = tmp_path / "main"
     main.mkdir()
