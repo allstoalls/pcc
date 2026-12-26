@@ -274,7 +274,7 @@ class LinkedImporter:
                 return _frozen_importlib.ModuleSpec(fullname, LinkedLoader(fullname, None))
             spec = _frozen_importlib_external.spec_from_file_location(
                 fullname, file, loader=LinkedLoader(fullname, file))
-            if spec.submodule_search_locations is None and _submodules(fullname):
+            if spec.submodule_search_locations is None and fullname in _below:
                 # A package that pcc has as one file: collections.
                 spec.submodule_search_locations = [file.removesuffix(".py")]
             for folder in spec.submodule_search_locations or ():
@@ -308,9 +308,27 @@ class LinkedFinder:
 
 def _submodules(package):
     """The names of the linked modules directly below ``package``."""
-    below = package + "."
-    names = [name[len(below):] for name in _names if name.startswith(below)]
-    return sorted(name for name in names if "." not in name)
+    return sorted(_below.get(package, ()))
+
+
+def _names_below(names):
+    """The last parts of the dotted names, by what stands before the last dot.
+
+    A program looks up every linked module when it starts, so a scan of the
+    names each time grew with the square of their number.
+    pcc/proof/names_below.py proves that a package has the names here that the
+    scan found.
+    """
+    below = {}
+    for name in names:
+        package, _, last = name.rpartition(".")
+        if package in below:
+            below[package].append(last)
+        else:
+            below[package] = [last]
+    # A name without a dot is below no package.
+    below.pop("", None)
+    return below
 
 
 def _invalidate_caches():
@@ -388,7 +406,7 @@ def _find_and_load(name):
 
 
 _LIBRARY = __file__.removesuffix("_imp.py")
-_names = tuple(_linked_names())
+_below = _names_below(_linked_names())
 _own_files = (_frozen_importlib.__file__, _frozen_importlib_external.__file__)
 _frozen_importlib_external.PathFinder.invalidate_caches = staticmethod(_invalidate_caches)
 sys.meta_path.insert(2, LinkedImporter)
