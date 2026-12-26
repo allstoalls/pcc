@@ -3248,14 +3248,18 @@ class IRBuilder:
     def ret_tail_call(self, fn: Function | Value, args: Iterable[Value]) -> None:
         """Return the result of a call that must reuse this frame.
 
-        The backend refuses the function instead of keeping the frame. Only
-        text modules carry the requirement, at the end of a block.
+        The text and indexed forms must carry the same requirement. If the
+        frame cannot be released, the backend must refuse the function.
         """
-        if self._direct_builder_plane() is not None:
-            raise ValueError("a required tail call needs a text module")
+        if self._block is None or self._pos < len(self._block._instrs):
+            raise ValueError("a required tail call must end its block")
+        plane = self._direct_builder_plane()
         result = self.call(fn, args, "", True)
-        record = self._block._instrs[-1]
-        self._block._replace_record_text(record, record.text.replace("tail call ", "musttail call ", 1))
+        if plane is not None:
+            plane.seed.require_tail_call()
+        if not self._direct_indexed_no_text:
+            record = self._block._instrs[-1]
+            self._block._replace_record_text(record, record.text.replace("tail call ", "musttail call ", 1))
         if _looks_like_void_type(result.type):
             self.ret_void()
         else:
@@ -3657,7 +3661,9 @@ def _irbuilder_call_from_args_list(
         # Function-owned entry cut instructions but improved median wall by
         # only 1.46%, below its 1.08x acceptance line.
         exact_fn: Function = fn
-        if not render_call_text and exact_fn.direct_answer != DIRECT_ANSWER_CALL:
+        # A tail request needs its own record. Replacing it by a known
+        # answer could mark an earlier, unrelated call as required.
+        if not render_call_text and exact_fn.direct_answer != DIRECT_ANSWER_CALL and not tail:
             answered = _irbuilder_direct_answer(
                 builder, exact_fn,
                 args_list[0] if len(args_list) > 0 else None,

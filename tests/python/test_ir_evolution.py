@@ -28,6 +28,21 @@ def test_missing_and_incorrect_implementations_cannot_report_success(monkeypatch
     assert "FAIL identity" in output and "PASS" not in output
 
 
+def test_indexed_uses_rejects_dropping_the_tail_requirement():
+    from pcc.backend.self_backend_call_flags import CALL_FLAG_REQUIRED_TAIL
+
+    def forget_requirement(module):
+        graph = module.direct_indexed_module()
+        if module.name == "tail_callback":
+            kernel = evolution.get_indexed_function_kernel(graph.functions[0])
+            call = kernel.instruction_call_id(0, kernel.instruction_count(0) - 1)
+            kernel.call_scalars.set(call * 8 + 2, kernel.call_flags(call) & ~CALL_FLAG_REQUIRED_TAIL)
+        return graph
+
+    with pytest.raises(AssertionError, match="required jump"):
+        evolution._indexed_uses(forget_requirement)
+
+
 def test_unoptimized_indexed_records_fail_the_elimination_check():
     with pytest.raises(AssertionError, match="binop"):
         evolution._indexed_dce(evolution.ir.Module.direct_indexed_module)

@@ -268,6 +268,28 @@ def _indexed_uses(finish):
         assert kernel.call_arg(header.fourth).second == argument, "missing local argument ID"
         assert (kernel.value_name(callee), kernel.value_name(argument)) == ("callback", "x")
 
+    # A function pointer and its argument remain live up to the jump.
+    # With discretionary sibling calls disabled, only a requirement can
+    # select the branch. The codec must preserve both the uses and the flag.
+    with _capture(True):
+        module = ir.Module("tail_callback")
+        module.triple = "arm64-apple-darwin"
+        fn = ir.Function(module, signature, name="apply")
+        callback, x = fn.args
+        callback.name, x.name = "callback", "x"
+        builder = ir.IRBuilder(fn.append_basic_block("entry"))
+        target = builder.bitcast(callback, ir.FunctionType(i64, [i64]).as_pointer())
+        builder.ret_tail_call(target, [x])
+        parsed = _finish_indexed(finish, module)
+    for graph in (parsed, _round_trip(parsed)):
+        verify_parsed_module(graph)
+        kernel = get_indexed_function_kernel(graph.functions[0])
+        last = kernel.instruction_count(0) - 1
+        assert kernel.instruction_use_count(0, last) == 2
+        assert kernel.instruction_use_id(0, last, 1) == kernel.value_id("x")
+        assembly = emit_indexed_assembly(graph, optimize=False)
+        assert [line.strip() for line in assembly.splitlines()].count("br x16") == 1, "lost required jump"
+
 
 def _indexed_publication(generate):
     """Observe the first write of each instruction on actual compiler input."""

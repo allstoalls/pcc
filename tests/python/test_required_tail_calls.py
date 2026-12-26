@@ -97,10 +97,93 @@ def test_the_requirement_is_part_of_the_text():
     assert "musttail call i64" in str(countdown(DARWIN, 3))
 
 
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("direct", [True, False])
+def test_indexed_required_call_survives_the_codec(target, direct):
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+    from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
+    from tests.ir_evolution import _capture, _finish_indexed, _round_trip
+
+    with _capture(False):
+        source = str(countdown(target, 3, direct=direct))
+    with _capture(True):
+        parsed = _finish_indexed(ir.Module.direct_indexed_module, countdown(target, 3, direct=direct))
+    expected = encode_assembly_object(emit_indexed_assembly(parse_self_backend_module(source)), target)
+    for graph in (parsed, _round_trip(parsed)):
+        assembly = emit_indexed_assembly(graph, optimize=False)
+        assert encode_assembly_object(assembly, target) == expected
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_indexed_required_call_cannot_keep_a_local_frame(target):
+    from pcc.backend.target_objects import emit_indexed_assembly
+    from tests.ir_evolution import _capture, _round_trip
+
+    with _capture(True):
+        graph = countdown(target, 3, local=True).direct_indexed_module()
+    with pytest.raises(BackendUnavailable, match="required tail call in 'step'"):
+        emit_indexed_assembly(_round_trip(graph), optimize=True)
+
+
+@pytest.mark.parametrize("retain_text", [True, False])
+@pytest.mark.parametrize("void", [True, False])
+def test_known_answer_cannot_move_the_requirement_to_an_earlier_call(monkeypatch, retain_text, void):
+    from pcc.backend.self_backend_call_flags import CALL_FLAG_REQUIRED_TAIL
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from pcc.backend.self_backend_verify import verify_parsed_module
+    from pcc.ir.ir import DIRECT_ANSWER_ARGUMENT, DIRECT_ANSWER_NOTHING
+    from tests.ir_evolution import _capture
+
+    with _capture(True):
+        if retain_text:
+            monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "1")
+        module = ir.Module("known_answer")
+        module.triple = DARWIN
+        signature = ir.FunctionType(ir.VoidType() if void else I64, [I64])
+        original = ir.Function(module, signature, "original")
+        callee = ir.Function(module, signature, "answer")
+        callee.direct_answer = DIRECT_ANSWER_NOTHING if void else DIRECT_ANSWER_ARGUMENT
+        caller = ir.Function(module, signature, "caller")
+        builder = ir.IRBuilder(caller.append_basic_block("entry"))
+        builder.call(original, caller.args)
+        builder.position_at_start(builder.block)
+        with pytest.raises(ValueError, match="must end its block"):
+            builder.ret_tail_call(callee, caller.args)
+        builder.position_at_end(builder.block)
+        builder.ret_tail_call(callee, caller.args)
+        if retain_text:
+            assert str(module).count("musttail call ") == 1
+        graph = module.direct_indexed_module()
+        assert module._direct_indexed_fallback_records == 0
+    verify_parsed_module(graph)
+    kernel = get_indexed_function_kernel(graph.functions[0])
+    assert kernel.instruction_count(0) == 2
+    assert [bool(kernel.call_flags(kernel.instruction_call_id(0, index)) & CALL_FLAG_REQUIRED_TAIL)
+            for index in range(2)] == [False, True]
+
+
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 @pytest.mark.parametrize("shape", [{}, {"floating": True}, {"floating": True, "direct": True}])
 def test_five_million_calls_use_one_frame(tmp_path, shape):
     obj = emit_owned_object(str(countdown(HOST, 5_000_000, **shape)), HOST)
+    _run_countdown(obj, tmp_path)
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_five_million_indexed_calls_use_one_frame(tmp_path):
+    from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
+    from tests.ir_evolution import _capture, _round_trip
+
+    with _capture(True):
+        parsed = countdown(HOST, 5_000_000).direct_indexed_module()
+    obj = encode_assembly_object(emit_indexed_assembly(_round_trip(parsed)), HOST)
+    if HOST == DARWIN:
+        from pcc.backend.native_object import decode_packed_native_object
+        obj = decode_packed_native_object(obj)
+    _run_countdown(obj, tmp_path)
+
+
+def _run_countdown(obj, tmp_path):
     if HOST == DARWIN:
         from pcc.backend import macho_exec
         image = macho_exec.link_executable([obj])

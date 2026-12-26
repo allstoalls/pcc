@@ -260,7 +260,9 @@ native batches and any performance measurement.
   and atomic accesses, the fence, PHIs, block exits, edge records and arm64
   assembly with an independent program containing only the survivors.
   Check both the direct and decoded forms. The bound `indexed-uses` case
-  already checks preservation without deleting anything. The negative
+  checks preservation without deleting anything. It also requires an
+  indirect tail call to retain the callee, argument and jump after encoding,
+  even when optional sibling calls are disabled. The negative
   controls in `test_ir_evolution.py` must reject over-deletion, stale
   decoded locations, identity and a detour through rendered module text.
 - For `python-consumer`, [substitute a constant](../../tests/ir_evolution.py)
