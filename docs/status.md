@@ -115,16 +115,17 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    [array and polynomial fit](../tests/integration/test_numpy_l5_pcc1_gate.py)
    program loaded its own core and linear algebra libraries without libpython.
    This covers [native linking](https://github.com/allstoalls/pcc/issues/239).
-   Both builds reused Meson's generated inputs. Each also passed
-   [nine unchanged upstream tests](../tests/integration/test_numpy_upstream_checks.py).
-   Run the [application comparison](../tests/integration/test_numpy_behavior_gate.py)
-   with each compiler's own site. Repeat with fresh generators and expand the upstream tests.
+   Both builds reused Meson's generated inputs and passed
+   [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_checks.py).
+   On macOS arm64, pcc0 built Cython 3.2.4 from source after the
+   [class binding fix](https://github.com/allstoalls/pcc/issues/246). All nine regenerated C files
+   matched the independent reference. pcc0 compiled 177 objects and linked all 19 extensions.
+   The array and polynomial fit program passed with [static objects](https://github.com/allstoalls/pcc/issues/243)
+   and [native capsule callbacks](https://github.com/allstoalls/pcc/issues/245) under the
+   reference-count audit. Repeat with pcc1. Run the [application comparison](../tests/integration/test_numpy_behavior_gate.py)
+   with each compiler's own site, expand the upstream tests and replace the existing Meson configuration.
    The [exception export check](../tests/python/test_capi_exception_exports.py)
    verifies the identity of all 38 declared exceptions after `a96a111a0`.
-   The macOS arm64 pcc0 build passed the same array check with the
-   [static header fix](https://github.com/allstoalls/pcc/issues/243).
-   Its extra reference-count audit now reaches a [native destructor](https://github.com/allstoalls/pcc/issues/245)
-   returned as a class attribute. Repeat the audit with both compilers.
    On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
    Host pcc [compiles `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067) at `e29b75987`. The runtime has the float and `long double`
    [complex functions](../tests/c/test_owned_linux_x87_complex.py) that NumPy needs on Linux x86-64. Stage1 has yet to compile `halffloat.cpp` [#217](https://github.com/allstoalls/pcc/issues/217).
