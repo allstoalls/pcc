@@ -651,8 +651,15 @@ class IndexedFunctionSeed(IndexedCallPlane):
         dest_value_id: int,
         is_volatile: bool = False,
         arithmetic_flags: tuple[str, ...] = (),
+        use_count: int = 0,
+        first_use_id: int = -1,
+        second_use_or_overflow: int = -1,
     ) -> None:
-        """Append an already-proven opcode ID without string projection."""
+        """Append one instruction and any operand facts known at publication.
+
+        The direct builder already has the final uses. A parser can still
+        resolve forward names after it has appended all the instructions.
+        """
         if not 0 <= kind_id < len(PARSED_INSTRUCTION_KINDS):
             raise BackendUnavailable(
                 "unknown indexed instruction kind id " + str(kind_id)
@@ -660,9 +667,9 @@ class IndexedFunctionSeed(IndexedCallPlane):
         instruction_id = len(self.instruction_metadata) // 4
         self.instruction_facts.append4(
             dest_value_id,
-            0,
-            -1,
-            -1,
+            use_count,
+            first_use_id,
+            second_use_or_overflow,
         )
         self.instruction_metadata.append4(
             kind_id,

@@ -1333,15 +1333,22 @@ def _record_kind(metadata: CompilerInt4) -> str:
     return PARSED_INSTRUCTION_KINDS[metadata.first]
 
 
-def _function_fallback_record_count(function: _ir.Function) -> int:
+def _direct_block_layout(function: _ir.Function) -> tuple[int, list[int]]:
+    """Find fallback records and block ends in final insertion order.
+
+    The builder retains the opcode even without text. An unreachable cuts
+    off a block early, but records after it still count towards fallback.
+    """
     count = 0
+    ends: list[int] = []
     report = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "")
         or ""
     ).strip().lower() in ("1", "true", "yes", "on")
     reported = 0
     for block in function.blocks:
-        for record in block._instrs:
+        end = len(block._instrs) - 1
+        for index, record in enumerate(block._instrs):
             if record._direct_record_id < 0:
                 count += 1
                 if report and reported < 8:
@@ -1357,25 +1364,10 @@ def _function_fallback_record_count(function: _ir.Function) -> int:
                         + "\n"
                     )
                     reported += 1
-    return count
-
-
-def _direct_terminator_index(
-    builder: DirectIndexedFunctionBuilder,
-    records: list[_ir.InstructionRecord],
-) -> int:
-    if not records:
-        raise BackendUnavailable("direct indexed block has no terminator")
-    index = 0
-    last_index = len(records) - 1
-    while index < last_index:
-        if (
-            _record_metadata(builder, records[index]).first
-            == PARSED_INSTRUCTION_KIND_UNREACHABLE
-        ):
-            return index
-        index += 1
-    return last_index
+            elif record.opname == "unreachable" and index < end:
+                end = index
+        ends.append(end)
+    return count, ends
 
 
 def _direct_successors(
@@ -1433,13 +1425,13 @@ def _direct_successors(
     return out
 
 
-def _publish_fused_instruction_uses(
+def _publish_fused_instruction(
     builder: DirectIndexedFunctionBuilder,
     seed: IndexedFunctionSeed,
     record: _ir.InstructionRecord,
     block_id: int,
     instruction_index: int,
-    instruction_start: int,
+    metadata: CompilerInt4,
     first_use_blocks: list[int],
     last_use_positions: list[int],
     use_crosses_blocks: list[bool],
@@ -1459,8 +1451,7 @@ def _publish_fused_instruction_uses(
             # Constants disappear from the span and may exhaust it.
             from .optimization.indexed_slots import _patch_operands
 
-            _patch_operands(builder, record._direct_record_id,
-                            _record_metadata(builder, record), False, replacements)
+            _patch_operands(builder, record._direct_record_id, metadata, False, replacements)
             replacements = None
             use_count = builder.record_use_spans.get_unchecked(use_span_index + 1)
             if use_index >= use_count:
@@ -1487,9 +1478,12 @@ def _publish_fused_instruction_uses(
         else:
             seed.instruction_overflow_use_ids.append(indexed_use_id)
         use_index += 1
-    global_instruction_id = instruction_start + instruction_index
-    seed.instruction_facts.set3_unchecked(
-        global_instruction_id * 4 + 1,
+    seed.append_instruction_kind_id(
+        metadata.first,
+        metadata.second,
+        metadata.third,
+        bool(metadata.fourth & _DIRECT_RECORD_FLAG_VOLATILE),
+        builder.record_arithmetic_flags.get(record._direct_record_id, ()),
         use_count,
         first_use_id,
         second_use_or_overflow,
@@ -1502,6 +1496,7 @@ def _publish_fused_terminator_use(
     seed: IndexedFunctionSeed,
     record: _ir.InstructionRecord,
     block_id: int,
+    instruction_start: int,
     instruction_count: int,
     first_use_blocks: list[int],
     last_use_positions: list[int],
@@ -1525,8 +1520,9 @@ def _publish_fused_terminator_use(
             last_use_positions,
             use_crosses_blocks,
         )
-    seed.block_facts.set2_unchecked(
-        block_id * 4 + 2,
+    seed.append_block_fact(
+        instruction_start,
+        instruction_count,
         use_count,
         use_id,
     )
@@ -1557,6 +1553,7 @@ def _record_fused_use(
 def _finalize_structured_seed(
     function: _ir.Function,
     builder: DirectIndexedFunctionBuilder,
+    terminator_indexes: list[int],
 ) -> IndexedFunctionSeed:
     seed: IndexedFunctionSeed = builder.seed
     trace = str(
@@ -1570,12 +1567,15 @@ def _finalize_structured_seed(
             "pcc direct finalize start function=" + str(function.name) + "\n"
         )
     block_names = [str(block.name) for block in function.blocks]
-    terminator_indexes: list[int] = []
     pruned_target_names: list[str] = []
-    for block in function.blocks:
-        terminator_index = _direct_terminator_index(builder, block._instrs)
-        terminator_indexes.append(terminator_index)
+    for block_id, block in enumerate(function.blocks):
+        terminator_index = terminator_indexes[block_id]
+        if terminator_index < 0:
+            raise BackendUnavailable("direct indexed block has no terminator")
         metadata = _record_metadata(builder, block._instrs[terminator_index])
+        if (terminator_index + 1 < len(block._instrs)
+                and metadata.first != PARSED_INSTRUCTION_KIND_UNREACHABLE):
+            raise BackendUnavailable("early unreachable disagrees with the direct record")
         pruned_target = ""
         if metadata.first == PARSED_INSTRUCTION_KIND_BR:
             term = builder.terminator_scalars.get4_unchecked(metadata.second * 2)
@@ -1659,7 +1659,6 @@ def _finalize_structured_seed(
             rewritten, replacements = changes
         function.module._direct_indexed_pass_seconds += time.monotonic() - started
 
-    block_phi_counts = [0] * len(block_names)
     block_instruction_counts = [0] * len(block_names)
     for old_block_id in reachable_old_ids:
         records = function.blocks[old_block_id]._instrs
@@ -1673,7 +1672,6 @@ def _finalize_structured_seed(
             == _DIRECT_RECORD_KIND_PHI
         ):
             phi_count += 1
-        block_phi_counts[old_block_id] = phi_count
         block_instruction_counts[old_block_id] = terminator_index - phi_count
 
     first_use_blocks = [-1] * len(seed.value_names)
@@ -1770,26 +1768,29 @@ def _finalize_structured_seed(
                     None,
                     instruction_count,
                 )
-            flags = builder.record_arithmetic_flags.get(record._direct_record_id, ())
-            seed.append_instruction_kind_id(
-                kind_id,
-                metadata.second,
-                metadata.third,
-                bool(metadata.fourth & _DIRECT_RECORD_FLAG_VOLATILE),
-                flags,
-            )
+            # Check the payload while its record is live. Cold payloads have
+            # negative IDs and must never be mistaken for fixed records.
+            if metadata.second >= 0 and kind_id not in _DIRECT_FIXED_PAYLOAD_KIND_IDS:
+                if not 0 <= kind_id < len(PARSED_INSTRUCTION_KINDS):
+                    raise BackendUnavailable("unknown indexed instruction kind id " + str(kind_id))
+                raise BackendUnavailable(
+                    "direct indexed non-fixed instruction lacks cold payload: id="
+                    + str(instruction_start + instruction_count)
+                    + " kind=" + PARSED_INSTRUCTION_KINDS[kind_id]
+                    + " payload=" + str(metadata.second)
+                )
             if kind_id == PARSED_INSTRUCTION_KIND_CALL:
                 seed.records.set_unchecked(
                     metadata.second * 8 + 6,
                     metadata.third,
                 )
-            _publish_fused_instruction_uses(
+            _publish_fused_instruction(
                 builder,
                 seed,
                 record,
                 new_block_id,
                 instruction_count,
-                instruction_start,
+                metadata,
                 first_use_blocks,
                 last_use_positions,
                 use_crosses_blocks,
@@ -1798,12 +1799,6 @@ def _finalize_structured_seed(
             instruction_count += 1
             record_index += 1
         seed.block_phi_facts.append2(phi_start, phi_count)
-        seed.append_block_fact(
-            instruction_start,
-            instruction_count,
-            0,
-            -1,
-        )
 
         term_metadata = _record_metadata(builder, records[terminator_index])
         if trace and (not trace_block or trace_block == str(function.blocks[old_block_id].name)):
@@ -1869,6 +1864,7 @@ def _finalize_structured_seed(
             seed,
             records[terminator_index],
             new_block_id,
+            instruction_start,
             instruction_count,
             first_use_blocks,
             last_use_positions,
@@ -2015,24 +2011,6 @@ def _finalize_structured_seed(
             ]
         value_id += 1
     seed.use_records_complete = True
-    instruction_id = 0
-    while instruction_id * 4 < len(seed.instruction_metadata):
-        metadata: CompilerInt4 = seed.instruction_metadata.get4_unchecked(
-            instruction_id
-        )
-        if (
-            metadata.first not in _DIRECT_FIXED_PAYLOAD_KIND_IDS
-            and metadata.second >= 0
-        ):
-            raise BackendUnavailable(
-                "direct indexed non-fixed instruction lacks cold payload: id="
-                + str(instruction_id)
-                + " kind="
-                + PARSED_INSTRUCTION_KINDS[metadata.first]
-                + " payload="
-                + str(metadata.second)
-            )
-        instruction_id += 1
     seed.finish()
     if trace:
         sys.stderr.write(
@@ -2169,11 +2147,11 @@ def build_direct_indexed_function(function: _ir.Function, *, type_context=None) 
         index += 1
 
     builder = function._direct_indexed_builder
-    fallback_count = _function_fallback_record_count(function)
+    fallback_count, terminator_indexes = _direct_block_layout(function)
     if builder is not None:
         builder.fallback_records = fallback_count
     if builder is not None and fallback_count == 0:
-        seed = _finalize_structured_seed(function, builder)
+        seed = _finalize_structured_seed(function, builder, terminator_indexes)
     else:
         block_names: list[str] = []
         block_lines: list[list[str]] = []

@@ -81,6 +81,50 @@ def test_failed_construction_remains_retryable(monkeypatch, tmp_path):
     )
 
 
+@pytest.mark.parametrize("direct_only", [False, True])
+def test_first_unreachable_preserves_the_prefix_in_final_order(monkeypatch, direct_only):
+    from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KIND_UNREACHABLE
+
+    module, fn, body, result = _start(monkeypatch, direct_only)
+    body.unreachable()
+    end = body.block._instrs[-1]
+    body.add(result, result)
+    body.unreachable()
+    body.ret(result)
+    body.position_before(end)
+    body.add(result, result)
+    parsed = module.direct_indexed_module().functions[0]
+    verify_parsed_function(parsed)
+    kernel = parsed.indexed_kernel
+    assert kernel.instruction_count(0) == 3
+    assert kernel.terminator_header(0).first == PARSED_INSTRUCTION_KIND_UNREACHABLE
+    assert kernel.terminator_use_count(0) == 0
+    assert kernel.last_use(0, kernel.defined_value_id(0, 1)) == 2
+    assert module._direct_indexed_fallback_records == 0
+
+
+def test_cut_off_records_still_count_toward_fallback(monkeypatch):
+    from pcc.ir.direct_indexed_kernel import _direct_block_layout
+
+    _, fn, body, _ = _start(monkeypatch)
+    body.unreachable()
+    body.block.append("%trailing = add i64 7, 8")
+    assert _direct_block_layout(fn) == (1, [2])
+
+
+def test_publication_rejects_a_missing_cold_payload(monkeypatch):
+    from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KINDS
+
+    _, fn, body, result = _start(monkeypatch)
+    body.ret(result)
+    record = body.block._instrs[1]
+    builder = fn._direct_indexed_builder
+    builder.record_metadata.set(record._direct_record_id * 4, PARSED_INSTRUCTION_KINDS.index("fneg"))
+    with pytest.raises(BackendUnavailable, match="lacks cold payload: id=1 kind=fneg"):
+        build_direct_indexed_function(fn)
+    assert not builder.seed.complete
+
+
 def test_text_fallback_does_not_release_an_unadopted_seed(monkeypatch, tmp_path):
     module, fn, body, result = _start(monkeypatch, direct_only=False)
     # This valid but externally supplied textual record has no direct record ID.
