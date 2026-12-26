@@ -666,6 +666,36 @@
       "evidence": []
     },
     {
+      "id": "python.classes.qualified-base-factories",
+      "title": "Factories that return an imported subclass",
+      "chapter_ids": [
+        "compound.class-definitions",
+        "datamodel.instance-subclass-checks"
+      ],
+      "scope": "A subclass can derive from a qualified class in the module currently being compiled. Type inference preserves the owning module in memory, in the external class preload and in indexed export discovery. A same-named class from another module cannot satisfy the return type.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "25ce268d8a2580cd2cab3803d710a19aed1425fe74fc104a9dff5c2d2982d6d6"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "a9405d34e2ec38825beb7877f3cbc701646fa22a8441fcb7ea7e52733cd5c7c5"
+          }
+        ],
+        "source_revision": "sha256:c1e786821ec04c27c37d7ea19dbeeaa3d8c0f3ede3c4a27b0e561877ed364601"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_returning_imported_subclass.py",
+        "tests/python/test_qualified_native_bases.py"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.classes.owned-module-bases",
       "title": "Classes deriving from values of compiler-owned modules",
       "chapter_ids": [

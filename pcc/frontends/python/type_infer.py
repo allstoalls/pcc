@@ -6071,6 +6071,18 @@ def _class_type_from_export(
                     memo,
                 )
             )
+        elif "." in base_name:
+            # The worker excludes its own module from external_exports.
+            # A subclass in a sibling module can still name that exact
+            # module's class. A frozen preload may run even earlier, so
+            # preserve the qualified identity even without the schema.
+            base_module, _, leaf = base_name.rpartition(".")
+            local = ctx.class_types.get(base_name)
+            if (local is not None and _class_type_module(local) == base_module
+                    and _class_type_name(local) == leaf):
+                bases.append(local)
+            else:
+                bases.append(_make_class_type(leaf, base_module, (), ()))
         else:
             bases.append(_make_class_type(base_name, owning_module, (), ()))
 
