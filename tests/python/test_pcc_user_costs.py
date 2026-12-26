@@ -182,3 +182,65 @@ def test_prebuilt_program_comparison_excludes_warmup_and_checks_inputs(tmp_path,
     assert report["summary"]["pcc1"] == {"ms": 1.5, "rss": 2, "instructions": 1.5}
     assert str(dep) in report["files"]
     assert len(report["samples"]) == 2 and (out / "report.json").is_file()
+
+
+@pytest.mark.parametrize("fault", [
+    "", "shared_program", "shared_archive", "source", "control", "trial", "warm", "run", "input",
+])
+def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monkeypatch, fault):
+    from scripts import pcc_optimization_trials as trials, perf_host_load
+
+    python = tmp_path / "python"
+    python.write_bytes(b"reference")
+    dep = tmp_path / "ext"
+    dep.write_bytes(b"loaded")
+    runs = {}
+    for arm in trials.ARMS:
+        script = tmp_path / (arm + ".py")
+        program = tmp_path / arm
+        archive = tmp_path / (arm + ".a")
+        script.write_text("print(1)")
+        program.write_text(arm)
+        archive.write_text("A" if arm != "trial" else "B")
+        runs[arm] = (script, program, archive)
+    if fault == "source":
+        runs["trial"][0].write_text("print(2)")
+    if fault in ("control", "trial"):
+        runs[fault][2].write_text("A" if fault == "trial" else "B")
+    if fault.startswith("shared_"):
+        index = 1 if fault == "shared_program" else 2
+        runs["control"][index].unlink()
+        runs["control"][index].hardlink_to(runs["base"][index])
+    monkeypatch.setattr(user, "check_native_linkage", lambda p: [])
+    monkeypatch.setattr(trials, "_quiet", lambda end: [1, 2, 0])
+    monkeypatch.setattr(perf_host_load, "sample", lambda: None)
+    monkeypatch.setattr(perf_host_load, "window", lambda *args: {"background_percent": 1})
+    calls = []
+
+    def observe(cmd, env, directory, name, timeout):
+        assert env["PATH"] == "/nonexistent"
+        arm = name.split("-")[1]
+        assert cmd == ([str(python), "-I", "-B", str(runs["base"][0])]
+                       if arm == "reference" else [str(runs[arm][1])])
+        calls.append(arm)
+        if fault == "input" and len(calls) == 8:
+            dep.write_bytes(b"replaced")
+        value = 100 if name.startswith("warm") else (6 if arm == "trial" else 10)
+        if (fault == "warm" and name == "warm-control") or (fault == "run" and name == "1-base-0"):
+            return {}, ("1", "unexpected")
+        return dict(elapsed_ns=value * 1_000_000, instructions=value, max_rss_bytes=2), ("1", "")
+
+    monkeypatch.setattr(user, "measure", observe)
+    out = tmp_path / "timed"
+    if fault:
+        with pytest.raises(ValueError):
+            user.compare_runtime(python, runs, out, dependencies=[dep], rounds=2)
+        assert not (out / "report.json").exists()
+        return
+    report = user.compare_runtime(python, runs, out, dependencies=[dep], rounds=2)
+    assert len(calls) == 4 + 5 * 4 * 2
+    assert [a["order"] for a in report["attempts"]] == [trials.order("script", i) for i in range(5)]
+    score = report["summary"]["ms"]
+    assert score["base"] == score["control"] == score["cpython"] == 10
+    assert score["trial"] == 6 and score["wins"] == 5 and score["verdict"] == "gain"
+    assert (out / "plan.json").is_file() and (out / "report.json").is_file()

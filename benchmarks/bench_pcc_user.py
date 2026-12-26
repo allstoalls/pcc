@@ -126,6 +126,14 @@ def scenario(script: Path, compiler: Path, root: Path, archive: Path, out: Path,
     }
 
 
+def _program_environment(out):
+    env = dict(PATH="/nonexistent", LANG=os.environ.get("LANG", "en_US.UTF-8"),
+               HOME=str(out), TMPDIR=str(out), PYTHONPATH="", PCC_PACKAGE_SITE="")
+    if "LC_ALL" in os.environ:
+        env["LC_ALL"] = os.environ["LC_ALL"]
+    return env
+
+
 def compare_programs(python: Path, runs: dict[str, tuple[Path, Path]], out: Path, *,
                      dependencies=(), repeats=7, timeout=60) -> dict:
     """Rotate launches of two existing applications and the original Python program.
@@ -150,10 +158,7 @@ def compare_programs(python: Path, runs: dict[str, tuple[Path, Path]], out: Path
     if digests[first] != digests[second]:
         raise ValueError("compilers used different programs")
     out.mkdir(parents=True)
-    env = dict(PATH="/nonexistent", LANG=os.environ.get("LANG", "en_US.UTF-8"),
-               HOME=str(out), TMPDIR=str(out), PYTHONPATH="", PCC_PACKAGE_SITE="")
-    if "LC_ALL" in os.environ:
-        env["LC_ALL"] = os.environ["LC_ALL"]
+    env = _program_environment(out)
     commands = {"cpython": [str(python), "-I", "-B", str(first)],
                 **{arm: [str(runs[arm][1])] for arm in ("pcc0", "pcc1")}}
     order = list(commands)
@@ -194,6 +199,103 @@ def _cached_program(directory: Path) -> tuple[Path, int, int, str]:
     return path, state.st_ino, state.st_mtime_ns, ab.sha256_path(path)
 
 
+def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=None):
+    from scripts import pcc_optimization_trials as trials, perf_host_load as host
+
+    valid, attempts = [], []
+    deadline = time.monotonic() + timeout
+    while len(valid) < pairs:
+        item = {"preflight": trials._quiet(deadline), "order": [], "rows": {}, "load": []}
+        attempts.append(item)
+        for arm in trials.order("script", len(valid)):
+            samples = []
+            before = host.sample()
+            for repeat in range(rounds):
+                metrics, answer = measure(commands[arm], envs[arm], out,
+                                          f"{len(attempts)}-{arm}-{repeat}", timeout)
+                if answer != expected:
+                    raise ValueError(f"{arm} produced different output on reuse")
+                samples.append(metrics)
+            load = host.window(before, host.sample(), os.cpu_count())
+            if caches is not None and arm != "reference" and _cached_program(out / arm) != caches[arm]:
+                raise ValueError(f"{arm} rebuilt or replaced the executable")
+            item["order"].append(arm)
+            item["load"].append(load)
+            item["rows"][arm] = {
+                "ms": statistics.median(row["elapsed_ns"] for row in samples) / 1e6,
+                "instructions": statistics.median(row["instructions"] for row in samples),
+                "rss": max(row["max_rss_bytes"] for row in samples),
+                "samples": samples,
+            }
+            if load["background_percent"] is None:
+                raise ValueError("missing CPU sample or too few repeats for a 100 ms measurement")
+            if load["background_percent"] > 20:
+                break
+        else:
+            valid.append(item["rows"])
+    summary = {k: {**trials._score(valid, k),
+                      "cpython": statistics.median(row["reference"][k] for row in valid)}
+               for k in ("ms", "instructions", "rss")}
+    return attempts, summary
+
+
+def compare_runtime(python: Path, runs: dict[str, tuple[Path, Path, Path]], out: Path, *,
+                    dependencies=(), pairs=5, rounds=3, timeout=300):
+    """Time already qualified applications from three independent runtime builds.
+
+    Supply (source, program, runtime archive) for base, control and trial.
+    The original program runs once per launch in all arms, including CPython.
+    Test the loaded extension paths separately and pass them in dependencies.
+    The control recompiles the base. Executables can embed different site
+    paths, so require identical runtime archive bytes and distinct files.
+    """
+    from scripts import pcc_optimization_trials as trials
+
+    if set(runs) != set(trials.ARMS) or pairs < 5 or rounds < 1 or timeout <= 0:
+        raise ValueError("need base, trial, control, five pairs and positive rounds and timeout")
+    files = {python, Path(__file__), *dependencies}
+    for source, program, archive in runs.values():
+        files.update((source, program, archive))
+        check_native_linkage(program)
+    for index in (1, 2):
+        stats = [row[index].stat() for row in runs.values()]
+        identities = {(st.st_dev, st.st_ino) for st in stats}
+        if len(identities) != len(runs):
+            raise ValueError("need independent application and archive builds")
+    hashes = {f: ab.sha256_path(f) for f in files}
+    if len({hashes[source] for source, _, _ in runs.values()}) != 1:
+        raise ValueError("application source differs")
+    if hashes[runs["base"][2]] != hashes[runs["control"][2]]:
+        raise ValueError("control runtime differs from base")
+    if hashes[runs["trial"][2]] == hashes[runs["base"][2]]:
+        raise ValueError("runtime candidate is unchanged")
+    out.mkdir(parents=True)
+    commands = {"reference": [str(python), "-I", "-B", str(runs["base"][0])],
+                **{arm: [str(row[1])] for arm, row in runs.items()}}
+    envs = {arm: _program_environment(out) for arm in commands}
+    plan = {
+        "schema": "pcc.runtime-launch.v1", "commands": commands,
+        "pairs": pairs, "rounds": rounds, "files": {str(p): digest for p, digest in hashes.items()},
+        "arms": {arm: list(map(str, row)) for arm, row in runs.items()},
+        "host": [sys.platform, os.uname().release, os.uname().machine],
+    }
+    trials._save(out / "plan.json", plan)
+    expected, warmup = None, {}
+    for arm, command in commands.items():
+        warmup[arm], answer = measure(command, envs[arm], out, "warm-" + arm, timeout)
+        if expected is None:
+            expected = answer
+        if answer != expected or answer[1]:
+            raise ValueError(f"{arm} output differs or has diagnostics")
+    attempts, summary = _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout)
+    if any(ab.sha256_path(p) != digest for p, digest in hashes.items()):
+        raise ValueError("runtime inputs changed during measurement")
+    report = dict(plan, answer=trials.digest(expected), warmup=warmup,
+                  attempts=attempts, summary=summary)
+    trials._save(out / "report.json", report)
+    return report
+
+
 def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16, timeout=300):
     """Alternate two pcc1 builds, a second base and CPython on one script path.
 
@@ -202,7 +304,7 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
     Time only hits, check parity and file reuse separately. Use the same
     external process-tree guard as for the single-build CLI.
     """
-    from scripts import pcc_optimization_trials as trials, perf_host_load as host
+    from scripts import pcc_optimization_trials as trials
     from scripts.run_pcc_stage1_build import _require_immutable_source
 
     if set(builds) != set(trials.ARMS) or pairs < 5 or rounds < 1 or timeout <= 0:
@@ -237,37 +339,7 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
             raise ValueError(f"{arm} produced different output at first compilation")
         caches[arm] = _cached_program(out / arm)
         check_native_linkage(caches[arm][0])
-    valid, attempts = [], []
-    deadline = time.monotonic() + timeout
-    while len(valid) < pairs:
-        item = {"preflight": trials._quiet(deadline), "order": [], "rows": {}, "load": []}
-        attempts.append(item)
-        for arm in trials.order("script", len(valid)):
-            samples = []
-            before = host.sample()
-            for repeat in range(rounds):
-                metrics, answer = measure(commands[arm], envs[arm], out,
-                                          f"{len(attempts)}-{arm}-{repeat}", timeout)
-                if answer != expected:
-                    raise ValueError(f"{arm} produced different output on reuse")
-                samples.append(metrics)
-            load = host.window(before, host.sample(), os.cpu_count())
-            if arm != "reference" and _cached_program(out / arm) != caches[arm]:
-                raise ValueError(f"{arm} rebuilt or replaced the executable")
-            item["order"].append(arm)
-            item["load"].append(load)
-            item["rows"][arm] = {
-                "ms": statistics.median(row["elapsed_ns"] for row in samples) / 1e6,
-                "instructions": statistics.median(row["instructions"] for row in samples),
-                "rss": max(row["max_rss_bytes"] for row in samples),
-                "samples": samples,
-            }
-            if load["background_percent"] is None:
-                raise ValueError("missing CPU sample or too few repeats for a 100 ms measurement")
-            if load["background_percent"] > 20:
-                break
-        else:
-            valid.append(item["rows"])
+    attempts, summary = _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches)
     if any(ab.sha256_path(p) != digest for p, digest in identities.items()):
         raise ValueError("measurement inputs changed")
     report = {
@@ -280,9 +352,7 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
         "tools": {str(p): identities[p] for p in (Path(sys.executable), Path(__file__))},
         "host": [sys.platform, os.uname().release, os.uname().machine],
         "cold": cold, "attempts": attempts,
-        "summary": {k: {**trials._score(valid, k),
-                        "cpython": statistics.median(row["reference"][k] for row in valid)}
-                    for k in ("ms", "instructions", "rss")},
+        "summary": summary,
     }
     trials._save(out / "report.json", report)
     return report
