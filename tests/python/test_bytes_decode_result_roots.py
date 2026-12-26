@@ -122,6 +122,7 @@ class _DecoderModel(BufferModel):
                 and value[0].tag == abi.PY_TYPE_STR else None,
             py_raise_type_named_error=lambda prefix, value, suffix: self.raise_owned(
                 self.error(3, prefix + suffix)),
+            py_raise_argument_error=lambda prefix, value: self.raise_owned(self.error(3, prefix)),
             i64=int,
         )
         source = Path(string_method_lowering.__file__).parents[3] / 'runtime/py/py_obj_stubs.py'

@@ -128,6 +128,7 @@ py_mem_free = extern("py_mem_free", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
@@ -1229,7 +1230,7 @@ def _encode_validate_named(name, prefix) -> int:
     """_encode_validate_name raising ``prefix`` + the type's name."""
     if ptr_is_null(name) == 0 and (
             is_tagged_int(name) or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR):
-        py_raise_type_named_error(prefix, name, cstr(""))
+        py_raise_argument_error(prefix, name)
         return 0
     return _encode_validate_name(name)
 
@@ -4113,7 +4114,7 @@ def _maketrans_text(value, prefix):
     # TypeError.
     text = py_str_payload(value)
     if ptr_is_null(text) != 0:
-        py_raise_type_named_error(prefix, value, cstr(""))
+        py_raise_argument_error(prefix, value)
     return text
 
 
@@ -4788,6 +4789,44 @@ def py_str_join(sep, lst):
     return out
 
 
+def _py_str_interleave(data, s_len: int, new_data, new_len: int, places: int):
+    """The text with the other one before each character and at the end, NEW:
+    ``str.replace`` of the empty string. At most ``places`` copies, no limit
+    when negative."""
+    ends: int = 1
+    at: int = 0
+    while at < s_len:
+        # Every byte but a UTF-8 continuation byte starts a character.
+        if (load_i8(data, at) & 0xC0) != 0x80:
+            ends = ends + 1
+        at = at + 1
+    if places < 0 or places > ends:
+        places = ends
+    if new_len > 0 and places > (9223372036854775766 - s_len) // new_len:
+        py_raise_owned(py_exc_new(15, cstr("replace string is too long")))
+        return null()
+    out = _str_alloc(s_len + places * new_len)
+    if ptr_is_null(out) != 0:
+        return null()
+    target = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
+    write: int = 0
+    read: int = 0
+    while places > 0:
+        memmove(ptr_add(target, write), new_data, new_len)
+        write = write + new_len
+        places = places - 1
+        if read < s_len:
+            width: int = 1
+            while read + width < s_len and (load_i8(data, read + width) & 0xC0) == 0x80:
+                width = width + 1
+            memmove(ptr_add(target, write), ptr_add(data, read), width)
+            write = write + width
+            read = read + width
+    if read < s_len:
+        memmove(ptr_add(target, write), ptr_add(data, read), s_len - read)
+    return out
+
+
 def _py_str_replace_impl(s, old, new_value, maxreplace: int):
     if ptr_is_null(s) != 0:
         return null()
@@ -4803,10 +4842,10 @@ def _py_str_replace_impl(s, old, new_value, maxreplace: int):
     old_len: int = load_i64(old, PYSTROBJECT_BYTE_LEN_OFFSET)
     new_len: int = load_i64(new_value, PYSTROBJECT_BYTE_LEN_OFFSET)
 
-    if old_len == 0:
-        return py_str_new(data, s_len)
     if maxreplace == 0:
         return py_str_new(data, s_len)
+    if old_len == 0:
+        return _py_str_interleave(data, s_len, new_data, new_len, maxreplace)
 
     matches: int = 0
     i: int = 0
@@ -5341,6 +5380,14 @@ def _member_text_arg(value, prefix, suffix):
     return text
 
 
+def _member_str_argument(value, prefix):
+    """``_member_text_arg`` for an argument CPython converts by Argument Clinic."""
+    text = py_str_payload(value)
+    if ptr_is_null(text) != 0:
+        py_raise_argument_error(prefix, value)
+    return text
+
+
 def _member_value_error(message):
     py_raise_owned(py_exc_new(2, message))  # PY_EXC_VALUEERROR
     return null()
@@ -5406,6 +5453,9 @@ def _str_member_strip(operation: int, text, chars_arg, args):
 
 
 def _str_member_split(operation: int, text, args):
+    maxsplit: int = _member_index(_member_arg(args, 2))
+    if py_err_occurred() != 0:
+        return null()
     sep_arg = _member_arg(args, 1)
     sep = null()
     if _is_none_or_null(sep_arg) == 0:
@@ -5414,9 +5464,6 @@ def _str_member_split(operation: int, text, args):
             return null()
         if load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
             return _member_value_error(cstr("empty separator"))
-    maxsplit: int = _member_index(_member_arg(args, 2))
-    if py_err_occurred() != 0:
-        return null()
     if operation == _STR_MEMBER_SPLIT:
         return py_str_split_maxsplit(text, sep, maxsplit)
     return py_str_rsplit_maxsplit(text, sep, maxsplit)
@@ -5480,7 +5527,7 @@ def _str_member_find(operation: int, text, args):
         prefix = cstr("index() argument 1 must be str, not ")
     elif operation == _STR_MEMBER_RINDEX:
         prefix = cstr("rindex() argument 1 must be str, not ")
-    sub = _member_text_arg(_member_arg(args, 1), prefix, cstr(""))
+    sub = _member_str_argument(_member_arg(args, 1), prefix)
     if ptr_is_null(sub) != 0:
         return null()
     start: int = py_method_bound_i64(_member_arg(args, 2), 0)
@@ -5593,7 +5640,7 @@ def _str_member_special(operation: int, text, args):
         return _member_bool(found)
     if operation == _STR_MEMBER_GETITEM:
         return py_obj_subscript(text, value)
-    spec = _member_text_arg(value, cstr("__format__() argument must be str, not "), cstr(""))
+    spec = _member_str_argument(value, cstr("__format__() argument must be str, not "))
     if ptr_is_null(spec) != 0:
         return null()
     if py_str_byte_len(spec) == 0:
@@ -5670,7 +5717,7 @@ def py_str_member_call(operation: int, text, args):
         prefix = cstr("removeprefix() argument must be str, not ")
         if operation == _STR_MEMBER_REMOVESUFFIX:
             prefix = cstr("removesuffix() argument must be str, not ")
-        affix = _member_text_arg(_member_arg(args, 1), prefix, cstr(""))
+        affix = _member_str_argument(_member_arg(args, 1), prefix)
         if ptr_is_null(affix) != 0:
             return null()
         if operation == _STR_MEMBER_REMOVEPREFIX:
@@ -5688,10 +5735,10 @@ def py_str_member_call(operation: int, text, args):
     if operation == _STR_MEMBER_JOIN:
         return _str_member_join(text, _member_arg(args, 1))
     if operation == _STR_MEMBER_REPLACE:
-        old = _member_text_arg(_member_arg(args, 1), cstr("replace() argument 1 must be str, not "), cstr(""))
+        old = _member_str_argument(_member_arg(args, 1), cstr("replace() argument 1 must be str, not "))
         if ptr_is_null(old) != 0:
             return null()
-        new_value = _member_text_arg(_member_arg(args, 2), cstr("replace() argument 2 must be str, not "), cstr(""))
+        new_value = _member_str_argument(_member_arg(args, 2), cstr("replace() argument 2 must be str, not "))
         if ptr_is_null(new_value) != 0:
             return null()
         count: int = _member_index(_member_arg(args, 3))
@@ -5701,10 +5748,10 @@ def py_str_member_call(operation: int, text, args):
     if operation >= _STR_MEMBER_RFIND and operation <= _STR_MEMBER_RINDEX:
         return _str_member_find(operation, text, args)
     if operation == _STR_MEMBER_ENCODE:
-        encoding = _member_text_arg(_member_arg(args, 1), cstr("encode() argument 'encoding' must be str, not "), cstr(""))
+        encoding = _member_str_argument(_member_arg(args, 1), cstr("encode() argument 'encoding' must be str, not "))
         if ptr_is_null(encoding) != 0:
             return null()
-        errors = _member_text_arg(_member_arg(args, 2), cstr("encode() argument 'errors' must be str, not "), cstr(""))
+        errors = _member_str_argument(_member_arg(args, 2), cstr("encode() argument 'errors' must be str, not "))
         if ptr_is_null(errors) != 0:
             return null()
         return py_str_encode_with_encoding(text, encoding, errors)

@@ -65,7 +65,6 @@ from pcc.unsafe import (
     ptr_add,
     ptr_is_null,
     ptr_to_int,
-    store_i32,
     store_i64,
     store_ptr,
     stack_alloc,
@@ -83,7 +82,7 @@ py_obj_len        = extern("py_obj_len",       (c_ptr,),                        
 py_obj_getitem_i64 = extern("py_obj_getitem_i64", (c_ptr, c_int64),                  c_ptr)
 py_obj_eq         = extern("py_obj_eq",        (c_ptr, c_ptr),                       c_int64)
 py_int_value_i64  = extern("py_int_value_i64", (c_ptr,),                             c_int64)
-py_int_to_i64     = extern("py_int_to_i64",    (c_ptr, c_ptr),                      c_int64)
+py_search_bound_i64 = extern("py_search_bound_i64", (c_ptr,), c_int64)
 py_err_occurred   = extern("py_err_occurred",  (),                                   c_int64)
 py_gc_track       = extern("py_gc_track",       (c_ptr,),                             c_void)
 py_exc_new        = extern("py_exc_new",        (c_int64, c_ptr),                     c_ptr)
@@ -760,17 +759,14 @@ def _tuple_method_scan(tuple_ptr, item, start, stop, want_first: int) -> int:
     lo: int = 0
     hi: int = length
     if ptr_is_null(start) == 0 or ptr_is_null(stop) == 0:
-        overflow = stack_alloc(4)
         if ptr_is_null(start) == 0:
-            store_i32(overflow, 0, 0)
-            lo = py_int_to_i64(start, overflow)
-            if load_i32(overflow, 0) != 0:
-                lo = 0
+            lo = py_search_bound_i64(start)
+            if py_err_occurred() != 0:
+                return -1
         if ptr_is_null(stop) == 0:
-            store_i32(overflow, 0, 0)
-            hi = py_int_to_i64(stop, overflow)
-            if load_i32(overflow, 0) != 0:
-                hi = length
+            hi = py_search_bound_i64(stop)
+            if py_err_occurred() != 0:
+                return -1
         if lo < 0:
             lo = lo + length
             if lo < 0:

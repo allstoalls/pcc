@@ -91,6 +91,7 @@ class StringMemory(Memory):
             "py_slice_index_i64":self.index,
             "py_method_bound_i64":self.index,
             "py_raise_type_named_error":self.type_named_error,
+            "py_raise_argument_error":lambda prefix,value:self.type_named_error(prefix,value,""),
             "py_member_arity_error":self.member_arity_error,
             "py_slot_wrapper_arity_error":self.slot_wrapper_arity_error,
             "_member_receiver_error":self.member_receiver_error,

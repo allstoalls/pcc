@@ -87,6 +87,7 @@ py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int3
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_tailmatch_range = extern(
     "py_str_tailmatch_range", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_int64
@@ -276,11 +277,13 @@ def _str_method_operand_error(operation: int, operand: int, value) -> int:
         kind: int = 0 if operation == _STR_METHOD_LEN else 1
         _member_receiver_error(kind, cstr("str"), _str_method_name(operation), value)
         return -1
-    prefix = cstr("count() argument 1 must be str, not ")
     if operand == _STR_OPERAND_SEARCH:
+        searched = cstr("count() argument 1 must be str, not ")
         if operation == _STR_METHOD_FIND:
-            prefix = cstr("find() argument 1 must be str, not ")
-    elif operand == _STR_OPERAND_PREFIX:
+            searched = cstr("find() argument 1 must be str, not ")
+        py_raise_argument_error(searched, value)
+        return -1
+    if operand == _STR_OPERAND_PREFIX:
         prefix = cstr("startswith first arg must be str or a tuple of str, not ")
         if operation == _STR_METHOD_ENDSWITH:
             prefix = cstr("endswith first arg must be str or a tuple of str, not ")

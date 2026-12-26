@@ -25,8 +25,6 @@ from pcc.unsafe import (
     null,
     ptr_add,
     ptr_is_null,
-    stack_alloc,
-    store_i8,
     target_sys_platform,
 )
 
@@ -36,9 +34,7 @@ py_str_len           = extern("py_str_len",           (c_ptr,),                 
 py_str_utf8          = extern("py_str_utf8",          (c_ptr,),                   c_ptr)
 py_str_byte_len      = extern("py_str_byte_len",      (c_ptr,),                   c_int64)
 py_int_from_i64      = extern("py_int_from_i64",      (c_int64,),                 c_ptr)
-py_obj_type_name     = extern("py_obj_type_name",     (c_ptr,),                   c_ptr)
-py_exc_new           = extern("py_exc_new",           (c_int64, c_ptr),           c_ptr)
-py_raise_owned       = extern("py_raise_owned",       (c_ptr,),                   c_void)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_os_raise_errno    = extern("py_os_raise_errno",    (c_int64,),                 c_void)
 pcc_errno_get        = extern("pcc_errno_get",        (),                         c_int32)
 pcc_errno_set        = extern("pcc_errno_set",        (c_int32,),                 c_void)
@@ -55,31 +51,6 @@ py_tuple_new         = extern("py_tuple_new",         (c_int64,),               
 py_tuple_set_item    = extern("py_tuple_set_item",    (c_ptr, c_int64, c_ptr),    c_void)
 py_sys_stream_state  = extern("py_sys_stream_state",  (c_int64,),                 c_int64)
 py_sys_stream_object = extern("py_sys_stream_object", (c_int64,),                 c_ptr)
-
-
-def _write_type_error(text):
-    # CPython: "write() argument must be str, not int".
-    message = stack_alloc(192)
-    prefix = cstr("write() argument must be str, not ")
-    length: int = 0
-    while load_i8(prefix, length) != 0:
-        store_i8(message, length, load_i8(prefix, length))
-        length = length + 1
-    name = py_obj_type_name(text)
-    if not ptr_is_null(name):
-        raw = py_str_utf8(name)
-        count: int = py_str_byte_len(name)
-        if count > 120:
-            count = 120
-        index: int = 0
-        while index < count:
-            store_i8(message, length, load_i8(raw, index))
-            length = length + 1
-            index = index + 1
-        py_decref(name)
-    store_i8(message, length, 0)
-    py_raise_owned(py_exc_new(3, message))
-    return null()
 
 
 @c_abi_export("pcc_file_blocking_leave")
@@ -114,7 +85,7 @@ def py_write_failure_errno(result: int) -> int:
 
 def _write_fd(fd: int, text):
     if py_str_check(text) == 0:
-        return _write_type_error(text)
+        return py_raise_argument_error(cstr("write() argument must be str, not "), text)
     characters: int = py_str_len(text)
     total: int = py_str_byte_len(text)
     done: int = 0

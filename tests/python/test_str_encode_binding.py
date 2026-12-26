@@ -67,6 +67,8 @@ class _EncoderModel:
             "py_raise_type_named_error": lambda prefix, value, suffix: self.raise_error(
                 TypeError(bytes(prefix.data).rstrip(b"\0").decode() + type(value).__name__
                           + bytes(suffix.data).rstrip(b"\0").decode())),
+            "py_raise_argument_error": lambda prefix, value: self.raise_error(
+                TypeError(bytes(prefix.data).rstrip(b"\0").decode() + type(value).__name__)),
             "py_unicode_encode_error": self.unicode_error,
             # A program without the module _codecs.
             "py_linked_module_import": lambda _name: None,

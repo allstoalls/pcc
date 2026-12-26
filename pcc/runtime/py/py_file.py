@@ -112,6 +112,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
@@ -2164,7 +2165,7 @@ def _file_str_payload(slots, value):
     if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
         text = py_str_payload(value)
     if ptr_is_null(text) != 0 and py_err_occurred() == 0:
-        py_raise_type_named_error(cstr("write() argument must be str, not "), value, cstr(""))
+        py_raise_argument_error(cstr("write() argument must be str, not "), value)
     return text
 
 

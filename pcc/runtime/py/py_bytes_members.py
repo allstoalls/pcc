@@ -128,6 +128,7 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_named_error = extern("py_raise_named_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
@@ -1016,9 +1017,8 @@ def _justify_member(operation: int, receiver, args):
     if (tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY) or py_bytes_len(fill) != 1:
         return _fill_error(operation, fill)
     byte: int = load_i8(py_bytes_data_ptr(fill), 0) & 255
-    margin: int = width - py_bytes_len(receiver)
-    if margin < 0:
-        margin = 0
+    length: int = py_bytes_len(receiver)
+    margin: int = 0 if width <= length else width - length
     if operation == _BYTES_MEMBER_LJUST:
         return _pad(receiver, 0, margin, byte)
     if operation == _BYTES_MEMBER_RJUST:
@@ -1032,9 +1032,7 @@ def _zfill_member(receiver, args):
     if py_err_occurred() != 0:
         return null()
     length: int = py_bytes_len(receiver)
-    margin: int = width - length
-    if margin < 0:
-        margin = 0
+    margin: int = 0 if width <= length else width - length
     out = _pad(receiver, margin, 0, 48)
     if ptr_is_null(out) != 0 or margin == 0 or length == 0:
         return out
@@ -1252,8 +1250,18 @@ def _replace_member(receiver, args):
     limit: int = py_obj_index_i64(_arg(args, 3))
     if py_err_occurred() != 0:
         return null()
-    if limit < 0:
-        limit = _MAX_INDEX
+    return _replace(receiver, old, new_value, _MAX_INDEX if limit < 0 else limit)
+
+
+@c_abi_export("py_bytes_replace")
+def py_bytes_replace(receiver, old, new_value):
+    if _require_bytes_like(old) != 0 or _require_bytes_like(new_value) != 0:
+        return null()
+    return _replace(receiver, old, new_value, _MAX_INDEX)
+
+
+def _replace(receiver, old, new_value, limit: int):
+    """At most ``limit`` replacements, in a NEW object of the receiver's type."""
     data = py_bytes_data_ptr(receiver)
     length: int = py_bytes_len(receiver)
     old_data = py_bytes_data_ptr(old)
@@ -1473,13 +1481,11 @@ def _translate_member(receiver, args):
 def _decode_member(receiver, args):
     encoding = py_str_payload(_arg(args, 1))
     if ptr_is_null(encoding) != 0:
-        py_raise_type_named_error(cstr("decode() argument 'encoding' must be str, not "),
-                                  _arg(args, 1), cstr(""))
+        py_raise_argument_error(cstr("decode() argument 'encoding' must be str, not "), _arg(args, 1))
         return null()
     errors = py_str_payload(_arg(args, 2))
     if ptr_is_null(errors) != 0:
-        py_raise_type_named_error(cstr("decode() argument 'errors' must be str, not "),
-                                  _arg(args, 2), cstr(""))
+        py_raise_argument_error(cstr("decode() argument 'errors' must be str, not "), _arg(args, 2))
         return null()
     return py_bytes_decode_with_encoding(receiver, encoding, errors)
 

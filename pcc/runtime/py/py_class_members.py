@@ -132,6 +132,7 @@ pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_in
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
@@ -1449,7 +1450,7 @@ def _object_format_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     if _object_call_check(slots, cstr("__format__"), 1, 1) == 0:
         spec = _object_call_arg(slots, 0)
         if _object_is_str(spec) == 0:
-            _object_typed_error(cstr("__format__() argument must be str, not "), spec, cstr(""))
+            py_raise_argument_error(cstr("__format__() argument must be str, not "), spec)
         elif py_str_byte_len(spec) != 0:
             py_raise_type_named_error(cstr("unsupported format string passed to "),
                                       load_ptr(slots, 0), cstr(".__format__"))
@@ -2683,7 +2684,7 @@ def _exception_add_note_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         note = _object_call_arg(slots, 0)
         receiver = load_ptr(slots, 0)
         if _object_is_str(note) == 0:
-            _object_typed_error(cstr("add_note() argument must be str, not "), note, cstr(""))
+            py_raise_argument_error(cstr("add_note() argument must be str, not "), note)
         else:
             # A builtin exception object keeps __notes__ in its dict.
             notes = py_obj_getattr(receiver, cstr("__notes__"))

@@ -817,37 +817,11 @@ def py_obj_index(obj):
 
 @c_abi_export("py_obj_index_i64")
 def py_obj_index_i64(obj) -> int:
-    if ptr_is_null(obj) != 0:
-        py_raise_owned(py_exc_new(3, cstr("object cannot be interpreted as an integer")))
-        return 0
+    """An integer argument (Argument Clinic's Py_ssize_t): the caller checks
+    py_err_occurred, which is set outside the machine range too."""
     if is_tagged_int(obj) != 0:
         return py_int_value_i64(obj)
-    tag: int = _type_of(obj)
-    if tag == PY_TYPE_INT:
-        return py_int_value_i64(obj)
-    if tag == PY_TYPE_BOOL:
-        if ptr_eq(obj, global_load_ptr("py_True")) != 0:
-            return 1
-        return 0
-    handled = stack_alloc(8)
-    result = _index_call(obj, handled)
-    if load_i64(handled, 0) == 0:
-        py_raise_type_named_error(cstr("'"), obj, cstr("' object cannot be interpreted as an integer"))
-        return 0
-    if ptr_is_null(result) != 0:
-        return 0
-    if is_tagged_int(result) != 0 or _type_of(result) == PY_TYPE_INT:
-        overflow = stack_alloc(4)
-        store_i32(overflow, 0, 0)
-        value: int = py_int_to_i64(result, overflow)
-        py_decref(result)
-        if load_i32(overflow, 0) == 0:
-            return value
-        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
-        return 0
-    py_raise_conversion_result_error(obj, cstr(".__index__() must return an int, not "), result)
-    py_decref(result)
-    return 0
+    return py_index_i64_checked(obj)
 
 
 @c_abi_export("py_number_check")
@@ -958,7 +932,7 @@ def py_index_i64_checked(obj) -> int:
     if owned != 0:
         py_decref(value)
     if load_i32(overflow, 0) != 0:
-        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to platform index")))
+        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
         return 0
     return result
 
@@ -975,6 +949,20 @@ def _slice_integer_i64(value) -> int:
     if sign < 0:
         return -9223372036854775808
     return 9223372036854775807
+
+
+@c_abi_export("py_chr_codepoint")
+def py_chr_codepoint(obj) -> int:
+    """The integer of ``chr(obj)``; outside the machine range the nearest end
+    of it, which chr() refuses like any other value over 0x10FFFF."""
+    if is_tagged_int(obj) != 0:
+        return py_int_value_i64(obj)
+    value = py_obj_index(obj)
+    if ptr_is_null(value) != 0:
+        return 0
+    codepoint: int = _slice_integer_i64(value)
+    py_decref(value)
+    return codepoint
 
 
 @c_abi_export("py_slice_index_i64")
@@ -1017,6 +1005,16 @@ def py_method_bound_i64(obj, default: int) -> int:
             py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or have an __index__ method")))
         return default
     return py_slice_index_i64(obj, default)
+
+
+@c_abi_export("py_search_bound_i64")
+def py_search_bound_i64(obj) -> int:
+    """The start or stop of ``sequence.index(x, start, stop)``: a slice bound
+    that is not None (_PyEval_SliceIndexNotNone)."""
+    if ptr_eq(obj, global_load_ptr("py_None")) != 0:
+        py_raise_owned(py_exc_new(3, cstr("slice indices must be integers or have an __index__ method")))
+        return 0
+    return py_method_bound_i64(obj, 0)
 
 
 @c_abi_export("py_user_contains_dispatch")
@@ -2902,7 +2900,13 @@ def py_obj_index_slots(receiver_slot, result_slot) -> int:
     return status
 
 
-def _index_slot_checked(receiver_slot, container_index: int) -> int:
+# What an integer outside the machine range means to the caller.
+_INDEX_OVERFLOWS = 0  # OverflowError
+_INDEX_OF_CONTAINER = 1  # IndexError
+_INDEX_SATURATES = 2
+
+
+def _index_slot_checked(receiver_slot, overflow_rule: int) -> int:
     if ptr_is_null(receiver_slot) != 0:
         _index_slot_error(cstr("checked index requires a source root slot"))
         return 0
@@ -2923,11 +2927,13 @@ def _index_slot_checked(receiver_slot, container_index: int) -> int:
             overflow = stack_alloc(4)
             store_i32(overflow, 0, 0)
             result = py_int_to_i64(load_ptr(slots, _INDEX_RESULT_SLOT * C_POINTER_SIZE), overflow)
-            if load_i32(overflow, 0) != 0:
-                if container_index != 0:
+            if load_i32(overflow, 0) != 0 and overflow_rule == _INDEX_SATURATES:
+                result = _slice_integer_i64(load_ptr(slots, _INDEX_RESULT_SLOT * C_POINTER_SIZE))
+            elif load_i32(overflow, 0) != 0:
+                if overflow_rule == _INDEX_OF_CONTAINER:
                     py_raise_owned(py_exc_new(5, cstr("cannot fit integer into an index-sized integer")))
                 else:
-                    py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to platform index")))
+                    py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
                 status = -1
             elif py_err_occurred() != 0:
                 status = -1
@@ -2947,7 +2953,14 @@ def py_index_i64_checked_slots(receiver_slot) -> int:
     Unlike slice saturation, conversion overflow raises OverflowError. The
     integer remains rooted and leased through conversion/errors/cleanup.
     """
-    return _index_slot_checked(receiver_slot, 0)
+    return _index_slot_checked(receiver_slot, _INDEX_OVERFLOWS)
+
+
+@c_abi_export("py_index_i64_saturated_slots")
+def py_index_i64_saturated_slots(receiver_slot) -> int:
+    """``py_index_i64_checked_slots`` for a caller that tests the range
+    itself: an integer outside the machine range is the nearest end of it."""
+    return _index_slot_checked(receiver_slot, _INDEX_SATURATES)
 
 
 @c_abi_export("py_obj_index_i64_slots")
@@ -2957,7 +2970,7 @@ def py_obj_index_i64_slots(receiver_slot) -> int:
     Callback exceptions, including OverflowError from __index__, propagate
     unchanged. This is not a saturating slice-bound conversion.
     """
-    return _index_slot_checked(receiver_slot, 1)
+    return _index_slot_checked(receiver_slot, _INDEX_OF_CONTAINER)
 
 
 # Raw compatibility callers must hold live address leases for every operand

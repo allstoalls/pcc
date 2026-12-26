@@ -157,6 +157,7 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 _EXC_VALUE_ERROR = 2
@@ -1728,7 +1729,7 @@ def _cast_member(view, format_, shape):
         return null()
     text = _str_payload(format_)
     if ptr_is_null(text) != 0:
-        return py_raise_type_named_error(cstr("cast() argument 'format' must be str, not "), format_, cstr(""))
+        return py_raise_argument_error(cstr("cast() argument 'format' must be str, not "), format_)
     if py_memoryview_is_contiguous(view) == 0:
         return _raise(_EXC_TYPE_ERROR, cstr("memoryview: casts are restricted to C-contiguous views"))
     if (ptr_is_null(shape) == 0 or _ndim(view) != 1) and _has_zero_dimension(view) != 0:

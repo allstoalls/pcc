@@ -491,7 +491,7 @@ class NameLoweringMixin:
                 )
                 if name == "chr":
                     codepoint = builder.call(
-                        self.runtime["py_obj_index_i64"],
+                        self.runtime["py_chr_codepoint"],
                         [arg0],
                         name="chr.index",
                     )

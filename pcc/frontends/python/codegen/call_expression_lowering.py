@@ -2013,7 +2013,7 @@ class CallExpressionLoweringMixin:
                 # Evaluate the source exactly once. The checked converter
                 # owns its __index__ receiver across user callbacks.
                 codepoint = self.builder.call(
-                    self.runtime["py_index_i64_checked_slots"],
+                    self.runtime["py_index_i64_saturated_slots"],
                     [self._as_gc_ptr(argument)],
                     name=self._fresh("chr.index"),
                 )

@@ -160,6 +160,7 @@ py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
 py_obj_index_slots = extern("py_obj_index_slots", (c_ptr, c_ptr), c_int64)
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
+py_search_bound_i64 = extern("py_search_bound_i64", (c_ptr,), c_int64)
 py_bytes_find_range = extern("py_bytes_find_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -1319,6 +1320,23 @@ def py_raise_named_error(kind: int, prefix, o, suffix):
 def py_raise_type_named_error(prefix, o, suffix):
     """Raise TypeError ``<prefix><type(o).__name__><suffix>``; returns NULL."""
     return py_raise_named_error(3, prefix, o, suffix)
+
+
+@c_abi_export("py_raise_argument_error")
+def py_raise_argument_error(prefix, value):
+    """Raise TypeError ``<prefix><type of value>``, NULL: Argument Clinic's
+    "f() argument 1 must be str, not int", which names None, not its type."""
+    if ptr_eq(value, global_load_ptr("py_None")) == 0:
+        return py_raise_named_error(3, prefix, value, cstr(""))
+    buf = malloc(strlen(prefix) + 5)
+    if ptr_is_null(buf) != 0:
+        py_raise_owned(py_exc_new(3, prefix))
+        return null()
+    pos: int = _cstr_append(buf, _cstr_append(buf, 0, prefix), cstr("None"))
+    store_i8(buf, pos, 0)
+    py_raise_owned(py_exc_new(3, buf))
+    free(buf)
+    return null()
 
 
 @c_abi_export("py_raise_conversion_result_error")
@@ -5628,11 +5646,11 @@ def _bound_method_body(slots, tokens) -> int:
         start: int = 0
         stop: int = 9223372036854775807
         if nargs >= 2:
-            start = py_obj_index_i64(load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE))
+            start = py_search_bound_i64(load_ptr(slots, _BOUND_METHOD_ARG1 * C_POINTER_SIZE))
             if py_err_occurred() != 0:
                 return -1
         if nargs >= 3:
-            stop = py_obj_index_i64(load_ptr(slots, _BOUND_METHOD_ARG2 * C_POINTER_SIZE))
+            stop = py_search_bound_i64(load_ptr(slots, _BOUND_METHOD_ARG2 * C_POINTER_SIZE))
             if py_err_occurred() != 0:
                 return -1
         found_at: int = py_list_index_range(
@@ -8440,9 +8458,8 @@ def _constructor_text_argument(slots, tag: int, owner, index: int) -> int:
     at = _cstr_append(message, at, cstr("() argument '"))
     at = _cstr_append(message, at, _constructor_parameter_name(tag, index))
     at = _cstr_append(message, at, cstr("' must be str, not "))
-    at = _constructor_append_type_name(message, at, value)
     store_i8(message, at, 0)
-    py_raise_owned(py_exc_new(3, message))
+    py_raise_argument_error(message, value)
     return -1
 
 

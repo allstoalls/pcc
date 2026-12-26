@@ -383,7 +383,7 @@ class ListBuiltinLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 if builtin_map_chr:
-                    codepoint = self._slot_call_runtime_call("py_obj_index_i64", (item,), span=call.span)
+                    codepoint = self._slot_call_runtime_call("py_chr_codepoint", (item,), span=call.span)
                     self._slot_call_runtime_call(
                         "py_chr_from_i64", (), result_slot=result,
                         suffix_args=(codepoint,), span=call.span,

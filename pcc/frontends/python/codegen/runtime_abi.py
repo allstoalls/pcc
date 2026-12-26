@@ -830,6 +830,7 @@ def _runtime_signatures_part_19():
     "py_obj_index_slots": (_I64, [_PTR, _PTR], False),
     "py_obj_index_i64_slots": (_I64, [_PTR], False),
     "py_index_i64_checked_slots": (_I64, [_PTR], False),
+    "py_index_i64_saturated_slots": (_I64, [_PTR], False),
     }
 
 
@@ -846,6 +847,7 @@ def _runtime_signatures_part_20():
     "py_recursion_depth": (_I64, [], False),
     "py_sys_setrecursionlimit": (_I64, [_I64], False),
     "py_index_i64_checked": (_I64, [_PYOBJ], False),
+    "py_chr_codepoint": (_I64, [_PYOBJ], False),
     "py_obj_repr": (_PYOBJ, [_PYOBJ], False),
     "py_obj_ascii": (_PYOBJ, [_PYOBJ], False),
     "py_obj_str": (_PYOBJ, [_PYOBJ], False),
