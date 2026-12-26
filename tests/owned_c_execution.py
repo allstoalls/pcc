@@ -189,7 +189,8 @@ def run_assembler(command, **options):
         text = Path(source).read_text(encoding="utf-8")
         # LLVM reads a Windows va_list as a plain pointer; pcc's is a structure.
         if source.endswith(".s") or source.endswith(".ll") and " va_arg " in text:
-            from pcc.backend.owned_object_emit import emit_owned_object, encode_assembly_object
+            from pcc.backend.owned_object_emit import emit_owned_object
+            from pcc.backend.target_objects import encode_assembly_object
             from pcc.frontends.python.pipeline_targets import host_target_triple
 
             encode = encode_assembly_object if source.endswith(".s") else emit_owned_object

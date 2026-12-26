@@ -222,3 +222,30 @@ def test_self_backend_i64_divmod_matches_compiler_rt_rows(tmp_path: Path) -> Non
         executed.stdout,
         executed.stderr,
     )
+
+
+def test_windows_owned_assembler_uses_target_object_encoder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from pcc.backend.coff_x86_64_layout import parse_object
+    from pcc.backend.target_objects import encode_assembly_object
+    from pcc.frontends.python import pipeline_targets
+    from tests import owned_c_execution
+
+    triple = "x86_64-pc-windows-msvc"
+    assembly = emit_self_asm(_division_ir(triple))
+    source = tmp_path / "compiler_rt_i64_divmod.s"
+    source.write_text(assembly, encoding="utf-8")
+    output = source.with_suffix(".o")
+    monkeypatch.setattr(owned_c_execution, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: triple)
+
+    def unexpected_process(*args, **kwargs):
+        pytest.fail("Windows owned assembler invoked an external process")
+
+    monkeypatch.setattr(owned_c_execution.subprocess, "run", unexpected_process)
+    result = owned_c_execution.run_assembler(["clang", "-c", str(source), "-o", str(output)])
+    assert result.returncode == 0, result.stderr
+    data = output.read_bytes()
+    assert data == encode_assembly_object(assembly, triple)
+    assert parse_object(data).sections
