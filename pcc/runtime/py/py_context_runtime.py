@@ -261,7 +261,7 @@ def py_context_check(manager) -> int:
     locates that error: at the context expression."""
     if ptr_is_null(manager):
         return -1
-    if py_instance_is_plain_context(manager) != 0:
+    if _is_native_lock(manager) or py_instance_is_plain_context(manager) != 0:
         return 0
     exit_method = _context_method(
         manager,

@@ -177,25 +177,50 @@ def mutex_unlock(lock: c_ptr) -> i64:
     return 0
 
 
+# A condition is its generation at 0, which every signal advances and a waiter
+# sleeps on, and at 4 the number of threads between the start of a wait and
+# their waking. A signal that finds none there needs no system call. A waiter
+# is counted before it reads the generation, and a signal reads the count
+# after it advanced that: if it finds no waiter, every later one sleeps on, or
+# has read, a newer generation, as if the signal had come before the wait.
+# tests/python/test_linux_condition_waiters.py tries every order of the steps.
+_COND_WAITERS = 4
+
+
 @c_abi_export("pthread_cond_init")
 def cond_init(condition: c_ptr, attrs: c_ptr) -> i64:
     if not ptr_is_null(attrs):
         return 22
     atomic_store_i32(condition, 0, 0, "relaxed")
+    atomic_store_i32(condition, _COND_WAITERS, 0, "relaxed")
     return 0
 
 
 @c_abi_export("pthread_cond_destroy")
 def cond_destroy(condition: c_ptr) -> i64:
+    """The caller has woken every waiter: let each leave the condition, which
+    can be freed after this."""
+    while atomic_load_i32(condition, _COND_WAITERS, "acquire") != 0:
+        sched_yield()
     return 0
+
+
+@c_abi_export("pcc_linux_cond_sleep")
+def _cond_sleep(condition: c_ptr, lock: c_ptr, timeout: c_ptr) -> i64:
+    """Sleep until a signal or for ``timeout``, without ``lock``; the futex's
+    status."""
+    atomic_rmw_i32("add", condition, _COND_WAITERS, 1, "seq_cst")
+    generation: i64 = atomic_load_i32(condition, 0, "seq_cst")
+    mutex_unlock(lock)
+    status: i64 = futex(condition, 128, generation, timeout)
+    atomic_rmw_i32("sub", condition, _COND_WAITERS, 1, "release")
+    mutex_lock(lock)
+    return status
 
 
 @c_abi_export("pthread_cond_wait")
 def cond_wait(condition: c_ptr, lock: c_ptr) -> i64:
-    generation: i64 = atomic_load_i32(condition, 0, "acquire")
-    mutex_unlock(lock)
-    status: i64 = futex(condition, 128, generation, null())
-    mutex_lock(lock)
+    status: i64 = _cond_sleep(condition, lock, null())
     if status >= 0 or status == -4 or status == -11:
         return 0
     return 0 - status
@@ -203,7 +228,6 @@ def cond_wait(condition: c_ptr, lock: c_ptr) -> i64:
 
 @c_abi_export("pthread_cond_timedwait")
 def cond_timedwait(condition: c_ptr, lock: c_ptr, deadline: c_ptr) -> i64:
-    generation: i64 = atomic_load_i32(condition, 0, "acquire")
     now = stack_alloc(16)
     if clock_gettime(0, now) != 0:
         return 22
@@ -216,25 +240,28 @@ def cond_timedwait(condition: c_ptr, lock: c_ptr, deadline: c_ptr) -> i64:
         return 110
     store_i64(now, 0, seconds)
     store_i64(now, 8, nanos)
-    mutex_unlock(lock)
-    status: i64 = futex(condition, 128, generation, now)
-    mutex_lock(lock)
+    status: i64 = _cond_sleep(condition, lock, now)
     if status >= 0 or status == -4 or status == -11:
         return 0
     return 0 - status
 
 
+@c_abi_export("pcc_linux_cond_wake")
+def _cond_wake(condition: c_ptr, count: i64) -> None:
+    atomic_rmw_i32("add", condition, 0, 1, "seq_cst")
+    if atomic_load_i32(condition, _COND_WAITERS, "seq_cst") != 0:
+        futex(condition, 129, count, null())
+
+
 @c_abi_export("pthread_cond_signal")
 def cond_signal(condition: c_ptr) -> i64:
-    atomic_rmw_i32("add", condition, 0, 1, "release")
-    futex(condition, 129, 1, null())
+    _cond_wake(condition, 1)
     return 0
 
 
 @c_abi_export("pthread_cond_broadcast")
 def cond_broadcast(condition: c_ptr) -> i64:
-    atomic_rmw_i32("add", condition, 0, 1, "release")
-    futex(condition, 129, 2147483647, null())
+    _cond_wake(condition, 2147483647)
     return 0
 
 
