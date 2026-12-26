@@ -95,11 +95,14 @@ from .x86_64_frame_registers import (
     CALLEE_SAVED_AREA_SIZE,
     keep_frame_slots_in_registers,
 )
+from .x86_64_sole_thread import skip_locks_of_one_thread
 from .x86_64_register_copies import retarget_and_forward_register_copies
 from .x86_64_symbol_names import object_symbol_name
 
 _WINDOWS_ABI = False
 _PIC_OBJECT = False
+# A runtime module of an owned Linux program (x86_64_sole_thread.py).
+_SOLE_THREAD_LOCKS = False
 # Instruction-selection tests read the selector's own text with this off;
 # emission always runs the register, jump and copy passes over it.
 _POST_SELECTION_PASSES = True
@@ -4413,6 +4416,7 @@ def _emit_x86_64_module(
     pic: bool = False,
 ) -> str:
     global _WINDOWS_ABI, _PIC_OBJECT, _X86_EMISSION_ACTIVE, _X86_TYPED_MIR, _X86_TYPED_MIR_COMPACT
+    global _SOLE_THREAD_LOCKS
     if pic and (windows or builder is not None):
         raise BackendUnavailable("PIC currently requires textual Linux x86-64 object emission")
     if _X86_EMISSION_ACTIVE:
@@ -4420,6 +4424,7 @@ def _emit_x86_64_module(
     _X86_EMISSION_ACTIVE = True
     _WINDOWS_ABI = windows
     _PIC_OBJECT = pic
+    _SOLE_THREAD_LOCKS = not pic and not windows and os.environ.get("PCC_SELF_X86_SOLE_THREAD_LOCKS", "") == "1"
     _X86_TYPED_MIR = not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
     _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
@@ -4456,6 +4461,7 @@ def _emit_x86_64_module(
         _X86_TYPED_MIR_COMPACT = False
         _WINDOWS_ABI = False
         _PIC_OBJECT = False
+        _SOLE_THREAD_LOCKS = False
         _X86_EMISSION_ACTIVE = False
 
 
@@ -4649,6 +4655,10 @@ def _emit_prepared_x86_64_module(
                 else:
                     emitted_lines = _emit_function(func, plan, phase_timing=phase_timing,
                                                    _detail=emit_detail)
+            if _SOLE_THREAD_LOCKS:
+                emitted_lines = skip_locks_of_one_thread(
+                    emitted_lines, _value_label(func.name, "locks", "one_thread"),
+                )
             if emit_detail is not None:
                 detail_started = emit_detail.start()
             if unwind_tables:

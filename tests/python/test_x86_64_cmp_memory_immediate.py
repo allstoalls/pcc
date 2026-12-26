@@ -58,8 +58,7 @@ CONTROLS = [
     'cmp dword ptr [rax], 4294967296', 'cmp dword ptr [rax], -2147483649',
     'cmp qword ptr [rax], qword ptr [rbx]',
     'cmp qword ptr [rax], OFFSET FLAT:value',
-    # This patch does not expand the sibling arithmetic vocabulary.
-    'add qword ptr [rax], 1', 'sub dword ptr [rax], 1',
+    'add [rax], 1', 'sub xmmword ptr [rax], 1',
 ]
 
 

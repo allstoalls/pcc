@@ -1,0 +1,25 @@
+"""Whether this process has had one thread only.
+
+A locked read-modify-write costs about twenty cycles, a plain one about one,
+and without a second thread both do the same. The runtime's x86-64 Linux
+objects therefore skip the lock prefix while ``pcc_sole_thread`` is positive
+(pcc/backend/x86_64_sole_thread.py).
+
+    0   nobody has said that the process has one thread: keep every lock
+    1   it has one thread
+   -1   it has had more, or runs foreign code that may start some
+
+Only the owned process entry (``_start``) says 1: the kernel starts a program
+with one thread, and no other code has run. A thread is started by the owned
+``pthread_create`` alone, which says -1 first; the store is before the new
+thread's first instruction, and the thread that starts it is not inside a
+read-modify-write. ``dlopen`` says -1 as well, since a foreign library may
+make threads without us. From -1 there is no way back. pcc/proof/sole_thread.py
+proves that no operation is lost under these rules.
+"""
+
+from pcc.unsafe import define_global_i32
+
+__pcc_freestanding__ = True
+
+define_global_i32("pcc_sole_thread", 0)

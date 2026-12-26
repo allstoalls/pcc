@@ -804,6 +804,8 @@ def dlopen(path: c_ptr, flags: i64) -> c_ptr:
     if ptr_is_null(path):
         # The program itself: the names that its linker published.
         return global_addr("__pcc_elf_host_exports")
+    # Before a second thread can exist (freestanding_process_threads.py).
+    store_i32(global_addr("pcc_sole_thread"), 0, -1)
     _acquire()
     library = _open(path, flags)
     _release()

@@ -361,7 +361,7 @@ def _emit_runtime_module_object(name, source, ir_path, object_path, ir_text, tar
             # The receipt hashes the IR the object was emitted from.
             with open(ir_path, "w", encoding="utf-8") as stream:
                 stream.write(ir_text)
-    data = emit_runtime_object(ir_text, target)
+    data = emit_runtime_object(ir_text, target, name)
     with open(object_path, "wb") as stream:
         stream.write(data)
     _write_receipt(source, ir_path, object_path, data, target, runtime_dir, config, source_transform)

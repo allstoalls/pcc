@@ -11,6 +11,7 @@ from pcc.extern import c_abi_export, c_abi_typed_export, c_int, c_int32, c_int64
 from pcc.unsafe import (
     define_global_null_ptr_array,
     define_global_i64_array,
+    store_i32,
     store_i64,
     function_addr,
     global_addr,
@@ -188,6 +189,9 @@ def pcc_c_linux_start(initial_stack: c_ptr) -> None:
     # every spawned thread.
     if pcc_linux_initial_tls_setup(initial_stack) != 0:
         process_exit(71)
+    # The kernel starts a program with one thread, and none of its code has
+    # run yet (freestanding_process_threads.py).
+    store_i32(global_addr("pcc_sole_thread"), 0, 1)
     argc: i64 = load_i64(initial_stack, 0)
     status: i64 = 64
     if argc >= 0:

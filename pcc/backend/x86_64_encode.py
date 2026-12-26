@@ -797,7 +797,7 @@ _BINARY_IMM_GROUP = {
 }
 
 
-def _encode_binary(mnemonic: str, operands: list, pc: int, locked: bool = False) -> EncodedInstruction:
+def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction:
     if len(operands) != 2:
         raise X86EncodeError(f"{mnemonic} expects two operands")
     dst, src = operands
@@ -836,10 +836,10 @@ def _encode_binary(mnemonic: str, operands: list, pc: int, locked: bool = False)
             pc=pc, legacy=_legacy_width(width), opcode=bytes((opcode,)),
             width=width, reg=src, rm=dst,
         )
-    # The group 1 memory/immediate form. Only CMP reaches it unlocked: the
-    # emitters have no other use, and the operations differ in their write
-    # and flag effects. The lock prefix admits the read-modify-write ones.
-    if (mnemonic == "cmp" or locked) and isinstance(dst, _Mem) and isinstance(src, _Imm):
+    # The group 1 memory/immediate form. The emitters use it for CMP and,
+    # with a lock prefix before it or before a label (x86_64_sole_thread.py),
+    # for a read-modify-write.
+    if isinstance(dst, _Mem) and isinstance(src, _Imm):
         width = dst.width
         if width not in (8, 16, 32, 64):
             raise X86EncodeError(f"{mnemonic} memory immediate requires an explicit scalar width")
@@ -1322,13 +1322,16 @@ def _encode_instruction_uncached(
     if (mnemonic, rest.strip()) in _X87_STACK:
         return EncodedInstruction(_X87_STACK[(mnemonic, rest.strip())])
     if mnemonic == "lock":
+        if not rest.strip():
+            # The prefix alone, before a label: a jump can go over it.
+            return EncodedInstruction(b"\xf0")
         nested_mnemonic, _space, nested_rest = rest.strip().partition(" ")
         nested_mnemonic = nested_mnemonic.lower()
         if nested_mnemonic in ("add", "sub", "and", "or", "xor"):
             nested_operands = [_parse_encoding_operand(item) for item in _split_operands(nested_rest)]
             if not nested_operands or not isinstance(nested_operands[0], _Mem):
                 raise X86EncodeError("a locked operation writes memory")
-            nested = _encode_binary(nested_mnemonic, nested_operands, pc + 1, locked=True)
+            nested = _encode_binary(nested_mnemonic, nested_operands, pc + 1)
             return EncodedInstruction(b"\xf0" + nested.code, nested.relocations)
         if nested_mnemonic not in ("xadd", "cmpxchg"):
             raise X86EncodeError(

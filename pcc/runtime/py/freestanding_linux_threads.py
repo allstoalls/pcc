@@ -9,7 +9,7 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     page_alloc, page_free, malloc, free, null, ptr_is_null, ptr_add,
-    load_i8, load_i32, load_i64, load_ptr, store_i32, store_i64, store_ptr,
+    global_addr, load_i8, load_i32, load_i64, load_ptr, store_i32, store_i64, store_ptr,
     atomic_load_i32, atomic_store_i32, atomic_cas_i32, atomic_rmw_i32,
     atomic_rmw_i64, function_addr, call_ptr1, syscall6, target_platform_machine,
     stack_alloc, clock_gettime,
@@ -91,6 +91,8 @@ def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr
     store_ptr(record, 56, function)
     store_ptr(record, 64, argument)
     store_i64(record, 72, 2)
+    # Before a second thread can exist (freestanding_process_threads.py).
+    store_i32(global_addr("pcc_sole_thread"), 0, -1)
     tid: i64 = clone_start(ptr_add(stack, stack_size), tls,
                            function_addr("pcc_linux_thread_entry"), record, record)
     if tid < 0:
