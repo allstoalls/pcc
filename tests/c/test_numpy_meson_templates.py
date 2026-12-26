@@ -129,11 +129,11 @@ def test_full_replay_binds_templates_before_copy(tmp_path, monkeypatch, partial)
     class Observed(Exception):
         pass
 
-    def capture(directory, destination, *, replay_cython, templates, api_products):
+    def capture(directory, destination, *, replay_cython, templates, regenerated):
         assert directory == build
         assert replay_cython
         assert templates == ({} if partial else jobs)
-        assert len(api_products) == (0 if partial else 6)
+        assert len(regenerated) == (0 if partial else 6)
         raise Observed()
 
     monkeypatch.setattr(census, "require_implicit_diagnostics", lambda *args: None)

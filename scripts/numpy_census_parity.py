@@ -21,7 +21,8 @@ from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_build_info as info, numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
-from scripts import numpy_api_targets as api, numpy_source_templates as templates
+from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch
+from scripts import numpy_source_templates as templates
 from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
@@ -223,12 +224,41 @@ def _object_command(product, source, compiler, capi, runtime, includes, defines)
     return runtime
 
 
-def _objects(folder, build, report, generated, artifacts):
+def _dispatch(folder, source, expected, report, runtime, artifacts):
+    directory = folder / "generated"
+    jobs = dispatch.plan(source, directory, expected)
+    params = meson.sha(json.dumps(jobs, sort_keys=True).encode())
+    record = report.get("dispatch")
+    _require(isinstance(record, dict) and record.get("rules") == dispatch.RULES_SHA256
+             and record.get("variants") == dispatch.UNITS_SHA256 and record.get("jobs_sha256") == params,
+             "missing or incorrect NumPy dispatch plan")
+    compiler = report["compiler"]
+    renderer = record.get("renderer")
+    driver = meson.sha(dispatch.DRIVER.encode())
+    _require(meson.is_renderer_record(renderer) and renderer["driver_sha256"] == driver
+             and renderer["compiler_sha256"] == (compiler and compiler["sha256"])
+             and renderer["owner"] == ("pcc1" if compiler else "pcc0") and renderer["runtime_sha256"] == runtime,
+             "wrong NumPy dispatch renderer or inputs")
+    work = folder / "dispatch-renderer"
+    _verified(work / "dispatch.py", driver, artifacts)
+    _verified(work / "jobs.json", params, artifacts)
+    _verified(work / "render", renderer["renderer_sha256"], artifacts)
+    _require(check_native_linkage(work / "render") == renderer["libraries"], "dispatch renderer linkage differs")
+    hashes = dispatch.products(directory, jobs)
+    _require(record.get("products") == hashes, "NumPy dispatch receipts differ")
+    dispatch.check_consumers(source, directory, expected, hashes)
+    for name, expected_hash in hashes.items():
+        _verified(directory / dispatch.CORE / name, expected_hash, artifacts)
+    return hashes
+
+
+def _objects(folder, build, report, generated, artifacts, runtime_sha256):
     rows = report["units"]
     directory = folder / "generated"
     expected = census.read_units(build, directory)
     _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
     api.check_consumers(build.parents[2], directory, expected)
+    headers = _dispatch(folder, build.parents[2], expected, report, runtime_sha256, artifacts)
     objects = {}
     used = set()
     capi = _materialize_pcc_capi_include(folder, execute=False)
@@ -258,7 +288,7 @@ def _objects(folder, build, report, generated, artifacts):
                                   unit["includes"], defines)
         objects[name] = row["source_sha256"], row["object_sha256"]
     _require(used == set(generated), "uncompiled Cython output")
-    return objects
+    return objects, headers
 
 
 def _links(folder, build, rows, objects, native, runtime, artifacts):
@@ -329,7 +359,7 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         replay = report["cython"]
         generated = _generated(folder, build, reference, replay, artifacts,
                                compiler and compiler["sha256"], runtime)
-        objects = _objects(folder, build, report, generated, artifacts)
+        objects, headers = _objects(folder, build, report, generated, artifacts, runtime)
         compiled = {Path(row["source"]) for row in report["units"]}
         expected = {folder / "generated" / dest for dest in jobs if dest.endswith((".c", ".cpp"))}
         _require({p for p in compiled if p.is_relative_to(folder / "generated")} == expected,
@@ -338,12 +368,12 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         _build_information(folder, build.parents[2], report, artifacts)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
                           limited_api=replay["limited_api"], cython=replay["sha256"],
-                          api=products, objects=objects, extensions=links))
+                          api=products, dispatch=headers, objects=objects, extensions=links))
     for key in sides[0]:
         _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
     return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
                 source_templates=len(set(jobs.values())), template_destinations=len(jobs),
-                api_products=len(products), cython_outputs=len(generated),
+                api_products=len(products), dispatch_headers=len(headers), cython_outputs=len(generated),
                 objects=len(objects), extensions=len(links))
 
 

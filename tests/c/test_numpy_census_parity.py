@@ -124,7 +124,20 @@ def _fixture(tmp_path, monkeypatch):
             _write(directory / "generated" / parity.api.CORE / name)
         monkeypatch.setattr(parity.api, "RESULT_SHA256", parity.inventory_digest(products))
         api_targets = dict(sources=parity.api.SOURCE_SHA256, products=products, renderers=generators)
-        record = dict(compiler=compiler, configuration="scalar", target="arm64-apple-darwin",
+        dm = parity.dispatch
+        path = directory / "dispatch-renderer"
+        headers = {"sample.dispatch.h": _write(directory / "generated" / dm.CORE / "sample.dispatch.h")}
+        monkeypatch.setattr(dm, "RESULT_SHA256", parity.inventory_digest(headers))
+        params = {"sample.dispatch.h": {"baseline": True, "targets": []}}
+        monkeypatch.setattr(dm, "plan", lambda *args: params)
+        dispatch = dict(
+            renderer=dict(owner=owner, runtime_sha256=runtime, compiler_sha256=compiler and compiler["sha256"],
+                          driver_sha256=_write(path / "dispatch.py", dm.DRIVER.encode()),
+                          renderer_sha256=_write(path / "render"), libraries=[]),
+            rules=dm.RULES_SHA256, variants=dm.UNITS_SHA256, products=headers,
+            jobs_sha256=_write(path / "jobs.json", json.dumps(params, sort_keys=True).encode()),
+        )
+        record = dict(compiler=compiler, dispatch=dispatch, configuration="scalar", target="arm64-apple-darwin",
                       defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
                       source_templates=src_record, api_targets=api_targets, cython=replay,
                       units=[row], links={target: link})
@@ -143,6 +156,7 @@ def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypa
     result = parity.compare(*args)
     assert result["source_templates"] == result["template_destinations"] == 1
     assert result["api_products"] == 6
+    assert result["dispatch_headers"] == 1
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
 
 
@@ -194,6 +208,11 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("api-partial", "extra NumPy API generator"), ("api-runtime", "API generator or inputs"),
     ("alias", "reused output"), ("command", "unexpected native compiler"),
     ("include", "wrong compile command"), ("different", "disagree on objects"),
+    ("dispatch-missing", "dispatch plan"), ("dispatch-driver", "file differs"),
+    ("dispatch-jobs", "file differs"), ("dispatch-compiler", "dispatch renderer"),
+    ("dispatch-runtime", "dispatch renderer"), ("dispatch-header", "stock rendering"),
+    ("dispatch-extra", "header inventory"), ("dispatch-shared", "reused output"),
+    ("dispatch-receipt", "dispatch receipts"),
     ("info-absent", "build information differs"), ("info-wrong", "file differs"),
     ("info-copy", "reused output"), ("info-replaced", "build information differs"),
     ("link", "invalid extension link"), ("link-owner", "invalid extension link"),
@@ -267,6 +286,23 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
     elif fault in ("api-driver", "api-compiler", "api-runtime"):
         field = fault.removeprefix("api-") + "_sha256"
         data["api_targets"]["renderers"][parity.api.UFUNC][field] = "f" * 64
+    elif fault == "dispatch-missing":
+        del data["dispatch"]
+    elif fault == "dispatch-driver":
+        _write(native / "dispatch-renderer/dispatch.py", b"wrong driver")
+    elif fault == "dispatch-jobs":
+        _write(native / "dispatch-renderer/jobs.json", b"{}")
+    elif fault in ("dispatch-compiler", "dispatch-runtime"):
+        data["dispatch"]["renderer"][fault.split("-")[1] + "_sha256"] = "f" * 64
+    elif fault == "dispatch-header":
+        _write(native / "generated/numpy/_core/sample.dispatch.h", b"old")
+    elif fault == "dispatch-extra":
+        _write(native / "generated/numpy/_core/shadow.p/sample.dispatch.h")
+    elif fault == "dispatch-shared":
+        (native / "dispatch-renderer/render").unlink()
+        (native / "dispatch-renderer/render").hardlink_to(host / "dispatch-renderer/render")
+    elif fault == "dispatch-receipt":
+        data["dispatch"]["products"] = {}
     elif fault == "api-product":
         _write(native / "generated/numpy/_core/__multiarray_api.c", b"old")
     elif fault == "api-copy":

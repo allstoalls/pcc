@@ -509,8 +509,16 @@ scanned sources and nested templates, then creates the umath code, docstrings
 and both multiarray and ufunc tables. The six outputs must be fresh. The
 two core consumers must resolve them in the generated include directory.
 The [generator test](../tests/c/test_numpy_api_targets.py) compares them with
-a separate CPython run. Dispatch headers, platform configuration and build
-rules still come from a configured Meson directory.
+a separate CPython run.
+
+For a Darwin arm64 link, [the dispatch generator](../scripts/numpy_meson_dispatch.py)
+runs the original Meson features module under the selected PCC. It checks
+the object paths, sources and name macros for all 22 selected variants
+against the configured build. The [independent test](../tests/c/test_numpy_meson_dispatch.py)
+checks all 24 headers, including three targets with no implementation in
+this configuration. The ASIMD and ASIMDHP names select symbols. They
+do not assert that PCC emitted vector instructions. The platform headers
+and target plan still require a configured Meson directory.
 
 After all Darwin arm64 links succeed, the same Meson renderer writes
 [`numpy/__config__.py`](../scripts/numpy_build_info.py) from NumPy's
