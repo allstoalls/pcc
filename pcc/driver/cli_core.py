@@ -94,7 +94,7 @@ def _normalize_pass_names(values):
     return names
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v48"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v49"
 
 
 def _path_list_sep() -> str:
@@ -238,39 +238,10 @@ def _python_run_cache_key(
             except OSError:
                 h = _fnv1a_update_u64(h, "missing")
         h = _fnv1a_update_u64(h, "\0")
-    # Identity, not content -- kept in step with the pcc1 copy in
-    # cli_bootstrap.py by hand (the duplication is deliberate: importing the
-    # shared helper adds 47 libpython fallbacks to the bootstrap closure, see
-    # AUD-P2-CLI-SHARED-HELPER-DUPLICATION).  Hashing every byte of every
-    # ``.py`` file under every package-site root cost 29.3 s on CPython for a
-    # 13302-file / 236 MB root set and made compiled ``pcc1 app.py`` look
-    # hung.  A run cache only has to notice that a source changed, and an edit
-    # always moves ``st_mtime_ns``.
-    seen = {}
-    prefixes = []
-    for root2 in roots:
-        prefix = os.path.abspath(root2)
-        if not prefix.endswith(os.sep):
-            prefix += os.sep
-        prefixes.append(prefix)
-    for root in roots:
-        for path in _iter_py_sources_under(root):
-            if path in seen:
-                continue
-            seen[path] = True
-            rel = path
-            for prefix in prefixes:
-                if path.startswith(prefix):
-                    rel = path[len(prefix) :]
-                    break
-            h = _fnv1a_update_u64(h, rel)
-            try:
-                h = _fnv1a_update_u64(h, str(os.path.getsize(path)))
-                h = _fnv1a_update_u64(h, str(os.path.getmtime(path)))
-            except OSError:
-                h = _fnv1a_update_u64(h, "missing")
-            h = _fnv1a_update_u64(h, "\0")
-    return format(h, "016x")
+    from pcc.driver.cli_shared_paths import run_cache_identity
+
+    return run_cache_identity(format(h, "016x"), roots, sys.executable,
+                              os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
 
 
 def _python_run_cache_path(

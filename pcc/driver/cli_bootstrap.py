@@ -290,7 +290,7 @@ def _copy_seq(values):
     return out
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v48"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v49"
 
 
 def _path_list_sep() -> str:
@@ -452,53 +452,10 @@ def _python_run_cache_key(
         h = _fnv1a_update_u64(h, parts[i])
         h = _fnv1a_update_u64(h, "\0")
         i += 1
-    # Identity, not content.  Hashing every byte of every ``.py`` file under
-    # every package-site root cost 29.3 s on CPython for one 13302-file /
-    # 236 MB root set, and pcc1's compiled byte loop turned ``pcc1 app.py``
-    # (run mode) into an apparent hang -- 2463 of 2487 samples inside this
-    # function.  A run cache only has to notice that a source changed, so it
-    # hashes each file's relative path, size and modification time: an edit
-    # always moves ``st_mtime_ns``.  ``seen`` is a dict because the previous
-    # list membership test was quadratic in the file count.
-    seen = {}
-    prefixes = []
-    r = 0
-    while r < len(roots):
-        prefix = os.path.abspath(roots[r])
-        if not prefix.endswith(os.sep):
-            prefix = prefix + os.sep
-        prefixes.append(prefix)
-        r += 1
-    r = 0
-    while r < len(roots):
-        sources = _iter_py_sources_under(roots[r])
-        s = 0
-        while s < len(sources):
-            path = sources[s]
-            if path in seen:
-                s += 1
-                continue
-            seen[path] = True
-            rel = path
-            r2 = 0
-            while r2 < len(prefixes):
-                if path.startswith(prefixes[r2]):
-                    rel = path[len(prefixes[r2]) :]
-                    break
-                r2 += 1
-            h = _fnv1a_update_u64(h, rel)
-            try:
-                # os.path.getsize/getmtime lower natively (codegen/native_os.py);
-                # os.stat(...).st_size attribute access does not and cost 17
-                # libpython fallbacks in this module.
-                h = _fnv1a_update_u64(h, str(os.path.getsize(path)))
-                h = _fnv1a_update_u64(h, str(os.path.getmtime(path)))
-            except OSError:
-                h = _fnv1a_update_u64(h, "missing")
-            h = _fnv1a_update_u64(h, "\0")
-            s += 1
-        r += 1
-    return format(h, "016x")
+    from pcc.driver.cli_shared_paths import run_cache_identity
+
+    return run_cache_identity(format(h, "016x"), roots, sys.executable,
+                              os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
 
 
 def _python_run_cache_path(

@@ -90,3 +90,37 @@ def _iter_py_sources_under(root: str):
             i += 1
     out.sort()
     return out
+
+
+def _run_file_identity(path: str) -> str:
+    # One stat. Replacing a file can preserve the size and both write times.
+    # The device/inode then change. An in-place rewrite also changes the
+    # status time on POSIX, even if a build tool restores the original mtime.
+    try:
+        state = os.stat(path)
+    except OSError:
+        return "missing"
+    return (str(state.st_dev) + ":" + str(state.st_ino) + ":" + str(state.st_size)
+            + ":" + str(state.st_mtime_ns) + ":" + str(state.st_ctime_ns))
+
+
+def run_cache_identity(request: str, roots, compiler: str, runtime: str) -> str:
+    """Bind the run cache to ordered roots and unique source files in one walk."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    digest.update(request.encode("utf-8"))
+    for path in (compiler, runtime):
+        if path:
+            path = os.path.abspath(path)
+            digest.update((path + "\0" + _run_file_identity(path)).encode("utf-8"))
+        digest.update(b"\0")
+    seen = set()
+    for root in roots:
+        digest.update(("root\0" + os.path.abspath(root) + "\0").encode("utf-8"))
+        for path in _iter_py_sources_under(root):
+            if path in seen:
+                continue
+            seen.add(path)
+            digest.update(("file\0" + path + "\0" + _run_file_identity(path) + "\0").encode("utf-8"))
+    return digest.hexdigest()

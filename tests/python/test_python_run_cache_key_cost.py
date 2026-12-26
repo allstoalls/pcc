@@ -5,18 +5,21 @@ The run-mode cache key used to read and FNV-hash the full content of every
 (13302 files, 236 MB) that cost 29.3 s on CPython, and pcc1's compiled byte
 loop turned ``pcc1 app.py`` into an apparent hang: 2463 of 2487 samples sat in
 ``_python_run_cache_key``.  A run cache only has to notice that a source
-changed, so the key hashes each file's relative path, size and
-``st_mtime_ns``.  These tests pin both halves: the cost is linear in the file
-count, and an edit still invalidates the cache.
+changed. Both commands use one identity per source, including the file
+number and nanosecond timestamps. Cost should scale with file count,
+and even a replacement with the old size and write time must invalidate.
 """
 
 from __future__ import annotations
 
+import builtins
 import os
 import time
 from pathlib import Path
 
-from pcc.driver import cli_bootstrap
+import pytest
+
+from pcc.driver import cli_bootstrap, cli_core, cli_shared_paths
 
 _KEY_ARGS = {
     "python_library": False,
@@ -41,14 +44,69 @@ def _key(entry: Path) -> str:
     return cli_bootstrap._python_run_cache_key(str(entry), **_KEY_ARGS)
 
 
-def test_the_key_does_not_read_file_contents() -> None:
-    source = Path(cli_bootstrap.__file__).read_text(encoding="utf-8")
-    start = source.index("def _python_run_cache_key(")
-    end = source.index("\ndef ", start + 1)
-    body = source[start:end]
-    assert "_fnv1a_update_bytes_u64" not in body, "the key must not hash file bytes"
-    assert "st_mtime_ns" in body and "st_size" in body
-    assert "seen = {}" in body, "membership must not be a linear list scan"
+@pytest.fixture(params=["pcc0", "pcc1"])
+def key(request):
+    if request.param == "pcc1":
+        return _key
+    return lambda entry: cli_core._python_run_cache_key(str(entry), gpu_backend=None, **_KEY_ARGS)
+
+
+def test_the_key_does_not_read_file_contents(tmp_path, monkeypatch, key):
+    entry = _tree(tmp_path, 8, 64)
+    package = tmp_path / "wide_pkg"
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(package))
+    opened = []
+    stamped = []
+    original_open = builtins.open
+    original_identity = cli_shared_paths._run_file_identity
+
+    def observe_open(path, *args, **kwargs):
+        opened.append(path)
+        return original_open(path, *args, **kwargs)
+
+    def observe_stamp(path):
+        stamped.append(path)
+        return original_identity(path)
+
+    monkeypatch.setattr(builtins, "open", observe_open)
+    monkeypatch.setattr(cli_shared_paths, "_run_file_identity", observe_stamp)
+    assert key(entry)
+    for path in (entry, *package.glob("*.py")):
+        assert str(path) not in opened and path not in opened
+        assert stamped.count(str(path)) == 1
+
+
+@pytest.mark.parametrize("where", ["entry", "import", "runtime"])
+def test_replacement_with_preserved_size_and_mtime_changes_key(tmp_path, monkeypatch, key, where):
+    entry = _tree(tmp_path, 2, 64)
+    archive = tmp_path / "libpcc.a"
+    archive.write_bytes(b"fixture")
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(archive))
+    target = {"entry": entry, "import": tmp_path / "wide_pkg/mod_0.py", "runtime": archive}[where]
+    before = key(entry)
+    stamp = target.stat()
+    swap = tmp_path / "replacement"
+    swap.write_bytes(b"z" * stamp.st_size)
+    os.utime(swap, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    swap.replace(target)
+    assert target.stat().st_mtime_ns == stamp.st_mtime_ns
+    assert key(entry) != before
+
+
+def test_search_root_order_participates_even_for_identical_files(tmp_path, monkeypatch, key):
+    main = tmp_path / "main"
+    main.mkdir()
+    entry = _tree(main, 1, 64)
+    left = tmp_path / "a"
+    right = tmp_path / "b"
+    left.mkdir()
+    right.mkdir()
+    (left / "helper.py").write_text("answer = 1")
+    (right / "helper.py").hardlink_to(left / "helper.py")
+    monkeypatch.setenv("PCC_PACKAGE_SITE", os.pathsep.join((str(left), str(right))))
+    before = key(entry)
+    monkeypatch.setenv("PCC_PACKAGE_SITE", os.pathsep.join((str(right), str(left))))
+    assert key(entry) != before
 
 
 def test_cost_is_linear_in_file_count_not_in_bytes(tmp_path: Path) -> None:

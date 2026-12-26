@@ -78,3 +78,18 @@ def test_native_run_cache_publishes_and_reuses_without_external_filesystem_tools
     assert _run(native_cli, [str(source)]) == "42\n"
     assert identity == [(path, path.stat().st_mtime_ns, path.read_bytes()) for path in files]
     assert list(native_cli[2].iterdir()) == []
+
+
+def test_run_after_same_stamp_import_replacement(native_cli, tmp_path):
+    source = tmp_path / "program.py"
+    dependency = tmp_path / "dependency.py"
+    source.write_text("import dependency\ndef main():\n    print(dependency.answer())\nmain()\n")
+    dependency.write_text("def answer():\n    return 1\n")
+    assert _run(native_cli, [str(source)]) == "1\n"
+    stamp = dependency.stat()
+    swap = tmp_path / "next"
+    swap.write_text("def answer():\n    return 2\n")
+    os.utime(swap, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    swap.replace(dependency)
+    assert _run(native_cli, [str(source)]) == "2\n"
+    assert _run(native_cli, [str(source)]) == "2\n"
