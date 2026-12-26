@@ -473,12 +473,33 @@ class _RawPublicTagVisitor(ast.NodeVisitor):
         self.path = path
         self.source = source
         self.function = ""
+        self.elf_dynamic_tag = False
         self.violations: list[str] = []
+
+    def _owns_elf_dynamic_tag(self, node: ast.FunctionDef) -> bool:
+        # The ELF dynamic table's d_tag is an independent numeric domain.
+        # Exempt only this exact local binding in the ELF loader; a different
+        # source, reassignment or actual object-header expression is audited.
+        if self.path.name != "freestanding_linux_static_loader.py" or node.name != "_link":
+            return False
+        stores = [part for part in ast.walk(node) if isinstance(part, ast.Name)
+                  and part.id == "tag" and isinstance(part.ctx, (ast.Store, ast.Del))]
+        if len(stores) != 1 or any(isinstance(part, ast.arg) and part.arg == "tag"
+                                  for part in ast.walk(node)):
+            return False
+        return any(isinstance(part, ast.AnnAssign) and part.target is stores[0]
+                   and ast.unparse(part.annotation) == "i64"
+                   and part.value is not None
+                   and ast.unparse(part.value) == "load_i64(int_to_ptr(position), 0)"
+                   for part in ast.walk(node))
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         prior = self.function
+        prior_elf_tag = self.elf_dynamic_tag
         self.function = node.name
+        self.elf_dynamic_tag = self._owns_elf_dynamic_tag(node)
         self.generic_visit(node)
+        self.elf_dynamic_tag = prior_elf_tag
         self.function = prior
 
     def _record(self, node: ast.AST, value: int) -> None:
@@ -503,9 +524,10 @@ class _RawPublicTagVisitor(ast.NodeVisitor):
             or node.id.startswith("tag_")
         )
 
-    @classmethod
-    def _tag_expression(cls, node: ast.AST) -> bool:
-        return cls._tag_name(node) or _is_header_type_tag_load(node)
+    def _tag_expression(self, node: ast.AST) -> bool:
+        if self.elf_dynamic_tag and isinstance(node, ast.Name) and node.id == "tag":
+            return False
+        return self._tag_name(node) or _is_header_type_tag_load(node)
 
     def _check_pair(self, tag_side: ast.AST, value_side: ast.AST) -> None:
         if not self._tag_expression(tag_side):
@@ -1062,3 +1084,28 @@ def test_core_object_owners_do_not_reintroduce_raw_header_offsets():
             if needle in text:
                 violations.append(f"{filename}: {needle}")
     assert not violations, "raw PyObjectHeader offsets returned:\n  " + "\n  ".join(violations)
+
+
+@pytest.mark.parametrize("filename,function,assignment,expected", [
+    ("freestanding_linux_static_loader.py", "_link",
+     "tag: i64 = load_i64(int_to_ptr(position), 0)", [12, 12]),
+    ("freestanding_linux_static_loader.py", "_link",
+     "tag: i64 = load_i64(int_to_ptr(position), 0)\n    tag = load_i32(obj, 8)", [12, 12, 12]),
+    ("freestanding_linux_static_loader.py", "_link",
+     "tag: i64 = load_i32(obj, 8)", [12, 12, 12]),
+    ("freestanding_linux_static_loader.py", "other",
+     "tag: i64 = load_i64(int_to_ptr(position), 0)", [12, 12, 12]),
+    ("other.py", "_link",
+     "tag: i64 = load_i64(int_to_ptr(position), 0)", [12, 12, 12]),
+])
+def test_elf_dynamic_tag_domain_does_not_exempt_object_header_tags(filename, function, assignment, expected):
+    source = (
+        f"def {function}(position, obj, type_tag):\n"
+        f"    {assignment}\n"
+        "    a = tag == 12\n"
+        "    b = type_tag == 12\n"
+        "    return load_i32(obj, 8) == 12\n"
+    )
+    visitor = _RawPublicTagVisitor(Path(filename), source)
+    visitor.visit(ast.parse(source))
+    assert [int(row.rsplit(' ', 1)[-1]) for row in visitor.violations] == expected
