@@ -21,8 +21,8 @@ module object of pcc/stdlib/typing.py. The import scan then puts every owned
 module into the program.
 
 Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own, a
-call ``cast(T, value)`` is ``value``, and ``@final`` puts ``__final__`` into
-the body of its class.
+call ``cast(T, value)`` evaluates both operands and returns the second one,
+and ``@final`` puts ``__final__`` into the body of its class.
 
 ``@overload`` is applied, and get_overloads finds the function, only in a
 module that names get_overloads or clear_overloads
@@ -178,6 +178,17 @@ def _takes_type_parameters(base, uses) -> bool:
     return isinstance(base, Subscript) and _typing_name(base.obj, uses) in ("Generic", "Protocol")
 
 
+def cast_has_two_operands(node) -> bool:
+    """Only two plain positional arguments can bypass the call binder."""
+    if len(node.args) != 2 or node.kwargs:
+        return False
+    for argument in node.args:
+        if (isinstance(argument, Call) and isinstance(argument.func, Name)
+                and argument.func.ident in ("*", "**", "__starred__")):
+            return False
+    return True
+
+
 def _find_uses(node, uses) -> None:
     if isinstance(node, Name):
         uses.read.add(node.ident)
@@ -194,8 +205,8 @@ def _find_uses(node, uses) -> None:
             for imported, alias in node.names:
                 uses.bound.add(alias or imported)
         return
-    if isinstance(node, Call) and _typing_name(node.func, uses) == "cast" and len(node.args) == 2:
-        _find_uses(node.args[1], uses)
+    if isinstance(node, Call) and _typing_name(node.func, uses) == "cast" and cast_has_two_operands(node):
+        _find_uses(node.args, uses)
         return
     if isinstance(node, If) and _typing_name(node.cond, uses) == _TYPE_CHECKING:
         _find_uses(node.body, uses)
@@ -332,11 +343,9 @@ class _Rewrite:
             return self.node(member)
         if isinstance(node, Call):
             name = _typing_name(node.func, self.uses)
-            if name == "cast" and len(node.args) == 2:
-                value = self.node(node.args[1])
-                if value is node.args[1]:
-                    return node
-                return _py_ast_node_replace(node, {"args": (node.args[0], value)})
+            if name == "cast" and cast_has_two_operands(node):
+                args = self.nodes(node.args)
+                return node if args is node.args else _py_ast_node_replace(node, {"args": args})
             function = _FUNCTIONAL_FORMS.get(name)
             if function is not None:
                 function = self.value(function, node.span)

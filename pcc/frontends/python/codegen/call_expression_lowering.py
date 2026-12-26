@@ -1294,6 +1294,60 @@ class CallExpressionLoweringMixin:
             return self.builder.load(sink, name=self._fresh(f"{label}.call.current"))
         return self._take_slot_call_root(output)
 
+    def _emit_typing_cast(self, expr: Call) -> ir.Value:
+        hint, source = expr.args
+        # A literal cannot run user code. PCC's ABI type markers have no
+        # runtime object. Every other hint is an ordinary Python operand,
+        # including a name whose lookup can raise. Hold it until the
+        # result has its own reference, even when the value raises.
+        hint_owner = None
+        if not isinstance(hint, StrLit) and not (
+            isinstance(hint, Name) and hint.ident not in self.env
+            and self._module_import_origins.get(hint.ident) in (("pcc.extern", "c_ptr"), ("pcc", "i64"))
+            and self.class_lowering.module_binding_counts().get(hint.ident) == 1
+        ):
+            hint_owner = self._emit_slot_call_operand(hint, "cast.hint", borrow_stable=True)
+        if hint_owner is None:
+            value = self._emit_expr(source)
+        else:
+            previous = self._current_try_err_block()
+            saved_cpy = self._cpy_operand_cleanup_block
+            target = previous if previous is not None else self._ensure_fn_err_exit()
+            try:
+                self._try_err_block = self._slot_call_cleanup_block((hint_owner,), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                value = self._emit_expr(source)
+            finally:
+                self._try_err_block = previous
+                self._cpy_operand_cleanup_block = saved_cpy
+        if not getattr(self, "_freestanding_module", False):
+            # cast preserves the value, but its object result still needs
+            # the usual call-result owner. A borrowed alias cannot be
+            # transferred to a second owned local without retaining it.
+            # Type inference may leave cast(Class, dynamic_value) as Dyn.
+            # Its known class target still establishes an object domain;
+            # raw-scaffold Dyn alone must not erase this projection.
+            # Provenance below continues to reject explicit unsafe and
+            # CPython pointers, regardless of the target class hint.
+            projected_ty = expr.ty
+            if isinstance(projected_ty, DynType):
+                class_hint = self._class_object_hint_for_expr(expr.args[0])
+                if class_hint is not None:
+                    projected_ty = ClassType(
+                        name=class_hint, module=self.ast_module.name or "",
+                    )
+            provenance = _method_pointer_provenance(
+                self, value, projected_ty, source_expr=source,
+                newly_owned=self._owned_release_needed(value, source),
+            )
+            if provenance[1]:
+                if not provenance[3]:
+                    value = self._gc_retain(value, name=self._fresh("cast.retain"))
+                self._note_owned_object_value(value)
+        if hint_owner is not None:
+            self._release_slot_call_roots((hint_owner,))
+        return value
+
     def _emit_call(self, expr: Call) -> ir.Value:
         if expr.is_set_literal:
             # The synthetic callee is syntax, never a lookup of a user name.
@@ -1354,33 +1408,7 @@ class CallExpressionLoweringMixin:
         if pcc_intrinsic == "pcc.guarded_loop_counter":
             return emit_guarded_loop_counter(self, expr)
         if is_typing_cast(self, expr):
-            source = expr.args[1]
-            value = self._emit_expr(source)
-            if not getattr(self, "_freestanding_module", False):
-                # cast preserves the value, but its object result still needs
-                # the usual call-result owner. A borrowed alias cannot be
-                # transferred to a second owned local without retaining it.
-                # Type inference may leave cast(Class, dynamic_value) as Dyn.
-                # Its known class target still establishes an object domain;
-                # raw-scaffold Dyn alone must not erase this projection.
-                # Provenance below continues to reject explicit unsafe and
-                # CPython pointers, regardless of the target class hint.
-                projected_ty = expr.ty
-                if isinstance(projected_ty, DynType):
-                    class_hint = self._class_object_hint_for_expr(expr.args[0])
-                    if class_hint is not None:
-                        projected_ty = ClassType(
-                            name=class_hint, module=self.ast_module.name or "",
-                        )
-                provenance = _method_pointer_provenance(
-                    self, value, projected_ty, source_expr=source,
-                    newly_owned=self._owned_release_needed(value, source),
-                )
-                if provenance[1]:
-                    if not provenance[3]:
-                        value = self._gc_retain(value, name=self._fresh("cast.retain"))
-                    self._note_owned_object_value(value)
-            return value
+            return self._emit_typing_cast(expr)
 
         native_sys_exit_call = self._emit_native_sys_exit_call(expr)
         if native_sys_exit_call is not None:

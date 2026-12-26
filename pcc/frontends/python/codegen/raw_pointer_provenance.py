@@ -6,6 +6,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.pipeline_exports import module_import_origins, scope_binding_counts
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
+from pcc.frontends.python.typing_values import cast_has_two_operands
 
 # These are explicit unsafe pointer operations, not Python-object producers.
 # The result stays unknown in inference: only an explicit c_ptr destination
@@ -25,32 +26,40 @@ _RAW_VIEW_INTRINSICS = frozenset({
 
 
 def is_typing_cast(host, expr):
-    """``cast(T, v)`` or ``typing.cast(T, v)``, which the call lowering
-    replaces by ``v`` itself -- also where a program closure has compiled
-    typing and ``cast`` is a known imported function. The module's imports
-    decide: a program's own ``cast``, or ctypes', is an ordinary function."""
+    """Recognize the imported function, including a compiled sibling module.
+
+    The spelling alone cannot distinguish the module from a parameter or
+    an application object. Only a stable import can select a raw ABI view.
+    """
     if not isinstance(expr, Call) or len(expr.args) != 2 or expr.kwargs:
         return False
     func = expr.func
-    if isinstance(func, Attr):
-        return (func.name == "cast" and isinstance(func.obj, Name)
-                and (func.obj.ident == "typing"
-                     or host._native_builtin_module_for_name(func.obj.ident) == "typing"))
-    if not isinstance(func, Name) or func.ident in host.env:
+    if isinstance(func, Attr) and func.name == "cast" and isinstance(func.obj, Name):
+        local = func.obj.ident
+        expected = ("typing", "")
+    elif isinstance(func, Name):
+        local = func.ident
+        expected = ("typing", "cast")
+    else:
+        return False
+    if local in host.env:
         return False
     origins = host._module_import_origins
     if origins is None:
         origins = module_import_origins(host.ast_module.body)
         host._module_import_origins = origins
-    origin = origins.get(func.ident)
+    origin = origins.get(local)
     if origin is not None:
-        return origin == ("typing", "cast")
-    if func.ident != "cast" or func.ident in scope_binding_counts(host.ast_module.body):
+        return (origin == expected and host.class_lowering.module_binding_counts().get(local) == 1
+                and cast_has_two_operands(expr))
+    if local != "cast" and not isinstance(func, Attr):
         return False
     current = host.current_func_def
-    if current is not None and module_import_origins(current.body).get("cast") == ("typing", "cast"):
-        return True
-    return "*" not in origins or origins["*"][0] == "typing"
+    if current is not None and module_import_origins(current.body).get(local) == expected:
+        return (scope_binding_counts(current.body, module_scope=False).get(local) == 1
+                and cast_has_two_operands(expr))
+    return (isinstance(func, Name) and local == "cast" and origins.get("*") == ("typing", "*")
+            and local not in host.class_lowering.module_binding_counts() and cast_has_two_operands(expr))
 
 
 def _binds(target, name):

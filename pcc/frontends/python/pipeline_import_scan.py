@@ -556,8 +556,14 @@ def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated, 
     before = head.strip()
     if before == "@" and name in COMPILE_TIME_DECORATORS:
         return name == "final" and marks_final
-    if name == "cast" and rest == "(" or before.endswith("cast("):
-        return False
+    if name == "cast" and rest == "(":
+        # A simple projection does not need the runtime function. Strings
+        # are blank in this scan. Keep the binder for unpacking, keywords,
+        # uncertain arity and calls spanning lines.
+        args, close, _suffix = line[at + len(spelling) + 1:].partition(")")
+        hint, comma, value = args.partition(",")
+        if close and comma and value.strip().isidentifier() and (not hint.strip() or hint.strip().isidentifier()):
+            return False
     if before.startswith("class ") and "(" in before and name != "TypedDict" and name not in CONTAINER_BASES:
         return not _base_is_typing_name(head, names, modules)
     return evaluated or not _in_annotation(head)

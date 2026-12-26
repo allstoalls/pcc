@@ -1155,6 +1155,45 @@
       "evidence": []
     },
     {
+      "id": "python.typing.cast-operands",
+      "title": "Imported typing.cast evaluation and ownership",
+      "chapter_ids": [
+        "expressions.calls"
+      ],
+      "scope": "Resolve stable imports of typing.cast, including module aliases. Evaluate both positional operands from left to right, preserve the result identity and release the hint on success and exception edges. Preserve declared ABI pointer domains and distinguish an application method named cast.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e4b1168b154b01262f814c15161fe308c4f7a2650fab98b67eace01eb76cb149",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/call_expression_lowering.py",
+            "sha256": "92d319a5417620a770c91e0db20ea7c97b4ef7f1a77941bebb4ec1b7da0f4c36"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/raw_pointer_provenance.py",
+            "sha256": "4e7c31773eedfe5f13d4375cc432741272d499f3d830cabe08ee6f66d80bcbd2"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "33175f4737424730a96e3431888f3389e32e5bdd879b5ee019c98332e39d894c"
+          },
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "3000ee0e17d2e833faf352f3626a4777655e5c2420edad61639d27ebbfc0f70c"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_typing_cast_operands.py::test_simple_cast_does_not_load_the_runtime_binder",
+        "tests/python/test_typing_cast_operands.py::test_cast_discovery_and_rewrite_agree",
+        "tests/python/test_typing_cast_operands.py::test_cast_keeps_both_arguments_and_their_order",
+        "tests/python/test_typing_cast_ownership.py::test_typing_cast_preserves_raw_pointer_domain"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.typing.generic-runtime",
       "title": "typing.Generic, typing.Protocol and typing.TypeVar at run time",
       "chapter_ids": [
