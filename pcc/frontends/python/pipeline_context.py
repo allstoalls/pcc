@@ -39,7 +39,6 @@ from pcc.frontends.python.pipeline_ast_wire import _PY_AST_BASE_NAME_OVERRIDES, 
 from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_global_export, _closed_world_assignable_globals, _closed_world_publish_assigned_globals, _closed_world_publish_assigned_methods, _closed_world_raw_module_attribute_writes, _closed_world_function_object_exports, _closed_world_is_identity_decorator, _flatten_closed_world_class_export_fields, _closed_world_module_block_assign_targets, _closed_world_module_def_counts, _closed_world_shallow_lift_module, _mark_closed_world_function_object_exports, _merge_closed_world_reexports, _repair_closed_world_default_global_owners, subscripted_class_base_origin
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
 from pcc.frontends.python.pipeline_exports import (
-    TYPING_COLLECTIONS_ABC_BASES,
     abc_class_role,
     class_declares_interface,
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
@@ -1226,20 +1225,13 @@ def build_closed_world_context(
                         continue
                 base_ident = _py_ast_field_value(base, "ident", "")
                 if _closed_world_is_node(base, _Name) and base_ident != "object":
-                    # typing.Sequence and the like stand for the class of
-                    # collections.abc, under any local name.
-                    abc_name = None
-                    if base_ident not in rebound_names:
-                        abc_name = TYPING_COLLECTIONS_ABC_BASES.get(".".join(import_origins.get(base_ident, ("", ""))))
-                    base_names.append("collections.abc." + abc_name if abc_name else base_ident)
-                    if not abc_name and base_ident not in top_level_class_names:
+                    base_names.append(base_ident)
+                    if base_ident not in top_level_class_names:
                         origin = imported_class_base_name(base_ident, ast_body, stmt, mod_name, src)
                         if origin:
                             base_origins.append((base_ident, origin))
                 elif _closed_world_is_node(base, _Attr):
                     qualified_base = qualified_class_base_name(base, ast_body, stmt, mod_name, src)
-                    if qualified_base in TYPING_COLLECTIONS_ABC_BASES:
-                        qualified_base = "collections.abc." + TYPING_COLLECTIONS_ABC_BASES[qualified_base]
                     if qualified_base:
                         base_names.append(qualified_base)
                 if subscripted:

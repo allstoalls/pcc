@@ -42,6 +42,14 @@ _DYN = DynType(name="dyn")
 FORMS = "_typing_forms"
 DICTS = "_typing_dicts"
 _TYPE_CHECKING = "TYPE_CHECKING"
+# Both provider discovery and class creation need these actual aliases.
+# Their __mro_entries__ supplies the ABC and, where required, Generic.
+_ABC_ALIASES = (
+    "AbstractSet", "AsyncGenerator", "AsyncIterable", "AsyncIterator", "Awaitable", "Callable", "Collection",
+    "Container", "Coroutine", "Generator", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView",
+    "Mapping", "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Reversible", "Sequence",
+    "Sized", "ValuesView",
+)
 
 
 def _value_modules() -> dict:
@@ -55,12 +63,7 @@ def _value_modules() -> dict:
             "get_args", "get_origin", "get_overloads", "no_type_check", "overload", "override", "reveal_type",
         )),
         ("_typing", ("ForwardRef", "NoDefault", "TypeAliasType")),
-        ("_typing_aliases", (
-            "AbstractSet", "AsyncGenerator", "AsyncIterable", "AsyncIterator", "Awaitable", "Callable", "Collection",
-            "Container", "Coroutine", "Generator", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView",
-            "Mapping", "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Reversible", "Sequence",
-            "Sized", "ValuesView",
-        )),
+        ("_typing_aliases", _ABC_ALIASES),
         ("_typing_collections", ("ChainMap", "Counter", "DefaultDict", "Deque", "OrderedDict")),
         ("_typing_contexts", ("AsyncContextManager", "ContextManager")),
         (DICTS, ("NoExtraItems", "TypedDict", "is_typeddict")),
@@ -86,9 +89,8 @@ VALUE_MODULES = _value_modules()
 COMPILE_TIME_DECORATORS = ("final", "overload")
 FINAL_MARK = "__final__"
 _OVERLOAD_READERS = ("clear_overloads", "get_overloads")
-# As a base these contribute a builtin class or one of collections, which
-# the alias's __mro_entries__ gives at run time.
-CONTAINER_BASES = (
+# As bases, these use the alias's own runtime __mro_entries__.
+CONTAINER_BASES = _ABC_ALIASES + (
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
 )
 

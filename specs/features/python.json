@@ -1099,6 +1099,60 @@
       "evidence": []
     },
     {
+      "id": "python.typing.abc-alias-bases",
+      "title": "Collection aliases used as Python class bases",
+      "chapter_ids": [
+        "compound.class-definitions",
+        "library.typing-generics"
+      ],
+      "scope": "A class header using a bare or subscripted typing alias of a collections.abc class loads the alias through the owned typing provider. The program does not need its own collections.abc import. Its alias supplies __mro_entries__ and the original bases. Annotation-only mentions do not require an extra provider. The runtime cases cover MutableSet, Sequence, AbstractSet, MutableSequence and MutableMapping and distinguish typing.Set from typing.AbstractSet.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "172b9766eae3576a975aa5a2b32fd4ac6ff93cc030cac5858195e10436e6a0bb"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "7ace42ceb25098d5719d67b96d695c5f2f8e07770a76a9840aaad39b071a95f8"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "0aae9ce2438aad9be8674713cb29cbac32ca37e43e4565e354c39488ff87b22d"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "44c80a313e29372c73a21939bcf2838da16d77be34290e8eff84da7829c40dd0"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "bc0390a4c9d20f96e1dfb9eda232c282ad221e34f269296f0798a0512e5d1d72"
+          },
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "e7179ef4572d4937560882da7f9cabbf09dedbab809f4c36aa38b5dacfa5a8b1"
+          },
+          {
+            "path": "pcc/stdlib/_typing.py",
+            "sha256": "fad691df64872f8170b0a3f30d327d455e65404e11be2e20f54ac1bf2a739d0c"
+          },
+          {
+            "path": "pcc/stdlib/_typing_aliases.py",
+            "sha256": "ad4f011d56a79c6383edee67b4dd9c8d5219a9f7057bd9642cef00c885048392"
+          }
+        ],
+        "source_revision": "sha256:149f24e43e5a5177fa6b63a3eb1e9986ad36a9464567aaf080e19b5716783504"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_typing_alias_class_bases.py",
+        "tests/python/test_owned_module_class_bases.py::test_typing_collections_abc_alias_bases_run_natively"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.typing.generic-runtime",
       "title": "typing.Generic, typing.Protocol and typing.TypeVar at run time",
       "chapter_ids": [

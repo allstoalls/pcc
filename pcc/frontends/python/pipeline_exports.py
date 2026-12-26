@@ -396,20 +396,6 @@ def function_bound_module_names(body) -> set:
     return {name for name in counts if bindings.get(name, 0) == counts[name]}
 
 
-# typing's aliases of collections.abc classes: as a base, ``typing.X[...]``
-# (and bare ``typing.X``) contributes the collections.abc class its
-# __mro_entries__ returns.  Only classes pcc's collections.abc provides.
-TYPING_COLLECTIONS_ABC_BASES = {
-    "typing." + name: name
-    for name in (
-        "Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator", "AsyncGenerator",
-        "Hashable", "Iterable", "Iterator", "Generator", "Reversible", "Sized",
-        "Container", "Collection", "Set", "MutableSet", "Mapping", "MutableMapping",
-        "Sequence", "MutableSequence", "MappingView", "KeysView", "ItemsView", "ValuesView",
-    )
-}
-
-
 def module_import_origins(body) -> dict:
     """Local name -> (module, attribute) for the imports a module body binds.
 

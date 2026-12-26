@@ -35,9 +35,7 @@ def _generate(source):
     ("import threading\n", "threading.get_ident", "threading.get_ident"),
     ("from typing import SupportsInt\n", "SupportsInt", "typing.SupportsInt"),
     ("import typing\n", "typing.SupportsInt", "typing.SupportsInt"),
-    # typing's collections.abc aliases need the module's own import of
-    # collections.abc to reach the class.
-    ("from typing import Sequence\n", "Sequence", "typing.Sequence"),
+    ("from typing import SupportsFloat as Base\n", "Base", "typing.SupportsFloat"),
 ])
 def test_owned_module_name_without_a_native_class_is_rejected(header, base, qualified):
     source = header + "\n\nclass Derived(" + base + "):\n    a: int = 1\n"

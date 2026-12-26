@@ -171,7 +171,6 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.pipeline_exports import (
-    TYPING_COLLECTIONS_ABC_BASES,
     module_import_origins,
     dataclass_field_flags,
     dataclass_kw_only,
@@ -3210,12 +3209,6 @@ class ClassLowering:
                 if origin_base is not None:
                     base = origin_base
                     changed = True
-            alias_base = self._typing_collections_abc_base(
-                base.obj if _is_ast_node(base, Subscript) else base
-            )
-            if alias_base is not None:
-                base = alias_base
-                changed = True
             export = None
             if _is_ast_node(base, Attr):
                 export = self.parent._native_module_expr_export_info(base.obj, base.name)
@@ -3284,54 +3277,6 @@ class ClassLowering:
             field_types=exported.get("field_types", ()),
         )
 
-    def _typing_collections_abc_base(self, target):
-        """``collections.abc.X`` for a base naming typing's alias of it.
-
-        typing.Sequence[T].__mro_entries__ returns collections.abc.Sequence
-        (CPython also appends Generic when no later base brings it; pcc's
-        class keeps no Generic base).  The class is reached through the
-        module's own import of collections.abc, which runs before the class
-        statement; without one the base stays an owned typing name.
-        """
-        if not (_is_ast_node(target, Name) or _is_ast_node(target, Attr)):
-            return None
-        leaf = TYPING_COLLECTIONS_ABC_BASES.get(self._base_import_qualified(target))
-        if leaf is None:
-            return None
-        from pcc.frontends.python.py_ast import Import, ImportFrom
-
-        span = target.span
-        dyn = DynType(name="dyn")
-        module_expr = None
-        pending = list(self.parent.ast_module.body)
-        while pending:
-            stmt = pending.pop(0)
-            if _is_ast_node(stmt, Import):
-                for module_name, alias in stmt.names:
-                    if module_name != "collections.abc":
-                        continue
-                    if alias:
-                        module_expr = Name(span, dyn, alias)
-                    else:
-                        module_expr = Attr(span, dyn, Name(span, dyn, "collections"), "abc")
-            elif _is_ast_node(stmt, ImportFrom):
-                if stmt.level == 0 and stmt.module == "collections":
-                    for imported, alias in stmt.names:
-                        if imported == "abc":
-                            module_expr = Name(span, dyn, alias or imported)
-            elif _is_ast_node(stmt, If):
-                pending.extend(stmt.body)
-                pending.extend(stmt.else_body)
-            elif _is_ast_node(stmt, Try):
-                pending.extend(stmt.body)
-                for handler in stmt.handlers:
-                    pending.extend(handler.body)
-                pending.extend(stmt.else_body)
-                pending.extend(stmt.finally_body)
-        if module_expr is None:
-            return None
-        return Attr(span, dyn, module_expr, leaf)
-
     def _class_body_with_orig_bases(self, cd: ClassDef) -> tuple:
         """The class body, recording ``__orig_bases__`` for subscripted bases.
 
@@ -3340,9 +3285,8 @@ class ClassLowering:
         ``__orig_bases__`` in the class namespace; typing's
         ``__init_subclass__`` collects the type parameters from it. The
         assignment evaluates the original base expressions first in the
-        body, after a docstring. A base such as Mapping[str, int] is resolved
-        at compile time and has no run-time value, so a class with one
-        records nothing.
+        body, after a docstring. Leave out compiler-only markers that
+        have no runtime value.
         """
         subscripted = False
         for base in cd.bases:

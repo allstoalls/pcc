@@ -1507,12 +1507,11 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     docstring = None
     for raw_stmt in raw_mod.body:
         raw_type = type(raw_stmt)
-        if raw_type is _PPImportFrom:
+        if raw_type is _PPImportFrom or raw_type is _PPImport:
+            # An import can name the owner of a qualified base. Keep the
+            # statement so runtime typing aliases and re-exports agree
+            # with the full lift even when worker bodies are omitted.
             body.append(lifter.lift_stmt(raw_stmt))
-            continue
-        if raw_type is _PPImport:
-            # Only for the names it binds of typing and dataclasses.
-            lifter.lift_stmt(raw_stmt)
             continue
         if raw_type is _PPAssign:
             body.append(lifter.lift_stmt(raw_stmt))
