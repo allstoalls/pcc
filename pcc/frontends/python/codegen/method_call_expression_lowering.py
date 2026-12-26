@@ -1655,9 +1655,15 @@ class MethodCallExpressionLoweringMixin:
                     expr, "str" if isinstance(obj_ty0, StrType) else "bytes",
                 )):
             # The per-name str/bytes helpers below trust their operands. A
-            # call whose operands are not proven binds the type's own member,
-            # which raises CPython's TypeError or ValueError.
-            return self._emit_slot_call_object(expr, "method." + attr.name)
+            # call whose operands are not proven calls the type's own member,
+            # which raises CPython's TypeError or ValueError. It is loaded
+            # without a bound object: ``text.startswith(prefix)`` with an
+            # untyped prefix is such a call.
+            if (getattr(self, "_freestanding_module", False)
+                    or getattr(self, "_runtime_port_module", False)
+                    or getattr(self, "_generator_ctx_stack", ())):
+                return self._emit_slot_call_object(expr, "method." + attr.name)
+            return self._emit_slot_method_call(expr, "method." + attr.name)
         if isinstance(obj_ty0, (BytesType, ByteArrayType)) and attr.name in ("strip", "lstrip", "rstrip"):
             native = self._emit_owned_strip_method(expr)
             if native is not None:

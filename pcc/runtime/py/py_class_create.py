@@ -260,6 +260,7 @@ py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 _attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
 _no_getattribute_known = extern("pcc_class_no_getattribute_known", (c_ptr,), c_int64)
 _attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
+_str_member_call_direct = extern("pcc_str_member_call_direct", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
 _class_attr_exchange = extern("pcc_class_attr_exchange", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 _class_attr_drop_displaced = extern("pcc_class_attr_drop_displaced", (c_ptr,), c_void)
 _class_is_structseq = extern("pcc_class_is_structseq", (c_ptr,), c_bool)
@@ -3297,6 +3298,14 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
     has_receiver: i64 = 0 if ptr_is_null(receiver) != 0 else 1
     if py_err_occurred() == 0:
         handled = stack_alloc(8)
+        if (has_receiver != 0 and is_tagged_int(receiver) == 0
+                and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR):
+            result = _str_member_call_direct(load_ptr(callable_slot, 0), receiver, sources, int(count), handled)
+            if load_i64(handled, 0) != 0:
+                store_ptr(result_slot, 0, result)
+                if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
+                    return i64(-1)
+                return i64(0)
         if has_receiver != 0:
             result = py_func_try_vector_call_method_roots(
                 load_ptr(callable_slot, 0), receiver, sources, count, handled)

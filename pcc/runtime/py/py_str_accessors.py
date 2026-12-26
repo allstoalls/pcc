@@ -5649,6 +5649,111 @@ def _str_member_special(operation: int, text, args):
     return py_obj_format_for(text, spec, _member_arg(args, 0))
 
 
+# Operations 0-3 are the methods py_class_builtin_types binds itself.
+_STR_METHOD_COUNT = 0
+_STR_METHOD_STARTSWITH = 1
+_STR_METHOD_ENDSWITH = 2
+_STR_METHOD_FIND = 3
+
+
+def _exact_affix(value) -> int:
+    """Whether ``value`` is an exact str or an exact tuple of them."""
+    tag: int = _type_of(value)
+    if tag != PY_TYPE_TUPLE:
+        return 1 if tag == PY_TYPE_STR else 0
+    index: int = py_tuple_len(value) - 1
+    while index >= 0:
+        item = py_tuple_get(value, index)
+        exact: int = _type_of(item)
+        py_decref(item)
+        if exact != PY_TYPE_STR:
+            return 0
+        index = index - 1
+    return 1
+
+
+@c_abi_export("pcc_str_member_direct")
+def pcc_str_member_direct(operation: int, text, first, second, answered):
+    """Str member ``operation`` on the exact str ``text`` with one or two
+    operands of the exact types it needs no conversion for, NEW.
+
+    ``answered`` says whether this was such a call. If not, nothing has
+    happened and the caller binds the member's signature, which converts the
+    operands and raises CPython's errors. No accepted operand runs code of
+    its own, so the operands are only read.
+    """
+    store_i64(answered, 0, 0)
+    alone: int = ptr_is_null(second)
+    tag: int = _type_of(first)
+    if operation == _STR_MEMBER_JOIN:
+        if alone == 0 or (tag != PY_TYPE_LIST and tag != PY_TYPE_TUPLE):
+            return null()
+        store_i64(answered, 0, 1)
+        return py_str_join(text, first)
+    if operation == _STR_METHOD_STARTSWITH or operation == _STR_METHOD_ENDSWITH:
+        if alone == 0 or _exact_affix(first) == 0:
+            return null()
+        store_i64(answered, 0, 1)
+        if operation == _STR_METHOD_STARTSWITH:
+            return _member_bool(py_str_startswith(text, first))
+        return _member_bool(py_str_endswith(text, first))
+    if operation == _STR_MEMBER_SPLIT or operation == _STR_MEMBER_RSPLIT:
+        maxsplit: int = -1
+        if alone == 0:
+            if is_tagged_int(second) == 0:
+                return null()
+            maxsplit = py_int_value_i64(second)
+        sep = first
+        if _is_none_or_null(first) != 0:
+            sep = null()
+        elif tag != PY_TYPE_STR or load_i64(first, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
+            return null()
+        store_i64(answered, 0, 1)
+        if operation == _STR_MEMBER_SPLIT:
+            return py_str_split_maxsplit(text, sep, maxsplit)
+        return py_str_rsplit_maxsplit(text, sep, maxsplit)
+    if tag != PY_TYPE_STR:
+        return null()
+    if operation == _STR_MEMBER_REPLACE:
+        if alone != 0 or _type_of(second) != PY_TYPE_STR:
+            return null()
+        store_i64(answered, 0, 1)
+        return py_str_replace_count(text, first, second, -1)
+    if alone == 0:
+        return null()
+    if operation == _STR_METHOD_FIND or operation == _STR_METHOD_COUNT:
+        store_i64(answered, 0, 1)
+        if operation == _STR_METHOD_FIND:
+            return py_int_from_i64(py_str_find(text, first))
+        return py_int_from_i64(py_str_count(text, first))
+    if operation == _STR_MEMBER_RFIND:
+        store_i64(answered, 0, 1)
+        return py_int_from_i64(py_str_rfind_range(text, first, 0, 9223372036854775807))
+    if operation == _STR_MEMBER_PARTITION or operation == _STR_MEMBER_RPARTITION:
+        if load_i64(first, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
+            return null()
+        store_i64(answered, 0, 1)
+        if operation == _STR_MEMBER_PARTITION:
+            return py_str_partition(text, first)
+        return py_str_rpartition(text, first)
+    if operation == _STR_MEMBER_STRIP:
+        store_i64(answered, 0, 1)
+        return py_str_strip_chars(text, first)
+    if operation == _STR_MEMBER_LSTRIP:
+        store_i64(answered, 0, 1)
+        return py_str_lstrip_chars(text, first)
+    if operation == _STR_MEMBER_RSTRIP:
+        store_i64(answered, 0, 1)
+        return py_str_rstrip_chars(text, first)
+    if operation == _STR_MEMBER_REMOVEPREFIX:
+        store_i64(answered, 0, 1)
+        return py_str_removeprefix(text, first)
+    if operation == _STR_MEMBER_REMOVESUFFIX:
+        store_i64(answered, 0, 1)
+        return py_str_removesuffix(text, first)
+    return null()
+
+
 @c_abi_export("py_str_member_takes_receiver")
 def py_str_member_takes_receiver(operation: int) -> int:
     """1 when str member ``operation`` can be called with the str alone."""

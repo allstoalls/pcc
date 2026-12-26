@@ -51,6 +51,7 @@ from pcc.unsafe import (
     null,
     ptr_add,
     ptr_eq,
+    ptr_to_int,
     ptr_is_null,
     stack_alloc,
     store_i8,
@@ -141,6 +142,7 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_str_member_call = extern("py_str_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
+pcc_str_member_direct = extern("pcc_str_member_direct", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_member_receiver_call = extern("py_str_member_receiver_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_str_member_takes_receiver = extern("py_str_member_takes_receiver", (c_int64,), c_int64)
 py_func_set_vector_entry = extern("py_func_set_vector_entry", (c_ptr, c_ptr), c_void)
@@ -188,6 +190,12 @@ _ptr_is_class = extern("pcc_class_ptr_is_class", (c_ptr,), c_bool)
 _ptr_is_instance = extern("pcc_class_ptr_is_instance", (c_ptr,), c_bool)
 _strs_eq = extern("pcc_class_strs_eq", (c_ptr, c_ptr), c_int64)
 _class_lookup_in_mro = extern("pcc_class_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
+_attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
+_attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
+_attr_res_store = extern("pcc_class_attr_res_store", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_void)
+_class_attr_cache_epoch = extern("pcc_class_attr_cache_epoch", (), c_int64)
+# As in py_class: a function that its class passes the instance to.
+_ATTR_RES_METHOD = 2
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
 py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 py_property_new = extern("py_property_new", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -587,6 +595,42 @@ def _str_member_receiver_entry(frame: c_ptr) -> c_ptr:
     result = py_str_member_receiver_call(operation, text, receiver)
     py_decref(text)
     return result
+
+
+# As in py_func.
+_FUNC_ENTRY_OFFSET = 56
+_FUNC_CAPTURES_OFFSET = 64
+
+
+@c_abi_export("pcc_str_member_call_direct")
+def _str_member_call_direct(method: c_ptr, receiver: c_ptr, sources: c_ptr, count: int, answered: c_ptr) -> c_ptr:
+    """The loaded ``method`` of the exact str ``receiver`` called with the
+    ``count`` operands that ``sources`` points at, NEW, when it is a str
+    member and the operands have the types it reads (pcc_str_member_direct).
+    ``answered`` stays 0 for any other method or operand.
+    """
+    store_i64(answered, 0, 0)
+    if count < 1 or count > 2 or is_tagged_int(method) != 0:
+        return null()
+    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return null()
+    entry = load_ptr(method, _FUNC_ENTRY_OFFSET)
+    captures = load_ptr(method, _FUNC_CAPTURES_OFFSET)
+    if ptr_eq(entry, function_addr("pcc_str_member_entry")) != 0:
+        # The member's captures and its signature.
+        captures = load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET)
+    elif ptr_eq(entry, function_addr("pcc_str_method_entry")) == 0:
+        return null()
+    operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
+    second = null()
+    if count == 2:
+        second = load_ptr(load_ptr(sources, C_POINTER_SIZE), 0)
+        if ptr_is_null(second) != 0:
+            return null()
+    first = load_ptr(load_ptr(sources, 0), 0)
+    if ptr_is_null(first) != 0:
+        return null()
+    return pcc_str_member_direct(operation, receiver, first, second, answered)
 
 
 def _str_type_install_member(slots, tokens, operation: int) -> int:
@@ -1702,33 +1746,42 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
     if is_tagged_int(receiver) == 0:
         tag = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     root = null()
-    table = null()
-    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
-        root = _number_type_root(PY_TYPE_INT)
-        table = _number_type_member_names(PY_TYPE_INT)
-    elif tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
-        root = _number_type_root(tag)
-        table = _number_type_member_names(tag)
-    elif tag == PY_TYPE_STR:
+    if tag == PY_TYPE_STR:
         root = global_addr("pcc_type_cls_str")
-        table = _str_type_member_names()
+    elif tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        root = _number_type_root(PY_TYPE_INT)
+    elif tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX or tag == PY_TYPE_MEMORYVIEW:
+        root = _number_type_root(tag)
     elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         root = _bytes_type_root(tag)
+    else:
+        return null()
+    cls = load_ptr(root, 0)
+    if ptr_is_null(cls) != 0:
+        return null()
+    # A method found here before. A write to any class retires the record.
+    known = _attr_res_find(cls, name, _ATTR_RES_METHOD)
+    if ptr_is_null(known) == 0:
+        held = _attr_res_hold(known)
+        if ptr_is_null(held) == 0:
+            return held
+    epoch: int = _class_attr_cache_epoch()
+    table = null()
+    if tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
+        table = _number_type_member_names(PY_TYPE_INT)
+    elif tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX:
+        table = _number_type_member_names(tag)
+    elif tag == PY_TYPE_STR:
+        table = _str_type_member_names()
+    elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         table = _bytes_type_member_names()
         if tag == PY_TYPE_BYTEARRAY and _names_contain(_bytearray_type_member_names(), name) != 0:
             table = _bytearray_type_member_names()
         elif tag == PY_TYPE_BYTES and _names_contain(_bytes_type_special_names(), name) != 0:
             table = _bytes_type_special_names()
-    elif tag == PY_TYPE_MEMORYVIEW:
-        if py_memoryview_member_operation(name) == 0:
-            return null()
-        root = _number_type_root(tag)
-    else:
+    elif py_memoryview_member_operation(name) == 0:
         return null()
     if (ptr_is_null(table) == 0 and _names_contain(table, name) == 0) or _strs_eq(name, cstr("__new__")) != 0:
-        return null()
-    cls = load_ptr(root, 0)
-    if ptr_is_null(cls) != 0:
         return null()
     # The published type's method table holds its methods only: properties
     # and classmethods live in the namespace alone.
@@ -1737,6 +1790,7 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
         return null()
     if load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return null()
+    _attr_res_store(cls, name, _ATTR_RES_METHOD, ptr_to_int(func), epoch)
     py_incref(func)
     return func
 

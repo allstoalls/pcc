@@ -1907,6 +1907,7 @@ def _no_getattribute_store(cls, epoch: int) -> None:
     store_ptr(entry, 0, cls)
 
 
+@c_abi_export("pcc_class_attr_res_store")
 def _attr_res_store(cls, name, kind: int, payload: int, epoch: int) -> None:
     # `epoch` is sampled before the lookup that proved the outcome, so a
     # concurrent class mutation during that lookup leaves the entry stale.
