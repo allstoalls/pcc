@@ -166,13 +166,21 @@ int main(void) {
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(unavailable=None if sys.platform=="linux" and platform.machine().lower() in ("x86_64","amd64") else "requires native Linux x86-64")
-def test_actual_ordinary_supplied_capture_public_count(tmp_path, pcc_runtime_archive):
+@pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])
+def test_actual_ordinary_supplied_capture_public_count(tmp_path, pcc_runtime_archive, named):
     """Observe public aggregate +1 with a live function and ordinary callback."""
     from tests.owned_runtime_c_fixture import link_c_harness_bounded
 
     source = tmp_path / "ordinary-public-count.c"
     binary = tmp_path / "ordinary-public-count"
-    source.write_bytes(PUBLIC_COUNT_SOURCE.encode("utf-8"))
+    program = PUBLIC_COUNT_SOURCE
+    if named:
+        # Use the same live supplied-capture path through the public named
+        # constructor, with a non-null name and no bound receiver.
+        call = "py_func_new((void *)entry, captures)"
+        assert program.count(call) == 1
+        program = program.replace(call, 'py_func_new_named((void *)entry, captures, "ordinary_probe")')
+    source.write_bytes(program.encode("utf-8"))
     built = link_c_harness_bounded(source, binary, runtime_archive=pcc_runtime_archive)
     assert built.returncode == 0, (built.stdout, built.stderr)
     env = dict(os.environ, PCC_GC_BACKEND="0", PCC_LOG="", PCC_GC_REFCOUNT_PROVENANCE_PROBE="0")
