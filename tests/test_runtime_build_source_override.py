@@ -30,7 +30,7 @@ def runtime_sources(tmp_path, monkeypatch):
     for name, content in reversed(tuple(_SOURCE_FILES.items())):
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_bytes(content.encode("utf-8"))
     runtime = repo / "pcc" / "runtime"
     external = tmp_path / ".frozen-source" / "py_runtime"
     shutil.copytree(runtime, external)
@@ -54,10 +54,23 @@ def runtime_sources(tmp_path, monkeypatch):
     return SimpleNamespace(repo=repo, runtime=runtime, external=external, pcc_bin=pcc_bin)
 
 
-def test_default_runtime_key_preserves_v4_serialization(runtime_sources):
-    # Checked against unchanged HEAD source-key serialization. The canonical
-    # compiler checksum binds the cache key separately from this source key.
-    assert cache._pcc_runtime_source_key(Path("/frozen/pcc")) == "7a7329e45c09cd208ce0c982"
+def test_default_runtime_key_preserves_v4_serialization(runtime_sources, monkeypatch):
+    # The v4 fixture pins exact source bytes and the serialized launcher
+    # path. A Windows rooted path otherwise gains the current drive and
+    # backslashes, which are deliberately part of a real local cache key.
+    frozen = Path("/frozen/pcc")
+    realpath = cache.os.path.realpath
+    def fixed_path(path, *args, **kwargs):
+        return "/frozen/pcc" if path == frozen else realpath(path, *args, **kwargs)
+    monkeypatch.setattr(cache.os.path, "realpath", fixed_path)
+    assert cache._pcc_runtime_source_key(frozen) == "7a7329e45c09cd208ce0c982"
+
+
+def test_real_launcher_path_remains_in_the_runtime_key(runtime_sources):
+    original = runtime_sources.pcc_bin
+    other = original.with_name("other-pcc")
+    other.write_bytes(original.read_bytes())
+    assert cache._pcc_runtime_source_key(original) != cache._pcc_runtime_source_key(other)
 
 
 def test_identical_external_runtime_uses_same_logical_source_key(runtime_sources):
