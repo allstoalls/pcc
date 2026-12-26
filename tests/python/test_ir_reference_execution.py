@@ -12,7 +12,7 @@ import pytest
 
 from pcc.frontends.python.compiled_owned_passes import run_owned_passes
 from pcc.ir.structured.cpu import lower_cpu
-from pcc.ir.structured.interpreter import execute, execute_ir
+from pcc.ir.structured.interpreter import execute, execute_indexed, execute_ir
 from pcc.ir.structured.model import Builder
 from tests.ir_programs import inputs, program, through_slots
 from tests.owned_ir_validation import verify_ir_text
@@ -110,6 +110,25 @@ def test_phis_read_their_edge_together_and_the_budget_is_exact():
         execute_ir("define i8 @f() {\nentry:\n  br label %spin\nspin:\n  br label %spin\n}\n", ())
 
 
+def test_indexed_execution_needs_no_text_and_preserves_parallel_phis(monkeypatch):
+    from pcc.ir.structured import interpreter
+    from tests.ir_evolution import _round_trip
+
+    parsed = verify_ir_text(_SWAP)
+    decoded = _round_trip(parsed)
+
+    def no_parser(*args, **kwargs):
+        pytest.fail("reparsed text during indexed execution")
+
+    monkeypatch.setattr(interpreter, "parse_self_backend_module", no_parser)
+    for graph in (parsed, decoded):
+        run = interpreter.execute_indexed
+        assert [run(graph, (n,)) for n in (1, 2, 3)] == [12, 21, 12]
+        assert run(graph, (3,), budget=22) == 12
+        with pytest.raises(ValueError, match="budget"):
+            run(graph, (3,), budget=21)
+
+
 def test_switch_matches_bits_and_numbered_names_are_not_literals():
     text = """define i8 @f(i8 %0) {
   switch i8 %0, label %4 [ i8 -1, label %2 i8 1, label %3 ]
@@ -166,9 +185,14 @@ exit:
   ret i8 %x
 }
 """
+    from tests.ir_evolution import _round_trip
+
+    decoded = _round_trip(verify_ir_text(text))
     for flag in (0, 1):
         with pytest.raises(ValueError, match="call other"):
             execute_ir(text, (flag, 1))
+        with pytest.raises(ValueError, match="call other"):
+            execute_indexed(decoded, (flag, 1))
 
 
 def test_arguments_and_the_definition_are_checked():
@@ -180,17 +204,33 @@ def test_arguments_and_the_definition_are_checked():
     with pytest.raises(ValueError, match="found 2"):
         execute_ir(both, (3, 5))
     assert (execute_ir(both, (3, 5), name="f"), execute_ir(both, (3, 5), name="g")) == (8, 15)
+    parsed = verify_ir_text(both)
+    assert execute_indexed(parsed, (3, 5), name="g") == 15
+    with pytest.raises(ValueError, match="found 2"):
+        execute_indexed(parsed, (3, 5))
+    with pytest.raises(ValueError, match="found 0"):
+        execute_indexed(parsed, (3, 5), name="missing")
 
 
 def test_structured_functions_agree_after_lowering():
+    from tests.ir_evolution import _capture, _round_trip
+
     builder = Builder()
     x = builder.argument("i16")
     scaled = builder.binary("mul", builder.binary("sub", x, builder.literal("i16", 9)), x)
     function = builder.finish(builder.binary("add", scaled, x))
-    text = str(lower_cpu(function, "arm64-apple-darwin"))
+    with _capture(False):
+        text = str(lower_cpu(function, "arm64-apple-darwin"))
+    with _capture(True):
+        direct = lower_cpu(function, "arm64-apple-darwin").direct_indexed_module()
+    decoded = _round_trip(direct)
     for value in (0, 3, 255, 65535, -32768):
         expected = (value * value - 8 * value) % 65536
         assert execute(function, (value,)) == execute_ir(text, (value,)) == expected
+        for graph in (direct, decoded):
+            assert execute_indexed(graph, (value,)) == expected
+    with pytest.raises(ValueError, match="argument"):
+        execute_indexed(decoded, (65536,))
 
 
 _DIAMOND = "a:\n  br label %b\nb:\n  ret i8 %x"

@@ -32,7 +32,7 @@ from pcc.frontends.python.type_infer import infer_module
 from pcc.ir import ir
 from pcc.ir.structured.cpu import lower_cpu
 from pcc.ir.structured.effects import permits
-from pcc.ir.structured.interpreter import execute, execute_ir
+from pcc.ir.structured.interpreter import execute, execute_indexed, execute_ir
 from pcc.ir.structured.kernel import lower_fill
 from pcc.ir.structured.model import Builder, Function, Operation, verify
 from pcc.ir.structured.passes import run
@@ -620,7 +620,8 @@ def _indexed_execution(evaluate):
         direct = module.direct_indexed_module()
     for graph in (direct, _round_trip(direct)):
         verify_parsed_module(graph)
-        _reject(evaluate, graph, (-1,), 64)
+        for arg in (-1, 7):
+            _reject(evaluate, graph, (arg,), 64)
 
 
 def _python_consumer(generate):
@@ -712,7 +713,9 @@ CASES = (
          requires=("constraints", "ssa", "scalar-execution", "python-input")),
     Case("runtime-calls", _runtime_calls, runtime_call, owner="pcc/analysis/ownership",
          requires=("effects", "text-dce")),
-    Case("indexed-execution", _indexed_execution, owner="pcc/ir/structured/interpreter.py",
+    Case("indexed-execution", _indexed_execution,
+         lambda graph, args, budget: execute_indexed(graph, args, budget=budget),
+         owner="pcc/ir/structured/interpreter.py",
          requires=("interpret", "control-flow", "c-input", "indexed-uses")),
     Case("python-consumer", _python_consumer, owner="pcc/frontends/python",
          requires=("runtime-calls", "indexed-execution", "python-input")),

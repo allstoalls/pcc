@@ -1,9 +1,9 @@
 """Bounded scalar reference execution. Results are unsigned bit patterns.
 
-``execute`` runs a structured function. ``execute_ir`` runs one definition of
-textual IR with branches, switches and PHIs. Its blocks and edges are the
-verified records that the emitters read. Running a structured function both
-ways checks its lowering. The arithmetic here is independent of the optimizer.
+``execute`` runs a structured function. ``execute_indexed`` runs the verified
+records read by the emitters, including branches, switches and PHIs.
+``execute_ir`` checks and parses text before sharing that execution path.
+The arithmetic here is independent of the optimizer.
 
 None stands for a value without a determined bit pattern: poison, undef, or
 freeze of either. It propagates, and execution stops where a branch, a
@@ -15,6 +15,7 @@ import re
 from functools import partial
 
 from pcc.backend.self_backend_analysis import is_local_value_ref
+from pcc.backend.self_backend_ir import ParsedModule
 from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.self_backend_verify import verify_parsed_function
@@ -177,7 +178,7 @@ def execute(function: Function, arguments: tuple[int, ...], *, budget: int = 409
 
 
 def _width(dtype) -> int:
-    if not dtype.is_int:
+    if not dtype.is_int or not 1 <= dtype.width <= 64:
         raise ValueError(f"no reference execution for type {dtype.describe()}")
     return dtype.width
 
@@ -279,14 +280,27 @@ def execute_ir(
         raise ValueError("no reference execution for integers above i64")
     if re.search(r"^\s*target\s+triple\s*=", text, re.M) is None:
         text = f'target triple = "{_ANY_TARGET}"\n{text}'
-    functions = [
-        item for item in parse_self_backend_module(text).functions if name in (None, item.name)
-    ]
+    return execute_indexed(parse_self_backend_module(text), arguments, budget=budget, name=name)
+
+
+def execute_indexed(
+    module: ParsedModule, arguments: tuple[int, ...], *, budget: int = 4096, name: str | None = None,
+) -> int:
+    """Execute one scalar definition from direct or decoded records.
+
+    The input describes the recorded semantics only. Use ``execute_ir`` for
+    source text so it can reject attributes lost during parsing. Inline
+    error edges transfer control inside a block and cannot be represented
+    by the ordinary terminator. Reject them before evaluating any path.
+    """
+    functions = [item for item in module.functions if name in (None, item.name)]
     if len(functions) != 1:
         raise ValueError(f"expected one definition, found {len(functions)}")
     function = functions[0]
     verify_parsed_function(function)
     kernel = get_indexed_function_kernel(function)
+    if len(kernel.error_edge_scalars):
+        raise ValueError("no reference execution for inline error edges")
     blocks = {}
     for index, label in enumerate(kernel.block_names):
         blocks[label] = _block(kernel.diagnostic_block(index))
