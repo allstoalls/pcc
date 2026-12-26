@@ -530,7 +530,9 @@ def test_pcc_self_link_rejects_unimplemented_link_arguments(
             "link arguments",
         ),
         (
-            ['target triple = "x86_64-unknown-linux-gnu"\n' "define i64 @single() { ret i64 1 }"],
+            # Linux now owns native extension exports. Windows still lacks
+            # the owned loader and must reject before object emission.
+            ['target triple = "x86_64-pc-windows-msvc"\n' "define i64 @single() { ret i64 1 }"],
             {"needs_native_extension_exports": True},
             "native-extension imports require",
         ),
