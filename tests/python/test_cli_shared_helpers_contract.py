@@ -1,14 +1,7 @@
-"""The two CLI helper copies must stay identical.
+"""The CLI drivers must use the same request hash and source walk.
 
-`pcc/driver/cli_core.py` imports the FNV-1a hashing and `.py` source-walk helpers
-from `pcc/driver/cli_shared_paths.py`. `pcc/driver/cli_bootstrap.py` cannot: it compiles
-with ZERO CPython fallbacks as a single translation unit
-(`tests/fallback_baseline.json`), and a cross-module import turns those calls
-into getattr bridges worth 47 fallbacks. So the bootstrap CLI keeps a
-self-contained copy, and this contract is what makes the duplication safe:
-two copies of a hash function are two chances for the run-cache key to drift
-between the host CLI and the bootstrap CLI, and a content-addressed cache
-cannot detect that drift on its own (AUD-P2-CLI-SHARED-HELPER-DUPLICATION).
+The standalone CLI gate checks for CPython calls. Stage2 exercises the
+shared functions in the full native compiler.
 """
 
 from __future__ import annotations
@@ -36,29 +29,25 @@ def _repo_root() -> Path:
     raise RuntimeError("AGENTS.md not found above " + __file__)
 
 
-def test_cli_core_uses_the_shared_module_rather_than_a_copy():
-    for name in HELPERS:
-        assert getattr(cli_core, name) is getattr(shared, name), name
+@pytest.mark.parametrize("name", (*HELPERS, "run_cache_identity"))
+def test_both_drivers_use_the_same_helper(name):
+    assert getattr(cli_core, name) is getattr(shared, name)
+    assert getattr(cli_bootstrap, name) is getattr(shared, name)
 
 
-@pytest.mark.parametrize("name", HELPERS)
-def test_bootstrap_copy_is_source_identical_to_the_shared_module(name):
-    """Same code, not just same behavior — compared as parsed ASTs."""
-    ours = ast.dump(ast.parse(inspect.getsource(getattr(shared, name))))
-    theirs = ast.dump(ast.parse(inspect.getsource(getattr(cli_bootstrap, name))))
-    assert ours == theirs, (
-        f"{name} has drifted between pcc/driver/cli_shared_paths.py and the "
-        "self-contained copy in pcc/driver/cli_bootstrap.py; keep them identical or "
-        "the two CLIs will compute different run-cache keys"
-    )
+def _expected_hash(data):
+    value = FNV_OFFSET
+    for byte in data:
+        value = ((value ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return value
 
 
 @pytest.mark.parametrize(
     "text",
     ["", "a", "pcc/driver/cli_core.py", "x" * 100, "é中文", "0" * 4096],
 )
-def test_text_hash_matches_across_both_copies(text):
-    expected = shared._fnv1a_update_u64(FNV_OFFSET, text)
+def test_text_hash_matches_the_request_encoding(text):
+    expected = _expected_hash(ord(char) & 255 for char in text)
     assert cli_bootstrap._fnv1a_update_u64(FNV_OFFSET, text) == expected
     assert cli_core._fnv1a_update_u64(FNV_OFFSET, text) == expected
 
@@ -66,17 +55,15 @@ def test_text_hash_matches_across_both_copies(text):
 @pytest.mark.parametrize(
     "data", [b"", b"abc", bytes(range(256)), b"\x00" * 1024, b"\xff" * 33]
 )
-def test_bytes_hash_matches_across_both_copies(data):
-    expected = shared._fnv1a_update_bytes_u64(FNV_OFFSET, data)
+def test_bytes_hash_matches_the_request_encoding(data):
+    expected = _expected_hash(data)
     assert cli_bootstrap._fnv1a_update_bytes_u64(FNV_OFFSET, data) == expected
     assert cli_core._fnv1a_update_bytes_u64(FNV_OFFSET, data) == expected
 
 
 import pcc.driver.cli_bootstrap_array_core as array_core
 
-# The other helpers the CLI modules each carry. cli_bootstrap and its
-# array-core companion compile as self-contained units for the same reason as
-# the hash helpers above; each pair below must stay the same code.
+# These helpers still live in more than one translation unit.
 OTHER_COPIES = (
     ("_json_int_list", cli_bootstrap, array_core),
     ("_native_find_from", cli_bootstrap, array_core),
@@ -96,10 +83,13 @@ def test_other_cli_helper_copies_are_source_identical(name, first, second):
     )
 
 
-def test_source_walk_matches_across_both_copies():
+def test_source_walk_matches_both_entry_points():
     for root in ("pcc/backend", "pcc/frontends/python/codegen", "pcc/driver/cli_core.py"):
         target = str(_repo_root() / root)
         expected = shared._iter_py_sources_under(target)
-        assert expected, f"walk of {root} returned nothing"
+        inputs = Path(target)
+        files = inputs.rglob("*.py") if inputs.is_dir() else [inputs]
+        reference = sorted(str(path) for path in files if "__pycache__" not in path.parts)
+        assert expected == reference and expected, root
         assert cli_bootstrap._iter_py_sources_under(target) == expected
         assert cli_core._iter_py_sources_under(target) == expected

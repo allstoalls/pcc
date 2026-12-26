@@ -1,16 +1,8 @@
-"""Content-hash and source-walk helpers shared by both CLI entry points.
+"""Request hashing, source traversal and executable reuse for both PCC drivers.
 
-`pcc/driver/cli_core.py` and `pcc/driver/cli_bootstrap.py` each carried their own copy of
-the FNV-1a hashing and `.py` source-walk helpers (AUD-P2-CLI-SHARED-HELPER-
-DUPLICATION). Two copies of a hash function is two chances for the run-cache
-key to drift between the host CLI and the bootstrap CLI, which is exactly the
-kind of divergence a content-addressed cache cannot detect.
-
-This module is inside the stage1 self-compile closure, so it is written in the
-pcc-Python subset the bootstrap compiler accepts: explicit index loops, no
-augmented xor-assign, no comprehensions. The bodies are the bootstrap copies
-verbatim — they are valid host Python too, so deduplicating toward the subset
-form keeps the compiled behavior byte-identical rather than re-deriving it.
+This module belongs to the native self-compile closure. Keep its imports
+independent of the Python frontend so a cache hit can start the program
+without initializing the compiler.
 """
 
 import os

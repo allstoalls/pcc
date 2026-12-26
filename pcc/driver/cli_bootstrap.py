@@ -5,6 +5,12 @@ import sys
 
 from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES, IR_SCAFFOLD_CHOICES, cli_input_path
 
+from pcc.driver.cli_shared_paths import (
+    _fnv1a_update_bytes_u64,
+    _fnv1a_update_u64,
+    _iter_py_sources_under,
+    run_cache_identity,
+)
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 from pcc.driver.python_program import become as _become_program, run as _run_program
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
@@ -345,88 +351,6 @@ def _seed_package_site_for_python_entry(src_path: str, module_name: str = "") ->
         os.environ["PCC_PACKAGE_SITE"] = _path_list_sep().join(roots)
 
 
-# Deliberately self-contained: this module compiles with ZERO CPython
-# fallbacks as a single translation unit (tests/fallback_baseline.json),
-# and importing the shared copy turns these calls into cross-module
-# getattr bridges worth 47 fallbacks. The duplication is pinned instead:
-# tests/python/test_cli_shared_helpers_contract.py fails if this copy and
-# pcc/driver/cli_shared_paths.py ever diverge (AUD-P2-CLI-SHARED-HELPER-DUPLICATION).
-def _fnv1a_update_u64(value: object, text: str) -> object:
-    # The state is a u64, often 2**63 or more, which pcc's raw i64 int lane
-    # cannot hold (pcc1 read it as 0, and now raises OverflowError).  It
-    # crosses calls as an int object; the loop runs on two 32-bit halves.
-    # The FNV prime is 2**40 + 435, so every intermediate stays below 2**42
-    # and the result equals ``(h * 1099511628211) & 0xFFFFFFFFFFFFFFFF``.
-    hi: int = (value >> 32) & 0xFFFFFFFF
-    lo: int = value & 0xFFFFFFFF
-    data = str(text or "")
-    i = 0
-    while i < len(data):
-        lo = lo ^ (ord(data[i]) & 0xFF)
-        t: int = lo * 435
-        hi = (hi * 435 + (t >> 32) + ((lo & 0xFFFFFF) << 8)) & 0xFFFFFFFF
-        lo = t & 0xFFFFFFFF
-        i += 1
-    return int(format(hi, "08x") + format(lo, "08x"), 16)
-
-
-def _fnv1a_update_bytes_u64(value: object, data) -> object:
-    # See _fnv1a_update_u64.
-    hi: int = (value >> 32) & 0xFFFFFFFF
-    lo: int = value & 0xFFFFFFFF
-    i = 0
-    while i < len(data):
-        lo = lo ^ (data[i] & 0xFF)
-        t: int = lo * 435
-        hi = (hi * 435 + (t >> 32) + ((lo & 0xFFFFFF) << 8)) & 0xFFFFFFFF
-        lo = t & 0xFFFFFFFF
-        i += 1
-    return int(format(hi, "08x") + format(lo, "08x"), 16)
-
-
-def _iter_py_sources_under(root: str):
-    root = os.path.abspath(root)
-    out = []
-    if os.path.isfile(root):
-        if root.endswith(".py"):
-            out.append(root)
-        return out
-    if not os.path.isdir(root):
-        return out
-    stack = [root]
-    while len(stack) > 0:
-        cur = stack.pop()
-        try:
-            names = sorted(os.listdir(cur))
-        except OSError:
-            names = []
-        i = 0
-        while i < len(names):
-            name = names[i]
-            if name in (
-                ".git",
-                ".hg",
-                ".mypy_cache",
-                ".pytest_cache",
-                ".ruff_cache",
-                "__pycache__",
-                "build",
-                "dist",
-                ".venv",
-                "venv",
-            ):
-                i += 1
-                continue
-            full = os.path.join(cur, name)
-            if os.path.isdir(full):
-                stack.append(full)
-            elif name.endswith(".py"):
-                out.append(os.path.abspath(full))
-            i += 1
-    out.sort()
-    return out
-
-
 def _python_run_cache_key(
     src_path: str,
     *,
@@ -452,8 +376,6 @@ def _python_run_cache_key(
         h = _fnv1a_update_u64(h, parts[i])
         h = _fnv1a_update_u64(h, "\0")
         i += 1
-    from pcc.driver.cli_shared_paths import run_cache_identity
-
     return run_cache_identity(format(h, "016x"), roots, sys.executable,
                               os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
 

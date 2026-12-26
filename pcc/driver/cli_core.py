@@ -143,10 +143,12 @@ def _seed_package_site_for_python_entry(src_path: str) -> None:
         os.environ["PCC_PACKAGE_SITE"] = _path_list_sep().join(roots)
 
 
-# FNV-1a hashing and the .py source walk live in one place so the host
-# CLI and the bootstrap CLI cannot drift apart on run-cache keys
-# (AUD-P2-CLI-SHARED-HELPER-DUPLICATION).
-from pcc.driver.cli_shared_paths import _fnv1a_update_bytes_u64, _fnv1a_update_u64, _iter_py_sources_under
+from pcc.driver.cli_shared_paths import (
+    _fnv1a_update_bytes_u64,
+    _fnv1a_update_u64,
+    _iter_py_sources_under,
+    run_cache_identity,
+)
 from pcc.driver.cli_language_entry import (
     is_go_program, is_java_program, is_rust_program,
     pending_language_message,
@@ -237,8 +239,6 @@ def _python_run_cache_key(
             except OSError:
                 h = _fnv1a_update_u64(h, "missing")
         h = _fnv1a_update_u64(h, "\0")
-    from pcc.driver.cli_shared_paths import run_cache_identity
-
     return run_cache_identity(format(h, "016x"), roots, sys.executable,
                               os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
 
