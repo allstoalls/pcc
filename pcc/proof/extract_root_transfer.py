@@ -96,8 +96,12 @@ def validate_bindings(tree, expected=None):
                     key = name.asname or name.name.split('.')[0]
                     if key in seen:
                         seen[key].append(('other', name.name))
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in seen:
-                seen[node.id].append(('other', node.id))
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and node.id in seen:
+                seen[node.id].append(('other' if isinstance(node.ctx, ast.Store) else 'delete', node.id))
+            elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name in seen:
+                seen[node.name].append(('capture', node.name))
+            elif isinstance(node, ast.MatchMapping) and node.rest in seen:
+                seen[node.rest].append(('capture', node.rest))
             elif isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) and node.name in seen:
                 seen[node.name].append(('other', node.name))
     if any(seen[name] != [binding] for name, binding in expected.items()):

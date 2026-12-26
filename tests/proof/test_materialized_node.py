@@ -18,6 +18,26 @@ def test_actual_materialize_one_projection():
     assert (PROOF / "materialized_node_source.py").read_text() == extract.translate()
 
 
+@pytest.mark.parametrize("rebinding", [
+    "_NODE_NEXT = 24",
+    "_NODE_PREV += 8",
+    "if True:\n    _NODE_GC_REFS = 16",
+    "from offsets import reach as _NODE_REACHABLE",
+    "del _NODE_SHARD",
+    "try:\n    pass\nexcept Exception as _SHARD_COUNT:\n    pass",
+    "match 8:\n    case _NODE_OBJECT:\n        pass",
+    "match []:\n    case [*_NODE_PREV]:\n        pass",
+    "match {}:\n    case {**_NODE_NEXT}:\n        pass",
+])
+def test_rebinding_a_checked_layout_word_is_refused(tmp_path, rebinding):
+    # Mutate a source copy only. Keep the original typed declaration and
+    # the selected function body intact to exercise the binding check.
+    path = tmp_path / "rebound.py"
+    path.write_text(extract.TRACKING.read_text() + "\n" + rebinding + "\n")
+    with pytest.raises(ValueError, match="primitive binding"):
+        extract.translate(tracking=path)
+
+
 def test_changed_head_link_is_refused(tmp_path):
     # Text-only source variation, never compiled or executed as runtime.
     tree = ast.parse(extract.TRACKING.read_text())

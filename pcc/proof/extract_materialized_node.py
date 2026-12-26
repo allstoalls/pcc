@@ -67,6 +67,9 @@ def _materialize_one(obj: c_ptr) -> i64:
     require(normalized(node) == normalized(expected), "actual positive materialize-one body and guards")
     offsets = {"_SHARD_COUNT":32,"_NODE_OBJECT":0,"_NODE_GC_REFS":8,"_NODE_REACHABLE":16,
                "_NODE_SHARD":20,"_NODE_PREV":24,"_NODE_NEXT":32}
+    # An exact annotation alone does not rule out a later assignment or
+    # import that changes the address used by the selected stores.
+    validate_bindings(tree, {name: ("other", name) for name in offsets})
     for name, offset in offsets.items():
         rows = [n for n in tree.body if isinstance(n,ast.AnnAssign)
                 and isinstance(n.target,ast.Name) and n.target.id == name]
