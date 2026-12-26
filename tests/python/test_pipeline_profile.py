@@ -79,6 +79,28 @@ def test_dictionary_free_timing_streams_pid_and_inclusive_monotonic_bounds(monke
     )
 
 
+def test_parallel_phase_record_includes_its_newline_in_the_same_write(monkeypatch):
+    calls = []
+
+    class Stream:
+        def write(self, text):
+            calls.append(text)
+            return len(text)
+
+        def flush(self):
+            calls.append("flushed")
+
+    monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "1")
+    monkeypatch.setattr(pipeline_profile, "profile_now_ms", lambda: 140)
+    monkeypatch.setattr(pipeline_profile.os, "getpid", lambda: 51)
+    monkeypatch.setattr(pipeline_profile.sys, "stderr", Stream())
+    pipeline_profile.profile_end(None, "export_worker_ast_write", 100)
+    assert calls == [
+        "pcc pipeline phase pid=51 name=export_worker_ast_write start_ms=100 end_ms=140 elapsed_ms=40\n",
+        "flushed",
+    ]
+
+
 def test_stream_timing_preserves_dictionary_profile_payload(monkeypatch, capsys):
     monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "1")
     ticks = iter((1200, 1234))

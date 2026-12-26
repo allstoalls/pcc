@@ -144,12 +144,15 @@ def profile_end(
             # a deadline may terminate native compilation before JSON is saved.
             # PID and absolute monotonic bounds distinguish parent/worker and
             # nested inclusive phases. Do not sum overlapping durations.
-            print(
+            # Workers can share stderr. A separate newline write lets
+            # another worker join two phase records on one line.
+            stream = sys.stderr
+            stream.write(
                 "pcc pipeline phase pid=" + str(os.getpid())
                 + " name=" + name + " start_ms=" + str(start_ms)
-                + " end_ms=" + str(end_ms) + " elapsed_ms=" + str(elapsed),
-                file=sys.stderr, flush=True,
+                + " end_ms=" + str(end_ms) + " elapsed_ms=" + str(elapsed) + "\n"
             )
+            stream.flush()
         except BaseException:
             # Optional diagnostics never replace compilation results/errors.
             pass
