@@ -45,6 +45,42 @@ def read_json(path, hashes, key, schema=None):
     return data
 
 
+def _bootstrap_environment(command, recorded):
+    """Apply a direct env prefix to the guard's recorded parent environment.
+
+    The guard records its own settings before exec. Inspect only the
+    prefix, never a command's arguments or the contents of a shell string.
+    Leave the settings unknown for wrappers that use other env options.
+    """
+    if not command or Path(command[0]).name != "env":
+        return recorded
+    env = dict(recorded)
+    i = 1
+    while i < len(command):
+        arg = command[i]
+        i += 1
+        if arg == "--":
+            break
+        if arg in ("-i", "--ignore-environment", "-"):
+            env.clear()
+        elif arg == "-u" and i < len(command):
+            env.pop(command[i], None)
+            i += 1
+        elif arg.startswith("--unset="):
+            env.pop(arg.partition("=")[2], None)
+        elif arg.startswith("-"):
+            return None
+        else:
+            i -= 1
+            break
+    for arg in command[i:]:
+        key, separator, value = arg.partition("=")
+        if not separator:
+            break
+        env[key] = value
+    return env
+
+
 def stage_samples(folder, number, result, identity, hashes):
     """Only an outer, single-stage guard observes the native smoke as well as the build."""
     samples = folder / "samples.tsv"
@@ -76,8 +112,10 @@ def stage_samples(folder, number, result, identity, hashes):
     require(stage == [str(number)] and output == [result["output"].rpartition("/")[0]],
             f"stale Stage{number} guard")
     if number == 1:
-        identity["guard_disables_bytecode_writes"] = bool(env.get("PYTHONDONTWRITEBYTECODE"))
-        identity["guard_sets_pycache_prefix"] = bool(env.get("PYTHONPYCACHEPREFIX"))
+        effective = _bootstrap_environment(command, env)
+        if effective is not None:
+            identity["guard_disables_bytecode_writes"] = bool(effective.get("PYTHONDONTWRITEBYTECODE"))
+            identity["guard_sets_pycache_prefix"] = bool(effective.get("PYTHONPYCACHEPREFIX"))
     if not rows or "peak_tree_rss_bytes" not in guard:
         return rows, None
     # The compiler alone or its largest worker cannot establish tree parity.
