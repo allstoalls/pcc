@@ -48,3 +48,44 @@ def test_estimate_respects_both_page_limits():
     for ret in (fn.body[-2].body[0], fn.body[-1]):
         with pytest.raises(CheckError):
             check([ret])
+
+
+def _charge_claim(regular, heavy, budget):
+    return f'''
+from __future__ import annotations
+from pcc.proof.worker_headroom import large_worker_limit
+from pcc.proof.prelude import And, Eq, Refl
+from pcc.proof.runtime import Nat
+
+
+def release_budget(other: Nat) -> And[
+    Eq[{budget} < other + {heavy} + {heavy}, True],
+    Eq[{budget} < other + {heavy} + {regular} + {regular}, True],
+]:
+    return large_worker_limit({regular}, {heavy}, {budget}, other, Refl(), Refl(), Refl())
+'''
+
+
+def test_large_worker_exclusion_uses_the_selected_charges(monkeypatch):
+    from types import SimpleNamespace
+    from pcc.frontends.python import pipeline_frontend_workers as workers
+
+    monkeypatch.setattr(workers, "sys", SimpleNamespace(
+        platform="darwin", implementation=SimpleNamespace(name="pcc")))
+    for key in (workers.WORKER_TREE_BUDGET_ENV, "PCC_WORKER_TREE_STATE_PATH",
+                "PCC_DEFER_FRONTEND_CODEGEN_PLAN"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(workers, "free_memory_bytes", lambda: 64 * 1024**3)
+    for width in (3, 4):
+        charges, capacity = workers.unguarded_codegen_reservations(2, 4, width)
+        heavy, regular = charges[0], charges[2]
+        assert charges == [heavy, heavy, regular, regular]
+        claim = _charge_claim(regular, heavy, capacity)
+        Session()._check_source("<reservation>", "reservation_claim", claim)
+        # Either two equal halves, or one large job and two ordinary
+        # slots, would fit. Neither policy has this certificate.
+        for bad in (capacity // 2, capacity - 2 * regular):
+            with pytest.raises(CheckError) as error:
+                Session()._check_source("<too-light>", "reservation_claim",
+                                        _charge_claim(regular, bad, capacity))
+            assert error.value.path == "<too-light>"
