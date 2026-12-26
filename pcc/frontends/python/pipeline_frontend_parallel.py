@@ -28,9 +28,11 @@ from pcc.frontends.python.pipeline_frontend_workers import (
     compiled_native_summary_plan as _compiled_native_summary_plan,
     numeric_jobs_override as _numeric_jobs_override,
     read_worker_error as _read_worker_error,
+    run_weighted_worker_commands as _run_weighted_worker_commands,
     small_program as _small_program,
     split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size,
     unguarded_codegen_overlaps as _unguarded_codegen_overlaps,
+    unguarded_codegen_reservations as _unguarded_codegen_reservations,
     unguarded_oversized_object_fits as _unguarded_oversized_object_fits,
     worker_tree_budget_bytes as _worker_tree_budget_bytes,
 )
@@ -1165,15 +1167,23 @@ def _guarded_native_codegen(native_owned_lanes: bool) -> bool:
 
 
 def _serial_codegen_prefix_count(oversized_count: int, native_owned_lanes: bool, jobs: int) -> int:
-    """How many of the largest modules are compiled one after another before
-    the others: none in a guarded build, or in an ordinary run whose free
-    memory has room for ``jobs`` workers of that size."""
+    """Count large jobs that must not overlap one another. Ordinary
+    packed jobs may still share a weighted pool with regular jobs."""
     if _guarded_native_codegen(native_owned_lanes):
         return 0
     if (native_owned_lanes and _worker_tree_budget_bytes(os.environ.get(_WORKER_TREE_BUDGET_ENV, "")) <= 0
             and _unguarded_codegen_overlaps(jobs)):
         return 0
     return oversized_count
+
+
+def _packed_codegen_requested() -> bool:
+    return (
+        str(os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or "")
+        .strip().lower() in ("1", "true", "yes", "on")
+        and str(os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1") or "1")
+        .strip().lower() not in ("0", "false", "no", "off")
+    )
 
 
 def _oversized_assembly_handoff_required(native_owned_lanes: bool,
@@ -1186,10 +1196,7 @@ def _oversized_assembly_handoff_required(native_owned_lanes: bool,
     return bool(
         native_owned_lanes and oversized_count > 0
         and not _guarded_native_codegen(native_owned_lanes)
-        and str(os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or "")
-        .strip().lower() in ("1", "true", "yes", "on")
-        and str(os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1") or "1")
-        .strip().lower() not in ("0", "false", "no", "off")
+        and _packed_codegen_requested()
         and (
             os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
             or os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
@@ -1201,11 +1208,19 @@ def _oversized_assembly_handoff_required(native_owned_lanes: bool,
 
 def _run_regular_codegen_worker_pools(
     commands, oversized_count, serial_count, safe_jobs, run_worker_commands,
-    profile, profile_begin, profile_end,
+    profile, profile_begin, profile_end, *, packed=False,
 ) -> None:
     """Dispatch the exact manifest inventory, retaining the legacy fallback."""
     if serial_count:
         started = profile_begin(profile)
+        if packed:
+            weights, capacity = _unguarded_codegen_reservations(
+                serial_count, len(commands), safe_jobs,
+            )
+            if capacity:
+                _run_weighted_worker_commands(commands, weights, safe_jobs, capacity)
+                profile_end(profile, "multi_frontend_codegen_weighted_workers", started)
+                return
         run_worker_commands(commands[:serial_count], max_parallel=1)
         profile_end(profile, "multi_frontend_codegen_oversized_workers", started)
     remaining = commands[serial_count:]
@@ -2155,6 +2170,8 @@ def compile_parallel_uncached(
                 _run_regular_codegen_worker_pools(
                     commands, oversized_chunk_count, serial_codegen_count,
                     safe_jobs, run_worker_commands, profile, profile_begin, profile_end,
+                    packed=bool(serial_codegen_count and not oversized_assembly_handoff
+                                and _packed_codegen_requested()),
                 )
             profile_end(
                 profile,

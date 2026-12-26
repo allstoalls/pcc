@@ -298,11 +298,32 @@ def unguarded_codegen_overlaps(jobs: int) -> bool:
     """Whether an ordinary run's largest modules can share the pool of the
     others. Where free memory gives only the old width they run alone first."""
     if sys.platform == "darwin" and sys.implementation.name == "pcc":
-        # One oversized application module reached 3.24 GB. Keep the
-        # existing serial prefix even on an otherwise idle machine.
+        # Do not pool several large workers. A packed job may share
+        # one ordinary slot under the weighted policy below.
         return False
     free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
     return free >= max(SOURCE_WORKER_AUTO_SAFE_JOBS, int(jobs)) * COMPILED_CODEGEN_WORKER_PEAK_BYTES
+
+
+def unguarded_codegen_reservations(large: int, count: int, jobs: int):
+    """Give a large packed worker all but one ordinary slot.
+
+    At width three or four this admits at most one large worker and
+    one regular neighbour. The same budget pays for the full regular
+    width when no large job remains. Recheck pressure at dispatch.
+    """
+    if (not 0 < large < count or not 3 <= jobs <= DARWIN_CODEGEN_WORKER_CAP
+            or sys.platform != "darwin" or sys.implementation.name != "pcc"
+            or os.environ.get(WORKER_TREE_BUDGET_ENV, "")
+            or os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
+            or os.environ.get("PCC_DEFER_FRONTEND_CODEGEN_PLAN", "")):
+        return [], 0
+    regular = COMPILED_SAFE_WORKER_PEAK_BYTES
+    capacity = jobs * regular
+    heavy = max(COMPILED_OVERSIZED_WORKER_PEAK_BYTES, capacity - regular)
+    if free_memory_bytes() < WORKER_COORDINATOR_RESERVE_BYTES + capacity:
+        return [], 0
+    return [heavy] * large + [regular] * (count - large), capacity
 
 
 def compiled_native_auto_jobs(jobs: int) -> int:
@@ -633,8 +654,8 @@ def split_codegen_chunks_by_source_size(
     """Extract oversized source/AST inputs into descending singleton chunks.
 
     ``chunks`` already owns stable, source-order indices.  Safe residual
-    chunks retain that order; oversized modules are largest-first so the
-    highest peak is released before any safe worker starts.  Once export has
+    chunks retain that order. Oversized modules are largest-first so
+    admission can reserve their memory before lighter jobs. Once export has
     published AST sidecars, their byte size supplements source size: generated
     compact source can expand into a much larger compiler object graph.  A
     missing source/sidecar remains a normal worker error later rather than

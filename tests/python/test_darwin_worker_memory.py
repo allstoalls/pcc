@@ -177,6 +177,73 @@ def test_ordinary_darwin_can_keep_packed_output_for_serial_jobs(monkeypatch):
     assert calls == []
 
 
+@pytest.mark.parametrize("jobs", [3, 4])
+@pytest.mark.parametrize("large", [1, 4, 16])
+def test_large_workers_can_share_only_one_regular_slot(monkeypatch, jobs, large):
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
+    from pcc.frontends.python import worker_process_pool as pool
+
+    monkeypatch.setattr(workers, "sys", SimpleNamespace(
+        platform="darwin", implementation=SimpleNamespace(name="pcc")))
+    for name in (workers.WORKER_TREE_BUDGET_ENV, "PCC_WORKER_TREE_STATE_PATH",
+                 "PCC_DEFER_FRONTEND_CODEGEN_PLAN"):
+        monkeypatch.delenv(name, raising=False)
+    regular = 3 * 1024**3
+    available = jobs * regular + 1024**3
+    monkeypatch.setattr(workers, "_native_posix_call", lambda *args: available)
+    commands = ["worker-" + str(i) for i in range(large + jobs + 1)]
+    weighted, fixed, phases = [], [], []
+    monkeypatch.setattr(pool, "run_weighted_worker_processes",
+                        lambda *args: weighted.append(args))
+
+    def run(packed=True, width=jobs, count=large):
+        fixed.clear()
+        weighted.clear()
+        phases.clear()
+        parallel._run_regular_codegen_worker_pools(
+            commands, count, count, width,
+            lambda batch, max_parallel: fixed.append((list(batch), max_parallel)),
+            {}, lambda profile: 1, lambda profile, name, start: phases.append(name),
+            packed=packed,
+        )
+
+    run()
+    assert fixed == []
+    assert phases == ["multi_frontend_codegen_weighted_workers"]
+    (batch, charges, width, capacity), = weighted
+    assert (batch, width, capacity) == (commands, jobs, jobs * regular)
+    heavy = charges[0]
+    assert charges == [heavy] * large + [regular] * (jobs + 1)
+    assert 2 * heavy > capacity and heavy >= 6 * 1024**3
+    assert heavy + regular == capacity < heavy + 2 * regular
+    available -= 1
+    run()
+    assert not weighted
+    assert fixed == [(commands[:large], 1), (commands[large:], jobs)]
+    available += 1
+    for name, value in (
+        (workers.WORKER_TREE_BUDGET_ENV, "0"),
+        (workers.WORKER_TREE_BUDGET_ENV, "invalid"),
+        (workers.WORKER_TREE_BUDGET_ENV, str(24 * 1024**3)),
+        ("PCC_WORKER_TREE_STATE_PATH", "/guard"),
+        ("PCC_DEFER_FRONTEND_CODEGEN_PLAN", "/plan"),
+    ):
+        monkeypatch.setenv(name, value)
+        run()
+        assert not weighted and fixed[0] == (commands[:large], 1)
+        monkeypatch.delenv(name)
+    for args in ({"packed": False}, {"width": 2}, {"count": 0}, {"count": len(commands)}):
+        run(**args)
+        assert not weighted and fixed
+    workers.sys.platform = "linux"
+    run()
+    assert not weighted
+    workers.sys.platform = "darwin"
+    workers.sys.implementation.name = "cpython"
+    run()
+    assert not weighted
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("darwin",))
 def test_native_program_can_size_workers_without_host_tools(tmp_path, pcc_runtime_archive):
@@ -186,10 +253,13 @@ def test_native_program_can_size_workers_without_host_tools(tmp_path, pcc_runtim
     source = tmp_path / "headroom.py"
     source.write_text('''from pcc.frontends.python.pipeline_frontend_workers import (
     free_memory_bytes, compiled_native_auto_jobs, compiled_native_export_jobs,
+    unguarded_codegen_reservations,
 )
 
 def main():
     print(free_memory_bytes(), compiled_native_auto_jobs(10), compiled_native_export_jobs(10))
+    weights, capacity = unguarded_codegen_reservations(2, 5, 4)
+    print(capacity, *weights)
 
 main()
 ''')
@@ -204,7 +274,11 @@ main()
     env = dict(PATH="/nonexistent", HOME=str(tmp_path), TMPDIR=str(tmp_path))
     result = subprocess.run([str(app)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20)
     assert (result.returncode, result.stderr) == (0, "")
-    memory, codegen, exports = map(int, result.stdout.split())
+    admission, charged = result.stdout.splitlines()
+    memory, codegen, exports = map(int, admission.split())
+    sizes = list(map(int, charged.split()))
+    # The second Mach observation may detect pressure after the first.
+    assert sizes in ([0], [v * 1024**3 for v in (12, 9, 9, 3, 3, 3)])
     assert 0 < memory <= os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGESIZE")
     assert memory % os.sysconf("SC_PAGESIZE") == 0
     assert 2 <= codegen <= 4 and codegen <= exports <= 10
