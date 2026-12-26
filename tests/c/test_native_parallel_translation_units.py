@@ -1,11 +1,29 @@
 """Unit ownership, concurrency and result order for the native C frontend."""
 
+from pathlib import Path
 from types import SimpleNamespace
 import threading
 
 import pytest
 
 from pcc.frontends.c.evaluator import c_evaluator
+
+
+def test_self_hosting_needs_threads_but_not_the_host_process_pool():
+    from pcc.frontends.python.pipeline_dependency_closure import _source_absolute_imports_for_discovery
+    from pcc.frontends.python.pipeline_import_scan import _without_inactive_implementation_imports
+
+    source = Path(c_evaluator.__file__).read_text(encoding="utf-8")
+    imports = _source_absolute_imports_for_discovery(source)
+    assert "pcc.backend.macho_parallel" in imports
+    assert "concurrent.futures" not in imports
+    host = _without_inactive_implementation_imports(source, implementation="cpython")
+    assert "from concurrent.futures import ProcessPoolExecutor" in host
+    assert "ProcessPoolExecutor" not in _without_inactive_implementation_imports(source)
+    # A process pool requested by the application still belongs to it.
+    assert "concurrent.futures" in _source_absolute_imports_for_discovery(
+        "from concurrent.futures import ProcessPoolExecutor\n"
+    )
 
 
 @pytest.mark.parametrize("fail", [False, True])

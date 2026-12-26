@@ -1073,6 +1073,21 @@ def _entry_return_type_from_artifact(artifact, entry):
     return get_c_type_from_serialized_ir(serialized) or c_int32
 
 
+def _host_translation_unit_pool(max_workers):
+    """Load the process executor only on a host that can use it.
+
+    The evaluator selects the policy through its module binding. This
+    provider checks the executing runtime at the import site, so discovery
+    need not assume that an application cannot rebind a global name.
+    """
+    import sys as runtime
+    if runtime.implementation.name != "pcc":
+        from concurrent.futures import ProcessPoolExecutor
+
+        return ProcessPoolExecutor(max_workers=max_workers)
+    raise RuntimeError("native C compilation requires the thread executor")
+
+
 def _compile_translation_unit_artifact_job(
     unit,
     base_dir,
@@ -1317,9 +1332,7 @@ class CEvaluator(object):
         max_workers = min(jobs, len(units))
         if sys.implementation.name != "pcc":
             # CPython uses processes for CPU-bound parsing and code generation.
-            from concurrent.futures import ProcessPoolExecutor
-
-            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+            with _host_translation_unit_pool(max_workers) as executor:
                 return list(
                     executor.map(
                         _compile_translation_unit_artifact_job,
