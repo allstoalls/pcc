@@ -51,10 +51,6 @@ SENTINEL_NAMES = (
     "__async_next__",
     "_gen_clause",
     "__starred__",
-    # dataclasses.replace aliases are lowered as a native
-    # codegen helper, not a runtime callable capture.
-    "replace",
-    "_replace",
     # Treat bare ``_`` as a discard binding for closure
     # analysis. The pcc codebase uses it pervasively in
     # tuple-unpack / loop-target throwaway positions; if it
