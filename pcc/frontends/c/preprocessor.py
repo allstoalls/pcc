@@ -1401,6 +1401,9 @@ class Preprocessor:
             # name must not replace it before the query.
             supported = len(operand) == 1 and has_builtin(operand[0].text, self.target_triple)
             value = "1" if supported else "0"
+        elif name == "__has_builtin":
+            supported = len(operand) == 1 and operand[0].text == "__builtin_pcc_initializer_address"
+            value = "1" if supported else "0"
         elif name == "__is_identifier":
             from pcc.frontends.c.parse.c_lex import KEYWORD_MAP
 

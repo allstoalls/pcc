@@ -267,3 +267,50 @@ def test_nested_constant_gep_keeps_layout_and_signed_addends():
     assert parser.parse_constant_gep(expression, type_context=b.type_context) == ("storage", 1)
     with pytest.raises(BackendUnavailable, match="global pointer base"):
         parser.parse_constant_gep("getelementptr (i8, ptr %local, i64 1)")
+
+
+# The extension ABI uses this for the address of an object header inside a
+# static aggregate. The expression denotes the slot itself, even after
+# designator ordering, padding, array indexing and native relocation.
+INITIALIZER_ADDRESS_SOURCE = r'''
+#include <stdint.h>
+#if !__has_builtin(__builtin_pcc_initializer_address)
+#error missing initializer address
+#endif
+#define HERE __builtin_pcc_initializer_address()
+typedef struct { char pad; int64_t here; } Item;
+static int64_t single = HERE;
+static struct Outer { int pad; Item entries[3]; } table =
+    {.entries = {[2] = {.here = HERE}, [0] = {'a', HERE}}};
+int main(void) {
+    static Item local = {'b', HERE};
+    if (single != (int64_t)&single || local.here != (int64_t)&local.here) return 1;
+    if (table.entries[0].here != (int64_t)&table.entries[0].here) return 2;
+    if (table.entries[1].here) return 3;
+    if (table.entries[2].here != (int64_t)&table.entries[2].here) return 4;
+    Item copy = table.entries[2];
+    return copy.here == (int64_t)&copy.here;
+}
+'''
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_initialized_slot_emits_a_relocation(target):
+    assert _compile(INITIALIZER_ADDRESS_SOURCE, target)
+
+
+def test_initialized_slot_address_survives_linking():
+    from tests.owned_c_execution import compile_and_run_owned_c
+
+    run = compile_and_run_owned_c(INITIALIZER_ADDRESS_SOURCE)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("declaration", [
+    "static int bad = __builtin_pcc_initializer_address();",
+    "static long long bad = __builtin_pcc_initializer_address(1);",
+    "int main(void) { return __builtin_pcc_initializer_address(); }",
+])
+def test_initialized_slot_rejects_nonstatic_or_wrong_shape(declaration):
+    with pytest.raises(Exception, match="__builtin_pcc_initializer_address requires a static"):
+        _compile(declaration, TARGETS[0])

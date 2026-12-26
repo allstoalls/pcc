@@ -133,6 +133,15 @@ The host's loader opens the same files, for example through `ctypes`. The
 For ownership boundaries and what each route proves, see
 [C compilation and ownership](developer-reference.md#c-compilation-and-ownership-boundaries).
 
+### Static object addresses
+
+In the PCC C frontend, `__builtin_pcc_initializer_address()` represents
+the relocated address of the 64-bit integer being initialized. It takes
+no arguments and requires static storage. In an array of structures, each
+field gets its own address after layout and designator ordering. A copy
+still points to the original. The [relocation tests](../tests/c/test_c99_header_and_global_constants.py)
+cover that distinction on an executable and target object files.
+
 ## 7. GNU extensions
 
 The owned path parses GNU `__attribute__` and `asm`. It honors

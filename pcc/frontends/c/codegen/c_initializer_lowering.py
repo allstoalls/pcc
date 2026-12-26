@@ -137,7 +137,7 @@ class CInitializerLoweringMixin:
             ir_type,
             self.module.get_unique_name("compoundlit"),
         )
-        gv.initializer = self._build_const_init(init_node, ir_type)
+        gv.initializer = self._build_const_init(init_node, ir_type, gv)
         gv.linkage = "internal"
         self._global_compound_literal_cache[cache_key] = gv
         return gv
@@ -1181,12 +1181,38 @@ class CInitializerLoweringMixin:
             + str(ir_type) + ")",
         )
 
-    def _build_const_init(self, init_node, ir_type):
+    def _initializer_address(self, storage, path, ir_type, node):
+        """The relocated address of this integer slot, including array strides.
+
+        Static headers can authenticate their storage after relocation. A
+        byte copy still names the original slot. Use the same layout as
+        offsetof, after brace elision and designators have been resolved.
+        """
+        if storage is None or not isinstance(ir_type, ir.IntType) or ir_type.width != 64 or node.args:
+            raise DesignatorError("__builtin_pcc_initializer_address requires a static 64-bit integer slot and no arguments")
+        offset = 0
+        ty = storage.value_type
+        for index in path:
+            if isinstance(ty, ir.ArrayType):
+                ty = ty.element
+                offset += index * self._ir_type_size(ty)
+            else:
+                delta, ty = self._get_aggregate_field_info_by_path(ty, [index])
+                offset += delta
+        address = storage
+        if offset:
+            address = address.bitcast(int8_t.as_pointer()).gep([ir.Constant(int64_t, offset)])
+        return ir.Value(ir_type, "ptrtoint (" + str(address.type) + " " + str(address) + " to i64)")
+
+    def _build_const_init(self, init_node, ir_type, storage=None, path=()):
         if init_node is None:
             return self._zero_initializer(ir_type)
 
         if isinstance(init_node, c_ast.CompoundLiteral):
             init_node = init_node.init
+        if (isinstance(init_node, c_ast.FuncCall) and isinstance(init_node.name, c_ast.ID)
+                and init_node.name.name == "__builtin_pcc_initializer_address"):
+            return self._initializer_address(storage, path, ir_type, init_node)
 
         if is_complex_ir_type(ir_type):
             return self._const_complex_initializer(init_node, ir_type)
@@ -1266,7 +1292,7 @@ class CInitializerLoweringMixin:
                 ordered_exprs = self._ordered_array_init_exprs(init_node, ir_type)
                 for i in range(ir_type.count):
                     expr = ordered_exprs[i] if i < len(ordered_exprs) else None
-                    values.append(self._build_const_init(expr, ir_type.element))
+                    values.append(self._build_const_init(expr, ir_type.element, storage, path + (i,)))
                 try:
                     return ir.Constant(ir_type, values)
                 except Exception:
@@ -1323,7 +1349,9 @@ class CInitializerLoweringMixin:
                             expr = None
                             if segment.field_index is not None and segment.field_index < len(exprs):
                                 expr = exprs[segment.field_index]
-                            values.append(self._build_const_init(expr, member_type))
+                            values.append(self._build_const_init(
+                                expr, member_type, storage, path + (segment.field_index,),
+                            ))
                             continue
 
                         storage_size = self._ir_type_size(member_type)
@@ -1362,7 +1390,7 @@ class CInitializerLoweringMixin:
                 values = []
                 for i, member_type in enumerate(ir_type.elements):
                     expr = exprs[i] if i < len(exprs) else None
-                    values.append(self._build_const_init(expr, member_type))
+                    values.append(self._build_const_init(expr, member_type, storage, path + (i,)))
                 try:
                     return ir.Constant(ir_type, values)
                 except Exception:
@@ -1371,7 +1399,7 @@ class CInitializerLoweringMixin:
 
         if isinstance(init_node, c_ast.InitList):
             if init_node.exprs:
-                return self._build_const_init(init_node.exprs[0], ir_type)
+                return self._build_const_init(init_node.exprs[0], ir_type, storage, path)
             return self._zero_initializer(ir_type)
 
         try:
@@ -1387,7 +1415,7 @@ class CInitializerLoweringMixin:
                 "initializer is not a compile-time constant"
             ) from exc
 
-    def _flexible_array_initializer(self, init_node, ir_type):
+    def _flexible_array_initializer(self, init_node, ir_type, storage):
         """A static object's initializer when it fills a flexible array member.
 
         A struct ending in ``T name[]`` lowers that member to ``[0 x T]``, so
@@ -1420,10 +1448,10 @@ class CInitializerLoweringMixin:
             return None
         tail_type = ir.ArrayType(tail.element, count)
         values = [
-            self._build_const_init(exprs[index], member_type)
+            self._build_const_init(exprs[index], member_type, storage, (index,))
             for index, member_type in enumerate(members[:-1])
         ]
-        values.append(self._build_const_init(tail_init, tail_type))
+        values.append(self._build_const_init(tail_init, tail_type, storage, (len(members) - 1,)))
         widened = ir.LiteralStructType(
             members[:-1] + [tail_type], packed=getattr(ir_type, "packed", False)
         )
@@ -1437,9 +1465,9 @@ class CInitializerLoweringMixin:
         type and the name's binding keep the declared struct, whose members
         sit at the same offsets.
         """
-        widened = self._flexible_array_initializer(init_node, ir_type)
+        widened = self._flexible_array_initializer(init_node, ir_type, gv)
         if widened is None:
-            gv.initializer = self._build_const_init(init_node, ir_type)
+            gv.initializer = self._build_const_init(init_node, ir_type, gv)
             return
         gv.value_type = widened.type
         gv.initializer = widened

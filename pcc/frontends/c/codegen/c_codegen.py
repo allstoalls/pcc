@@ -6148,6 +6148,8 @@ class CCodeGenerator(
             if self._is_offsetof_callee(callee):
                 offset = self._offsetof_keyword_value(node)
                 return self._tag_unsigned(ir.Constant(int64_t, offset)), None
+            if callee == "__builtin_pcc_initializer_address":
+                raise CodegenError("__builtin_pcc_initializer_address requires a static initializer")
             if callee == "__builtin_types_compatible_p":
                 return ir.Constant(int32_t, self._builtin_types_compatible_value(node)), None
             if callee == "__builtin_va_start":

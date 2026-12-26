@@ -559,10 +559,20 @@ class CDeclarationLoweringMixin:
                 else:
                     init = 0
 
-                if node.init is not None:
-                    if self.in_global:
-                        init_val = self._build_const_init(node.init, ir_type)
-                    else:
+                if self.in_global:
+                    var_addr, write_initializer = self._prepare_file_scope_object(
+                        node.name,
+                        ir_type,
+                        storage=node.storage,
+                        has_initializer=node.init is not None,
+                    )
+                    if var_addr is None:
+                        return None, None
+                    var_ir_type = ir_type
+                    if write_initializer:
+                        self._define_static_initializer(var_addr, node.init, ir_type)
+                else:
+                    if node.init is not None:
                         # SSA promotion: skip alloca for single-def non-escaping scalars.
                         # Inspired by clang's EmitAutoVarAlloca + Graal's PEA.
                         _ssa_promote = not volatile_local and self._should_ssa_promote(node.name)
@@ -576,22 +586,9 @@ class CDeclarationLoweringMixin:
                             init_val = self._codegen_complex_initializer(node.init, ir_type)
                         else:
                             init_val, _ = self.codegen(node.init)
-                else:
-                    init_val = self._zero_initializer(ir_type)
-                    _ssa_promote = False
-                if self.in_global:
-                    var_addr, write_initializer = self._prepare_file_scope_object(
-                        node.name,
-                        ir_type,
-                        storage=node.storage,
-                        has_initializer=node.init is not None,
-                    )
-                    if var_addr is None:
-                        return None, None
-                    var_ir_type = ir_type
-                    if write_initializer:
-                        var_addr.initializer = init_val
-                else:
+                    else:
+                        init_val = self._zero_initializer(ir_type)
+                        _ssa_promote = False
                     if _ssa_promote:
                         # Direct SSA: define as value, no alloca/store
                         init_val = self._implicit_convert(
@@ -770,7 +767,7 @@ class CDeclarationLoweringMixin:
                 if self.in_global:
                     if write_initializer:
                         try:
-                            const_init = self._build_const_init(node.init, var_ir_type)
+                            const_init = self._build_const_init(node.init, var_ir_type, var_addr)
                             str(const_init)
                             var_addr.initializer = const_init
                         except CodegenError:
@@ -941,7 +938,7 @@ class CDeclarationLoweringMixin:
                 if self.in_global:
                     if write_initializer:
                         try:
-                            const_init = self._build_const_init(node.init, var_ir_type)
+                            const_init = self._build_const_init(node.init, var_ir_type, var_addr)
                             str(const_init)
                             var_addr.initializer = const_init
                         except Exception as exc:
