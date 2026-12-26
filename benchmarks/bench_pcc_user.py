@@ -126,6 +126,109 @@ def scenario(script: Path, compiler: Path, root: Path, archive: Path, out: Path,
     }
 
 
+def _cached_program(directory: Path) -> tuple[Path, int, int, str]:
+    files = [p for p in (directory / "scripts").rglob("*") if p.is_file()]
+    if len(files) != 1 or files[0].is_symlink():
+        raise ValueError("expected one cached executable in " + str(directory))
+    path = files[0]
+    state = path.stat()
+    return path, state.st_ino, state.st_mtime_ns, ab.sha256_path(path)
+
+
+def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16, timeout=300):
+    """Alternate two pcc1 builds, a second base and CPython on one script path.
+
+    Each build is (compiler, sealed source directory, runtime). The second
+    base can be its independently compiled, byte-identical fixed point.
+    Time only hits, check parity and file reuse separately. Use the same
+    external process-tree guard as for the single-build CLI.
+    """
+    from scripts import pcc_optimization_trials as trials, perf_host_load as host
+    from scripts.run_pcc_stage1_build import _require_immutable_source
+
+    if set(builds) != set(trials.ARMS) or pairs < 5 or rounds < 1 or timeout <= 0:
+        raise ValueError("need base, trial, control, five pairs and positive rounds and timeout")
+    if os.path.samefile(builds["base"][0], builds["control"][0]):
+        raise ValueError("control requires an independent build")
+    if builds["base"][1:] != builds["control"][1:]:
+        raise ValueError("base and control inputs differ")
+    if ab.sha256_path(builds["base"][0]) != ab.sha256_path(builds["control"][0]):
+        raise ValueError("control differs from the original build")
+    out.mkdir(parents=True)
+    src = out / "src"
+    src.mkdir()
+    program = src / script.name
+    program.write_bytes(script.read_bytes())
+    inputs = {script, program, Path(sys.executable), Path(__file__)}
+    for compiler, root, archive in builds.values():
+        _require_immutable_source(root, ab)
+        inputs.update(ab.build_source_files(root))
+        inputs.update((compiler, archive))
+        check_native_linkage(compiler)
+    identities = {p: ab.sha256_path(p) for p in inputs}
+    commands = {"reference": [sys.executable, "-I", str(program)]}
+    envs = {"reference": environment(out / "reference", *builds["base"][1:], host=False)}
+    _, expected = measure(commands["reference"], envs["reference"], out, "reference", timeout)
+    caches, cold = {}, {}
+    for arm, (compiler, root, archive) in builds.items():
+        envs[arm] = environment(out / arm, root, archive, host=False)
+        commands[arm] = [str(compiler), str(program)]
+        cold[arm], answer = measure(commands[arm], envs[arm], out, arm, timeout)
+        if answer != expected:
+            raise ValueError(f"{arm} produced different output at first compilation")
+        caches[arm] = _cached_program(out / arm)
+        check_native_linkage(caches[arm][0])
+    valid, attempts = [], []
+    deadline = time.monotonic() + timeout
+    while len(valid) < pairs:
+        item = {"preflight": trials._quiet(deadline), "order": [], "rows": {}, "load": []}
+        attempts.append(item)
+        for arm in trials.order("script", len(valid)):
+            samples = []
+            before = host.sample()
+            for repeat in range(rounds):
+                metrics, answer = measure(commands[arm], envs[arm], out,
+                                          f"{len(attempts)}-{arm}-{repeat}", timeout)
+                if answer != expected:
+                    raise ValueError(f"{arm} produced different output on reuse")
+                samples.append(metrics)
+            load = host.window(before, host.sample(), os.cpu_count())
+            if arm != "reference" and _cached_program(out / arm) != caches[arm]:
+                raise ValueError(f"{arm} rebuilt or replaced the executable")
+            item["order"].append(arm)
+            item["load"].append(load)
+            item["rows"][arm] = {
+                "ms": statistics.median(row["elapsed_ns"] for row in samples) / 1e6,
+                "instructions": statistics.median(row["instructions"] for row in samples),
+                "rss": max(row["max_rss_bytes"] for row in samples),
+                "samples": samples,
+            }
+            if load["background_percent"] is None:
+                raise ValueError("missing CPU sample or too few repeats for a 100 ms measurement")
+            if load["background_percent"] > 20:
+                break
+        else:
+            valid.append(item["rows"])
+    if any(ab.sha256_path(p) != digest for p, digest in identities.items()):
+        raise ValueError("measurement inputs changed")
+    report = {
+        "schema": "pcc.cached-script.v1", "pairs": pairs, "rounds": rounds,
+        "source": identities[program], "answer": trials.digest(expected),
+        "builds": {arm: {"compiler": identities[c], "archive": identities[a],
+                         "sources": trials.digest({str(p.relative_to(root)): identities[p]
+                                                  for p in ab.build_source_files(root)}),
+                         "image": caches[arm][3]} for arm, (c, root, a) in builds.items()},
+        "tools": {str(p): identities[p] for p in (Path(sys.executable), Path(__file__))},
+        "host": [sys.platform, os.uname().release, os.uname().machine],
+        "cold": cold, "attempts": attempts,
+        "summary": {k: {**trials._score(valid, k),
+                        "cpython": statistics.median(row["reference"][k] for row in valid)}
+                    for k in ("ms", "instructions", "rss")},
+    }
+    trials._save(out / "report.json", report)
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pcc1", type=Path, required=True)

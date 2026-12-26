@@ -69,3 +69,64 @@ def test_user_costs_keep_routes_separate_and_compare_every_result(tmp_path, monk
 def test_output_mismatch_is_never_a_fast_result(tmp_path, monkeypatch, different):
     with pytest.raises(ValueError, match="different output"):
         _run(tmp_path, monkeypatch, different)
+
+
+@pytest.mark.parametrize("problem", ["", "output", "rebuilt", "reused_control", "missing_load", "changed_input"])
+def test_cached_pairs_use_real_repeats_and_an_independent_control(tmp_path, monkeypatch, problem):
+    from scripts import pcc_optimization_trials as trials, perf_host_load
+
+    script = tmp_path / "run.py"
+    script.write_text("print(42)")
+    builds = {}
+    for arm in trials.ARMS:
+        compiler = tmp_path / arm
+        compiler.write_text("B" if arm == "trial" else "A")
+        family = "trial" if arm == "trial" else "base"
+        root = tmp_path / (family + ".src")
+        root.mkdir(exist_ok=True)
+        archive = tmp_path / (family + ".a")
+        archive.write_text(family)
+        builds[arm] = (compiler, root, archive)
+    if problem == "reused_control":
+        builds["control"] = builds["base"]
+    monkeypatch.setattr(user.ab, "build_source_files", lambda root: [])
+    monkeypatch.setattr("scripts.run_pcc_stage1_build._require_immutable_source", lambda *args: None)
+    monkeypatch.setattr(user, "check_native_linkage", lambda path: [])
+    monkeypatch.setattr(trials, "_quiet", lambda end: [0, 0, 0])
+    monkeypatch.setattr(perf_host_load, "sample", lambda: None)
+    loads = iter([None if problem == "missing_load" else 21] + [1] * 24)
+    monkeypatch.setattr(perf_host_load, "window", lambda *args: {"background_percent": next(loads)})
+
+    programs = set()
+
+    def measure(cmd, env, directory, name, timeout):
+        programs.add(cmd[-1])
+        arm = Path(env["HOME"]).name
+        if arm != "reference":
+            cached = Path(env["PCC_PY_RUN_CACHE_DIR"]) / "hash" / "run"
+            if name == arm:
+                cached.parent.mkdir(parents=True)
+                cached.write_bytes(b"image")
+            elif problem == "rebuilt":
+                cached.write_bytes(b"new image")
+            elif problem == "changed_input":
+                script.write_text("print(43)")
+            elif problem == "output":
+                return {}, ("wrong", "")
+        value = 7 if arm == "trial" else 10
+        return dict(elapsed_ns=value * 1_000_000, instructions=value, max_rss_bytes=2), ("42", "")
+
+    monkeypatch.setattr(user, "measure", measure)
+    if problem:
+        with pytest.raises(ValueError):
+            user.compare_cached(script, builds, tmp_path / "timed", rounds=2)
+        return
+    report = user.compare_cached(script, builds, tmp_path / "timed", rounds=2)
+    assert len(programs) == 1
+    assert len(report["attempts"]) == 6  # discard one busy window
+    assert report["attempts"][0]["order"] == ["control"]
+    assert [item["order"] for item in report["attempts"][1:]] == [trials.order("script", i) for i in range(5)]
+    assert report["summary"]["ms"]["wins"] == 5
+    assert report["summary"]["ms"]["verdict"] == "gain"
+    assert report["summary"]["ms"]["cpython"] == 10
+    assert report["summary"]["rss"]["verdict"] == "inconclusive"
