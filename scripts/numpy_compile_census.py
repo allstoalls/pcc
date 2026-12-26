@@ -9,8 +9,8 @@ It does not import or run NumPy. Supply --cython to regenerate selected Cython
 inputs with a native compiler before emitting their objects.
 
 The compiler is host pcc on CPython, or the native executable that --compiler
-names, such as pcc1. A native compiler gets an environment without programs to
-delegate to. Both compilers must diagnose a call without a prototype in a
+names, such as pcc1. Both compiler commands run with no programs on PATH.
+Both compilers must diagnose a call without a prototype in a
 control unit before the census starts. Both exclude such units from the
 object count.
 
@@ -230,6 +230,10 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
                 "status": "generation-failed", "implicit": [], "error": generated["error"]}
     product = objects / unit["output"]
     product.parent.mkdir(parents=True, exist_ok=True)
+    if product.exists() or product.is_symlink():
+        raise ValueError("compile output already exists: " + str(product))
+    source = Path(unit["source"])
+    source_hash = hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None
     command = [
         *([str(compiler)] if compiler else [sys.executable, "-m", "pcc"]),
         f"--target={target}",
@@ -241,11 +245,11 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
     # No compiler to delegate to: every object here comes from pcc.
     env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1",
                PCC_NO_AUTO_PCC1="1", PCC_DISABLE_PARALLEL="1",
-               PCC_C_WARN_IMPLICIT_DECLARATIONS="1", CC="/nonexistent", CXX="/nonexistent")
+               PCC_C_WARN_IMPLICIT_DECLARATIONS="1", PATH="/nonexistent",
+               PCC_REPO_ROOT=str(ROOT), PCC_SOURCE_ROOT=str(ROOT),
+               CC="/nonexistent", CXX="/nonexistent")
     if compiler:
         env.pop("PYTHONPATH")
-        # Its own headers come from this checkout, not from where it was built.
-        env.update(PATH="/nonexistent", PCC_REPO_ROOT=str(ROOT), PCC_SOURCE_ROOT=str(ROOT))
     try:
         ran = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True,
                              timeout=UNIT_TIMEOUT)
@@ -255,11 +259,17 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
     implicit = sorted({line.removeprefix(IMPLICIT) for line in lines if line.startswith(IMPLICIT)})
     messages = [line for line in lines if line.strip() and not line.startswith(IMPLICIT)]
     product.with_name(product.name + ".log").write_text("\n".join([shlex.join(command), *messages]) + "\n")
-    built = code == 0 and product.is_file()
+    built = code == 0 and product.is_file() and not product.is_symlink() and product.stat().st_size > 0
+    if built and (not source_hash or hashlib.sha256(source.read_bytes()).hexdigest() != source_hash):
+        raise ValueError("source changed during compilation: " + str(source))
+    if code == 0 and not built:
+        messages.append("error: no fresh object from compiler")
     errors = [line for line in messages if re.search("error", line, re.IGNORECASE)] or messages
     return {
         "output": unit["output"], "source": unit["source"],
         "language": unit["language"], "group": unit["group"],
+        "source_sha256": source_hash,
+        "object_sha256": hashlib.sha256(product.read_bytes()).hexdigest() if built else None,
         "status": "failed" if not built else "implicit" if implicit else "object",
         "implicit": implicit,
         "error": "" if built else (errors[-1] if errors else f"pcc exited with {code}"),
@@ -302,7 +312,10 @@ def core_inputs(outputs, rows, directory):
         if compiled[name]["status"] != "object":
             missing.append(name)
         else:
-            objects.append((directory / name).read_bytes())
+            image = (directory / name).read_bytes()
+            if not image or hashlib.sha256(image).hexdigest() != compiled[name].get("object_sha256"):
+                raise ValueError("link input differs from emitted object: " + name)
+            objects.append(image)
     return objects, missing
 
 

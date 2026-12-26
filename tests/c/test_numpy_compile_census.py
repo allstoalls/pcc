@@ -54,9 +54,37 @@ def test_census_separates_objects_implicit_calls_and_failures(recorded_build, tm
     rows = [census.compile_unit(unit, tmp_path / "objects", [], host_target_triple()) for unit in units]
     assert [row["status"] for row in rows] == ["object", "implicit", "failed", "object"], rows
     assert rows[1]["implicit"] == ["no_such_prototype"]
+    for row in rows:
+        assert row["source_sha256"] == hashlib.sha256(Path(row["source"]).read_bytes()).hexdigest()
+        if row["status"] == "failed":
+            assert row["object_sha256"] is None
+        else:
+            data = (tmp_path / "objects" / row["output"]).read_bytes()
+            assert row["object_sha256"] == hashlib.sha256(data).hexdigest()
     assert "missing_name" in rows[2]["error"]
     assert census.summarize(rows) == {
         "core C": {"object": 1, "total": 3}, "other C": {"object": 1, "total": 1}}
+
+
+def test_host_objects_cannot_come_from_a_tool_on_path_or_a_stale_file(recorded_build, tmp_path, monkeypatch):
+    unit = census.read_units(recorded_build, tmp_path)[0]
+    directory = tmp_path / "objects"
+    product = directory / unit["output"]
+
+    def compiler(command, env, **kwargs):
+        assert command[:3] == [sys.executable, "-m", "pcc"]
+        assert env["PATH"] == env["CC"] == env["CXX"] == "/nonexistent"
+        assert env["PYTHONPATH"] == env["PCC_REPO_ROOT"] == env["PCC_SOURCE_ROOT"] == str(census.ROOT)
+        product.write_bytes(b"")
+        return subprocess.CompletedProcess(command, 0, stderr="")
+
+    monkeypatch.setattr(census.subprocess, "run", compiler)
+    row = census.compile_unit(unit, directory, [], host_target_triple())
+    assert row["status"] == "failed" and "no fresh object" in row["error"]
+    product.write_bytes(b"stale object")
+    with pytest.raises(ValueError, match="already exists"):
+        census.compile_unit(unit, directory, [], host_target_triple())
+    assert product.read_bytes() == b"stale object"
 
 
 def test_census_defines_the_requested_macros_in_every_unit(recorded_build, tmp_path):
@@ -192,13 +220,18 @@ def test_core_inputs_follow_the_link_graph_and_never_use_failed_outputs(tmp_path
         ("first", "object"), ("second", "object"), ("other", "object"),
         ("failed", "failed"), ("implicit", "implicit"))]
     for row in rows:
-        (tmp_path / row["output"]).write_bytes(row["output"].encode())
+        data = row["output"].encode()
+        (tmp_path / row["output"]).write_bytes(data)
+        row["object_sha256"] = hashlib.sha256(data).hexdigest()
     inputs = ["second", "implicit", "first", "failed"]
     assert census.core_inputs(inputs, rows, tmp_path) == ([b"second", b"first"], ["implicit", "failed"])
     with pytest.raises(ValueError, match="not measured"):
         census.core_inputs(["absent"], rows, tmp_path)
     with pytest.raises(ValueError, match="duplicate"):
         census.core_inputs(inputs, rows + rows, tmp_path)
+    (tmp_path / "first").write_bytes(b"substitution")
+    with pytest.raises(ValueError, match="differs from emitted object: first"):
+        census.core_inputs(inputs, rows, tmp_path)
 
 
 def test_link_rejects_a_partial_census(recorded_build, tmp_path, capsys):
