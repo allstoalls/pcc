@@ -112,13 +112,17 @@ def test_without_the_second_look_the_proof_fails(tmp_path):
     source = extract_collection_entry.translate(runtime_with(tmp_path, COLLECTOR, GIVES_WAY, ""))
     enters = source.split("def enters")[1].split("\n\n\n")[0]
     assert enters.endswith("return True")
+    with pytest.raises(CheckError, match=r"has type Good\(State\(false, owner, true, .* but Good\(State\(true, owner, true, t"):
+        check_with_facts(source)
+
+
+def check_with_facts(source):
     proof = (PROOF / "collection_entry.py").read_text("utf-8")
     start = proof.index("from pcc.proof.collection_entry_source import (")
     end = proof.index(")\n", start) + 2
     facts = source.split("from pcc.proof.runtime import Bool\n")[1]
     changed = proof[:start] + proof[end:].replace("\n\nclass Process(Data):", facts + "\n\nclass Process(Data):", 1)
-    with pytest.raises(CheckError, match=r"has type Good\(State\(false, owner, true, .* but Good\(State\(true, owner, true, t"):
-        Session()._check_source("<changed>", "changed", changed)
+    Session()._check_source("<changed>", "changed", changed)
 
 
 @pytest.mark.parametrize("name, old, new, fact", [
@@ -130,6 +134,19 @@ def test_without_the_second_look_the_proof_fails(tmp_path):
      "        store_i32(collecting_slot, 0, 0)\n        depth: i64 = pcc_thread_world_release_held()\n", "ends_before_the_world_runs"),
     (COLLECTOR, "    pcc_thread_world_reacquire_held(depth)\n",
      "    store_i32(collecting_slot, 0, 1)\n        pcc_thread_world_reacquire_held(depth)\n", "keeps_it_while_finalizers_run"),
+    (COLLECTOR, '@c_abi_export("pcc_gc_backend0_collect_impl")',
+     'def again():\n    other = global_addr("py_gc_collecting")\n    store_i32(other, 0, 0)\n\n'
+     '@c_abi_export("pcc_gc_backend0_collect_impl")', "nobody_else_writes"),
+    (COLLECTOR, "    store_i32(collecting_slot, 0, 1)\n",
+     "    store_i32(collecting_slot, 0, 1)\n    pcc_resume_world()\n", "ends_before_the_world_runs"),
+    (COLLECTOR, "    store_i32(collecting_slot, 0, 1)\n",
+     "    store_i32(collecting_slot, 0, 1)\n    slot = collecting_slot\n    store_i32(slot, 0, 0)\n",
+     "ends_before_the_world_runs"),
+    (COLLECTOR, "    pcc_resume_world()\n    # Private metadata",
+     "    # Private metadata", "ends_before_the_world_runs"),
+    (COLLECTOR, "        pcc_thread_world_reacquire_held(depth)\n",
+     "        if user_code:\n            pcc_thread_world_reacquire_held(depth)\n", "keeps_it_while_finalizers_run"),
+    ("freestanding_gc_state.py", 'define_global_i32("py_gc_collecting", 0)', "", "nobody_else_writes"),
     ("py_gc_backend.py", "__pcc_runtime_port__ = True\n",
      '__pcc_runtime_port__ = True\n\n\ndef again():\n    store_i32(global_addr("py_gc_collecting"), 0, 0)\n', "nobody_else_writes"),
 ])
@@ -137,3 +154,5 @@ def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, name, old, ne
     text = extract_collection_entry.translate(runtime_with(tmp_path, name, old, new))
     body = text.split(f"def {fact}() -> Bool:")[1].split("def ")[0]
     assert body.rstrip().endswith("return False")
+    with pytest.raises(CheckError):
+        check_with_facts(text)

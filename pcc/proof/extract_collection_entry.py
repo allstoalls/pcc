@@ -38,31 +38,88 @@ def plain(statement):
     return ast.unparse(statement)
 
 
-def blocks(body):
-    yield body
-    for statement in body:
-        for name in ("body", "orelse", "finalbody"):
-            inner = getattr(statement, name, None)
-            if inner:
-                yield from blocks(inner)
+# The two short exits and the successful exit all clear ownership while
+# stopped and only then resume. The only other window is the finalizer block.
+FINISH = [
+    "_finish_subset()", ENDS,
+    "pcc_gc_tracked_dematerialize(materialization_owned)",
+    "pcc_gc_default_table_unlock()",
+    "pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())",
+    RESUME,
+]
+FINALIZERS = [
+    "pcc_gc_default_table_unlock()", OPENS,
+    "if weak_callbacks > 0:\n    py_weakref_run_queued_callbacks(pending_cell, 1)",
+    "_maybe_finalize_unreachable(unreachable, count)", CLOSES,
+    "pcc_gc_default_table_lock()", "finalized = 1",
+]
+PROTOCOL_NAMES = {
+    "collecting_slot", "pcc_resume_world", "pcc_stop_the_world",
+    "pcc_thread_world_release_held", "pcc_thread_world_reacquire_held",
+}
 
 
-def ends_before_the_world_runs(body):
-    """Each store of 0 is followed in its block by the resume, with no return, stop or store of 1 between."""
-    found = 0
-    for block in blocks(body):
-        texts = [plain(statement) for statement in block]
-        for place, text in enumerate(texts):
-            if text != ENDS:
+def touches_protocol(statement):
+    """Include returns, nested calls and taking an alias of a protected name."""
+    return any(isinstance(node, ast.Return) or isinstance(node, ast.Name) and node.id in PROTOCOL_NAMES
+               for node in ast.walk(statement))
+
+
+def collection_paths(body):
+    """Check the exits after the initial store and the single optional handoff."""
+    if not body or plain(body[-1]) != "return collected":
+        return False, False
+    finished = False
+    windows = 0
+    exits_valid = True
+    position = 0
+    while position < len(body) - 1:
+        statement = body[position]
+        if not finished and plain(statement) == FINISH[0]:
+            if [plain(s) for s in body[position:position + len(FINISH)]] != FINISH:
+                exits_valid = False
+            else:
+                finished = True
+                position += len(FINISH)
                 continue
-            found += 1
-            rest = texts[place + 1:]
-            if RESUME not in rest:
+        if not finished and isinstance(statement, ast.If) and not statement.orelse and not touches_protocol(statement.test):
+            steps = [plain(s) for s in statement.body]
+            if steps == FINALIZERS:
+                windows += 1
+                position += 1
+                continue
+            if steps == FINISH + ["return 0"]:
+                position += 1
+                continue
+        if touches_protocol(statement):
+            exits_valid = False
+        position += 1
+    return finished and exits_valid, windows == 1
+
+
+def only_known_addresses(trees, binding):
+    """Account for every literal reference, including in the collector file.
+
+    Only the binding in _collect may keep the address. Everywhere else the
+    address must be consumed by a read, or the name must declare the word.
+    """
+    definition = f"define_global_i32('{WORD}', 0)"
+    state = trees.get("freestanding_gc_state.py")
+    if state is None or sum(plain(s) == definition for s in state.body) != 1:
+        return False
+    if binding is None or plain(binding) != SLOT:
+        return False
+    allowed = {binding.value.args[0]}
+    allowed.update(s.value.args[0] for s in state.body if plain(s) == definition)
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load_i32"
+                    and node.args and isinstance(node.args[0], ast.Call)
+                    and plain(node) == f"load_i32(global_addr('{WORD}'), 0)"):
+                allowed.add(node.args[0].args[0])
+            if isinstance(node, ast.Constant) and node.value == WORD and node not in allowed:
                 return False
-            between = rest[:rest.index(RESUME)]
-            if any(mark in line for line in between for mark in ("return", "pcc_stop_the_world", "collecting_slot", "world_release")):
-                return False
-    return found > 0
+    return True
 
 
 def translate(root=RUNTIME):
@@ -82,32 +139,8 @@ def translate(root=RUNTIME):
     gives_way = stopped >= 0 and texts[stopped + 1:stopped + 2] == [GIVES_WAY]
     after = texts[stopped + 1 + gives_way:begin] if begin > stopped >= 0 else ["?"]
     begins_stopped = stops_first and after == [TIME, "pcc_gc_reclaim_retired_index_tables()", "pcc_gc_default_table_lock()"]
-    source = ast.unparse(collect)
-    one_window = source.count(OPENS) == 1 and source.count(CLOSES) == 1 and source.count("world_release") == 1
-    window = source[source.find(OPENS):source.find(CLOSES)]
-    quiet_window = one_window and "collecting_slot" not in window and WORD not in window
-    marks = [
-        plain(node) for node in ast.walk(collect)
-        if isinstance(node, (ast.Compare, ast.Call, ast.Assign)) and "collecting_slot" in plain(node) and len(plain(node)) < 60
-    ]
-    known = {SLOT, READ, "load_i32(collecting_slot, 0)", BEGINS, ENDS}
-    ends = ends_before_the_world_runs(body) and set(marks) <= known
-    others = True
-    for name, tree in trees.items():
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or f"'{WORD}'" not in plain(node):
-                continue
-            text = plain(node)
-            reads = text in (f"global_addr('{WORD}')", f"load_i32(global_addr('{WORD}'), 0)")
-            others = others and (reads or text == f"define_global_i32('{WORD}', 0)")
-        for node in ast.walk(tree):
-            stores = isinstance(node, ast.Call) and plain(node.func).startswith(("store", "atomic_store", "atomic_rmw", "atomic_cas"))
-            if stores and f"'{WORD}'" in plain(node):
-                others = False
-        if name != SOURCE and any(
-            isinstance(node, ast.Assign) and plain(node.value) == f"global_addr('{WORD}')" for node in ast.walk(tree)
-        ):
-            others = False
+    ends, quiet_window = collection_paths(body[begin + 1:]) if begin >= 0 else (False, False)
+    others = only_known_addresses(trees, body[0] if body else None)
     parts = [HEADER, ENTERS.format(answer="not collecting" if gives_way else "True")]
     for title, text, value in (
         ("begins_with_the_world_stopped", "The word becomes 1 in the stop that the thread has just made.", begins_stopped),
