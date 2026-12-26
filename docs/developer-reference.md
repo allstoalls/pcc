@@ -341,6 +341,49 @@ script run cache because its source walk can omit an external provider.
 
 ### NumPy and other packages
 
+#### Configured scalar builds of NumPy 2.4.4
+
+On macOS arm64 with compiler sources at `83320f3b2`, pcc0 and pcc1 each
+built [Cython 3.2.4 from source](https://github.com/allstoalls/pcc/issues/246).
+The two native executables matched byte for byte. Each driver also built the
+[Meson CPU renderer](../scripts/numpy_meson_renderer.py),
+[Tempita driver](../scripts/numpy_cython_inputs.py) and
+[source template processor](../scripts/numpy_source_templates.py).
+Each [scalar build](https://github.com/allstoalls/pcc/issues/265)
+regenerated the CPU header, [two Tempita files](https://github.com/allstoalls/pcc/issues/264),
+nine Cython C files and 77 destinations from 38 C and C++ templates.
+The [independent comparison](../scripts/numpy_census_parity.py)
+checked 199 Cython dependency entries per build. All
+[177 objects](cpp-frontend.md#numpy-scalar-compilation) and
+[19 extensions](https://github.com/allstoalls/pcc/issues/239)
+matched byte for byte.
+
+Each compiler's own site passed [import](../tests/integration/test_numpy_l4_pcc1_gate.py),
+the [array and polynomial fit program](../tests/integration/test_numpy_l5_pcc1_gate.py),
+[99 lines of reference output](../tests/integration/test_numpy_behavior_gate.py)
+and [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_checks.py)
+without libpython. The array program also passed a reference-count audit
+covering [static objects](https://github.com/allstoalls/pcc/issues/243)
+and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
+A clean build still needs the [C API and ufunc generators](https://github.com/allstoalls/pcc/issues/267),
+[native build information](https://github.com/allstoalls/pcc/issues/268),
+per-source dispatch headers and configuration without a prior Meson build.
+
+On Linux x86-64, the independent source check covers stock inputs, translation
+unit flags, public configuration, API and template outputs. The private
+configuration and runtime from a matching Stage1 build are required for object
+checks. Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974)
+at `5c2884209`. Host pcc [compiled `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067)
+at `e29b75987`. Repeat both with native pcc1 and test the installed package.
+
+Retain the [earlier results](https://github.com/allstoalls/pcc/blob/249260e48b4d647595fd15100d8aab6256910277/docs/status.md#L104-L170)
+as regression checks, including [real optimizer replay](../tests/integration/test_numpy_optimizer_parity.py),
+[bytearray growth](../tests/python/test_bytearray_alias_growth.py), [reversal](../tests/python/test_bytearray_reverse.py),
+[exception exports](../tests/python/test_capi_exception_exports.py),
+[handled exceptions](../tests/python/test_capi_set_handled_exception.py),
+[Unicode predicates](../tests/python/test_str_unicode_predicates.py) and
+[complex math](../tests/c/test_owned_linux_x87_complex.py).
+
 #### Native application checks with NumPy 2.4.4
 
 On macOS arm64 at `b967a4097`, pcc0 and native pcc1 each compiled two
@@ -715,8 +758,8 @@ gtimeout 1980s uv run --frozen python -m pytest -x -v -m integration \
   "tests/integration/test_numpy_upstream_checks.py::test_compiled_numpy_runs_its_own_tests[$arm]"
 ```
 
-Repeat with fresh Cython and Meson outputs, then run the full upstream
-test suite on each package.
+Repeat without a prior Meson build, then run the full upstream test suite
+on each package.
 
 At `fd4ce8479`, the owned linker had 129 of Meson's 136 objects for
 `_multiarray_umath` on macOS arm64. The other successful core object belongs

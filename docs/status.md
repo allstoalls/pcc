@@ -101,73 +101,19 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    exercise the public CLI, including native pcc1. Coordinate shared Go/Java
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).
-5. **P0, NumPy and the value model.** Run the [object census](../scripts/numpy_compile_census.py) with both compilers.
-   The independent Linux CI check proves the pinned stock source, TU flags, public
-   config, API and template outputs only. It does not compile target objects
-   without private config. When Linux Stage1 is scheduled, its same-run bundle
-   supplies the owned runtime for the strict host `alloc.c` and `halffloat.cpp`
-   object checks and native `alloc.c` check. Neither job qualifies the package.
-   On macOS arm64 at `3ffebf30f`, pcc0 and pcc1 each compiled
-   [177/177 scalar inputs](cpp-frontend.md#numpy-scalar-compilation) and
-   [linked all 19 extensions](developer-reference.md#numpy-and-other-packages)
-   from the same configured sources. Every object and library pair matched
-   byte for byte. The pcc0 run at `d61341660` produced the same bytes. Each
-   [array and polynomial fit](../tests/integration/test_numpy_l5_pcc1_gate.py)
-   program loaded its own core and linear algebra libraries without libpython.
-   This covers [native linking](https://github.com/allstoalls/pcc/issues/239).
-   Both builds reused Meson's generated inputs and passed
-   [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_checks.py).
-   With compiler sources at `34f505a52`, both drivers built and ran NumPy 2.4.4's
-   [vendored Meson renderer](../scripts/numpy_meson_renderer.py) on macOS arm64.
-   They reproduced the stock scalar CPU header and independently regenerated
-   all nine configured Cython outputs. The [product comparison](../scripts/numpy_census_parity.py)
-   verified matching headers, generated C, 177 objects and 19 libraries.
-   The remaining configured inputs still require an existing Meson directory.
-   On macOS arm64, pcc0 built Cython 3.2.4 from source after the
-   [class binding fix](https://github.com/allstoalls/pcc/issues/246). All nine regenerated C files
-   matched the independent reference. pcc0 compiled 177 objects and linked all 19 extensions.
-   The array and polynomial fit program passed with [static objects](https://github.com/allstoalls/pcc/issues/243)
-   and [native capsule callbacks](https://github.com/allstoalls/pcc/issues/245) under the
-   reference-count audit. Repeat with pcc1. Run the [application comparison](../tests/integration/test_numpy_behavior_gate.py)
-   with each compiler's own site, expand the upstream tests and replace the existing Meson configuration.
-   The [exception export check](../tests/python/test_capi_exception_exports.py)
-   verifies the identity of all 38 declared exceptions after `a96a111a0`.
-   On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
-   Host pcc [compiles `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067) at `e29b75987`. The runtime has the float and `long double`
-   [complex functions](../tests/c/test_owned_linux_x87_complex.py) that NumPy needs on Linux x86-64. Stage1 has yet to compile `halffloat.cpp` [#217](https://github.com/allstoalls/pcc/issues/217).
-   Repeat the [warning and mutex checks](https://github.com/allstoalls/pcc/issues/215) with NumPy itself.
-   Run [Cython then Meson](https://github.com/allstoalls/pcc/issues/216) without pre-generated C,
-   and repeat the census and [generators](../tests/python/test_native_numpy_code_generators.py) with current Stage1.
-   Cython's string encoder saves both bytearray mutators before writing escaped bytes.
-   The [alias and export check](../tests/python/test_bytearray_alias_growth.py) covers the
-   receiver across growth, self-copy, active views and retirement. Cython also reverses
-   its digit buffer. The [reversal check](../tests/python/test_bytearray_reverse.py)
-   compares the saved method, descriptor and an exported view with CPython.
-   Compare generated C against the configured upstream Cython jobs separately.
-   On macOS arm64, pcc0 and pcc1 separately built Cython 3.2.4 and reproduced
-   all nine configured NumPy 2.4.4 random-module outputs byte for byte.
-   The [Cython checks](developer-reference.md#numpy-and-other-packages)
-   at `9d3418272` produced byte-identical executables and nine byte-identical
-   object pairs, including `_bounded_integers`. Both compilers passed the
-   missing-prototype control. The [real optimizer replay](../tests/integration/test_numpy_optimizer_parity.py)
-   at `9d3418272` verifies all three Meson uses of `python_xerbla.c`.
-   Both compilers completed all 81 passes, including two loop rotations,
-   with identical IR, symbol metadata and object bytes.
-   Cython also restores caught exceptions independently of the pending C error.
-   The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
-   replacement, clearing, generator suspension and propagation through finally with
-   [CPython's exception API](https://docs.python.org/3.15/c-api/exceptions.html#c.PyErr_SetHandledException).
-   Both pcc0 and pcc1 must build and link all extensions from source independently, without
-   Clang, prebuilt extensions or libpython, [import NumPy](https://github.com/allstoalls/pcc/issues/155)
-   and pass its own tests. Only the pcc0 host and separate reference may use CPython.
-   Keep [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182).
-   `Py_UNICODE_IS*` agrees with CPython for every code point. The runtime uses Unicode properties for
-   `str.isspace()` and [eight other `str` predicates](../tests/python/test_str_unicode_predicates.py).
-   The corresponding `bytes` and `bytearray` methods use ASCII rules.
-   **PyTorch has the same acceptance as NumPy.** pcc1 builds the unmodified 2.16.0 sources, links, imports
-   `torch` and passes PyTorch's own CPU tests; pcc0 may come first. Host pcc0 compiles
-   [12 of the 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census) at `d36bb8f02`. Next are
-   `<bit>`, `<ranges>`, `<chrono>`, the number conversions of `<string>` and `<iostream>`, which stop 57 of them.
+5. **P0, NumPy and the value model.** Both pcc0 and pcc1 must independently build and link unmodified
+   NumPy from source, [import it](https://github.com/allstoalls/pcc/issues/155) and pass its own tests.
+   No Clang, prebuilt extensions or libpython. Only the pcc0 host and separate reference may use CPython.
+   The [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) at compiler revision
+   `83320f3b2` match on 177 objects and 19 extensions, 99 output lines and nine upstream tests.
+   Replace remaining generated inputs and the Meson build plan. Repeat the [census](../scripts/numpy_compile_census.py)
+   and application checks on both sites. Linux needs native [halffloat.cpp](https://github.com/allstoalls/pcc/issues/217),
+   [generator](https://github.com/allstoalls/pcc/issues/216) and [package](https://github.com/allstoalls/pcc/issues/215) checks.
+   Preserve [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182),
+   exception identity, Unicode properties for strings and ASCII predicates for bytes and bytearrays.
+   **PyTorch has the same acceptance as NumPy.** pcc1 must build the unmodified 2.16.0 sources, link, import
+   `torch` and pass PyTorch's CPU tests. Host pcc0 compiles [12 of 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census)
+   at `d36bb8f02`. Next are `<bit>`, `<ranges>`, `<chrono>`, `<string>` number conversions and `<iostream>` (57 blocked).
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit
