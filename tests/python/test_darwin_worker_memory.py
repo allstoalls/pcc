@@ -284,3 +284,65 @@ main()
     assert 2 <= codegen <= 4 and codegen <= exports <= 10
     if memory > 12 * 1024**3:
         assert codegen >= 3 and exports == 10
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",))
+@pytest.mark.parametrize("regular", [4, 16, 64])
+def test_ordinary_pcc1_keeps_all_mixed_size_workers(tmp_path, pcc_runtime_archive, regular):
+    import json
+    import sys
+
+    from scripts.verify_nolibpython import check_native_linkage
+
+    compiler = Path(os.environ["PCC1_BINARY"]).resolve(strict=True)
+    check_native_linkage(compiler)
+    src = tmp_path / "src"
+    src.mkdir()
+    calls, imports = [], []
+    for i in range(regular):
+        (src / f"part{i}.py").write_text(f"def adjust(x): return x + {i}\n")
+        imports.append(f"from part{i} import adjust as step{i}")
+        calls.append(f"    x = step{i}(x)")
+    program = src / "main.py"
+    program.write_text("\n".join([
+        *imports, "def main():", "    x = 42", *calls, "    print(x)", "main()",
+    ]) + "\n" + "# large source for worker admission\n" * 6500)
+    expected = subprocess.check_output(
+        [sys.executable, "-B", "-s", "-S", "-E", str(program)], cwd=src, timeout=10,
+    )
+    assert expected == f"{42 + sum(range(regular))}\n".encode()
+    image = tmp_path / "example"
+    profile = tmp_path / "profile.json"
+    root = str(Path(__file__).resolve().parents[2])
+    env = {
+        "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "PATH": "/nonexistent",
+        "PCC_RUNTIME_ARCHIVE": str(pcc_runtime_archive), "PCC_SOURCE_ROOT": root,
+        "PCC_REPO_ROOT": root, "PCC_HOST_PYTHON": "/nonexistent", "PCC_HOST_PCC": "/nonexistent",
+    }
+    result = subprocess.run(
+        [str(compiler), "--profile-json", str(profile), str(program), "-o", str(image)],
+        cwd=tmp_path, capture_output=True, timeout=90, env=env,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    check_native_linkage(image)
+    assert subprocess.check_output([str(image)], env=env, cwd=tmp_path, timeout=10) == expected
+    report = json.loads(profile.read_text())
+    counts = report["counters"]
+    assert counts["multi_files"] == regular + 1
+    assert counts["multi_frontend_codegen_oversized_chunks"] == 1
+    assert counts["multi_frontend_codegen_oversized_jobs"] == 1
+    assert counts["multi_direct_ir_text_bytes"] == 0
+    handoff = counts["multi_frontend_codegen_oversized_assembly_handoff"]
+    assert handoff == counts.get("multi_direct_assembly_modules", 0)
+    assert counts["multi_direct_native_object_modules"] + handoff == regular + 1
+    phases = report["phase_totals_ms"]
+    if "multi_frontend_codegen_weighted_workers" in phases:
+        assert 3 <= counts["multi_frontend_codegen_safe_jobs"] <= 4
+        assert handoff == 0
+        assert "multi_frontend_codegen_oversized_workers" not in phases
+        assert "multi_frontend_codegen_safe_workers" not in phases
+    else:
+        # Low-memory runs keep both serial and fixed-width groups.
+        assert "multi_frontend_codegen_oversized_workers" in phases
+        assert "multi_frontend_codegen_safe_workers" in phases
