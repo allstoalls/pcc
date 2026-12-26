@@ -3257,6 +3257,10 @@ def py_class_own_attribute(cls, name):
             return found
     method = _own_method(cls, name)
     if ptr_is_null(method) == 0:
+        # The table also dispatches native callbacks. Only an object can
+        # supply an owned Python attribute or a Python-defined C slot.
+        if not _ptr_can_have_header(method):
+            return null()
         py_incref(method)
         return method
     if ptr_eq(cls, _object_root()) != 0:
@@ -4213,8 +4217,9 @@ def _class_new_lookup(cls) -> c_ptr:
                 method_name = load_ptr(methods, offset + PYCLASSMETHOD_NAME_OFFSET)
                 if _strs_eq(method_name, cstr("__new__")) != 0:
                     value = load_ptr(methods, offset + PYCLASSMETHOD_FUNC_OFFSET)
-                    py_incref(value)
-                    return _class_new_return_value(value, key)
+                    if _ptr_can_have_header(value):
+                        py_incref(value)
+                        return _class_new_return_value(value, key)
                 j = j + 1
             if _has_cached_new(owner) != 0:
                 py_decref(key)
@@ -4535,6 +4540,8 @@ def _class_getattr_found(cls, name):
         # __name__ and __mro__ are made for each reading; the others belong
         # to the class.
         if _cstr_is_dunder_name(name) == 0 and _cstr_is_dunder_mro(name) == 0:
+            if not _ptr_can_have_header(method):
+                return null()
             py_incref(method)
         return method
     if py_err_occurred() == 0 and py_class_derives_type(cls) != 0:
@@ -6670,9 +6677,8 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, gene
     if ptr_is_null(method) == 0:
         # Method tables may hold raw entry points; only function objects are
         # recorded, so a cached method is always safe to call directly.
-        if _ptr_can_have_header(method) and load_i32(
-            method, PYOBJECTHEADER_TYPE_TAG_OFFSET
-        ) == PY_TYPE_FUNC:
+        managed = _ptr_can_have_header(method)
+        if managed and load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
             if _function_binds_instance(method) == 0:
                 py_incref(method)
                 return method
@@ -6684,7 +6690,10 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, gene
                 py_incref(method)
                 store_ptr(out_self, 0, inst)
                 return method
-        return py_instance_bind_method(method, inst, name)
+        # A native destructor has a void ABI and no Python method object.
+        # It is private to finalization, even on an otherwise public type.
+        if managed or _strs_eq(name, cstr("__del__")) == 0:
+            return py_instance_bind_method(method, inst, name)
     # dict-subclass inherited method fallback (get / keys / values / items /
     # pop / setdefault / clear). User methods/attrs above win; this only fires
     # for names the user class did not define (PY_FLAG_CLASS_DICT_SUBCLASS).

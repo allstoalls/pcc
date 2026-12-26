@@ -4263,7 +4263,7 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
     if ptr_is_null(method) != 0 or ptr_eq(method, code) != 0:
         # A compiled staticmethod's or classmethod's table entry is its body.
         return method
-    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+    if not _ptr_can_have_header(method) or load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return null()
     if ptr_eq(receiver, start_cls) != 0 or _function_binds_instance(method) == 0:
         return null()

@@ -1,7 +1,7 @@
 """pcc-Python owners for the no-libpython C-API capsule surface.
 
 Replaces the PyCapsule_* block of the removed py_capi_shim.c.  A capsule is a pcc
-instance of a lazily-created ``capsule`` class carrying four attributes:
+instance of a lazily-created ``PyCapsule`` class carrying four attributes:
 __pcc_capsule_pointer__, __pcc_capsule_name__, __pcc_capsule_context__,
 __pcc_capsule_destructor__.  The destructor is a raw function address stored
 as a void-pointer int and invoked through a fixed-signature indirect call.
@@ -153,7 +153,7 @@ def _capsule_class() -> c_ptr:
         3 * C_POINTER_SIZE,
         global_addr("pcc_capi_capsule_field_destructor"),
     )
-    cls = py_class_new_builtin(cstr("capsule"), null(), 0, names, 4)
+    cls = py_class_new_builtin(cstr("PyCapsule"), null(), 0, names, 4)
     if not ptr_is_null(cls):
         py_class_add_method(
             cls, cstr("__del__"), function_addr("pcc_capi_capsule_del_runtime")

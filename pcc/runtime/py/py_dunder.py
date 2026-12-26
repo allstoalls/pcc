@@ -24,7 +24,6 @@ from pcc.unsafe import (
     atomic_rmw_i32,
     atomic_rmw_i64,
     call_void_ptr1,
-    call_ptr1,
     cstr,
     free,
     global_addr,
@@ -98,6 +97,8 @@ py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
 py_gen_finalize = extern("py_gen_finalize", (c_ptr,), c_void)
 py_gen_finalize_pending = extern("py_gen_finalize_pending", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
@@ -154,49 +155,26 @@ def _dunder_require_result(result, helper_name, message):
     return result
 
 
-def _call_user_unary_method(func, self_obj):
-    # A NULL lookup is a deliberate "dunder not defined" sentinel.  Any NULL
-    # after selecting a method is an error result.
-    if ptr_is_null(func):
-        return null()
-    if is_tagged_int(func):
-        return call_ptr1(func, self_obj)
-    if load_i32(func, 8) == PY_TYPE_FUNC:  # PY_TYPE_FUNC
-        args = py_tuple_new(1)
-        if ptr_is_null(args):
-            return _dunder_require_result(
-                null(),
-                cstr("py_tuple_new"),
-                cstr("user dunder argument tuple allocation failed"),
-            )
-        py_tuple_set_item(args, 0, self_obj)
-        out = py_func_call(func, args)
-        _dunder_require_result(
-            out,
-            cstr("user dunder call"),
-            cstr("user dunder callback returned NULL without an exception"),
-        )
-        py_decref(args)
-        return out
-    return _dunder_require_result(
-        call_ptr1(func, self_obj),
-        cstr("user dunder call"),
-        cstr("user dunder callback returned NULL without an exception"),
-    )
-
-
-def _call_user_unary_method_void(func, self_obj) -> None:
-    if ptr_is_null(func):
-        return
-    if is_tagged_int(func):
+def _call_user_unary_method_void(func, self_obj, managed: int) -> None:
+    # Dispatch a code address without ever treating instructions as a header.
+    if managed == 0:
         call_void_ptr1(func, self_obj)
         return
-    if load_i32(func, 8) == PY_TYPE_FUNC:  # PY_TYPE_FUNC
-        result = _call_user_unary_method(func, self_obj)
-        if ptr_is_null(result) == 0:
-            py_decref(result)
+    args = py_tuple_new(1)
+    if ptr_is_null(args):
+        _dunder_require_result(null(), cstr("py_tuple_new"),
+                               cstr("user dunder argument tuple allocation failed"))
         return
-    call_void_ptr1(func, self_obj)
+    py_tuple_set_item(args, 0, self_obj)
+    if load_i32(func, 8) == PY_TYPE_FUNC:
+        result = py_func_call(func, args)
+    else:
+        result = py_obj_call(func, args, null())
+    _dunder_require_result(result, cstr("user dunder call"),
+                           cstr("user dunder callback returned NULL without an exception"))
+    py_decref(args)
+    if ptr_is_null(result) == 0:
+        py_decref(result)
 
 
 def _tagged_int_to_str_obj(o):
@@ -768,12 +746,14 @@ def py_user_del_dispatch(o) -> None:
         py_tls_exc_set(null())
     pcc_diagnostics_runtime_log_event_code(5, 2, tag, 0, o)
     atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
-    shown = func  # the finalizer can take itself out of the class
-    if is_tagged_int(func) != 0 or load_i32(func, 8) != PY_TYPE_FUNC:
-        shown = null()  # an entry of native code
-    else:
+    # Keep a Python finalizer alive even if it removes itself. Native
+    # callbacks are code addresses and have neither a header nor a count.
+    managed: int = pcc_gc_pointer_is_managed(func)
+    shown = null()
+    if managed != 0:
+        shown = func
         py_incref(shown)
-    _call_user_unary_method_void(func, o)
+    _call_user_unary_method_void(func, o, managed)
     pcc_diagnostics_runtime_log_event_code(5, 3, tag, 0, o)
     py_err_report_unraisable(cstr("Exception ignored while calling deallocator"), shown)
     if ptr_is_null(shown) == 0:

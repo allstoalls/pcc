@@ -76,6 +76,7 @@ class FinalizerModel:
             pcc_capi_is_cext_type_tag=lambda tag: 0,
             _load_instance_cls=lambda value: self.load(value, 16),
             py_class_lookup=lambda cls, name: 3000,
+            pcc_gc_pointer_is_managed=lambda obj: int(obj in self.nodes),
             pcc_class_lacks_special=lambda cls, which: 0,
             pcc_refcount_incref=lambda value: self.ref(value, 1),
             pcc_refcount_decref=lambda value: self.ref(value, -1),
@@ -167,7 +168,8 @@ class FinalizerModel:
         assert self.load(1000, 0) > 0
         assert not self.load(1000, 12) & TERMINAL
 
-    def callback(self, func, value):
+    def callback(self, func, value, managed):
+        assert managed == (func in self.nodes)
         assert self.depth == 0 and self.pending == 0
         if self.saved_pending:
             assert self.load(self.saved_pending, 0) == 1
@@ -205,6 +207,29 @@ def test_actual_finalizer_body_preserves_owner_flags_and_exception(provenance_pr
         assert m.load(4000, 0) == 1 and m.load(4000, 12) & 64
     m.ns['py_user_del_dispatch'](1000)
     assert m.calls == 1
+
+
+@pytest.mark.parametrize("managed", (False, True))
+def test_finalizer_never_reads_or_retains_machine_code(managed):
+    m = FinalizerModel()
+    if managed:
+        m.nodes[3000] = 13000
+        m.store(3000, 0, 1)
+    reads = m.ns["load_i32"]
+    reports = []
+
+    def checked_read(ptr, offset):
+        assert ptr != 3000, "dispatch must classify the address before any header access"
+        return reads(ptr, offset)
+
+    def report(text, value):
+        reports.append((value, m.load(3000, 0)))
+        m.set_exception(0)
+
+    m.ns.update(load_i32=checked_read, py_err_report_unraisable=report)
+    m.ns["py_user_del_dispatch"](1000)
+    assert reports == ([(3000, 2)] if managed else [(0, 0)])
+    assert m.load(3000, 0) == int(managed) and m.calls == 1
 
 
 @pytest.mark.parametrize('provenance_probe, expected', [(0, 0), (2, -1)])
