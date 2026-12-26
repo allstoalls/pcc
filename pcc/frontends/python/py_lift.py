@@ -367,6 +367,7 @@ class _Lifter:
         # lifted, innermost last. Annotations resolve machine-lane markers
         # through them (marker_binding).
         self.marker_scopes: list = []
+        self.type_checking_guards: list = []
         # What the imports bind of typing and dataclasses, the module's own
         # classes, and the scope depth of each dataclass body being lifted.
         self.dataclass_imports = DataclassImports()
@@ -404,6 +405,8 @@ class _Lifter:
         scope_bindings(owner.body, bindings, declared)
         for name in owner.expression_bindings:
             _bind_marker_name(bindings, name, "")
+        if isinstance(owner, pp._Module):
+            self.type_checking_guards = _mark_type_checking_declarations(owner, bindings)
         # The names it declares global; None for the module, whose own are.
         global_names = None if isinstance(owner, pp._Module) else set()
         for name, is_global in declared:
@@ -675,10 +678,18 @@ class _Lifter:
         )
 
     def _s_If(self, s: pp._If) -> pa.If:
+        # Keep evaluating the guard and its else. A declaration in the
+        # static-only suite cannot rebind a runtime class of the same name.
+        body = s.body
+        if self.type_checking_guards and len(self.marker_scopes) == 1:
+            for guard in self.type_checking_guards:
+                if guard is s:
+                    body = ()
+                    break
         return pa.If(
             self._span(s.line),
             self.lift_expr(s.cond),
-            self._lift_stmt_list(s.body),
+            self._lift_stmt_list(body),
             self._lift_stmt_list(s.else_body),
         )
 
@@ -1896,6 +1907,9 @@ _TYPE_ALIAS_BINDING = "type alias"
 # The marker_binding value of a name imported from a module that defines the
 # typing forms. ``List`` bound to anything else is the program's own name.
 _TYPING_BINDING = "typing"
+_TYPING_PACKAGE = "typing package"
+_TYPE_CHECKING = "typing.TYPE_CHECKING"
+_TYPE_ONLY = "type checking only"
 _TYPING_MODULES = ("typing", "typing_extensions", "collections", "collections.abc", "types")
 # The marker_binding values of the module abc and of its abstractmethod.
 _ABC_BINDING = "abc"
@@ -1977,12 +1991,16 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
             for module, alias in s.names:
                 if alias:
                     value = _PCC_PACKAGE_BINDING if module == "pcc" else ""
+                    if module == "typing":
+                        value = _TYPING_PACKAGE
                     if module == "abc":
                         value = _ABC_BINDING
                     _bind_marker_name(bindings, alias, value)
                 else:
                     top = module.split(".")[0]
                     value = _PCC_PACKAGE_BINDING if top == "pcc" else ""
+                    if top == "typing":
+                        value = _TYPING_PACKAGE
                     if top == "abc":
                         value = _ABC_BINDING
                     _bind_marker_name(bindings, top, value)
@@ -1993,6 +2011,8 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
                 value = ""
                 if not s.level and s.module == "pcc" and name in _MACHINE_LANE_NAMES:
                     value = name
+                elif not s.level and s.module == "typing" and name == "TYPE_CHECKING":
+                    value = _TYPE_CHECKING
                 elif not s.level and s.module in _TYPING_MODULES:
                     value = _TYPING_BINDING
                 elif not s.level and s.module == "abc" and name == "abstractmethod":
@@ -2023,6 +2043,59 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
                 declared.append((name, isinstance(s, pp._Global)))
 
 
+def _mark_type_checking_declarations(module, bindings: dict) -> list:
+    """Identify module-level typing.TYPE_CHECKING suites in both lifts.
+
+    Require a direct import before the guard and an unambiguous binding
+    throughout the scope. Live declarations win, including the else suite.
+    The original annotation expressions still supply runtime metadata.
+    """
+    guards = []
+    if _TYPING_PACKAGE not in bindings.values() and _TYPE_CHECKING not in bindings.values():
+        return guards
+    imported = {}
+    guarded = {}
+    live = []
+    for stmt in module.body:
+        if isinstance(stmt, pp._Import):
+            for path, alias in stmt.names:
+                if path == "typing":
+                    imported[alias or path] = True
+        elif isinstance(stmt, pp._ImportFrom):
+            for name, alias in stmt.names:
+                if name == "*":
+                    imported.clear()
+                elif not stmt.level and stmt.module == "typing" and name == "TYPE_CHECKING":
+                    imported[alias or name] = True
+        elif isinstance(stmt, (pp._Assign, pp._AugAssign)):
+            target = stmt.target
+            if (isinstance(target, pp._Attr) and _node_attr_name(target) == "TYPE_CHECKING"
+                    and isinstance(target.obj, pp._Name)):
+                imported.pop(_node_ident(target.obj), None)
+        elif isinstance(stmt, pp._If):
+            test = stmt.cond
+            owner = ""
+            if isinstance(test, pp._Name) and bindings.get(_node_ident(test)) == _TYPE_CHECKING:
+                owner = _node_ident(test)
+            elif (isinstance(test, pp._Attr) and _node_attr_name(test) == "TYPE_CHECKING"
+                  and isinstance(test.obj, pp._Name)
+                  and bindings.get(_node_ident(test.obj)) == _TYPING_PACKAGE):
+                owner = _node_ident(test.obj)
+            if owner and owner in imported:
+                guards.append(stmt)
+                scope_bindings(stmt.body, guarded, [])
+                live.extend(stmt.else_body)
+                continue
+        live.append(stmt)
+    if guarded:
+        runtime = {}
+        scope_bindings(live, runtime, [])
+        for name in guarded:
+            if name not in runtime and name not in module.expression_bindings:
+                bindings[name] = _TYPE_ONLY
+    return guards
+
+
 def _marker_binding_of(name: str, lifter):
     if lifter is None:
         return None
@@ -2049,8 +2122,8 @@ def _names_pcc_package(name: str, lifter) -> bool:
 
 
 def _is_annotation_scope_name(name: str, lifter) -> bool:
-    """A type parameter's variable or a type alias: no representation."""
-    return is_type_parameter(name) or _marker_binding_of(name, lifter) == _TYPE_ALIAS_BINDING
+    """A type parameter, alias or static-only name carries no layout."""
+    return is_type_parameter(name) or _marker_binding_of(name, lifter) in (_TYPE_ALIAS_BINDING, _TYPE_ONLY)
 
 
 def _annotation_head_name(node) -> str:
@@ -2125,6 +2198,13 @@ def _lift_type_in(node, lifter) -> pa.Type:
                 return _DYN
         elif isinstance(base, pp._Attr):
             base_name = _node_attr_name(base)
+            # A qualified typing alias is an advisory hint, not a checked
+            # builtin parameter. Do not publish a list or dict layout for
+            # an arbitrary result to a caller in another compilation unit.
+            if (base_name in ("List", "Dict", "Set", "FrozenSet", "Tuple")
+                    and isinstance(base.obj, pp._Name)
+                    and _marker_binding_of(_node_ident(base.obj), lifter) == _TYPING_PACKAGE):
+                return _DYN
         if base_name:
             if base_name in ("list", "List"):
                 return pa.ListType("list", _lift_type_in(node.idx, lifter))

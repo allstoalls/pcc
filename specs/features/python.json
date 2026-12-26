@@ -58,6 +58,11 @@
       "url": "https://docs.python.org/3.15/library/dataclasses.html#dataclasses.dataclass"
     },
     {
+      "id": "library.typing-type-checking",
+      "title": "typing.TYPE_CHECKING",
+      "url": "https://docs.python.org/3.15/library/typing.html#typing.TYPE_CHECKING"
+    },
+    {
       "id": "library.typing-protocols",
       "title": "typing.Protocol: structural subtyping",
       "url": "https://docs.python.org/3.15/library/typing.html#typing.Protocol"
@@ -672,6 +677,36 @@
       "diagnostics": [
         "PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED"
       ],
+      "evidence": []
+    },
+    {
+      "id": "python.typing.static-declarations",
+      "title": "Declarations used only by static type checkers",
+      "chapter_ids": [
+        "library.typing-type-checking",
+        "library.typing-generics"
+      ],
+      "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "5d913642cbc6ebdeef3a00856875906cbc173bbf0b55a2e4fe7be48cb56fcbd3"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "5e9c35ca31ba10a4fe5cf2a71cbae2e7fe562703e1bb6cc70a4d985ca401bd09"
+          }
+        ],
+        "source_revision": "sha256:eb1a8cfdac2b16ab4ca43b0e73aa2105c6f3ed3167d8b727017d81dd8b308008"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_type_checking_only_annotations.py",
+        "tests/python/test_pipeline_import_scan.py::test_discovery_masks_strings_comments_and_type_checking_suites"
+      ],
+      "diagnostics": [],
       "evidence": []
     },
     {
