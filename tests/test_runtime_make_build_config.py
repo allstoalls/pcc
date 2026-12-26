@@ -460,7 +460,7 @@ def test_explicit_target_object_archive_shape(tmp_path, monkeypatch, target, kin
     archive = tmp_path / "probe.a"
     archive.write_bytes(write_archive([(obj.name, data)]))
     assert read_members(archive.read_bytes()) == [(obj.name, data)]
-    provenance.capi_inventory_path_for_archive(archive).write_text("\n".join(symbols) + "\n")
+    provenance.capi_inventory_path_for_archive(archive).write_text("\n".join(symbols) + "\n", encoding="ascii", newline="\n")
     provenance.assemble_runtime_archive_manifest(archive, [obj], runtime_root=tmp_path)
     manifest = provenance.verify_runtime_archive_manifest(archive, runtime_root=tmp_path)
     assert manifest["target_triple"] == target

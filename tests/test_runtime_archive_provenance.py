@@ -491,7 +491,7 @@ def test_verified_archive_rejects_changed_capi_inventory(
     runtime_root, archive, _, _ = _build_provenanced_archive(tmp_path)
     capi_inventory_path_for_archive(archive).write_text(
         replacement,
-        encoding="ascii",
+        encoding="ascii", newline="\n",
     )
 
     with pytest.raises(ProvenanceError, match="C-API anchor inventory"):
@@ -526,7 +526,7 @@ def test_manifest_assembly_rejects_noncanonical_capi_inventory_order(
     runtime_root, archive, objects, _ = _build_provenanced_archive(tmp_path)
     capi_inventory_path_for_archive(archive).write_text(
         "_PyRuntime_TestInternal\nPyRuntime_TestAnchor\n",
-        encoding="ascii",
+        encoding="ascii", newline="\n",
     )
 
     with pytest.raises(ProvenanceError, match="bytewise symbol order"):

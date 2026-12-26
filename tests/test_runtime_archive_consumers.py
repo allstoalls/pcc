@@ -82,10 +82,8 @@ def _write_valid_runtime_archive(
         timeout=10,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    capi_inventory_path_for_archive(archive).write_text(
-        "PyRuntime_CacheAnchor\n",
-        encoding="ascii",
-    )
+    # The inventory format is canonical ASCII LF, not the host text format.
+    capi_inventory_path_for_archive(archive).write_bytes(b"PyRuntime_CacheAnchor\n")
     assemble_runtime_archive_manifest(
         archive,
         [object_path],
@@ -599,7 +597,7 @@ def test_pcc_runtime_cache_rebuilds_a_replaced_capi_inventory(
     archive = first / "libpy_runtime_pcc_py.a"
     capi_inventory_path_for_archive(archive).write_text(
         "PyRuntime_ReplacedCacheAnchor\n",
-        encoding="ascii",
+        encoding="ascii", newline="\n",
     )
 
     second = runtime_build_cache.cached_pcc_python_runtime()
@@ -623,7 +621,7 @@ def test_compiler_anchor_consumer_requires_the_verified_inventory_bundle(
 
     capi_inventory_path_for_archive(archive).write_text(
         "PyRuntime_Truncated\n",
-        encoding="ascii",
+        encoding="ascii", newline="\n",
     )
     with pytest.raises(pipeline.PyPipelineError, match="C-API inventory bundle"):
         pipeline._capi_export_anchor_symbols(str(archive))
@@ -1144,7 +1142,7 @@ def test_hatch_forces_rebuild_for_untrusted_manifest(
     else:
         capi_inventory_path_for_archive(archive).write_text(
             "PyRuntime_ReplacedWheelAnchor\n",
-            encoding="ascii",
+            encoding="ascii", newline="\n",
         )
     prebuilt = tmp_path / "pcc1"
     prebuilt.write_text("native", encoding="utf-8")

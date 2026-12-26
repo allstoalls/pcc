@@ -118,3 +118,19 @@ def test_a_directory_that_cannot_be_written_only_costs_the_check(checked):
     finally:
         runtime.chmod(0o755)
     assert len(checks) == 2 and [path for path in runtime.iterdir() if ".verified" in path.name] == []
+
+
+def test_fixture_inventory_uses_canonical_lf_and_rejects_crlf(checked):
+    runtime, archive, checks = checked
+    inventory = provenance.capi_inventory_path_for_archive(Path(archive))
+    canonical = inventory.read_bytes()
+    assert canonical == b"PyRuntime_CacheAnchor\n"
+    accepted = owned._verified_manifest(archive, str(runtime))
+    assert len(checks) == 1
+    inventory.write_bytes(canonical.replace(b"\n", b"\r\n"))
+    with pytest.raises(provenance.ProvenanceError, match="canonical newline-delimited"):
+        owned._verified_manifest(archive, str(runtime))
+    assert len(checks) == 2
+    inventory.write_bytes(canonical)
+    assert owned._verified_manifest(archive, str(runtime)) == accepted
+    assert len(checks) == 3

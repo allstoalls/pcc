@@ -180,10 +180,7 @@ def _write_valid_production_runtime_archive(runtime_root: Path) -> Path:
     )
     archive = runtime_root / "libpy_runtime_pcc_py.a"
     archive.write_bytes(write_archive([(object_path.name, object_path.read_bytes())]))
-    capi_inventory_path_for_archive(archive).write_text(
-        "PyRuntime_IsolationAnchor\n",
-        encoding="ascii",
-    )
+    capi_inventory_path_for_archive(archive).write_bytes(b"PyRuntime_IsolationAnchor\n")
     assemble_runtime_archive_manifest(
         archive,
         [object_path],
