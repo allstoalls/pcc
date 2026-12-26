@@ -10,6 +10,7 @@ launches of the first image separately. The OS file cache stays warm.
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -187,6 +188,50 @@ def compare_programs(python: Path, runs: dict[str, tuple[Path, Path]], out: Path
         "warmup": rows[0], "samples": rows[1:], "summary": summary,
     }
     trials._save(out / "report.json", report)
+    return report
+
+
+def profile_launches(program: Path, out: Path, *, program_sha256, answer_sha256, repeats=9, timeout=45):
+    """Attribute short native launches after compare_programs has checked their output.
+
+    Pass the application path separately. Never execute commands taken from a
+    report. Counts exclude all other images from symbol attribution. Waiting
+    for the observer can add samples in the system loader.
+    """
+    from scripts import pcc_profile as profiler, pcc_optimization_trials as trials
+
+    if sys.platform != "darwin" or not program.is_absolute() or program.resolve() != program:
+        raise ValueError("need an absolute macOS application image")
+    if repeats < 1 or timeout <= 0 or trials.sha(program) != program_sha256:
+        raise ValueError("invalid sample request or different application")
+    check_native_linkage(program)
+    identity = profiler._binary_identity(program)
+    symbols = profiler._symbols(program)
+    if not symbols:
+        raise ValueError("missing application symbols")
+    text_base = profiler._text_vmaddr(program)
+    out.mkdir(parents=True)
+    counts = collections.Counter()
+    rows = []
+    for index in range(repeats):
+        directory = out / str(index)
+        directory.mkdir()
+        pid, answer, target = profiler._capture_launch(program, directory, _program_environment(directory), timeout)
+        if trials.digest(answer) != answer_sha256 or profiler._binary_identity(program) != identity:
+            raise ValueError("sampled image or output changed")
+        raw = target.read_text(errors="replace")
+        slide = profiler._process_load(raw, pid, program.name, checked_launch=True) - text_base
+        own, total, outside = profiler._self_time(raw, program.name, symbols=symbols, slide=slide)
+        if not own or total != outside + sum(own.values()):
+            raise ValueError("sample did not capture the application")
+        counts.update(own)
+        rows.append(dict(pid=pid, slide=slide, total=total, outside=outside,
+                         application=sum(own.values()), sample_sha256=trials.sha(target)))
+    if trials.sha(program) != program_sha256:
+        raise ValueError("sampled application changed")
+    report = dict(program_sha256=program_sha256, answer_sha256=answer_sha256,
+                  launches=rows, self_samples=counts.most_common(), application=sum(counts.values()))
+    trials._save(out / "profile.json", report)
     return report
 
 

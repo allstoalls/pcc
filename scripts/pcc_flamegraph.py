@@ -46,7 +46,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -55,10 +54,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from pcc_profile import (  # noqa: E402  (path set above)
+    _binary_identity,
     _busiest_leaf,
-    call_graph_section,
+    _IMAGE_ROW,
+    _IN_IMAGE,
+    _native_addresses,
+    _native_label,
+    _sample_rows,
     _executable,
-    _resolve,
     _run,
     _symbols,
     _text_vmaddr,
@@ -160,13 +163,6 @@ def _capture_receipt(root, **fields):
     (root / "capture.json").write_text(json.dumps(fields, indent=2, sort_keys=True) + "\n")
 
 # ``   +   ! :   | + 4468 ???  (in pcc1)  load address 0x... + 0x...``
-_ROW = re.compile(
-    r"^(?P<lead>[\s+!:|]*)(?P<count>\d+)(?:\s+\((?P<amount>[^)]*)\))?\s+(?P<rest>\S.*)$"
-)
-_ADDR = re.compile(r"load address 0x(?P<load>[0-9a-f]+) \+ 0x(?P<off>[0-9a-f]+)")
-_ABS_ADDRS = re.compile(r"\[(0x[0-9a-fA-F]+(?:,\s*0x[0-9a-fA-F]+)*)\]")
-_IN_IMAGE = re.compile(r"\(in ([^)]+)\)")
-_IMAGE_ROW = re.compile(r"^\s*0x([0-9a-f]+)\s+-\s+0x[0-9a-f]+\s+\+?(\S+)")
 _ALLOC_AMOUNT = re.compile(
     r"^(?P<number>\d+(?:\.\d+)?)(?:(?P<unit>[BKMGTP])|\s+bytes?)?$"
 )
@@ -179,22 +175,6 @@ _ALLOC_UNIT_BYTES = {
     "T": 1024**4,
     "P": 1024**5,
 }
-
-
-def _binary_identity(path: Path) -> tuple[int, int, int, int, int]:
-    try:
-        info = path.stat()
-    except OSError as exc:
-        raise SystemExit(f"executable not found: {path}: {exc}") from exc
-    if not stat.S_ISREG(info.st_mode):
-        raise SystemExit(f"executable is not a regular file: {path}")
-    return (
-        info.st_dev,
-        info.st_ino,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-    )
 
 
 def _image_load_address(text: str, image: str):
@@ -231,68 +211,21 @@ def _fold(
     count minus the counts of its direct children -- the rows at the first
     deeper indent level, up to the next row at or above its own level.
     """
-    rows = []
-    for line in call_graph_section(text).splitlines():
-        match = _ROW.match(line)
-        if not match:
-            rows.append(None)
-            continue
-        rest = match.group("rest")
-        in_image = _IN_IMAGE.search(rest)
-        addr = _ADDR.search(rest)
-        absolute = _ABS_ADDRS.search(rest)
-        if absolute and in_image and in_image.group(1) == image:
-            # sample may print an incorrect symbol even when it has the exact
-            # PC. Resolve named frames from this executable just like ??? frames.
-            # A grouped row has no per-PC weights: keep ambiguous groups intact.
-            labels = sorted({
-                _resolve(symbols, int(pc.strip(), 16) - slide)[0]
-                for pc in absolute.group(1).split(",")
-            })
-            label = (labels[0] if len(labels) == 1 else
-                     "<multiple native symbols: " + " | ".join(labels) + ">")
-        elif addr and in_image and in_image.group(1) == image:
-            static = int(addr.group("load"), 16) + int(addr.group("off"), 16) - slide
-            label, _ = _resolve(symbols, static)
-        elif in_image:
-            # Another image: keep the tool's own label rather than resolving it
-            # against symbols it does not belong to.
-            label = rest.split("(in ")[0].strip() or "???"
-            label = label + " [" + in_image.group(1) + "]"
-        else:
-            label = rest.strip()[:80]
-        weight = (
-            _allocation_amount_bytes(match.group("amount"))
-            if allocation_bytes
-            else int(match.group("count"))
-        )
-        rows.append((len(match.group("lead")), weight, label))
-
-    # Charge each row's cumulative weight to its immediate parent once.
-    # Re-scanning rows[index + 1:] copied the entire remaining call tree
-    # for every node, making large multi-thread captures quadratic.
-    child_weights = [0] * len(rows)
-    parents: list[tuple[int, int]] = []
-    for index, row in enumerate(rows):
-        if row is None:
-            continue
-        depth, count, _label = row
-        while parents and parents[-1][0] >= depth:
-            parents.pop()
-        if parents:
-            child_weights[parents[-1][1]] += count
-        parents.append((depth, index))
-
     folded: collections.Counter = collections.Counter()
     stack: list[tuple[int, str]] = []
-    for index, row in enumerate(rows):
-        if row is None:
-            continue
-        depth, count, label = row
+    amount = _allocation_amount_bytes if allocation_bytes else None
+    for depth, own, rest in _sample_rows(text, amount):
+        pcs = _native_addresses(rest, image)
+        if pcs is not None:
+            label = _native_label(pcs, symbols, slide)
+        elif origin := _IN_IMAGE.search(rest):
+            name = rest.split("(in ")[0].strip() or "???"
+            label = name + " [" + origin[1] + "]"
+        else:
+            label = rest.strip()[:80]
         while stack and stack[-1][0] >= depth:
             stack.pop()
         stack.append((depth, label))
-        own = max(0, count - child_weights[index])
         # Same on-CPU rule the injected host sampler uses: a frame blocked in
         # waitpid/sleep/condvar burns no CPU, and counting it makes the two
         # graphs incomparable -- which is the only reason to draw them.
