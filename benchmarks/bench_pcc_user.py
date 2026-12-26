@@ -126,6 +126,65 @@ def scenario(script: Path, compiler: Path, root: Path, archive: Path, out: Path,
     }
 
 
+def compare_programs(python: Path, runs: dict[str, tuple[Path, Path]], out: Path, *,
+                     dependencies=(), repeats=7, timeout=60) -> dict:
+    """Rotate launches of two existing applications and the original Python program.
+
+    Each compiler supplies (script, executable). Qualify the loaded libraries
+    separately, then include those files in dependencies. Measure process
+    startup, imports, work and exit together. This is a workload comparison,
+    independent of compile time and the paired compiler change protocol.
+    """
+    from scripts import pcc_optimization_trials as trials
+
+    if set(runs) != {"pcc0", "pcc1"} or repeats < 1 or timeout <= 0:
+        raise ValueError("need pcc0, pcc1 and positive repeats and timeout")
+    if runs["pcc0"][1].samefile(runs["pcc1"][1]):
+        raise ValueError("expected two independent application images")
+    inputs = {python, Path(__file__), *dependencies}
+    for source, image in runs.values():
+        check_native_linkage(image)
+        inputs.update((source, image))
+    digests = {p: ab.sha256_path(p) for p in inputs}
+    first, second = runs["pcc0"][0], runs["pcc1"][0]
+    if digests[first] != digests[second]:
+        raise ValueError("compilers used different programs")
+    out.mkdir(parents=True)
+    env = dict(PATH="/nonexistent", LANG=os.environ.get("LANG", "en_US.UTF-8"),
+               HOME=str(out), TMPDIR=str(out), PYTHONPATH="", PCC_PACKAGE_SITE="")
+    if "LC_ALL" in os.environ:
+        env["LC_ALL"] = os.environ["LC_ALL"]
+    commands = {"cpython": [str(python), "-I", "-B", str(first)],
+                **{arm: [str(runs[arm][1])] for arm in ("pcc0", "pcc1")}}
+    order = list(commands)
+    expected, rows = None, []
+    for i in range(repeats + 1):
+        row = {}
+        for arm in order:
+            row[arm], answer = measure(commands[arm], env, out, f"{i}-{arm}", timeout)
+            if expected is None:
+                expected = answer
+            if answer != expected or answer[1]:
+                raise ValueError(f"{arm} output differs or has diagnostics")
+        rows.append(row)
+        order = order[1:] + order[:1]
+    if any(ab.sha256_path(p) != digest for p, digest in digests.items()):
+        raise ValueError("application inputs changed during measurement")
+    summary = {arm: {
+        "ms": statistics.median(row[arm]["elapsed_ns"] for row in rows[1:]) / 1e6,
+        "rss": max(row[arm]["max_rss_bytes"] for row in rows[1:]),
+        "instructions": statistics.median(row[arm]["instructions"] for row in rows[1:]),
+    } for arm in commands}
+    report = {
+        "schema": "pcc.program-launch.v1", "commands": commands,
+        "files": {str(p): value for p, value in digests.items()}, "answer": trials.digest(expected),
+        "host": [sys.platform, os.uname().release, os.uname().machine],
+        "warmup": rows[0], "samples": rows[1:], "summary": summary,
+    }
+    trials._save(out / "report.json", report)
+    return report
+
+
 def _cached_program(directory: Path) -> tuple[Path, int, int, str]:
     files = [p for p in (directory / "scripts").rglob("*") if p.is_file()]
     if len(files) != 1 or files[0].is_symlink():

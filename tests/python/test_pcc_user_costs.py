@@ -130,3 +130,55 @@ def test_cached_pairs_use_real_repeats_and_an_independent_control(tmp_path, monk
     assert report["summary"]["ms"]["verdict"] == "gain"
     assert report["summary"]["ms"]["cpython"] == 10
     assert report["summary"]["rss"]["verdict"] == "inconclusive"
+
+
+@pytest.mark.parametrize("problem", ["", "same", "script", "answer", "stderr", "library"])
+def test_prebuilt_program_comparison_excludes_warmup_and_checks_inputs(tmp_path, monkeypatch, problem):
+    python = tmp_path / "python"
+    dep = tmp_path / "lib"
+    python.write_bytes(b"python")
+    dep.write_bytes(b"library")
+    programs = {}
+    for arm in ("pcc0", "pcc1"):
+        source = tmp_path / (arm + ".py")
+        image = tmp_path / arm
+        source.write_text("print(7)")
+        image.write_bytes(arm.encode())
+        programs[arm] = (source, image)
+    if problem == "same":
+        programs["pcc1"] = programs["pcc0"]
+    elif problem == "script":
+        source.write_text("print(1)")
+    calls, checked = [], []
+    monkeypatch.setattr(user, "check_native_linkage", checked.append)
+
+    def observe(cmd, env, directory, name, timeout):
+        i, arm = name.split("-")
+        calls.append(arm)
+        assert env["PCC_PACKAGE_SITE"] == env["PYTHONPATH"] == ""
+        assert cmd == ([str(python), "-I", "-B", str(programs["pcc0"][0])]
+                       if arm == "cpython" else [str(programs[arm][1])])
+        result = ("7", "")
+        if arm == "pcc1" and i == "1":
+            if problem == "library":
+                dep.write_bytes(b"changed")
+            elif problem == "answer":
+                result = ("8", "")
+            elif problem == "stderr":
+                result = ("7", "warning")
+        cost = int(i) or 1000
+        return dict(elapsed_ns=cost * 10**6, instructions=cost, max_rss_bytes=cost), result
+
+    monkeypatch.setattr(user, "measure", observe)
+    out = tmp_path / "timed"
+    if problem:
+        with pytest.raises(ValueError):
+            user.compare_programs(python, programs, out, dependencies=[dep], repeats=2)
+        assert not (out / "report.json").exists()
+        return
+    report = user.compare_programs(python, programs, out, dependencies=[dep], repeats=2)
+    assert checked == [p[1] for p in programs.values()]
+    assert calls == ["cpython", "pcc0", "pcc1", "pcc0", "pcc1", "cpython", "pcc1", "cpython", "pcc0"]
+    assert report["summary"]["pcc1"] == {"ms": 1.5, "rss": 2, "instructions": 1.5}
+    assert str(dep) in report["files"]
+    assert len(report["samples"]) == 2 and (out / "report.json").is_file()
