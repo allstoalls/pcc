@@ -40,8 +40,8 @@ On top of the pycparser baseline, pcc's grammar carries extensions that real pro
 PLY constructs its LALR tables on first run, at noticeable cost, so `CParser.__init__` persists them to disk. The cache module names are versioned constants:
 
 ```python
-_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v14"
-_DEFAULT_PLY_YACCTAB = "pcc_yacctab_v19"
+_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v15"
+_DEFAULT_PLY_YACCTAB = "pcc_yacctab_v21"
 ```
 
 The cache directory defaults to `pcc-ply-cache` under `tempfile.gettempdir()`, overridable via `PCC_PLY_CACHE_DIR`; the directory is inserted into `sys.path` so PLY can load tables as imports. Concurrent builds are guarded by `_ply_table_build_lock` — a context manager built on an exclusive `fcntl.flock` (deliberately written as an explicit class rather than `@contextmanager`, the comment explains, so the self-host audit does not flag the enclosing `yield`).
@@ -54,14 +54,11 @@ The factory `make_c_parser()` in [pcc/frontends/c/parse/__init__.py](../../pcc/f
 
 ```python
 def make_c_parser():
-    if os.environ.get("PCC_USE_PLY_C_PARSER") == "1":
-        from pcc.frontends.c.parse.c_parser import CParser
-        return CParser()
     from pcc.frontends.c.parse.c_parse_driver import CParseDriver
     return CParseDriver()
 ```
 
-The default is the native driver; the PLY version is demoted to an environment-gated reference. The native path is a three-piece architecture:
+Both compilers use the native driver. The table generator and parity tests import PLY directly for reference.
 
 ```text
 source text ──► c_lex.CLexer (native lexer) ──► CParseDriver ──► c_ast.FileAST
@@ -74,7 +71,7 @@ source text ──► c_lex.CLexer (native lexer) ──► CParseDriver ──�
 - [pcc/frontends/c/parse/c_parse_driver.py](../../pcc/frontends/c/parse/c_parse_driver.py) is a ~250-line standard shift/reduce state machine. Its `_PSlot` class reproduces PLY's minimal action-side interface (`p[i]`, `p.lineno(i)`, `p.slice`), so both drivers share a single set of grammar-action semantics.
 - [pcc/frontends/c/parse/c_lex.py](../../pcc/frontends/c/parse/c_lex.py) is a hand-written character-at-a-time scanner — no regexes on the hot path (regex remains only for the inherently multi-character patterns: integer suffixes, float exponents) — with a constructor signature and token names fully compatible with `pcc.frontends.c.lex.c_lexer.CLexer`.
 
-Behavioral equivalence between the two tracks is held by the gate [tests/c/test_c_parse_driver_parity.py](../../tests/c/test_c_parse_driver_parity.py). One honest boundary statement: the docstring of `c_parse_driver.py` itself notes that while the driver, actions, and tables are PLY-free at the source level, the overall pcc package still loads PLY transitively via [pcc/__init__.py](../../pcc/__init__.py) — an unfinished surface clean-up, not an achieved "zero PLY."
+Behavioral equivalence between the two tracks is held by the gate [tests/c/test_c_parse_driver_parity.py](../../tests/c/test_c_parse_driver_parity.py).
 
 Why go to this trouble? Because the parser is inside the bootstrap closure. pcc1 — the first native compiler binary produced by pcc, see Chapter 15 — must be able to parse the C runtime and itself; a parser framework that builds its tables by runtime reflection is far harder for the typed-Python frontend to compile natively than "frozen tables + pure-function actions + a hand-written scanner." Nativization is not a performance fetish; it is prerequisite engineering for the self-hosted fixed point.
 

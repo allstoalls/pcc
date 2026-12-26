@@ -19,7 +19,6 @@ from pcc.backend import BackendUnavailable, backend_request_allows_unimplemented
 from pcc.backend.self_backend_dispatch import emit_self_asm, self_backend_target_identity
 from pcc.backend.self_backend_parse import parse_self_backend_target_triple
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
-from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.preprocessor import preprocess
 from pcc.frontends.c.preprocessor_compat import (
     _C_EXTENSION_COMPAT_DEFINES, _OWNED_C_EXTENSION_COMPAT_DEFINES, keep_type_attributes,

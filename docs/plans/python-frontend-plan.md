@@ -31,11 +31,9 @@ The current bootstrap run may still link `libpython`, and evidence is
 still centered on the supported macOS arm64 development host. See #142
 "P6C M2+M3 tracker" for remaining epics.
 
-**Feature-flag policy (explicit user constraint)**:
-- `PCC_USE_CPYTHON_AST=1` — opt out of native Python parser (kept)
-- `PCC_USE_PLY_C_PARSER=1` — opt out of future native C parser (will be kept)
-- Both fallback code paths preserved in source tree; self-host binary
-  just won't link them. No deletion until P6C.6 bootstrap verified.
+**Parser selection.** The earlier transition plan is superseded. Python
+and C inputs use PCC's own parsers. Tests can invoke reference parsers
+directly for differential checks.
 
 ---
 
@@ -826,8 +824,8 @@ C library via extern "C" bindings. No runtime Python fallback.
 ### Self-host readiness (audit snapshot 2026-04-21)
 
 **Python-source closure (M1) complete.** `python scripts/audit_selfhost.py`
-reports **0 blockers** (down from 1002+ at P6C.0). `PCC_USE_CPYTHON_AST=1`
-is now the reverse-opt-out escape hatch; native parser is the default.
+reported **0 blockers** (down from 1002+ at P6C.0) at this checkpoint.
+The parser transition described here has since finished.
 
 > **Scope caveat**: M1 closure means "Python source code passes self-host
 > audit, native Python parser is production default." It does **not**

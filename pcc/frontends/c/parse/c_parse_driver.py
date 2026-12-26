@@ -1,13 +1,8 @@
 """pcc.frontends.c.parse.c_parse_driver — P6C.5 α1 step 3: native LR driver.
 
-Drives the frozen LR tables in ``pcc.frontends.c.parse.c_parsetab`` against a
-token stream produced by the existing ``CLexer`` (α2 replaces that
-tokenizer). Calls grammar actions via ``pcc.frontends.c.parse.c_parser_actions``.
-
-**No PLY runtime import.** The driver, the action layer, and the
-table module are all PLY-free at the source level. (The overall pcc
-package still loads PLY transitively via ``pcc/__init__.py`` — that's
-a separate surface clean-up, see α3.)
+The owned lexer feeds the frozen tables in ``pcc.frontends.c.parse.c_parsetab``.
+The driver calls grammar actions in ``pcc.frontends.c.parse.c_parser_actions``.
+The reference parser is used to regenerate the tables and verify parity.
 
 Architecture:
 

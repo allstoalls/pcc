@@ -1,6 +1,5 @@
 
 from subprocess import Popen, PIPE
-from pcc.frontends.c.parse.c_parser import CParser
 
 
 def preprocess_file(filename, cpp_path='cpp', cpp_args=''):
@@ -42,7 +41,7 @@ def preprocess_file(filename, cpp_path='cpp', cpp_args=''):
 
 def parse_file(filename, use_cpp=False, cpp_path='cpp', cpp_args='',
                parser=None):
-    """ Parse a C file using pycparser.
+    """ Parse a C translation unit.
 
         filename:
             Name of the file you want to parse.
@@ -64,7 +63,7 @@ def parse_file(filename, use_cpp=False, cpp_path='cpp', cpp_args='',
             If several arguments are required, pass a list of strings.
 
         parser:
-            Optional parser object to be used instead of the default CParser
+            Optional parser instance for the caller's translation unit.
 
         When successful, an AST is returned. ParseError can be
         thrown if the file doesn't parse successfully.

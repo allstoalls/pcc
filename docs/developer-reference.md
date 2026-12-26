@@ -126,8 +126,8 @@ NumPy compatibility; see their separate validation boundaries below.
   still being qualified.
 - `--backend self` is the public backend selection. `--backend llvm` is invalid.
   `--emit-llvm=PATH` emits IR only; it proves neither linking nor execution.
-- `--python-libpython off` is the default strict mode. `auto` and `on` are
-  explicit compatibility surfaces and cannot support a no-libpython claim.
+- Both compilers use the owned C and Python parsers. Their Python output
+  runs on PCC's runtime. There is no libpython fallback switch.
 - `--ir-scaffold on` is the default compiler-IR lowering path. It does not mean
   that all Python behavior is supported. Capability gaps should produce an
   explanatory diagnostic; silent fallback is outside the intended contract.
@@ -902,8 +902,8 @@ pcc-native mode. The relevant integration gates are
 
 The complete overview fits the page width by default. Click the diagram to
 open the scalable image. The CPU frontends share an IR/backend layer; the
-accelerator lane remains a separate, bounded path. The dashed link is the
-explicitly enabled libpython compatibility bridge.
+accelerator lane remains a separate, bounded path. The dashed libpython link in this older
+diagram describes a retired path.
 
 [![pcc architecture: C and typed Python frontends, shared backends, native runtime, self-host chain and bounded Metal path](architecture/pcc-overview.svg)](architecture/pcc-overview.svg)
 
@@ -916,7 +916,7 @@ for the implementation behind each layer.
 | Public API | `pcc/api.py`, `pcc/frontends/c/evaluator/c_evaluator.py` | Embeddable C build/evaluate/module APIs. |
 | Project collection | `pcc/driver/project.py` | Directory scanning, make-derived source sets, dependency projects, TU setup. |
 | C frontend | `pcc/frontends/c/lex/`, `pcc/frontends/c/parse/`, `pcc/frontends/c/codegen/`, `pcc/frontends/c/evaluator/` | C preprocessing, parsing, semantic lowering, execution/emission. |
-| Python frontend | `pcc/frontends/python/`, `pcc/frontends/c/parse/py_*` | Python parse/lift, type inference, native lowering, CPython fallback decisions. |
+| Python frontend | `pcc/frontends/python/`, `pcc/frontends/c/parse/py_*` | Python parse/lift, type inference and native lowering. |
 | Runtime | `pcc/runtime/`, `pcc/extern/`, `pcc/unsafe/` | Runtime objects, extern-C bridge, low-level intrinsics. |
 | Backends | `pcc/ir/`, `pcc/backend/` | Owned IR construction, optimization and native backend. |
 
@@ -948,8 +948,7 @@ functions/locals, dynamically represented values, classes, exceptions, dunder
 methods and selected standard-library paths. Coverage of a type or construct
 in some tests is not full compatibility for every combination of Python
 behavior. Direct C declarations use `pcc.extern`; low-level runtime code uses
-`pcc.unsafe`. Explicit libpython compatibility modes are separate from the
-strict native goal.
+`pcc.unsafe`. Missing imports raise a Python exception at the import site.
 
 Compiling the compiler itself stresses a much larger closure than a small
 application. Current bootstrap gaps must be reproduced against the exact
@@ -978,8 +977,7 @@ universal target coverage, or a current-source self-hosting result.
 
 ### Freestanding runtime and libc ownership (in progress)
 
-`--python-libpython=off` means the emitted program does not embed or bridge to
-CPython. It does **not** by itself mean that the program is libc-free. pcc's
+Native programs run without libpython. Their use of libc is a separate question. PCC's
 stronger ownership target is to compile allocation, object headers, atomics,
 syscalls, threads, safepoints, stack maps, the garbage collector, dynamic
 loading, and extension ABI entrypoints from freestanding pcc-Python. Raw memory,
@@ -1219,10 +1217,8 @@ General compiler:
 | Variable | Values | Effect |
 |---|---|---|
 | `PCC_BACKEND` | `self` | Owned backend used when `--backend` is unset. |
-| `PCC_PYTHON_LIBPYTHON` | `auto`, `on`, `off` | Default Python fallback policy; unset means `off`. |
 | `PCC_IR_SCAFFOLD` | `off`, `on`, `auto` | Default for the closed-world Python IR scaffold; unset means `on`. |
 | `PCC_COMPILE_CACHE_DIR` / `PCC_DISABLE_COMPILE_CACHE` | path / truthy | Override or disable the TU compile cache. |
-| `PCC_USE_PLY_C_PARSER` | `1` | Use the legacy PLY C parser instead of the native one. |
 
 Runtime, GC, and bootstrap:
 

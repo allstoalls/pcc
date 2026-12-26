@@ -40,8 +40,8 @@ C 不是上下文无关语言。`A * b;` 是声明还是乘法,取决于 `A` 是
 PLY 在首次运行时构造 LALR 表,代价不小,所以 `CParser.__init__` 把表写盘复用。缓存模块名是带版本号的常量:
 
 ```python
-_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v14"
-_DEFAULT_PLY_YACCTAB = "pcc_yacctab_v19"
+_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v15"
+_DEFAULT_PLY_YACCTAB = "pcc_yacctab_v21"
 ```
 
 缓存目录默认在 `tempfile.gettempdir()` 下的 `pcc-ply-cache`,可用 `PCC_PLY_CACHE_DIR` 覆盖;目录被插进 `sys.path` 以便 PLY 以 import 方式加载表。并发构建由 `_ply_table_build_lock` 守护——一个用 `fcntl.flock` 排它锁实现的上下文管理器(刻意写成显式类而非 `@contextmanager`,注释说明是为了不让自举审计误报 `yield`)。
@@ -54,14 +54,11 @@ _DEFAULT_PLY_YACCTAB = "pcc_yacctab_v19"
 
 ```python
 def make_c_parser():
-    if os.environ.get("PCC_USE_PLY_C_PARSER") == "1":
-        from pcc.frontends.c.parse.c_parser import CParser
-        return CParser()
     from pcc.frontends.c.parse.c_parse_driver import CParseDriver
     return CParseDriver()
 ```
 
-默认路径是原生驱动,PLY 版退为环境变量门控的参照实现。原生路径由三件套组成:
+原生路径由三件套组成:
 
 ```text
 源文本 ──► c_lex.CLexer(原生词法)──► CParseDriver ──► c_ast.FileAST
@@ -74,7 +71,7 @@ def make_c_parser():
 - [pcc/frontends/c/parse/c_parse_driver.py](../../pcc/frontends/c/parse/c_parse_driver.py) 是约 250 行的标准移进/归约状态机,通过 `_PSlot` 类向动作函数复刻 PLY 的最小接口(`p[i]`、`p.lineno(i)`、`p.slice`),使两套驱动共享同一份文法动作语义。
 - [pcc/frontends/c/parse/c_lex.py](../../pcc/frontends/c/parse/c_lex.py) 是手写的逐字符扫描器,热路径不用正则(正则只留给整数后缀、浮点指数这类天然多字符模式),与 `pcc.frontends.c.lex.c_lexer.CLexer` 构造器签名、token 名完全兼容。
 
-两条路径的行为等价由 [tests/c/test_c_parse_driver_parity.py](../../tests/c/test_c_parse_driver_parity.py) 闸门(gate)保证。诚实声明一条边界:`c_parse_driver.py` 的文档自己写明,驱动层源码级无 PLY,但整个 pcc 包仍经由 [pcc/__init__.py](../../pcc/__init__.py) 传递性加载 PLY——这是尚未完成的表面清理,不是已达成的"零 PLY"。
+两条路径的行为等价由 [tests/c/test_c_parse_driver_parity.py](../../tests/c/test_c_parse_driver_parity.py) 闸门(gate)保证。
 
 为什么费这个劲?因为解析器在自举闭包里。pcc1(由 pcc 编译出的第一个原生编译器,见第 15 章)必须能解析 C 运行时与它自己;一个在运行期反射构表的解析器框架,远比"冻结表 + 纯函数动作 + 手写扫描器"难以被 typed-Python 前端原生编译。原生化不是性能洁癖,是自举不动点(fixed point)的前置工程。
 
