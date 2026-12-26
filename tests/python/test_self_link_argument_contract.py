@@ -174,20 +174,21 @@ def test_default_self_link_mode_is_owned_on_each_supported_host(
         pipeline.os,
         "uname",
         lambda: SimpleNamespace(machine=machine),
+        raising=False,
     )
     monkeypatch.setattr(platform, "machine", lambda: machine)
     if host_platform == "win32":
-        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine)
+        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine, raising=False)
     assert pipeline._default_self_link_mode() == expected
 
 
 @pytest.mark.parametrize(("host_platform", "machine"), [("darwin", "x86_64"), ("linux", "i686"), ("win32", "arm64"), ("freebsd", "amd64")])
 def test_unsupported_default_host_fails_instead_of_selecting_cc(monkeypatch, host_platform, machine):
     monkeypatch.setattr(pipeline.sys, "platform", host_platform)
-    monkeypatch.setattr(pipeline.os, "uname", lambda: SimpleNamespace(machine=machine))
+    monkeypatch.setattr(pipeline.os, "uname", lambda: SimpleNamespace(machine=machine), raising=False)
     monkeypatch.setattr(platform, "machine", lambda: machine)
     if host_platform == "win32":
-        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine)
+        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine, raising=False)
     monkeypatch.delenv("PCC_SELF_LINK", raising=False)
     with pytest.raises(pipeline.PyPipelineError, match="does not support host target"):
         pipeline._resolve_self_link_mode()
@@ -250,10 +251,10 @@ def test_default_route_links_real_small_objects_without_host_tools(tmp_path, mon
     output = tmp_path / "native"
     asm.write_text(assembly)
     monkeypatch.setattr(pipeline.sys, "platform", host_platform)
-    monkeypatch.setattr(pipeline.os, "uname", lambda: SimpleNamespace(machine=machine))
+    monkeypatch.setattr(pipeline.os, "uname", lambda: SimpleNamespace(machine=machine), raising=False)
     monkeypatch.setattr(platform, "machine", lambda: machine)
     if host_platform == "win32":
-        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine)
+        monkeypatch.setattr(platform, "_get_machine_win32", lambda: machine, raising=False)
     monkeypatch.delenv("PCC_SELF_LINK", raising=False)
 
     def forbidden(command, **kwargs):
@@ -287,7 +288,7 @@ def test_darwin_default_architecture_probe_failure_is_fail_closed(
         return SimpleNamespace(machine="")
 
     monkeypatch.setattr(pipeline.sys, "platform", "darwin")
-    monkeypatch.setattr(pipeline.os, "uname", broken_uname)
+    monkeypatch.setattr(pipeline.os, "uname", broken_uname, raising=False)
     monkeypatch.delenv("PCC_SELF_LINK", raising=False)
 
     with pytest.raises(
@@ -325,7 +326,9 @@ def test_darwin_arm64_default_routes_through_the_pcc_driver(
     monkeypatch.setattr(
         pipeline.os,
         "uname",
-        lambda: pipeline.os.uname_result(("Darwin", "host", "23.6.0", "", "arm64")),
+        lambda: SimpleNamespace(sysname="Darwin", nodename="host", release="23.6.0",
+                                version="", machine="arm64"),
+        raising=False,
     )
     monkeypatch.delenv("PCC_SELF_LINK", raising=False)
     monkeypatch.setenv("PCC_HOST_PYTHON", "/host/python")
