@@ -26,7 +26,7 @@ entry:
 
 
 @pytest.mark.integration
-def test_native_arm64_pic_producer(tmp_path, pcc_runtime_archive, python_program_compiler):
+def test_native_arm64_pic_producer(tmp_path, pcc_runtime_archive, compiler_program_compiler):
     source = tmp_path / "producer.py"
     source.write_text(f'''import sys
 from pcc.backend.elf_x86_64 import emit_relocatable
@@ -42,7 +42,7 @@ def produce(path):
 produce(sys.argv[1])
 ''', encoding="utf-8")
     binary = tmp_path / ("producer.exe" if sys.platform == "win32" else "producer")
-    python_program_compiler(str(source), str(binary), backend="self",
+    compiler_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
     check_native_linkage(binary)
     output = tmp_path / "result.o"
