@@ -19,7 +19,10 @@ SOURCES = "a" * 64
 
 @pytest.fixture
 def installation(tmp_path, monkeypatch):
-    for name in ("PCC_LIBRARY_OBJECTS", "PCC_MODULE_OBJECT_CACHE_BYTES"):
+    # This fixture writes synthetic library objects; it does not run a compiler.
+    # The CI worker guard intentionally disables caches for real compilations.
+    for name in ("PCC_LIBRARY_OBJECTS", "PCC_MODULE_OBJECT_CACHE_BYTES",
+                 "PCC_WORKER_TREE_STATE_PATH"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setattr(cache, "_compiler_checksum", lambda _directory: SOURCES)
