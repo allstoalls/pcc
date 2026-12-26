@@ -163,8 +163,23 @@ from program execution. Compare identical results before investigating a gap
 against CPython. Report caller, workload size, control noise and cost on the
 ordinary path. A default change must preserve performance. A host-only adapter,
 an enabled switch or a microbenchmark cannot establish an end-to-end gain.
+The speed targets are a native pcc1 that compiles the same program faster than
+CPython-hosted pcc0, and a compiled application faster than CPython on the
+same input. Include user-visible cold and repeat compilation, direct script
+execution, executable startup, steady work and memory. Record the effective
+cache settings and include the cost of compiling a script in its first run.
+Report results per workload, including slower cases. Keep the build of the
+compiler itself separate from ordinary applications.
 When new commits arrive, review each diff and recheck affected consumers before
 integrating. The CI owner handles CI separately.
+
+State a correctness obligation for the changed code. Use PCC's own proof
+checker where possible. Connect the statement to the implementation with
+source extraction or a comparison against actual inputs and outputs, and
+include a counterexample to an incorrect rule. Record the assumptions.
+For an open obligation distinguish an actual counterexample, a missing
+premise, a missing lemma and a checker limitation. Record the first failing
+step and the next way to check it. A failed proof attempt leaves the claim open.
 
 Within the IR work for that outcome:
 
@@ -272,6 +287,15 @@ native batches and any performance measurement.
   It executes the same programs natively on Darwin arm64 or Linux x86-64.
 - For indexed uses run `uv run --frozen pytest -x tests/python/test_direct_indexed_fused_uses_default.py`.
   Confirm local argument IDs, callee order and type errors across the codec.
+  For publication run `uv run --frozen pytest -x tests/proof/test_indexed_operands.py`.
+  The [operand proof](../../pcc/proof/indexed_operands.py) covers count, order,
+  repeated operands, the overflow offset and the bounds of a read with other
+  instructions on either side. Its inputs are resolved value IDs. The tests
+  compare the model with direct, text and decoded instruction records. The
+  proof assumes faithful arena operations and machine-sized offsets. It does
+  not prove slot promotion, memory allocation or the upstream choice of IDs.
+  Export with `python -m pcc.proof export "$CERT" pcc/proof/indexed_operands.py`
+  and recheck with `python -m pcc.proof.recheck "$CERT"` in the same environment.
   For the related static call checks run
   `uv run --frozen pytest -x tests/python/test_llvm_capi_direct_indexed_kernel.py -k hot_calls`.
 - For `kernel-map` run `uv run --frozen pytest -x tests/kernel/test_structured_map.py`.
