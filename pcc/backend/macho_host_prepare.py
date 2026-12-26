@@ -1653,7 +1653,21 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         plan_metadata += ledger.mapping(section_count) + 4096 * len(descriptors)
         plan_metadata += ledger.mapping(function_count) + ledger.sequence(function_count)
         plan_metadata += region_count * 1024 + 16384
-        ledger.keep(symbol_metadata + plan_metadata, label="Mach-O detached merge metadata")
+        try:
+            ledger.keep(symbol_metadata + plan_metadata, label="Mach-O detached merge metadata")
+        except PreciseStackMapError as exc:
+            # Report the actual census and estimated owners at the rejected
+            # boundary. The guard, reservation and success path are unchanged.
+            raise PreciseStackMapError(
+                str(exc)
+                + f"; symbol_metadata={symbol_metadata} plan_metadata={plan_metadata}"
+                + f" descriptors={len(descriptors)} symbols={symbol_count}"
+                + f" external_definitions={external_definitions_count}"
+                + f" distinct_definitions={distinct_definitions} local_definitions={local_count}"
+                + f" rename_sets={rename_sets} placement_sets={placement_sets}"
+                + f" sections={section_count} stack_functions={function_count} regions={region_count}"
+                + f" ordered_provenance={ordered_provenance}"
+            ) from exc
         definitions = OrderedSymbolDefinitions() if ordered_provenance else ShardedSymbolDefinitions()
         collected_distinct = 0
         for index, descriptor in enumerate(descriptors):

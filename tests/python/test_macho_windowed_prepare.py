@@ -397,8 +397,21 @@ def test_symbol_phase_retirement_admits_and_emits_identical_image(tmp_path, monk
     assert 512 + 511 in set_counts  # union of original spellings and possible suffixes
     assert 256 in set_counts  # one input's duplicate detector
     assert len(local_peaks) == 1
-    with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
+    with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata") as failure:
         host.prepare_executable_from_paths(local_paths, compact_budget=_budget(local_peaks[0] - 1))
+    # The refusal reports the actual input census, not speculative memory
+    # consumption. Its two estimated categories must sum to the old limit
+    # check, alongside the retained ledger. No allocation gate is loosened.
+    import re
+    fields = dict(re.findall(r"(\w+)=(\d+)", str(failure.value)))
+    assert int(fields["raw"]) == local_peaks[0]
+    assert sum(int(fields[name]) for name in (
+        "symbol_metadata", "plan_metadata", "ledger_retained",
+    )) == local_peaks[0]
+    assert int(fields["local_definitions"]) == 511  # the entry symbol is external
+    assert int(fields["descriptors"]) == 2
+    assert int(fields["rename_sets"]) > 0
+    assert int(fields["placement_sets"]) > 0
 
 
 
