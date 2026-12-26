@@ -129,8 +129,9 @@ def test_a_bootstrap_stage_smoke_runs_the_ownership_audit() -> None:
     from scripts import bootstrap
 
     options = bootstrap.Options({})
-    assert options.smoke_refcount_probe_mode == "2"
-    assert options.smoke_refcount_audit == "1"
+    for stage in (1, 2, 3):
+        env = bootstrap._smoke_environment(stage, options)
+        assert env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] == "2"
     # Both audit reports have to fail the stage, not only the refcount one.
     assert set(bootstrap._OWNERSHIP_FAULT_MESSAGES) == {
         "refcount operation on an unmanaged pointer",
@@ -275,7 +276,7 @@ def _run_audit_block(returncode: int, stderr_text: str) -> int:
 
     from scripts import bootstrap
 
-    return bootstrap.audit_rerun_returncode(returncode, stderr_text, audit="1")
+    return bootstrap.audit_rerun_returncode(returncode, stderr_text)
 
 
 _AUDIT_STDERR = "pcc runtime: object cell freed twice (x)\n"
@@ -297,12 +298,17 @@ def test_a_clean_smoke_is_untouched() -> None:
     assert _run_audit_block(0, "nothing interesting\n") == 0
 
 
-def test_the_audit_rule_can_be_disabled() -> None:
+def test_old_bootstrap_settings_cannot_disable_the_audit() -> None:
     from scripts import bootstrap
 
-    assert (
-        bootstrap.audit_rerun_returncode(0, _AUDIT_STDERR, audit="0") == 0
-    )
+    options = bootstrap.Options({
+        "PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT": "0",
+        "PCC_BOOTSTRAP_SMOKE_REFCOUNT_PROBE_MODE": "0",
+        "PCC_GC_REFCOUNT_PROVENANCE_PROBE": "0",
+    })
+    env = bootstrap._smoke_environment(1, options)
+    assert env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] == "2"
+    assert bootstrap.audit_rerun_returncode(0, _AUDIT_STDERR) == 97
 
 
 def test_the_double_free_report_length_matches_its_literal() -> None:

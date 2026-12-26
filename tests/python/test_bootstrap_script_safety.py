@@ -281,15 +281,19 @@ def test_stage_smoke_uses_an_explicit_runtime_archive(tmp_path, monkeypatch):
     [
         (9, b"native program failed\n", 9),
         (0, b"pcc runtime: refcount operation on an unmanaged pointer\n", 97),
+        (0, b"pcc runtime: object cell freed twice\n", 97),
     ],
-    ids=["execution-failed", "execution-ownership-failed"],
+    ids=["execution-failed", "execution-ownership-failed", "execution-double-free"],
 )
 def test_stage_smoke_rejects_a_failed_emitted_program(
     tmp_path, monkeypatch, program_returncode, program_stderr, expected
 ):
     import subprocess as subprocess_module
 
-    options = _options(tmp_path, PCC_BOOTSTRAP_STAGE_EXEC_DELAY="0")
+    options = _options(
+        tmp_path, PCC_BOOTSTRAP_STAGE_EXEC_DELAY="0",
+        PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT="0", PCC_BOOTSTRAP_SMOKE_REFCOUNT_PROBE_MODE="0",
+    )
     options.out_dir.mkdir(parents=True)
     stage_binary = tmp_path / "pcc1"
     commands = []
@@ -298,6 +302,8 @@ def test_stage_smoke_rejects_a_failed_emitted_program(
     def fake_run(command, **kwargs):
         nonlocal emitted
         commands.append(list(command))
+        if "-o" in command or list(command) == [emitted]:
+            assert kwargs["env"]["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] == "2"
         if "-o" in command:
             emitted = command[command.index("-o") + 1]
         if list(command) == [emitted]:
@@ -310,6 +316,28 @@ def test_stage_smoke_rejects_a_failed_emitted_program(
     assert commands[-1] == [emitted]
     assert not list(options.out_dir.glob("stage-smoke.*"))
 
+
+@pytest.mark.parametrize("code,expected", [(0, 97), (17, 17)])
+def test_an_unreadable_audit_cannot_qualify_a_stage(tmp_path, monkeypatch, capsys, code, expected):
+    from pathlib import Path
+    import subprocess
+
+    options = _options(tmp_path, PCC_BOOTSTRAP_STAGE_EXEC_DELAY="0")
+    options.out_dir.mkdir(parents=True)
+    original = Path.read_text
+
+    def fail_audit(path, *args, **kwargs):
+        if path.name == "smoke.stderr":
+            raise OSError("audit unavailable")
+        return original(path, *args, **kwargs)
+
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, code if "-o" in command else 0)
+
+    monkeypatch.setattr(Path, "read_text", fail_audit)
+    monkeypatch.setattr(bootstrap.subprocess, "run", run)
+    assert bootstrap.stage_exec_barrier(tmp_path / "pcc1", 1, options) == expected
+    assert "could not read ownership audit" in capsys.readouterr().err
 
 
 def test_smoke_ownership_context_is_first_fault_and_bounded():

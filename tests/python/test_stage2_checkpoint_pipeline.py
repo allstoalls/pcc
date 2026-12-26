@@ -214,6 +214,9 @@ def test_bootstrap_checkpoint_option_and_smoke_env_isolation():
     opts = bootstrap.parse_args(["--from-stage", "2", "--reuse-stage1",
                                  "--stage", "3", "--stage2-checkpoint", "resume"], bootstrap.Options({}))
     assert opts.stage2_checkpoint == Path("resume")
+    opts.env["PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT"] = "0"
+    opts.env["PCC_BOOTSTRAP_SMOKE_REFCOUNT_PROBE_MODE"] = "0"
+    assert bootstrap._smoke_environment(2, opts)["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] == "2"
     opts.stage2_checkpoint_context = {"PCC_STAGE2_CHECKPOINT_DIR": "resume"}
     assert bootstrap.stage_environment(2, opts)["PCC_STAGE2_CHECKPOINT_DIR"] == "resume"
     assert "PCC_STAGE2_CHECKPOINT_DIR" not in bootstrap.stage_environment(3, opts)
@@ -231,7 +234,6 @@ def test_bootstrap_checkpoint_option_and_smoke_env_isolation():
     ("PCC_BOOTSTRAP_IN_PROCESS_CODEGEN", "1", "direct guarded PCO"),
     ("PCC_BOOTSTRAP_PYTHON_LIBPYTHON", "on", "libpython off"),
     ("PCC_PYTHON_LIBPYTHON", "on", "libpython off"),
-    ("PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT", "0", "refcount smoke"),
 ])
 def test_checkpoint_host_route_requires_original_gates(tmp_path, setting, value, diagnostic):
     env = {

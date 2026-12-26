@@ -166,12 +166,6 @@ class Options:
         self.min_tree_rss_bytes = _env_int(env, "PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES", 1)
         self.memory_budget_selection = {}
         self.stage_timeout = _env_int(env, "PCC_BOOTSTRAP_STAGE_TIMEOUT", 1800)
-        self.smoke_refcount_audit = (
-            env.get("PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT") or "1"
-        )
-        self.smoke_refcount_probe_mode = (
-            env.get("PCC_BOOTSTRAP_SMOKE_REFCOUNT_PROBE_MODE") or "2"
-        )
         self.host_memory_reserve_bytes = _configured_host_memory_reserve_bytes(env)
         self.external_memory_guard = (
             env.get("PCC_BOOTSTRAP_EXTERNAL_MEMORY_GUARD") or "0"
@@ -599,9 +593,7 @@ def _smoke_ownership_context(stderr_text: str) -> list[str]:
     return result
 
 
-def audit_rerun_returncode(
-    returncode: int, stderr_text: str, *, audit: str = "1"
-) -> int:
+def audit_rerun_returncode(returncode: int, stderr_text: str) -> int:
     """Reclassify an otherwise-green smoke that reported an ownership fault.
 
     A segfault or link failure keeps its own code: those are a different class
@@ -609,8 +601,6 @@ def audit_rerun_returncode(
     exit code.  A passing smoke that reported a fault becomes 97.
     """
 
-    if audit == "0":
-        return returncode
     if any(message in stderr_text for message in _OWNERSHIP_FAULT_MESSAGES):
         return 97 if returncode == 0 else returncode
     return returncode
@@ -710,6 +700,8 @@ def _check_smoke_result(compiler: Path, program: Path, stdout: bytes, stderr: st
 def _smoke_environment(stage: int, options: Options) -> dict[str, str]:
     """Keep an explicitly split host compiler on its complete stage route."""
     environment = _without_stage2_checkpoint(_without_stage1_checkpoint(options.child_env()))
+    # Audit both compilation and execution, including a resumed stage.
+    environment["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = "2"
     if _is_truthy(environment.get("PCC_HOST_INDEXED_PROCESS_SPLIT", "")):
         # child_env contains the opt-in flag, but only stage_environment
         # supplies its direct capture policy and measured admission budget.
@@ -754,18 +746,11 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
         smoke_out = smoke_dir / ("smoke.exe" if os.name == "nt" else "smoke")
         smoke_err = smoke_dir / "smoke.stderr"
         smoke_src.write_text(_SMOKE_PROGRAM, encoding="utf-8")
-        # The smoke compile doubles as a refcount-provenance audit: in probe
-        # mode 2 the runtime reports the first refcount operation that reaches
-        # a pointer which is not a managed object (a freed cell, a raw value).
-        # Without it the stage's own compile would still "pass" and corrupt the
-        # object free list much later in the allocator.  Set
-        # PCC_BOOTSTRAP_SMOKE_REFCOUNT_AUDIT=0 to run the smoke without it.
         environment = _smoke_environment(stage, options)
         environment.update(
             {
                 "PCC_RUNTIME_CC": options.runtime_cc,
                 "PCC_RUNTIME_HIGH": options.runtime_high,
-                "PCC_GC_REFCOUNT_PROVENANCE_PROBE": options.smoke_refcount_probe_mode,
             }
         )
         smoke_archive = _smoke_runtime_archive(options)
@@ -800,14 +785,12 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                 print(f"stage smoke {phase} failed: {error}", file=sys.stderr)
                 return 127
             returncode = completed.returncode
-            stderr_text = ""
             try:
                 stderr_text = smoke_err.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                stderr_text = ""
-            if options.smoke_refcount_audit != "0" and any(
-                message in stderr_text for message in _OWNERSHIP_FAULT_MESSAGES
-            ):
+            except OSError as error:
+                print(f"stage smoke {phase} could not read ownership audit: {error}", file=sys.stderr)
+                return returncode or 97
+            if any(message in stderr_text for message in _OWNERSHIP_FAULT_MESSAGES):
                 print(f"stage smoke {phase}: ownership audit failed", file=sys.stderr)
                 audit_lines = sorted(
                     {
@@ -830,9 +813,7 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
                     "to abort at the site",
                     file=sys.stderr,
                 )
-            returncode = audit_rerun_returncode(
-                returncode, stderr_text, audit=options.smoke_refcount_audit
-            )
+            returncode = audit_rerun_returncode(returncode, stderr_text)
             if returncode != 0:
                 if stderr_text:
                     print(f"stage smoke {phase} stderr:", file=sys.stderr)

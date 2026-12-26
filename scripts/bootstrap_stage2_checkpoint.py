@@ -66,7 +66,6 @@ def _validate_route(options, command):
     _require(options.env.get("PCC_BOOTSTRAP_PYTHON_LIBPYTHON", "off").lower() in ("0", "off", "false")
              and options.env.get("PCC_PYTHON_LIBPYTHON", "off").lower() in ("0", "off", "false"),
              "Stage2 checkpoint requires libpython off")
-    _require(options.smoke_refcount_audit == "1", "Stage2 checkpoint requires ordinary refcount smoke audit")
     for name in ("PCC_STAGE1_CHECKPOINT_DIR", "PCC_DEBUG_SELF_IR_DUMP_DIR",
                  "PCC_INDEXED_HANDOFF_REQUEST", "PCC_DIRECT_INDEXED_KERNEL_VALIDATE",
                  "PCC_TEXT_INDEXED_KERNEL_EMIT", "PCC_HOST_INDEXED_PROCESS_SPLIT",
