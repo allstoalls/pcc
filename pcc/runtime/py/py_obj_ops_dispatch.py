@@ -4382,28 +4382,41 @@ def _py_lock_method_bound(o, which: int):
     return fn
 
 
-def _py_lock_enter_entry(captures, args):
-    lock = py_tuple_get(captures, 0)
-    if ptr_is_null(lock) != 0:
-        return null()
+@c_abi_export("py_lock_context_enter")
+def _py_lock_context_enter(lock):
+    """``lock.__enter__()`` of a native lock; the caller holds ``lock``."""
     rc: int = 0
     if load_i32(lock, 8) == PY_TYPE_THREAD_RLOCK:
         rc = py_threading_rlock_acquire(lock)
     else:
         rc = py_threading_lock_acquire(lock)
-    py_decref(lock)
     return _py_sync_rc_bool(-1 if rc != 0 else 0)
+
+
+@c_abi_export("py_lock_context_exit")
+def _py_lock_context_exit(lock):
+    """``lock.__exit__(...)`` of a native lock; the caller holds ``lock``."""
+    if _py_lock_release_rc(lock) != 0:
+        return _py_sync_rc_bool(-1)
+    return global_load_ptr("py_None")
+
+
+def _py_lock_enter_entry(captures, args):
+    lock = py_tuple_get(captures, 0)
+    if ptr_is_null(lock) != 0:
+        return null()
+    result = _py_lock_context_enter(lock)
+    py_decref(lock)
+    return result
 
 
 def _py_lock_exit_entry(captures, args):
     lock = py_tuple_get(captures, 0)
     if ptr_is_null(lock) != 0:
         return null()
-    rc: int = _py_lock_release_rc(lock)
+    result = _py_lock_context_exit(lock)
     py_decref(lock)
-    if rc != 0:
-        return _py_sync_rc_bool(-1)
-    return global_load_ptr("py_None")
+    return result
 
 
 # ``threading`` Semaphore / Event / Condition methods on a dynamically typed

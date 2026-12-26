@@ -46,7 +46,13 @@ def test_context_enter_exit_runtime(tmp_path, pcc_runtime_archive):
                 PyObject *obj = py_instance_new(cls);
                 PyObject *value = py_context_enter(obj);
                 if (strcmp(py_str_utf8(value), "entered") != 0) return 1;
-                if (py_context_exit(obj, py_None, py_None, py_None) != 1) return 2;
+                /* Only a pending exception can be swallowed. */
+                if (py_context_exit(obj, py_None, py_None, py_None) != 0) return 2;
+                PyObject *pending = py_exc_new(2, "pending");
+                py_raise(pending);
+                if (py_context_exit(obj, py_None, pending, py_None) != 1) return 6;
+                if (py_current_exception() != pending) return 7;
+                py_clear_exception();
 
                 PyClassObject *bad_cls = py_class_new("BadCM", NULL, 0, NULL, 0);
                 py_class_add_method(bad_cls, "__enter__", (PyObject *)(uintptr_t)silent_enter);

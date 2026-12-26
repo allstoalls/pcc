@@ -113,6 +113,7 @@ pcc_gc_store_root_plan_finish = extern("pcc_gc_store_root_plan_finish", (c_ptr,)
 pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_with_default = extern("py_obj_getattr_with_default", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
@@ -1266,6 +1267,11 @@ _SPECIAL_EXIT = 12
 _SPECIAL_SETATTR = 13
 _SPECIAL_DELATTR = 14
 _SPECIAL_CALL = 15
+_SPECIAL_DEL = 16
+_SPECIAL_HASH = 17
+_SPECIAL_GET = 18
+_SPECIAL_SET = 19
+_SPECIAL_DELETE = 20
 _SPECIAL_NUMBERS = 4096  # less than any address
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
@@ -1311,6 +1317,16 @@ def _special_method_name(which: int):
         return cstr("__delattr__")
     if which == _SPECIAL_CALL:
         return cstr("__call__")
+    if which == _SPECIAL_DEL:
+        return cstr("__del__")
+    if which == _SPECIAL_HASH:
+        return cstr("__hash__")
+    if which == _SPECIAL_GET:
+        return cstr("__get__")
+    if which == _SPECIAL_SET:
+        return cstr("__set__")
+    if which == _SPECIAL_DELETE:
+        return cstr("__delete__")
     if which >= _SPECIAL_NUMBERS:
         return int_to_ptr(which)
     return cstr("__eq__")
@@ -1318,14 +1334,15 @@ def _special_method_name(which: int):
 
 def _special_method_entry(table, cls, which: int):
     # Four names of one class occupy neighbouring entries; each further group
-    # of four is a quarter of the table away. The odd factor keeps the strings
-    # of one module, which are a few bytes apart, in entries of their own.
+    # of four is an eighth of the table away, so no two of these names share an
+    # entry of a class. The odd factor keeps the strings of one module, which
+    # are a few bytes apart, in entries of their own.
     index: int = 0
     if which >= _SPECIAL_NUMBERS:
         index = (ptr_to_int(cls) >> 4) + which * 5
     else:
         index = ((ptr_to_int(cls) >> 2) | (which & 3)) + (which >> 2) * (
-            _SPECIAL_METHOD_ENTRIES // 4
+            _SPECIAL_METHOD_ENTRIES // 8
         )
     index = index & (_SPECIAL_METHOD_ENTRIES - 1)
     return ptr_add(table, index * _SPECIAL_METHOD_ENTRY_SIZE)
@@ -1381,6 +1398,16 @@ def _class_special_selection(cls, which: int):
     store_i64(entry, 32, plain)
     store_ptr(entry, 0, cls)
     return entry
+
+
+@c_abi_export("pcc_class_lacks_special")
+def _class_lacks_special(cls, which: int) -> int:
+    """1 when no class in the MRO of ``cls`` has the special method; 0 when
+    one does or the record cannot be kept."""
+    entry = _class_special_selection(cls, which)
+    if ptr_is_null(entry) != 0:
+        return 0
+    return 1 if load_i32(entry, 12) == _SELECTS_NOTHING else 0
 
 
 def _instance_class_lacks_eq(inst) -> int:
@@ -1567,13 +1594,44 @@ def py_instances_compare_function(a, b, op: int, handled):
     return result
 
 
+def _call_selected_function(entry, o, values, count: int, handled):
+    """``function(o, *values)`` for the function that ``entry`` selects: by
+    its vector entry, or by a tuple where its signature needs one, as
+    ``*args`` does. Neither makes a method object for ``o``."""
+    function = _attr_res_hold(entry)
+    if ptr_is_null(function) != 0:
+        return null()
+    sources = stack_alloc(3 * C_POINTER_SIZE)
+    index: int = 0
+    while index < count:
+        store_ptr(sources, index * C_POINTER_SIZE, ptr_add(values, index * C_POINTER_SIZE))
+        index = index + 1
+    result = py_func_try_vector_call_method_roots(function, o, sources, count, handled)
+    if load_i64(handled, 0) == 0:
+        store_i64(handled, 0, 1)
+        args = py_tuple_new(count + 1)
+        if ptr_is_null(args) == 0:
+            py_tuple_set_item(args, 0, o)
+            index = 0
+            while index < count:
+                py_tuple_set_item(args, index + 1, load_ptr(values, index * C_POINTER_SIZE))
+                index = index + 1
+            result = py_func_call(function, args)
+            if ptr_is_null(result) != 0:
+                # Before a release below can run a finalizer.
+                py_runtime_error_if_unset(cstr("py_func_call"), cstr("a special method returned NULL without setting an exception"))
+            py_decref(args)
+    py_decref(function)
+    return result
+
+
 @c_abi_export("py_instance_special_function")
 def py_instance_special_function(o, which: int, handled):
     """``type(o).__len__(o)`` (``which`` 3), ``__next__`` (10) or
     ``__enter__`` (11) for a native instance whose class's method is a plain
-    function with a vector entry: the method's own result, unchecked, or
-    NULL with an exception. Stores 1 in ``handled`` for those answers; 0,
-    with nothing called, when the named protocol must decide."""
+    function: the method's own result, unchecked, or NULL with an exception.
+    Stores 1 in ``handled`` for those answers; 0, with nothing called, when
+    the named protocol must decide."""
     store_i64(handled, 0, 0)
     if py_err_occurred() != 0:
         return null()
@@ -1587,11 +1645,7 @@ def py_instance_special_function(o, which: int, handled):
         return null()
     if load_i32(entry, 12) != _SELECTS_FUNCTION:
         return null()
-    function = load_ptr(entry, 16)
-    py_incref(function)
-    result = py_func_try_vector_call_method_roots(function, o, null(), 0, handled)
-    py_decref(function)
-    return result
+    return _call_selected_function(entry, o, null(), 0, handled)
 
 
 def _protocol_vector_call(function, receiver, arg0, arg1, nargs: int, handled):
@@ -1821,15 +1875,7 @@ def py_instance_exit_function(o, exc_type, exc, traceback, handled):
     store_ptr(values, 0, exc_type)
     store_ptr(values, C_POINTER_SIZE, exc)
     store_ptr(values, 2 * C_POINTER_SIZE, traceback)
-    sources = stack_alloc(3 * C_POINTER_SIZE)
-    store_ptr(sources, 0, values)
-    store_ptr(sources, C_POINTER_SIZE, ptr_add(values, C_POINTER_SIZE))
-    store_ptr(sources, 2 * C_POINTER_SIZE, ptr_add(values, 2 * C_POINTER_SIZE))
-    function = load_ptr(entry, 16)
-    py_incref(function)
-    result = py_func_try_vector_call_method_roots(function, o, sources, 3, handled)
-    py_decref(function)
-    return result
+    return _call_selected_function(entry, o, values, 3, handled)
 
 
 @c_abi_export("py_instance_text_function")
@@ -1859,11 +1905,7 @@ def py_instance_text_function(o, which: int, handled):
         return null()
     if selection != _SELECTS_FUNCTION:
         return null()
-    function = _attr_res_hold(entry)
-    if ptr_is_null(function) != 0:
-        return null()
-    result = py_func_try_vector_call_method_roots(function, o, null(), 0, handled)
-    py_decref(function)
+    result = _call_selected_function(entry, o, null(), 0, handled)
     if load_i64(handled, 0) == 0 or ptr_is_null(result) != 0:
         return null()
     if ptr_is_null(py_str_payload(result)) != 0:

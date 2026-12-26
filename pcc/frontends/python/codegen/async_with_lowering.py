@@ -100,6 +100,11 @@ class AsyncWithLoweringMixin:
                     roots = []
                 elif published:
                     native_context = True
+                elif self._owned_release_needed(ctx_val, ctx_expr):
+                    # A producer without an output slot, such as
+                    # threading.Lock(): nothing runs between it and this.
+                    self._publish_slot_call_owned(context_root, ctx_val, label="with.dynamic.manager")
+                    native_context = True
                 else:
                     raise L1CodegenError("native context producer requires an output-slot handoff")
             else:

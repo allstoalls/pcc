@@ -63,6 +63,11 @@ pcc_class_attr_lookup_in_mro = extern("pcc_class_attr_lookup_in_mro", (c_ptr, c_
 pcc_class_dict_base = extern("pcc_class_dict_base", (c_ptr,), c_ptr)
 py_instance_text_function = extern("py_instance_text_function", (c_ptr, c_int64, c_ptr), c_ptr)
 py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
+pcc_class_lacks_special = extern("pcc_class_lacks_special", (c_ptr, c_int64), c_int64)
+# The numbers of the names in py_class_special's table.
+_SPECIAL_EQ = 0
+_SPECIAL_DEL = 16
+_SPECIAL_HASH = 17
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -556,6 +561,8 @@ def _raise_unhashable(o) -> None:
 def _class_is_unhashable(cls) -> int:
     """Whether the class's ``__hash__`` is None, or comes from dict, whose
     members a method lookup leaves to dict itself."""
+    if ptr_is_null(pcc_class_dict_base(cls)) != 0 and pcc_class_lacks_special(cls, _SPECIAL_HASH) != 0:
+        return 0
     method = py_class_lookup(cls, cstr("__hash__"))
     if ptr_eq(method, global_addr("py_none_storage")) != 0:
         return 1
@@ -570,6 +577,7 @@ def _class_is_unhashable(cls) -> int:
 
 @c_abi_export("py_user_hash_dispatch")
 def py_user_hash_dispatch(o, handled) -> int:
+    plain: int = 0  # an instance whose class leaves __hash__ to object
     if ptr_is_null(o) == 0 and is_tagged_int(o) == 0:
         hash_tag: int = load_i32(o, 8)
         if hash_tag == PY_TYPE_CLASS and py_obj_special_state(o, cstr("__hash__")) == 2:
@@ -588,13 +596,18 @@ def py_user_hash_dispatch(o, handled) -> int:
                     store_i64(handled, 0, 1)
                 _raise_unhashable(o)
                 return -1
-    selected = stack_alloc(8)
-    scalar = stack_alloc(8)
-    py_user_special_dispatch(o, cstr("__hash__"), null(), null(), 0, 4, scalar, selected)
-    if ptr_is_null(handled) == 0:
-        store_i64(handled, 0, load_i64(selected, 0))
-    if load_i64(selected, 0) != 0:
-        return load_i64(scalar, 0)
+            if ptr_is_null(hash_cls) == 0:
+                plain = pcc_class_lacks_special(hash_cls, _SPECIAL_HASH)
+    if plain == 0:
+        selected = stack_alloc(8)
+        scalar = stack_alloc(8)
+        py_user_special_dispatch(o, cstr("__hash__"), null(), null(), 0, 4, scalar, selected)
+        if ptr_is_null(handled) == 0:
+            store_i64(handled, 0, load_i64(selected, 0))
+        if load_i64(selected, 0) != 0:
+            return load_i64(scalar, 0)
+    elif ptr_is_null(handled) == 0:
+        store_i64(handled, 0, 0)
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return 0
     tag: int = load_i32(o, 8)
@@ -613,7 +626,8 @@ def py_user_hash_dispatch(o, handled) -> int:
         return -1
     # Legacy identity fallback only observes presence; it never classifies or
     # invokes a borrowed mutable descriptor. Tuple inherits a real __hash__.
-    if ptr_is_null(py_class_lookup(cls, cstr("__eq__"))) == 0:
+    if (pcc_class_lacks_special(cls, _SPECIAL_EQ) == 0
+            and ptr_is_null(py_class_lookup(cls, cstr("__eq__"))) == 0):
         return 0
     if ptr_is_null(handled) == 0:
         store_i64(handled, 0, 1)
@@ -735,6 +749,8 @@ def py_user_del_dispatch(o) -> None:
         return
     cls = _load_instance_cls(o)
     if ptr_is_null(cls):
+        return
+    if pcc_class_lacks_special(cls, _SPECIAL_DEL) != 0:
         return
     func = py_class_lookup(cls, cstr("__del__"))
     if ptr_is_null(func):

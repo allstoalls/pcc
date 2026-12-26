@@ -2,7 +2,7 @@
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_FUNC
+from pcc.runtime.py.py_abi_constants import PY_TYPE_FUNC, PY_TYPE_THREAD_LOCK, PY_TYPE_THREAD_RLOCK
 
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -15,9 +15,13 @@ from pcc.unsafe import (
     is_tagged_int,
     load_i32,
     load_i64,
+    load_ptr,
     null,
+    ptr_add,
+    ptr_eq,
     ptr_is_null,
     stack_alloc,
+    store_i64,
     store_ptr,
 )
 
@@ -29,6 +33,8 @@ py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_
 py_instance_exit_function = extern(
     "py_instance_exit_function", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_lock_context_enter = extern("py_lock_context_enter", (c_ptr,), c_ptr)
+py_lock_context_exit = extern("py_lock_context_exit", (c_ptr,), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -47,6 +53,10 @@ py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
 py_incref = extern("py_incref", (c_ptr,), c_void)
+py_obj_special_call_slots = extern(
+    "py_obj_special_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64
+)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 py_handled_context_push = extern("py_handled_context_push", (c_ptr, c_ptr), c_void)
@@ -55,7 +65,8 @@ py_cleanup_one_root_preserving_exception = extern(
     "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void
 )
 
-define_global_i32("pcc_context_exit_frame_map", 1)
+define_global_i32("pcc_context_exit_frame_map", 2)
+define_global_i32("pcc_context_call_frame_map", 3)
 
 
 def _require_result(result, helper_name, message):
@@ -68,6 +79,47 @@ def _is_bound_func(method) -> bool:
     if ptr_is_null(method) or is_tagged_int(method):
         return False
     return load_i32(method, 8) == PY_TYPE_FUNC
+
+
+def _is_native_lock(manager) -> bool:
+    """Whether ``manager`` is the runtime's own lock or RLock. Nothing can
+    replace the methods of these two types."""
+    if is_tagged_int(manager):
+        return False
+    tag: int = load_i32(manager, 8)
+    return tag == PY_TYPE_THREAD_LOCK or tag == PY_TYPE_THREAD_RLOCK
+
+
+def _class_method_result(manager, name, first, second, third, handled):
+    """NEW result of the ``name`` method that ``manager``'s class selects,
+    called with no argument or with these three; NULL with its exception. An
+    attribute of the instance is none of its class. Stores 0 in ``handled``,
+    with nothing called, when no class of a native instance has the name."""
+    slots = stack_alloc(24)
+    py_incref(manager)
+    store_ptr(slots, 0, manager)
+    store_ptr(slots, 8, null())
+    store_ptr(slots, 16, null())
+    pcc_gc_frame_enter(global_addr("pcc_context_call_frame_map"), slots)
+    arguments = null()
+    status: int = 0
+    store_i64(handled, 0, 1)
+    if not ptr_is_null(first):
+        arguments = ptr_add(slots, 8)
+        store_ptr(arguments, 0, py_tuple_new(3))
+        if ptr_is_null(load_ptr(arguments, 0)):
+            py_runtime_error_if_unset(cstr("py_tuple_new"), cstr("a context method could not allocate its argument tuple"))
+            status = -1
+        else:
+            py_tuple_set_item(load_ptr(arguments, 0), 0, first)
+            py_tuple_set_item(load_ptr(arguments, 0), 1, second)
+            py_tuple_set_item(load_ptr(arguments, 0), 2, third)
+    if status == 0:
+        py_obj_special_call_slots(slots, name, arguments, null(), ptr_add(slots, 16), handled)
+    py_cleanup_one_root_preserving_exception(slots)
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, 8))
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(ptr_add(slots, 16))
 
 
 def _call_object(method, first, second, third):
@@ -240,6 +292,8 @@ def py_context_enter(manager):
             cstr("py_context_enter"),
             cstr("py_context_enter received NULL manager"),
         )
+    if _is_native_lock(manager):
+        return py_lock_context_enter(manager)
     if py_instance_is_plain_context(manager) != 0:
         handled = stack_alloc(8)
         entered = py_instance_special_function(manager, 11, handled)
@@ -256,6 +310,10 @@ def py_context_enter(manager):
     if ptr_is_null(exit_method):
         return null()
     py_decref(exit_method)
+    handled = stack_alloc(8)
+    entered = _class_method_result(manager, cstr("__enter__"), null(), null(), null(), handled)
+    if load_i64(handled, 0) != 0:
+        return entered
     method = _context_method(
         manager,
         cstr("__enter__"),
@@ -277,8 +335,13 @@ def py_context_enter(manager):
 
 def _exit_result(manager, exc_type, exc, traceback):
     """NEW result of ``manager.__exit__(...)``, or NULL with its exception."""
+    if _is_native_lock(manager):
+        return py_lock_context_exit(manager)
     handled = stack_alloc(8)
     result = py_instance_exit_function(manager, exc_type, exc, traceback, handled)
+    if load_i64(handled, 0) != 0:
+        return result
+    result = _class_method_result(manager, cstr("__exit__"), exc_type, exc, traceback, handled)
     if load_i64(handled, 0) != 0:
         return result
     method = py_obj_getattr(manager, cstr("__exit__"))
@@ -296,24 +359,50 @@ def _exit_result(manager, exc_type, exc, traceback):
     return result
 
 
-def _exit_result_handling(manager, exc_type, exc, traceback, pending):
-    """The same while ``pending`` is the exception being handled: __exit__
-    sees it in sys.exception(), and it is the context of what __exit__ raises."""
+def _exit_swallows(manager, exc_type, exc, traceback, pending) -> int:
+    """1 when ``manager.__exit__`` answers that ``pending``, the exception
+    being handled, ends here; 0 when it goes on, or with the exception that
+    __exit__ or the truth of its answer raises. Both see ``pending`` in
+    sys.exception(), and it is the context of what they raise."""
     record = stack_alloc(16)
-    slot = stack_alloc(8)
+    slots = stack_alloc(16)
     py_incref(pending)
-    store_ptr(slot, 0, pending)
-    pcc_gc_frame_enter(global_addr("pcc_context_exit_frame_map"), slot)
-    py_handled_context_push(record, slot)
-    result = _exit_result(manager, exc_type, exc, traceback)
+    store_ptr(slots, 0, pending)
+    store_ptr(slots, 8, null())
+    pcc_gc_frame_enter(global_addr("pcc_context_exit_frame_map"), slots)
+    py_handled_context_push(record, slots)
+    if not _is_native_lock(manager) and (ptr_is_null(traceback) or ptr_eq(traceback, global_load_ptr("py_None")) != 0):
+        store_ptr(slots, 8, py_obj_getattr(load_ptr(slots, 0), cstr("__traceback__")))
+        traceback = load_ptr(slots, 8)
+    truth: int = 0
+    if py_err_occurred() == 0:
+        result = _exit_result(manager, exc_type, exc, traceback)
+        if ptr_is_null(result):
+            _exit_failed()
+        else:
+            truth = py_obj_truthy(result)
+            if py_err_occurred() != 0:
+                truth = 0
+            py_decref(result)
     py_handled_context_pop(record)
-    py_cleanup_one_root_preserving_exception(slot)
-    pcc_gc_frame_leave(slot)
-    return result
+    py_cleanup_one_root_preserving_exception(slots)
+    py_cleanup_one_root_preserving_exception(ptr_add(slots, 8))
+    pcc_gc_frame_leave(slots)
+    return truth
+
+
+def _exit_failed() -> None:
+    _require_result(
+        null(),
+        cstr("py_context_exit"),
+        cstr("py_context_exit returned NULL without setting an exception"),
+    )
 
 
 @c_abi_export("py_context_exit")
 def py_context_exit(manager, exc_type, exc, traceback) -> int:
+    """End a ``with``: normally, or with the pending exception, which the
+    result 1 tells to clear. An exception from ``__exit__`` replaces it."""
     if ptr_is_null(manager):
         _require_result(
             null(),
@@ -323,24 +412,18 @@ def py_context_exit(manager, exc_type, exc, traceback) -> int:
         return 0
 
     stashed = py_current_exception()
-    result = null()
     if ptr_is_null(stashed):
+        # Nothing asks what __exit__ answers then.
         result = _exit_result(manager, exc_type, exc, traceback)
-    else:
-        py_tls_exc_set(null())
-        result = _exit_result_handling(manager, exc_type, exc, traceback, stashed)
-    if ptr_is_null(result):
-        _require_result(
-            null(),
-            cstr("py_context_exit"),
-            cstr("py_context_exit returned NULL without setting an exception"),
-        )
-        if not ptr_is_null(stashed):
-            py_decref(stashed)
+        if ptr_is_null(result):
+            _exit_failed()
+        else:
+            py_decref(result)
         return 0
-
-    truth: int = py_obj_truthy(result)
-    py_decref(result)
-    if not ptr_is_null(stashed):
-        py_tls_exc_set(stashed)
-    return truth
+    py_tls_exc_set(null())
+    swallowed: int = _exit_swallows(manager, exc_type, exc, traceback, stashed)
+    if py_err_occurred() != 0:
+        py_decref(stashed)
+        return 0
+    py_tls_exc_set(stashed)
+    return swallowed

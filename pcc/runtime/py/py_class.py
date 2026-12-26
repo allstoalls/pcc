@@ -302,6 +302,7 @@ py_func_try_vector_call_method_roots = extern(
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_class_lacks_special = extern("pcc_class_lacks_special", (c_ptr, c_int64), c_int64)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_ptr_plan_init = extern(
@@ -3126,7 +3127,13 @@ def _generated_doc(owner, absent):
     return doc
 
 
-def _descriptor_method(descriptor, name):
+# The numbers of these names in py_class_special's table.
+_SPECIAL_GET = 18
+_SPECIAL_SET = 19
+_SPECIAL_DELETE = 20
+
+
+def _descriptor_method(descriptor, name, which: int):
     if ptr_is_null(descriptor) != 0:
         return null()
     if is_tagged_int(descriptor) != 0:
@@ -3137,6 +3144,8 @@ def _descriptor_method(descriptor, name):
         descriptor,
         ptr_add(descriptor, PYINSTANCEOBJECT_CLS_OFFSET),
     )
+    if pcc_class_lacks_special(desc_cls, which) != 0:
+        return null()
     return _class_lookup_in_mro(desc_cls, name)
 
 
@@ -3257,9 +3266,9 @@ def _descriptor_is_data(descriptor) -> bool:
         if is_tagged_int(descriptor) == 0:
             if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_PROPERTY:
                 return True
-    if ptr_is_null(_descriptor_method(descriptor, cstr("__set__"))) == 0:
+    if ptr_is_null(_descriptor_method(descriptor, cstr("__set__"), _SPECIAL_SET)) == 0:
         return True
-    if ptr_is_null(_descriptor_method(descriptor, cstr("__delete__"))) == 0:
+    if ptr_is_null(_descriptor_method(descriptor, cstr("__delete__"), _SPECIAL_DELETE)) == 0:
         return True
     return pcc_slot_descriptor_kind(descriptor) >= 0
 
@@ -3324,7 +3333,7 @@ def _descriptor_call_get(descriptor, obj, owner):
                 )
                 py_decref(args)
                 return out
-    method = _descriptor_method(descriptor, cstr("__get__"))
+    method = _descriptor_method(descriptor, cstr("__get__"), _SPECIAL_GET)
     if ptr_is_null(method) != 0:
         return pcc_slot_descriptor_access(descriptor, obj, null(), 0)
     args = py_tuple_new(3)
@@ -3395,7 +3404,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
                     return -1
                 py_decref(out)
                 return 0
-    method = _descriptor_method(descriptor, cstr("__set__"))
+    method = _descriptor_method(descriptor, cstr("__set__"), _SPECIAL_SET)
     if ptr_is_null(method) != 0:
         return _slot_descriptor_store(descriptor, obj, value, cstr("__set__"))
     args = py_tuple_new(3)
@@ -3456,7 +3465,7 @@ def _descriptor_call_delete(descriptor, obj) -> int:
                     return -1
                 py_decref(out)
                 return 0
-    method = _descriptor_method(descriptor, cstr("__delete__"))
+    method = _descriptor_method(descriptor, cstr("__delete__"), _SPECIAL_DELETE)
     if ptr_is_null(method) != 0:
         return _slot_descriptor_store(descriptor, obj, null(), cstr("__delete__"))
     args = py_tuple_new(2)
@@ -6238,7 +6247,7 @@ def _instance_lookup_descriptor(descriptor, inst, cls, slots, owned):
             return null()
         count = 1
     else:
-        method = _descriptor_method(descriptor, cstr("__get__"))
+        method = _descriptor_method(descriptor, cstr("__get__"), _SPECIAL_GET)
         if ptr_is_null(method) != 0:
             return pcc_slot_descriptor_access(descriptor, inst, null(), 0)
     method = _instance_lookup_hold(slots, owned, 4, method, 1)

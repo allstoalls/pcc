@@ -76,6 +76,7 @@ class FinalizerModel:
             pcc_capi_is_cext_type_tag=lambda tag: 0,
             _load_instance_cls=lambda value: self.load(value, 16),
             py_class_lookup=lambda cls, name: 3000,
+            pcc_class_lacks_special=lambda cls, which: 0,
             pcc_refcount_incref=lambda value: self.ref(value, 1),
             pcc_refcount_decref=lambda value: self.ref(value, -1),
             py_incref=lambda value: self.ref(value, 1),
