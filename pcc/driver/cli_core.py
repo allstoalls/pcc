@@ -54,7 +54,7 @@ Options:
   --target TRIPLE           LLVM target triple for cross-compilation.
   --emit-obj PATH           Emit object file instead of running.
   --emit-asm PATH           Emit assembly instead of running.
-  --emit-shared PATH        For C, link a shared library instead of running.
+  --emit-shared PATH        Link C/C++ sources or owned objects into a shared library.
   --emit-llvm[=PATH]        Emit LLVM IR instead of running.
   -o PATH                   Output path for Python inputs.
   --backend BACKEND         self (default).
@@ -153,7 +153,7 @@ from pcc.driver.cli_language_entry import (
 )
 
 
-def _is_python_object_link_input(argument):
+def _is_object_link_input(argument):
     argument = str(argument)
     return (not argument.startswith(("-", "@"))
             and argument.lower().endswith((".o", ".obj")))
@@ -165,11 +165,35 @@ def _python_link_input_groups(backend, link_args):
     owned = (backend == "self"
              and str(os.environ.get("PCC_SELF_LINK", "")).strip().lower() != "cc")
     for argument in _copy_seq(link_args):
-        if owned and _is_python_object_link_input(argument):
+        if owned and _is_object_link_input(argument):
             objects.append(argument)
         else:
             forwarded.append(argument)
     return objects, forwarded
+
+
+def _link_shared_objects(path, output, target, link_args, verbose):
+    from pcc.backend.macho_shared import validate_link_args, validate_target
+    from pcc.backend.owned_shared_link import write_shared_objects
+    from pcc.frontends.python.pipeline_self_backend_link import validated_objects
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from pcc.package.schema import darwin_extension_name
+
+    target = target or host_target_triple()
+    validate_target(target)
+    more, flags = _python_link_input_groups("self", link_args)
+    validate_link_args(flags)
+    module_name = darwin_extension_name(output)
+    objects = [data for _, data in validated_objects(
+        [path, *more], out_path=output, target_triple=target,
+    )]
+    capi = ()
+    if module_name:
+        from pcc.frontends.python.pipeline import _ensure_runtime, _verified_capi_export_anchor_symbols
+
+        archive = _ensure_runtime(verbose, target_triple=target)
+        capi = _verified_capi_export_anchor_symbols(archive)
+    write_shared_objects(objects, output, target=target, link_args=flags, module_name=module_name, capi=capi)
 
 
 def _python_run_cache_key(
@@ -200,7 +224,7 @@ def _python_run_cache_key(
         h = _fnv1a_update_u64(h, "\0")
     for link_arg in _copy_seq(link_args):
         h = _fnv1a_update_u64(h, "link-arg:" + str(link_arg))
-        if _is_python_object_link_input(link_arg):
+        if _is_object_link_input(link_arg):
             # Explicit native inputs are outside the Python source walk.
             # Bind their content, including same-size replacements at the
             # same path, before deciding to execute a cached program.
@@ -1256,6 +1280,15 @@ def execute_cli(
         return 1
 
     try:
+        if emit_shared and _is_object_link_input(path):
+            if (system_link or resolve_backend(backend).kind != "self"
+                    or str(os.environ.get("PCC_SELF_LINK", "")).strip().lower() == "cc"):
+                raise ValueError("shared object inputs require the owned linker")
+            if (use_multi_input or prepare_cmds or ensure_make_goal_specs or cpp_args or sources_from_make
+                    or enabled_passes or disabled_passes or emit_obj or emit_asm or emit_llvm or output_path):
+                raise ValueError("shared object inputs cannot be combined with source or other output modes")
+            _link_shared_objects(path, emit_shared, target_triple, link_args, verbose)
+            return 0
         from pcc.frontends.cpp.driver import is_cpp_path
         if dependencies:
             from pcc.driver.project import parse_dependency_specs

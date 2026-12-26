@@ -106,6 +106,30 @@ def write_shared_library(units, output: str, *, target: str, link_args=()) -> No
         data = _linux_image(units, target)
     else:
         data = _darwin_image(units, target, output, link_args)
+    _publish(output, data)
+
+
+def write_shared_objects(objects, output: str, *, target: str, link_args, module_name: str, capi) -> None:
+    """Link a library or a single-init extension from validated Mach-O inputs."""
+    from .macho_link import LinkError
+    from .macho_shared import link_shared_library
+    from pcc.frontends.cpp.shared import darwin_shared_inputs
+
+    if bool(module_name) != bool(capi):
+        raise BackendUnavailable("an extension requires a verified PCC C API inventory")
+    exports = ("_PyInit_" + module_name,) if module_name else ()
+    try:
+        inputs, exports = darwin_shared_inputs(objects, target, export_symbols=exports)
+        image = link_shared_library(
+            inputs, target=target, identity=module_name or output,
+            link_args=link_args, export_symbols=exports, host_import_symbols=capi,
+        )
+    except LinkError as exc:
+        raise BackendUnavailable(str(exc)) from exc
+    _publish(output, image)
+
+
+def _publish(output: str, data: bytes) -> None:
     directory = os.path.dirname(os.path.abspath(output))
     descriptor, temporary = tempfile.mkstemp(dir=directory, prefix=".pcc-shared-")
     try:

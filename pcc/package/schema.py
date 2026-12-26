@@ -71,6 +71,26 @@ def _basename(path: str) -> str:
     return path[last + 1 :]
 
 
+def darwin_extension_name(path: str) -> str:
+    """Recognize the versioned package tag and the native driver's arm64 tag."""
+    base = _basename(path)
+    name, dot, suffix = base.partition(".")
+    prefix = pcc_native_wheel_tag("")
+    if not dot or not suffix.startswith(prefix):
+        if ".cpython-" in base or ".abi3." in base or ".pcc3-" in base or "-pcc_native-" in base:
+            raise ValueError("unsupported extension ABI: " + base)
+        return ""
+    platform = suffix[len(prefix):-3]
+    parts = platform.split("_")
+    if not (suffix.endswith(".so") and (platform == "macosx_arm64" or (
+            len(parts) == 4 and parts[0] == "macosx" and parts[1].isascii() and parts[1].isdigit()
+            and parts[2].isascii() and parts[2].isdigit() and parts[3] == "arm64"))):
+        raise ValueError("extension target must be macOS arm64: " + base)
+    if not name.isascii() or not name.isidentifier():
+        raise ValueError("invalid native extension module name: " + name)
+    return name
+
+
 def wheel_tag_fields(path: str):
     """Return ``[name, python, abi, platform]`` without host-only packaging."""
     text = str(path or "")

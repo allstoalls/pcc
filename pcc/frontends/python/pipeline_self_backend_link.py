@@ -39,6 +39,13 @@ def native_extension_exports_supported(target_triple: str) -> bool:
 
 def validate_object_inputs(object_inputs, *, out_path, target_triple):
     """Admit explicit external relocatables by content, never linker flags."""
+    return tuple(path for path, _ in validated_objects(
+        object_inputs, out_path=out_path, target_triple=target_triple,
+    ))
+
+
+def validated_objects(object_inputs, *, out_path, target_triple):
+    """Give the linker the very bytes admitted for each input, in argument order."""
     from pcc.backend.self_backend_target_match import (
         is_aarch64_darwin_triple, is_aarch64_linux_triple,
         is_x86_64_linux_triple, is_x86_64_windows_triple,
@@ -54,7 +61,6 @@ def validate_object_inputs(object_inputs, *, out_path, target_triple):
     protected = tuple(str(out_path) + suffix for suffix in (
         "", ".tmp", ".pcc-link.tmp", ".tmp.pcc-link.tmp",
     ))
-    paths = []
     for value in object_inputs:
         try:
             path = os.fspath(value)
@@ -102,8 +108,7 @@ def validate_object_inputs(object_inputs, *, out_path, target_triple):
                 "invalid object input " + repr(value) + " for " + target_triple
                 + ": " + str(exc)
             ) from exc
-        paths.append(path)
-    return tuple(paths)
+        yield path, data
 
 
 def link_paths(
