@@ -1461,8 +1461,9 @@ tokens or borrowing Python garbage collection semantics.
 
 ### NumPy scalar compilation
 
-At `d61341660` on macOS arm64, host pcc0 compiled all 27 C++ steps of
-NumPy 2.4.4 in the [scalar census](../scripts/numpy_compile_census.py).
+On macOS arm64 at `3ffebf30f`, pcc0 and native pcc1 each compiled
+all 27 C++ steps of NumPy 2.4.4 in the [scalar census](../scripts/numpy_compile_census.py).
+All 27 pairs of object files matched byte for byte.
 The five Highway dispatch units and `abort.cc` pass the original compiler
 check without user definitions. The C++ frontend identifies itself with
 `__PCC_CXX__`. On Darwin arm64 and Linux x86-64 and arm64 it advertises GNU

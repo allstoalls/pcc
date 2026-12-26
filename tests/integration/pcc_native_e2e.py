@@ -115,9 +115,8 @@ def compile_run_assert_no_libpython(
     main = tmp_path / "driver.py"
     main.write_text(driver_src, encoding="utf-8")
     app = tmp_path / "app"
-    env = dict(
-        os.environ, PCC_PACKAGE_SITE=compile_site,
-        PCC_NO_AUTO_PCC1="1",
+    env = native_environment(
+        dict(os.environ, PCC_PACKAGE_SITE=compile_site, PCC_NO_AUTO_PCC1="1"), tmp_path,
     )
     if compiler == "pcc0":
         command = [sys.executable, "-m", "pcc"]
@@ -125,10 +124,9 @@ def compile_run_assert_no_libpython(
         executable = compiler.resolve(strict=True)
         check_native_linkage(executable)
         command = [str(executable)]
-        env = native_environment(env, tmp_path)
         env["PYTHONPATH"] = ""
     build = subprocess.run(
-        [*command, "--backend", "self", "--ir-scaffold=on", "--no-cache", str(main), "-o", str(app)],
+        [*command, "--no-cache", str(main), "-o", str(app)],
         cwd=REPO, env=env, capture_output=True, text=True, timeout=compile_timeout,
     )
     assert build.returncode == 0, (compiler, label, build.stdout, build.stderr)

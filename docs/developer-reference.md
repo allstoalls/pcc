@@ -387,8 +387,8 @@ PCC linker resolved 35 Accelerate imports and 29 host C API imports
 and emitted identical libraries. Each array program also passed with
 its newly linked library selected via `DYLD_LIBRARY_PATH`. The loader
 trace verified that the original linear algebra library was absent.
-The core was still prebuilt. Independent package installation, a clean
-core build, linking by pcc1 and NumPy's own tests remain open.
+This earlier check still used a prebuilt core. The [subsequent builds](#source-compilation-and-linking)
+used each compiler's own core and linear algebra extensions.
 
 An additional audit with `PCC_GC_REFCOUNT_PROVENANCE_PROBE=2` failed
 on both programs. `PyArray_DescrFromType` retained the extension's static
@@ -405,8 +405,7 @@ the rebuilt runtime archive (SHA-256
 `a27ac13661c245777f671c49e940d8273f40e1ce20858846d8223deab396120d`).
 Relinking a pcc0 NumPy application with this runtime eliminated the
 dictionary abort. The audit still reported the static descriptor and
-the application printed the expected results. The new runtime has yet
-to pass a fresh two-compiler package run and bootstrap.
+the application printed the expected results. The static descriptor still needs a separate audit.
 
 #### Source compilation and linking
 
@@ -615,23 +614,50 @@ Six C++ steps still failed Highway's compiler check and `unique.cpp`
 still required `<unordered_map>`. Both compilers now reach
 `throw std::bad_alloc()` at `pocketfft_hdronly.h:174`.
 
-At `d61341660` on macOS arm64, host pcc0 compiled all 177 scalar steps
-of NumPy 2.4.4 with the existing generated files, `--cython-limited-api 0x030e0000`
-and `--link-runtime`. All 19 extensions linked. The 136 inputs to
-`_multiarray_umath` left no unresolved archive names or unavailable imports.
-Its loadable image uses 353 PCC C API symbols and 22 Accelerate imports.
-The host and native compiler processes run without external programs on PATH.
+On macOS arm64 at `3ffebf30f`, pcc0 and native pcc1
+compiled the same 177 scalar steps of NumPy 2.4.4 and independently linked
+all 19 extensions. Both runs used existing generated files, the configured
+`--cython-limited-api 0x030e0000`, `--link-runtime` and no extra definitions.
+All 177 source, 177 object and 19 extension pairs matched byte for byte.
+The 136 inputs to `_multiarray_umath` left no unresolved archive names or
+unavailable imports. Its image uses 353 PCC C API symbols and 22 Accelerate
+imports. The native compiler published the output of its own `--emit-shared`
+invocation after a separate host comparison. Neither compiler used an
+external compiler or linker.
+
 The [application gate](../tests/integration/numpy_native_import.py) uses the
-census site's own generated Python sources and checks the linked image hashes.
+census site's generated Python sources and verifies the linked image hashes.
+Both [array programs](../tests/integration/test_numpy_l5_pcc1_gate.py)
+loaded their own `_multiarray_umath` and `_umath_linalg` without libpython
+(pcc0 at `d61341660` with identical extension bytes, pcc1 at `3ffebf30f`).
+Each printed `2.4.4` and `[2, 3, 4]` and passed the quadratic fit check above.
 The [behavior reference](../tests/integration/numpy_behavior.json) preserves
 the 99 stdout lines of [this program](../tests/integration/numpy_behavior.py)
 under CPython 3.14.7 with the macOS arm64 NumPy 2.4.4 wheel. Repeat the
 program without arguments in an isolated reference environment. Store each
 stdout line as a JSON string, including trailing spaces.
 
-Qualify native pcc1 object emission and linking separately. Run the application
-checks with `PCC_NUMPY_SITE=<out>/site` on each build. Repeat with fresh
-Cython and Meson outputs, then run NumPy's own tests on each package.
+The [upstream check](../tests/integration/test_numpy_upstream_checks.py) imports
+nine test functions from four unchanged NumPy files. It prints each name
+only after the assertions return. Both compilers passed using their own
+sites and the same runtime at `3ffebf30f`. CPython 3.14.7 passed the same
+tests with byte-identical test files from the NumPy 2.4.4 wheel.
+
+Select the matching compiler and site for each run. With `arm=pcc0` use
+the host census directory for `out`. With `arm=pcc1` use the native census
+directory and set `PCC1_BINARY` to its compiler. The gate checks the
+compiler and runtime hashes, link owner and loaded image hashes.
+
+```bash
+PCC_NO_AUTO_PCC1=1 PCC_TEST_NO_NATIVE_PROVISIONING=1 \
+PCC_NUMPY_SITE="$out/site" PCC_RUNTIME_ARCHIVE="$archive" \
+PCC_RUN_NUMPY_BEHAVIOR_INTEGRATION=1 \
+gtimeout 1980s uv run --frozen python -m pytest -x -v -m integration \
+  "tests/integration/test_numpy_upstream_checks.py::test_compiled_numpy_runs_its_own_tests[$arm]"
+```
+
+Repeat with fresh Cython and Meson outputs, then run the full upstream
+test suite on each package.
 
 At `fd4ce8479`, the owned linker had 129 of Meson's 136 objects for
 `_multiarray_umath` on macOS arm64. The other successful core object belongs

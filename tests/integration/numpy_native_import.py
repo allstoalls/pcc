@@ -30,7 +30,9 @@ def _extension(site: Path, package: str, module: str) -> Path:
     return extension
 
 
-def _configured_sources(site: Path, root: Path, extensions: tuple[Path, ...]) -> Path:
+def _configured_sources(
+    site: Path, root: Path, extensions: tuple[Path, ...], compiler: str,
+) -> Path:
     """Keep a census site with its own generated sources and exact linked images."""
     receipt = site.parent / "census.json"
     if not receipt.exists():
@@ -38,6 +40,24 @@ def _configured_sources(site: Path, root: Path, extensions: tuple[Path, ...]) ->
         return root / "build" / "pcc-package" / "meson-build"
     report = json.loads(receipt.read_text(encoding="utf-8"))
     assert report["numpy"] == root.name, receipt
+    assert site.resolve().name == "site", site
+    assert compiler in ("pcc0", "pcc1")
+    native = compiler == "pcc1"
+    if native:
+        binary = pcc1_binary()
+        assert report["compiler"] and report["compiler"]["sha256"] == hashlib.sha256(
+            binary.read_bytes()
+        ).hexdigest(), f"{receipt} was not built by {binary}"
+    else:
+        assert report["compiler"] is None, f"{receipt} was not built by pcc0"
+    runtime = os.environ.get("PCC_RUNTIME_ARCHIVE")
+    assert runtime, "set PCC_RUNTIME_ARCHIVE to the runtime that linked this site"
+    runtime_hash = hashlib.sha256(Path(runtime).read_bytes()).hexdigest()
+    for key, link in report["links"].items():
+        assert link["owner"] == ("native pcc" if native else "host pcc"), key
+        assert link["runtime_sha256"] == runtime_hash, key
+        if native and link["status"] == "linked":
+            assert link["matches_host_link"] is True, key
     for extension in extensions:
         rel = extension.relative_to(site.resolve())
         matches = [link for path, link in report["links"].items()
@@ -63,7 +83,7 @@ def check_numpy_program(
         _extension(site, package, module)
         for package, module in (("_core", "_multiarray_umath"), ("linalg", "_umath_linalg"), *modules)
     )
-    meson = _configured_sources(site, root, extensions)
+    meson = _configured_sources(site, root, extensions, compiler)
     for path in (root / "numpy" / "__init__.py", meson / "numpy" / "__config__.py"):
         assert path.is_file(), path
     assert compiler in ("pcc0", "pcc1")

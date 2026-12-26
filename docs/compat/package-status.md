@@ -5,11 +5,23 @@ measured results behind that table and the rules for claiming support.
 
 ## NumPy build progress
 
-At `d61341660`, host pcc0 compiled all 177 scalar units on macOS arm64.
-The [link check](../developer-reference.md#numpy-and-other-packages) produced
-all 19 extensions, including the core from all 136 inputs. This run used
-Meson's existing generated files. Independent native pcc1 linking, loading,
-generation from source and the upstream tests are separate requirements.
+On macOS arm64 at `3ffebf30f`, pcc0 and native pcc1 each compiled all
+177 scalar inputs for NumPy 2.4.4. Each compiler
+[linked all 19 extensions](../developer-reference.md#numpy-and-other-packages)
+from its own objects. All object and extension pairs matched byte for byte.
+Both core links used all 136 inputs. Each [array program](../../tests/integration/test_numpy_l5_pcc1_gate.py)
+imported its own core and linear algebra libraries, added a scalar to
+an array and fitted a quadratic. The loader verified both paths and the
+absence of libpython. These builds reused Meson's generated files.
+Both compilers also ran [nine unchanged tests](../../tests/integration/test_numpy_upstream_checks.py)
+from four NumPy files. They cover duplicate exports, version checks,
+version comparisons, error handling and matrix diagonals. CPython 3.14.7
+passed the same tests with the NumPy 2.4.4 wheel. Independent source
+installation, the full upstream tests and the [static object audit](https://github.com/allstoalls/pcc/issues/243)
+remain open. The earlier pcc0 build at `d61341660` used the same generated
+inputs and produced the same object and library bytes.
+
+### Earlier measurements
 
 On macOS arm64, both compilers at `b967a4097` built native programs that
 imported NumPy 2.4.4, added a scalar to an array and fitted a quadratic.
@@ -17,8 +29,7 @@ Their output matched CPython. Neither program loaded libpython. Both used
 an existing PCC-native `_multiarray_umath`. The [linear algebra check](../developer-reference.md#numpy-and-other-packages)
 also passed with `_umath_linalg` rebuilt from each compiler's objects by
 the host PCC linker. The optional reference-count audit still reports
-an unregistered static descriptor. A clean core build and the upstream
-tests are also required.
+an unregistered static descriptor, `DOUBLE_Descr`.
 
 With those compilers and the scalar replay at `9d3418272`, pcc0 and
 pcc1 each emitted **169 of 177 objects**. All 169 pairs matched

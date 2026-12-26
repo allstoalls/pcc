@@ -107,28 +107,21 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    without private config. When Linux Stage1 is scheduled, its same-run bundle
    supplies the owned runtime for the strict host `alloc.c` and `halffloat.cpp`
    object checks and native `alloc.c` check. Neither job qualifies the package.
-   On macOS arm64 at `b967a4097`, pcc0 and pcc1 passed the
-   [version](../tests/integration/test_numpy_l4_pcc1_gate.py) and
+   On macOS arm64 at `3ffebf30f`, pcc0 and pcc1 each compiled
+   [177/177 scalar inputs](cpp-frontend.md#numpy-scalar-compilation) and
+   [linked all 19 extensions](developer-reference.md#numpy-and-other-packages)
+   from the same configured sources. Every object and library pair matched
+   byte for byte. The pcc0 run at `d61341660` produced the same bytes. Each
    [array and polynomial fit](../tests/integration/test_numpy_l5_pcc1_gate.py)
-   checks without libpython. Both still used a prebuilt `_multiarray_umath`.
-   All six inputs for `_umath_linalg` matched byte for byte across compilers.
-   Both programs passed again with their own `_umath_linalg` built by the host
-   PCC linker. Independent pcc1 linking remains open. The
-   [exception export check](../tests/python/test_capi_exception_exports.py)
+   program loaded its own core and linear algebra libraries without libpython.
+   This covers [native linking](https://github.com/allstoalls/pcc/issues/239).
+   Both builds reused Meson's generated inputs. Each also passed
+   [nine unchanged upstream tests](../tests/integration/test_numpy_upstream_checks.py).
+   Run the [application comparison](../tests/integration/test_numpy_behavior_gate.py)
+   with each compiler's own site. Repeat with fresh generators and expand the upstream tests.
+   The [exception export check](../tests/python/test_capi_exception_exports.py)
    verifies the identity of all 38 declared exceptions after `a96a111a0`.
-   The extra reference-count audit still flags static `DOUBLE_Descr`.
-   With the same compilers at `9d3418272`, both runs emitted 169/177 scalar
-   objects, including 113/113 C and 17/24 C++ in `_core`. All 169 pairs matched
-   byte for byte, including all 15 pairs that differed at `8b4a33783`.
-   At `d61341660`, macOS arm64 pcc0 produced **177/177** scalar objects
-   and [linked all 19 extensions](developer-reference.md#numpy-and-other-packages)
-   with existing generated inputs. The core used all 136 objects with zero
-   unresolved symbols. [C++ coverage](cpp-frontend.md#numpy-scalar-compilation)
-   includes the original Highway compiler check without manual definitions.
-   Repeat [#214](https://github.com/allstoalls/pcc/issues/214) with current pcc1.
-   [Native linking](https://github.com/allstoalls/pcc/issues/239) and the
-   [application comparison](../tests/integration/test_numpy_behavior_gate.py)
-   must use the same compiler's outputs.
+   The [reference-count audit](https://github.com/allstoalls/pcc/issues/243) still flags static `DOUBLE_Descr`.
    On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
    Host pcc [compiles `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067) at `e29b75987`. The runtime has the float and `long double`
    [complex functions](../tests/c/test_owned_linux_x87_complex.py) that NumPy needs on Linux x86-64. Stage1 has yet to compile `halffloat.cpp` [#217](https://github.com/allstoalls/pcc/issues/217).
