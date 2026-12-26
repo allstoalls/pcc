@@ -16,7 +16,7 @@ from pcc.extern import (
     extern,
 )
 from pcc.unsafe import (
-    darwin_errno_location, int_to_ptr, load_i32, load_i64, open_file_flags,
+    cstr, darwin_errno_location, global_addr, int_to_ptr, load_i32, load_i64, open_file_flags,
     ptr_is_null, ptr_to_int, socket_open, socket_recvfrom, socket_sendto,
     stack_alloc, store_i32, store_i64,
 )
@@ -107,6 +107,10 @@ clock_gettime_c = extern("clock_gettime", (c_int32, c_ptr), c_int32)
 clock_settime_c = extern("clock_settime", (c_int32, c_ptr), c_int32)
 getloadavg_c = extern("getloadavg", (c_ptr, c_int32), c_int32)
 sysconf_c = extern("sysconf", (c_int32,), c_int64)
+sysctlbyname_c = extern("sysctlbyname", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_int32)
+mach_host_self_c = extern("mach_host_self", (), c_uint32)
+host_statistics64_c = extern("host_statistics64", (c_uint32, c_int32, c_ptr, c_ptr), c_int32)
+mach_port_deallocate_c = extern("mach_port_deallocate", (c_uint32, c_uint32), c_int32)
 confstr_c = extern("confstr", (c_int32, c_ptr, c_int64), c_int64)
 pathconf_c = extern("pathconf", (c_ptr, c_int32), c_int64)
 fpathconf_c = extern("fpathconf", (c_int32, c_int32), c_int64)
@@ -583,11 +587,55 @@ def _library_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
         return ptr_to_int(gethostbyname_c(int_to_ptr(a)))
     elif number == 1076:
         return ptr_to_int(gethostbyaddr_c(int_to_ptr(a), b, c))
+    elif number == 1080:
+        return _memory_headroom()
     elif number == 1262:
         return _stat_record(a, int_to_ptr(b), c, int_to_ptr(d))
     else:
         return -78  # ENOSYS
     return _result(result)
+
+
+@c_abi_export("pcc_darwin_posix_memory_headroom")
+def _memory_headroom() -> i64:
+    """Ordinary worker admission, in bytes. Zero keeps the unknown-host policy."""
+    pressure = stack_alloc(4)
+    length = stack_alloc(8)
+    store_i64(length, 0, 4)
+    name = cstr("kern.memorystatus_vm_pressure_level")
+    if sysctlbyname_c(name, pressure, length, int_to_ptr(0), 0) != 0:
+        return 0
+    if load_i64(length, 0) != 4 or load_i32(pressure, 0) != 1:
+        return 0
+    page_size: i64 = sysconf_c(29)  # _SC_PAGESIZE
+    if page_size <= 0 or page_size > 65536:
+        return 0
+
+    # mach/host_info.h: HOST_VM_INFO64 (4), REV1_COUNT (38 integer_t).
+    # Only the fixed prefix through total_uncompressed_pages is requested.
+    stats = stack_alloc(152)
+    count = stack_alloc(4)
+    store_i32(count, 0, 38)
+    host: i64 = mach_host_self_c()
+    if host == 0:
+        return 0
+    status: i64 = host_statistics64_c(host, 4, stats, count)
+    task: i64 = load_i32(global_addr("mach_task_self_"), 0)
+    if mach_port_deallocate_c(task, host) != 0 or status != 0 or load_i32(count, 0) != 38:
+        return 0
+    # mach/vm_statistics.h: free_count already includes speculative pages.
+    # Limit the inactive estimate to non-speculative file-backed pages.
+    # Never add purgeable pages, which can overlap these counts.
+    available: i64 = load_i32(stats, 0) & 4294967295
+    inactive: i64 = load_i32(stats, 8) & 4294967295
+    speculative: i64 = load_i32(stats, 92) & 4294967295
+    external: i64 = load_i32(stats, 136) & 4294967295
+    if speculative > available or speculative > external:
+        return 0
+    file_pages: i64 = external - speculative
+    if inactive <= file_pages:
+        return (available + inactive) * page_size
+    return (available + file_pages) * page_size
 
 
 @c_abi_export("pcc_darwin_posix_signal_default")

@@ -14,6 +14,10 @@ from pcc.frontends.python.symbol_names import set_program_modules
 
 _native_current_rss_bytes = extern("pcc_os_current_rss_bytes", (), c_int64)
 _native_peak_rss_bytes = extern("pcc_os_peak_rss_bytes", (), c_int64)
+_native_posix_call = extern(
+    "pcc_posix_call", (c_int64, c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_int64,
+)
+_DARWIN_MEMORY_HEADROOM = 1080
 # pcc has one collector (number 0, docs/status.md "One collector"). Worker
 # cost models and recorded execution-class keys keep that number, so priors
 # recorded before the selector's removal keep their keys.
@@ -250,6 +254,8 @@ def _cgroup_free_bytes(root: str = "/sys/fs/cgroup") -> int:
 def free_memory_bytes(meminfo: str = "/proc/meminfo") -> int:
     """The memory that new processes can use without swapping, or 0 where the
     platform does not tell."""
+    if meminfo == "/proc/meminfo" and sys.platform == "darwin" and sys.implementation.name == "pcc":
+        return max(0, _native_posix_call(_DARWIN_MEMORY_HEADROOM, 0, 0, 0, 0, 0, 0))
     try:
         free = _labelled_number(meminfo, "MemAvailable:") * 1024
     except OSError:
@@ -273,14 +279,23 @@ def unguarded_codegen_overlaps(jobs: int) -> bool:
     """Whether an ordinary run's largest modules can share the pool of the
     others. Where free memory gives only the old width they run alone first."""
     free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
-    return free >= max(SOURCE_WORKER_AUTO_SAFE_JOBS, int(jobs)) * COMPILED_CODEGEN_WORKER_PEAK_BYTES
+    peak = COMPILED_CODEGEN_WORKER_PEAK_BYTES
+    if sys.platform == "darwin" and sys.implementation.name == "pcc":
+        # Large application modules can exceed the Linux compiler's peak.
+        # Keep the oversized prefix serial unless the whole pool fits the
+        # existing 6 GiB per large worker bound.
+        peak = 2 * COMPILED_SAFE_WORKER_PEAK_BYTES
+    return free >= max(SOURCE_WORKER_AUTO_SAFE_JOBS, int(jobs)) * peak
 
 
 def compiled_native_auto_jobs(jobs: int) -> int:
     """Bound an automatic compiled-worker lane by its memory contract."""
     budget = worker_tree_budget_bytes(os.environ.get(WORKER_TREE_BUDGET_ENV, ""))
     if budget <= 0:
-        return unguarded_native_jobs(jobs, COMPILED_CODEGEN_WORKER_PEAK_BYTES, HOST_SOURCE_WORKER_AUTO_CAP)
+        peak = COMPILED_CODEGEN_WORKER_PEAK_BYTES
+        if sys.platform == "darwin" and sys.implementation.name == "pcc":
+            peak = COMPILED_SAFE_WORKER_PEAK_BYTES
+        return unguarded_native_jobs(jobs, peak, HOST_SOURCE_WORKER_AUTO_CAP)
     reserve = _resident_coordinator_reserve(WORKER_COORDINATOR_RESERVE_BYTES, _coordinator_rss_bytes())
     return _phase_budget_jobs(
         jobs, budget, COMPILED_SAFE_WORKER_PEAK_BYTES,

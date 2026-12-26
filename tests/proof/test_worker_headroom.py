@@ -1,0 +1,50 @@
+"""Bind the checked page estimate to the successful Mach sample path."""
+import ast
+import inspect
+from pathlib import Path
+
+import pytest
+
+from pcc.proof import worker_headroom
+from pcc.proof.session import CheckError, Session
+from pcc.runtime.py import freestanding_darwin_posix as darwin
+
+
+CLAIM = '''
+from __future__ import annotations
+from pcc.proof.worker_headroom import bounded, estimate
+from pcc.proof.prelude import And, Eq
+from pcc.proof.runtime import Nat
+
+
+def both_limits(a: Nat, i: Nat, f: Nat, p: Nat) -> And[
+    Eq[estimate(a, i, f, p) <= (a + i) * p, True],
+    Eq[estimate(a, i, f, p) <= (a + f) * p, True]
+]:
+    return bounded(a, i, f, p)
+'''
+
+
+def check(body):
+    proof = Path(worker_headroom.__file__)
+    tree = ast.parse(proof.read_text())
+    estimate, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "estimate"]
+    original = ast.unparse(estimate)
+    estimate.body = body
+    session = Session()
+    session._check_source(str(proof), "pcc.proof.worker_headroom", ast.unparse(tree))
+    session._check_source("<claim>", "headroom_claim", CLAIM)
+    assert ast.unparse(estimate) == original
+
+
+def test_estimate_respects_both_page_limits():
+    fn = ast.parse(inspect.getsource(darwin._memory_headroom)).body[0]
+    assert ast.unparse(fn.body[-4]) == (
+        "if speculative > available or speculative > external:\n    return 0")
+    assert ast.unparse(fn.body[-3]) == "file_pages: i64 = external - speculative"
+    check(fn.body[-2:])
+    # Counting all inactive pages, or all file pages, exceeds one of the
+    # limits for some inputs. Both mutations must fail the actual proof.
+    for ret in (fn.body[-2].body[0], fn.body[-1]):
+        with pytest.raises(CheckError):
+            check([ret])

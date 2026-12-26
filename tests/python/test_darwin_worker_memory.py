@@ -1,0 +1,132 @@
+"""Ordinary macOS builds use memory observations without weakening guarded pools.
+
+The Mach ABI is defined by mach/host_info.h and mach/vm_statistics.h.
+https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from pcc.frontends.python import pipeline_frontend_workers as workers
+from pcc.runtime.py import freestanding_darwin_posix as darwin
+
+
+@pytest.mark.parametrize("fault", [
+    "", "pressure", "pressure-call", "pressure-size", "page-size", "port",
+    "statistics", "short", "release", "bad-free", "bad-external", "less-inactive",
+])
+def test_page_counter_abi_and_port_ownership(monkeypatch, fault):
+    released = []
+    task_addr = {0: 79}
+
+    def pressure(name, value, length, buf, size):
+        assert name == "kern.memorystatus_vm_pressure_level"
+        assert (length[0], buf, size) == (4, 0, 0)
+        length[0] = 2 if fault == "pressure-size" else 4
+        value[0] = 2 if fault == "pressure" else 1
+        return int(fault == "pressure-call")
+
+    def statistics(host, flavor, info, count):
+        assert (host, flavor, count[0]) == (72, 4, 38)
+        count[0] = 24 if fault == "short" else 38
+        if fault not in ("short", "statistics"):
+            info[0] = 1 if fault == "bad-free" else 10
+            info[8] = 4 if fault == "less-inactive" else 20
+            info[92] = 3
+            info[136] = 2 if fault == "bad-external" else 18
+        return int(fault == "statistics")
+
+    def deallocate(task, host):
+        released.append((task, host))
+        return int(fault == "release")
+
+    for name, impl in {
+        "stack_alloc": lambda size: {},
+        "global_addr": {"mach_task_self_": task_addr}.__getitem__,
+        "store_i32": dict.__setitem__, "store_i64": dict.__setitem__,
+        "load_i32": dict.__getitem__, "load_i64": dict.__getitem__,
+        "int_to_ptr": int, "cstr": str,
+        "sysctlbyname_c": pressure,
+        "sysconf_c": lambda index: -1 if fault == "page-size" else {29: 16384}[index],
+        "mach_host_self_c": lambda: 0 if fault == "port" else 72,
+        "host_statistics64_c": statistics, "mach_port_deallocate_c": deallocate,
+    }.items():
+        monkeypatch.setattr(darwin, name, impl)
+    assert darwin.pcc_posix_call(1080, 0, 0, 0, 0, 0, 0) == {
+        "": 25 * 16384, "less-inactive": 14 * 16384,
+    }.get(fault, 0)
+    before_host = ("pressure", "pressure-call", "pressure-size", "page-size", "port")
+    assert released == ([] if fault in before_host else [(79, 72)])
+
+
+def test_exact_memory_thresholds_and_explicit_budget_priority(monkeypatch, tmp_path):
+    gib = 1024**3
+    monkeypatch.setattr(workers, "sys", SimpleNamespace(
+        platform="darwin", implementation=SimpleNamespace(name="pcc")))
+    monkeypatch.delenv(workers.WORKER_TREE_BUDGET_ENV, raising=False)
+    for observed, width, light, overlap in (
+        (-78, 2, 2, False), (0, 2, 2, False),
+        (10 * gib - 1, 2, 10, False), (10 * gib, 3, 10, False),
+        (25 * gib - 1, 7, 10, False), (25 * gib, 8, 10, True),
+        (80 * gib, 10, 10, True),
+    ):
+        def observe(*args):
+            assert args == (1080, 0, 0, 0, 0, 0, 0)
+            return observed
+        monkeypatch.setattr(workers, "_native_posix_call", observe)
+        assert workers.compiled_native_auto_jobs(10) == width
+        assert workers.compiled_native_export_jobs(10) == light
+        assert workers.compiled_native_summary_jobs(10) == light
+        assert workers.unguarded_codegen_overlaps(4) is overlap
+        assert workers.compiled_native_auto_jobs(1) == 1
+
+    def forbidden(*args):
+        raise AssertionError("an explicit budget must not query the machine")
+
+    monkeypatch.setattr(workers, "_native_posix_call", forbidden)
+    monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: gib // 2)
+    monkeypatch.setenv(workers.WORKER_TREE_BUDGET_ENV, str(4 * gib))
+    assert workers.compiled_native_auto_jobs(10) == 1
+    assert workers.compiled_native_export_jobs(10) == 2
+    assert workers.free_memory_bytes(str(tmp_path / "absent")) == 0
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",))
+def test_native_program_can_size_workers_without_host_tools(tmp_path, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python_multi
+    from scripts.verify_nolibpython import check_native_linkage
+
+    source = tmp_path / "headroom.py"
+    source.write_text('''from pcc.frontends.python.pipeline_frontend_workers import (
+    free_memory_bytes, compiled_native_auto_jobs, compiled_native_export_jobs,
+)
+
+def main():
+    print(free_memory_bytes(), compiled_native_auto_jobs(10), compiled_native_export_jobs(10))
+
+main()
+''')
+    app = tmp_path / "headroom"
+    compile_python_multi(
+        [str(Path(workers.__file__)), str(source)], str(app),
+        module_names=[workers.__name__, "headroom"], entry_module="headroom",
+        recursive_stdlib=True, runtime_archive=str(pcc_runtime_archive),
+        backend="self", ir_scaffold_mode="on",
+    )
+    check_native_linkage(app)
+    env = dict(PATH="/nonexistent", HOME=str(tmp_path), TMPDIR=str(tmp_path))
+    result = subprocess.run([str(app)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=20)
+    assert (result.returncode, result.stderr) == (0, "")
+    memory, codegen, exports = map(int, result.stdout.split())
+    assert 0 < memory <= os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGESIZE")
+    assert memory % os.sysconf("SC_PAGESIZE") == 0
+    assert 2 <= codegen <= exports <= 10
+    if memory > 12 * 1024**3:
+        assert codegen >= 3 and exports == 10
