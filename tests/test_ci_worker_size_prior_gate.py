@@ -1582,6 +1582,8 @@ def test_verified_explicit_runtime_is_reused_without_build(tmp_path, monkeypatch
 
     # The CI identity must use the effective production profile, not opt back
     # into the removed kernel or copy an unverified archive's desired settings.
+    # This is a synthetic owner fixture, not the outer pytest compiler route.
+    monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
     monkeypatch.setattr(owner, "ensure_target_runtime", lambda *args, **kwargs: pytest.fail("runtime rebuilt"))
     monkeypatch.setattr(gate, "guarded", lambda *args, **kwargs: pytest.fail("runtime build launched"))
     for threads_setting in (None, "1"):
@@ -1692,7 +1694,15 @@ def test_partial_metrics_never_count_unfinished_worker_or_source_as_complete():
     assert result["source_bytes_complete"] == 0 and result["source_bytes_total"] == 10
 
 
+def test_ambient_compiler_cannot_override_worker_gate_fixture_selection(monkeypatch):
+    monkeypatch.setenv("PCC_TEST_COMPILER", "ambient-compiler")
+    with pytest.raises(AssertionError, match="use the explicit pcc0/pcc1 fixture parameter"):
+        gate.environment()
+
+
 def test_explicit_ambient_cap_cannot_override_automatic_budget(monkeypatch):
+    # Isolate the independently rejected ambient cap from the outer route.
+    monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
     monkeypatch.setenv("PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES", "17179869184")
     with pytest.raises(AssertionError, match="explicit cap overrides"):
         gate.environment()
