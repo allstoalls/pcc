@@ -129,6 +129,23 @@ def test_performance_lock_excludes_real_contender_and_flushes_owner(
         fsync_calls.append(fd)
         return real_fsync(fd)
     monkeypatch.setattr(module.os, "fsync", fsync)
+
+    def read_active_owner():
+        # Windows byte-range locking makes a separate descriptor unable to
+        # read the locked byte even in the holder process. Inspect the same
+        # descriptor that wrote, flushed and fsynced the owner record.
+        assert len(fsync_calls) == 1
+        fd = fsync_calls[0]
+        position = os.lseek(fd, 0, os.SEEK_CUR)
+        parts = []
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            while part := os.read(fd, 4096):
+                parts.append(part)
+            return b"".join(parts)
+        finally:
+            os.lseek(fd, position, os.SEEK_SET)
+
     repo = Path(__file__).resolve().parents[1]
     code = (
         "import importlib.util, sys\n"
@@ -159,14 +176,14 @@ def test_performance_lock_excludes_real_contender_and_flushes_owner(
                 assert value is not None and value is module._HELD_PERFORMANCE_LOCK
             else:
                 assert value is None
-            active_bytes = path.read_bytes()
+            active_bytes = read_active_owner()
             active = json.loads(active_bytes)
             assert active["active"] is True and active["pid"] == os.getpid()
             assert active["argv"] == sys.argv and "started_at_utc" in active
             assert "completed_at_utc" not in active
             assert len(fsync_calls) == 1
             assert contender() == "BLOCKED"
-            assert path.read_bytes() == active_bytes
+            assert read_active_owner() == active_bytes
             if raise_in_body:
                 raise failure
     except RuntimeError as error:

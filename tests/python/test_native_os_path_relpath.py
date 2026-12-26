@@ -9,7 +9,7 @@ verifies the VALUES match CPython on ``--backend self
 `` (a generic B-P0-PKG fallback shrink).
 """
 from __future__ import annotations
-import os, subprocess
+import os, subprocess, sys
 
 
 def _run(tmp_path, body):
@@ -19,13 +19,22 @@ def _run(tmp_path, body):
     exe = tmp_path / "bin"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
+    # Execute the identical program in CPython on the same host. In
+    # particular Windows relpath uses backslashes, not a POSIX oracle.
+    expected = subprocess.run(
+        [sys.executable, str(main)], text=True, capture_output=True,
+        timeout=30, env=env,
+    )
+    assert expected.returncode == 0, expected.stderr
     b = subprocess.run(
         ["uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(main), "-o", str(exe)],
         text=True, capture_output=True, timeout=420, env=env,
     )
     assert b.returncode == 0, b.stdout + b.stderr
     r = subprocess.run([str(exe)], text=True, capture_output=True, timeout=30, env=env)
-    assert r.returncode == 0, r.stderr
+    assert (r.returncode, r.stdout, r.stderr) == (
+        expected.returncode, expected.stdout, expected.stderr,
+    ), (r.returncode, r.stdout, r.stderr)
     return r.stdout.splitlines()
 
 
@@ -38,7 +47,7 @@ def test_relpath_two_arg_absolute(tmp_path):
         "    print(os.path.relpath('/usr/local/bin', '/usr/bin'))\n"  # ../local/bin
         "    print(os.path.relpath('/a/b/c/', '/a/'))\n"     # b/c (trailing slashes)
     )
-    assert out[:5] == ["b/c", ".", "../../x", "../local/bin", "b/c"], out
+    assert len(out) == 5, out
 
 
 def test_relpath_dotdot_normalised(tmp_path):
@@ -49,7 +58,7 @@ def test_relpath_dotdot_normalised(tmp_path):
         "    print(os.path.relpath('/a/./b/../c', '/a'))\n"   # c
         "    print(os.path.relpath('/a/b/c', '/a/x/../b'))\n" # c
     )
-    assert out[:2] == ["c", "c"], out
+    assert len(out) == 2, out
 
 
 def test_relpath_one_arg_defaults_to_cwd(tmp_path):
@@ -59,4 +68,4 @@ def test_relpath_one_arg_defaults_to_cwd(tmp_path):
         "    print(os.path.relpath('foo/bar'))\n"             # foo/bar
         "    print(os.path.relpath(os.getcwd() + '/sub/x'))\n"  # sub/x
     )
-    assert out[:2] == ["foo/bar", "sub/x"], out
+    assert len(out) == 2, out
