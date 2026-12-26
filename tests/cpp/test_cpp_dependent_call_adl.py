@@ -5,7 +5,7 @@ its definition-point ordinary candidates; argument-dependent lookup from the
 instantiated argument types adds associated-namespace functions, including
 functions declared after the template. Qualified calls and nondependent calls
 keep exactly their recorded group. Dependent explicit template arguments in
-class-template members and ADL-only dependent calls remain explicit gaps.
+class-template members remain an explicit gap.
 """
 
 from pathlib import Path

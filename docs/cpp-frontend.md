@@ -147,8 +147,12 @@ substituted instance is checked through the same conversion/operator/call Sema
 and lowered into existing C nodes. Repeated calls reuse one instance. A selected
 body error is an error, not permission to fall back to a worse overload.
 Non-template functions win equal conversion sequences. Templates are ordered by
-the shapes of their parameters; an order that is not modeled and ADL-only
-dependent calls still fail explicitly.
+the shapes of their parameters. An order that is not modeled fails explicitly.
+For unqualified dependent calls, including calls inside member templates,
+the definition can supply an empty overload set. Instantiation adds functions
+only through the associated types and namespaces ([temp.dep.candidate]).
+A later ordinary declaration cannot make a scalar-only call valid. A missing
+name at instantiation produces `cpp.undeclared`.
 
 Scalar comparison/equality/logical results retain C++ `bool` identity rather
 than inheriting C's `int` result type. Lowering inserts explicit `_Bool` casts

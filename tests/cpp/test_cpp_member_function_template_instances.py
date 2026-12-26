@@ -17,7 +17,17 @@ from tests.cpp.darwin_execution import (
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
+# [temp.dep.candidate] The definition sees no declaration of choose.
+ADL_CALL = 'struct C{template<class T>int f(T a)const{return choose(a,a);}};'
+UNUSED = ('struct C{template<class T>void bad(T a){a.nothing();}'
+          'template<class T>int f(T a){return undeclared_name(a);}};int main(){return 0;}')
+
+
 PROGRAMS = [
+    ('adl-only-member-call', 42, ADL_CALL + '''
+namespace N {struct Tag{}; int choose(Tag*,Tag*){return 42;}}
+int cpp_test_entry(){C c;N::Tag x;return c.f(&x);}
+'''),
     ('constraints-and-default-arguments', 42, '''
 template<bool C,class T=void>struct En{};
 template<class T>struct En<true,T>{typedef T type;};
@@ -168,6 +178,10 @@ int cpp_test_entry(){C c;int x;if(c.f(5)!=2)return 1;if(c.f<int,double>(5)!=2.5)
 '''),
 ]
 INVALID = [
+    (ADL_CALL + 'int main(){C c;return c.f(1);}', 'cpp.undeclared'),
+    (ADL_CALL + 'int choose(int,int){return 0;}int main(){C c;return c.f(1);}', 'cpp.undeclared'),
+    ('struct C{template<class T>int f(T a){return choose(0);}};', 'cpp.undeclared'),
+    ('struct C{template<class T>int f(T a){return ::choose(a);}};', 'cpp.undeclared'),
     ('class C{template<class T>using P=T*;};int main(){int x=4;C::P<int>p=&x;return 0;}', 'cpp.member-access'),
     ('struct C{template<class T>using C=T*;};int main(){return 0;}', 'cpp.class-name-member'),
     ('struct S{int v;};template<class T>using A=T;int main(){return A<S>+1;}', 'cpp.unsupported.class-initialization'),
@@ -175,7 +189,6 @@ INVALID = [
 ]
 GAPS = [
     ('struct C{template<class T>typename T::type f(T a){return a.v;}template<class T>int f(T*a){return *a+1;}int f(...){return 7;}};struct H{typedef int type;int v;};int main(){C c;H h={5};int x=2;return c.f(h)+c.f(&x)+c.f(1)-15;}', 'cpp.unsupported.variadic-functions'),
-    ('struct C{template<class T>void bad(T a){a.nothing();}template<class T>int f(T a){return undeclared_name(a);}};int main(){return 0;}', 'cpp.unsupported.dependent-lookup'),
 ]
 
 
@@ -204,6 +217,10 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
+def test_adl_only_calls_in_unused_members_wait_for_instantiation():
+    CppParser(target_triple='arm64-apple-darwin').parse(units(UNUSED)[0][1], 'unit.cpp')
+
+
 @pytest.mark.parametrize('source,code', INVALID + GAPS)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
@@ -211,7 +228,7 @@ def test_rejected_programs_name_their_diagnostic(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(UNUSED, True)] + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

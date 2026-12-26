@@ -5084,10 +5084,12 @@ class CppParser:
                 # Pattern repeats ADL with the instantiated types.
                 symbol = argument_dependent_lookup(token.value, [arg.dtype for arg in arguments], symbol, token.coord)
             if symbol is None:
-                if self.template_function is not None and any(dependent(arg.dtype) for arg in arguments):
-                    raise CppDiagnostic("cpp.unsupported.dependent-lookup",
-                                        "ADL-only dependent call lookup is not implemented", token.coord)
-                raise CppDiagnostic("cpp.undeclared", f"undeclared name '{token.value}'", token.coord)
+                if not (unqualified_call and self.template_function is not None
+                        and any(dependent(arg.dtype) for arg in arguments)):
+                    raise CppDiagnostic("cpp.undeclared", f"undeclared name '{token.value}'", token.coord)
+                # [temp.dep.candidate] An empty ordinary lookup set is valid.
+                # Record it without adding a declaration to the current scope.
+                symbol = Symbol(token.value, "function", token.coord)
             return self._call_expression(symbol, arguments, token.coord, explicit_arguments,
                                          unqualified_lookup=unqualified_call)
         if symbol is None:
@@ -5415,7 +5417,12 @@ class CppParser:
         non-dependent calls keep exactly their recorded group."""
         if not getattr(group, "instantiation_adl", False):
             return group
-        return argument_dependent_lookup(group.name, [argument.dtype for argument in arguments], group, coord)
+        ordinary = group if group.overloads else None
+        candidates = argument_dependent_lookup(group.name, [argument.dtype for argument in arguments],
+                                               ordinary, coord)
+        if candidates is None:
+            raise CppDiagnostic("cpp.undeclared", f"undeclared name '{group.name}'", coord)
+        return candidates
 
     def _instantiate_statements(self, patterns, bindings, environment):
         """Statements of one block; a declaration list adds no scope of its own."""
