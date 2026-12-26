@@ -14,6 +14,8 @@ import tempfile
 
 
 _SOURCE = {"c": (".c",), "cpp": (".cc", ".cpp", ".cxx", ".C", ".c++")}
+_LINUX_X86_64 = "x86_64-unknown-linux-gnu"
+_LINUX_ARM64 = "aarch64-unknown-linux-gnu"
 
 
 def release() -> str:
@@ -64,14 +66,19 @@ def _product(output: Path, files):
 def _target() -> str:
     from pcc.frontends.python.pipeline_targets import host_target_triple
     target = host_target_triple()
-    if target != "x86_64-unknown-linux-gnu":
-        raise ValueError("PCC Meson requires native Linux x86-64")
+    if target not in (_LINUX_X86_64, _LINUX_ARM64):
+        raise ValueError("PCC Meson requires native Linux x86-64 or arm64")
     return target
 
 
 def archive(args) -> None:
     from pcc.backend.ar_writer import write_archive
-    _target()
+    from pcc.backend.elf_x86_64 import EM_AARCH64, EM_X86_64
+
+    machine, arch = {
+        _LINUX_X86_64: (EM_X86_64, "x86-64"),
+        _LINUX_ARM64: (EM_AARCH64, "arm64"),
+    }[_target()]
     if len(args) < 2 or args[0] != "--create" or any(x.startswith("-") for x in args[1:]):
         raise ValueError("PCC ar requires --create OUTPUT [OBJECT ...]")
     output = Path(args[1]); objects = [Path(name) for name in args[2:]]
@@ -81,8 +88,8 @@ def archive(args) -> None:
             data = path.read_bytes()
             # The writer performs the complete ET_REL validation and builds its
             # symbol index from definitions, not a supplied name/sidecar list.
-            if (data[:7] != b"\x7fELF\x02\x01\x01" or data[18:20] != b"\x3e\x00"):
-                raise ValueError(f"not a Linux x86-64 ELF object: {path}")
+            if (data[:7] != b"\x7fELF\x02\x01\x01" or data[18:20] != machine.to_bytes(2, "little")):
+                raise ValueError(f"not a Linux {arch} ELF object: {path}")
             members.append((path.name, data))
         draft.write_bytes(write_archive(members))
 

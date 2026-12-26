@@ -69,23 +69,56 @@ def test_output_never_replaces_an_input_or_selected_archive(alias, tmp_path, mon
     assert dst.read_bytes() == before
 
 
-def test_registered_host_is_not_a_native_or_cross_platform_claim(monkeypatch):
+@pytest.mark.parametrize("unsupported", [
+    "arm64-apple-darwin", "x86_64-pc-windows-msvc", "riscv64-unknown-linux-gnu",
+])
+def test_registered_host_is_not_a_native_or_cross_platform_claim(monkeypatch, unsupported):
     from pcc.frontends.python import pipeline_targets
     from pcc.tools.meson_cc import _target
-    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "aarch64-unknown-linux-gnu")
-    with pytest.raises(ValueError, match="native Linux x86-64"):
+
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: unsupported)
+    with pytest.raises(ValueError, match="native Linux"):
         _target()
 
 
+@pytest.mark.parametrize("target,local,foreign", [
+    ("aarch64-unknown-linux-gnu", 183, 62),
+    ("x86_64-unknown-linux-gnu", 62, 183),
+])
+def test_archiver_accepts_only_the_native_elf_machine(tmp_path, monkeypatch, target, local, foreign):
+    from pcc.backend import elf_x86_64 as elf
+    from pcc.frontends.python import pipeline_targets
+    from pcc.tools.meson_cc import run
+
+    def object_bytes(machine):
+        section = elf.ElfSection(".data", elf.SHT_PROGBITS, elf.SHF_ALLOC | elf.SHF_WRITE, 4, b"data")
+        symbol = elf.ElfSymbol("item", 1, 0, 4, elf.STB_GLOBAL, elf.STT_OBJECT)
+        return elf.emit_relocatable(elf.ElfObject((section,), (elf.ElfSymbol.null(), symbol), machine))
+
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: target)
+    output = tmp_path / "lib.a"
+    owned, other = tmp_path / "local.o", tmp_path / "other.o"
+    owned.write_bytes(object_bytes(local))
+    other.write_bytes(object_bytes(foreign))
+    assert run("ar", ["--create", str(output), str(owned)]) == 0
+    before = output.read_bytes()
+    assert elf.read_archive_payloads(before) == [(owned.name, owned.read_bytes())]
+    with pytest.raises(ValueError, match="not a Linux .* ELF object"):
+        run("ar", ["--create", str(output), str(owned), str(other)])
+    assert output.read_bytes() == before
+
+
 @pytest.mark.integration
-@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
+@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64", "aarch64"))
 @pytest.mark.xdist_group(name="pcc-meson-owned-target")
 def test_a_real_c_object_links_to_owned_cpp_archive_and_runs(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import ElfError, parse_static_executable, read_archive_payloads
     from pcc.frontends.python.pipeline_targets import host_target_triple
     from pcc.tools.meson_cc import run
-    if host_target_triple() != "x86_64-unknown-linux-gnu":
-        pytest.fail("PCC Meson C/C++ provider is currently native Linux x86-64 only")
+    machine, wrong, arch = {
+        "x86_64-unknown-linux-gnu": (62, 183, "x86-64"),
+        "aarch64-unknown-linux-gnu": (183, 62, "arm64"),
+    }[host_target_triple()]
     from tests.owned_runtime_c_fixture import admitted_runtime
     archive = admitted_runtime()
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(archive))
@@ -105,9 +138,11 @@ def test_a_real_c_object_links_to_owned_cpp_archive_and_runs(tmp_path, monkeypat
         assert run("ar", ["--create", "libcalc.a", "calc.o"]) == 0
         assert read_archive_payloads(Path("libcalc.a").read_bytes()) == [("calc.o", Path("calc.o").read_bytes())]
         archive_bytes = Path("libcalc.a").read_bytes()
-        for corrupt in (b"not an object", Path("calc.o").read_bytes()[:18] + b"\xb7\x00" + Path("calc.o").read_bytes()[20:]):
+        obj = Path("calc.o").read_bytes()
+        assert int.from_bytes(obj[18:20], "little") == machine
+        for corrupt in (b"not an object", obj[:18] + wrong.to_bytes(2, "little") + obj[20:]):
             Path("foreign.o").write_bytes(corrupt)
-            with pytest.raises(ValueError, match="not a Linux x86-64 ELF object"):
+            with pytest.raises(ValueError, match=f"not a Linux {arch} ELF object"):
                 run("ar", ["--create", "libcalc.a", "foreign.o"])
             assert Path("libcalc.a").read_bytes() == archive_bytes
         with pytest.raises(ValueError, match="duplicate"):
@@ -117,12 +152,14 @@ def test_a_real_c_object_links_to_owned_cpp_archive_and_runs(tmp_path, monkeypat
         with pytest.raises(ElfError, match="undefined.*missing"):
             run("c", ["missing.c", "-o", "not-an-executable"])
     assert not Path("not-an-executable").exists()
-    parse_static_executable(Path("product").read_bytes())
+    image = Path("product").read_bytes()
+    parse_static_executable(image)
+    assert int.from_bytes(image[18:20], "little") == machine
     assert subprocess.run([str(tmp_path / "product")], timeout=5).returncode == 42
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
+@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64", "aarch64"))
 @pytest.mark.xdist_group(name="pcc-meson-owned-target")
 def test_stock_meson_generates_header_from_real_target_and_reentry_binds_runtime(tmp_path):
     from tests.owned_runtime_c_fixture import admitted_runtime
@@ -193,7 +230,7 @@ else:
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
+@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64", "aarch64"))
 def test_explicit_cython_generator_does_not_replace_owned_c_and_cpp(tmp_path):
     from tests.owned_runtime_c_fixture import admitted_runtime
 
@@ -223,7 +260,7 @@ assert(meson.get_compiler('cython').get_id() == 'cython', 'expected Cython gener
 
 
 @pytest.mark.usefixtures("host_compiler")
-@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64",))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "aarch64"))
 @pytest.mark.parametrize("lang, suffix", [("c", "c"), ("cpp", "cpp")])
 def test_depfile_records_only_used_physical_headers_and_preserves_on_failure(
     tmp_path, lang, suffix
@@ -260,7 +297,7 @@ int answer(void) { return CHOSEN; }
 
 @pytest.mark.pcc_gate(unavailable=None if shutil.which("ninja") else "needs Ninja")
 @pytest.mark.integration
-@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64",))
+@pytest.mark.pcc_gate(env="PCC_RUNTIME_ARCHIVE", platforms=("linux",), machines=("x86_64", "aarch64"))
 def test_real_meson_ninja_pic_archive_rebuilds_for_used_header(tmp_path):
     from tests.owned_runtime_c_fixture import admitted_runtime
 

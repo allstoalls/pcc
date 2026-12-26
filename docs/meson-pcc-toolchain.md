@@ -1,6 +1,6 @@
 # PCC as a Meson configuration compiler
 
-For a trusted source checkout, `scripts/pcc_meson_setup.py` connects an independently supplied **Meson 1.9.2** to PCC's C11 and C++17 drivers on native x86-64 Linux. Meson is a host development tool here, not a compiler dependency or a native `pcc1` build provider. No file in Meson or the project is patched. The target compiler processes import PCC and the Python standard library only.
+For a trusted source checkout, `scripts/pcc_meson_setup.py` connects an independently supplied **Meson 1.9.2** to PCC's C11 and C++17 drivers on Linux x86-64 and arm64. The driver selects the native ABI. The archiver rejects an object for another machine before replacing any output. Meson runs under host Python in this workflow. The native `pcc1` build has a separate acceptance test. No file in Meson or the project is patched. The target compiler processes import PCC and the Python standard library only.
 
 Set `PCC_RUNTIME_ARCHIVE` to the absolute path to a source-, target- and configuration-matched `libpy_runtime_pcc_py.a`. The driver uses the normal strict runtime admission checks. Then run, with a new output directory outside the source:
 

@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MESON = ROOT / "projects/numpy-2.4.4/vendored-meson/meson"
 DRIVER = ROOT / "scripts/pcc_meson_setup.py"
-pytestmark = pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64",))
+pytestmark = pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "aarch64"))
 LANGUAGES = (("c", "c", "c11"), ("cpp", "cpp", "c++17"))
 
 
