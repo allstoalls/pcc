@@ -13,7 +13,8 @@ def test_codegen_pool_preserves_inventory_and_guarded_width(monkeypatch, native,
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", budget)
     monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", state)
     commands=["oversized-0", "oversized-1", "safe-2", "safe-3"]
-    serial=parallel._serial_codegen_prefix_count(2,native)
+    monkeypatch.setattr(parallel, "_unguarded_codegen_overlaps", lambda jobs: False)
+    serial=parallel._serial_codegen_prefix_count(2,native,4)
     assert serial==expected
     calls=[]
     phases=[]
@@ -29,6 +30,16 @@ def test_codegen_pool_preserves_inventory_and_guarded_width(monkeypatch, native,
         assert calls==[(commands,4)]
         assert phases==["multi_frontend_codegen_guarded_workers"]
     assert [command for batch,width in calls for command in batch]==commands
+
+
+@pytest.mark.parametrize("native,budget,expected", [(True, "", 0), (True, "17179869184", 2), (False, "", 2)])
+def test_an_ordinary_run_with_free_memory_has_no_serial_prefix(monkeypatch, native, budget, expected):
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", budget)
+    monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
+    asked = []
+    monkeypatch.setattr(parallel, "_unguarded_codegen_overlaps", lambda jobs: asked.append(jobs) or True)
+    assert parallel._serial_codegen_prefix_count(2, native, 4) == expected
+    assert asked == ([4] if expected == 0 else [])
 
 
 @pytest.mark.parametrize("native,oversized,budget,state,emit,packed,expected", [

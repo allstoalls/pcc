@@ -140,6 +140,8 @@ def test_summary_worker_parallelism_uses_host_width_and_native_memory_guard(
     else:
         monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", tree_budget)
     budgeted = tree_budget not in (None, "0")
+    # A platform that does not tell its free memory keeps the fixed width.
+    monkeypatch.setattr(worker_policy, "free_memory_bytes", lambda: 0)
     monkeypatch.delenv("PCC_PY_FRONTEND_SUMMARY_JOBS", raising=False)
     monkeypatch.delenv("PCC_PY_FRONTEND_JOBS", raising=False)
     monkeypatch.setattr(parallel, "_parallel_cpu_budget", lambda: 12)
@@ -690,6 +692,8 @@ def test_native_auto_frontend_bounds_export_and_codegen_lanes(
         monkeypatch.delenv(worker_policy.WORKER_TREE_BUDGET_ENV, raising=False)
     else:
         monkeypatch.setenv(worker_policy.WORKER_TREE_BUDGET_ENV, tree_budget)
+    # A platform that does not tell its free memory keeps the fixed widths.
+    monkeypatch.setattr(worker_policy, "free_memory_bytes", lambda: 0)
     # The outer pytest watchdog can itself supply observation transport.
     # Model the scheduler's two inputs independently of that environment.
     if observed:
@@ -789,7 +793,7 @@ def test_native_auto_frontend_bounds_export_and_codegen_lanes(
 
     assert export_plan == {
         "chunks": [[0], [1, 2, 3]] if tree_budget else [[0], [1], [2], [3]],
-        "oversized": 0 if tree_budget else 1,
+        "oversized": 0,
         "safe_jobs": 10 if tree_budget else 2,
     }
     if observed:

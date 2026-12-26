@@ -81,6 +81,11 @@ COMPILED_EXPORT_AUTO_CAP = 10
 COMPILED_SUMMARY_WORKER_PEAK_BYTES = 536870912
 COMPILED_SUMMARY_COORDINATOR_RESERVE_BYTES = 3221225472
 COMPILED_SUMMARY_AUTO_CAP = 10
+# Without a tree budget the free memory of the machine bounds the pools. The
+# compiled codegen workers of Stage2 on Linux x86_64 (f4993006b), the largest
+# modules of the compiler included, peaked at 1.31 GB (pcc.frontends.python.
+# codegen.class_gen, 459 KB of source).
+COMPILED_CODEGEN_WORKER_PEAK_BYTES = 1610612736
 
 
 class FrontendWorkerContractError(ValueError):
@@ -216,12 +221,67 @@ def frontend_jobs(job_count_hint: int, raw: str, cpu_budget: int) -> int:
     return jobs
 
 
+def _labelled_number(path: str, label: str) -> int:
+    """The number after *label* in a kernel text table, or -1."""
+    with open(path, "r", encoding="ascii") as stream:
+        for line in stream:
+            fields = line.split()
+            if len(fields) >= 2 and fields[0] == label and fields[1].isdigit():
+                return int(fields[1])
+    return -1
+
+
+def _cgroup_free_bytes(root: str = "/sys/fs/cgroup") -> int:
+    """What a container's memory limit leaves, or -1 without one. The kernel
+    gives inactive file pages back before it enforces the limit."""
+    try:
+        with open(root + "/memory.max", "r", encoding="ascii") as stream:
+            limit = stream.read().strip()
+        with open(root + "/memory.current", "r", encoding="ascii") as stream:
+            used = stream.read().strip()
+        if not limit.isdigit() or not used.isdigit():
+            return -1  # "max"
+        cached = _labelled_number(root + "/memory.stat", "inactive_file")
+    except OSError:
+        return -1
+    return max(0, int(limit) - int(used) + max(0, cached))
+
+
+def free_memory_bytes(meminfo: str = "/proc/meminfo") -> int:
+    """The memory that new processes can use without swapping, or 0 where the
+    platform does not tell."""
+    try:
+        free = _labelled_number(meminfo, "MemAvailable:") * 1024
+    except OSError:
+        return 0
+    if free <= 0:
+        return 0
+    limit = _cgroup_free_bytes()
+    return free if limit < 0 else min(free, limit)
+
+
+def unguarded_native_jobs(jobs: int, worker_peak_bytes: int, hard_cap: int) -> int:
+    """The width of a compiled-worker pool in an ordinary run, which declares
+    no tree budget: as many processors as free memory has room for workers of
+    this class, and the old fixed width where that is unknown or less."""
+    free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
+    width = max(SOURCE_WORKER_AUTO_SAFE_JOBS, free // int(worker_peak_bytes))
+    return max(1, min(int(jobs), int(hard_cap), width))
+
+
+def unguarded_codegen_overlaps(jobs: int) -> bool:
+    """Whether an ordinary run's largest modules can share the pool of the
+    others. Where free memory gives only the old width they run alone first."""
+    free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
+    return free >= max(SOURCE_WORKER_AUTO_SAFE_JOBS, int(jobs)) * COMPILED_CODEGEN_WORKER_PEAK_BYTES
+
+
 def compiled_native_auto_jobs(jobs: int) -> int:
     """Bound an automatic compiled-worker lane by its memory contract."""
     budget = worker_tree_budget_bytes(os.environ.get(WORKER_TREE_BUDGET_ENV, ""))
-    reserve = WORKER_COORDINATOR_RESERVE_BYTES
-    if budget > 0:
-        reserve = _resident_coordinator_reserve(reserve, _coordinator_rss_bytes())
+    if budget <= 0:
+        return unguarded_native_jobs(jobs, COMPILED_CODEGEN_WORKER_PEAK_BYTES, HOST_SOURCE_WORKER_AUTO_CAP)
+    reserve = _resident_coordinator_reserve(WORKER_COORDINATOR_RESERVE_BYTES, _coordinator_rss_bytes())
     return _phase_budget_jobs(
         jobs, budget, COMPILED_SAFE_WORKER_PEAK_BYTES,
         reserve, SOURCE_WORKER_AUTO_SAFE_JOBS,
@@ -237,7 +297,7 @@ def _compiled_native_light_jobs(
     selected = max(1, min(int(jobs), int(hard_cap)))
     budget = worker_tree_budget_bytes(os.environ.get(WORKER_TREE_BUDGET_ENV, ""))
     if budget <= 0:
-        return min(selected, SOURCE_WORKER_AUTO_SAFE_JOBS)
+        return unguarded_native_jobs(selected, worker_peak_bytes, hard_cap)
     reserve = _resident_coordinator_reserve(
         coordinator_reserve_bytes, _coordinator_rss_bytes(),
     )
@@ -343,7 +403,8 @@ def compiled_native_summary_plan(jobs: int, ast_sizes, export_bytes: int):
     if budget > 0 and chunks:
         selected = _phase_budget_jobs(selected, budget, largest, reserve, COMPILED_SUMMARY_AUTO_CAP)
     elif budget <= 0:
-        selected = min(selected, SOURCE_WORKER_AUTO_SAFE_JOBS)
+        selected = unguarded_native_jobs(selected, max(largest, COMPILED_SUMMARY_WORKER_PEAK_BYTES),
+                                         COMPILED_SUMMARY_AUTO_CAP)
     details = {
         "schema": "pcc.summary-worker-admission.v1", "collector": collector,
         # Keep the admission schema without sending a retired selector.

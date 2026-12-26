@@ -22,7 +22,7 @@ from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin,
 from pcc.frontends.python.pipeline_frontend_workers import (
     read_worker_error as _read_worker_error,
 )
-from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, worker_tree_budget_bytes as _worker_tree_budget_bytes
+from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, unguarded_codegen_overlaps as _unguarded_codegen_overlaps, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 from pcc.frontends.python.rebound_definitions import replaced_definitions
 from pcc.frontends.python.replaced_builtins import add_readers
@@ -1153,9 +1153,14 @@ def _guarded_native_codegen(native_owned_lanes: bool) -> bool:
     )
 
 
-def _serial_codegen_prefix_count(oversized_count: int, native_owned_lanes: bool) -> int:
-    """Without observation transport retain the conservative serial lane."""
+def _serial_codegen_prefix_count(oversized_count: int, native_owned_lanes: bool, jobs: int) -> int:
+    """How many of the largest modules are compiled one after another before
+    the others: none in a guarded build, or in an ordinary run whose free
+    memory has room for ``jobs`` workers of that size."""
     if _guarded_native_codegen(native_owned_lanes):
+        return 0
+    if (native_owned_lanes and _worker_tree_budget_bytes(os.environ.get(_WORKER_TREE_BUDGET_ENV, "")) <= 0
+            and _unguarded_codegen_overlaps(jobs)):
         return 0
     return oversized_count
 
@@ -1610,8 +1615,10 @@ def compile_parallel_uncached(
         export_oversized, export_safe = (
             _split_codegen_chunks_by_source_size(src_paths, export_chunks)
         )
+        # The source-size "oversized" band is a codegen memory class; as
+        # export workers those modules peaked at 310 MB.  They come first in
+        # the same pool, not in a serial prefix.
         export_chunks = export_oversized + export_safe
-        export_oversized_chunk_count = len(export_oversized)
         # Light one-module export workers have their own memory class. Auto
         # mode can use the CPU budget; an explicit numeric width remains a cap.
         export_requested = jobs
@@ -1622,13 +1629,6 @@ def compile_parallel_uncached(
                 os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
             ) > 0 else _compiled_native_export_jobs(export_requested)
         )
-        if _worker_tree_budget_bytes(
-            os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
-        ) > 0:
-            # The source-size "oversized" band is a codegen memory class; as
-            # export workers those modules peaked at 310 MB.  Keep them first
-            # in the same budgeted pool instead of a serial prefix.
-            export_oversized_chunk_count = 0
     if not chunks or not export_chunks:
         return None
     profile_counter(profile, "multi_frontend_chunks", len(chunks))
@@ -1888,12 +1888,11 @@ def compile_parallel_uncached(
                 checkpoint_restored_records,
             )
         oversized_chunk_count = len(oversized_chunks)
-        serial_codegen_count = _serial_codegen_prefix_count(
-            oversized_chunk_count, native_owned_lanes,
-        )
-        safe_jobs = jobs
         safe_jobs = _codegen_safe_worker_jobs(
-            safe_jobs, native_owned_lanes, len(safe_chunks), deferred_codegen_plan,
+            jobs, native_owned_lanes, len(safe_chunks), deferred_codegen_plan,
+        )
+        serial_codegen_count = _serial_codegen_prefix_count(
+            oversized_chunk_count, native_owned_lanes, safe_jobs,
         )
         profile_counter(
             profile,

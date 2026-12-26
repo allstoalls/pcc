@@ -25,6 +25,7 @@ def test_frontend_job_budget_and_overrides_match_the_facade(monkeypatch):
 def test_compiled_native_auto_width_is_memory_bounded(monkeypatch) -> None:
     monkeypatch.setattr(pipeline_frontend_workers, "_coordinator_rss_bytes", lambda: 128 * 1024**2)
     monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
+    monkeypatch.setattr(pipeline_frontend_workers, "free_memory_bytes", lambda: 0)
     assert pipeline_frontend_workers.compiled_native_auto_jobs(10) == 2
     assert pipeline_frontend_workers.compiled_native_auto_jobs(1) == 1
     # A stated budget never widens the compiled risk cap, only shrinks it.
@@ -34,11 +35,47 @@ def test_compiled_native_auto_width_is_memory_bounded(monkeypatch) -> None:
     assert pipeline_frontend_workers.compiled_native_auto_jobs(10) == 1
 
 
+def test_free_memory_bounds_the_pools_of_an_ordinary_run(monkeypatch) -> None:
+    workers = pipeline_frontend_workers
+    gib = 1024**3
+    monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
+    widths = []
+    for free in (0, 3, 5.5, 7, 13, 64):
+        monkeypatch.setattr(workers, "free_memory_bytes", lambda: int(free * gib))
+        widths.append((workers.compiled_native_auto_jobs(8), workers.compiled_native_export_jobs(8),
+                       workers.unguarded_codegen_overlaps(4)))
+    # A codegen worker is charged 1.5 GiB, an export worker 0.5, the parent 1.
+    assert widths == [(2, 2, False), (2, 4, False), (3, 8, False), (4, 8, True), (8, 8, True), (8, 8, True)]
+    assert workers.compiled_native_auto_jobs(3) == 3
+
+
+def test_free_memory_is_what_the_machine_and_the_container_leave(monkeypatch, tmp_path) -> None:
+    workers = pipeline_frontend_workers
+    monkeypatch.setattr(workers, "_cgroup_free_bytes", lambda: -1)
+    meminfo = tmp_path / "meminfo"
+    assert workers.free_memory_bytes(str(meminfo)) == 0
+    meminfo.write_text("MemTotal: 90 kB\nMemFree: 1 kB\nMemAvailable:      40 kB\n")
+    assert workers.free_memory_bytes(str(meminfo)) == 40960
+    monkeypatch.setattr(workers, "_cgroup_free_bytes", lambda: 5000)
+    assert workers.free_memory_bytes(str(meminfo)) == 5000
+    meminfo.write_text("MemTotal: 90 kB\n")
+    assert workers.free_memory_bytes(str(meminfo)) == 0
+    monkeypatch.undo()
+    assert workers._cgroup_free_bytes(str(tmp_path)) == -1
+    (tmp_path / "memory.current").write_text("300\n")
+    (tmp_path / "memory.max").write_text("max\n")
+    (tmp_path / "memory.stat").write_text("anon 100\ninactive_file 150\nactive_file 50\n")
+    assert workers._cgroup_free_bytes(str(tmp_path)) == -1
+    (tmp_path / "memory.max").write_text("1000\n")
+    assert workers._cgroup_free_bytes(str(tmp_path)) == 850
+
+
 def test_compiled_light_widths_use_their_measured_memory_class(monkeypatch) -> None:
     monkeypatch.setattr(pipeline_frontend_workers, "_coordinator_rss_bytes", lambda: 128 * 1024**2)
     workers = pipeline_frontend_workers
     gib = 1024**3
     monkeypatch.delenv("PCC_WORKER_TREE_BUDGET_BYTES", raising=False)
+    monkeypatch.setattr(workers, "free_memory_bytes", lambda: 0)
     assert workers.compiled_native_export_jobs(10) == 2
     assert workers.compiled_native_summary_jobs(10) == 2
 
@@ -402,6 +439,7 @@ def test_no_budget_keeps_the_explicit_unmeasured_width_policy(monkeypatch):
     def do_not_sample():
         raise AssertionError("unbudgeted policy must not invent a resident budget")
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", do_not_sample)
+    monkeypatch.setattr(workers, "free_memory_bytes", lambda: 0)
     assert workers.compiled_native_export_jobs(10) == 2
     assert workers.compiled_native_summary_jobs(10) == 2
 
