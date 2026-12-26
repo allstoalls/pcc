@@ -18,11 +18,11 @@ typedef struct { PyObject_HEAD int payload; } Item;
 static PyTypeObject First = {
     PyVarObject_HEAD_INIT(NULL, 0)
     .tp_name = "example.First", .tp_basicsize = sizeof(Item),
-    .tp_flags = Py_TPFLAGS_DEFAULT, .tp_new = PyType_GenericNew,
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE, .tp_new = PyType_GenericNew,
 };
 static PyTypeObject Second = {
     PyVarObject_HEAD_INIT(NULL, 0)
-    .tp_name = "example.Second", .tp_basicsize = sizeof(Item),
+    .tp_name = "example.Second", .tp_basicsize = sizeof(Item), .tp_base = &First,
     .tp_flags = Py_TPFLAGS_DEFAULT, .tp_new = PyType_GenericNew,
 };
 static Item instances[] = {
@@ -32,7 +32,7 @@ static Item instances[] = {
 };
 
 int main(int argc, char **argv) {
-    if (PyType_Ready(&First) < 0 || PyType_Ready(&Second) < 0) return 1;
+    if (PyType_Ready(&Second) < 0 || PyType_Ready(&First) < 0) return 1;
     if (argc > 1) {
         /* Identical bytes outside the source image do not prove identity. */
         Item copy;
@@ -63,6 +63,29 @@ int main(int argc, char **argv) {
     if (Py_REFCNT(heap) != 2) return 11;
     Py_DECREF(heap);
     Py_DECREF(heap);
+    PyType_Slot slots[] = {{0, NULL}};
+    PyType_Spec spec = {"example.Heap", sizeof(Item), 0, Py_TPFLAGS_DEFAULT, slots};
+    PyObject *from_spec = PyType_FromSpec(&spec);
+    if (!from_spec || !pcc_gc_pointer_is_managed(from_spec)) return 12;
+    Py_DECREF(from_spec);
+
+    /* A failure before the type tag is assigned must retire only the
+       address that this call inserted, leaving no stale heap entry. */
+    PyTypeObject invalid = {0};
+    invalid.tp_flags = Py_TPFLAGS_HEAPTYPE;
+    invalid.tp_name = "example.Invalid";
+    PyObject *wrong = PyLong_FromLong(7);
+    invalid.tp_bases = PyTuple_Pack(1, wrong);
+    Py_DECREF(wrong);
+    if (PyType_Ready(&invalid) >= 0 || !PyErr_Occurred()) return 13;
+    PyErr_Clear();
+    if (pcc_gc_pointer_is_managed((PyObject *)&invalid)) return 14;
+    if (pcc_gc_pointer_register((PyObject *)&invalid) != 1) return 15;
+    if (PyType_Ready(&invalid) >= 0 || !PyErr_Occurred()) return 16;
+    PyErr_Clear();
+    if (!pcc_gc_pointer_is_managed((PyObject *)&invalid)) return 17;
+    pcc_gc_pointer_unregister((PyObject *)&invalid);
+    Py_DECREF(invalid.tp_bases);
     puts("static and heap");
     return 0;
 }

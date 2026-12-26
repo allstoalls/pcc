@@ -962,6 +962,9 @@ def pcc_capi_type_to_value_new(value) -> c_ptr:
 
 
 pcc_capi_publish_static_header = extern("pcc_capi_publish_static_header", (c_ptr,), c_void)
+pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
+pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
+pcc_gc_pointer_unregister = extern("pcc_gc_pointer_unregister", (c_ptr,), c_int64)
 
 
 def _adopt_static_instance(o) -> int:
@@ -1583,7 +1586,19 @@ def PyType_Ready(type_obj) -> int:
     if (load_i64(type_obj, 176) & 0x200) == 0:  # Py_TPFLAGS_HEAPTYPE
         # A static type is immutable (Py_TPFLAGS_IMMUTABLETYPE).
         store_i64(type_obj, 176, load_i64(type_obj, 176) | 0x100)
+    # The MRO tuple retains this exact address before the type registry
+    # assigns its tag. A static header belongs to the extension image.
+    # A freshly allocated PyHeapTypeObject can still be freed on error.
+    pcc_capi_publish_static_header(type_obj)
+    registered: int = 0
+    if pcc_gc_pointer_is_managed(type_obj) == 0:
+        registered = pcc_gc_pointer_register(type_obj)
+        if registered < 0:
+            PyErr_NoMemory()
+            return -1
     if pcc_capi_type_inherit(type_obj) != 0:
+        if registered == 1:
+            pcc_gc_pointer_unregister(type_obj)
         return -1
     if ptr_is_null(load_ptr(type_obj, 16)):  # ob_type
         meta = load_ptr(load_ptr(type_obj, 264), 16)

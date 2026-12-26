@@ -253,6 +253,10 @@ def _set_bases(type_obj) -> int:
             base = _base_type(bases, 0)
         store_ptr(type_obj, 264, base)
     if ptr_is_null(bases):
+        # A static subclass can be the first public use of its base.
+        # Publish the base before the tuple takes its first reference.
+        if _ready(base) != 0:
+            return -1
         bases = py_tuple_new(1)
         if ptr_is_null(bases):
             return -1
