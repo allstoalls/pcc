@@ -1,6 +1,7 @@
 """Postgres and Readline share portable, mutually exclusive build locks."""
 
 from contextlib import contextmanager
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -141,14 +142,24 @@ def test_vendor_lock_excludes_other_process_then_releases(monkeypatch, tmp_path,
 
 
 @pytest.mark.parametrize("vendor", _VENDORS)
-def test_vendor_lock_uses_windows_owner_without_fcntl(monkeypatch, tmp_path, vendor):
+@pytest.mark.parametrize("initial", [b"", b"existing lock"])
+@pytest.mark.parametrize("contended", [False, True])
+def test_vendor_lock_uses_windows_owner_without_fcntl(monkeypatch, tmp_path, vendor, initial, contended):
     monkeypatch.setitem(sys.modules, "fcntl", None)
     module = _load_vendor(vendor)
     calls = []
+    waits = []
+    path = tmp_path / "provision.lock"
+    path.write_bytes(initial)
 
     def locking(fd, operation, length):
-        assert os.fstat(fd).st_size >= 1
+        # Windows _locking permits a region beyond EOF; no sentinel write or
+        # read is necessary. Lock precisely byte zero on the unchanged file.
+        assert os.fstat(fd).st_size == len(initial)
+        assert os.lseek(fd, 0, os.SEEK_CUR) == 0
         calls.append((fd, operation, length))
+        if contended and len(calls) == 1:
+            raise OSError(errno.EACCES, "lock held")
 
     monkeypatch.setitem(
         sys.modules, "msvcrt",
@@ -156,9 +167,12 @@ def test_vendor_lock_uses_windows_owner_without_fcntl(monkeypatch, tmp_path, ven
     )
     # Change only the shared owner's view, not the process-wide platform.
     monkeypatch.setattr(file_lock, "os", SimpleNamespace(name="nt"))
-    with _lock(module, vendor, tmp_path / "provision.lock", monkeypatch):
-        assert len(calls) == 1 and calls[0][1:] == (1, 1)
+    monkeypatch.setattr(file_lock, "time", SimpleNamespace(sleep=waits.append))
+    with _lock(module, vendor, path, monkeypatch):
         fd = calls[0][0]
-    assert calls == [(fd, 1, 1), (fd, 3, 1)]
+        assert calls == [(fd, 2, 1)] * (2 if contended else 1)
+        assert waits == ([0.1] if contended else [])
+    assert calls == [(fd, 2, 1)] * (2 if contended else 1) + [(fd, 3, 1)]
+    assert path.read_bytes() == initial
     with pytest.raises(OSError):
         os.fstat(fd)

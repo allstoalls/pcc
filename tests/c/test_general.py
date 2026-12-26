@@ -37,11 +37,20 @@ class TestParsing(unittest.TestCase):
 
         fake_libc = os.path.join(c_files_path, '..', '..',
                                  'utils', 'fake_libc_include')
+        # GCC is only the preprocessor here, not the C parser. Tell PCC's
+        # fake headers to declare their target va_list type rather than
+        # relying on a host GCC builtin that the PCC parser never sees.
         ast2 = parse_file(self._find_file('year.c'), use_cpp=True,
             cpp_path=CPPPATH,
-            cpp_args=["-E", r'-I%s' % fake_libc] )
+            cpp_args=["-E", "-U__GNUC__", r'-I%s' % fake_libc] )
 
         self.assertTrue(isinstance(ast2, c_ast.FileAST))
+        typedefs = {node.name: node.type for node in ast2.ext
+                    if isinstance(node, c_ast.Typedef)}
+        self.assertIn("__builtin_va_list", typedefs)
+        for name in ("__gnuc_va_list", "va_list", "__darwin_va_list"):
+            self.assertIsInstance(typedefs[name], c_ast.TypeDecl)
+            self.assertEqual(typedefs[name].type.names, ["__builtin_va_list"])
 
     def test_cpp_funkydir(self):
         # This test contains Windows specific path escapes
