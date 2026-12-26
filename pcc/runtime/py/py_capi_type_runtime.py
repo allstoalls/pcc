@@ -961,12 +961,16 @@ def pcc_capi_type_to_value_new(value) -> c_ptr:
     return cls
 
 
+pcc_capi_publish_static_header = extern("pcc_capi_publish_static_header", (c_ptr,), c_void)
+
+
 def _adopt_static_instance(o) -> int:
     """Tag ``o`` when it is an instance C code initialized statically with
     PyObject_HEAD_INIT(type), and return 1. The initializer can name the type
     but not its tag, which exists only once the type is registered, so the
     first call that needs the tag stores it. Like CPython's, such an instance
     is never freed. ``o`` has tag 0 and is not None; 0 for a type object."""
+    pcc_capi_publish_static_header(o)
     kind = load_ptr(o, 16)  # ob_type
     if ptr_is_null(kind) or _is_metatype(kind) != 0:
         return 0

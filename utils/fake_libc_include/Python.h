@@ -183,24 +183,12 @@ typedef struct bufferinfo {
     void *internal;
 } Py_buffer;
 
-/* CPython object-header prefix macros, mapped to pcc's PyObjectHeader
- * (refcount/type_tag/flags from py_runtime.h). Extensions (e.g. numpy's
- * arrayscalars.h / PyArrayObject) embed the header at the struct start via
- * PyObject_HEAD / PyObject_VAR_HEAD; field access must go through the
- * Py_REFCNT / Py_TYPE / Py_SIZE shim macros (pcc's header field names differ
- * from CPython's ob_refcnt/ob_type). The *_HEAD_INIT type argument is ignored
- * here (static-type linkage to pcc's type system is a runtime/L3.5 concern);
- * the initializer only needs to be a valid PyObjectHeader brace-init for the
- * compile step. */
-/* CPython-compat object layout: ob_type follows the pcc header. Every extension
- * object carries an ob_type slot at offset sizeof(PyObjectHeader); GenericAlloc
- * sets it. PyTypeObject embeds PyVarObject ob_base, so tp_* shift one pointer —
- * the PyTypeObject layout mirror in py_capi_shim.c is kept in sync. Validated:
- * import-critical 10/10, hand-written 98%, type bridge 25 passed, self-host
- * bootstrap fixpoint (see investigation).
- * As in CPython, PyObject_HEAD is one `PyObject ob_base` member, so extensions
- * spell `self->ob_base.ob_type` and `&self->ob_base` (a PyObject *); the
- * layout is unchanged (pcc header, then ob_type). */
+/* PyObject_HEAD embeds the 16-byte PCC header and the ob_type slot.
+ * PyObject_HEAD_INIT declares a static object. Set the immortal flag at
+ * construction, including before the first Py_TYPE. An immortal does not
+ * count references. Its first word initially points to itself, so only
+ * the declared object can publish its address. On publication the word
+ * becomes one. Py_REFCNT reports the same immortal count throughout. */
 #ifndef PyObject_HEAD
 #define PyObject_HEAD PyObject ob_base;
 #endif
@@ -212,7 +200,11 @@ typedef struct {
 #define PyObject_VAR_HEAD PyVarObject ob_base;
 #endif
 #ifndef PyObject_HEAD_INIT
-#define PyObject_HEAD_INIT(type) { { 1, 0, 0 }, (type) },
+#if __has_builtin(__builtin_pcc_initializer_address)
+#define PyObject_HEAD_INIT(type) { { __builtin_pcc_initializer_address(), 0, 1 }, (type) },
+#else
+#define PyObject_HEAD_INIT(type) { { 1, 0, 1 }, (type) },
+#endif
 #endif
 #ifndef PyVarObject_HEAD_INIT
 #define PyVarObject_HEAD_INIT(type, size) { PyObject_HEAD_INIT(type) (size) },

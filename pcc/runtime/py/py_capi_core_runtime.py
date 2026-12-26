@@ -30,6 +30,8 @@ from pcc.unsafe import (
 )
 
 
+pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_refcount_forget = extern("pcc_refcount_forget", (c_ptr,), c_void)
@@ -79,13 +81,37 @@ def PyEval_GetBuiltins():
     return builtins
 
 
+@c_abi_typed_export("pcc_capi_publish_static_header", "void", ("ptr",))
+def pcc_capi_publish_static_header(obj) -> None:
+    """Publish an initialized C object before handing it to the runtime.
+
+    Only C API entry points with a valid PyObject may inspect this header.
+    A raw address reaching the collector must still pass its exact pointer
+    lookup. Extension code and static storage live as long as the process.
+    Concurrent first users can insert the same key. Publish the internal
+    count only after the index has accepted that exact address.
+    """
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return
+    if (load_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+        return
+    if atomic_load_i64(obj, 0, "acquire") != ptr_to_int(obj):
+        return
+    if pcc_gc_pointer_register(obj) < 0:
+        pcc_platform_abort()
+        return
+    atomic_store_i64(obj, 0, 1, "release")
+
+
 @c_abi_typed_export("Py_INCREF", "void", ("ptr",))
 def Py_INCREF(obj) -> None:
+    pcc_capi_publish_static_header(obj)
     py_incref(obj)
 
 
 @c_abi_typed_export("Py_DECREF", "void", ("ptr",))
 def Py_DECREF(obj) -> None:
+    pcc_capi_publish_static_header(obj)
     py_decref(obj)
 
 
