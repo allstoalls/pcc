@@ -109,6 +109,26 @@ def test_search_root_order_participates_even_for_identical_files(tmp_path, monke
     assert key(entry) != before
 
 
+@pytest.mark.parametrize("name,value", [
+    ("PCC_PYTHON_IR_PASSES", "dce"),
+    ("PCC_PY_DEBUG_INFO", "1"),
+    ("PCC_SELF_LINK", "cc"),
+])
+def test_compiler_output_settings_are_part_of_script_reuse(tmp_path, monkeypatch, key, name, value):
+    entry = _tree(tmp_path, 1, 16)
+    monkeypatch.delenv(name, raising=False)
+    before = key(entry)
+    monkeypatch.setenv(name, value)
+    changed = key(entry)
+    assert changed != before
+    assert key(entry) == changed
+    monkeypatch.delenv(name)
+    assert key(entry) == before
+    if name == "PCC_SELF_LINK":
+        monkeypatch.setenv(name, " PCC ")
+        assert key(entry) == before
+
+
 def test_cost_is_linear_in_file_count_not_in_bytes(tmp_path: Path) -> None:
     small = _tree(tmp_path / "small", 400, 200)
     fat = _tree(tmp_path / "fat", 400, 200_000)

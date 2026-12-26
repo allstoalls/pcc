@@ -217,7 +217,6 @@ def _python_run_cache_key(
         str(backend or ""),
         str(gpu_backend or ""),
         str(target_triple or ""),
-        str(os.environ.get("PCC_SELF_LINK", "") or "pcc").strip().lower(),
         sys.platform,
     ):
         h = _fnv1a_update_u64(h, part)

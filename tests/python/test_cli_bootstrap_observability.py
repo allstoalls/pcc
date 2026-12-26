@@ -146,6 +146,35 @@ def test_cli_core_without_output_cache_separates_link_args(monkeypatch, tmp_path
     assert calls[-1][2] == ("-Wl,-dead_strip",)
 
 
+def test_script_cache_preserves_explicit_pass_selection(monkeypatch, tmp_path):
+    from pcc.driver import cli_core
+    from pcc.frontends.python import pipeline
+
+    source = tmp_path / "main.py"
+    source.write_text("print(42)\n")
+    calls = []
+    ran = []
+
+    def compile_script(_src, out, **kwargs):
+        selected = os.environ.get("PCC_PYTHON_IR_PASSES") or "default"
+        calls.append(selected)
+        Path(out).write_text(selected)
+
+    def run_script(command):
+        ran.append(Path(command[0]).read_text())
+        return 0
+
+    monkeypatch.delenv("PCC_PYTHON_IR_PASSES", raising=False)
+    monkeypatch.delenv("PCC_DISABLE_PY_RUN_CACHE", raising=False)
+    monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setattr(pipeline, "compile_python", compile_script)
+    monkeypatch.setattr(cli_core, "_become_program", run_script)
+    for flags in ([], ["--pass", "dce"], ["--pass=dce"], []):
+        assert cli_core.cli_main([*flags, str(source)]) == 0
+    assert calls == ["default", "dce"]
+    assert ran == ["default", "dce", "dce", "default"]
+
+
 def test_cli_core_forwards_python_link_args_in_executable_and_emit_modes(
     monkeypatch,
     tmp_path,

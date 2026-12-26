@@ -110,6 +110,13 @@ def run_cache_identity(request: str, roots, compiler: str, runtime: str) -> str:
 
     digest = hashlib.sha256()
     digest.update(request.encode("utf-8"))
+    # A run hit skips compilation entirely. Keep explicit pass selection and
+    # debug info on the executable key even though passes run after the
+    # frontend IR cache. The bootstrap and full drivers use this same key.
+    link = str(os.environ.get("PCC_SELF_LINK", "") or "").strip().lower() or "pcc"
+    passes = str(os.environ.get("PCC_PYTHON_IR_PASSES", "") or "").strip()
+    debug = bool(str(os.environ.get("PCC_PY_DEBUG_INFO", "") or "").strip())
+    digest.update((link + "\0" + passes + "\0" + str(debug) + "\0").encode("utf-8"))
     for path in (compiler, runtime):
         if path:
             path = os.path.abspath(path)
