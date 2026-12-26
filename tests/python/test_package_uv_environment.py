@@ -142,7 +142,9 @@ def test_wheel_contract_exposes_native_pcc1_and_verified_reuse_input():
     assert targets["wheel"]["exclude"] == [
         "/pcc/runtime/libpy_runtime_pcc_py.a" + suffix
         for suffix in ("", ".provenance.json", ".capi_syms", ".target", ".wheel")
-    ]
+    ] + ["/pcc/runtime/library"]
+    assert 'rel = "pcc/runtime/library/" + library.name' in hook
+    assert 'build_data.setdefault("force_include", {})[str(library)] = rel' in hook
     assert not any("pcc/runtime/" in pattern for pattern in targets["sdist"]["exclude"])
     assert '[project.scripts]\npcc = "pcc.driver.cli_launcher:main"' in pyproject
 

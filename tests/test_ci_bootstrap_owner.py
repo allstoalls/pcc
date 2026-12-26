@@ -55,11 +55,11 @@ def test_single_bootstrap_owner_inventory_is_exact(bad):
 
 
 @pytest.mark.parametrize("platform", ["macos-arm64", "linux-aarch64", "linux-x86_64"])
-def test_every_integration_job_has_the_same_watchdog_caps(tmp_path, platform):
+def test_every_integration_job_has_its_owned_watchdog_caps(tmp_path, platform):
     commands = {name: gate.watchdog_command(tmp_path, "integration", platform, partition=name)
                 for name in ("bootstrap", "pressure", "remainder")}
     for name, cmd in commands.items():
-        assert cmd[cmd.index("--timeout") + 1] == "3600"
+        assert cmd[cmd.index("--timeout") + 1] == ("7200" if name == "remainder" else "3600")
         assert cmd[cmd.index("--") + 1:] == gate.execution_command(tmp_path, "integration", name, platform)
         # Only a shard of many tests has a width of its own; the owners of single tests keep the default.
         assert ("-n" in cmd) == (platform in gate.WORKERS and name == "remainder")
