@@ -51,13 +51,19 @@ def py_set_program_args(argc: int, argv: object) -> None:
     executable = null()
     if argc > 0 and not ptr_is_null(argv):
         executable = load_ptr(argv, 0)
-    global_store_ptr("py_runtime_program_executable", executable)
+    global_store_ptr("py_runtime_program_module", null())
     mode_value: int = 0
     if argc >= 4 and not ptr_is_null(argv):
         marker = load_ptr(argv, 8)
-        if not ptr_is_null(marker) and strcmp(
-            marker, cstr("--pcc-internal-python-argv0-v1")
-        ) == 0:
+        prefix: int = 0
+        if not ptr_is_null(marker):
+            if strcmp(marker, cstr("--pcc-internal-python-argv0-v1")) == 0:
+                prefix = 3
+            elif argc >= 5 and strcmp(marker, cstr("--pcc-internal-python-argv0-v2")) == 0:
+                launcher = load_ptr(argv, 24)
+                if not ptr_is_null(launcher) and strcmp(launcher, cstr("")) != 0:
+                    prefix = 4
+        if prefix != 0:
             mode = load_ptr(argv, 16)
             if not ptr_is_null(mode):
                 if strcmp(mode, cstr("script")) == 0:
@@ -70,8 +76,11 @@ def py_set_program_args(argc: int, argv: object) -> None:
                 elif strcmp(mode, cstr("stdin")) == 0:
                     mode_value = 4
             if mode_value != 0:
-                argc -= 3
-                argv = ptr_add(argv, 24)
+                if prefix == 4:
+                    executable = load_ptr(argv, 24)
+                argc -= prefix
+                argv = ptr_add(argv, prefix * 8)
+    global_store_ptr("py_runtime_program_executable", executable)
     argc_slot = global_addr("py_runtime_program_argc")
     if argc > 0:
         store_i32(argc_slot, 0, argc)

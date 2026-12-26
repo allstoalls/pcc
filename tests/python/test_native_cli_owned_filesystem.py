@@ -93,3 +93,33 @@ def test_run_after_same_stamp_import_replacement(native_cli, tmp_path):
     swap.replace(dependency)
     assert _run(native_cli, [str(source)]) == "2\n"
     assert _run(native_cli, [str(source)]) == "2\n"
+
+
+def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path):
+    """The script runner is reusable via sys.executable, even on a cache hit."""
+    source = tmp_path / "driver with spaces.py"
+    source.write_text(
+        'import sys\n'
+        'def main():\n'
+        '    print(sys.executable)\n'
+        '    print(sys.argv[0], sys.argv[1:])\n'
+        'main()\n'
+    )
+    compiler, env, _, cache = native_cli
+    expected = f"{compiler}\n{source} ['user argument']\n"
+    for _ in range(2):
+        output = _run(native_cli, [str(source), "user argument"])
+        assert output == expected
+    child = subprocess.run(
+        [output.splitlines()[0], "-c", _PROGRAM], capture_output=True, text=True, env=env, timeout=300,
+    )
+    assert (child.returncode, child.stdout, child.stderr) == (0, "42\n", "")
+
+    # Launching the very same file outside the runner has no interpreter.
+    image, = [entry for entry in cache.rglob("*") if entry.is_file()]
+    direct = subprocess.run(
+        [str(image), "user argument"], capture_output=True, text=True, env=env, timeout=30,
+    )
+    assert (direct.returncode, direct.stdout, direct.stderr) == (
+        0, f"{image}\n{image} ['user argument']\n", "",
+    )

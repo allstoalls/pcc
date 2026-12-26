@@ -2144,11 +2144,11 @@ PyObject *py_sys_stdout_write(PyObject *text);
 PyObject *py_sys_stderr_write(PyObject *text);
 
 /* ---- Process startup --------------------------------------------------- */
-/* Borrow the host process argc/argv so compiled Python programs can observe
- * their command-line arguments (directly or through CPython fallback modules
- * such as argparse).  The pcc1 runner may prefix argv with the private
- * `--pcc-internal-python-argv0-v1`, ENTRY_MODE, LOGICAL_ARGV0 envelope; the
- * runtime strips that envelope before publishing the arguments. */
+/* Borrow argc/argv for the lifetime of the program. The runner passes
+ * MARKER, ENTRY_MODE, [NATIVE_LAUNCHER,] LOGICAL_ARGV0 after the image name.
+ * Only --pcc-internal-python-argv0-v2 supplies NATIVE_LAUNCHER, the reusable
+ * sys.executable. The original v1 format and direct runs use the image itself.
+ * Neither envelope is part of the application's sys.argv. */
 void py_set_program_args(int argc, const char **argv);
 int64_t py_program_argc(void);
 const char *py_program_argv(int64_t index);

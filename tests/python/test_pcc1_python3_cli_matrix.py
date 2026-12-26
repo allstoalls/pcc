@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from tests.owned_c_execution import run_c_build
+from tests.owned_c_execution import compile_owned_c_with_runtime, run_c_build
 
 
 def _fake_execution(monkeypatch, tmp_path: Path):
@@ -194,6 +194,64 @@ def test_runtime_strips_private_logical_argv_envelope(tmp_path, pcc_runtime_arch
         "3:-c:left:right:artifact:3\n"
         "4:artifact:--pcc-internal-python-argv0-v1:0\n"
     )
+
+
+def test_native_launcher_name_is_distinct_from_image_and_script(monkeypatch):
+    from types import SimpleNamespace
+    import pcc.driver.cli_bootstrap as cli
+
+    runner = SimpleNamespace(implementation=SimpleNamespace(name="pcc"), executable="/bin/pcc1")
+    monkeypatch.setattr(cli, "sys", runner)
+    for mode in ("command", "stdin", "script", "module=tool"):
+        assert cli._python_program_command("/cache/app", mode, "a.py", ["x"]) == [
+            "/cache/app", "--pcc-internal-python-argv0-v2", mode, "/bin/pcc1", "a.py", "x",
+        ]
+    runner.implementation.name = "cpython"
+    assert cli._python_program_command("/cache/app", "script", "a.py", []) == [
+        "/cache/app", "--pcc-internal-python-argv0-v1", "script", "a.py",
+    ]
+
+
+def test_runtime_validates_native_launcher_before_consuming_it(tmp_path, pcc_runtime_archive):
+    source = tmp_path / "launch.c"
+    source.write_text(r"""
+#include "py_runtime.h"
+#include <stdio.h>
+
+static void read_args(int argc, const char **argv) {
+    py_set_program_args(argc, argv);
+    const char *module = py_program_module();
+    printf("%lld %d %s %s %s\n", (long long)py_program_argc(), py_program_mode(),
+           py_program_executable(), py_program_argv(0), module ? module : "-");
+}
+
+int main(void) {
+    const char *start[] = {"cache", "--pcc-internal-python-argv0-v2",
+                           "module=tool", "/bin/pcc1", "tool.py", "arg"};
+    read_args(6, start);
+    read_args(4, start);
+    start[2] = "other";
+    read_args(6, start);
+    start[2] = "script";
+    start[3] = "";
+    read_args(6, start);
+    start[3] = "/bin/pcc1";
+    read_args(5, start);
+    read_args(1, start);
+    return 0;
+}
+""")
+    binary = compile_owned_c_with_runtime(source, tmp_path / "launch", runtime_archive=pcc_runtime_archive)
+    proc = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15)
+    assert (proc.returncode, proc.stderr) == (0, "")
+    assert proc.stdout.splitlines() == [
+        "2 2 /bin/pcc1 tool.py tool",
+        "4 0 cache cache -",
+        "6 0 cache cache -",
+        "6 0 cache cache -",
+        "1 1 /bin/pcc1 tool.py -",
+        "1 0 cache cache -",
+    ]
 
 
 def test_runtime_port_validates_mode_and_invokes_program_args_hook():

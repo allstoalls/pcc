@@ -30,6 +30,7 @@ _DEFAULT_EMIT_LL = DEFAULT_EMIT_LL
 _VALID_DIAGNOSTIC_FORMATS = DIAGNOSTIC_FORMAT_CHOICES
 _DEFAULT_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS = 300
 _PYTHON_ARGV0_MARKER = "--pcc-internal-python-argv0-v1"
+_PYTHON_LAUNCHER_MARKER = "--pcc-internal-python-argv0-v2"
 
 
 def _bootstrap_subprocess_timeout_seconds() -> int:
@@ -510,14 +511,16 @@ def _python_program_command(
 ):
     """Build the private argv envelope consumed by ``py_set_program_args``.
 
-    The OS necessarily starts the compiled artifact with its executable path
-    in argv[0].  Script, ``-m``, ``-c`` and stdin execution instead expose the
-    same logical argv[0] values as python3.  The runtime strips this private
-    three-field envelope before publishing ``sys.argv``; direct execution of
-    a compiled artifact remains unchanged. The mode of ``-m`` names the module,
-    from which the runtime has the program's ``__package__`` and ``__spec__``.
+    A native script can run another script using sys.executable. Keep the
+    native launcher's path separate from the cache file and sys.argv[0].
+    A host invocation must never publish CPython as a reusable interpreter.
+    Direct execution of the compiled file consumes neither envelope.
     """
-    command = [executable, _PYTHON_ARGV0_MARKER, execution_mode, logical_argv0]
+    launcher = sys.executable if sys.implementation.name == "pcc" else ""
+    if launcher:
+        command = [executable, _PYTHON_LAUNCHER_MARKER, execution_mode, launcher, logical_argv0]
+    else:
+        command = [executable, _PYTHON_ARGV0_MARKER, execution_mode, logical_argv0]
     i = 0
     while i < len(program_args):
         command.append(program_args[i])
