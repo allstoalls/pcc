@@ -122,7 +122,12 @@ def test_method_variadics_use_body_carriers(kind):
     assert "@py_str_index(" not in body
 
 
-def test_scalar_variadic_calls_bind_and_forward_pointer_carriers():
+@pytest.mark.parametrize("borrowed_roots,entry", (
+    ("0", "py_obj_call_slots"),
+    ("1", "py_obj_call_keywords_borrowed_roots"),
+))
+def test_scalar_variadic_calls_bind_and_forward_pointer_carriers(monkeypatch, borrowed_roots, entry):
+    monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS", borrowed_roots)
     text = _emit('''def target(*parts: int, **named: int):
     return parts, named
 def direct():
@@ -147,7 +152,13 @@ def keyword():
     assert "@py_int_from_" not in adapter
     for name in ("direct", "dynamic", "keyword"):
         body = _function(text, "user_binding_" + name)
-        assert "@py_obj_call_slots(" in body
+        # The original slot binder is retained when the borrowed-root route
+        # is disabled. Both routes must bind the variadic body carriers in
+        # the runtime, rather than bypassing them with a direct typed call.
+        assert body.count("@" + entry + "(") == 1
+        other = ("py_obj_call_slots" if borrowed_roots == "1"
+                 else "py_obj_call_keywords_borrowed_roots")
+        assert "@" + other + "(" not in body
         assert "@user_binding_target(" not in body
 
 
@@ -181,6 +192,9 @@ VARIADIC_PROGRAM = '''def collect(*parts: str, **named: int):
     assert isinstance(named, dict)
     return parts, named
 
+def collect_int(*parts: int, **named: int):
+    return parts, named
+
 def first(*parts: str):
     return parts[0]
 
@@ -211,6 +225,10 @@ def check():
     assert collect() == ((), {})
     assert collect('one', value=3) == (('one',), {'value': 3})
     assert collect('one', 'two', left=3, right=4) == (('one', 'two'), {'left': 3, 'right': 4})
+    assert collect_int(1, 2, value=3) == ((1, 2), {'value': 3})
+    alias_int = collect_int
+    assert alias_int(1, value=3) == ((1,), {'value': 3})
+    assert collect_int(value=3) == ((), {'value': 3})
     alias = first
     assert first('direct', 'tail') == 'direct'
     assert alias('alias', 'tail') == 'alias'
