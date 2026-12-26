@@ -82,7 +82,6 @@ def _source(directory, source_text):
 def _direct_module(source, monkeypatch, triple):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     modules, exports, derived = build_closed_world_context([str(source)], ["streamed"])
     typed = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)

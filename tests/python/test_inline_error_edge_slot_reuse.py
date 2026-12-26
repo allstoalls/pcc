@@ -25,7 +25,6 @@ from pcc.frontends.python.type_infer import infer_module
 def _operand_kernel(tmp_path, monkeypatch, body):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     source = tmp_path / "chain.py"
     source.write_text("def chain(f, x):\n" + body + "    return x\n")
@@ -66,7 +65,6 @@ def test_direct_attribute_and_status_checks_keep_the_hot_block(tmp_path, monkeyp
 def test_inline_edge_conditions_reuse_slots_across_call_sites(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     source = tmp_path / "chain.py"
     calls = "".join("    total += int(text)\n" for _ in range(60))
@@ -100,7 +98,6 @@ def test_error_edges_branch_on_the_compare_itself(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     source = tmp_path / "chain.py"
     source.write_text("def chain(f, x):\n    x = f(f(x), x.attr)\n    return x[f(1)]\n")

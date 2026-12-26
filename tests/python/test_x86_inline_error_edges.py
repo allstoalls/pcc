@@ -37,7 +37,6 @@ print(f('3'), g({'a': 1}, 'b'))
 def _direct_module(tmp_path, monkeypatch, triple):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     source = tmp_path / "edges.py"
     source.write_text(_SOURCE, encoding="utf-8")

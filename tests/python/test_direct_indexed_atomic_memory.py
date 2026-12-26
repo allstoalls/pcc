@@ -22,7 +22,6 @@ def _module(monkeypatch, *, width=32, load_order="acquire", store_order="release
             alignment=16, direct=True, no_text=False):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1" if direct else "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1" if no_text else "0")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
     module = ir.Module(name="atomic-memory")
     module.triple = "arm64-apple-darwin23.6.0"
     value_type = ir.IntType(width)

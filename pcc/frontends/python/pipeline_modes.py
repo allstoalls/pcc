@@ -110,15 +110,9 @@ def normalize_native_backend_name(value: Optional[str]) -> str:
 
 
 # An explicit setting of either route variable selects the route as given.
-_DIRECT_INDEXED_ROUTE_SELECTORS = (
+DIRECT_INDEXED_ROUTE_ENV = (
     "PCC_DIRECT_INDEXED_KERNEL_CAPTURE",
     "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-)
-DIRECT_INDEXED_ROUTE_ENV = _DIRECT_INDEXED_ROUTE_SELECTORS + (
-    # One inline post-call error edge and a shared traceback landing per
-    # (function, target) instead of call.cont/err.frame blocks per call.
-    # Defaulted with the route; an explicit value of its own is kept.
-    "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE",
 )
 
 
@@ -140,7 +134,7 @@ def select_direct_indexed_route(
     always wins; ``0`` selects the text route for debugging. Returns the
     variables set here, for ``restore_direct_indexed_route``.
     """
-    for name in _DIRECT_INDEXED_ROUTE_SELECTORS:
+    for name in DIRECT_INDEXED_ROUTE_ENV:
         if name in os.environ:
             return []
     if emit_llvm_only or python_library or target_triple is not None:
@@ -173,7 +167,7 @@ def select_direct_indexed_route(
     names = resolve_python_ir_pass_names()
     if names and not indexed_slot_passes(names):
         return []
-    selected = [name for name in DIRECT_INDEXED_ROUTE_ENV if name not in os.environ]
+    selected = list(DIRECT_INDEXED_ROUTE_ENV)
     for name in selected:
         os.environ[name] = "1"
     return selected

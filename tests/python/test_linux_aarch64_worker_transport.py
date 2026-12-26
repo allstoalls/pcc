@@ -509,7 +509,6 @@ def _worker_probe(tmp_path, source, target, mode):
         "PCC_HOST_INDEXED_PROCESS_SPLIT": "0",
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
         "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
         "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
         "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
         "PCC_DIRECT_INDEXED_NATIVE_OBJECT": "0" if mode == "assembly" else "1",

@@ -338,6 +338,8 @@ only path. Record the measurement and the regression that holds it.
 | Former setting | Decision and evidence | Regression |
 | --- | --- | --- |
 | `PCC_DIRECT_INDEXED_KERNEL_FUSE_USES` | Direct capture always records uses. The builder resolves local argument IDs and puts an indirect callee before the arguments. [Host measurements](https://github.com/allstoalls/pcc/commit/28a8f8f456b237c54e3f1734dd31d21ee44dd462) on seven compiler modules used CPython and Darwin arm64 structured emission at `0e97ce32`. They reported identical output, zero fallbacks, unchanged peak RSS and 1–3% faster generation plus emission. Bootstrap already enabled this path. Its wall time requires a separate measurement. | [Default capture](../../tests/python/test_direct_indexed_fused_uses_default.py) |
+| `PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE` | Every direct builder that omits text encodes exceptional successors directly. Ordinary builds, measured Stage1 and bootstrap use the same rule. Text and validation builds retain explicit blocks. | [Builder and text control](../../tests/python/test_llvm_capi_direct_indexed_kernel.py) and [exception behavior](../../tests/python/test_inline_error_edge_runtime.py) |
+| `PCC_OWNED_STDLIB_ONLY` | Both compiler stages use the PCC standard library. Application sources and explicit package roots retain their own search order. Missing imports raise where executed. | [Host exclusion and package resolution](../../tests/python/test_host_discovery_interpreter.py) |
 
 ## Package acceptance
 

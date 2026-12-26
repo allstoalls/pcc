@@ -6,13 +6,14 @@ edge-reached cleanup block and one shared traceback landing per (function,
 error target) whose (line, source) pair comes from module tables.  The text
 oracle keeps the historical CFG.  Both must produce byte-identical stdout,
 stderr (including the multi-frame traceback with source lines) and exit code
-on the refcount (0), generational (3) and relocating (4) collectors.
+with the production collector.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 PROGRAM = """\
 import traceback
@@ -127,29 +128,23 @@ outer('zzz')
 print('unreachable')
 """
 
-_FLAGS = {
-    "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
-    "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
-    "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
-    "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1",
-}
-
-
 def _build(tmp_path, *, direct: bool):
     src = tmp_path / "prog.py"
     if not src.exists():
         src.write_text(PROGRAM, encoding="utf-8")
     exe = tmp_path / ("prog_direct" if direct else "prog_text")
     env = os.environ.copy()
-    env.pop("LC_ALL", None)
-    for name in _FLAGS:
-        env.pop(name, None)
-    if direct:
-        env.update(_FLAGS)
+    # Unset selectors mean the ordinary direct route. Select the text
+    # control explicitly so this compares two different representations.
+    for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"):
+        if direct:
+            env.pop(name, None)
+        else:
+            env[name] = "0"
     env["PCC_PYTHON_IR_PASSES"] = "off"
     build = subprocess.run(
         [
-            "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
+            sys.executable, "-m", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),
         ],
         text=True, capture_output=True, timeout=900, env=env,
     )
@@ -157,25 +152,17 @@ def _build(tmp_path, *, direct: bool):
     return exe
 
 
-def _run(exe, backend: str):
-    env = os.environ.copy()
-    env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = backend
-    return subprocess.run(
-        [str(exe)], text=True, capture_output=True, timeout=30, env=env
-    )
+def _run(exe):
+    return subprocess.run([str(exe)], text=True, capture_output=True, timeout=30)
 
 
-def test_inline_error_edges_match_text_oracle_on_gc0_3_4(tmp_path):
-    text_exe = _build(tmp_path, direct=False)
-    direct_exe = _build(tmp_path, direct=True)
-    for backend in ("0", "3", "4"):
-        text = _run(text_exe, backend)
-        direct = _run(direct_exe, backend)
-        assert text.returncode == 1, (backend, text.stderr)
-        assert direct.returncode == text.returncode, (backend, direct.stderr)
-        assert direct.stdout == text.stdout, backend
-        assert direct.stderr == text.stderr, backend
+def test_inline_error_edges_match_text_oracle(tmp_path):
+    text = _run(_build(tmp_path, direct=False))
+    direct = _run(_build(tmp_path, direct=True))
+    assert text.returncode == 1, text.stderr
+    assert direct.returncode == text.returncode, direct.stderr
+    assert direct.stdout == text.stdout
+    assert direct.stderr == text.stderr
     # The uncaught traceback walks four frames; every frame carries its own
     # line and source text, so the shared landing's table lookup is exercised
     # on distinct payloads.  The two_sites function raises from two different

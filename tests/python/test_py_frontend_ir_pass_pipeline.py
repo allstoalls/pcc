@@ -800,7 +800,7 @@ def test_compile_python_emit_llvm_applies_python_ir_pass_pipeline(
 @pytest.fixture(params=["default", "text"])
 def executable_link_owner(monkeypatch, request):
     for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-                "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "PCC_PYTHON_IR_PASSES",
+                "PCC_PYTHON_IR_PASSES",
                 "PCC_GPU_BACKEND", "PCC_DIRECT_INDEXED_NATIVE_OBJECT"):
         monkeypatch.delenv(key, raising=False)
     if request.param == "text":

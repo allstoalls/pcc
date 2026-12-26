@@ -34,10 +34,8 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
             registered=True, fault=None):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "0")
     monkeypatch.setenv("PCC_TEXT_INDEXED_KERNEL_EMIT", "0")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1" if inline else "0")
     module = ir.Module("two-root-indexed-witness")
     module.triple = "x86_64-unknown-linux-gnu"
     i32, i64 = ir.IntType(32), ir.IntType(64)
@@ -463,8 +461,7 @@ def test_real_frontend_inline_witness_is_not_a_text_projection(tmp_path, monkeyp
     from pcc.frontends.python.type_infer import infer_module
     from tests.python.two_root_lifecycle_support import TRACING_TWO_ROOT_PROGRAM
 
-    for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-                 "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"):
+    for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"):
         monkeypatch.setenv(name, "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "0")
     monkeypatch.setenv("PCC_TEXT_INDEXED_KERNEL_EMIT", "0")

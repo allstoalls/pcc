@@ -321,7 +321,7 @@ def _worker(
 
     monkeypatch.setattr(L1CodeGen, "_generate_initial_module", generate_target)
     for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-                "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "PCC_DIRECT_INDEXED_NATIVE_OBJECT",
+                "PCC_DIRECT_INDEXED_NATIVE_OBJECT",
                 "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"):
         monkeypatch.setenv(key, "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND", "0")

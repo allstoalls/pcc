@@ -176,7 +176,6 @@ def _codegen_worker_environment(
             {
                 "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
                 "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
-                "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
                 "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
                 "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
                 "PCC_DIRECT_INDEXED_SIDECAR": "1",

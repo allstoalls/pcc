@@ -70,27 +70,32 @@ def test_an_explicit_choice_wins(monkeypatch, value):
 
 
 @pytest.mark.parametrize("value", ["0", "1"])
-def test_an_explicit_inline_error_edge_choice_is_kept_with_the_route(monkeypatch, value):
+def test_obsolete_error_edge_setting_cannot_change_the_program_route(monkeypatch, value):
+    from pcc.ir import ir
+
     monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", value)
     chosen = modes.select_direct_indexed_route(**BASE)
-    assert chosen == ["PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"]
-    assert os.environ["PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"] == value
-    modes.restore_direct_indexed_route(chosen)
+    try:
+        assert chosen == ["PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"]
+        module = ir.Module(name="ordinary")
+        fn = ir.Function(module, ir.FunctionType(ir.VoidType(), []), name="f")
+        assert ir.IRBuilder_can_inline_error_edge(ir.IRBuilder(fn.append_basic_block("entry")))
+    finally:
+        modes.restore_direct_indexed_route(chosen)
     assert os.environ["PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"] == value
 
 
 @pytest.mark.parametrize("options,env,expected", [
-    ({}, {}, ("1", "1", "1")),
-    ({"emit_llvm_only": True}, {}, (None, None, None)),
-    ({"target_triple": "aarch64-unknown-linux-gnu"}, {}, (None, None, None)),
-    ({}, {"PCC_GPU_BACKEND": "metal"}, (None, None, None)),
-    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "enabled"}, (None, None, None)),
-    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "invalid"}, (None, None, None)),
-    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "off"}, ("1", "1", "1")),
-    ({}, {"PCC_PYTHON_IR_PASSES": "quick"}, (None, None, None)),
-    ({}, {NAMES[0]: "0"}, ("0", None, None)),
-    ({}, {NAMES[1]: "0"}, (None, "0", None)),
-    ({}, {NAMES[2]: "0"}, ("1", "1", "0")),
+    ({}, {}, ("1", "1")),
+    ({"emit_llvm_only": True}, {}, (None, None)),
+    ({"target_triple": "aarch64-unknown-linux-gnu"}, {}, (None, None)),
+    ({}, {"PCC_GPU_BACKEND": "metal"}, (None, None)),
+    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "enabled"}, (None, None)),
+    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "invalid"}, (None, None)),
+    ({}, {"PCC_MACHO_SEMANTIC_LAYOUT": "off"}, ("1", "1")),
+    ({}, {"PCC_PYTHON_IR_PASSES": "quick"}, (None, None)),
+    ({}, {NAMES[0]: "0"}, ("0", None)),
+    ({}, {NAMES[1]: "0"}, (None, "0")),
 ])
 @pytest.mark.usefixtures("host_compiler")
 def test_public_multi_route_covers_the_closure_and_restores_on_error(
@@ -116,8 +121,8 @@ def test_public_multi_route_covers_the_closure_and_restores_on_error(
 
 
 @pytest.mark.parametrize("gpu,expected", [
-    ("none", ("1", "1", "1")),
-    ("metal", (None, None, None)),
+    ("none", ("1", "1")),
+    ("metal", (None, None)),
 ])
 def test_single_file_package_keeps_its_selected_route(monkeypatch, tmp_path, host_compiler, gpu, expected):
     from pcc.frontends.python import pipeline

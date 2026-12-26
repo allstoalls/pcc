@@ -184,7 +184,6 @@ def test_native_delegated_handoff_preserves_runtime_on_one_and_four_carriers(
         monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     else:
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "0")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")

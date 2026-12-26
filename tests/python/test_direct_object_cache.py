@@ -141,9 +141,7 @@ def test_second_compile_reuses_every_worker_object(tmp_path, monkeypatch, pcc_ru
 
     for name, value in {
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1", "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
-        "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1",
         "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
         "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
         "PCC_PY_FRONTEND_JOBS": "2",
         "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY": bootstrap_object_cache_identity(),

@@ -552,7 +552,6 @@ def test_inherited_signature_roots_reach_direct_object_worker(tmp_path, monkeypa
 
     for name in (
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES",
         "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK",
         "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND",
         "PCC_DIRECT_INDEXED_NATIVE_OBJECT",

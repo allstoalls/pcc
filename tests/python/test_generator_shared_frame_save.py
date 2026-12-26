@@ -159,7 +159,6 @@ def test_delegated_save_suffix_native_outputs(tmp_path, monkeypatch,
         monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     else:
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "0")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
@@ -264,7 +263,6 @@ def test_shared_frame_save_native_outputs_match_inline_and_cpython(
         monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     else:
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "0")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")

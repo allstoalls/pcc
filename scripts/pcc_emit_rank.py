@@ -240,7 +240,6 @@ def _run_item(
             PCC_HOST_PCC="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false",
             PCC_DIRECT_INDEXED_KERNEL_CAPTURE="1", PCC_DIRECT_INDEXED_KERNEL_EMIT="1",
             PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK="1",
-            PCC_DIRECT_INDEXED_KERNEL_FUSE_USES="1",
             PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND="1",
         )
     process = subprocess.Popen(

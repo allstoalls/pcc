@@ -63,8 +63,7 @@ def test_folded_conditional_edge_is_removed_from_a_live_join_phi(tmp_path, monke
 
 def test_direct_short_circuit_phi_after_a_fallible_call(tmp_path, monkeypatch):
     for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-                 "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES",
-                 "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"):
+                 "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"):
         monkeypatch.setenv(name, "1")
     source = tmp_path / "condition.py"
     source.write_text('''

@@ -561,8 +561,6 @@ def _scan_reuse_function(monkeypatch, shape):
     if shape in ("syscall", "inline-error"):
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-        monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
-        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
         source = ir.Module(name="regalloc-scan-reuse")
         source.triple = "arm64-apple-darwin23.6.0"
         i64 = ir.IntType(64)

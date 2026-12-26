@@ -518,7 +518,6 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
                PCC_SELF_BACKEND_JOBS="2", PCC_PYTHON_IR_PASSES="off",
                PCC_DIRECT_INDEXED_KERNEL_CAPTURE="1", PCC_DIRECT_INDEXED_KERNEL_EMIT="1",
                PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK="1",
-               PCC_DIRECT_INDEXED_KERNEL_FUSE_USES="1",
                PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND="1",
                PCC_DIRECT_INDEXED_NATIVE_OBJECT="1",
                PCC_DEFER_FRONTEND_CODEGEN_PLAN=str(codegen),

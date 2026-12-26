@@ -67,7 +67,7 @@ def test_darwin_libsystem_frontend_worker_zero_fallback(monkeypatch, tmp_path):
 
     monkeypatch.setattr(L1CodeGen, "_generate_initial_module", generate_for_target)
     for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-                "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK",
+                "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK",
                 "PCC_DIRECT_INDEXED_NATIVE_OBJECT"):
         monkeypatch.setenv(key, "1")
     for key in ("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "PCC_TEXT_INDEXED_KERNEL_EMIT",

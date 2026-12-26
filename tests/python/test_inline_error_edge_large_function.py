@@ -56,19 +56,16 @@ def test_large_function_errors_match_cpython(tmp_path):
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)
     exe = tmp_path / "big"
     env = os.environ.copy()
-    env.pop("LC_ALL", None)
     env.update({
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
         "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
-        "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1",
         # With Python IR passes on, a direct worker reparses its own text and
         # the inline edges become an ordinary CFG; Stage1 and the gate run
         # with them off.
         "PCC_PYTHON_IR_PASSES": "off",
     })
     build = subprocess.run(
-        ["uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(source), "-o", str(exe)],
+        [sys.executable, "-m", "pcc", "--backend", "self", "--ir-scaffold=on", str(source), "-o", str(exe)],
         text=True, capture_output=True, timeout=900, env=env,
     )
     assert build.returncode == 0, build.stderr[-4000:]

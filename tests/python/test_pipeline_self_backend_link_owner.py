@@ -437,7 +437,7 @@ def test_direct_route_without_a_worker_retains_each_serial_ir_module(monkeypatch
     application.write_text("import helper\nprint(helper.VALUE)\n")
     library.write_text("VALUE = 42\n")
     for key in ("PCC_DIRECT_INDEXED_KERNEL_EMIT", "PCC_DIRECT_INDEXED_KERNEL_CAPTURE",
-                "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "PCC_SELF_BACKEND_SKIP_LL_TEMP"):
+                "PCC_SELF_BACKEND_SKIP_LL_TEMP"):
         monkeypatch.setenv(key, "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     monkeypatch.setattr(pipeline, "_python_frontend_worker_command_prefix", lambda: [])

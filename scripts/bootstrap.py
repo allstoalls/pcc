@@ -467,14 +467,11 @@ def stage_environment(stage: int, options: Options) -> dict[str, str]:
     )
     indexed_emit = environment.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     indexed_capture = environment.get("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
-    inline_error_edges = environment.get("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     environment.update(
         {
             "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": indexed_capture,
             "PCC_DIRECT_INDEXED_KERNEL_EMIT": indexed_emit,
-            "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": inline_error_edges,
             "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
-            "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
             "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
         }
     )

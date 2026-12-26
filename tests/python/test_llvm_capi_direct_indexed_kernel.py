@@ -78,7 +78,8 @@ _ARENA_FIELDS = (
 
 
 @pytest.mark.parametrize("first,second", [("0", "1"), ("1", "0")])
-def test_inline_error_edge_choice_is_bound_per_builder(monkeypatch, first, second):
+@pytest.mark.parametrize("control", ["PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "PCC_TEXT_INDEXED_KERNEL_EMIT"])
+def test_inline_error_edges_follow_the_builder_route(monkeypatch, first, second, control):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", raising=False)
@@ -86,12 +87,12 @@ def test_inline_error_edge_choice_is_bound_per_builder(monkeypatch, first, secon
     module = ir.Module(name="inline-edge-route")
     fn = ir.Function(module, ir.FunctionType(ir.VoidType(), []), name="f")
     block = fn.append_basic_block("entry")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", first)
+    monkeypatch.setenv(control, first)
     original = ir.IRBuilder(block)
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", second)
+    monkeypatch.setenv(control, second)
     later = ir.IRBuilder(block)
-    assert ir.IRBuilder_can_inline_error_edge(original) is (first == "1")
-    assert ir.IRBuilder_can_inline_error_edge(later) is (second == "1")
+    assert ir.IRBuilder_can_inline_error_edge(original) is (first == "0")
+    assert ir.IRBuilder_can_inline_error_edge(later) is (second == "0")
 
 
 def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch):
@@ -99,14 +100,9 @@ def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch)
         if direct:
             monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
             monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-            monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
         else:
             monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", raising=False)
             monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", raising=False)
-            monkeypatch.delenv(
-                "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES",
-                raising=False,
-            )
         module = ir.Module(name="inline-error-edge")
         module.triple = "arm64-apple-darwin23.6.0"
         i64 = ir.IntType(64)
@@ -140,7 +136,6 @@ def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch)
             builder.ret(ir.Constant(i64, 1))
         return module
 
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     direct_source = build(direct=True)
     direct = direct_source.direct_indexed_module()
     kernel = get_indexed_function_kernel(direct.functions[0])
@@ -163,7 +158,10 @@ def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch)
     ).error_edge_scalars.diagnostic_values() == []
     direct_asm = emit_aarch64_darwin_indexed_module(direct, optimize=False)
     text_asm = emit_aarch64_darwin_asm(str(text_source), optimize=False)
-    assert "  cbnz w9, L_probe_error" in direct_asm
+    # The compare has no other consumer. Branch on its flags without
+    # materializing the boolean in a separate register.
+    assert "  cmp x9, #0\n  b.ne L_probe_error\n" in direct_asm
+    assert "  cset " not in direct_asm
     assert "L_probe_normal:" not in direct_asm
     assert "L_probe_normal:" in text_asm
     direct_lines = emit_aarch64_darwin_indexed_lines(
@@ -206,8 +204,6 @@ def test_direct_inline_error_edge_plane_matches_explicit_cfg_oracle(monkeypatch)
 def test_direct_transport_preserves_deferred_instruction_order(monkeypatch, tmp_path, shape):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
 
     def build():
         module = ir.Module(name="instruction-order-" + shape)
@@ -276,7 +272,6 @@ def test_direct_transport_structures_unscaled_slot_load_store_family(
 ):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
 
     def build():
         module = ir.Module(name="structured-unscaled")
@@ -348,7 +343,6 @@ def test_direct_transport_structures_recursive_cross_atom_and_external_calls(
 ):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
 
     def build():
         module = ir.Module(name="structured-calls")
@@ -478,8 +472,6 @@ def test_direct_inline_error_edge_trigger_follows_records_inserted_ahead(
     """
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
-    monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     module = ir.Module(name="inline-error-edge-shift")
     module.triple = "arm64-apple-darwin23.6.0"
     i64 = ir.IntType(64)
@@ -585,11 +577,9 @@ def _generate_frontend_module(monkeypatch, *, direct: bool):
     if direct:
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "1")
     else:
         monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", raising=False)
         monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", raising=False)
-        monkeypatch.setenv("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE", "0")
     ast_module = parse_and_lift(
         _FRONTEND_INLINE_EDGE_SOURCE, "<inline-edge>", "inline_edge"
     )
@@ -619,7 +609,9 @@ def test_frontend_post_call_error_check_uses_inline_direct_edge(monkeypatch):
     for function in direct.functions:
         verify_parsed_function(function)
     direct_asm = emit_aarch64_darwin_indexed_module(direct, optimize=False)
-    assert "  cbnz w9," in direct_asm
+    checks = re.findall(r"  bl _py_err_occurred\n(.*)\n", direct_asm)
+    assert any(check.startswith("  cbnz x0, ") and "errdotframedotland" in check for check in checks)
+    assert any(check.startswith("  cbnz x0, ") and "calldoterrdotcleanup" in check for check in checks)
 
     _text_source, text = generate(direct=False)
     text_labels = re.findall(r"^([A-Za-z_.][^ :]*):", text, re.MULTILINE)
@@ -1591,8 +1583,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
 
 @pytest.mark.parametrize("count", [8, 32, 128])
 def test_reversed_inline_edges_keep_final_trigger_order(monkeypatch, count):
-    for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-                 "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE"):
+    for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"):
         monkeypatch.setenv(name, "1")
     module = ir.Module(name="reverse_edges")
     module.triple = "arm64-apple-darwin"

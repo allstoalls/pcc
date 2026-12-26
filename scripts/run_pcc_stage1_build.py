@@ -222,7 +222,6 @@ def _set_stage1_build_modes(
                 "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
                 "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
                 "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
-                "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
                 "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
             }
         )
@@ -249,7 +248,6 @@ def _stage1_execution_route(*, requested: bool, env: dict[str, str],
     direct = all(env.get(key) == "1" for key in (
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
         "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES",
         "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND",
     ))
     if requested and not direct:

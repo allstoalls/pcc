@@ -2094,12 +2094,6 @@ class IRBuilder:
             and not _env_flag_enabled("PCC_DIRECT_INDEXED_KERNEL_VALIDATE")
             and not _env_flag_enabled("PCC_TEXT_INDEXED_KERNEL_EMIT")
         )
-        # Read with the route, not at import: a coordinator that selects the
-        # direct route after importing this module must agree with its workers.
-        self._direct_inline_error_edges = (
-            self._direct_indexed_no_text
-            and _env_flag_enabled("PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE")
-        )
 
     @property
     def block(self) -> Optional[Block]:
@@ -4553,7 +4547,9 @@ def IRBuilder_instruction_text_at(builder, index: int) -> str:
 
 def IRBuilder_can_inline_error_edge(builder) -> bool:
     return bool(
-        builder._direct_inline_error_edges
+        # Every direct no-text builder can encode an exceptional successor.
+        # Text, validation and comparison routes keep explicit CFG edges.
+        builder._direct_indexed_no_text
         and builder._block is not None
         and not builder._block._terminated
     )

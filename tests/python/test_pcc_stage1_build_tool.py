@@ -115,7 +115,6 @@ def test_stage1_direct_indexed_mode_is_explicit_and_receipt_bound() -> None:
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1",
         "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
         "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
-        "PCC_DIRECT_INDEXED_KERNEL_FUSE_USES": "1",
         "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
     }
     common = [
@@ -142,6 +141,26 @@ def test_stage1_direct_indexed_mode_is_explicit_and_receipt_bound() -> None:
         environment, with_threads=1, python_ir_passes=control.python_ir_passes,
     )
     assert environment["PCC_PYTHON_IR_PASSES"] == "off"
+
+
+def test_measured_and_bootstrap_builds_use_the_same_indexed_route(monkeypatch):
+    from scripts import bootstrap, bootstrap_platform
+
+    tool = _load_tool()
+    measured = {}
+    tool._set_stage1_build_modes(measured, with_threads=1, direct_indexed_emit=True,
+                                 python_ir_passes="off")
+    for key in tuple(os.environ):
+        if key.startswith("PCC_DIRECT_"):
+            monkeypatch.delenv(key)
+    options = bootstrap.Options({})
+    stages = [bootstrap.stage_environment(i, options) for i in (1, 2, 3)]
+    stages.append(bootstrap_platform._stage_environment("0"))
+    for stage in stages:
+        assert {key: value for key, value in stage.items() if key.startswith("PCC_DIRECT_")} == {
+            key: value for key, value in measured.items() if key.startswith("PCC_DIRECT_")
+        }
+        assert stage["PCC_PYTHON_IR_PASSES"] == measured["PCC_PYTHON_IR_PASSES"]
 
 
 def test_stage1_function_smoke_expects_what_cpython_prints(tmp_path: Path) -> None:

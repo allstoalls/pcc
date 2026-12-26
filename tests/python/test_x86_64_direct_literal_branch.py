@@ -15,7 +15,6 @@ from pcc.ir import ir
 def _literal_branch(monkeypatch, triple, cond):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_FUSE_USES", "1")
     module = ir.Module(name="constant-branch")
     module.triple = triple
     module._direct_indexed_passes = ("mem2reg",)

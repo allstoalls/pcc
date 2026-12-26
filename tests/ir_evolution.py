@@ -228,7 +228,7 @@ def _protected_records(graph):
 
 
 def _indexed_preservation(finish, *, dead_prefix=False):
-    with _capture(True), patch.dict(os.environ, {"PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1"}):
+    with _capture(True):
         reference = _protected_module().direct_indexed_module()
         parsed = _finish_indexed(finish, _protected_module(dead_prefix=dead_prefix))
     expected = _protected_records(reference)
@@ -657,7 +657,7 @@ def _indexed_execution(evaluate):
                 _reject(evaluate, graph, examples[0][0], 0)
     # A scalar graph can have transfers invisible in the ordinary terminators.
     # Never silently ignore an unsupported implicit exceptional edge.
-    with _capture(True), patch.dict(os.environ, {"PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1"}):
+    with _capture(True):
         module = ir.Module("conditional_error")
         module.triple = "arm64-apple-darwin"
         i32 = ir.IntType(32)
