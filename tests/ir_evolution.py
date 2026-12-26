@@ -14,6 +14,7 @@ import tempfile
 from unittest.mock import patch
 
 from pcc.analysis.ownership import effects as instruction_effects
+from pcc.analysis.ownership.runtime_calls import runtime_call
 from pcc.backend.self_backend_indexed_codec import (
     decode_indexed_module_file,
     encode_indexed_module_file,
@@ -709,7 +710,7 @@ CASES = (
          requires=("ssa", "scalar-execution")),
     Case("control-flow", _control_flow, _python_projection, owner="pcc/ir/structured",
          requires=("constraints", "ssa", "scalar-execution", "python-input")),
-    Case("runtime-calls", _runtime_calls, owner="pcc/analysis/ownership",
+    Case("runtime-calls", _runtime_calls, runtime_call, owner="pcc/analysis/ownership",
          requires=("effects", "text-dce")),
     Case("indexed-execution", _indexed_execution, owner="pcc/ir/structured/interpreter.py",
          requires=("interpret", "control-flow", "c-input", "indexed-uses")),

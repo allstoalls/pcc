@@ -20,6 +20,7 @@ vice-versa) — the contract doc is the single source of truth.
 
 from __future__ import annotations
 
+from pcc.analysis.ownership.runtime_calls import RUNTIME_FUNCTION_ATTRS
 from pcc.ir.compat import ir
 
 # -- Canonical LLVM IR types used in the runtime ABI -------------------------
@@ -1702,32 +1703,6 @@ RUNTIME_SIGNATURES.update(_runtime_signatures_part_35())
 
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_36())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_37())
-_PURE_RUNTIME_ATTRS = frozenset({"readnone", "willreturn", "nounwind"})
-_READONLY_RUNTIME_ATTRS = frozenset({"readonly", "willreturn", "nounwind"})
-RUNTIME_FUNCTION_ATTRS: dict[str, frozenset[str]] = {
-    "py_bool_from_bit": _PURE_RUNTIME_ATTRS,
-    "py_str_byte_len": _READONLY_RUNTIME_ATTRS,
-    "py_str_utf8": _READONLY_RUNTIME_ATTRS,
-    "py_list_len": _READONLY_RUNTIME_ATTRS,
-    # Scalar list getters may acquire the graph lock and poll the collector.
-    # Their synchronization and GC effects forbid readonly/purity promises;
-    # retain ordinary call semantics instead of willreturn/nounwind claims.
-    "py_tuple_len": _READONLY_RUNTIME_ATTRS,
-    "py_dict_len": _READONLY_RUNTIME_ATTRS,
-    "py_set_len": _READONLY_RUNTIME_ATTRS,
-    "py_current_exception": _READONLY_RUNTIME_ATTRS,
-    "py_err_occurred": _READONLY_RUNTIME_ATTRS,
-    "py_gc_is_enabled": _READONLY_RUNTIME_ATTRS,
-    "py_gc_is_tracked": _READONLY_RUNTIME_ATTRS,
-    "py_gc_is_finalized": _READONLY_RUNTIME_ATTRS,
-    "py_gc_get_count": _READONLY_RUNTIME_ATTRS,
-    "py_gc_get_threshold": _READONLY_RUNTIME_ATTRS,
-    # Not pcc_gc_backend / pcc_gc_telemetry: their first call initializes the
-    # GC configuration. Calls to gc_backend_current() for this side
-    # effect must survive dead code elimination even if the result is unused.
-    "pcc_threads_enabled": _READONLY_RUNTIME_ATTRS,
-    "pcc_refcount_strategy": _READONLY_RUNTIME_ATTRS,
-}
 
 
 # Global constants (extern) from py_runtime.h:
