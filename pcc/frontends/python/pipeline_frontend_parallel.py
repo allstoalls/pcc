@@ -20,9 +20,20 @@ from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replace
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
 from pcc.frontends.python.pipeline_frontend_workers import (
+    SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS,
+    WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV,
+    compiled_native_auto_jobs as _compiled_native_auto_jobs,
+    compiled_native_export_jobs as _compiled_native_export_jobs,
+    compiled_native_summary_jobs as _compiled_native_summary_jobs,
+    compiled_native_summary_plan as _compiled_native_summary_plan,
+    numeric_jobs_override as _numeric_jobs_override,
     read_worker_error as _read_worker_error,
+    small_program as _small_program,
+    split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size,
+    unguarded_codegen_overlaps as _unguarded_codegen_overlaps,
+    unguarded_oversized_object_fits as _unguarded_oversized_object_fits,
+    worker_tree_budget_bytes as _worker_tree_budget_bytes,
 )
-from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS, WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV, compiled_native_auto_jobs as _compiled_native_auto_jobs, compiled_native_export_jobs as _compiled_native_export_jobs, compiled_native_summary_jobs as _compiled_native_summary_jobs, compiled_native_summary_plan as _compiled_native_summary_plan, numeric_jobs_override as _numeric_jobs_override, small_program as _small_program, split_codegen_chunks_by_source_size as _split_codegen_chunks_by_source_size, unguarded_codegen_overlaps as _unguarded_codegen_overlaps, worker_tree_budget_bytes as _worker_tree_budget_bytes
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 from pcc.frontends.python.rebound_definitions import replaced_definitions
 from pcc.frontends.python.replaced_builtins import add_readers
@@ -1167,13 +1178,10 @@ def _serial_codegen_prefix_count(oversized_count: int, native_owned_lanes: bool,
 
 def _oversized_assembly_handoff_required(native_owned_lanes: bool,
                                          oversized_count: int) -> bool:
-    """Keep the legacy text handoff only when no measured guard owns RSS.
+    """Keep a packed object when a guard admits it or a serial job fits.
 
-    A guarded singleton can publish the same packed object as Stage1. Its
-    actual command and artifact ownership select the scheduler's observation
-    class; the shared pool still enforces the unchanged tree reservation and
-    checks the worker's terminal peak report. Source size alone is not a
-    reason to serialize and parse a second representation.
+    A deferred plan runs later. The coordinator's memory observation cannot
+    qualify that execution or stand in for a partially configured guard.
     """
     return bool(
         native_owned_lanes and oversized_count > 0
@@ -1182,6 +1190,12 @@ def _oversized_assembly_handoff_required(native_owned_lanes: bool,
         .strip().lower() in ("1", "true", "yes", "on")
         and str(os.environ.get("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1") or "1")
         .strip().lower() not in ("0", "false", "no", "off")
+        and (
+            os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
+            or os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
+            or os.environ.get("PCC_DEFER_FRONTEND_CODEGEN_PLAN", "")
+            or not _unguarded_oversized_object_fits()
+        )
     )
 
 

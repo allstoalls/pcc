@@ -62,6 +62,7 @@ SOURCE_WORKER_AST_OVERSIZED_BYTES = 6_000_000
 WORKER_TREE_BUDGET_ENV = "PCC_WORKER_TREE_BUDGET_BYTES"
 HOST_SOURCE_WORKER_PEAK_BYTES = 2147483648
 COMPILED_SAFE_WORKER_PEAK_BYTES = 3221225472
+COMPILED_OVERSIZED_WORKER_PEAK_BYTES = 6442450944
 WORKER_COORDINATOR_RESERVE_BYTES = 1073741824
 # Reuse the existing frontend calibration's 128 MiB fixed launch/allocator
 # allowance. A live parent is quiescent while the fixed-width pool runs; this
@@ -279,6 +280,18 @@ def unguarded_native_jobs(jobs: int, worker_peak_bytes: int, hard_cap: int) -> i
     free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
     width = max(SOURCE_WORKER_AUTO_SAFE_JOBS, free // int(worker_peak_bytes))
     return max(1, min(int(jobs), int(hard_cap), width))
+
+
+def unguarded_oversized_object_fits() -> bool:
+    """Budget a single large Darwin worker plus its live coordinator.
+
+    Even if all workers are serialized, emitting the packed object in the
+    worker can overlap its frontend heap. Use the full large-worker estimate
+    above. Other systems can overlap large jobs and need their own bound.
+    """
+    if sys.platform != "darwin" or sys.implementation.name != "pcc":
+        return False
+    return free_memory_bytes() >= WORKER_COORDINATOR_RESERVE_BYTES + COMPILED_OVERSIZED_WORKER_PEAK_BYTES
 
 
 def unguarded_codegen_overlaps(jobs: int) -> bool:

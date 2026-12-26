@@ -130,6 +130,53 @@ def test_ordinary_darwin_codegen_bounds_only_regular_workers(monkeypatch):
     assert parallel._serial_codegen_prefix_count(2, True, 10) == 0
 
 
+def test_ordinary_darwin_can_keep_packed_output_for_serial_jobs(monkeypatch):
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
+
+    darwin_pcc = SimpleNamespace(platform="darwin", implementation=SimpleNamespace(name="pcc"))
+    monkeypatch.setattr(workers, "sys", darwin_pcc)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    for name in (workers.WORKER_TREE_BUDGET_ENV, "PCC_WORKER_TREE_STATE_PATH",
+                 "PCC_DIRECT_INDEXED_NATIVE_OBJECT", "PCC_DEFER_FRONTEND_CODEGEN_PLAN"):
+        monkeypatch.delenv(name, raising=False)
+    required = 7 * 1024**3
+    calls = []
+
+    def observe(*args):
+        calls.append(args)
+        return headroom
+
+    monkeypatch.setattr(workers, "_native_posix_call", observe)
+    for headroom in (required, required - 1, 0, 40 * 1024**3):
+        for count in (1, 4, 16):
+            calls.clear()
+            assert parallel._serial_codegen_prefix_count(count, True, 4) == count
+            assert parallel._oversized_assembly_handoff_required(True, count) == (headroom < required)
+            assert calls == [(1080, 0, 0, 0, 0, 0, 0)]
+
+    calls.clear()
+    for name, value in (
+        ("PCC_WORKER_TREE_STATE_PATH", "/guard"),
+        (workers.WORKER_TREE_BUDGET_ENV, "invalid"),
+        (workers.WORKER_TREE_BUDGET_ENV, str(8 * 1024**3)),
+        ("PCC_DEFER_FRONTEND_CODEGEN_PLAN", "/plan"),
+    ):
+        monkeypatch.setenv(name, value)
+        assert parallel._oversized_assembly_handoff_required(True, 2)
+        monkeypatch.delenv(name)
+    assert not parallel._oversized_assembly_handoff_required(False, 2)
+    assert not parallel._oversized_assembly_handoff_required(True, 0)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "0")
+    assert not parallel._oversized_assembly_handoff_required(True, 2)
+    monkeypatch.delenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT")
+    darwin_pcc.platform = "linux"
+    assert parallel._oversized_assembly_handoff_required(True, 2)
+    darwin_pcc.platform = "darwin"
+    darwin_pcc.implementation.name = "cpython"
+    assert parallel._oversized_assembly_handoff_required(True, 2)
+    assert calls == []
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("darwin",))
 def test_native_program_can_size_workers_without_host_tools(tmp_path, pcc_runtime_archive):
