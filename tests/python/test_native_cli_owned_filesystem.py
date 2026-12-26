@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -96,27 +97,38 @@ def test_run_after_same_stamp_import_replacement(native_cli, tmp_path):
 
 
 def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path):
-    """The script runner is reusable via sys.executable, even on a cache hit."""
+    """https://docs.python.org/3.15/library/sys.html#sys.executable"""
+    from scripts.verify_nolibpython import check_native_linkage
+
     source = tmp_path / "driver with spaces.py"
     source.write_text(
-        'import sys\n'
+        'import subprocess, sys\n'
         'def main():\n'
         '    print(sys.executable)\n'
         '    print(sys.argv[0], sys.argv[1:])\n'
+        '    if sys.argv[1:] == ["run child"]:\n'
+        f'        print(subprocess.check_output([sys.executable, "-c", {_PROGRAM!r}], text=True).strip())\n'
         'main()\n'
     )
     compiler, env, _, cache = native_cli
-    expected = f"{compiler}\n{source} ['user argument']\n"
-    for _ in range(2):
-        output = _run(native_cli, [str(source), "user argument"])
-        assert output == expected
-    child = subprocess.run(
-        [output.splitlines()[0], "-c", _PROGRAM], capture_output=True, text=True, env=env, timeout=300,
+    reference = subprocess.run(
+        [sys.executable, "-I", str(source), "run child"],
+        capture_output=True, text=True, timeout=30, check=True,
     )
-    assert (child.returncode, child.stdout, child.stderr) == (0, "42\n", "")
+    assert reference.stderr == ""
+    interpreter, _, lines = reference.stdout.partition("\n")
+    assert interpreter == sys.executable
+    assert lines == f"{source} ['run child']\n42\n"
+    check_native_linkage(compiler)
+    expected = f"{compiler}\n{lines}"
+    for _ in range(2):
+        # Passing -c to the cached image by mistake takes the other branch
+        # in main. It must never recursively start the test program.
+        assert _run(native_cli, [str(source), "run child"]) == expected
 
     # Launching the very same file outside the runner has no interpreter.
     image, = [entry for entry in cache.rglob("*") if entry.is_file()]
+    check_native_linkage(image)
     direct = subprocess.run(
         [str(image), "user argument"], capture_output=True, text=True, env=env, timeout=30,
     )

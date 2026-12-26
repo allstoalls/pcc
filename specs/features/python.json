@@ -403,6 +403,11 @@
       "url": "https://docs.python.org/3.15/reference/simple_stmts.html#lazy-imports"
     },
     {
+      "id": "sys.executable",
+      "title": "Interpreter executable",
+      "url": "https://docs.python.org/3.15/library/sys.html#sys.executable"
+    },
+    {
       "id": "lexical.tstrings",
       "title": "Template string literals",
       "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#t-strings"
@@ -425,6 +430,40 @@
         "tests/python/test_unicode_identifiers.py::test_normalization_matches_cpython_decompositions_and_combinations",
         "tests/python/test_unicode_identifiers.py::test_normalization_does_not_create_soft_keywords",
         "tests/python/test_unicode_identifiers.py::test_unicode_identifier_programs_match_cpython_on_five_collectors"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.sys.script-executable",
+      "title": "A native Python script can invoke its interpreter again",
+      "chapter_ids": [
+        "sys.executable"
+      ],
+      "scope": "A script launched by native pcc1 sees the interpreter in sys.executable and the script in sys.argv[0]. A cache hit and a fresh compile use the same argument convention. Direct execution identifies the application image. A pcc0 host must never supply CPython as the native interpreter.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c0cba3050851865eaab170e626d4e66b58be99d5f6dacb8f55e87be1bd04be1b",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_bootstrap.py",
+            "sha256": "476640ede54a18eb322b5481d578f71f46c63848d580decdfedbbabafbb0d035"
+          },
+          {
+            "path": "pcc/runtime/include/py_runtime.h",
+            "sha256": "f47931d6b5a2e3df7168ecdf13603a7a65813343eda30d19ad2cc281c8356134"
+          },
+          {
+            "path": "pcc/runtime/py/py_process.py",
+            "sha256": "4aac4cc1437e9b8e0f6c200e633ad16b5b9f21a9c429ddf5f0a483e52ff6d949"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_pcc1_python3_cli_matrix.py::test_native_launcher_name_is_distinct_from_image_and_script",
+        "tests/python/test_pcc1_python3_cli_matrix.py::test_runtime_validates_native_launcher_before_consuming_it",
+        "tests/python/test_native_cli_owned_filesystem.py::test_script_can_use_the_native_interpreter_again"
       ],
       "diagnostics": [],
       "evidence": []
