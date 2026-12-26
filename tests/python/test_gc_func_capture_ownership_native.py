@@ -7,12 +7,9 @@ Only the retaining-store/edge boundary is the source-bound formal theorem;
 this is not proof of construction, tracking, collection or terminal release.
 No object is observed after its owning reference is relinquished.
 """
-import os
-import platform
-import subprocess
-import sys
-
 import pytest
+
+from tests.python.gc_proof_witness import NATIVE_PROOF_UNAVAILABLE, run_witness
 
 
 C_SOURCE = r'''
@@ -79,19 +76,9 @@ int main(void) {
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(unavailable=None if sys.platform=="linux" and platform.machine().lower() in ("x86_64","amd64") else "requires native Linux x86-64")
-def test_actual_ordinary_supplied_capture_owner(tmp_path,pcc_runtime_archive):
-    from tests.owned_runtime_c_fixture import link_c_harness_bounded
-    source=tmp_path/"supplied-capture.c"
-    binary=tmp_path/"supplied-capture"
-    source.write_text(C_SOURCE)
-    built=link_c_harness_bounded(source,binary,runtime_archive=pcc_runtime_archive)
-    assert built.returncode==0,(built.stdout,built.stderr)
-    env=dict(os.environ,PCC_GC_BACKEND="0",PCC_LOG="",PCC_GC_REFCOUNT_PROVENANCE_PROBE="0")
-    env.pop("PCC_DEBUG_RUNTIME",None)
-    result=subprocess.run([str(binary)],env=env,capture_output=True,timeout=30)
-    assert (result.returncode,result.stdout,result.stderr)==(42,b"",b""),(
-        result.returncode,result.stdout,result.stderr)
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
+def test_actual_ordinary_supplied_capture_owner(tmp_path, pcc_runtime_archive):
+    assert run_witness(tmp_path, "supplied-capture", C_SOURCE, pcc_runtime_archive) == b""
 
 
 # Separate ordinary public count observation; not a proof of the private
@@ -165,14 +152,10 @@ int main(void) {
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(unavailable=None if sys.platform=="linux" and platform.machine().lower() in ("x86_64","amd64") else "requires native Linux x86-64")
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
 @pytest.mark.parametrize("named", [False, True], ids=["unnamed", "named"])
 def test_actual_ordinary_supplied_capture_public_count(tmp_path, pcc_runtime_archive, named):
     """Observe public aggregate +1 with a live function and ordinary callback."""
-    from tests.owned_runtime_c_fixture import link_c_harness_bounded
-
-    source = tmp_path / "ordinary-public-count.c"
-    binary = tmp_path / "ordinary-public-count"
     program = PUBLIC_COUNT_SOURCE
     if named:
         # Use the same live supplied-capture path through the public named
@@ -180,14 +163,8 @@ def test_actual_ordinary_supplied_capture_public_count(tmp_path, pcc_runtime_arc
         call = "py_func_new((void *)entry, captures)"
         assert program.count(call) == 1
         program = program.replace(call, 'py_func_new_named((void *)entry, captures, "ordinary_probe")')
-    source.write_bytes(program.encode("utf-8"))
-    built = link_c_harness_bounded(source, binary, runtime_archive=pcc_runtime_archive)
-    assert built.returncode == 0, (built.stdout, built.stderr)
-    env = dict(os.environ, PCC_GC_BACKEND="0", PCC_LOG="", PCC_GC_REFCOUNT_PROVENANCE_PROBE="0")
-    env.pop("PCC_DEBUG_RUNTIME", None)
-    result = subprocess.run([str(binary)], env=env, capture_output=True, timeout=30)
-    assert (result.returncode, result.stderr) == (42, b""), (result.returncode, result.stdout, result.stderr)
-    label, *values = result.stdout.decode("utf-8").strip().split()
+    data = run_witness(tmp_path, "ordinary-public-count", program, pcc_runtime_archive)
+    label, *values = data.decode("utf-8").strip().split()
     assert label == "ordinary-public-count"
     assert len(values) == 5
     before0, before1, after, tracked, answer = map(int, values)

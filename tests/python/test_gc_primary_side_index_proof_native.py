@@ -4,12 +4,9 @@ The world is stopped and its tracked table held for the lifetime of the
 materialized view. The test uses admitted ordinary managed allocations,
 never manufactured object headers or a released node.
 """
-import os
-import platform
-import subprocess
-import sys
-
 import pytest
+
+from tests.python.gc_proof_witness import NATIVE_PROOF_UNAVAILABLE, run_witness
 
 
 SOURCE = r'''
@@ -104,17 +101,7 @@ release_view:
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(unavailable=None if sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64") else "requires native Linux x86-64")
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
 def test_named_func_primary_side_index(tmp_path, pcc_runtime_archive):
-    from tests.owned_runtime_c_fixture import link_c_harness_bounded
-
-    source = tmp_path / "primary-side-index.c"
-    executable = tmp_path / "primary-side-index"
-    source.write_bytes(SOURCE.encode("utf-8"))
-    built = link_c_harness_bounded(source, executable, runtime_archive=pcc_runtime_archive)
-    assert built.returncode == 0, (built.stdout, built.stderr)
-    env = dict(os.environ, PCC_GC_BACKEND="0", PCC_LOG="", PCC_GC_REFCOUNT_PROVENANCE_PROBE="0")
-    env.pop("PCC_DEBUG_RUNTIME", None)
-    run = subprocess.run([str(executable)], capture_output=True, timeout=30, env=env)
-    assert (run.returncode, run.stdout, run.stderr) == (42, b"side-index-materialized-ok\n", b""), (
-        run.returncode, run.stdout, run.stderr)
+    result = run_witness(tmp_path, "primary-side-index", SOURCE, pcc_runtime_archive)
+    assert result == b"side-index-materialized-ok\n"
