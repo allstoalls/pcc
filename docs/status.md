@@ -117,6 +117,12 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    This covers [native linking](https://github.com/allstoalls/pcc/issues/239).
    Both builds reused Meson's generated inputs and passed
    [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_checks.py).
+   With compiler sources at `34f505a52`, both drivers built and ran NumPy 2.4.4's
+   [vendored Meson renderer](../scripts/numpy_meson_renderer.py) on macOS arm64.
+   They reproduced the stock scalar CPU header and independently regenerated
+   all nine configured Cython outputs. The [product comparison](../scripts/numpy_census_parity.py)
+   verified matching headers, generated C, 177 objects and 19 libraries.
+   The remaining configured inputs still require an existing Meson directory.
    On macOS arm64, pcc0 built Cython 3.2.4 from source after the
    [class binding fix](https://github.com/allstoalls/pcc/issues/246). All nine regenerated C files
    matched the independent reference. pcc0 compiled 177 objects and linked all 19 extensions.

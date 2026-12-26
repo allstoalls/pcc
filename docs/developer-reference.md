@@ -438,6 +438,17 @@ uv run python scripts/numpy_compile_census.py --build-dir projects/numpy-2.4.4/b
 function without a prototype is listed as `implicit` and not counted, because
 the call would lose a floating or pointer result. The default count covers
 object emission only. `--compiler PCC1` selects a native compiler.
+
+For the scalar CPU header, the selected compiler builds the
+[stock renderer](../scripts/numpy_meson_renderer.py) with NumPy's vendored
+Meson package. The census runs that native program on the original template
+and installs its verified output in each copy of `npy_cpu_dispatch_config.h`.
+The source tree stays untouched. The `cpu_renderer` record names the compiler
+and records the Meson package, renderer, inputs and header digests. The
+[integration test](../tests/integration/test_numpy_meson_scalar_header.py)
+also regenerates the reference independently. Other configured inputs still
+come from the supplied Meson directory unless explicitly regenerated.
+
 On Linux x86-64, `--linux-config-runtime /path/to/libpy_runtime_pcc_py.a`
 replaces the copied Meson public and private headers with PCC-proved
 headers from the same source and runtime. The reference Meson build must
@@ -507,6 +518,16 @@ A linked extension is written to `<out>/site` under its package path with
 the native suffix. A blocked link emits no library for that module and makes
 the command exit with status 1. The other modules retain their own results.
 A successful link still requires independent loading and execution checks.
+
+After two full scalar builds with the same runtime and Cython reference,
+[compare the local products](../scripts/numpy_census_parity.py) before
+testing each site's imports. Give the host directory first. The comparison
+rechecks the renderer inputs and output, nine generated C sources, 177 objects
+and 19 linked libraries against both sets of files.
+
+```bash
+uv run --frozen python -m scripts.numpy_census_parity BUILD RUNTIME CYTHON_REFERENCE HOST NATIVE
+```
 
 The same object path works for a single extension. For example, on macOS arm64
 with a matching runtime and two PCC objects, the first defining `PyInit_probe`, run
