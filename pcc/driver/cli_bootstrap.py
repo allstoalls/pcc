@@ -17,13 +17,6 @@ from pcc.package.wheel_payload import (
 )
 from pcc.package.configure_header import main as _configure_header_main
 
-from pcc.frontends.python.pipeline import compile_python as _compile_python
-from pcc.frontends.python.pipeline import run_self_backend_emit_batch_worker as _run_self_backend_emit_batch_worker
-from pcc.frontends.python.pipeline import run_self_backend_emit_worker as _run_self_backend_emit_worker
-from pcc.frontends.python.pipeline import run_self_backend_indexed_emit_worker as _run_self_backend_indexed_emit_worker
-from pcc.frontends.python.pipeline import run_self_backend_split_worker as _run_self_backend_split_worker
-from pcc.frontends.python.pipeline import run_runtime_module_worker as _run_runtime_module_worker
-from pcc.frontends.python.pipeline import run_python_multi_codegen_worker as _run_python_multi_codegen_worker
 from pcc.driver.cli_bootstrap_array_core import _run_native_package_array_core_from_pcc1
 from pcc.driver.cli_bootstrap_pytest import run_pcc1_pytest as _run_pcc1_pytest_harness
 
@@ -158,9 +151,8 @@ def _native_bootstrap_executable() -> str:
 def _restart_with_locked_environment_defaults(raw_argv, applied_defaults):
     """Restart a native stage after publishing locked resource defaults.
 
-    The compiled bootstrap imports the frontend before ``bootstrap_cli_main``.
-    A fresh process is therefore required for locked-environment defaults to
-    be initial state rather than a late environment mutation. The restarted
+    Resource defaults must be initial state for every compiler worker.
+    The native process receives them before any worker can start. The restarted
     child sees non-empty values, so the operation is bounded to one restart.
     """
     if len(applied_defaults) == 0:
@@ -10075,11 +10067,15 @@ def _observed_compile_python(
 ):
     """Bootstrap-specialized observed compile path.
 
-    This intentionally calls ``_compile_python`` directly instead of
+    This intentionally calls ``compile_python`` directly instead of
     passing it as a first-class callable through ``observed_compile``.
     The self-host path does not yet have a native ``callable(*args,
     **kwargs)`` ABI, and the bootstrap CLI has a fixed compile shape.
     """
+    # Cached program execution never needs the compiler frontend. Look up
+    # the public compile function after its diagnostic hooks are installed.
+    from pcc.frontends.python.pipeline import compile_python
+
     if str(os.environ.get("PCC_DEBUG_NO_CATCH", "")).strip():
         # Let the exception escape.  Under pcc1 a CAUGHT exception carries
         # neither __cause__ nor __traceback__ (both verified: MISSING and
@@ -10088,7 +10084,7 @@ def _observed_compile_python(
         # recovered nothing.  An UNCAUGHT exception, by contrast, gets a full
         # traceback printed by the runtime itself.  So the only way to see the
         # stack is to not catch it.
-        _compile_python(
+        compile_python(
             compile_input,
             compile_output,
             verbose=verbose,
@@ -10104,7 +10100,7 @@ def _observed_compile_python(
     if report_only:
         os.environ["PCC_DIAGNOSTIC_FORMAT"] = options.diagnostic_format
     try:
-        _compile_python(
+        compile_python(
             compile_input,
             compile_output,
             verbose=verbose,
@@ -10560,8 +10556,10 @@ def _bootstrap_cli_main_impl(
                 err=True,
             )
             return 2
+        from pcc.frontends.python.pipeline import run_python_multi_codegen_worker
+
         for manifest_path in raw_argv[1:]:
-            worker_status = _run_python_multi_codegen_worker(manifest_path)
+            worker_status = run_python_multi_codegen_worker(manifest_path)
             if worker_status != 0:
                 return worker_status
         return 0
@@ -10572,11 +10570,13 @@ def _bootstrap_cli_main_impl(
                 err=True,
             )
             return 2
+        from pcc.frontends.python.pipeline import run_self_backend_emit_worker
+
         if len(raw_argv) == 5:
-            return _run_self_backend_emit_worker(
+            return run_self_backend_emit_worker(
                 raw_argv[1], raw_argv[2], raw_argv[3], raw_argv[4]
             )
-        return _run_self_backend_emit_worker(raw_argv[1], raw_argv[2])
+        return run_self_backend_emit_worker(raw_argv[1], raw_argv[2])
     if (
         len(raw_argv) > 0
         and raw_argv[0] == "--pcc-self-backend-indexed-emit-worker"
@@ -10587,7 +10587,9 @@ def _bootstrap_cli_main_impl(
                 err=True,
             )
             return 2
-        return _run_self_backend_indexed_emit_worker(
+        from pcc.frontends.python.pipeline_indexed_worker import run_self_backend_indexed_emit_worker
+
+        return run_self_backend_indexed_emit_worker(
             raw_argv[1], raw_argv[2], raw_argv[3]
         )
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-runtime-module-worker":
@@ -10597,7 +10599,9 @@ def _bootstrap_cli_main_impl(
                 err=True,
             )
             return 2
-        return _run_runtime_module_worker(raw_argv[1])
+        from pcc.frontends.python.pipeline import run_runtime_module_worker
+
+        return run_runtime_module_worker(raw_argv[1])
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-self-backend-emit-batch-worker":
         if len(raw_argv) != 2:
             _write_text(
@@ -10605,7 +10609,9 @@ def _bootstrap_cli_main_impl(
                 err=True,
             )
             return 2
-        return _run_self_backend_emit_batch_worker(raw_argv[1])
+        from pcc.frontends.python.pipeline import run_self_backend_emit_batch_worker
+
+        return run_self_backend_emit_batch_worker(raw_argv[1])
     if len(raw_argv) > 0 and raw_argv[0] == "--pcc-self-backend-split-worker":
         if len(raw_argv) != 6:
             _write_text(
@@ -10613,7 +10619,9 @@ def _bootstrap_cli_main_impl(
                 err=True,
             )
             return 2
-        return _run_self_backend_split_worker(
+        from pcc.frontends.python.pipeline import run_self_backend_split_worker
+
+        return run_self_backend_split_worker(
             raw_argv[1],
             raw_argv[2],
             raw_argv[3],

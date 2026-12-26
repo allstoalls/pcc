@@ -85,7 +85,7 @@ def test_host_subprocess_payload_uses_the_same_optimized_default(monkeypatch, tm
 
 @pytest.mark.parametrize("handoff", [False, True])
 def test_indexed_sidecar_worker_enables_optimizer(monkeypatch, handoff):
-    from pcc.frontends.python import pipeline, pipeline_indexed_handoff
+    from pcc.frontends.python import pipeline, pipeline_indexed_handoff, pipeline_indexed_worker
     from pcc.frontends.python import worker_resource_plan
 
     calls = []
@@ -94,7 +94,8 @@ def test_indexed_sidecar_worker_enables_optimizer(monkeypatch, handoff):
     def callback(sidecar, output, kind, optimize=False, **kwargs):
         calls.append((sidecar, output, kind, optimize, kwargs))
 
-    monkeypatch.setattr(pipeline, "_emit_indexed_module_file", callback)
+    assert pipeline.run_self_backend_indexed_emit_worker is pipeline_indexed_worker.run_self_backend_indexed_emit_worker
+    monkeypatch.setattr(pipeline_indexed_worker, "_emit_indexed_module_file", callback)
     monkeypatch.setattr(worker_resource_plan, "publish_worker_resource", lambda *_a: None)
     monkeypatch.setattr(pipeline._pipeline_frontend_workers, "worker_timing_enabled", lambda *_a: False)
     if handoff:

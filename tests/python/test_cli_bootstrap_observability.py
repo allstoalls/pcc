@@ -54,7 +54,7 @@ def test_bootstrap_cli_writes_profile_json_on_success(monkeypatch, tmp_path):
         calls.append((args, kwargs))
         Path(args[1]).write_text("fake", encoding="utf-8")
 
-    monkeypatch.setattr(cli, "_compile_python", fake_compile)
+    monkeypatch.setattr("pcc.frontends.python.pipeline.compile_python", fake_compile)
     status = cli.bootstrap_cli_main([
         "--profile-json", str(profile),
         "-o", str(out),
@@ -85,7 +85,7 @@ def test_bootstrap_cli_without_output_compiles_to_temp_and_runs(monkeypatch, tmp
         out_path.write_text("#!/bin/sh\nprintf 'ran-temp\\n'\n", encoding="utf-8")
         out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR)
 
-    monkeypatch.setattr(cli, "_compile_python", fake_compile)
+    monkeypatch.setattr("pcc.frontends.python.pipeline.compile_python", fake_compile)
     monkeypatch.setattr(cli, "_become_program", cli._run_program)  # not this process
     monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
     status = cli.bootstrap_cli_main([str(src)])
@@ -109,7 +109,7 @@ def test_bootstrap_cli_without_output_reuses_run_cache(monkeypatch, tmp_path):
         out_path.write_text("#!/bin/sh\nprintf 'cached\\n'\n", encoding="utf-8")
         out_path.chmod(out_path.stat().st_mode | stat.S_IXUSR)
 
-    monkeypatch.setattr(cli, "_compile_python", fake_compile)
+    monkeypatch.setattr("pcc.frontends.python.pipeline.compile_python", fake_compile)
     monkeypatch.setattr(cli, "_become_program", cli._run_program)  # not this process
     monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
 
@@ -220,7 +220,7 @@ def test_bootstrap_cli_formats_hard_error_as_json(monkeypatch, tmp_path, capsys)
     def fake_compile(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(cli, "_compile_python", fake_compile)
+    monkeypatch.setattr("pcc.frontends.python.pipeline.compile_python", fake_compile)
     status = cli.bootstrap_cli_main([
         "--diagnostic-format=json",
         "--profile-json", str(profile),

@@ -25,7 +25,7 @@ def test_bare_pcc1_python_defaults_to_strict_self_owner(tmp_path):
 
     with (
         mock.patch.dict(os.environ, _EMPTY_MODE_ENV),
-        mock.patch.object(cli_bootstrap, "_compile_python") as compile_python,
+        mock.patch("pcc.frontends.python.pipeline.compile_python") as compile_python,
     ):
         status = cli_bootstrap.bootstrap_cli_main([str(source), "-o", str(output)])
 
@@ -41,7 +41,7 @@ def test_pcc1_rejects_explicit_removed_llvm_backend(tmp_path, capsys):
 
     with (
         mock.patch.dict(os.environ, _EMPTY_MODE_ENV),
-        mock.patch.object(cli_bootstrap, "_compile_python") as compile_python,
+        mock.patch("pcc.frontends.python.pipeline.compile_python") as compile_python,
     ):
         status = cli_bootstrap.bootstrap_cli_main(
             [
@@ -69,7 +69,7 @@ def test_pcc1_rejects_removed_llvm_backend_from_environment(tmp_path, capsys):
 
     with (
         mock.patch.dict(os.environ, mode_env),
-        mock.patch.object(cli_bootstrap, "_compile_python") as compile_python,
+        mock.patch("pcc.frontends.python.pipeline.compile_python") as compile_python,
     ):
         status = cli_bootstrap.bootstrap_cli_main([str(source), "-o", str(output)])
 
@@ -86,7 +86,7 @@ def test_pcc1_profile_records_resolved_owner_modes(tmp_path):
 
     with (
         mock.patch.dict(os.environ, _EMPTY_MODE_ENV),
-        mock.patch.object(cli_bootstrap, "_compile_python"),
+        mock.patch("pcc.frontends.python.pipeline.compile_python"),
     ):
         status = cli_bootstrap.bootstrap_cli_main(
             [str(source), "-o", str(output), "--profile-json", str(profile)]
@@ -105,9 +105,8 @@ def test_pcc1_failure_diagnostic_keeps_resolved_mode_labels(tmp_path, capsys):
 
     with (
         mock.patch.dict(os.environ, _EMPTY_MODE_ENV),
-        mock.patch.object(
-            cli_bootstrap,
-            "_compile_python",
+        mock.patch(
+            "pcc.frontends.python.pipeline.compile_python",
             side_effect=RuntimeError("unsupported self-backend operation"),
         ),
     ):

@@ -2996,7 +2996,7 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
 
         main_py = self._write("bootstrap_backend.py", "print(1)\n")
         exe = os.path.join(self.td, "bootstrap_backend.out")
-        with mock.patch("pcc.driver.cli_bootstrap._compile_python") as compile_mock:
+        with mock.patch("pcc.frontends.python.pipeline.compile_python") as compile_mock:
             rc = cli_bootstrap.bootstrap_cli_main(
                 [
                     "--backend=self",
@@ -3016,9 +3016,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         from pcc.driver import cli_bootstrap
 
         manifest = os.path.join(self.td, "emit-batch.manifest")
-        with mock.patch.object(
-            cli_bootstrap,
-            "_run_self_backend_emit_batch_worker",
+        with mock.patch(
+            "pcc.frontends.python.pipeline.run_self_backend_emit_batch_worker",
             return_value=7,
         ) as worker:
             rc = cli_bootstrap.bootstrap_cli_main(
@@ -3033,9 +3032,8 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
 
         sidecar = os.path.join(self.td, "module.pidx")
         output = os.path.join(self.td, "module.pco")
-        with mock.patch.object(
-            cli_bootstrap,
-            "_run_self_backend_indexed_emit_worker",
+        with mock.patch(
+            "pcc.frontends.python.pipeline_indexed_worker.run_self_backend_indexed_emit_worker",
             return_value=9,
         ) as worker:
             rc = cli_bootstrap.bootstrap_cli_main(

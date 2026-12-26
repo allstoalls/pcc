@@ -72,7 +72,7 @@ def test_compiler_profile_schema_names_mode_and_phase(tmp_path, monkeypatch):
     output = tmp_path / "profile.out"
     profile = tmp_path / "profile.json"
     source.write_text("print('profile')\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "_compile_python", lambda *_a, **_k: None)
+    monkeypatch.setattr("pcc.frontends.python.pipeline.compile_python", lambda *_a, **_k: None)
 
     assert cli.bootstrap_cli_main(
         ["--profile-json", str(profile), "-o", str(output), str(source)]

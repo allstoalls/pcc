@@ -151,6 +151,71 @@ def test_disable_decision_is_frozen_before_late_owners(tmp_path, disabled):
     ''', env=env)
 
 
+def test_cached_script_reuse_does_not_import_the_compiler(tmp_path):
+    _run(tmp_path, '''
+        import os
+        import sys
+        from pathlib import Path
+        from pcc.driver import cli_bootstrap as cli
+
+        assert "pcc.frontends.python.pipeline" not in sys.modules
+        script = Path("app.py").resolve()
+        script.write_text("print(42)")
+        os.environ["PCC_PY_RUN_CACHE_DIR"] = str(Path("cache").resolve())
+        os.environ.pop("PCC_DISABLE_PY_RUN_CACHE", None)
+        os.environ.pop("PCC_PYTHON_INCLUDE_MODULES", None)
+        cli._seed_package_site_for_python_entry(str(script))
+        mode, backend = cli._resolve_pcc1_python_modes(None, None)
+        image = Path(cli._python_run_cache_path(
+            str(script), python_library=False, ir_scaffold=mode, backend=backend,
+        ))
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"cache fixture")
+        calls = []
+        cli._become_program = lambda args: calls.append(args) or 0
+        assert cli.bootstrap_cli_main([str(script), "argument"]) == 0
+        assert calls == [[str(image), "--pcc-internal-python-argv0-v1", "script", str(script), "argument"]]
+        assert "pcc.frontends.python.pipeline" not in sys.modules
+        assert "pcc.backend.self_backend_indexed_emit" not in sys.modules
+        script.write_text("print(420)")
+        assert cli._python_run_cache_path(
+            str(script), python_library=False, ir_scaffold=mode, backend=backend,
+        ) != str(image)
+        print("registration-ok")
+    ''')
+
+
+def test_indexed_worker_does_not_import_codegen(tmp_path):
+    from pcc.backend.self_backend_indexed_codec import encode_indexed_module_file
+    from pcc.backend.self_backend_indexed_emit import emit_indexed_module_file
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from pcc.backend.self_backend_parse import parse_self_backend_module
+
+    source = tmp_path / "answer.pidx"
+    module = parse_self_backend_module(
+        'target triple = "arm64-apple-darwin"\n'
+        'define i64 @answer() {\nentry:\n  ret i64 42\n}\n'
+    )
+    get_indexed_function_kernel(module.functions[0])
+    encode_indexed_module_file(str(source), module)
+    emit_indexed_module_file(str(source), str(tmp_path / "control.pco"), "PCO", optimize=True)
+    _run(tmp_path, '''
+        import sys
+        from pathlib import Path
+        from pcc.driver import cli_bootstrap as cli
+
+        status = cli.bootstrap_cli_main([
+            "--pcc-self-backend-indexed-emit-worker", "answer.pidx", "answer.pco", "PCO",
+        ])
+        assert status == 0
+        assert Path("answer.pco").read_bytes() == Path("control.pco").read_bytes()
+        assert "pcc.frontends.python.pipeline_indexed_worker" in sys.modules
+        assert "pcc.frontends.python.pipeline" not in sys.modules
+        assert "pcc.frontends.python.codegen.layer1" not in sys.modules
+        print("registration-ok")
+    ''')
+
+
 def test_from_import_and_cli_api_aliases_observe_wrappers(tmp_path):
     _run(tmp_path, '''
         from pcc.frontends.python.pipeline import compile_python
@@ -161,7 +226,27 @@ def test_from_import_and_cli_api_aliases_observe_wrappers(tmp_path):
         assert compile_python._pcc_profiled
         assert hasattr(parse_cli_args, "__wrapped__")
         assert hasattr(collect_translation_units, "__wrapped__")
-        assert cli_bootstrap._compile_python is compile_python
+        # The CLI resolves the registered function only when a compile starts.
+        import os
+        import sys
+        from pathlib import Path
+        Path("probe.py").write_text("print(1)")
+        observed = []
+        def call(frame, event, arg):
+            if event == "call" and frame.f_code is compile_python.__code__:
+                observed.append(frame.f_locals["args"][0])
+                raise RuntimeError("stop before code generation")
+        import contextlib
+        import io
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error):
+            sys.setprofile(call)
+            try:
+                status = cli_bootstrap.bootstrap_cli_main(["probe.py", "-o", "probe"])
+            finally:
+                sys.setprofile(None)
+        assert status == 1 and "stop before code generation" in error.getvalue()
+        assert list(map(os.path.abspath, observed)) == [os.path.abspath("probe.py")]
         assert api.collect_translation_units is collect_translation_units
         print("registration-ok")
     ''')
