@@ -179,6 +179,16 @@ cannot demonstrate progress. Keep performance investigations separate.
 
 Run the producer's own regression and the relevant consumer as well.
 
+- For indexed elimination, remove the dead chain and preserve the live
+  multiply used only by a PHI, the value read on the error path and the
+  condition used only by an inline error edge. Deleting a prefix must
+  move the trigger with its condition. Compare observable stores, volatile
+  and atomic accesses, the fence, PHIs, block exits, edge records and arm64
+  assembly with an independent program containing only the survivors.
+  Check both the direct and decoded forms. The bound `indexed-uses` case
+  already checks preservation without deleting anything. The negative
+  controls in `test_ir_evolution.py` must reject over-deletion, stale
+  decoded locations, identity and a detour through rendered module text.
 - For Python and C input, compare the interpreter with the intended scalar
   result. The case checks that text, direct indexed and decoded records
   emit identical arm64 assembly. On Darwin arm64 or Linux x86-64 run

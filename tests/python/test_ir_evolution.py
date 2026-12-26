@@ -33,6 +33,61 @@ def test_unoptimized_indexed_records_fail_the_elimination_check():
         evolution._indexed_dce(evolution.ir.Module.direct_indexed_module)
 
 
+@pytest.mark.parametrize("discard", [
+    {"mul", "store", "fence"}, {"mul"}, {"add"}, {"store"}, {"fence"},
+    {"load"}, {"load_atomic"}, {"store_atomic"},
+])
+def test_indexed_dce_rejects_removing_observable_instructions(discard):
+    def overdelete(module):
+        # This handles the original dead chain exactly. On the next input
+        # it also removes the nominated live or observable instruction.
+        deleted = {"mul"} if module.name == "uses" else discard
+        for function in module.functions:
+            for block in function.blocks:
+                block._instrs[:] = [op for op in block._instrs if op.opname not in deleted]
+        return module.direct_indexed_module()
+
+    with pytest.raises(AssertionError, match="lost a live value or effect"):
+        evolution._indexed_dce(overdelete)
+
+
+def test_indexed_preservation_requires_removal_before_the_error_edge():
+    def remove_inserted_prefix(module):
+        left = module.functions[0].blocks[1]
+        assert [op.opname for op in left._instrs[:4]] == ["mul", "sub", "add", "icmp"]
+        del left._instrs[:2]
+        return module.direct_indexed_module()
+
+    with pytest.raises(AssertionError):
+        evolution._indexed_preservation(evolution.ir.Module.direct_indexed_module, dead_prefix=True)
+    evolution._indexed_preservation(remove_inserted_prefix, dead_prefix=True)
+
+
+def test_indexed_preservation_checks_exceptional_uses_after_decoding(monkeypatch):
+    from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH
+
+    decode = evolution.decode_indexed_module_file
+
+    def drop_location(path):
+        decoded = decode(path)
+        kernel = evolution.get_indexed_function_kernel(decoded.functions[0])
+        edge = kernel.inline_error_edge_span(kernel.block_id("left")).first
+        kernel.error_edge_scalars.set(edge * INLINE_ERROR_EDGE_WIDTH + 4, 0)
+        return decoded
+
+    monkeypatch.setattr(evolution, "decode_indexed_module_file", drop_location)
+    with pytest.raises(AssertionError, match="lost error location"):
+        evolution._indexed_preservation(evolution.ir.Module.direct_indexed_module)
+
+
+def test_indexed_dce_rejects_rendering_before_elimination():
+    def via_text(module):
+        return evolution.verify_ir_text(str(module))
+
+    with pytest.raises(AssertionError, match="rendered indexed IR"):
+        evolution._indexed_dce(via_text)
+
+
 def test_dual_lowering_detects_a_valid_but_different_decoded_program(monkeypatch):
     def wrong_result(path):
         return evolution.verify_ir_text(

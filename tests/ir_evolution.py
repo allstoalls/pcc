@@ -107,6 +107,19 @@ def _check_cpu_paths(function):
     return text
 
 
+def _finish_indexed(finish, module, *, raw_call=None):
+    """The consumer must use the records, including when a text path would work."""
+    for func in module.functions:
+        for block in func.blocks:
+            for inst in block._instrs:
+                assert inst._direct_record_id >= 0
+                assert not inst.text or inst is raw_call
+    with patch.object(ir.Module, "__str__", side_effect=AssertionError("rendered indexed IR")):
+        graph = finish(module)
+    assert module._direct_indexed_fallback_records == 0
+    return graph
+
+
 def _indexed_case(finish, *, eliminate):
     with _capture(True):
         module = ir.Module("uses")
@@ -122,9 +135,7 @@ def _indexed_case(finish, *, eliminate):
             dead = builder.mul(dead, dead, name=f"unused{index}")
         builder.call(observe, [live], name="ignored")
         builder.ret(live)
-        assert all(not inst.text for inst in func.blocks[0]._instrs)
-        parsed = finish(module)
-        assert module._direct_indexed_fallback_records == 0
+        parsed = _finish_indexed(finish, module)
         verify_parsed_module(parsed)
     restored = _round_trip(parsed)
     verify_parsed_module(restored)
@@ -148,8 +159,87 @@ def _indexed_case(finish, *, eliminate):
         assert not kernel.value_is_used(kernel.defined_value_id(0, count - 1))
 
 
+def _protected_module(*, dead_prefix=False):
+    """Live values and effects, with an optional dead chain before the error trigger."""
+    module = ir.Module("protected")
+    module.triple = "arm64-apple-darwin"
+    i32 = ir.IntType(32)
+    func = ir.Function(module, ir.FunctionType(i32, [i32, ir.PointerType(i32)]), name="f")
+    x, out = func.args
+    entry, left, right, error, join = [
+        func.append_basic_block(name) for name in ("entry", "left", "right", "error", "join")
+    ]
+    b = ir.IRBuilder(entry)
+    b.cbranch(b.icmp_signed("!=", x, ir.Constant(i32, 0)), left, right)
+    b.position_at_end(left)
+    saved = b.add(x, ir.Constant(i32, 3), name="error.only")
+    failed = b.icmp_signed("<", x, ir.Constant(i32, 0), name="failed")
+    assert ir.IRBuilder_try_inline_error_edge(b, failed, error, 42)
+    product = b.mul(x, x, name="phi.only")
+    b.store(x, out)
+    b.load_volatile(out, name="volatile")
+    b.fence("seq_cst")
+    b.load_atomic(out, "acquire", 4, name="acquire")
+    b.store_atomic(x, out, "release", 4)
+    b.branch(join)
+    b.position_at_end(right)
+    b.branch(join)
+    b.position_at_end(error)
+    b.ret(saved)
+    b.position_at_end(join)
+    result = b.phi(i32, name="merged")
+    result.add_incoming(product, left)
+    result.add_incoming(x, right)
+    b.ret(result)
+    if dead_prefix:
+        # Insert last so surviving SSA names match the independent reference.
+        b.position_at_start(left)
+        unused = b.mul(x, x, name="unused")
+        b.sub(unused, x, name="discard")
+    return module
+
+
+def _protected_records(graph):
+    """Compare semantic operands, flags and CFG edges independently of the codec."""
+    assert len(graph.functions) == 1
+    kernel = get_indexed_function_kernel(graph.functions[0])
+    left = kernel.block_id("left")
+    assert kernel.instruction_count(left) == 8, "lost a live value or effect"
+    span = kernel.inline_error_edge_span(left)
+    assert span.second == 1, "missing inline error edge"
+    edge = span.first
+    assert kernel.inline_error_edge_source_block(edge) == left
+    assert kernel.inline_error_edge_trigger(edge) == 1, "wrong error trigger"
+    assert kernel.inline_error_edge_target(edge) == kernel.block_id("error")
+    assert kernel.inline_error_edge_source_line(edge) == 42, "lost error location"
+    assert kernel.inline_error_edge_cleanup_plan(edge) == 0
+    assert kernel.inline_error_edge_payload(edge) == -1
+    assert kernel.inline_error_edge_condition(edge) == kernel.defined_value_id(left, 1)
+    for index in range(3):
+        assert kernel.value_is_used(kernel.defined_value_id(left, index)), "lost non-local use"
+    assert kernel.instruction_is_volatile(left, 4)
+    blocks = []
+    for index in range(len(kernel.block_names)):
+        block = kernel.diagnostic_block(index)
+        blocks.append((block.name, block.phis, tuple(block.instructions), block.terminator))
+    return blocks
+
+
+def _indexed_preservation(finish, *, dead_prefix=False):
+    with _capture(True), patch.dict(os.environ, {"PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1"}):
+        reference = _protected_module().direct_indexed_module()
+        parsed = _finish_indexed(finish, _protected_module(dead_prefix=dead_prefix))
+    expected = _protected_records(reference)
+    assembly = emit_indexed_assembly(reference, optimize=False)
+    for name, graph in (("direct", parsed), ("decoded", _round_trip(parsed))):
+        assert _protected_records(graph) == expected, f"{name} changed a live value or effect"
+        verify_parsed_module(graph)
+        assert emit_indexed_assembly(graph, optimize=False) == assembly, f"{name} behavior differs"
+
+
 def _indexed_uses(finish):
     _indexed_case(finish, eliminate=False)
+    _indexed_preservation(finish)
     # Raw calls have to publish local IDs even without the parser's second pass.
     with _capture(True):
         module = ir.Module("callback")
@@ -166,8 +256,7 @@ def _indexed_uses(finish):
             builder, record, str(result), i64, str(callback), ("i64",), (str(x),),
         )
         builder.ret(result)
-        parsed = finish(module)
-        assert module._direct_indexed_fallback_records == 0
+        parsed = _finish_indexed(finish, module, raw_call=record)
     for graph in (parsed, _round_trip(parsed)):
         verify_parsed_module(graph)
         kernel = get_indexed_function_kernel(graph.functions[0])
@@ -180,6 +269,8 @@ def _indexed_uses(finish):
 
 def _indexed_dce(finish):
     _indexed_case(finish, eliminate=True)
+    _indexed_preservation(finish)
+    _indexed_preservation(finish, dead_prefix=True)
 
 
 def _reject(operation, *args):
