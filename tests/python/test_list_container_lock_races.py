@@ -292,9 +292,12 @@ extern void pcc_list_lock(PyObject *list);
 extern void pcc_list_unlock(PyObject *list);
 extern int64_t pcc_thread_no_park_depth(void);
 extern int64_t pcc_thread_graph_lock_depth(void);
+extern int32_t pcc_sole_thread;
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 1;
+    if (argc != 3) return 1;
+    /* What the process says before it starts another thread. */
+    if (argv[2][0] == 'm') pcc_sole_thread = -1;
     PyObject *list = py_list_new(0);
     if (!list) return 3;
     pcc_list_lock(list);
@@ -318,12 +321,14 @@ def test_list_lock_is_the_container_lock_without_the_probe(tmp_path, pcc_runtime
     # GC0 and the count-free GC1-GC4 (pcc_gc_fix_backend sets
     # pcc_gc_nonmoving_count_free for every tracing collector) lock lists
     # themselves.
-    cases = [(backend, "0", "1 0\n") for backend in (0,)]
+    cases = [(backend, "0", "more", "1 0\n") for backend in (0,)]
+    # The only thread of a process locks nothing.
+    cases.extend((backend, "0", "alone", "0 0\n") for backend in (0,))
     # The provenance probe's checked lease path takes the graph lock inside
     # a transaction, so probed lists keep the graph lock on every collector.
-    cases.extend((backend, "1", "1 1\n") for backend in (0,))
-    for backend, probe, expected in cases:
-        ran = subprocess.run([str(binary), str(backend)], capture_output=True, text=True, timeout=60,
+    cases.extend((backend, "1", threads, "1 1\n") for backend in (0,) for threads in ("more", "alone"))
+    for backend, probe, threads, expected in cases:
+        ran = subprocess.run([str(binary), str(backend), threads], capture_output=True, text=True, timeout=60,
                              env=dict(os.environ, PATH="/nonexistent",
                                       PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), (backend, probe)
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), (backend, probe, threads)

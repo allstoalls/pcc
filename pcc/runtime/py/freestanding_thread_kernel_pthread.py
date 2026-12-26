@@ -1520,7 +1520,14 @@ def pcc_container_lock(obj) -> None:
     it, and none of them waits on anything but its own stripes. One body,
     no calls on the uncontended path (_container_enter, _container_stripe
     and _container_acquire written out).
+
+    While the process has one thread there is no one to exclude, and the
+    holder starts none: nothing is locked, and the unlock finds the same
+    answer (pcc/proof/lone_transaction.py). No stop is requested then either,
+    so the holder's polls return at once as they do in a no-park section.
     """
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+        return
     state_slot = global_addr("pcc_tls_thread_state_py")
     state: int = load_i64(state_slot, 0)
     if (state & 9007199254740992) != 0 or (state & 16777215) == 16777215:
@@ -1551,6 +1558,8 @@ def pcc_container_lock(obj) -> None:
 @c_abi_export("pcc_container_unlock")
 def pcc_container_unlock(obj) -> None:
     """Release pcc_container_lock (_container_exit written out)."""
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+        return
     address: int = ptr_to_int(obj)
     atomic_store_i32(
         ptr_add(
@@ -1586,6 +1595,8 @@ def pcc_container_lock_drain() -> None:
     retirement. One stripe is held at a time, so no wait closes a cycle. The
     caller holds no container lock.
     """
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+        return
     _container_enter()
     index: int = 0
     while index < 64:
@@ -1604,6 +1615,8 @@ def pcc_container_lock_pair(first, second) -> None:
     then holds only stripes below the one it waits for, so no wait closes a
     cycle. The holder rules are pcc_container_lock's.
     """
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+        return
     low: int = _container_stripe_index(first)
     high: int = _container_stripe_index(second)
     swap: int = 0
@@ -1619,6 +1632,8 @@ def pcc_container_lock_pair(first, second) -> None:
 
 @c_abi_export("pcc_container_unlock_pair")
 def pcc_container_unlock_pair(first, second) -> None:
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+        return
     low: int = _container_stripe_index(first)
     high: int = _container_stripe_index(second)
     if high != low:

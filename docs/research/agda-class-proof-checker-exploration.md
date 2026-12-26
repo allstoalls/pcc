@@ -1237,6 +1237,9 @@ a proof that nothing depended on it:
 | [`slot_owns_what_its_flag_says`](../../pcc/proof/operand_owner.py) | After an assignment expression stores a borrowed value, the slot owns a reference exactly when its flag says so |
 | [`one_thread_until_then`, `same_count`](../../pcc/proof/lone_reader.py) | A thread that finds that the process has one thread loads a field and counts it without the owner's lock: no other thread was there since the load, and the count is that of the reader under the lock |
 | [`same_answer`, `finds_the_name`](../../pcc/proof/attr_load.py) | An attribute read from the record of its class is what the whole lookup gives, and a record is found for its own name only |
+| [`released_as_taken`, `left_as_left`, `no_other`](../../pcc/proof/lone_transaction.py) | A process with one thread leaves the container locks alone: until the end of a transaction every thread is the one that runs it, and the unlock finds the answer that the lock found. What the holder may do, no new thread and no code of the program, is the rule that the lock states, and is not checked at each caller |
+| [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
+| [`same_answer`](../../pcc/proof/class_check.py) | A yes or no of `isinstance` from what it knows of the class is the answer of all its questions, for ten sorts of classes and of objects |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 

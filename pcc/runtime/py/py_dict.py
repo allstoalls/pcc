@@ -314,7 +314,50 @@ def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot, raw_length:
     budget ran out); -3 when an equal-hash entry of another type needs
     ``py_obj_eq`` (``True``/``1.0`` against ``1``, a user ``__eq__`` against a
     str), which only the rooted path may run.
+
+    Most keys that a dict has are at the first place of their probe order.
+    That place alone is looked at here, so that the usual hit needs neither
+    the loop's state nor its registers; _dict_probe_rounds starts there again.
     """
+    capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+    if capacity > 0:
+        indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+        entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+        if ptr_is_null(indices) == 0 and ptr_is_null(entries) == 0:
+            ix: int = load_i64(indices, (hash_val & (capacity - 1)) * 8)
+            if ix >= 0 and ix < load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET):
+                entry = ptr_add(entries, ix * DICTENTRY_SIZE)
+                if load_i64(entry, DICTENTRY_HASH_OFFSET) == hash_val:
+                    if _dict_key_is_there(load_ptr(entry, DICTENTRY_KEY_OFFSET), key, kind, raw_length) != 0:
+                        store_i64(insert_slot, 0, -1)
+                        return ix
+    return _dict_probe_rounds(d, key, kind, hash_val, insert_slot, raw_length)
+
+
+def _dict_key_is_there(entry_key, key, kind: int, raw_length: int) -> int:
+    """Whether an entry with the hash of ``key`` has that key, as one round of
+    _dict_probe_rounds finds. 0 also where only that round can tell."""
+    if kind != 3:
+        if ptr_eq(entry_key, key) != 0:
+            return 1 if ptr_is_null(entry_key) == 0 else 0
+        if kind == 1:
+            return 0
+    if ptr_is_null(entry_key) != 0 or is_tagged_int(entry_key) != 0:
+        return 0
+    if load_i32(entry_key, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return 0
+    text = key
+    length: int = raw_length
+    if kind != 3:
+        text = ptr_add(key, PYSTROBJECT_DATA_OFFSET)
+        length = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)
+    if load_i64(entry_key, PYSTROBJECT_BYTE_LEN_OFFSET) != length:
+        return 0
+    return 1 if length == 0 or _memcmp(ptr_add(entry_key, PYSTROBJECT_DATA_OFFSET), text, length) == 0 else 0
+
+
+def _dict_probe_rounds(d, key, kind: int, hash_val: int, insert_slot, raw_length: int) -> int:
+    """_dict_probe_fast0 over all places of the probe order."""
     capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
     indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
     entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)

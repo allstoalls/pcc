@@ -530,6 +530,7 @@ def _note_class_defines_del() -> None:
 # Its _BASES_OPEN (4096) allows an assignment to ``__bases__``.
 # _ANSWERS_CLASS: the class itself defines ``__class__`` or
 # ``__getattribute__``, so an instance may claim another class than its own.
+# The six bits from 16 on belong to isinstance (py_obj_ops_dispatch.py).
 #
 # A subclass takes the other bits from its bases when it is made. Both writers
 # update one word, so one of them sees the other. A bit only says that the

@@ -241,6 +241,11 @@ def pcc_memcmp(lhs, rhs, size: i64) -> i64:
             if load_i64(lhs, last) == load_i64(rhs, last):
                 return 0
             i = last
+    elif size >= 4:
+        # Four bytes from each end are all of them.
+        if (load_i32(lhs, 0) == load_i32(rhs, 0)
+                and load_i32(lhs, size - 4) == load_i32(rhs, size - 4)):
+            return 0
     while i < size:
         a: i64 = load_i8(lhs, i) & 255
         b: i64 = load_i8(rhs, i) & 255

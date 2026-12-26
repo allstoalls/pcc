@@ -37,8 +37,10 @@ class Abort(Exception):
 
 
 class Kernel:
-    def __init__(self, state=REGISTERED, stop=0):
-        self.memory = {("pcc_tls_thread_state_py", 0): state, ("pcc_thread_stop_requested", 0): stop}
+    def __init__(self, state=REGISTERED, stop=0, sole_thread=-1):
+        self.memory = {
+            ("pcc_tls_thread_state_py", 0): state, ("pcc_thread_stop_requested", 0): stop, ("pcc_sole_thread", 0): sole_thread,
+        }
         self.events = []
         self.graph_wait_clock_reads = []
         self.graph_wait_records = []
@@ -58,6 +60,7 @@ class Kernel:
             "ptr_add": lambda base, offset: (base[0], base[1] + offset),
             "ptr_to_int": lambda value: value,
             "load_i64": lambda slot, offset: self.memory[(slot[0], slot[1] + offset)],
+            "load_i32": lambda slot, offset: self.memory[(slot[0], slot[1] + offset)],
             "store_i64": self.store,
             "atomic_load_i32": self.atomic_load,
             "atomic_cas_i32": self.cas,
@@ -125,6 +128,23 @@ class Kernel:
 
     def unlock(self, address):
         self.ns["pcc_container_unlock"](address)
+
+
+def test_the_only_thread_locks_nothing():
+    kernel = Kernel(state=0, sole_thread=1)
+    before = dict(kernel.memory)
+    kernel.lock(0x10000)
+    kernel.unlock(0x10000)
+    kernel.ns["pcc_container_lock_pair"](0x10000, 0x20000)
+    kernel.ns["pcc_container_unlock_pair"](0x10000, 0x20000)
+    kernel.ns["pcc_container_lock_drain"]()
+    assert kernel.memory == before and kernel.events == []
+
+
+def test_a_process_that_did_not_say_locks():
+    kernel = Kernel(sole_thread=0)
+    kernel.lock(0x10000)
+    assert kernel.memory[kernel.stripe(0x10000)] == 1
 
 
 def test_a_holder_is_no_park_and_marked_until_it_releases():

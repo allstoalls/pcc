@@ -17,6 +17,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
+    PYCLASSOBJECT_STORE_HOOKS_OFFSET,
     PYFLOATOBJECT_VALUE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
@@ -24,6 +25,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSMETHODOBJECT_FUNC_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
     PYPROPERTYOBJECT_FGET_OFFSET,
     PYPROPERTYOBJECT_FSET_OFFSET,
     PYPROPERTYOBJECT_FDEL_OFFSET,
@@ -9104,6 +9106,11 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
             if _type_of(kwargs) == PY_TYPE_DICT:
                 nkwargs = py_dict_len(kwargs)
+        if ptr_eq(callable, global_load_ptr("pcc_type_cls_none")) != 0:
+            if nargs != 0 or nkwargs != 0:
+                py_raise_owned(py_exc_new(3, cstr("NoneType takes no arguments")))
+                return null()
+            return global_load_ptr("py_None")
         if ptr_eq(callable, global_load_ptr("pcc_type_cls_ellipsis")) != 0:
             if nargs != 0 or nkwargs != 0:
                 py_raise_owned(py_exc_new(3, cstr("EllipsisType takes no arguments")))
@@ -9563,6 +9570,61 @@ def py_obj_isinstance_real(o, cls) -> int:
     return _obj_isinstance(o, cls, 0)
 
 
+# What isinstance knows of a class, in the bits from 16 on of its
+# PYCLASSOBJECT_STORE_HOOKS_OFFSET word: 0 nothing yet, 1 to 8 the class of the
+# values with the type tag 0 to 7, _CHECK_ALL that _instance_of_class has to
+# look, and _CHECK_MRO that the class is none of the runtime's own.
+_CHECK_SHIFT = 16
+_CHECK_ALL = 62
+_CHECK_MRO = 63
+
+
+def _isinstance_known(o, cls) -> int:
+    """isinstance(o, cls) for a class and an object that need none of the
+    questions of _instance_of_class, and -1 for others.
+
+    A class without a metaclass has no ``__instancecheck__``. If it is none of
+    the runtime's own, a value of a builtin type is no instance of it, and an
+    object of a class is one if it is in the MRO there. A builtin value has
+    the class of its tag. pcc/proof/class_check.py: the same answers.
+    """
+    kind: int = (load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) >> 16) & 63
+    if kind == 0:
+        _note_class_check(cls)
+        return -1
+    if kind == 62 or ptr_is_null(load_ptr(cls, PYCLASSOBJECT_METACLASS_OFFSET)) == 0:
+        return -1
+    tag: int = _type_of(o)
+    if tag <= PY_TYPE_SET:
+        if kind == 63:
+            return 0
+        return 1 if tag + 1 == kind or (tag == PY_TYPE_BOOL and kind == PY_TYPE_INT + 1) else 0
+    if kind != 63 or (tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE)):
+        return -1
+    own = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_eq(own, cls) != 0:
+        return 1
+    count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        if ptr_eq(pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE)), cls) != 0:
+            return 1
+        index = index + 1
+    # The object may claim another class.
+    return 0 if load_i32(global_addr("pcc_class_answers_class"), 0) == 0 else -1
+
+
+def _note_class_check(cls) -> None:
+    tag: int = py_builtin_type_class_tag(cls)
+    kind: int = _CHECK_ALL
+    if tag == -2:
+        kind = _CHECK_MRO
+    elif tag >= PY_TYPE_NONE and tag <= PY_TYPE_TUPLE:
+        kind = tag + 1
+    atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, kind << _CHECK_SHIFT, "relaxed")
+
+
 def _obj_isinstance(o, cls, hooks: int) -> int:
     """isinstance(o, cls); ``hooks`` 0 skips every ``__instancecheck__``."""
     if ptr_is_null(o) != 0:
@@ -9574,13 +9636,17 @@ def _obj_isinstance(o, cls, hooks: int) -> int:
     if is_tagged_int(cls) != 0:
         py_raise_owned(py_exc_new(3, cstr("isinstance() arg 2 must be a type, a tuple of types, or a union")))
         return -1
-    if load_i32(cls, 8) == PY_TYPE_TUPLE:
-        count: int = py_tuple_len(cls)
+    if load_i32(cls, 8) == PY_TYPE_CLASS:
+        known: int = _isinstance_known(o, cls)
+        if known >= 0:
+            return known
+    elif load_i32(cls, 8) == PY_TYPE_TUPLE:
+        # The caller owns the tuple, and the tuple its items.
+        count: int = load_i64(cls, PYTUPLEOBJECT_LEN_OFFSET)
         index: int = 0
         while index < count:
-            candidate = py_tuple_get(cls, index)
+            candidate = pcc_gc_load_ptr(cls, ptr_add(cls, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
             matched: int = _obj_isinstance(o, candidate, hooks)
-            py_decref(candidate)
             if matched != 0:
                 return matched
             index += 1
