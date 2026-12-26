@@ -1,7 +1,7 @@
 """Items leave a deque at both ends in the order that they have in CPython.
 
-The deque keeps two lists and moves items between them, a few one by one and
-more by halves, so the programs cross that size in both directions.
+The deque keeps its items in the middle of one list and moves them when an end
+has no room left, so the programs grow and shrink it past many such moves.
 """
 
 import subprocess
