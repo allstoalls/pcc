@@ -17,7 +17,7 @@ Both compilers also ran [nine unchanged tests](../../tests/integration/test_nump
 from four NumPy files. They cover duplicate exports, version checks,
 version comparisons, error handling and matrix diagonals. CPython 3.14.7
 passed the same tests with the NumPy 2.4.4 wheel. Independent source
-installation, the full upstream tests and the [static object audit](https://github.com/allstoalls/pcc/issues/243)
+installation, the full upstream tests and the [native callback audit](https://github.com/allstoalls/pcc/issues/245)
 remain open. The earlier pcc0 build at `d61341660` used the same generated
 inputs and produced the same object and library bytes.
 
@@ -28,7 +28,7 @@ imported NumPy 2.4.4, added a scalar to an array and fitted a quadratic.
 Their output matched CPython. Neither program loaded libpython. Both used
 an existing PCC-native `_multiarray_umath`. The [linear algebra check](../developer-reference.md#numpy-and-other-packages)
 also passed with `_umath_linalg` rebuilt from each compiler's objects by
-the host PCC linker. The optional reference-count audit still reports
+the host PCC linker. The optional reference-count audit reported
 an unregistered static descriptor, `DOUBLE_Descr`.
 
 With those compilers and the scalar replay at `9d3418272`, pcc0 and

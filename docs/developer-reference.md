@@ -405,7 +405,23 @@ the rebuilt runtime archive (SHA-256
 `a27ac13661c245777f671c49e940d8273f40e1ce20858846d8223deab396120d`).
 Relinking a pcc0 NumPy application with this runtime eliminated the
 dictionary abort. The audit still reported the static descriptor and
-the application printed the expected results. The static descriptor still needs a separate audit.
+the application printed the expected results. With the [static header fix](https://github.com/allstoalls/pcc/issues/243),
+pcc0 rebuilt all 177 scalar objects,
+linked all 19 libraries and passed the array and fit check. The audit
+passed the static descriptor. Its first report now identifies the address
+of `pcc_capi_capsule_del_runtime` in `py_class_own_attribute`.
+
+The PCC C header initializes a static object's immortal flag before the
+first `Py_TYPE` or `Py_INCREF`. Its unused count word holds the [relocated
+address of the header](c-howto.md#static-object-addresses) until the typed
+C API registers that address. The runtime then stores its usual internal
+count of one. `Py_REFCNT` returns the immortal value in both states.
+Copying the bytes does not register another address. The [lifetime
+check](../tests/python/test_capi_static_instance.py) covers an array of
+statics, a subclass made ready before its base, an ordinary heap instance
+and both newly inserted and caller-owned keys when type initialization
+fails. Recompile extension objects against the new header to exercise this
+path. It has been checked with the C frontend on macOS arm64.
 
 #### Source compilation and linking
 
