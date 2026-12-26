@@ -136,6 +136,71 @@ def test_census_refuses_missing_or_spurious_diagnostics(tmp_path, monkeypatch, s
         census.require_implicit_diagnostics(tmp_path / "probe", host_target_triple(), compiler)
 
 
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("fault", ["none", "compiler", "render", "changed"])
+def test_scalar_census_binds_header_to_each_compiler(
+    recorded_build, tmp_path, monkeypatch, native, fault,
+):
+    from pcc.package import build_exec
+    from scripts import numpy_meson_renderer as renderer, verify_nolibpython
+
+    original = recorded_build / "meson_cpu" / census.CPU_HEADER
+    original.parent.mkdir()
+    original.write_bytes(b"configured")
+    out = tmp_path / "census"
+    header = out / "generated" / "meson_cpu" / census.CPU_HEADER
+    binary = tmp_path / "pcc1" if native else None
+    if native:
+        binary.write_bytes(b"native compiler")
+    calls = []
+
+    def render(source, directory, *, compiler, archive):
+        assert source == recorded_build.parents[2]
+        assert directory == out / "cpu-renderer" and compiler == binary and archive is None
+        calls.append(compiler)
+        if fault == "render":
+            raise RuntimeError("renderer failed")
+        owner = renderer.digest(compiler) if compiler else None
+        return b"owned", {
+            "owner": "pcc1" if compiler else "pcc0",
+            "compiler_sha256": "other" if fault == "compiler" else owner,
+            "header_sha256": renderer.sha(b"owned"),
+        }
+
+    def compile_unit(unit, directory, includes, target, compiler):
+        assert compiler == binary
+        if unit["group"] == "probe":
+            return dict(status="implicit", implicit=["undeclared_probe"])
+        assert header.read_bytes() == b"owned"
+        if fault == "changed":
+            header.write_bytes(b"stale")
+        return dict(unit, status="object")
+
+    monkeypatch.setattr(verify_nolibpython, "check_native_linkage", lambda _: [])
+    monkeypatch.setattr(build_exec, "_materialize_pcc_capi_include", lambda path, execute: path)
+    monkeypatch.setattr(renderer, "render_scalar_header", render)
+    monkeypatch.setattr(census, "compile_unit", compile_unit)
+    monkeypatch.setattr(census, "revision", lambda: "test")
+    argv = ["--build-dir", str(recorded_build), "--out", str(out), "--only", CORE + "good.c.o"]
+    if native:
+        argv.extend(["--compiler", str(binary)])
+    if fault == "none":
+        census.main(argv)
+        receipt = json.loads((out / "census.json").read_text())["cpu_renderer"]
+        assert receipt["owner"] == ("pcc1" if native else "pcc0")
+        assert receipt["headers"] == ["meson_cpu/" + census.CPU_HEADER]
+        assert receipt["header_sha256"] == renderer.digest(header)
+    else:
+        expected = {"render": "renderer failed", "changed": "changed generated NumPy header",
+                    "compiler": "renderer compiler changed"}[fault]
+        with pytest.raises((ValueError, RuntimeError), match=expected):
+            census.main(argv)
+        assert not (out / "census.json").exists()
+        if fault == "render":
+            assert header.read_bytes() == b"configured"
+    assert calls == [binary] and original.read_bytes() == b"configured"
+
+
 def test_scalar_configuration_preserves_the_requested_blas_abi(recorded_build, tmp_path):
     database = recorded_build / "compile_commands.json"
     rows = json.loads(database.read_text())

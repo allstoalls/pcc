@@ -17,7 +17,8 @@ object count.
 
 Two choices make the numbers comparable between machines:
 
-- The scalar configuration. NumPy's own CPU template is rendered with no
+- The selected PCC compiles the vendored Meson renderer for the scalar
+  configuration outside the separate Linux proof. Its template has no
   enabled feature and the per-source SIMD definitions are dropped, so a source
   built for several CPU targets is compiled for its baseline code each time.
 - An object that calls a function without a prototype is not a success. pcc
@@ -65,24 +66,23 @@ def copy_generated(build, destination, *, replay_cython=False):
         "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products))
 
 
-def use_scalar_configuration(source, generated):
-    from scripts.numpy_private_config_plan import plan
-    from scripts.numpy_source_config import render_command
-    from scripts.numpy_source_frontier import MANIFEST
-    from scripts.numpy_source_private_config import CPU_TEMPLATE
+def use_scalar_configuration(source, generated, *, compiler=None, archive=None):
+    from scripts.numpy_meson_renderer import render_scalar_header
 
-    headers = list(generated.rglob(CPU_HEADER))
+    headers = sorted(generated.rglob(CPU_HEADER))
     if not headers:
         raise ValueError(f"the Meson build has no {CPU_HEADER}")
-    values = plan(source, json.loads(MANIFEST.read_text()))["cpu_values"]
-    with tempfile.TemporaryDirectory() as work:
-        inputs = Path(work, "values.json")
-        inputs.write_text(json.dumps(values))
-        rendered = Path(work, CPU_HEADER)
-        subprocess.run(render_command(source, source / CPU_TEMPLATE, rendered, inputs,
-                                      interpreter=sys.executable), check=True, timeout=60)
-        for header in headers:
-            shutil.copyfile(rendered, header)
+    for header in headers:
+        if (not header.is_file() or header.is_symlink()
+                or not header.resolve().is_relative_to(generated.resolve())):
+            raise ValueError(f"invalid scalar CPU header destination: {header}")
+    data, proof = render_scalar_header(
+        source, generated.parent / "cpu-renderer", compiler=compiler, archive=archive,
+    )
+    for header in headers:
+        header.write_bytes(data)
+    proof["headers"] = [header.relative_to(generated).as_posix() for header in headers]
+    return proof
 
 
 def _require_stock_linux_options(build, expected):
@@ -475,6 +475,7 @@ def main(argv=None):
     build, out = options.build_dir.resolve(), options.out.resolve()
     source = build.parents[2]
     target = host_target_triple()
+    archive = compiler_digest = None
     if options.link_runtime:
         from pcc.backend.macho_shared import validate_link_args, validate_target
         from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
@@ -504,12 +505,15 @@ def main(argv=None):
     generated = out / "generated"
     copy_generated(build, generated, replay_cython=options.cython is not None)
     owned_headers = {}
+    renderer = None
     if options.linux_config_runtime:
         owned_headers, config_runtime = use_owned_linux_configuration(
             source, build, generated, out / "linux-config-proof", options.linux_config_runtime,
         )
     else:
-        use_scalar_configuration(source, generated)
+        renderer = use_scalar_configuration(
+            source, generated, compiler=compiler, archive=archive,
+        )
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
@@ -533,8 +537,16 @@ def main(argv=None):
         "revision": revision(), "target": target, "configuration": "scalar", "defines": options.define,
         "numpy": source.name, "summary": summarize(rows), "units": rows,
     }
+    from scripts.numpy_source_frontier import verify_headers
+
+    if renderer:
+        if renderer["compiler_sha256"] != compiler_digest:
+            raise ValueError("CPU renderer compiler changed during the census")
+        if options.link_runtime and renderer["runtime_sha256"] != hashlib.sha256(runtime).hexdigest():
+            raise ValueError("CPU renderer runtime changed during the census")
+        verify_headers({generated / path: renderer["header_sha256"] for path in renderer["headers"]})
+        report["cpu_renderer"] = renderer
     if owned_headers:
-        from scripts.numpy_source_frontier import verify_headers
         verify_headers(owned_headers)
         report["owned_linux_config"] = {
             "runtime_sha256": config_runtime,
