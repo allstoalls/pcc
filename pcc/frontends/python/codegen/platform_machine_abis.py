@@ -342,6 +342,11 @@ PLATFORM_MACHINE_ABIS = {
     "symlinkat": ("(c_ptr,c_int32,c_ptr)", "c_int32"),
     "sync": ("()", "c_void"),
     "sysconf": ("(c_int32,)", "c_int64"),
+    # Normal-pressure VM counters and the matching Mach send-right release.
+    "sysctlbyname": ("(c_ptr,c_ptr,c_ptr,c_ptr,c_int64)", "c_int32"),
+    "mach_host_self": ("()", "c_uint32"),
+    "host_statistics64": ("(c_uint32,c_int32,c_ptr,c_ptr)", "c_int32"),
+    "mach_port_deallocate": ("(c_uint32,c_uint32)", "c_int32"),
     "system": ("(c_ptr,)", "c_int32"),
     "tcdrain": ("(c_int32,)", "c_int32"),
     "tcflow": ("(c_int32,c_int32)", "c_int32"),

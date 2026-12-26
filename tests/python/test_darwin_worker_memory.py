@@ -17,6 +17,20 @@ from pcc.frontends.python import pipeline_frontend_workers as workers
 from pcc.runtime.py import freestanding_darwin_posix as darwin
 
 
+@pytest.mark.parametrize("symbol", (
+    "sysctlbyname", "mach_host_self", "host_statistics64", "mach_port_deallocate",
+))
+def test_memory_observation_requires_the_declared_platform_abi(symbol):
+    from pcc.frontends.python.pipeline_freestanding import freestanding_allowed_external_symbols
+
+    declarations = [line for line in Path(darwin.__file__).read_text().splitlines()
+                    if f'extern("{symbol}",' in line]
+    binding, = declarations
+    assert freestanding_allowed_external_symbols(binding) == {symbol}
+    wrong = binding.rsplit(", ", 1)[0] + ", c_ptr)"
+    assert symbol not in freestanding_allowed_external_symbols(wrong)
+
+
 @pytest.mark.parametrize("fault", [
     "", "pressure", "pressure-call", "pressure-size", "page-size", "port",
     "statistics", "short", "release", "bad-free", "bad-external", "less-inactive",
