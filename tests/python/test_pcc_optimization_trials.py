@@ -164,6 +164,10 @@ def test_cold_gate_requires_correctness_load_and_both_budgets():
              for i, k in enumerate(("stage1", "chain"), start=1)]
     assert trials.cold_gate(costs, loads)["target_met"]
     first, second = costs["stages"]
+    retried = deepcopy(costs)
+    retried["stages"][1]["worker_window"] = {"attempts": {"cancel": 1, "retire": 4}}
+    with pytest.raises(ValueError, match="cancelled chained attempts"):
+        trials.cold_gate(retried, loads)
     second["process_tree"]["peak_tree_rss_bytes"] = 101
     result = trials.cold_gate(costs, loads)
     assert result["eligible"] and not result["target_met"]

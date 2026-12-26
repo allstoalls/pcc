@@ -440,6 +440,10 @@ def _emit(args):
 
 def fixed_pair(first, second, comparison):
     a, b = first["identity"], second["identity"]
+    # Retried Stage2 chains are useful diagnostics. Keep them out of the
+    # cold qualification and frozen selection, as before the reader exposed them.
+    require(not second.get("worker_window", {}).get("attempts", {}).get("cancel"),
+            "cancelled chained attempts are diagnostic only")
     require([first["stage"], second["stage"]] == [1, 2] and a["backend"] == "self"
             and all(a[k] and a[k] == b[k] for k in ("target", "backend", "python_ir_passes",
                     "runtime_sha256", "image_sha256", "source", "multi_files"))

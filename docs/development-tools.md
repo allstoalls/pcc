@@ -188,6 +188,11 @@ chain trace, results, dependency order and PIDX lengths. It reads only
 the supplied tree, even when the plan records a different absolute path.
 The `chained_emission.modules` rows include task lifetimes, separate
 backend timers, artifact hashes, section sizes and relocation counts.
+A cancelled worker can retry only for the same task, phase and module or
+input length, with a distinct process after cancellation. The full window
+includes every attempt. Each module reports cancelled time and counts
+separately from its one completed frontend and backend. The cold gate and
+input freezer still reject a chain with cancellations.
 An unobserved pass has no recorded execution. A missing pass row alone
 cannot establish that a pass was disabled. The PCO reader checks framing
 only. A complete top-level `artifact_link` timer after all retirements

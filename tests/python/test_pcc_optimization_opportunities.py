@@ -324,6 +324,65 @@ def chain_files(root, folder):
         + struct.pack("<IIQQII", 0, 2, 0, 4, 0, 0) + b"abcd")
 
 
+def _retry_chain(root, folder, task=0, attempts=1):
+    chain_files(root, folder)
+    log = folder / "stderr"
+    trace = root / "pcc2.pcc-codegen-plan.state.99/manifests/worker_0.manifest.chained-admission.tsv"
+    pid, phase, start = (8, "codegen", 10) if task == 0 else (9, "unknown", 12)
+    begin = next(line for line in log.read_text().splitlines(True) if f"event=start task={task} " in line)
+    trace_start = next(line for line in trace.read_text().splitlines(True) if line.startswith(f"start\t{task}\t"))
+    final_start = start + attempts * .2
+    messages, events = [], []
+    for index in range(attempts):
+        for action, stamp in [("start", start + .2 * index), ("cancel", start + .2 * index + .1)]:
+            retry_pid = pid + (index + 1) * 10
+            messages.append(begin.replace(f"pid={pid} ", f"pid={retry_pid} ").replace(
+                "event=start", "event=" + action).replace(f"monotonic_s={start} ", f"monotonic_s={stamp} "))
+            events.append(f"{action}\t{task}\t{retry_pid}\t0\t0\t0\t{stamp}\n")
+    messages.append(begin.replace(f"monotonic_s={start} ", f"monotonic_s={final_start} "))
+    events.append(trace_start.replace(f"\t{start}\n", f"\t{final_start}\n"))
+    log.write_text(log.read_text().replace(begin, "".join(messages)))
+    trace.write_text(trace.read_text().replace(trace_start, "".join(events)))
+    return log, trace
+
+
+@pytest.mark.parametrize("task,side", [(0, "frontend"), (1, "backend")])
+def test_chain_counts_cancelled_attempts_only_in_the_window(pair, tmp_path, task, side):
+    _retry_chain(tmp_path, pair[1], task, attempts=2)
+    stage = tool.analyze(*pair, stage2_compiler_dir=tmp_path)["stages"][1]
+    assert stage["worker_window"]["attempts"] == {"cancel": 2, "retire": 2}
+    assert stage["worker_window"]["span_ms"] == 5000
+    module, = stage["chained_emission"]["modules"]
+    assert module["backend_start_ms"] == (2000 if task == 0 else 2400)
+    assert module[side + "_task_ms"] == (600 if task == 0 else 2600)
+    assert module[side + "_cancellations"] == 2
+    assert module[side + "_cancelled_ms"] == 200
+    assert stage["chained_emission"]["worker_sums_ms"][side + "_cancelled_ms"] == 200
+    assert module["pidx_sha256"] == hashlib.sha256(b"abc").hexdigest()
+
+
+@pytest.mark.parametrize("case", ["renamed", "pid", "no-retirement", "trace", "overlap", "too-many"])
+def test_a_retry_must_match_its_cancelled_task_and_finish(pair, tmp_path, case):
+    log, trace = _retry_chain(tmp_path, pair[1], attempts=3 if case == "too-many" else 1)
+    lines = log.read_text()
+    if case == "renamed":
+        lines = "".join(line.replace("['example']", "['other']") if "pid=18 " in line else line
+                        for line in lines.splitlines(True))
+    if case == "pid":
+        lines = lines.replace("pid=18 ", "pid=8 ")
+        trace.write_text(trace.read_text().replace("\t18\t", "\t8\t"))
+    if case == "no-retirement":
+        lines = lines.replace("event=retire task=0", "event=cancel task=0")
+        trace.write_text(trace.read_text().replace("retire\t0\t", "cancel\t0\t"))
+    if case == "trace":
+        trace.write_text(trace.read_text().replace("cancel\t0\t", "retire\t0\t"))
+    if case == "overlap":
+        lines = lines.replace("monotonic_s=10.2 ", "monotonic_s=10.05 ")
+    log.write_text(lines)
+    with pytest.raises(ValueError):
+        tool.analyze(*pair, stage2_compiler_dir=tmp_path)
+
+
 def test_complete_chain_binds_artifacts_without_sampling(pair, tmp_path):
     chain_files(tmp_path, pair[1])
     stage2 = tool.analyze(*pair, stage2_compiler_dir=tmp_path)["stages"][1]

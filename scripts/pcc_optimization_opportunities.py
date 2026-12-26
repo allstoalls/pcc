@@ -500,7 +500,8 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
         detail["chained_emission"] = {
             "modules": rows, "worker_tail_after_frontend_ms": tail,
             "worker_sums_ms": {key: sum(row[key] for row in rows) for key in (
-                "frontend_task_ms", "backend_task_ms", "function_emit_inclusive_ms",
+                "frontend_task_ms", "backend_task_ms", "frontend_cancelled_ms",
+                "backend_cancelled_ms", "function_emit_inclusive_ms",
                 "stackmap_plan_ms", "backend_finalize_ms")},
             "observed_passes": dict(Counter(row["observed_passes"] or "unobserved" for row in rows)),
             "totals": {key: sum(row[key] for row in rows) for key in (

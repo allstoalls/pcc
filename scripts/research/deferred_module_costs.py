@@ -53,6 +53,7 @@ def _events(lines, admission, count):
     # dependents in exactly the same order. Require its own trace too.
     pending = {}
     finished = {}
+    cancelled = {}
     events = []
     for line in lines:
         match = admission.match(line)
@@ -63,6 +64,7 @@ def _events(lines, admission, count):
             continue
         events.append((action, task, pid))
         task = int(task)
+        _check(0 <= task < 2 * count, "chained task outside plan")
         if task < count:
             mapping = re.search(r" indices=\[(\d+)\] modules=\['([^']+)'\] module_count=1 ", line)
             _check(phase in ("codegen", "indexed-frontend") and mapping, "expected one frontend module")
@@ -72,14 +74,28 @@ def _events(lines, admission, count):
         key = (pid, phase, mapping.groups())
         if action in ("start", "calibrate"):
             _check(task not in pending and task not in finished, "reused chained task")
+            # A stopped worker may be requeued once at its original
+            # forecast, then retried alone. Only a retirement owns output.
+            if task in cancelled:
+                previous = cancelled[task]
+                _check(previous[-1][0][1:] == key[1:] and float(stamp) >= previous[-1][2]
+                       and all(old[0][0] != pid for old in previous), "invalid chained retry")
+            if task >= count:
+                _check(task - count in finished and float(stamp) >= finished[task - count][2],
+                       "backend started before frontend retirement")
             pending[task] = key, float(stamp)
         else:
-            _check(action == "retire" and task in pending, "incomplete chained task")
+            _check(action in ("retire", "cancel") and task in pending, "incomplete chained task")
             start_key, start = pending.pop(task)
-            _check(key == start_key, "changed chained worker identity")
-            finished[task] = (mapping.groups(), start, float(stamp))
+            _check(key == start_key and float(stamp) >= start, "changed chained worker identity")
+            if action == "cancel":
+                attempts = cancelled.setdefault(task, [])
+                _check(len(attempts) < 2, "too many chained retries")
+                attempts.append((key, start, float(stamp)))
+            else:
+                finished[task] = (mapping.groups(), start, float(stamp))
     _check(not pending and finished.keys() == set(range(2 * count)), "incomplete chained inventory")
-    return events, finished
+    return events, finished, cancelled
 
 
 def join_chain(root, output, coordinator, lines, admission, modules, hashes):
@@ -101,7 +117,7 @@ def join_chain(root, output, coordinator, lines, admission, modules, hashes):
     ], "codegen plan and stage disagree")
     hashes["worker_compiler"] = _digest(_file(root, "pcc1"))
     hashes["compiled_image"] = _digest(_file(root, stem))
-    events, tasks = _events(lines, admission, count)
+    events, tasks, cancelled = _events(lines, admission, count)
     manifest = _file(root, f"{stem}.pcc-codegen-plan.internal-inputs").read_bytes()
     hashes["link_input_manifest"] = hashlib.sha256(manifest).hexdigest()
     ordered = [f"PCO\t{output}.pcc-pco.{coordinator}/module_{i}.direct.pco" for i in range(count)]
@@ -115,6 +131,8 @@ def join_chain(root, output, coordinator, lines, admission, modules, hashes):
            "chained trace and stderr disagree")
     cutoff = max(tasks[i][2] for i in range(count))
     first = min(row[1] for row in tasks.values())
+    for attempts in cancelled.values():
+        first = min(first, attempts[0][1])
     seen = set()
     receipts = hashlib.sha256()
     for i in range(count):
@@ -137,6 +155,10 @@ def join_chain(root, output, coordinator, lines, admission, modules, hashes):
         digest = _digest(pidx)
         data = _file(root, f"{folder}/{item}.pco").read_bytes()
         row = modules[name]
+        for task, side in ((i, "frontend"), (i + count, "backend")):
+            attempts = cancelled.get(task, ())
+            row[side + "_cancelled_ms"] = round(sum(end - begin for _, begin, end in attempts) * 1000)
+            row[side + "_cancellations"] = len(attempts)
         row.update(frontend_task=i, backend_task=i + count,
                    frontend_task_ms=round((end - start) * 1000),
                    backend_task_ms=round((be_end - be_start) * 1000),
