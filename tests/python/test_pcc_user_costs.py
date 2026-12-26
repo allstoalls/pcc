@@ -337,6 +337,7 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
     if fault:
         assert not (out / "report.json").exists()
         return
+    assert report["plan"]["case"] == "application"
     assert len(cache_dirs) == 19  # warmup, a rejected busy arm, five triples
     result = trials.audit(report)
     assert result["selected"] == "trial"
@@ -344,3 +345,29 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
     assert result["metrics"]["elapsed_s"]["wins"] == 5
     assert all(row["tree_rss_bytes"] == 600 for attempt in report["attempts"]
                for row in attempt["rows"].values())
+    assert result["metrics"]["tree_rss_bytes"]["base"] == 600
+    # The largest individual process did not grow, but running more workers
+    # at once grew the total peak on every clean pair.
+    plan, attempts = report["plan"], report["attempts"]
+    for attempt in attempts:
+        if "trial" in attempt["rows"]:
+            attempt["rows"]["trial"]["tree_rss_bytes"] = 700
+    result = trials.evaluate(plan, attempts)
+    assert result["selected"] == "base" and result["regressions"] == ["tree_rss_bytes"]
+
+    # A noisy attempt is still checked for valid measurements and outputs.
+    rejected = attempts[0]["rows"]["control"]
+    del rejected["tree_rss_bytes"]
+    with pytest.raises(ValueError, match="process-tree peak"):
+        trials.evaluate(plan, attempts)
+    for peak in (0, True, 600.0, 100001):
+        rejected["tree_rss_bytes"] = peak
+        with pytest.raises(ValueError, match="process-tree peak"):
+            trials.evaluate(plan, attempts)
+    rejected["tree_rss_bytes"] = 600
+    rejected["answer"] = "0" * 64
+    with pytest.raises(ValueError, match="application output differs"):
+        trials.evaluate(plan, attempts)
+    del rejected["answer"]
+    with pytest.raises(ValueError, match="invalid application answer"):
+        trials.evaluate(plan, attempts)

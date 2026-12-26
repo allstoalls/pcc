@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 from statistics import median
 import subprocess
@@ -31,8 +32,11 @@ SCHEMA = "pcc.optimization_trials.v1"
 ARMS = ("base", "trial", "control")
 # Primary metric first. Secondary metrics can veto a choice. Only QPS
 # increases are favourable. A reference never replaces the duplicate base.
+COMPILATIONS = ("emit", "application")
+COMPILE_METRICS = ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes")
 METRICS = {
-    "emit": ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes"),
+    "emit": COMPILE_METRICS,
+    "application": (*COMPILE_METRICS, "tree_rss_bytes"),
     "handler": ("qps", "cpu_us", "peak_rss_bytes", "latency_p99_ms"),
     "processes": ("qps",),
     "http": ("qps", "cpu_us", "p99_us_max", "rss_kb_at_end"),
@@ -60,7 +64,7 @@ def _positive(value):
 def order(case, index):
     names = ["base", "trial"] if index % 2 == 0 else ["trial", "base"]
     names.insert(index % 3, "control")
-    if case != "emit":
+    if case not in COMPILATIONS:
         names.insert((index + 2) % 4, "reference")
     return names
 
@@ -85,6 +89,14 @@ def _score(rows, metric):
 
 def _check_work(plan, arm, row):
     case = plan["case"]
+    if case == "application":
+        peak = row.get("tree_rss_bytes")
+        limit = plan.get("rss_limit")
+        require(type(peak) is int and type(limit) is int and 0 < peak <= limit,
+                "invalid compiler process-tree peak or limit")
+        answer = row.get("answer")
+        require(isinstance(answer, str) and re.fullmatch(r"[0-9a-f]{64}", answer),
+                "invalid application answer")
     for key in (("qps",) if arm == "reference" else METRICS[case]):
         _positive(row[key])
     if case in ("handler", "processes"):
@@ -110,6 +122,7 @@ def evaluate(plan, attempts):
     require(plan["metrics"] == list(METRICS[case]), "objective changed")
     require(type(plan["rounds"]) is int and plan["rounds"] > 0, "invalid work size")
     accepted = []
+    answer = None
     for item in attempts:
         index = len(accepted)
         expected = order(case, index)
@@ -119,6 +132,10 @@ def evaluate(plan, attempts):
                 "missing, duplicate or out-of-order arm")
         for arm, row in rows.items():
             _check_work(plan, arm, row)
+            if case == "application":
+                if answer is None:
+                    answer = row["answer"]
+                require(row["answer"] == answer, "application output differs")
         pre = item["preflight"]
         require(len(pre) == 3 and all(type(v) in (int, float) and 0 <= v < 15 for v in pre),
                 "missing quiet preflight")
@@ -140,7 +157,7 @@ def evaluate(plan, attempts):
     winner = metrics[METRICS[case][0]]["verdict"] == "gain" and not losses
     result = dict(selected="trial" if winner else "base", regressions=losses, metrics=metrics,
                   pairs=pairs, excluded=len(attempts) - pairs)
-    if case != "emit":
+    if case not in COMPILATIONS:
         ratios = [row["trial"]["qps"] / row["reference"]["qps"] for row in accepted]
         result["reference"] = dict(qps=median(row["reference"]["qps"] for row in accepted),
                                    median_ratio=median(ratios), wins=sum(r > 1 for r in ratios))
@@ -223,9 +240,9 @@ def run(args, identity, measure, *, on_accepted=None):
     _save(out / "plan.json", plan)
     deadline = time.monotonic() + args.timeout
     attempts = []
-    # The first complete emit round primes file-system caches. Handlers and
+    # The first complete compilation round primes file-system caches. Handlers and
     # servers do their own protocol-specific warmup inside each invocation.
-    index = -1 if args.case == "emit" else 0
+    index = -1 if args.case in COMPILATIONS else 0
     number = 0
     while index < args.pairs:
         pre = _quiet(deadline)

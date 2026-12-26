@@ -461,7 +461,7 @@ def compare_compilers(script, compilers, root, archive, reference, out, *, facto
         metrics.update(objects={"application": trials.sha(binary)}, answer=trials.digest(expected))
         return metrics, load
 
-    args = argparse.Namespace(case="emit", workers="auto", factor=factor, rounds=1,
+    args = argparse.Namespace(case="application", workers="auto", factor=factor, rounds=1,
                               pairs=pairs, timeout=timeout * 3 * (pairs + 2), output=out, replay=None)
     return trials.run(args, identity, measure_one)
 
