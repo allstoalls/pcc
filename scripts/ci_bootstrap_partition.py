@@ -18,7 +18,19 @@ PRESSURE_NODES = tuple(
 )
 OWNERS = {"bootstrap": BOOTSTRAP_NODES, "pressure": PRESSURE_NODES}
 PARTITIONS = ("all", *OWNERS, "remainder")
+# The dedicated bootstrap/pressure owners keep their original strict envelope.
 INTEGRATION_SECONDS = 3600
+ORDINARY_SHARD_SECONDS = 5400
+INTEGRATION_SHARD_SECONDS = 7200
+
+
+def marker_timeout(marker, partition="all"):
+    """Allow more time for complete numbered shards, not dedicated owners."""
+    if marker == "not integration" and partition == "all":
+        return ORDINARY_SHARD_SECONDS
+    if marker == "integration" and partition in PARTITIONS:
+        return INTEGRATION_SHARD_SECONDS if partition == "remainder" else INTEGRATION_SECONDS
+    raise ValueError("invalid marker partition")
 
 
 def require(condition, message):

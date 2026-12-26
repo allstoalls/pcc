@@ -265,6 +265,44 @@ def validate_marker(artifact):
     return gate.validate_marker(artifact, arm(), "macos-arm64", "integration", "bootstrap", "d" * 64)
 
 
+@pytest.mark.parametrize("marker,partition,seconds", [
+    ("not integration", "all", 5400),
+    ("integration", "remainder", 7200),
+])
+def test_numbered_marker_receipt_requires_exact_extended_time_budget(marker, partition, seconds):
+    artifact = marker_fixture()
+    selection = ["tests/test_example.py::test_body"]
+    inventory = dict(marker=marker, partition=partition, expected=selection,
+                     selected=selection, gated_out=[], unexpected=[])
+    for i in range(3):
+        artifact.put(f"pytest/inventory-gw{i}.json", inventory)
+    configuration = dict(marker=marker, workers=3, dist="loadgroup")
+    if partition != "all":
+        configuration["partition"] = partition
+    artifact.put("pytest/configuration.json", configuration)
+    events = [dict(event="start", markexpr=marker)]
+    events.extend(dict(event="report", nodeid=node, when=phase, outcome="passed")
+                  for node in selection for phase in ("setup", "call", "teardown"))
+    events.append(dict(event="finish", exitstatus=0))
+    artifact.rows["pytest/live.jsonl"] = b"\n".join(json.dumps(row).encode() for row in events)
+    guard = artifact.json("pytest/result.json")
+    receipt = artifact.json("receipt.json")
+    receipt.update(marker=marker, partition=partition)
+    def set_time(value):
+        guard["timeout_s"] = value
+        artifact.put("pytest/result.json", guard)
+        receipt.update(timeout_s=value, guard_result_sha256=hashlib.sha256(artifact.bytes("pytest/result.json")).hexdigest())
+        artifact.put("receipt.json", receipt)
+    set_time(seconds)
+    def validate():
+        return gate.validate_marker(artifact, arm(), "macos-arm64", marker, partition, "d" * 64)
+    assert validate()[0]["timeout_s"] == seconds
+    for value in (seconds - 1, seconds + 1):
+        set_time(value)
+        with pytest.raises(ValueError, match="marker time envelope"):
+            validate()
+
+
 def test_actual_single_bootstrap_owner_phase_proof_is_required():
     artifact = marker_fixture()
     receipt, inventory = validate_marker(artifact)
@@ -407,9 +445,11 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert "1073741824" in source or "1024**3" in source or "1024 ** 3" in source
     assert "90" in source
     markers = (ROOT / "scripts/ci_pytest_markers.py").read_text()
-    assert 'TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}' in markers
-    from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
+    assert 'TIMEOUTS = {"not integration": ORDINARY_SHARD_SECONDS, "integration": INTEGRATION_SECONDS}' in markers
+    from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS, ORDINARY_SHARD_SECONDS, INTEGRATION_SHARD_SECONDS
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
+    assert gate.ORDINARY_SHARD_SECONDS == ORDINARY_SHARD_SECONDS == 5400
+    assert gate.INTEGRATION_SHARD_SECONDS == INTEGRATION_SHARD_SECONDS == 7200
     from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, TORTURE_SHARDS, WORKERS
     assert gate.SHARD_COUNTS == SHARD_COUNTS and gate.TORTURE_SHARDS == TORTURE_SHARDS
     assert gate.WORKERS == WORKERS and DEFAULT_WORKERS == 6

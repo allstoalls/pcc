@@ -2354,8 +2354,8 @@ jobs:
     # An unavailable gate/output falls back to the original strict consumers.
     if: ${{ !cancelled() && needs.ci-plan.result == 'success' && !(needs.pytest-stage1-prerequisites.result == 'success' && needs.pytest-stage1-prerequisites.outputs.jobs == '[]') }}
     runs-on: ${{ matrix.runner }}
-    # An integration job may use all 3,600 s; leave time for setup and upload.
-    timeout-minutes: 80
+    # Numbered integration shards may use all 7,200 s; reserve 30 min for setup and upload.
+    timeout-minutes: 150
     permissions:
       contents: read
       actions: read

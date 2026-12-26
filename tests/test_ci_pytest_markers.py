@@ -410,7 +410,10 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert '--platform ${{ matrix.platform }}' in job
     assert 'stage1-native-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}' in job
     assert 'cancel-in-progress: false' in workflow and 'queue: max' in workflow
-    assert gate.TIMEOUTS == {'not integration': 2400, 'integration': 3600}
+    assert gate.TIMEOUTS == {'not integration': 5400, 'integration': 3600}
+    assert 'timeout-minutes: 150' in job
+    assert gate.marker_timeout('integration', 'remainder') == 7200
+    assert all(gate.marker_timeout('integration', owner) == 3600 for owner in gate.OWNERS)
     assert "--phase stage1${{ inputs.full_chain && ' --full-chain' || '' }}" in workflow
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in workflow
     assert 'timeout-minutes: 360' in workflow and 'timeout-minutes: 200' in workflow
@@ -575,6 +578,29 @@ def test_macos_shards_start_one_worker_per_core(tmp_path):
         for owner in gate.OWNERS:
             assert gate.worker_count(platform_id, owner) == 6
             assert '-n' not in gate.execution_command(tmp_path, 'integration', owner, platform_id)
+
+
+@pytest.mark.parametrize("marker,partition,seconds", [
+    ("not integration", "all", 5400),
+    ("integration", "remainder", 7200),
+    ("integration", "bootstrap", 3600),
+    ("integration", "pressure", 3600),
+])
+def test_partition_watchdogs_use_exact_time_budget(tmp_path, monkeypatch, marker, partition, seconds):
+    for platform in ("linux-x86_64", "linux-aarch64", "macos-arm64"):
+        command = gate.watchdog_command(tmp_path, marker, platform, partition=partition)
+        assert command[command.index("--timeout") + 1] == str(seconds)
+        assert "--no-performance-lock" in command
+    from scripts import platform_process_watchdog, ci_windows_test_temp
+    monkeypatch.setattr(ci_windows_test_temp, "owner", lambda directory, policy, command: nullcontext(command))
+    def windows_guard(command, **options):
+        assert options["timeout"] == seconds
+        assert options["rss_limit"] == 17179869184
+        return {"command": command, "peak_tree_rss": 123, "seconds": 0.1}
+    monkeypatch.setattr(platform_process_watchdog, "run", windows_guard)
+    gate.run_guarded(tmp_path, marker, {}, "windows-x86_64", partition=partition)
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["requested_timeout"] == seconds and result["status"] == "COMPLETE"
 
 
 def test_platform_watchdogs_keep_original_limits_and_propagate_failure(tmp_path, monkeypatch):

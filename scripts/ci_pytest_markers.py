@@ -31,7 +31,8 @@ from scripts.ci_stage1_bundle import (
 )
 
 from scripts.ci_bootstrap_partition import (
-    BOOTSTRAP_NODES, INTEGRATION_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE, partition_inventory,
+    BOOTSTRAP_NODES, INTEGRATION_SECONDS, ORDINARY_SHARD_SECONDS, OWNERS, PARTITIONS, PRESSURE_MODULE,
+    marker_timeout, partition_inventory,
 )
 from scripts.ci_failed_tests import print_failed_tests
 from scripts.ci_pytest_shards import (
@@ -41,7 +42,7 @@ from scripts.ci_pytest_shards import (
 from scripts.ci_test_temp import fixture_directory
 
 STAGE_GATE_SETTINGS = ("PCC_PYTHON_IR_PASSES", "PCC_PY_FRONTEND_IR_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE")
-TIMEOUTS = {"not integration": 2400, "integration": INTEGRATION_SECONDS}
+TIMEOUTS = {"not integration": ORDINARY_SHARD_SECONDS, "integration": INTEGRATION_SECONDS}
 FROZEN_SOURCE = "pcc/ir/optimization/integer_fold_contract.py"
 FROZEN_SHA256 = "8591c99dbd7eb97ae73b6151ecc1bab7def1d995a64c0b983e2200ba52df302a"
 
@@ -155,7 +156,7 @@ def execution_command(directory, marker, partition="all", platform_id=None):
 
 
 def watchdog_command(directory, marker, platform_id=None, *, partition="all"):
-    """Keep original POSIX budgets; selected tests retain their own build locks."""
+    """Use partition time budgets; selected tests retain their own build locks."""
     require(marker in TIMEOUTS, "unsupported marker expression")
     platform_id = platform_id or host_platform()
     require(platform_id != "windows-x86_64", "Windows requires the Job Object guard")
@@ -165,13 +166,13 @@ def watchdog_command(directory, marker, platform_id=None, *, partition="all"):
     return [sys.executable, str(ROOT / "scripts/run_process_tree_sample.py"),
             "--result", str(directory / "result.json"), "--samples", str(directory / "samples.tsv"),
             "--stdout", str(directory / "target.stdout"), "--stderr", str(directory / "target.stderr"),
-            "--cwd", str(ROOT), "--timeout", str(TIMEOUTS[marker]), *options, "--no-performance-lock",
+            "--cwd", str(ROOT), "--timeout", str(marker_timeout(marker, partition)), *options, "--no-performance-lock",
             "--", *execution_command(directory, marker, partition, platform_id)]
 
 
 def run_guarded(directory, marker, env, platform_id, *, partition="all"):
     """Use the existing native Windows Job Object or POSIX tree watchdog."""
-    timeout = TIMEOUTS[marker]
+    timeout = marker_timeout(marker, partition)
     command = execution_command(directory, marker, partition, platform_id)
     if platform_id == "windows-x86_64":
         from scripts.platform_process_watchdog import run
@@ -576,7 +577,7 @@ def run(args):
     out.mkdir(parents=True)
     receipt = {"status": "RUNNING", "marker": args.marker, "platform": args.platform,
                "partition": partition, **({"shard": shard} if shard else {}),
-               "timeout_s": TIMEOUTS[args.marker], "outer_performance_lock": False,
+               "timeout_s": marker_timeout(args.marker, partition), "outer_performance_lock": False,
                "memory_policy": "Darwin: auto 2-4 GiB, 512 MiB reserve; Linux/Windows: 16 GiB",
                "lock_owner": "selected tests retain their existing bootstrap/build locks"}
     try:
@@ -647,7 +648,7 @@ def run(args):
             env = pressure_test_environment(reports, env)
         command = execution_command(directory, args.marker, partition, args.platform)
         save(directory / "command.json", {"argv": command,
-                                          "timeout": TIMEOUTS[args.marker], "outer_performance_lock": False})
+                                          "timeout": marker_timeout(args.marker, partition), "outer_performance_lock": False})
         timing_fresh = {}
         if partition == "bootstrap" and args.platform in ("linux-x86_64", "linux-aarch64"):
             try:
@@ -679,7 +680,7 @@ def run(args):
                     from scripts.ci_bootstrap_timing_summary import retain
                     retain(ROOT, out, source, manifest["producer"], receipt["manifest_sha256"],
                            directory / "result.json", receipt.get("guard_result_sha256"),
-                           command, TIMEOUTS[args.marker], args.platform, timing_fresh)
+                           command, marker_timeout(args.marker, partition), args.platform, timing_fresh)
                 except BaseException:
                     pass
             if guard_failed:

@@ -26,6 +26,7 @@ class Table:
         self.memory, self.heap = Memory(), set()
         self.held, self.looked_at = False, 0
         self.open, self.native, self.closed = {}, 5000, []
+        self.file_type_queries = []
         self.has_memory_to_grow, self.while_growing = True, None
         load, store = self.memory.loader(8), self.memory.storer(8)
         self.load, self.store, self.store32 = load, store, self.memory.storer(4)
@@ -51,6 +52,7 @@ class Table:
             "atomic_store_i64": lambda p, offset, value, order: store(p, offset, value),
             "atomic_test_and_set": self.lock, "atomic_clear": self.unlock,
             "GetStdHandle": lambda number: 100 - number, "error": lambda: -5,
+            "GetFileType": self.get_file_type,
             "CloseHandle": lambda value: self.closed.append((value, 0)) or 1,
             "closesocket": lambda value: self.closed.append((value, 1)) or 0,
             "SetHandleInformation": self.unlocked(1), "socket_nonblocking": self.unlocked(0),
@@ -97,6 +99,13 @@ class Table:
     def unlock(self, address, offset, order):
         assert self.held
         self.held = False
+
+    def get_file_type(self, value):
+        # The ordinary kind-0 handles in this model represent disk files.
+        assert not self.held
+        assert any(record[16] == value and record[24] == 0 for record in self.open.values())
+        self.file_type_queries.append(value)
+        return 1  # FILE_TYPE_DISK
 
     def unlocked(self, result):
         def call(*arguments):
@@ -156,6 +165,19 @@ class Table:
         for fd, record in self.open.items():
             assert self.windows["handle"](fd) == record[16]
         return self.looked_at / len(self.open)
+
+
+def test_nonblocking_control_queries_only_the_disk_handle():
+    table = Table()
+    disk, sock = table.register(), table.register(1)
+    for fd in (disk, sock):
+        assert table.windows["fd_control"](fd, 4, 2048) == 0
+        table.open[fd][32] = 2048
+        table.check(fd)
+    assert table.file_type_queries == [table.open[disk][16]]
+    table.close(disk)
+    table.close(sock)
+    table.check_table()
 
 
 @pytest.mark.parametrize("seed", range(6))

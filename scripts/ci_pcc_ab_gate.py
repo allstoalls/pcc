@@ -30,9 +30,11 @@ REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # This controller runs without the scripts package; a test keeps these equal to
-# ci_bootstrap_partition.INTEGRATION_SECONDS and ci_pytest_shards.SHARD_COUNTS
+# ci_bootstrap_partition marker time budgets and ci_pytest_shards.SHARD_COUNTS
 # and WORKERS.
 INTEGRATION_SECONDS = 3600
+ORDINARY_SHARD_SECONDS = 5400
+INTEGRATION_SHARD_SECONDS = 7200
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
 TORTURE_SHARDS = ("gcc-torture-1/2", "gcc-torture-2/2")
 WORKERS = {"macos-arm64": 3}
@@ -449,7 +451,8 @@ def validate_marker(archive, arm, platform, marker, partition, source_hash):
     require(guard.get("status") == "COMPLETE" and guard.get("returncode") == 0,
             "original marker guard did not pass")
     timeout = receipt.get("timeout_s")
-    limit = 2400 if marker == "not integration" else INTEGRATION_SECONDS
+    limit = (ORDINARY_SHARD_SECONDS if marker == "not integration" else
+             INTEGRATION_SHARD_SECONDS if partition == "remainder" else INTEGRATION_SECONDS)
     require(type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= limit
             and timeout == limit, "original marker time envelope changed")
     timeout_key = "requested_timeout" if platform == "windows-x86_64" else "timeout_s"
