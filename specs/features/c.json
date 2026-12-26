@@ -26,6 +26,16 @@
       "id": "gnu.complex-construction",
       "title": "Constructing complex values",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Complex.html"
+    },
+    {
+      "id": "gnu.codegen.pic",
+      "title": "Position-independent code options",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html"
+    },
+    {
+      "id": "arm.aaelf64",
+      "title": "ELF for the Arm 64-bit Architecture",
+      "url": "https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst"
     }
   ],
   "features": [
@@ -145,6 +155,58 @@
         "tests/c/test_c_complex_values.py::test_complex_constructors_execute",
         "tests/c/test_c_complex_values.py::test_complex_constructors_emit_objects",
         "tests/c/test_c_complex_values.py::test_complex_builtin_rejects_invalid_components"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "c.gnu.codegen.arm64-pic",
+      "title": "Position-independent C objects and indexed archives on Linux arm64",
+      "chapter_ids": [
+        "gnu.codegen.pic",
+        "arm.aaelf64"
+      ],
+      "scope": "Host Meson -fPIC -c, ordinary small-code-model data and calls, internal addresses, public symbols, static archive members and relocatable constants. Dynamic TLS, full shared-library builds and complete package qualification are outside this entry.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "2a50db3076e58000ffe884b2e55ba86c3458a6c7",
+        "sources": [
+          {
+            "path": "pcc/backend/arm64_asm_driver.py",
+            "sha256": "2e32fcac3a31aaee0919df144a790a22882da7f3d05e16fa3842ab1fe3629463"
+          },
+          {
+            "path": "pcc/backend/arm64_elf_driver.py",
+            "sha256": "502b2de56fdfdc4c081c06270c3283c1c9d50b8e98f3151fe8f3f16e2c649827"
+          },
+          {
+            "path": "pcc/backend/owned_object_emit.py",
+            "sha256": "beaf845be969341fb55f0f0aa673c8344b9368d93214126578f562ea66703d8a"
+          },
+          {
+            "path": "pcc/backend/self_backend_aarch64_linux.py",
+            "sha256": "c18db80e17c4d2bf6dcdce5aedd88dc46effca6ad9b54290d6f36c6aaaa43102"
+          },
+          {
+            "path": "pcc/frontends/c/evaluator/c_evaluator.py",
+            "sha256": "d4a09c78411adc744f36c3474a6f7f0ce11c4f0a49b16bf935097a307d577a67"
+          },
+          {
+            "path": "pcc/tools/meson_cc.py",
+            "sha256": "cb002dbe8c3a6f45c51d06842a8a3a64008483d6204f2121343d0cf28c628a84"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/cpp/test_cpp_pic_object.py::test_arm64_pic_keeps_public_data_and_calls_interposable",
+        "tests/cpp/test_cpp_pic_object.py::test_arm64_pic_keeps_recursive_relocations_and_internal_page_pairs",
+        "tests/cpp/test_cpp_pic_object.py::test_arm64_pic_writable_relro_and_unimplemented_relocations",
+        "tests/cpp/test_cpp_pic_object.py::test_pic_archive_links_and_loads_with_elf_interposition",
+        "tests/cpp/test_cpp_pcc_meson_tools.py::test_archiver_accepts_only_the_native_elf_machine",
+        "tests/cpp/test_cpp_pcc_meson_tools.py::test_a_real_c_object_links_to_owned_cpp_archive_and_runs",
+        "tests/cpp/test_cpp_pcc_meson_tools.py::test_real_meson_ninja_pic_archive_rebuilds_for_used_header",
+        "tests/python/test_native_arm64_elf_pic.py::test_native_arm64_pic_producer"
       ],
       "diagnostics": [],
       "evidence": []
