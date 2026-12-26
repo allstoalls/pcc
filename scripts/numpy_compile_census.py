@@ -67,6 +67,10 @@ def copy_generated(build, destination, *, replay_cython=False, templates=(), api
     # Exclude every previous copy, including headers in per-target folders.
     names = {Path(name).name for name in templates}
     names.update(api_products)
+    if templates:
+        # A complete replay owns its metadata after linking. Never
+        # present a previous compiler or Python executable to the app.
+        names.add("__config__.py")
     shutil.copytree(build, destination, ignore=shutil.ignore_patterns(
         "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products, *names))
 
@@ -602,6 +606,10 @@ def main(argv=None):
                 raise ValueError("compiler or runtime changed during extension linking")
             for _, outputs, _ in extensions.values():
                 core_inputs(outputs, rows, out / "objects")
+        if all(link["status"] == "linked" for link in report["links"].values()):
+            from scripts.numpy_build_info import render
+
+            report["build_info"] = render(out, source, report)
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):

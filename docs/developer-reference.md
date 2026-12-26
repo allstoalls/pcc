@@ -512,6 +512,17 @@ The [generator test](../tests/c/test_numpy_api_targets.py) compares them with
 a separate CPython run. Dispatch headers, platform configuration and build
 rules still come from a configured Meson directory.
 
+After all Darwin arm64 links succeed, the same Meson renderer writes
+[`numpy/__config__.py`](../scripts/numpy_build_info.py) from NumPy's
+original template. `np.show_config(mode="dicts")` reports the producing
+driver, linker and Python target. The Python path names the build driver,
+so a host build records its host interpreter and a native build records
+`pcc1`. The Cython version comes from fresh C outputs and Accelerate
+dependencies from the actual linked symbols. Unknown fields such as an
+unverified PCC release number stay empty. The
+[site check](../tests/integration/test_numpy_upstream_checks.py) exercises
+the public function in a compiled application.
+
 On Linux x86-64, `--linux-config-runtime /path/to/libpy_runtime_pcc_py.a`
 replaces the copied Meson public and private headers with PCC-proved
 headers from the same source and runtime. The reference Meson build must

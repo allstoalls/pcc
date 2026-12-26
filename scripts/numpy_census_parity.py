@@ -19,7 +19,7 @@ from pcc.package.build_exec import (
 )
 from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
-from scripts import numpy_compile_census as census, numpy_cython_replay as cython
+from scripts import numpy_build_info as info, numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
 from scripts import numpy_api_targets as api, numpy_source_templates as templates
 from scripts.numpy_source_frontier import digest, inventory_digest
@@ -289,6 +289,19 @@ def _links(folder, build, rows, objects, native, runtime, artifacts):
     return images
 
 
+def _build_information(folder, source, report, artifacts):
+    values, expected = info.configuration(folder, source, report)
+    record = report.get("build_info")
+    _require(record == dict(template_sha256=info.TEMPLATE_SHA256,
+                            renderer_sha256=report["cpu_renderer"]["renderer_sha256"],
+                            values_sha256=meson.sha(values), output_sha256=meson.sha(expected)),
+             "NumPy build information differs from its toolchain")
+    _verified(folder / "cpu-renderer/build-info.json", record["values_sha256"], artifacts)
+    path = folder / "generated" / info.PRODUCT
+    _verified(path, record["output_sha256"], artifacts)
+    _require(path.stat().st_nlink == 1, "reused NumPy build information")
+
+
 def compare(build: Path, archive: Path, reference: Path, host: Path, native: Path):
     build, archive, reference, host, native = (p.resolve(strict=True) for p in (
         build, archive, reference, host, native))
@@ -322,6 +335,7 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         _require({p for p in compiled if p.is_relative_to(folder / "generated")} == expected,
                  "compiled NumPy source template inventory differs")
         links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
+        _build_information(folder, build.parents[2], report, artifacts)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
                           limited_api=replay["limited_api"], cython=replay["sha256"],
                           api=products, objects=objects, extensions=links))

@@ -66,3 +66,41 @@ def test_compiled_numpy_runs_its_own_tests(tmp_path, compiler, pcc_runtime_archi
     assert all(link["status"] == "linked" for link in report["links"].values())
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
     check_numpy_program(tmp_path, compiler, PROGRAM, EXPECTED, compile_timeout=1800)
+
+
+@pytest.mark.parametrize("compiler", ["pcc0", "pcc1"])
+def test_numpy_reports_its_native_build(tmp_path, compiler, pcc_runtime_archive, monkeypatch):
+    """np.show_config must describe the compiler and renderer used for this site."""
+    from pcc.driver.python_target import PYTHON_TARGET_VERSION
+    from scripts.numpy_source_frontier import digest
+
+    root = Path(os.environ["PCC_NUMPY_SITE"]).resolve(strict=True).parent
+    report = json.loads((root / "census.json").read_bytes())
+    data = root / "cpu-renderer/build-info.json"
+    assert digest(data) == report["build_info"]["values_sha256"]
+    values = json.loads(data.read_bytes())
+    assert digest(root / "generated/numpy/__config__.py") == report["build_info"]["output_sha256"]
+    python = values["PYTHON_PATH"]
+    command = python if compiler == "pcc1" else python + ", -m, pcc"
+    if compiler == "pcc1":
+        assert report["compiler"]["path"] == python
+    else:
+        assert report["compiler"] is None
+    program = """import numpy as np
+info = np.show_config(mode='dicts')
+tools = info["Compilers"]
+for key in ('c', 'c++'):
+    print(tools[key]["name"], tools[key]["linker"], tools[key]["commands"])
+print(tools["cython"]["name"], tools["cython"]["version"], tools["cython"]["commands"])
+print(info["Python Information"]["version"], info["Python Information"]["path"])
+for key in ('blas', 'lapack'):
+    print(info["Build Dependencies"].get(key, {}).get("name", "none"))
+"""
+    expected = "\n".join((
+        *([f"{compiler} pcc {command}"] * 2),
+        f'cython {values["CYTHON_COMP_VERSION"]} {report["cython"]["tool"]}',
+        f"{PYTHON_TARGET_VERSION} {python}",
+        values["BLAS_NAME"] or "none", values["LAPACK_NAME"] or "none",
+    ))
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    check_numpy_program(tmp_path, compiler, program, expected)
