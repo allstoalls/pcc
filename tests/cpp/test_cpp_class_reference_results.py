@@ -22,6 +22,13 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 RETURN_THIS = '        return *this;\r\n'
 ORIGINAL = 'struct L{int n;};L&f();'
 ORIGINAL_SIZEOF = 'struct S{int n;};S&get();int f(){return sizeof(get());}'
+# Exact formerly deferred form; instantiate it without inventing definitions
+# for the unevaluated reference-returning calls.
+ORIGINAL_TEMPLATE = ('struct S{};S&borrow(S*);S*address();'
+                     'template<class T>int f(T x){return sizeof(borrow(address()));}')
+TEMPLATE_PROGRAM = (('reference-sizeof.cpp',
+                     ORIGINAL_TEMPLATE + ' int cpp_test_entry(){return f(0)==sizeof(S)?42:1;}'),)
+
 CASES = (
     ('tinyxml-self-return-statement', 'struct S{int n;S&self();};S&S::self(){' + RETURN_THIS +
      '}int cpp_test_entry(){S s{17};S&r=s.self();r.n+=25;if(&r!=&s)return 1;return s.n;}'),
@@ -76,6 +83,7 @@ PROGRAMS = tuple((name, ((name+'.cpp', source),)) for name, source in CASES) + (
         # emitting a call from the original sizeof operand.
         ('entry.cpp', 'int f();int cpp_test_entry(){if(f()!=sizeof(int))return 1;return 42;}'),
     )),
+    ('ordinary-class-reference-call-in-template', TEMPLATE_PROGRAM),
     ('cross-translation-unit-borrowed-result', (
         ('provider.cpp', 'struct S{int n;};S&borrow(S*p){return *p;}'),
         ('entry.cpp', 'struct S{int n;};S&borrow(S*);int cpp_test_entry(){S s{42};'
@@ -104,14 +112,9 @@ INVALID = (
     ('modify-const-result', 'struct S{int n;};const S&f(S*p){return *p;}void g(S*p){f(p).n=1;}', 'cpp.const-assignment'),
     ('nonconst-alias-of-const-result', 'struct S{};const S&f(S*p){return *p;}void g(S*p){S&r=f(p);}', 'cpp.invalid-reference-binding'),
 )
-DEFERRED = (
-    # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
-    ('ordinary-class-reference-call-in-template', 'struct S{};S&borrow(S*);S*address();'
-     'template<class T>int f(T x){return sizeof(borrow(address()));}', 'cpp.unsupported.references'),
-)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + DEFERRED, ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_class_reference_result_boundaries(name, source, code):
     with pytest.raises(CppDiagnostic) as caught:
         CppParser().parse(source)
