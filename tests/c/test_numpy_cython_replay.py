@@ -13,16 +13,18 @@ from scripts import numpy_cython_replay as replay
 
 
 @pytest.fixture
-def recorded(tmp_path):
+def recorded(tmp_path, monkeypatch):
     source = tmp_path / "original"
     build = source / "build/pcc-package/meson-build"
     (build / "numpy/random").mkdir(parents=True)
     entries = []
     for name, generated in (("input", False), ("expanded", True)):
         rel = Path("numpy/random") / (name + ".pyx")
-        path = (build if generated else source) / rel
+        path = source / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
+        if generated:
+            (build / rel).write_text("stale configured source")
         arg = (rel if generated else path).as_posix()
         output = rel.as_posix() + ".c"
         entries.append({"command": f"cython -M -3 {arg} -o {output}",
@@ -31,6 +33,11 @@ def recorded(tmp_path):
                         "output": output + ".o", "directory": str(build)})
         (build / output).write_text("stale")
     (build / "compile_commands.json").write_text(json.dumps(entries))
+    # Use this miniature source plan instead of the pinned release.
+    package = replay.numpy_cython_inputs._package(source)
+    copy_name = "numpy/random/expanded.pyx"
+    monkeypatch.setattr(replay.numpy_cython_inputs, "source_plan",
+                        lambda root: (package, {copy_name: package[copy_name]}, {}, {}))
     copy = tmp_path / "out/generated"
     census.copy_generated(build, copy, replay_cython=True)
     return build, copy, census.read_units(build, copy)
@@ -57,6 +64,8 @@ def test_no_recorded_c_is_reused(recorded, tmp_path, monkeypatch):
     tool.write_bytes(b"test executable")
     report = replay.regenerate(build, copy, units, tool, limited_api="0x030e0000")
     assert seen == ["input", "expanded"]
+    assert not (copy / "numpy/random/expanded.pyx").exists()
+    assert (build / "numpy/random/expanded.pyx").read_text() == "stale configured source"
     assert [Path(unit["source"]).read_text() for unit in units] == ["fresh input", "fresh expanded"]
     assert all(unit["defines"] == ["-DPy_LIMITED_API=0x030e0000"] for unit in units)
     assert len(report["outputs"]) == 2

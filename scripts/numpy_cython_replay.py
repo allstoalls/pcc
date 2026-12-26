@@ -17,18 +17,8 @@ import shutil
 import subprocess
 import sys
 
+from scripts import numpy_cython_inputs
 from scripts.verify_nolibpython import check_native_linkage
-
-
-def _inputs(directory, destination):
-    for path in sorted((directory / "numpy").rglob("*")):
-        if path.suffix not in (".pyx", ".pxd", ".pxi") and path.name != "__init__.py":
-            continue
-        if not path.is_file():
-            continue
-        target = destination / path.relative_to(directory)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
 
 
 def _jobs(build):
@@ -102,7 +92,8 @@ def _generate(tool, directory, flags, source, output, reference, library_env):
     return row
 
 
-def regenerate(build: Path, generated: Path, units, tool: Path, *, reference=None, limited_api=None, zstd=None):
+def regenerate(build: Path, generated: Path, units, tool: Path, *, reference=None, limited_api=None,
+               zstd=None, compiler=None, archive=None):
     """Bind only newly generated and, if requested, byte-checked inputs."""
     if limited_api is not None and not re.fullmatch(r"0x[0-9a-fA-F]{8}", limited_api):
         raise ValueError("Py_LIMITED_API requires a hexadecimal Python version")
@@ -121,8 +112,7 @@ def regenerate(build: Path, generated: Path, units, tool: Path, *, reference=Non
     library_env, provider = {}, None
     if zstd is not None:
         library_env, provider = _stage_zstd(zstd, stage / "libraries")
-    _inputs(source, stage)
-    _inputs(build, directory)
+    inputs = numpy_cython_inputs.prepare(source, stage, directory, compiler=compiler, archive=archive)
     outputs = {}
     for unit in units:
         if not unit["source"].endswith(".pyx.c"):
@@ -150,5 +140,12 @@ def regenerate(build: Path, generated: Path, units, tool: Path, *, reference=Non
         staged = stage / "libraries" / provider["name"]
         if hashlib.sha256(staged.read_bytes()).hexdigest() != provider["sha256"]:
             raise ValueError("staged libzstd changed during generation")
-    return {"tool": str(tool), "sha256": digest, "zstd": provider,
+    numpy_cython_inputs.verify_inputs(source, stage, directory, inputs)
+    # The application also loads NumPy from the generated package tree.
+    for name in inputs["copies"]:
+        if name.endswith("/__init__.py"):
+            target = generated / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(directory / name, target)
+    return {"tool": str(tool), "sha256": digest, "zstd": provider, "inputs": inputs,
             "libraries": libraries, "limited_api": limited_api, "outputs": list(outputs.values())}

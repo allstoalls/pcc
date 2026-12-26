@@ -1,7 +1,8 @@
-"""Build and run NumPy's vendored Meson scalar CPU renderer with the selected PCC."""
+"""Build native generators for NumPy's Meson rules with the selected PCC."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -52,7 +53,60 @@ def _run(argv, work, env, label, timeout):
         result = subprocess.run(argv, cwd=work, env=env, stdout=stdout, stderr=stderr, timeout=timeout)
     if result.returncode:
         detail = (work / (label + ".stderr")).read_text(errors="replace")
-        raise RuntimeError(f"Meson renderer {label} failed ({result.returncode}) in {work}\n{detail[-2000:]}")
+        raise RuntimeError(f"NumPy renderer {label} failed ({result.returncode}) in {work}\n{detail[-2000:]}")
+
+
+@contextmanager
+def built_renderer(driver, *, compiler, archive, package=None):
+    """Compile a generator once, isolate execution and recheck its inputs on success."""
+    work = driver.parent
+    renderer = work / ("render.exe" if os.name == "nt" else "render")
+    if renderer.exists() or renderer.is_symlink():
+        raise ValueError("expected a fresh renderer output")
+    driver_hash = digest(driver)
+    env = native_environment(
+        {name: os.environ[name] for name in ("LC_ALL", "LANG", "SYSTEMROOT") if name in os.environ},
+        work,
+    )
+    env.update(HOME=str(work), TMPDIR=str(work), TEMP=str(work), TMP=str(work))
+    build = dict(env, PCC_NO_AUTO_PCC1="1", PYTHONDONTWRITEBYTECODE="1",
+                 PCC_SOURCE_ROOT=str(ROOT), PCC_REPO_ROOT=str(ROOT),
+                 PCC_PY_FRONTEND_IR_CACHE_DIR=str(work / "ir"),
+                 PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(work / "objects"))
+    if package is not None:
+        build["PCC_PACKAGE_SITE"] = str(package)
+    archive = archive or os.environ.get("PCC_RUNTIME_ARCHIVE")
+    if archive:
+        archive = Path(archive).resolve(strict=True)
+        build["PCC_RUNTIME_ARCHIVE"] = str(archive)
+    runtime_hash = digest(archive) if archive else None
+    if compiler:
+        compiler = Path(compiler).resolve(strict=True)
+        check_native_linkage(compiler)
+        command = [str(compiler)]
+        compiler_hash = digest(compiler)
+    else:
+        command = [sys.executable, "-S", "-m", "pcc"]
+        build["PYTHONPATH"] = str(ROOT)
+        compiler_hash = None
+    _run([*command, "--backend=self", "--no-cache", str(driver), "-o", str(renderer)],
+         work, build, "build", 1500)
+    if renderer.is_symlink() or not renderer.is_file():
+        raise ValueError("expected a fresh native renderer")
+    libraries = check_native_linkage(renderer)
+    renderer_hash = digest(renderer)
+    yield renderer, env, {
+        "owner": "pcc1" if compiler else "pcc0",
+        "compiler_sha256": compiler_hash,
+        "runtime_sha256": runtime_hash,
+        "driver_sha256": driver_hash,
+        "renderer_sha256": renderer_hash,
+        "libraries": libraries,
+    }
+    if (renderer.is_symlink() or digest(renderer) != renderer_hash or digest(driver) != driver_hash
+            or (compiler and digest(compiler) != compiler_hash)
+            or (archive and digest(archive) != runtime_hash)):
+        raise ValueError("native renderer or its inputs changed during configuration")
 
 
 def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=None):
@@ -70,45 +124,17 @@ def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=Non
     inputs.write_bytes(values)
     driver = work / "render.py"
     driver.write_bytes(STOCK_RENDER.encode())
-    renderer = work / ("render.exe" if os.name == "nt" else "render")
     meson = source / MESON_ROOT
     output = work / CPU_HEADER
 
-    env = native_environment(
-        {name: os.environ[name] for name in ("LC_ALL", "LANG", "SYSTEMROOT") if name in os.environ},
-        work,
-    )
-    env.update(HOME=str(work), TMPDIR=str(work), TEMP=str(work), TMP=str(work))
-    build = dict(env, PCC_NO_AUTO_PCC1="1", PYTHONDONTWRITEBYTECODE="1",
-                 PCC_SOURCE_ROOT=str(ROOT), PCC_REPO_ROOT=str(ROOT), PCC_PACKAGE_SITE=str(meson),
-                 PCC_PY_FRONTEND_IR_CACHE_DIR=str(work / "ir"),
-                 PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(work / "objects"))
-    archive = archive or os.environ.get("PCC_RUNTIME_ARCHIVE")
-    if archive:
-        archive = Path(archive).resolve(strict=True)
-        build["PCC_RUNTIME_ARCHIVE"] = str(archive)
-    runtime_hash = digest(archive) if archive else None
-    if compiler:
-        compiler = Path(compiler).resolve(strict=True)
-        check_native_linkage(compiler)
-        command = [str(compiler)]
-        compiler_hash = digest(compiler)
-    else:
-        command = [sys.executable, "-S", "-m", "pcc"]
-        build["PYTHONPATH"] = str(ROOT)
-        compiler_hash = None
-    _run([*command, "--backend=self", "--no-cache", str(driver), "-o", str(renderer)],
-         work, build, "build", 1500)
-    if renderer.is_symlink() or not renderer.is_file() or output.exists() or output.is_symlink():
-        raise ValueError("expected a fresh Meson renderer and no pre-rendered CPU header")
-    libraries = check_native_linkage(renderer)
-    renderer_hash = digest(renderer)
-    _run([str(renderer), str(meson), str(source / CPU_TEMPLATE), str(output), str(inputs)],
-         work, env, "run", 60)
+    with built_renderer(driver, compiler=compiler, archive=archive, package=meson) as built:
+        renderer, env, facts = built
+        if output.exists() or output.is_symlink():
+            raise ValueError("unexpected pre-rendered CPU header")
+        _run([str(renderer), str(meson), str(source / CPU_TEMPLATE), str(output), str(inputs)],
+             work, env, "run", 60)
     if (driver.read_bytes() != STOCK_RENDER.encode() or inputs.read_bytes() != values
-            or digest(renderer) != renderer_hash or (compiler and digest(compiler) != compiler_hash)
-            or (archive and digest(archive) != runtime_hash) or plan(source, manifest) != proof
-            or _mesonbuild_digest(source) != package_hash):
+            or plan(source, manifest) != proof or _mesonbuild_digest(source) != package_hash):
         raise ValueError("Meson renderer or its inputs changed during configuration")
     if output.is_symlink() or not output.is_file():
         raise ValueError("Meson renderer did not emit a regular CPU header")
@@ -116,14 +142,9 @@ def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=Non
     if sha(data) != CPU_SHA256:
         raise ValueError(f"scalar CPU header differs from pinned stock output: {sha(data)}")
     return data, {
-        "owner": "pcc1" if compiler else "pcc0",
-        "compiler_sha256": compiler_hash,
-        "runtime_sha256": runtime_hash,
+        **facts,
         "source_sha256": proof["source_sha256"],
         "mesonbuild_sha256": package_hash,
-        "driver_sha256": sha(STOCK_RENDER.encode()),
         "values_sha256": sha(values),
-        "renderer_sha256": renderer_hash,
-        "libraries": libraries,
         "header_sha256": sha(data),
     }

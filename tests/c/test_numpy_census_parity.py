@@ -24,7 +24,9 @@ def _fixture(tmp_path, monkeypatch):
     target = "numpy/_sample.test.so"
     header = "meson_cpu/" + parity.meson.CPU_HEADER
     module, generated, output = "numpy/input.pyx", "numpy/input.pyx.c", "numpy/input.o"
-    _write(build / module)
+    _write(build / module, b"stale configured copy")
+    package = {module: _write(build.parents[2] / module)}
+    monkeypatch.setattr(parity.inputs, "source_plan", lambda root: (package, package, {}, {}))
     _write(reference / generated, b"source")
     _write(build / header, b"original")
     _write(build / "compile_commands.json", json.dumps([
@@ -59,11 +61,14 @@ def _fixture(tmp_path, monkeypatch):
                    renderer_sha256=_write(render / "render"), libraries=[])
         tool = directory / "cython-bin"
         work = directory / "cython/build/pcc-package/meson-build"
+        _write(directory / "cython" / module)
         source_sha = _write(work / generated, b"source")
         replay = dict(tool=str(tool), sha256=_write(tool), libraries=[], limited_api="0x030e0000", outputs=[
             dict(source=module, source_sha256=_write(work / module), output=generated, status="generated",
                  sha256=source_sha, reference_sha256=source_sha, options=["-3"])
         ])
+        replay["inputs"] = dict(package_sha256=parity.inputs._fingerprint(package),
+                                rules_sha256=parity.inputs._fingerprint({}), copies=package, templates={})
         parity._materialize_pcc_capi_include(directory, execute=True)
         product = directory / "objects" / output
         row = dict(output=output, source=str(work / generated), language="C", group="other",
@@ -125,6 +130,7 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
 @pytest.mark.parametrize("fault, message", [
     ("compiler", "file differs"), ("owner", "CPU renderer owner"),
     ("inventory", "CPU header inventory"), ("header", "file differs"),
+    ("input", "Cython input inventory"), ("no-inputs", "missing Cython source inventory"),
     ("reference", "file differs"), ("generator", "Cython job inventory"),
     ("implicit", "invalid compile"), ("stale", "file differs"),
     ("alias", "reused output"), ("command", "unexpected native compiler"),
@@ -147,6 +153,10 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         data["cpu_renderer"]["headers"] = []
     elif fault == "header":
         _write(native / "generated" / data["cpu_renderer"]["headers"][0], b"old")
+    elif fault == "input":
+        _write(native / "cython/build/pcc-package/meson-build/numpy/input.pyx", b"wrong input")
+    elif fault == "no-inputs":
+        del data["cython"]["inputs"]
     elif fault == "reference":
         _write(reference / data["cython"]["outputs"][0]["output"], b"old")
     elif fault == "generator":
@@ -179,3 +189,58 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
     _write(native / "census.json", json.dumps(data).encode())
     with pytest.raises(ValueError, match=message):
         parity.compare(*args)
+
+
+@pytest.mark.parametrize("fault, message", [
+    ("", ""), ("owner", "Tempita renderer owner"), ("runtime", "Tempita renderer owner"),
+    ("provider", "Tempita provider"), ("binary", "file differs"),
+    ("alias", "reused output"), ("reference", "file differs"),
+    ("dependency", "Cython input inventory"), ("missing", "Tempita renderer"),
+])
+def test_template_receipt_covers_both_the_driver_and_dependency(tmp_path, monkeypatch, fault, message):
+    args = _fixture(tmp_path, monkeypatch)
+    build, archive, reference, host, native = args
+    source = build.parents[2]
+    dependency = "numpy/example.pxd"
+    package = parity.inputs._package(source)
+    templates = {dependency: _write(reference / dependency, b"product")}
+    rules = {file: _write(source / file, b"generator") for file in parity.inputs.PROVIDER}
+    monkeypatch.setattr(parity.inputs, "source_plan", lambda _: (package, package, templates, rules))
+    for folder in (host, native):
+        report = json.loads((folder / "census.json").read_bytes())
+        work = folder / "cython/tempita"
+        for name in rules:
+            _write(work / Path(name).relative_to("numpy/_build_utils"), b"generator")
+        _write(folder / "cython/build/pcc-package/meson-build" / dependency, b"product")
+        data = report["cython"]["inputs"]
+        data.update(rules_sha256=parity.inputs._fingerprint(rules), templates=templates)
+        data["renderer"] = dict(
+            owner="pcc1" if folder == native else "pcc0", runtime_sha256=parity.digest(archive),
+            compiler_sha256=report["compiler"] and report["compiler"]["sha256"],
+            driver_sha256=rules[parity.inputs.DRIVER], renderer_sha256=_write(work / "render"),
+            libraries=[],
+        )
+        if folder == native:
+            if fault == "owner":
+                data["renderer"]["owner"] = "pcc0"
+            elif fault == "runtime":
+                data["renderer"]["runtime_sha256"] = "f" * 64
+            elif fault == "provider":
+                _write(work / "tempita/_looper.py", b"other")
+            elif fault == "binary":
+                _write(work / "render", b"wrong executable")
+            elif fault == "alias":
+                (work / "render").unlink()
+                (work / "render").hardlink_to(host / "cython/tempita/render")
+            elif fault == "reference":
+                _write(reference / dependency, b"stale")
+            elif fault == "dependency":
+                _write(native / "cython/build/pcc-package/meson-build" / dependency, b"old")
+            elif fault == "missing":
+                del data["renderer"]
+        _write(folder / "census.json", json.dumps(report).encode())
+    if fault:
+        with pytest.raises(ValueError, match=message):
+            parity.compare(*args)
+    else:
+        assert parity.compare(*args)["extensions"] == 1

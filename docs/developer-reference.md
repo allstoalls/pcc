@@ -476,9 +476,13 @@ test. The reference directory must come from a separate Cython run.
 --cython-limited-api 0x030e0000
 ```
 
-The replay excludes existing `.pyx.c` products, copies each input into the
-same relative layout and runs Meson's recorded Cython arguments with
-external tools disabled. `--cython-zstd` stages one native libzstd for
+The replay rebuilds the Cython package tree from NumPy 2.4.4 sources.
+The selected PCC compiles the stock Tempita driver and runs it on the
+two `_bounded_integers` templates. Ten files come directly from the source
+package. The replay takes the Cython commands from Meson and runs them
+with external tools disabled. It ignores old Cython inputs and C products
+in the build directory. The independent reference directory must contain
+the rendered `.pxd` and `.pyx` files as well as the nine C outputs. `--cython-zstd` stages one native libzstd for
 `compression.zstd` in the generator process. The report records the native
 tool and library hashes, generation status and C output hashes. Failed
 generation or a reference mismatch blocks that object and fails the replay.
@@ -522,8 +526,9 @@ A successful link still requires independent loading and execution checks.
 After two full scalar builds with the same runtime and Cython reference,
 [compare the local products](../scripts/numpy_census_parity.py) before
 testing each site's imports. Give the host directory first. The comparison
-rechecks the renderer inputs and output, nine generated C sources, 177 objects
-and 19 linked libraries against both sets of files. Keep both producers'
+rechecks the Meson and Tempita renderers, both Cython package trees, nine
+generated C sources, 177 objects and 19 linked libraries against both sets
+of files. Keep both producers'
 runtime include directories available. A separate checkout can verify
 the builds if its runtime and Python C API headers match the inputs.
 

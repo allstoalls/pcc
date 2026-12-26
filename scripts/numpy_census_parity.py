@@ -20,7 +20,7 @@ from pcc.package.build_exec import (
 from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_compile_census as census, numpy_cython_replay as cython
-from scripts import numpy_head_gate as head, numpy_meson_renderer as meson
+from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
 from scripts.numpy_source_frontier import digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
@@ -68,7 +68,7 @@ def _header(folder, build, report, compiler, runtime, artifacts):
     return {key: cpu[key] for key in ("source_sha256", "driver_sha256", "values_sha256", "header_sha256")}
 
 
-def _generated(folder, build, reference, replay, artifacts):
+def _generated(folder, build, reference, replay, artifacts, compiler, runtime):
     tool = Path(replay["tool"])
     _verified(tool, replay["sha256"], artifacts)
     _require(check_native_linkage(tool) == replay["libraries"], "Cython linkage differs")
@@ -79,6 +79,25 @@ def _generated(folder, build, reference, replay, artifacts):
              "Cython job inventory differs")
     root = folder / "cython"
     directory = root / build.relative_to(build.parents[2])
+    sources = replay.get("inputs")
+    _require(isinstance(sources, dict), "missing Cython source inventory")
+    inputs.verify_inputs(build.parents[2], root, directory, sources)
+    for name, digest_value in sources["copies"].items():
+        _verified(directory / name, digest_value, artifacts)
+        if name.endswith("/__init__.py"):
+            _verified(folder / "generated" / name, digest_value, artifacts)
+    if sources["templates"]:
+        renderer = sources["renderer"]
+        _require(renderer["owner"] == ("pcc1" if compiler else "pcc0")
+                 and renderer["compiler_sha256"] == compiler and renderer["runtime_sha256"] == runtime,
+                 "wrong Tempita renderer owner or runtime")
+        tool = root / "tempita/render"
+        _verified(tool, renderer["renderer_sha256"], artifacts)
+        _require(check_native_linkage(tool) == renderer["libraries"], "Tempita renderer linkage differs")
+        for name, expected in sources["templates"].items():
+            _verified(directory / name, expected, artifacts)
+            _verified(reference / name, expected)
+            _require(not (directory / name).samefile(reference / name), "reused Tempita reference")
     outputs = {}
     for row in rows:
         name = Path(row["output"])
@@ -87,7 +106,11 @@ def _generated(folder, build, reference, replay, artifacts):
         _require(row["status"] == "generated" and row["options"] == flags
                  and directory / row["source"] == staged
                  and row.get("reference_sha256") == row["sha256"], f"Cython job differs: {name}")
-        _verified(build / source, row["source_sha256"])
+        if source.is_absolute():
+            _verified(source, row["source_sha256"])
+        else:
+            _require(source.as_posix() in sources["copies"] or source.as_posix() in sources["templates"],
+                     f"unrecognized Cython input: {source}")
         _verified(staged, row["source_sha256"])
         _verified(reference / name, row["sha256"])
         _verified(directory / name, row["sha256"], artifacts)
@@ -221,7 +244,8 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
                  and re.fullmatch("[0-9a-f]{40}", report["revision"]), "unexpected configuration")
         header = _header(folder, build, report, compiler and compiler["sha256"], runtime, artifacts)
         replay = report["cython"]
-        generated = _generated(folder, build, reference, replay, artifacts)
+        generated = _generated(folder, build, reference, replay, artifacts,
+                               compiler and compiler["sha256"], runtime)
         objects = _objects(folder, build, report, generated, artifacts)
         links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,

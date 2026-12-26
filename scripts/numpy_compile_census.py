@@ -61,7 +61,7 @@ UNIT_TIMEOUT = 240
 
 def copy_generated(build, destination, *, replay_cython=False):
     """Copy Meson's generated sources and headers, without its products."""
-    products = ("*.pyx.c",) if replay_cython else ()
+    products = ("*.pyx.c", "*.pyx", "*.pxd", "*.pxi", "__init__.py", "__pycache__") if replay_cython else ()
     shutil.copytree(build, destination, ignore=shutil.ignore_patterns(
         "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products))
 
@@ -521,7 +521,8 @@ def main(argv=None):
         from scripts.numpy_cython_replay import regenerate
         replay = regenerate(build, generated, units, options.cython,
                             reference=options.cython_reference, limited_api=options.cython_limited_api,
-                            zstd=options.cython_zstd)
+                            zstd=options.cython_zstd, compiler=compiler,
+                            archive=archive or options.linux_config_runtime)
     elif options.cython_limited_api:
         for unit in units:
             if unit["output"].endswith(".pyx.c.o"):
