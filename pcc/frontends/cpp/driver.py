@@ -53,6 +53,14 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
                  "-U__STDC_VERSION__", "-D__cplusplus=" + ("202002L" if cpp20 else "201703L"),
                  # [cpp.predefined]: malloc of each target aligns to 16 bytes.
                  "-D__STDCPP_DEFAULT_NEW_ALIGNMENT__=16" + ("ULL" if is_x86_64_windows_triple(target) else "UL")]
+    # C++ headers select GNU extension spellings for attributes, builtins
+    # and the Itanium ABI. Report a conservative compatibility level on
+    # those targets. Exact builtin availability comes from the parser.
+    arguments.append("-D__PCC_CXX__=1")
+    if is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_aarch64_darwin_triple(target):
+        arguments.extend((
+            "-D__GNUG__=4", "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=0",
+        ))
     # Keep declarations available to targets whose own object/linker has no
     # weak-ODR definitions. Do not use host architecture as a capability.
     if not supports_external_odr_function_definitions(target):

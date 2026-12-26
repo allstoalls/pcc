@@ -255,8 +255,8 @@ SYSTEM_HEADERS = {
 # Clang-compatible feature-test operators. Conditional token rescan recognizes
 # them even when a macro supplies the operator. Each operator owns its operand's
 # expansion rules. Answers come from pcc's capabilities: keyword-backed C11
-# features and compat-erased nullability qualifiers are claimed; no attributes,
-# builtins or warnings are, so portable fallbacks stay selected. Like clang,
+# features and compat-erased nullability qualifiers, plus C++ builtins
+# recognized by the selected frontend. Like clang,
 # ``defined(__has_include)`` and ``#ifdef __has_feature`` hold.
 _INCLUDE_TEST_OPERATORS = frozenset(("__has_include", "__has_include_next"))
 _EXPANDED_FEATURE_OPERATORS = frozenset((
@@ -714,8 +714,8 @@ class Preprocessor:
         # Fixed-width language facts plus baseline LP64 spellings. Target
         # overrides below come from the same ABI facts as SSA and codegen. Sources
         # such as ``typedef __SIZE_TYPE__ size_t;`` or ``#if __INT_MAX__``
-        # rely on them; ``__GNUC__`` stays undefined so headers keep their
-        # portable branches.
+        # rely on them. The C frontend selects portable branches. The C++
+        # frontend supplies its own extension compatibility level.
         predefines.update({
             # GCC-compatible builtin memory-order constants, also consumed by
             # the owned stdatomic.h. These encode language operations, not ABI.
@@ -1394,6 +1394,13 @@ class Preprocessor:
         if name in _INCLUDE_TEST_OPERATORS:
             found = self._header_exists(operand, name == "__has_include_next")
             value = "1" if found else "0"
+        elif name == "__has_builtin" and self.language == "c++17":
+            from pcc.frontends.cpp.builtins import has_builtin
+
+            # The argument names a builtin directly. A macro of the same
+            # name must not replace it before the query.
+            supported = len(operand) == 1 and has_builtin(operand[0].text, self.target_triple)
+            value = "1" if supported else "0"
         elif name == "__is_identifier":
             from pcc.frontends.c.parse.c_lex import KEYWORD_MAP
 

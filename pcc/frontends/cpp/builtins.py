@@ -80,6 +80,20 @@ FUNCTIONS = (ENDS | frozenset(SPECIALS) | CLASSIFICATION | OVERFLOW | FENCES | f
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
 
 
+def has_builtin(name: str, target: str) -> bool:
+    """Use the same names and target rules as the primary expression parser."""
+    if name in FUNCTIONS or name == "__builtin_offsetof":
+        return True
+    if name.startswith("__is_"):
+        from pcc.frontends.cpp.type_traits_queries import QUERIES
+
+        return name in QUERIES
+    from pcc.frontends.cpp.source_positions import NAMES
+    from pcc.frontends.cpp.varargs import BUILTINS, supports_varargs
+
+    return name in NAMES or (name in BUILTINS and supports_varargs(target))
+
+
 def parse(parser, token):
     if (parser.parsing_template or parser.instantiating_template or parser.template_function is not None):
         raise CppDiagnostic("cpp.unsupported.builtin-templates",

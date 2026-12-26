@@ -22,12 +22,14 @@ BUILTINS = frozenset(('__builtin_va_start', '__builtin_va_arg',
                       '__builtin_va_end', '__builtin_va_copy'))
 
 
+def supports_varargs(triple):
+    # SysV x86_64 Linux's one-record array, AAPCS64 Linux's record, and
+    # Apple arm64's char * cursor (every variadic argument is on the stack).
+    return is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple)
+
+
 def require_varargs_target(parser, coord):
-    # The owned va_list ABIs: SysV x86_64 Linux's one-record array, AAPCS64
-    # Linux's record, and Apple arm64's char * cursor (every variadic argument
-    # is in the stack area).
-    triple = parser.types.target_triple
-    if not (is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple)):
+    if not supports_varargs(parser.types.target_triple):
         raise CppDiagnostic('cpp.unsupported.varargs-target',
                             'owned C++ va_list execution currently requires Linux or arm64 Darwin', coord)
 
