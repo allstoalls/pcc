@@ -237,14 +237,55 @@ def _func_metadata_set_text(
 @c_abi_export("py_func_init_metadata_slots")
 def py_func_init_metadata_slots(callable_slot: c_ptr, definition: c_ptr) -> int:
     """Borrow an authoritative callable slot; record the static descriptor of
-    its definition (py_code_object) and the names that come from it."""
+    its definition (py_code_object). The names that come from it are made at
+    their first read (py_func_definition_name)."""
+    if py_err_occurred() != 0:
+        return -1
+    if ptr_is_null(callable_slot) != 0 or ptr_is_null(definition) != 0:
+        py_runtime_error_if_unset(cstr("function metadata"), cstr("invalid metadata source"))
+        return -1
+    token: int = pcc_gc_foreign_lease_acquire(callable_slot)
+    if token < 0:
+        py_runtime_error_if_unset(cstr("function metadata"), cstr("callable owner lease failed"))
+        return -1
+    status: int = -1
+    function = load_ptr(callable_slot, 0)
+    if ptr_is_null(function) != 0 or is_tagged_int(function) != 0:
+        py_runtime_error_if_unset(cstr("function metadata"), cstr("invalid callable metadata owner"))
+    elif load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        py_runtime_error_if_unset(cstr("function metadata"), cstr("metadata owner is not a function"))
+    else:
+        store_ptr(function, _FUNC_DEFINITION_OFFSET, definition)
+        status = 0
+    if pcc_gc_foreign_lease_release(callable_slot, token) != 0:
+        pcc_platform_abort()
+        return -1
+    return status
+
+
+@c_abi_export("py_func_definition_name")
+def py_func_definition_name(func, name):
+    """NEW ``__module__`` or ``__qualname__`` that ``func``, made from a
+    definition, has until it is given another one, and which it keeps from
+    here on. NULL for any other name or function, or with an exception."""
+    definition = load_ptr(func, _FUNC_DEFINITION_OFFSET)
     if ptr_is_null(definition) != 0:
-        return _func_init_metadata(callable_slot, definition, null(), null())
-    return _func_init_metadata(callable_slot, definition, load_ptr(definition, _CODE_PUBLIC_MODULE), load_ptr(definition, _CODE_QUALNAME))
+        return null()
+    if strcmp(name, cstr("__qualname__")) == 0:
+        text = load_ptr(definition, _CODE_QUALNAME)
+    elif strcmp(name, cstr("__module__")) == 0:
+        text = load_ptr(definition, _CODE_PUBLIC_MODULE)
+    else:
+        return null()
+    value = py_str_new(text, strlen(text))
+    if ptr_is_null(value) == 0 and py_obj_setattr(func, name, value) != 0:
+        py_decref(value)
+        return null()
+    return value
 
 
 @c_abi_export("py_func_init_metadata_names")
-def _func_init_metadata(callable_slot: c_ptr, definition: c_ptr, module_name: c_ptr, qualname: c_ptr) -> int:
+def _func_init_metadata(callable_slot: c_ptr, module_name: c_ptr, qualname: c_ptr) -> int:
     if py_err_occurred() != 0:
         return -1
     if ptr_is_null(callable_slot) != 0 or ptr_is_null(module_name) != 0:
@@ -292,7 +333,6 @@ def _func_init_metadata(callable_slot: c_ptr, definition: c_ptr, module_name: c_
                 cstr("function metadata"), cstr("metadata owner is not a function")
             )
         else:
-            store_ptr(function, _FUNC_DEFINITION_OFFSET, definition)
             status = _func_metadata_set_text(slots, tokens, cstr("__module__"), module_name)
             if status == 0:
                 status = _func_metadata_set_text(slots, tokens, cstr("__qualname__"), qualname)
@@ -301,7 +341,7 @@ def _func_init_metadata(callable_slot: c_ptr, definition: c_ptr, module_name: c_
 
 
 py_func_new_named_raw = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_func_init_metadata_names = extern("py_func_init_metadata_names", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_func_init_metadata_names = extern("py_func_init_metadata_names", (c_ptr, c_ptr, c_ptr), c_int64)
 
 # Fixed construction frame; expression evaluation remains in the caller.
 _FUNC_CONSTRUCTION_CAPTURES_SLOT = 0
@@ -1272,9 +1312,7 @@ def py_func_redefine(func, defaults):
         PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY
         | PY_FLAG_FUNC_ASYNC | PY_FLAG_FUNC_YIELDS)
     atomic_rmw_i32("or", made, PYOBJECTHEADER_FLAGS_OFFSET, roles, "relaxed")
-    if (_func_copy_metadata(made, func, cstr("__module__")) != 0
-            or _func_copy_metadata(made, func, cstr("__qualname__")) != 0
-            or _func_copy_metadata(made, func, cstr("__doc__")) != 0):
+    if _func_copy_metadata(made, func, cstr("__doc__")) != 0:
         py_decref(made)
         return null()
     return made
@@ -1413,9 +1451,13 @@ def py_func_display_name(fn):
                 value = py_dict_get(attrs, key)
                 py_decref(key)
                 if ptr_is_null(value) == 0:
-                    if is_tagged_int(value) == 0 and load_i32(value, 8) == PY_TYPE_STR:
-                        return value
+                    text = py_str_payload(value)
+                    py_incref(text)
                     py_decref(value)
+                    return text
+        named = py_func_definition_name(fn, cstr("__qualname__"))
+        if ptr_is_null(named) == 0:
+            return named
         stored = load_ptr(fn, 72)
         if ptr_is_null(stored) == 0:
             return py_str_new(stored, strlen(stored))
@@ -3702,7 +3744,7 @@ def py_builtin_function_publish_in(candidate, module, name, key):
     mutex = _builtin_function_cache_begin(slots, key)
     if ptr_is_null(mutex) or ptr_is_null(load_ptr(slots, 24)) == 0 or py_err_occurred() != 0:
         return _builtin_value_finish(slots, 24)
-    if py_func_init_metadata_names(ptr_add(slots, 16), null(), module, name) != 0:
+    if py_func_init_metadata_names(ptr_add(slots, 16), module, name) != 0:
         return _builtin_value_finish(slots, 24)
     token: int = pcc_gc_foreign_lease_acquire(ptr_add(slots, 16))
     if token < 0:

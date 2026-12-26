@@ -61,6 +61,7 @@ class MetadataModel(SpecialCallModel):
         exec(compile(ast.Module(body=constants, type_ignores=[]), str(RUNTIME), "exec"), self.ns)
         _functions(RUNTIME, {
             "_func_metadata_close", "_func_metadata_set_text", "_func_init_metadata",
+            "py_func_init_metadata_slots",
         }, self.ns)
 
     def clear_exception(self):
@@ -110,10 +111,7 @@ class MetadataModel(SpecialCallModel):
                 self.clear_exception()
 
     def invoke(self, qualname="Outer.inner"):
-        result = self.ns["_func_init_metadata"](self.source, self.DEFINITION, "provider", qualname)
-        if result == 0:
-            assert self.load(self.function_object, self.ns["_FUNC_DEFINITION_OFFSET"]) == self.DEFINITION
-        return result
+        return self.ns["_func_init_metadata"](self.source, "provider", qualname)
 
     def assert_balanced(self):
         assert not self.registered
@@ -175,3 +173,24 @@ def test_metadata_slots_copy_source_after_registration_can_move_it():
     model.function_object = replacement
     assert model.invoke() == 0
     model.assert_balanced()
+
+
+def test_a_definition_is_recorded_under_one_lease_and_makes_no_name():
+    model = MetadataModel()
+    assert model.ns["py_func_init_metadata_slots"](model.source, model.DEFINITION) == 0
+    assert model.load(model.function_object, model.ns["_FUNC_DEFINITION_OFFSET"]) == model.DEFINITION
+    assert not model.allocations and not model.setter_calls and not model.error
+    model.assert_balanced()
+
+
+@pytest.mark.parametrize("change", ["no definition", "not a function", "earlier exception"])
+def test_a_definition_that_cannot_be_recorded_changes_nothing(change):
+    model = MetadataModel()
+    definition = 0 if change == "no definition" else model.DEFINITION
+    if change == "not a function":
+        model.store(model.source, 0, model.make(model.abi.PY_TYPE_STR))
+    previous = model.fail("earlier exception") if change == "earlier exception" else 0
+    assert model.ns["py_func_init_metadata_slots"](model.source, definition) == -1
+    assert model.error == previous if previous else model.error
+    assert model.load(model.function_object, model.ns["_FUNC_DEFINITION_OFFSET"]) == 0
+    assert not model.registered and model.active() == 0 and model.depth == 0

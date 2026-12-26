@@ -633,12 +633,8 @@ def py_func_from_code(code, defaults, closure, keyword_defaults):
     store_ptr(made, _FUNC_DEFINITION, descriptor)
     store_ptr(made, _FUNC_VECTOR, load_ptr(descriptor, CODE_VECTOR))
     atomic_rmw_i32("or", made, PYOBJECTHEADER_FLAGS_OFFSET, load_i64(descriptor, CODE_ROLES), "relaxed")
-    status: int = _put(made, cstr("__module__"), _text(load_ptr(descriptor, CODE_PUBLIC_MODULE)))
-    status = status | _put(made, cstr("__qualname__"), _text(load_ptr(descriptor, CODE_QUALNAME)))
     doc = load_ptr(descriptor, CODE_DOC)
-    if ptr_is_null(doc) == 0:
-        status = status | py_obj_setattr(made, cstr("__doc__"), doc)
-    if status != 0:
+    if ptr_is_null(doc) == 0 and py_obj_setattr(made, cstr("__doc__"), doc) != 0:
         py_decref(made)
         return null()
     return made

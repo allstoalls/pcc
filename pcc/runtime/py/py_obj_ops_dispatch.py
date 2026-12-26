@@ -476,6 +476,7 @@ py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_func_definition_name = extern("py_func_definition_name", (c_ptr, c_ptr), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_str_ord = extern("py_str_ord", (c_ptr,), c_int64)
 py_str_ord_at_i64 = extern("py_str_ord_at_i64", (c_ptr, c_int64), c_int64)
@@ -6796,6 +6797,9 @@ def _py_obj_getattr_impl(o, name, fallback):
             py_decref(key)
             if ptr_is_null(value) == 0:
                 return value
+        value = py_func_definition_name(o, name)
+        if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+            return value
         if strcmp(name, cstr("__get__")) == 0:
             func_tag: int = _func_type_tag(o)
             if func_tag == -4 or func_tag == -8:
@@ -7841,6 +7845,8 @@ def py_obj_setattr(o, name, v) -> int:
             return py_func_set_code(o, v)
         if load_i8(name, 0) != 95 and _func_type_tag(o) == -4:
             return _no_dict_setattr_error(o, cstr("builtin_function_or_method"), name)
+        if _type_of(v) != PY_TYPE_STR and _func_name_must_be_str(o, name, v) != 0:
+            return -1
         # The attribute dictionary is itself one entry of the member dict.
         if _cstr_is_dunder_dict(name) != 0 or _func_own_member(name) != 0:
             attrs = _func_member_dict(o, 1)
@@ -7929,13 +7935,34 @@ def py_obj_delattr(o, name) -> int:
     return _builtin_attribute_store_error(o, name)
 
 
+def _func_name_must_be_str(o, name, v) -> int:
+    """1 with CPython's TypeError when ``name`` is a name of function ``o``
+    and ``v``, NULL for a delete, is not a str; else 0."""
+    if _cstr_is_dunder_name(name) == 0 and _cstr_is_dunder_qualname(name) == 0:
+        return 0
+    if ptr_is_null(v) == 0 and is_tagged_int(v) == 0 and ptr_is_null(py_str_payload(v)) == 0:
+        return 0
+    if _func_type_tag(o) != PY_TYPE_FUNC:
+        return 0
+    if _cstr_is_dunder_name(name) != 0:
+        py_raise_owned(py_exc_new(3, cstr("__name__ must be set to a string object")))
+    else:
+        py_raise_owned(py_exc_new(3, cstr("__qualname__ must be set to a string object")))
+    return 1
+
+
 def _func_delattr(o, name) -> int:
     """Delete ``name`` from the dict of function ``o`` where
     py_obj_setattr keeps it: CPython's AttributeError when it is not
-    there, and its TypeError for ``__dict__`` itself."""
+    there, and its TypeError for a name and ``__dict__`` itself. A function
+    without ``__module__`` or ``__doc__`` has None for it."""
     if _cstr_is_dunder_dict(name) != 0:
         py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
         return -1
+    if _func_name_must_be_str(o, name, null()) != 0:
+        return -1
+    if _func_type_tag(o) == PY_TYPE_FUNC and (strcmp(name, cstr("__module__")) == 0 or _cstr_is_dunder_doc(name) != 0):
+        return py_obj_setattr(o, name, global_load_ptr("py_None"))
     if py_annotations_name(name) != 0:
         return py_annotations_store(_func_member_dict(o, 1), name, null(), 1)
     if _func_own_member(name) != 0:
