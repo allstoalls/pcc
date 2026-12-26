@@ -185,7 +185,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
     L.keeps_overloads = mod.keeps_overloads
-    L.enter_marker_scope(mod.body, False, None)
+    L.enter_marker_scope(mod)
     if not _is_raw(mod.body):
         L.annotate_module(mod.body)
     for s in mod.body:
@@ -392,24 +392,22 @@ class _Lifter:
         # Yields lifted so far in the current lambda or function body.
         self.yields = 0
 
-    def enter_marker_scope(self, statements, is_class: bool, params) -> None:
-        """Record the names that one scope binds before lifting its body.
-
-        ``statements`` is the raw body of a module, class or function and
-        ``params`` the raw parameters of a function. Annotations lifted
-        while the scope is entered see these bindings.
-        """
+    def enter_marker_scope(self, owner) -> None:
+        """Resolve annotations against all bindings of a raw module, function or class."""
+        is_class = isinstance(owner, pp._ClassDef)
         bindings: dict = {}
         declared: list = []
-        if params is not None:
-            for param in params:
+        if isinstance(owner, pp._FuncDef):
+            for param in owner.params:
                 if param[1]:
                     _bind_marker_name(bindings, param[1], "")
-        scope_bindings(statements, bindings, declared)
+        scope_bindings(owner.body, bindings, declared)
+        for name in owner.expression_bindings:
+            _bind_marker_name(bindings, name, "")
         # The names it declares global; None for the module, whose own are.
-        global_names = None if params is None and not is_class else set()
+        global_names = None if isinstance(owner, pp._Module) else set()
         for name, is_global in declared:
-            if name in bindings:
+            if global_names is not None and name in bindings:
                 bindings.pop(name)
             if is_global and global_names is not None:
                 global_names.add(name)
@@ -717,7 +715,7 @@ class _Lifter:
         decos = tuple(deco_list)
         ret_ty = self._lift_annotation(s.returns) if s.returns is not None else None
         self.function_depth += 1
-        self.enter_marker_scope(s.body, False, s.params)
+        self.enter_marker_scope(s)
         enclosing_walruses = self.generator_walruses
         self.generator_walruses = []
         body = self._lift_stmt_list(s.body)
@@ -861,7 +859,7 @@ class _Lifter:
         decos = tuple(deco_list)
         if self.reads_annotations:
             note_conditional_annotations(s.body, s.line)
-        self.enter_marker_scope(s.body, True, None)
+        self.enter_marker_scope(s)
         if _names_dataclass(deco_list):
             texts = annotation_texts(
                 s.name, s.body, self.dataclass_imports, self, self.module_classes,

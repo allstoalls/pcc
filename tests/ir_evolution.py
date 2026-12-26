@@ -284,6 +284,7 @@ def _python_frontend(lower):
     # Only the pcc markers select a lane; a rebound i64 is Python int.
     _reject(lower, "class Local:\n    i64 = int\ndef f(x: Local.i64) -> Local.i64:\n    return x * 4\n")
     _reject(lower, "i64 = int\ndef f(x: i64) -> i64:\n    return x * 4\n")
+    _reject(lower, "(i64 := int)\ndef f(x: i64) -> i64:\n    return x * 4\n")
 
 
 _FOLD = """declare void @observe(i32)

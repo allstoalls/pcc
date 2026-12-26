@@ -1442,7 +1442,7 @@ def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):
 
     out = []
     # Annotations in the body see the function's bindings, as in the full lift.
-    lifter.enter_marker_scope(raw_func.body, False, raw_func.params)
+    lifter.enter_marker_scope(raw_func)
     for raw_stmt in raw_func.body:
         raw_type = type(raw_stmt)
         if raw_type is _PPExpr and type(raw_stmt.expr) is _PPStr and not out:
@@ -1503,7 +1503,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     lifter = _ClosedWorldLifter(filename)
     # Signatures resolve machine-lane markers through the same bindings as
     # the full lift (py_lift._Lifter.marker_binding), so the exports agree.
-    lifter.enter_marker_scope(raw_mod.body, False, None)
+    lifter.enter_marker_scope(raw_mod)
     body = []
     docstring = None
     for raw_stmt in raw_mod.body:
@@ -1548,7 +1548,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
         decorators = []
         for dec in raw_stmt.decorators:
             decorators.append(lifter.lift_expr(dec))
-        lifter.enter_marker_scope(raw_stmt.body, True, None)
+        lifter.enter_marker_scope(raw_stmt)
         if _names_dataclass(decorators):
             lifter.dataclass_scopes.append(len(lifter.marker_scopes))
         for raw_body_stmt in raw_stmt.body:

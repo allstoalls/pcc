@@ -151,6 +151,9 @@ class _Module:
     # Whether it names get_overloads or clear_overloads: then its functions
     # decorated with typing.overload are defined and registered.
     keeps_overloads: bool = False
+    # Names bound by assignment expressions in this scope, including ones
+    # inside comprehensions. Signature-only consumers do not visit expressions.
+    expression_bindings: tuple = ()
 
 
 @dataclass
@@ -281,6 +284,7 @@ class _FuncDef:
     returns: object = None
     is_async: bool = False
     type_params: list = None
+    expression_bindings: tuple = ()
 
 
 @dataclass
@@ -388,6 +392,7 @@ class _ClassDef:
     col: int = -1
     end_line: int = 0
     end_col: int = 0
+    expression_bindings: tuple = ()
 
 
 @dataclass
@@ -824,6 +829,7 @@ class Parser:
         self.source = src
         self.type_parameters = False
         self.template_strings = False
+        self._expression_bindings: list = []
         # Whether another module of the program reads this one's annotations.
         self.keeps_annotations = False
         lexer = Lexer(src, filename)
@@ -981,7 +987,19 @@ class Parser:
             level = 2 if reads else 1
         overloads = "get_overloads" in self.source or "clear_overloads" in self.source
         return _Module(body=stmts, type_parameters=level, reads_annotations=reads,
-                       template_strings=self.template_strings, keeps_overloads=overloads)
+                       template_strings=self.template_strings, keeps_overloads=overloads,
+                       expression_bindings=tuple(self._expression_bindings))
+
+    def _parse_scope_block(self):
+        # Defaults, decorators and class bases have already been parsed in
+        # the enclosing scope. Ordinary suites keep their enclosing owner.
+        outer = self._expression_bindings
+        self._expression_bindings = []
+        try:
+            body = self._parse_block()
+            return body, tuple(self._expression_bindings)
+        finally:
+            self._expression_bindings = outer
 
     # --------------------------------------------------- statements
 
@@ -1768,6 +1786,7 @@ class Parser:
 
     def _match_store(self, name: str, value: object, line: int) -> _Assign:
         """``name := value``."""
+        self._expression_bindings.append(name)
         return _Assign(target=_Name(name, line), value=value, annotation="walrus", line=line)
 
     def _match_bind(self, name: str, value: object, line: int) -> _BoolOp:
@@ -2383,7 +2402,7 @@ class Parser:
                 self._check_arguments(bases, kw.line)
             self._expect(TK_OP, ")")
         self._expect(TK_OP, ":")
-        body = self._parse_block()
+        body, expression_bindings = self._parse_scope_block()
         _clean_leading_docstring(body)
         last = self.pos - 1
         while self.tokens[last].kind in (TK_NEWLINE, TK_INDENT, TK_DEDENT):
@@ -2391,6 +2410,7 @@ class Parser:
         return self._pos_tokens(_ClassDef(
             name=name, bases=bases, body=body, decorators=list(decorators), line=kw.line,
             type_params=type_params,
+            expression_bindings=expression_bindings,
         ), start, last)
 
     def _parse_type_parameters(self) -> list:
@@ -2500,7 +2520,7 @@ class Parser:
             phase = "colon"
             self._expect(TK_OP, ":")
             phase = "body"
-            body = self._parse_block()
+            body, expression_bindings = self._parse_scope_block()
             _clean_leading_docstring(body)
             phase = "construct"
             line = kw.line
@@ -2518,6 +2538,7 @@ class Parser:
                 returns=returns,
                 is_async=is_async,
                 type_params=type_params,
+                expression_bindings=expression_bindings,
             )
         except Exception as ex:
             raise ParseError(
@@ -2775,6 +2796,7 @@ class Parser:
             self._require_named_expression_place(t)
             target_tok = self._advance()
             self._advance()  # ':='
+            self._expression_bindings.append(target_tok.text)
             val = self._parse_expr()
             # Model as an _Assign so the lowering stage can see it
             # as both an expression and a binding.
@@ -2854,7 +2876,12 @@ class Parser:
         self._mark_parameter_kinds(params, kw.line)
         self._note_builtin_parameters(params)
         self._expect(TK_OP, ":")
-        body = self._parse_expr()
+        outer = self._expression_bindings
+        self._expression_bindings = []
+        try:
+            body = self._parse_expr()
+        finally:
+            self._expression_bindings = outer
         return _Lambda(params=params, body=body, line=kw.line)
 
     def _parse_yield_expr(self):
@@ -3169,6 +3196,7 @@ class Parser:
             # end the expression.
             expr_text = "(" + expr_text + ")"
         parser = Parser(expr_text, self.filename)
+        parser._expression_bindings = self._expression_bindings
         parser._track_positions = False
         # Use explicit unbound calls for the nested parser. In self-hosted
         # pcc-py, a fresh local Parser alias can lose method-dispatch metadata

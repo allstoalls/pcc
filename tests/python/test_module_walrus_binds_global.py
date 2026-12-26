@@ -61,11 +61,19 @@ PROGRAM = textwrap.dedent('''\
     while (n := n + 1) < 3:
         pass
     print(n)
+    (i64 := int)
+
+
+    def scale(x: i64) -> i64:
+        return x * 4
+
+
+    print(scale(1 << 62))
     print("MODULE_WALRUS_OK")
 ''')
 
 EXPECTED = (
-    "in 7\n7\n[10, 10]\n10\nwalrus 2\n[2, 4, 6] 6 6\n3\nMODULE_WALRUS_OK\n"
+    "in 7\n7\n[10, 10]\n10\nwalrus 2\n[2, 4, 6] 6 6\n3\n18446744073709551616\nMODULE_WALRUS_OK\n"
 )
 
 

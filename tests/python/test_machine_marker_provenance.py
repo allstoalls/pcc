@@ -79,6 +79,69 @@ def test_rebound_marker_names_are_not_machine_lanes(source):
     assert not set(arguments + [result]) & set(RAW), (arguments, result)
 
 
+@pytest.mark.parametrize("prefix", [
+    "(i64 := int)",
+    "global i64\n(i64 := int)",
+    "if (i64 := int):\n    pass",
+    "from pcc import i64\nvalue = (i64 := int)",
+    "items = [(i64 := int) for _ in (0,)]",
+    "text = f'{(i64 := int)}'",
+    "def g(x=(i64 := int)): pass",
+    "g = lambda x=(i64 := int): x",
+])
+def test_assignment_expression_binds_the_annotation_in_both_frontends(prefix):
+    from pcc.frontends.python.pipeline_closed_world import _closed_world_shallow_lift_module
+
+    source = prefix + "\ndef f(x: i64) -> i64:\n    return x * 4\n"
+    namespace = {}
+    exec(compile(source, "provenance.py", "exec", dont_inherit=True), namespace)
+    assert namespace["f"].__annotations__["x"] is int
+    assert namespace["f"](1 << 62) == 1 << 64
+    full = parse_and_lift(source, "provenance.py", "provenance")
+    shallow = _closed_world_shallow_lift_module(
+        py_parse.parse(source, filename="provenance.py"), "provenance.py", "provenance",
+    )
+    for module in (full, shallow):
+        arguments, result = _types(_function(module.body, "f"))
+        assert not set(arguments + [result]) & set(RAW)
+
+
+@pytest.mark.parametrize("prefix", [
+    "g = lambda: (i64 := int)",
+    "def g(): return (i64 := int)",
+    "class C: (i64 := int)",
+])
+def test_inner_assignment_expression_does_not_shadow_an_outer_lane(prefix):
+    source = "from pcc import i64\n" + prefix + "\ndef f(x: i64) -> i64:\n    return x\n"
+    assert _signature(source) == (["pcc.i64"], "pcc.i64")
+
+
+@pytest.mark.parametrize("source", [
+    "def g():\n    (u64 := int)\n    def f(x: u64) -> u64: return x\n    return f\n",
+    "class C:\n    (i64 := int)\n    def f(x: i64) -> i64: return x\n",
+    "from pcc import i64 as lane\n(lane := int)\ndef f(x: lane) -> lane: return x\n",
+    "import pcc as p\n(p := object())\ndef f(x: p.i64) -> p.i64: return x\n",
+])
+def test_assignment_expressions_shadow_local_and_imported_lanes(source):
+    arguments, result = _signature(source)
+    assert not set(arguments + [result]) & set(RAW)
+
+
+def test_walrus_shadowing_keeps_python_call_and_return_abi(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = "(i64 := int)\ndef f(x: i64) -> i64:\n    return x * 4\nprint(f(1 << 62))\n"
+    path = tmp_path / "precision.py"
+    path.write_text(source)
+    out = tmp_path / "precision.ll"
+    compile_python(str(path), str(out), emit_llvm_only=True, backend="self", ir_scaffold_mode="on")
+    text = out.read_text()
+    assert "define external ptr @user_precision_f(ptr " in text
+    assert "call i64 (i64) @user_precision_f" not in text
+    with pytest.raises(ProjectionError):
+        project_module_function(infer_module(parse_and_lift(source, str(path), "precision")), "f")
+
+
 def test_nested_annotations_follow_the_same_binding():
     source = (
         "from typing import Optional\nclass Local:\n    i64 = int\n"
