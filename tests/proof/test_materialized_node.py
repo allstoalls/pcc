@@ -21,6 +21,12 @@ def test_actual_materialize_one_projection():
 @pytest.mark.parametrize("rebinding", [
     "_NODE_NEXT = 24",
     "_NODE_PREV += 8",
+    "def f(x=(lambda y=(_NODE_NEXT := 24): y)):\n    pass",
+    "@(_NODE_NEXT := lambda x: x)\ndef f():\n    pass",
+    "def f():\n    global _NODE_NEXT\n    def inner(x=(_NODE_NEXT := 24)):\n        pass\nf()",
+    "def f():\n    global _NODE_PREV\n    from offsets import slot as _NODE_PREV",
+    "def f():\n    global _NODE_PREV\n    def _NODE_PREV():\n        pass",
+    "values = [(_NODE_PREV := i) for i in range(2)]",
     "if True:\n    _NODE_GC_REFS = 16",
     "from offsets import reach as _NODE_REACHABLE",
     "del _NODE_SHARD",

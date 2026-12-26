@@ -67,6 +67,49 @@ def project(node, name, copy_failure, *, copy_success=False):
     return node
 
 
+def _scope_nodes(scope):
+    """Visit expressions evaluated in this scope, including definition headers."""
+    pending = list(scope.body)
+    while pending:
+        node = pending.pop()
+        yield node
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            # The statements in the body run in a different namespace. Defaults,
+            # decorators and class bases can write to the enclosing namespace.
+            pending.extend(child for child in ast.iter_child_nodes(node)
+                           if not isinstance(child, ast.stmt))
+        elif isinstance(node, ast.Lambda):
+            pending.append(node.args)
+        elif isinstance(node, ast.comprehension):
+            # Iteration variables are local. A named expression in the
+            # result or filter binds in the containing scope.
+            pending.append(node.iter)
+            pending.extend(node.ifs)
+        else:
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _node_bindings(node, tree, names):
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if node.name in names:
+            direct = isinstance(node, ast.FunctionDef) and node in tree.body
+            yield node.name, ('function' if direct else 'other', node.name)
+    elif isinstance(node, ast.ImportFrom):
+        for name in node.names:
+            if name.name == '*':
+                raise ValueError('unsupported root transfer wildcard import')
+            yield name.asname or name.name, (node.module if not node.level else None, name.name)
+    elif isinstance(node, ast.Import):
+        for name in node.names:
+            yield name.asname or name.name.split('.')[0], ('other', name.name)
+    elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        yield node.id, ('other' if isinstance(node.ctx, ast.Store) else 'delete', node.id)
+    elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+        yield node.name, ('capture', node.name)
+    elif isinstance(node, ast.MatchMapping):
+        yield node.rest, ('capture', node.rest)
+
+
 def validate_bindings(tree, expected=None):
     # The shared extractor assigns meaning to these primitive names. Refuse
     # aliases/rebindings instead of interpreting a different implementation.
@@ -78,32 +121,25 @@ def validate_bindings(tree, expected=None):
         expected['pcc_gc_root_move'] = ('function', 'pcc_gc_root_move')
         expected['pcc_gc_root_copy_local'] = ('function', 'pcc_gc_root_copy_local')
     seen = {name: [] for name in expected}
-    for statement in tree.body:
-        if isinstance(statement, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)):
-            if statement.name in seen:
-                seen[statement.name].append(('function' if isinstance(statement, ast.FunctionDef) else 'other', statement.name))
-            continue
-        for node in ast.walk(statement):
-            if isinstance(node, ast.ImportFrom):
-                for name in node.names:
-                    if name.name == '*':
-                        raise ValueError('unsupported root transfer wildcard import')
-                    key = name.asname or name.name
-                    if key in seen:
-                        seen[key].append((node.module if not node.level else None, name.name))
-            elif isinstance(node, ast.Import):
-                for name in node.names:
-                    key = name.asname or name.name.split('.')[0]
-                    if key in seen:
-                        seen[key].append(('other', name.name))
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and node.id in seen:
-                seen[node.id].append(('other' if isinstance(node.ctx, ast.Store) else 'delete', node.id))
-            elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name in seen:
-                seen[node.name].append(('capture', node.name))
-            elif isinstance(node, ast.MatchMapping) and node.rest in seen:
-                seen[node.rest].append(('capture', node.rest))
-            elif isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef)) and node.name in seen:
-                seen[node.name].append(('other', node.name))
+    scopes = [tree]
+    while scopes:
+        scope = scopes.pop()
+        declared = set()
+        written = set()
+        for node in _scope_nodes(scope):
+            if isinstance(node, ast.Global):
+                declared.update(node.names)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                scopes.append(node)
+            for key, binding in _node_bindings(node, tree, seen):
+                if key not in seen:
+                    continue
+                if scope is tree:
+                    seen[key].append(binding)
+                else:
+                    written.add(key)
+        if scope is not tree and written.intersection(declared):
+            raise ValueError('unsupported root transfer primitive binding')
     if any(seen[name] != [binding] for name, binding in expected.items()):
         raise ValueError('unsupported root transfer primitive binding')
 
