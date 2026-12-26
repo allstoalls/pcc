@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -295,9 +296,14 @@ extern int64_t pcc_thread_graph_lock_depth(void);
 extern int32_t pcc_sole_thread;
 
 int main(int argc, char **argv) {
-    if (argc != 3) return 1;
-    /* What the process says before it starts another thread. */
-    if (argv[2][0] == 'm') pcc_sole_thread = -1;
+    if (argc != 2) return 1;
+    /* Check the real entry separately. Each control starts a fresh process
+       and sets the word before creating the list or starting any thread. */
+    int32_t initial = pcc_sole_thread;
+    if (argv[1][0] == 'm') pcc_sole_thread = -1;
+    else if (argv[1][0] == 'a') pcc_sole_thread = 1;
+    else if (argv[1][0] == 'u') pcc_sole_thread = 0;
+    else if (argv[1][0] != 's') return 2;
     PyObject *list = py_list_new(0);
     if (!list) return 3;
     pcc_list_lock(list);
@@ -306,7 +312,7 @@ int main(int argc, char **argv) {
     pcc_list_unlock(list);
     if (pcc_thread_no_park_depth() != 0 || pcc_thread_graph_lock_depth() != 0) return 4;
     py_decref(list);
-    printf("%lld %lld\n", (long long)held, (long long)depth);
+    printf("%d %d %lld %lld\n", (int)initial, (int)pcc_sole_thread, (long long)held, (long long)depth);
     return 0;
 }
 """
@@ -318,17 +324,15 @@ def test_list_lock_is_the_container_lock_without_the_probe(tmp_path, pcc_runtime
     source.write_text(C_PROGRAM, encoding="utf-8")
     binary = tmp_path / "list_lock_mode"
     compile_owned_c_with_runtime(source, binary, runtime_archive=Path(pcc_runtime_archive))
-    # GC0 and the count-free GC1-GC4 (pcc_gc_fix_backend sets
-    # pcc_gc_nonmoving_count_free for every tracing collector) lock lists
-    # themselves.
-    cases = [(backend, "0", "more", "1 0\n") for backend in (0,)]
-    # The only thread of a process locks nothing.
-    cases.extend((backend, "0", "alone", "0 0\n") for backend in (0,))
-    # The provenance probe's checked lease path takes the graph lock inside
-    # a transaction, so probed lists keep the graph lock on every collector.
-    cases.extend((backend, "1", threads, "1 1\n") for backend in (0,) for threads in ("more", "alone"))
-    for backend, probe, threads, expected in cases:
-        ran = subprocess.run([str(binary), str(backend), threads], capture_output=True, text=True, timeout=60,
-                             env=dict(os.environ, PATH="/nonexistent",
-                                      PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), (backend, probe, threads)
+    # Only the owned Linux entry certifies that a second thread has never
+    # existed. Unknown (0) must retain the lock, just like multiple (-1).
+    initial = 1 if sys.platform.startswith("linux") else 0
+    for state, word in (("startup", initial), ("unknown", 0), ("alone", 1), ("more", -1)):
+        for probe in ("0", "1"):
+            # The provenance probe takes the graph lock even with one thread.
+            held = 0 if word == 1 and probe == "0" else 1
+            expected = f"{initial} {word} {held} {probe}\n"
+            ran = subprocess.run([str(binary), state], capture_output=True, text=True, timeout=60,
+                                 env=dict(os.environ, PATH="/nonexistent",
+                                          PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe))
+            assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), (probe, state)
