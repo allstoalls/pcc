@@ -130,6 +130,7 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_gc_state",
     "freestanding_runtime_traps",
     "freestanding_process_main",
+    "freestanding_process_threads",
     "freestanding_linux_static_loader",
 )
 def _optional_find_library(name):
