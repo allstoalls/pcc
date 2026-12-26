@@ -44,8 +44,6 @@ def emit_c_object(unit, include, output, target, defines):
         raise ValueError("the locked yyjson dependency requires the owned x86_64 Linux object target")
     if os.environ.get("PCC_SELF_OBJ") not in (None, "", "pcc"):
         raise ValueError("external C object emitters are not allowed in the source frontier")
-    if os.environ.get("PCC_USE_PLY_C_PARSER") == "1":
-        raise ValueError("the source frontier requires the owned C parser")
     if output.exists() or output.is_symlink():
         raise ValueError("dependency compiler requires a fresh object output")
     evaluator = CEvaluator(backend="self", target_triple=target)

@@ -49,6 +49,8 @@ def test_original_dependency_executes_through_its_pinned_c_abi(tmp_path,monkeypa
     _,all_files=load_inputs()
     files={key:all_files[key] for key in (C_UNIT,"include/yyjson/yyjson.h")}
     snapshot=tmp_path/"source";materialize_snapshot(snapshot,files)
+    # A retired parser selector must not alter or reject the owned C route.
+    monkeypatch.setenv("PCC_USE_PLY_C_PARSER", "1")
     with monkeypatch.context() as owned:
         owned.setattr(subprocess,"Popen",lambda *a,**k:pytest.fail("owned compile/link ran an external process"))
         record=emit_dependency(tmp_path,snapshot,files,unit_name=C_UNIT,target=TARGET,defines=DEFINES)

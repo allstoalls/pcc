@@ -169,14 +169,14 @@ def run_ci(root, fixture, script, initial_report, worker, argv=None, *, bounded_
     environment.update(
         PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE="1",
         PCC_SOURCE_ROOT=str(root), PCC_REPO_ROOT=str(root),
-        PCC_USE_PLY_C_PARSER="0", PCC_SOURCE_FRONTIER_WORKER="1",
+        PCC_SOURCE_FRONTIER_WORKER="1",
     )
     guarded = guarded_command(guard, command)
     save(output / "invocation.json", {
         "command": guarded, "cwd": str(root),
         "environment_overrides": {key: environment[key] for key in (
             "PYTHONPATH", "PYTHONDONTWRITEBYTECODE", "PCC_SOURCE_ROOT",
-            "PCC_REPO_ROOT", "PCC_USE_PLY_C_PARSER", "PCC_SOURCE_FRONTIER_WORKER",
+            "PCC_REPO_ROOT", "PCC_SOURCE_FRONTIER_WORKER",
         )},
     })
     try:

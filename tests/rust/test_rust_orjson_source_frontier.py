@@ -442,9 +442,15 @@ def test_shared_guard_keeps_strict_projects_red_and_bounded_jobs_fail_closed(
 
     output = tmp_path / "output"
     monkeypatch.setenv("CI", "true")  # simulated parent environment, subprocess stub below
+    monkeypatch.setenv("PCC_USE_PLY_C_PARSER", "1")
     monkeypatch.setattr(support.shutil, "disk_usage", lambda _: SimpleNamespace(free=2 * RSS_BYTES))
     monkeypatch.setattr(ci_validation_run, "guarded_command", lambda guard, command: command)
     def fake_guard(*args, **kwargs):
+        # Inherited retired settings are inert; not an override or gate.
+        assert kwargs["env"]["PCC_USE_PLY_C_PARSER"] == "1"
+        invocation = json.loads((output / "invocation.json").read_text())
+        assert "PCC_USE_PLY_C_PARSER" not in invocation["environment_overrides"]
+        assert invocation["environment_overrides"]["PCC_SOURCE_FRONTIER_WORKER"] == "1"
         support.save(output / "frontier.json", {"terminal": True})
         support.save(output / "guard/result.json", {
             "status": guard_status, "timeout_s": 90, "max_tree_rss_bytes": RSS_BYTES,
