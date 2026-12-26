@@ -125,3 +125,65 @@ def test_finalizers_taking_a_parked_threads_lock_finish_on_every_backend(tmp_pat
             # A tracing collector may keep a few behind conservative roots;
             # no finalizer runs twice.
             assert made - 64 <= freed <= made, (backend, run.stdout)
+
+
+#: Each thread makes cycles with finalizers as fast as it can, so a thread is
+#: often waiting to collect while another collection runs its finalizers.
+CROWDED = '''import gc
+import threading
+
+finalized = []
+
+class Node:
+    def __init__(self, name):
+        self.name = name
+        self.peer = None
+    def __del__(self):
+        finalized.append(self.name)
+
+class Plain:
+    def __init__(self):
+        self.peer = None
+
+def churn(tid):
+    for k in range(10000):
+        a = Plain()
+        b = Plain()
+        a.peer = b
+        b.peer = a
+        c = Node(tid * 1000000 + 2 * k)
+        d = Node(tid * 1000000 + 2 * k + 1)
+        c.peer = d
+        d.peer = c
+
+threads = [threading.Thread(target=churn, args=(tid,)) for tid in range(1, 4)]
+for t in threads:
+    t.start()
+churn(0)
+for t in threads:
+    t.join()
+gc.collect()
+gc.collect()
+print(len(finalized), len(set(finalized)), min(finalized), max(finalized))
+'''
+
+
+def test_a_thread_does_not_collect_while_another_runs_finalizers(tmp_path):
+    """The second collection freed the batch of the first, and the program
+    ended with SIGSEGV or a corrupted heap. pcc/proof/collection_entry.py
+    proves that two collections never overlap."""
+    src = tmp_path / "crowded.py"
+    src.write_text(CROWDED, encoding="utf-8")
+    expected = subprocess.run(
+        [sys.executable, str(src)], text=True, capture_output=True, timeout=120, env=_env()
+    )
+    assert expected.returncode == 0, expected.stderr
+    exe = tmp_path / "crowded.bin"
+    built = subprocess.run(
+        [sys.executable, "-m", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe)],
+        text=True, capture_output=True, timeout=600, env=_env(),
+    )
+    assert built.returncode == 0, built.stderr
+    for _ in range(5):
+        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=90, env=_env())
+        assert (run.returncode, run.stdout) == (0, expected.stdout), run.stderr

@@ -1200,6 +1200,25 @@ Not proved about the source here: the pass that visits the references, the
 writing of the pieces and the handover. A node is a block of its own in the
 model, while in the runtime many nodes share a block.
 
+#### One collection at a time
+
+[The heap's machine](../../pcc/proof/heap_safety.py) begins a collection only
+when none runs. GC0 lets the world run while its finalizers do, so another
+thread can stop the world in the middle of a collection.
+[`one_at_a_time`](../../pcc/proof/collection_entry.py) says that in every run
+two threads that are inside a collection are the same thread, and
+`the_batch_is_kept` that nobody judges or frees while another thread's
+finalizers run.
+
+The runtime asked whether a collection runs before it stopped the world, and
+not after. With that source `after_enter` has no proof: a thread that asked
+before the first collection began got its stop while the finalizers ran, and
+freed the batch of the first. A program with two threads and cycles with
+`__del__` crashed. `_collect` asks again after its stop now, as the stops of
+the full collection do. [The translator](../../pcc/proof/extract_collection_entry.py)
+reads that answer from the source, and checks that the word is written only in
+a stop and by nobody else.
+
 #### Shorter ways to count, track and free
 
 Some hot paths of the runtime leave out a count, a lookup or a call. Each needs

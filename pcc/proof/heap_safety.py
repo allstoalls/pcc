@@ -13,7 +13,9 @@ owner or a borrowed root still has its storage.
 
 The moves are atomic here. That the runtime makes them so, with its locks,
 atomic counts and stops, is an obligation outside this proof, and so is that
-the collector's slot visitors report every strong reference.
+the collector's slot visitors report every strong reference. That a second
+collection does not begin while the first runs is proved in
+``collection_entry.py``.
 """
 from __future__ import annotations
 

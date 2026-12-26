@@ -16,6 +16,9 @@ These functions are the loops of ``_collect``. This is the rest of it:
         while stw != 0:
             pcc_thread_safepoint()
             stw = pcc_stop_the_world()
+        if load_i32(collecting_slot, 0) != 0:
+            pcc_resume_world()
+            return 0
         collection_stw_start: i64 = pcc_platform_monotonic_us()
         pcc_gc_reclaim_retired_index_tables()
         pcc_gc_default_table_lock()

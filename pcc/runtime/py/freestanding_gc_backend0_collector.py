@@ -582,6 +582,12 @@ def _collect(pairs, candidate_count: i64) -> i64:
     while stw != 0:
         pcc_thread_safepoint()
         stw = pcc_stop_the_world()
+    if load_i32(collecting_slot, 0) != 0:
+        # This thread asked for the stop while another collection had the
+        # world stopped, and got it where that one lets its finalizers run.
+        # The table and its batch belong to that collection until it ends.
+        pcc_resume_world()
+        return 0
     collection_stw_start: i64 = pcc_platform_monotonic_us()
     pcc_gc_reclaim_retired_index_tables()
     pcc_gc_default_table_lock()
