@@ -166,6 +166,8 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
 - `projects/fallible-streaming-iterator-0.1.9`, `projects/orjson-3.13.0`,
   `projects/orjson-3.13.0-build-sources`, `projects/uv-0.13.7`: Rust frontend
   suite in `tests/rust/`.
+- `projects/java-annotation-metadata-pinned`: pinned JDK, API Guardian and JUnit
+  annotation sources checked by `scripts/ci_java_annotation_inputs.py`.
 - `projects/openjdk-jdk8u512-ga`, `projects/commons-numbers-1.2`,
   `projects/zxing-3.5.4`: Java source frontend suite in `tests/java/`.
 - `projects/spark-4.3.0`: Apache Spark, read by

@@ -35,7 +35,7 @@ def _collected(directory, hook, *names):
         (group / name).write_text("def test_first(): pass\ndef test_second(): pass\n", encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "counter", "--collect-only", "-q", "-p", "no:cacheprovider", *names],
-        cwd=directory, env={"PYTHONPATH": str(directory), "PATH": ""}, capture_output=True, text=True,
+        cwd=directory, env={"PYTHONPATH": str(directory), "PATH": ""}, capture_output=True, text=True, timeout=30,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     lines = done.stdout.splitlines()

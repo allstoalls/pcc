@@ -8,6 +8,7 @@ repository build products to force a rebuild.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import os
 import re
@@ -64,8 +65,43 @@ _NESTED_PYTEST_STRATEGIES = {
     # A two-file temporary corpus that never invokes a PCC compiler, runtime
     # builder or probe; each inner run is bounded by timeout=60.
     "tests/test_ci_pytest_markers.py": "test_complete_marker_entry_real_six_worker_execution",
+    # Generated temporary collection-only corpus, no compiler.
+    "tests/test_directory_collection.py": '"--collect-only"',
+    # Temporary failing/skip/collection-error fixtures for the CI observer.
+    "tests/test_ci_failed_tests.py": "test_failed_tests_of_a_real_run",
+    # Generated two-test files, two xdist workers, no compiler invocations.
+    "tests/test_ci_marker_numeric_progress.py": "test_real_harmless_xdist_uses_same_selection_with_or_without_checkpoint",
+    # One synthetic compiler exception in an isolated test file, no compiler.
+    "tests/cpp/test_cpp_projects.py": "test_cpp_project_compiler_diagnostic_note_reaches_live_and_junit",
 }
 _NESTED_PYTEST_ARGV = re.compile(r"""["']-m["'],\s*["']pytest["']""")
+# Exact direct subprocess.run budgets for the newly audited temporary corpora.
+_DIRECT_NESTED_PYTEST_TIMEOUTS = {
+    "tests/test_directory_collection.py": 30,
+    "tests/test_ci_failed_tests.py": 120,
+    "tests/test_ci_marker_numeric_progress.py": 30,
+    "tests/cpp/test_cpp_projects.py": 30,
+}
+
+
+def _direct_pytest_timeouts(source):
+    timeouts = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        if not (isinstance(node.func, ast.Attribute) and node.func.attr == "run"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"):
+            continue
+        argv = node.args[0]
+        if not isinstance(argv, (ast.List, ast.Tuple)):
+            continue
+        values = [item.value if isinstance(item, ast.Constant) else None for item in argv.elts]
+        if not any(values[i:i+2] == ["-m", "pytest"] for i in range(len(values) - 1)):
+            continue
+        timeout = next((kw.value for kw in node.keywords if kw.arg == "timeout"), None)
+        timeouts.append(timeout.value if isinstance(timeout, ast.Constant) else None)
+    return timeouts
+
 
 
 def _pcc_gate_test_item(*markers, nodeid="probe"):
@@ -220,6 +256,8 @@ def test_nested_pytest_invocations_are_finite_and_audited():
     for relative, marker in _NESTED_PYTEST_STRATEGIES.items():
         source = (ROOT / relative).read_text(encoding="utf-8")
         assert marker in source, f"{relative} lost audited strategy {marker!r}"
+    for relative, seconds in _DIRECT_NESTED_PYTEST_TIMEOUTS.items():
+        assert _direct_pytest_timeouts((ROOT / relative).read_text(encoding="utf-8")) == [seconds]
 
 
 def test_l1_codegen_static_method_table_matches_host_contract():
