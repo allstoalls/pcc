@@ -1,0 +1,101 @@
+"""Build and run NumPy's vendored Meson scalar CPU renderer with the selected PCC."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from scripts.bootstrap_parity import native_environment
+from scripts.numpy_private_config_plan import plan
+from scripts.numpy_source_config import MESON_ROOT, STOCK_RENDER, sha
+from scripts.numpy_source_frontier import MANIFEST, digest
+from scripts.numpy_source_private_config import CPU_TEMPLATE
+from scripts.verify_nolibpython import check_native_linkage
+
+ROOT = Path(__file__).resolve().parents[1]
+CPU_HEADER = "npy_cpu_dispatch_config.h"
+# Isolated stock renderer over the pinned template with empty feature lists.
+# The integration test also independently regenerates the reference bytes.
+CPU_SHA256 = "3ce3d22145ea1e2cb32afd83814b37ef9d51c7d8c253ebf2bd2c059db5aca7f1"
+
+
+def _run(argv, work, env, label, timeout):
+    with (work / (label + ".stdout")).open("xb") as stdout, (
+        work / (label + ".stderr")
+    ).open("xb") as stderr:
+        result = subprocess.run(argv, cwd=work, env=env, stdout=stdout, stderr=stderr, timeout=timeout)
+    if result.returncode:
+        detail = (work / (label + ".stderr")).read_text(errors="replace")
+        raise RuntimeError(f"Meson renderer {label} failed ({result.returncode}) in {work}\n{detail[-2000:]}")
+
+
+def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=None):
+    """Return verified bytes and their provenance. Never invoke a reference renderer."""
+    source = source.resolve(strict=True)
+    work = work.resolve()
+    work.mkdir()
+    manifest = json.loads(MANIFEST.read_text())
+    proof = plan(source, manifest)
+    values = json.dumps(proof["cpu_values"], sort_keys=True).encode()
+    inputs = work / "values.json"
+    inputs.write_bytes(values)
+    driver = work / "render.py"
+    driver.write_bytes(STOCK_RENDER.encode())
+    renderer = work / ("render.exe" if os.name == "nt" else "render")
+    meson = source / MESON_ROOT
+    output = work / CPU_HEADER
+
+    env = native_environment(
+        {name: os.environ[name] for name in ("LC_ALL", "LANG", "SYSTEMROOT") if name in os.environ},
+        work,
+    )
+    env.update(HOME=str(work), TMPDIR=str(work), TEMP=str(work), TMP=str(work))
+    build = dict(env, PCC_NO_AUTO_PCC1="1", PYTHONDONTWRITEBYTECODE="1",
+                 PCC_SOURCE_ROOT=str(ROOT), PCC_REPO_ROOT=str(ROOT), PCC_PACKAGE_SITE=str(meson),
+                 PCC_PY_FRONTEND_IR_CACHE_DIR=str(work / "ir"),
+                 PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(work / "objects"))
+    archive = archive or os.environ.get("PCC_RUNTIME_ARCHIVE")
+    if archive:
+        archive = Path(archive).resolve(strict=True)
+        build["PCC_RUNTIME_ARCHIVE"] = str(archive)
+    runtime_hash = digest(archive) if archive else None
+    if compiler:
+        compiler = Path(compiler).resolve(strict=True)
+        check_native_linkage(compiler)
+        command = [str(compiler)]
+        compiler_hash = digest(compiler)
+    else:
+        command = [sys.executable, "-S", "-m", "pcc"]
+        build["PYTHONPATH"] = str(ROOT)
+        compiler_hash = None
+    _run([*command, "--backend=self", "--no-cache", str(driver), "-o", str(renderer)],
+         work, build, "build", 1500)
+    if renderer.is_symlink() or not renderer.is_file() or output.exists() or output.is_symlink():
+        raise ValueError("expected a fresh Meson renderer and no pre-rendered CPU header")
+    libraries = check_native_linkage(renderer)
+    renderer_hash = digest(renderer)
+    _run([str(renderer), str(meson), str(source / CPU_TEMPLATE), str(output), str(inputs)],
+         work, env, "run", 60)
+    if (driver.read_bytes() != STOCK_RENDER.encode() or inputs.read_bytes() != values
+            or digest(renderer) != renderer_hash or (compiler and digest(compiler) != compiler_hash)
+            or (archive and digest(archive) != runtime_hash) or plan(source, manifest) != proof):
+        raise ValueError("Meson renderer or its inputs changed during configuration")
+    if output.is_symlink() or not output.is_file():
+        raise ValueError("Meson renderer did not emit a regular CPU header")
+    data = output.read_bytes()
+    if sha(data) != CPU_SHA256:
+        raise ValueError(f"scalar CPU header differs from pinned stock output: {sha(data)}")
+    return data, {
+        "owner": "pcc1" if compiler else "pcc0",
+        "compiler_sha256": compiler_hash,
+        "runtime_sha256": runtime_hash,
+        "source_sha256": proof["source_sha256"],
+        "driver_sha256": sha(STOCK_RENDER.encode()),
+        "values_sha256": sha(values),
+        "renderer_sha256": renderer_hash,
+        "libraries": libraries,
+        "header_sha256": sha(data),
+    }
