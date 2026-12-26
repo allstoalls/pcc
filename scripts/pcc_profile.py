@@ -3,7 +3,7 @@
 
 Why this exists
 ---------------
-pcc1 carries ~14k text symbols, so function-level attribution needs no DWARF.
+The native PCC compiler carries its text symbols, so attribution needs no DWARF.
 What repeatedly produced *confidently wrong* profiles was resolving addresses
 against the wrong symbol table.  Two ways that happened here:
 
@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
+import mmap
 import os
 import re
 import signal
@@ -38,6 +39,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from pcc.backend import macho_spec as macho  # noqa: E402
 
 _ROW = re.compile(
     r"^(?P<lead>[\s+!:|]*)(?P<count>\d+)(?:\s+\((?P<amount>[^)]*)\))?\s+(?P<rest>\S.*)$"
@@ -136,40 +142,61 @@ def _executable(pid: int) -> Path:
 
 
 def _text_vmaddr(binary: Path) -> int:
-    """__TEXT vmaddr, so the slide is derived rather than assumed."""
-    lines = _run(["otool", "-l", str(binary)]).splitlines()
-    for index, line in enumerate(lines):
-        if "segname __TEXT" in line:
-            for follow in lines[index : index + 6]:
-                if "vmaddr" in follow:
-                    return int(follow.split()[-1], 16)
-    raise SystemExit(f"cannot read __TEXT vmaddr from {binary}")
-
-
-_NM_SECTION_SYMBOL = re.compile(r"^([0-9a-fA-F]+) \(__TEXT,(__[A-Za-z0-9_]+)\) .* (\S+)$")
+    """Read the preferred __TEXT address for position-independent code."""
+    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        image = macho.parse_object(data)
+        bases = [cmd.body["vmaddr"] for cmd in image.commands
+                 if cmd.cmd == macho.LC_SEGMENT_64 and cmd.body["segname_str"] == "__TEXT"]
+    if len(bases) != 1:
+        raise SystemExit(f"cannot read unique __TEXT vmaddr from {binary}")
+    return bases[0]
 
 
 def _symbols(binary: Path) -> list[tuple[int, str]]:
-    # pcc's owned linker splits code into __text, __text1, __text2, ...;
-    # nm types symbols outside __TEXT,__text as "s", so read each symbol's
-    # section rather than filtering on t/T.
-    out = []
-    for line in _run(["nm", "-n", "-m", str(binary)]).splitlines():
-        match = _NM_SECTION_SYMBOL.match(line)
-        if match is None:
-            continue
-        section = match.group(2)
-        if section.startswith("__text") or section in ("__stubs", "__veneers"):
-            out.append((int(match.group(1), 16), match.group(3)))
-    out.sort()
-    return out
+    """Bound nearest-symbol lookup to the section that owns each PC.
+
+    The executable linker interleaves numbered text chunks and *repeated*
+    anonymous thunk islands. The last function of a chunk ends at the
+    chunk boundary even when the next symbol is several islands away.
+    """
+    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        image = macho.parse_object(data)
+        ranges = {}
+        code_flags = macho.S_ATTR_PURE_INSTRUCTIONS | macho.S_ATTR_SOME_INSTRUCTIONS
+        for index, section in enumerate(image.sections(), 1):
+            if (section["segname_str"] != "__TEXT" or not section["size"]
+                    or not section["flags"] & code_flags):
+                continue
+            start = section["addr"]
+            ranges[index] = (start, start + section["size"], section["sectname_str"])
+
+        # An adjacent section's start supersedes the preceding end. A
+        # function at that address supersedes the anonymous section name.
+        boundaries = {end: "" for _, end, _ in ranges.values()}
+        boundaries.update({start: f"<__TEXT,{name}>" for start, _, name in ranges.values()})
+        # Preserve the previous lexical tie-break for aliases at one PC.
+        names = {}
+        for symbol in image.symbols():
+            kind = symbol["n_type"]
+            section = ranges.get(symbol["n_sect"])
+            if section is None or kind & macho.N_STAB or kind & macho.N_TYPE != macho.N_SECT:
+                continue
+            pc = symbol["n_value"]
+            if section[0] <= pc < section[1] and symbol["name"]:
+                names[pc] = max(names.get(pc, ""), symbol["name"])
+    if not names:
+        return []
+    boundaries.update(names)
+    return sorted(boundaries.items())
 
 
 def _resolve(symbols: list[tuple[int, str]], static: int) -> tuple[str, int]:
-    index = bisect.bisect_right(symbols, (static, "\xff")) - 1
-    if 0 <= index < len(symbols):
-        return symbols[index][1], static - symbols[index][0]
-    return f"<0x{static:x}>", 0
+    index = bisect.bisect_right(symbols, static, key=lambda entry: entry[0]) - 1
+    if index >= 0:
+        start, name = symbols[index]
+        if name:
+            return name, static - start
+    return "<outside main>", 0
 
 
 def _sample_rows(text, amount_bytes=None):
@@ -331,7 +358,7 @@ def main() -> int:
         raise SystemExit(f"{binary} has no text symbols; attribution is meaningless")
     stamp = _run(["stat", "-f", "%Sm", "-t", "%Y-%m-%d %H:%M:%S", str(binary)]).strip()
     print(f"binary  {binary}")
-    print(f"built   {stamp}   text symbols {len(symbols)}")
+    print(f"built   {stamp}   code boundaries {len(symbols)}")
     print(f"sampling pid {pid} for {args.seconds}s", flush=True)
 
     with tempfile.NamedTemporaryFile(suffix=".sample", delete=False) as handle:

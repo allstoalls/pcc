@@ -639,7 +639,7 @@ def main() -> int:
             )
         units = "bytes"
 
-    # Capture first.  `nm` and symbol-table parsing can take a material part of
+    # Capture first.  Reading a large symbol table can take a material part of
     # a short native worker's lifetime; doing them before `sample` silently
     # omitted parse/prepare and made the resulting Amdahl attribution wrong.
     # The executable path is resolved above while the process is alive, then
@@ -661,7 +661,7 @@ def main() -> int:
         raise SystemExit(f"{binary} has no text symbols; attribution is meaningless")
     stamp = _run(["stat", "-f", "%Sm", "-t", "%Y-%m-%d %H:%M:%S", str(binary)]).strip()
     print(f"binary  {binary}")
-    print(f"built   {stamp}   text symbols {len(symbols)}")
+    print(f"built   {stamp}   code boundaries {len(symbols)}")
 
     slide = load - _text_vmaddr(binary)
 

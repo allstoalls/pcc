@@ -15,20 +15,21 @@ not a complete stack: a nested call can overwrite the register.
 from __future__ import annotations
 
 import argparse
-import bisect
 from collections import Counter
 import hashlib
 import json
 from pathlib import Path
-import re
 import struct
-import subprocess
+
+if __package__:
+    from .pcc_profile import _resolve, _symbols
+else:
+    from pcc_profile import _resolve, _symbols
 
 
 MAGIC = 0x5043435448524432
 HEADER = struct.Struct("<QQQQ")
 RECORD = struct.Struct("<QQQQQ")
-TEXT_SYMBOL = re.compile(r"([0-9a-fA-F]+) [tT] (.+)")
 
 
 def digest(path: Path) -> str:
@@ -43,25 +44,12 @@ def report(binary: Path, samples: Path, sampler_dylib: Path) -> dict:
     magic, slide, pid, period_us = HEADER.unpack_from(raw)
     if magic != MAGIC or slide == (1 << 64) - 1:
         raise ValueError("invalid sampler version or executable slide")
-    symbol_text = subprocess.check_output(
-        ["nm", "-n", str(binary)], text=True, timeout=60,
-    )
-    symbols = []
-    for line in symbol_text.splitlines():
-        match = TEXT_SYMBOL.fullmatch(line)
-        if match:
-            symbols.append((int(match.group(1), 16), match.group(2)))
-    symbols.sort()
+    symbols = _symbols(binary)
     if not symbols:
         raise ValueError("binary has no text symbols")
-    addresses = [address for address, _ in symbols]
-    names = [name for _, name in symbols]
 
     def resolve(pc: int) -> str:
-        address = pc - slide
-        if pc == 0 or address < addresses[0] or address >= addresses[-1] + 65536:
-            return "<outside main>"
-        return names[bisect.bisect_right(addresses, address) - 1]
+        return _resolve(symbols, pc - slide)[0] if pc else "<outside main>"
 
     states: Counter[int] = Counter()
     callees: Counter[str] = Counter()
@@ -110,7 +98,7 @@ def report(binary: Path, samples: Path, sampler_dylib: Path) -> dict:
             {"callee": callee, "lr": lr, "samples": count}
             for (callee, lr), count in pairs.most_common()
         ],
-        "limits": "Main-thread self PCs only; nearest Mach-O text symbol; "
+        "limits": "Main-thread self PCs only; nearest symbol in the same Mach-O code section; "
                   "LR is a hint, not an unwound call stack; diagnostic dylib "
                   "is external to the owned pcc1 toolchain.",
     }

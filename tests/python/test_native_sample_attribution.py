@@ -120,3 +120,65 @@ def test_profile_binds_launch_to_measured_program(tmp_path, monkeypatch, problem
         assert report["application"] == 496
         assert dict(report["self_samples"]) == {"start": 24, "compute": 472}
         assert [row["outside"] for row in report["launches"]] == [344, 344]
+
+
+def _split_text_image(path):
+    from pcc.backend import macho_obj as obj
+
+    def code(section, name=None):
+        symbols = () if name is None else (obj.TextSymbol(name, 0),)
+        return obj.Section(section, "__TEXT", data=bytes(16), flags=obj.TEXT_SECTION_FLAGS,
+                           symbols=symbols)
+
+    # Relocatable objects require unique section names. A linked executable
+    # can contain several islands of the same name between numbered chunks.
+    image = obj.emit_object([
+        code("__text", "_finish"), code("__veneer1"), code("__text3", "_emit"),
+        code("__veneer2"), code("__stubs"), obj.Section("__const", "__TEXT", data=bytes(16)),
+        code("__text4", "_worker"),
+    ])
+    path.write_bytes(image.replace(b"__veneer1", b"__veneers").replace(b"__veneer2", b"__veneers"))
+
+
+def test_symbols_cannot_cross_thunk_islands_or_non_code(tmp_path, monkeypatch):
+    from scripts import pcc_flamegraph as flame
+
+    binary = tmp_path / "demo"
+    _split_text_image(binary)
+    monkeypatch.setenv("PATH", "/nonexistent")
+    symbols = profiler._symbols(binary)
+    with pytest.raises(SystemExit, match="__TEXT"):
+        profiler._text_vmaddr(binary)  # A relocatable object has no load base.
+    assert profiler._resolve(symbols, 15) == ("_finish", 15)
+    assert profiler._resolve(symbols, 16) == ("<__TEXT,__veneers>", 0)
+    assert profiler._resolve(symbols, 32) == ("_emit", 0)
+    assert profiler._resolve(symbols, 60) == ("<__TEXT,__veneers>", 12)
+    assert profiler._resolve(symbols, 64) == ("<__TEXT,__stubs>", 0)
+    assert profiler._resolve(symbols, 80) == ("<outside main>", 0)
+    assert profiler._resolve(symbols, 100) == ("_worker", 4)
+    assert profiler._resolve(symbols, 112) == ("<outside main>", 0)
+    raw = ("Call graph:\n"
+           "   3 finish  (in demo) + 20 [0x1014]\n"
+           "   2 emit  (in demo) + 20 [0x1034]\n"
+           "   1 finish  (in demo) + 0 [0x1000]\n")
+    counts, total, other = profiler._self_time(raw, "demo", symbols=symbols, slide=0x1000)
+    assert (counts, total, other) == ({"<__TEXT,__veneers>": 5, "_finish": 1}, 6, 0)
+    assert flame._fold(raw, "demo", symbols, 0x1000) == counts
+
+
+def test_raw_main_thread_samples_use_the_same_section_bounds(tmp_path):
+    from scripts import pcc_inprocess_profile as raw
+
+    binary, samples, observer = (tmp_path / name for name in ("demo", "raw", "observer"))
+    _split_text_image(binary)
+    observer.write_bytes(b"fixture")
+    samples.write_bytes(raw.HEADER.pack(raw.MAGIC, 0x1000, 7, 1000) + b"".join(
+        raw.RECORD.pack(0x1000 + pc, 0x1020, 1, 10 * i, 0)
+        for i, pc in enumerate((16, 48, 64, 84, 100, 112))
+    ))
+    report = raw.report(binary, samples, observer)
+    assert (report["main_samples"], report["outside_main_samples"]) == (4, 2)
+    assert {r["name"]: r["samples"] for r in report["symbols"]} == {
+        "<__TEXT,__veneers>": 2, "<__TEXT,__stubs>": 1, "_worker": 1,
+    }
+    assert {r["lr"] for r in report["lr_hints"]} == {"_emit"}
