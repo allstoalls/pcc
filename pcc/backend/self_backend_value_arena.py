@@ -284,6 +284,29 @@ class CompilerIntArena:
             )
         return CompilerInt2(self._values[index], self._values[index + 1])
 
+    def first_pair_value(self, key: int) -> int:
+        """First value for an integer key, or -1. Ignore an incomplete pair."""
+        limit = self._length // 2 * 2
+        if self._address != 0:
+            # Stable compiler-owned scalars. No calls, appends or snapshots
+            # while borrowing the storage. Fetch a value only for a hit.
+            address = int_to_ptr(self._address)
+            offset = 0
+            while offset < limit:
+                if load_i64(address, offset * 8) == key:
+                    return load_i64(address, offset * 8 + 8)
+                offset += 2
+            return -1
+        # A host comparison can mutate subsequent cells. Preserve the
+        # original pair snapshot and never retain a decision between calls.
+        for index in range(0, limit, 2):
+            values = self._values
+            candidate = values[index]
+            value = values[index + 1]
+            if candidate == key:
+                return value
+        return -1
+
     def get3_unchecked(self, record_index: int) -> CompilerInt3:
         index = record_index * 3
         if self._address != 0:

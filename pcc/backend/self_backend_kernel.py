@@ -92,10 +92,8 @@ TYPE_KIND_PTR = 3
 TYPE_KIND_ARRAY = 4
 TYPE_KIND_STRUCT = 5
 
-# One direct/no-text exceptional edge is six native scalars:
-# source block, trigger instruction, condition value, error block, source
-# line, cleanup-plan ID.  The trigger is the instruction after which the
-# condition is consumed; normal execution remains in the same logical block.
+# The condition is consumed after the trigger instruction. Normal
+# execution remains in the same logical block. Each edge stores its
 # source block, trigger, condition, target, source line, cleanup plan,
 # landing payload index (-1 when the target is not a shared frame landing),
 # reserved.
@@ -2231,20 +2229,11 @@ class IndexedFunctionKernel:
     def inline_error_landing_slot(self, block_id: int) -> int:
         """The i32 alloca value a shared frame landing reads, or -1."""
         landings = self.error_landing_scalars
-        count = len(landings) // 2
         if (type(self) is IndexedFunctionKernel and type(landings) is CompilerIntArena
-                and type(block_id) is int and landings._address == 0
-                and type(landings._values) is list
+                and type(block_id) is int and type(landings._values) is list
                 and CompilerIntArena.get2_unchecked is _ORIGINAL_LANDING_PAIR_READ):
-            # Read the same pair before comparing its key. A comparison can
-            # mutate later cells, so keep each read local to this iteration.
-            for offset in range(0, count * 2, 2):
-                values = landings._values
-                key = values[offset]
-                slot = values[offset + 1]
-                if key == block_id:
-                    return slot
-            return -1
+            return landings.first_pair_value(block_id)
+        count = len(landings) // 2
         index = 0
         while index < count:
             pair: CompilerInt2 = self.error_landing_scalars.get2_unchecked(index)

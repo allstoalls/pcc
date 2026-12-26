@@ -33,6 +33,18 @@ def check_records():
 def main():
     backend = probe_backend()
     check_records()
+    pairs = CompilerIntArena(1)
+    assert pairs.first_pair_value(0) == -1
+    for i in range(256):
+        pairs.append2(256 - i, 100 + i)
+    pairs.append2(1, 5000)
+    pairs.append(0)
+    assert pairs.first_pair_value(256) == 100
+    assert pairs.first_pair_value(0) == -1
+    assert pairs.first_pair_value(1) == 355
+    pairs.set(510, 2)
+    assert pairs.first_pair_value(1) == 5000
+    pairs.close()
     arena = CompilerIntArena(1)
     assert arena.uses_native_storage
     arena.append(13)

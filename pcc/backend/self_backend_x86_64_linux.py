@@ -3759,8 +3759,8 @@ def _emit_indexed_error_edge(
     )
     lines.append("  test al, al")
     payload = kernel.inline_error_edge_payload(edge_id)
-    landing_slot = kernel.inline_error_landing_slot(target_id)
-    if payload < 0 or landing_slot < 0:
+    landing_slot = kernel.inline_error_landing_slot(target_id) if payload >= 0 else -1
+    if landing_slot < 0:
         lines.append(f"  jne {_block_label(func.name, target_name)}")
         return lines
     slot_name = kernel.value_name(landing_slot)

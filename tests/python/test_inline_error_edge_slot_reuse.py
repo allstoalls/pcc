@@ -145,3 +145,86 @@ def test_landing_slot_preserves_observed_pair_reads(monkeypatch):
         assert kernel.inline_error_landing_slot(7) == 19
     finally:
         kernel.error_landing_scalars.close()
+
+
+def test_payload_free_edges_skip_lookup_only_after_verification(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from pcc.backend import BackendUnavailable
+    from pcc.backend import self_backend_aarch64_darwin_terminators as arm
+    from pcc.backend import self_backend_x86_64_linux as x86
+    from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH, IndexedFunctionKernel
+    from pcc.backend.self_backend_verify import _verify_inline_error_edge_shape
+
+    kernel = _operand_kernel(tmp_path, monkeypatch, "    x = f(f(x), f(x))\n")
+    func = SimpleNamespace(name="chain", aarch64_fused_branch_values=set())
+    edges = range(len(kernel.error_edge_scalars) // INLINE_ERROR_EDGE_WIDTH)
+    direct = next(e for e in edges if kernel.inline_error_edge_payload(e) == -1)
+    shared = next(e for e in edges if kernel.inline_error_edge_payload(e) >= 0)
+    original = IndexedFunctionKernel.inline_error_landing_slot
+    reads = []
+
+    def read(self, block):
+        reads.append(block)
+        return original(self, block)
+
+    monkeypatch.setattr(IndexedFunctionKernel, "inline_error_landing_slot", read)
+    monkeypatch.setattr(arm, "materialize_scalar_value_indexed", lambda *a, **k: [])
+    monkeypatch.setattr(x86, "_materialize_value", lambda *a, **k: [])
+    cold = []
+    assert arm.emit_inline_error_edge_indexed(
+        func, kernel=kernel, edge_id=direct, module_symbols=None, cold_lines=cold,
+    )
+    assert arm.emit_inline_error_stub_indexed(func, kernel, direct) == []
+    assert x86._emit_indexed_error_edge(func, kernel, direct, cold)
+    assert not cold and not reads
+    assert arm.emit_inline_error_edge_indexed(
+        func, kernel=kernel, edge_id=shared, module_symbols=None, defer_cold_stub=True,
+    )
+    assert reads == [kernel.inline_error_edge_target(shared)]
+
+    # A missing payload at a real landing must still be rejected.
+    kernel.error_edge_scalars.set_unchecked(shared * INLINE_ERROR_EDGE_WIDTH + 6, -1)
+    with pytest.raises(BackendUnavailable, match="carries no payload"):
+        _verify_inline_error_edge_shape(func, kernel)
+
+
+def test_native_pair_scan_borrows_one_base_and_loads_only_the_hit(monkeypatch):
+    from pcc.backend import self_backend_value_arena as storage
+    from pcc.backend.self_backend_kernel import IndexedFunctionKernel
+
+    kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    arena = kernel.error_landing_scalars = storage.CompilerIntArena()
+    bases, reads, data = [], [], []
+
+    def address(bits):
+        bases.append(bits)
+        return bits
+
+    def load(base, offset):
+        assert base == 4096 and offset % 8 == 0
+        reads.append(offset // 8)
+        return data[offset // 8]
+
+    monkeypatch.setattr(storage, "int_to_ptr", address)
+    monkeypatch.setattr(storage, "load_i64", load)
+    try:
+        arena._address = 4096
+        for count in (16, 64, 256):
+            data = [v for i in range(count) for v in (count - i, i + 10)]
+            data.extend((1, 3000, 0))  # duplicate key and an incomplete record
+            arena._length = len(data)
+            for target in (0, 1, count, count + 1):
+                reads.clear()
+                bases.clear()
+                first = next((i for i in range(len(data) // 2) if data[i * 2] == target), None)
+                expected = -1 if first is None else data[first * 2 + 1]
+                assert kernel.inline_error_landing_slot(target) == expected
+                limit = (len(data) // 2 if first is None else first + 1) * 2
+                assert bases == [4096]
+                assert reads == list(range(0, limit, 2)) + ([] if first is None else [limit - 1])
+    finally:
+        arena._address = 0
+        arena.close()

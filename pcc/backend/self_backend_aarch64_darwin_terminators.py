@@ -454,17 +454,18 @@ def emit_inline_error_edge_indexed(
             module_symbols,
             value_id=condition_ref,
         )
-    target_label = block_label(func.name, kernel.block_names[error_target_id])
+    target_name = kernel.block_names[error_target_id]
     payload = kernel.inline_error_edge_payload(edge_id)
-    landing_slot = kernel.inline_error_landing_slot(error_target_id)
-    if payload >= 0 and landing_slot >= 0:
+    # Verification has already checked both directions of the payload
+    # contract. Edges without a payload cannot need a frame stub.
+    if payload >= 0 and kernel.inline_error_landing_slot(error_target_id) >= 0:
         if cold_lines is None and not defer_cold_stub:
             raise BackendUnavailable(
                 "inline error edge into a frame landing needs a cold stub sink"
             )
         stub_label = block_label(
             func.name,
-            kernel.block_names[error_target_id] + ".edge." + str(edge_id),
+            target_name + ".edge." + str(edge_id),
         )
         lines.append(_cond_branch_line(predicate, True, stub_label, zero_register, -1))
         if not defer_cold_stub:
@@ -472,6 +473,7 @@ def emit_inline_error_edge_indexed(
         return lines
     # Other targets contain no PHIs (the verifier enforces this), so the
     # exceptional edge needs no target-specific move sequence.
+    target_label = block_label(func.name, target_name)
     lines.append(_cond_branch_line(predicate, True, target_label, zero_register, -1))
     return lines
 
@@ -485,8 +487,10 @@ def emit_inline_error_stub_indexed(
 
     target_id = kernel.inline_error_edge_target(edge_id)
     payload = kernel.inline_error_edge_payload(edge_id)
+    if payload < 0:
+        return []
     landing_slot = kernel.inline_error_landing_slot(target_id)
-    if payload < 0 or landing_slot < 0:
+    if landing_slot < 0:
         return []
     target_name = kernel.block_names[target_id]
     stub_label = block_label(func.name, target_name + ".edge." + str(edge_id))
