@@ -468,8 +468,11 @@ keeps the original Highway compiler check and uses no extra definitions.
 
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
 full command to link every extension module separately.
-The host script checks the links for either compiler's object set. Build the
-archive with `uv run python -m pcc.frontends.python.owned_runtime_build --output /path/to/libpy_runtime_pcc_py.a`
+With `--compiler /path/to/pcc1`, the [native driver](../pcc/driver/cli_core.py)
+links its own object files and the host checks the bytes independently.
+Only the native driver's own output can enter the site. An older compiler
+without this link path fails the check. Build the archive with
+`uv run python scripts/build_runtime_archive.py --out /path/to/output`
 from the same checkout. Keep its provenance and C API files alongside it.
 The check follows Meson's link order, resolves against the archive and
 separately checks which imports the host can provide to a shared extension.
@@ -489,6 +492,19 @@ A linked extension is written to `<out>/site` under its package path with
 the native suffix. A blocked link emits no library for that module and makes
 the command exit with status 1. The other modules retain their own results.
 A successful link still requires independent loading and execution checks.
+
+The same object path works for a single extension. For example, on macOS arm64
+with a matching runtime and two PCC objects, the first defining `PyInit_probe`, run
+
+```bash
+pcc1 --emit-shared probe.pcc3-pcc_native-macosx_arm64.so --link-arg helper.o module.o
+```
+
+The first object is the positional input. Subsequent objects keep `--link-arg`
+order. The driver checks the target and module initializer and admits C API
+imports only from the runtime's verified export inventory. The
+[executable check](../tests/test_pcc_extension_link.py) loads that exact image
+in an application built by the same compiler.
 
 NumPy support requires independent builds with pcc0 and pcc1. Each must
 compile and link the extensions, import NumPy and run NumPy's own tests.

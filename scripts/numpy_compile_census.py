@@ -4,7 +4,8 @@
 By default this measures compilation only. It runs pcc's C and C++ frontends and self
 backend, for the machine it runs on, over every source in an existing Meson
 build's compile_commands.json. On Darwin arm64 --link-runtime also links every
-extension module with the host pcc linker, under the paths that a package has.
+extension module with the compiler that emitted the objects. With --compiler
+the host independently checks each linked image and never supplies it.
 It does not import or run NumPy. Supply --cython to regenerate selected Cython
 inputs with a native compiler before emitting their objects.
 
@@ -347,7 +348,39 @@ def core_framework_args(build, module_target):
     return args
 
 
-def check_extension_link(name, objects, missing, target, runtime, capi, out, link_args=(), suffix=".dylib"):
+def native_link_image(compiler, archive, paths, destination, target, link_args, reference):
+    """Pass only measured objects to the native driver. Publish its own verified bytes."""
+    from scripts.bootstrap_parity import native_environment
+
+    if not paths or destination.exists() or destination.is_symlink():
+        raise ValueError("expected measured objects and a fresh extension path")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+        directory = Path(scratch)
+        image = directory / destination.name
+        command = [
+            str(compiler), "--backend=self", f"--target={target}", "--emit-shared", str(image),
+            *(f"--link-arg={arg}" for arg in (*paths[1:], *link_args)), str(paths[0]),
+        ]
+        env = native_environment(dict(
+            os.environ, PCC_REPO_ROOT=str(ROOT), PCC_SOURCE_ROOT=str(ROOT),
+            PCC_RUNTIME_ARCHIVE=str(archive), PCC_NO_AUTO_PCC1="1", PCC_TEST_NO_NATIVE_PROVISIONING="1",
+        ), directory)
+        env.pop("PYTHONPATH", None)
+        env.pop("PYTHONHOME", None)
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=UNIT_TIMEOUT)
+        if result.returncode:
+            raise ValueError(f"native extension link failed ({result.returncode}): {result.stderr[-1000:]}")
+        if image.is_symlink() or not image.is_file():
+            raise ValueError("native linker did not emit a regular file")
+        data = image.read_bytes()
+        if not data or data != reference:
+            raise ValueError("native extension differs from the independent host link: "
+                             + hashlib.sha256(data).hexdigest())
+        os.replace(image, destination)
+
+
+def check_extension_link(name, objects, missing, target, runtime, capi, out, link_args=(), suffix=".dylib",
+                         native=None):
     """Compare archive resolution with what a separate extension can import."""
     from pcc.backend.macho_exec import _libsystem_exports_symbol, prepare_executable_object
     from pcc.backend.macho_shared import framework_imports, link_shared_library
@@ -371,7 +404,7 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
     unavailable = sorted(imports - capi - frameworks)
     has_init = any(s.external and s.section_index and s.name == init for s in extension.symbols)
     result = {
-        "owner": "host pcc", "objects": len(objects), "missing": missing,
+        "owner": "native pcc" if native else "host pcc", "objects": len(objects), "missing": missing,
         "runtime_sha256": hashlib.sha256(runtime).hexdigest(),
         "allocation_support": len(inputs) > len(objects),
         "framework_args": list(link_args), "framework_imports": sorted(imports & frameworks),
@@ -383,8 +416,18 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
                                     export_symbols=exports, host_import_symbols=sorted(imports & capi),
                                     link_args=link_args)
         out.mkdir(parents=True, exist_ok=True)
-        (out / (name + suffix)).write_bytes(image)
-        result.update(status="linked", image_sha256=hashlib.sha256(image).hexdigest())
+        destination = out / (name + suffix)
+        if native:
+            compiler, archive, paths = native
+            try:
+                native_link_image(compiler, archive, paths, destination, target, link_args, image)
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                result.update(status="failed", error=str(exc))
+                return result
+            result["matches_host_link"] = True
+        else:
+            destination.write_bytes(image)
+        result.update(status="linked", image_sha256=hashlib.sha256(destination.read_bytes()).hexdigest())
     return result
 
 
@@ -500,14 +543,21 @@ def main(argv=None):
     if options.cython:
         report["cython"] = replay
     if options.link_runtime:
-        report["claim"] = "object emission and host pcc extension links, no import or execution"
+        owner = "native" if compiler else "host"
+        report["claim"] = f"{owner} pcc object emission and extension links, no import or execution"
         suffix = pcc_native_extension_suffix(current_platform_tag())
         with ProcessPoolExecutor(options.jobs) as pool:
             links = {module: pool.submit(
                 check_extension_link, name, *core_inputs(outputs, rows, out / "objects"), target, runtime, capi,
                 out / "site" / Path(module).parent, arguments, suffix,
+                (compiler, archive, [out / "objects" / path for path in outputs]) if compiler else None,
             ) for module, (name, outputs, arguments) in extensions.items()}
             report["links"] = {module: link.result() for module, link in links.items()}
+        if compiler:
+            if hashlib.sha256(compiler.read_bytes()).hexdigest() != compiler_digest or archive.read_bytes() != runtime:
+                raise ValueError("compiler or runtime changed during extension linking")
+            for _, outputs, _ in extensions.values():
+                core_inputs(outputs, rows, out / "objects")
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):
@@ -520,6 +570,8 @@ def main(argv=None):
     if options.link_runtime:
         for module, (name, outputs, _) in extensions.items():
             link = report["links"][module]
+            if "error" in link:
+                print(f"{name}: {link['error']}", file=sys.stderr)
             print(f"{name} link {link['status']}, {link['objects']}/{len(outputs)} objects, "
                   f"{len(link['framework_imports'])} framework imports, "
                   f"{len(link['archive_unresolved'])} unresolved with runtime, "

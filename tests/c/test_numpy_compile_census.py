@@ -384,3 +384,45 @@ def test_owned_linux_configuration_verifies_both_headers_before_installing(tmp_p
     result = census._install_linux_config_headers(generated, proof, public_report, private_report)
     assert result == {target: digest(path) for target, path in pairs.items()}
     assert all(target.read_bytes() == path.read_bytes() for target, path in pairs.items())
+
+
+@pytest.mark.parametrize("case", ["ok", "different", "missing", "failure", "symlink"])
+def test_native_link_only_publishes_its_own_matching_image(tmp_path, monkeypatch, case):
+    """An independent host image is an oracle and never a substitute."""
+    compiler, runtime = tmp_path / "pcc1", tmp_path / "runtime.a"
+    paths = [tmp_path / "first.o", tmp_path / "second.o"]
+    destination = tmp_path / "demo.pcc3-pcc_native-macosx_arm64.so"
+    target = "arm64-apple-darwin"
+    reference = b"reference"
+    monkeypatch.setenv("PYTHONPATH", "host")
+    monkeypatch.setenv("PYTHONHOME", "host")
+    emitted = []
+
+    def run(command, *, env, **kwargs):
+        assert command[:4] == [str(compiler), "--backend=self", f"--target={target}", "--emit-shared"]
+        assert command[5:] == [f"--link-arg={paths[1]}", "--link-arg=-framework",
+                               "--link-arg=Accelerate", str(paths[0])]
+        assert "PYTHONPATH" not in env and "PYTHONHOME" not in env
+        assert env["PCC_RUNTIME_ARCHIVE"] == str(runtime)
+        assert env["CC"] == env["LD"] == env["PATH"] and not Path(env["PATH"]).exists()
+        file = Path(command[4])
+        assert file != destination and file.name == destination.name
+        if case == "symlink":
+            original = tmp_path / "prebuilt.so"
+            original.write_bytes(reference)
+            file.symlink_to(original)
+        elif case != "missing":
+            file.write_bytes(b"different" if case == "different" else reference)
+            emitted.append(file.stat().st_ino)
+        return subprocess.CompletedProcess(command, int(case == "failure"), "", "test link failure")
+
+    monkeypatch.setattr(census.subprocess, "run", run)
+    arguments = compiler, runtime, paths, destination, target, ["-framework", "Accelerate"], reference
+    if case == "ok":
+        census.native_link_image(*arguments)
+        assert destination.read_bytes() == reference
+        assert emitted == [destination.stat().st_ino]
+    else:
+        with pytest.raises(ValueError, match="native"):
+            census.native_link_image(*arguments)
+        assert not destination.exists()
