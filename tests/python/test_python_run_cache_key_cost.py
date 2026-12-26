@@ -184,3 +184,55 @@ def test_an_edit_changes_the_key(tmp_path: Path) -> None:
         os.environ.pop("PCC_PACKAGE_SITE", None)
     assert before != grew
     assert before != restamped
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+@pytest.mark.parametrize("count", [4, 16, 64])
+def test_source_walk_visits_each_alias_but_never_an_ancestor(tmp_path, monkeypatch, count):
+    root = tmp_path / "app"
+    script = _tree(root, count, 24)
+    subtree = root / "wide_pkg"
+    outside = tmp_path / "dependency"
+    outside.mkdir()
+    shared = outside / "shared.py"
+    shared.write_text("answer = 40\n")
+    for alias in ("a", "b"):
+        (root / alias).symlink_to(outside, target_is_directory=True)
+    expected = sorted(str(p) for p in [
+        script, *subtree.glob("*.py"), root / "a/shared.py", root / "b/shared.py",
+    ])
+    monkeypatch.delenv("PCC_PACKAGE_SITE", raising=False)
+    original = _key(script)
+    link = subtree / "up"
+    link.symlink_to(root, target_is_directory=True)
+    assert cli_shared_paths._iter_py_sources_under(str(root)) == expected
+    cyclic = _key(script)
+    assert original != cyclic == _key(script)
+    assert cyclic == cli_core._python_run_cache_key(str(script), gpu_backend=None, **_KEY_ARGS)
+    link.unlink()
+    link.symlink_to(subtree, target_is_directory=True)
+    assert _key(script) not in (original, cyclic)
+    link.unlink()
+    assert _key(script) == original
+    shared.write_text("answer = 420\n")
+    assert _key(script) != original
+
+
+def test_only_python_files_are_stamped_in_a_wide_directory(tmp_path, monkeypatch):
+    root = tmp_path / "app"
+    script = _tree(root, 8, 24)
+    for i in range(64):
+        (root / f"unused{i}.dat").write_bytes(b"unused")
+    checked = []
+    stat = os.stat
+
+    def observe(path, *args, **kwargs):
+        checked.append(path)
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as guard:
+        guard.delenv("PCC_PACKAGE_SITE", raising=False)
+        guard.setattr(os, "stat", observe)
+        assert _key(script)
+    assert not any(str(path).endswith(".dat") for path in checked)
+    assert checked.count(str(root / "wide_pkg/mod_0.py")) == 1

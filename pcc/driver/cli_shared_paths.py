@@ -18,45 +18,55 @@ def _is_object_link_input(argument):
             and argument.lower().endswith((".o", ".obj")))
 
 
-def _iter_py_sources_under(root: str):
+def _iter_py_sources_under(root: str, cycles=None):
+    """Visit distinct package spellings and stop only at an active ancestor.
+
+    A directory link can point outside the root or provide a second name
+    for another package. Both names participate in import resolution. A
+    back edge contributes its spelling and target to the script key even
+    though walking its subtree again cannot discover any source.
+    """
     root = os.path.abspath(root)
+    if root.endswith(".py") and os.path.isfile(root):
+        return [root]
     out = []
-    if os.path.isfile(root):
-        if root.endswith(".py"):
-            out.append(root)
-        return out
-    if not os.path.isdir(root):
-        return out
-    stack = [root]
-    while len(stack) > 0:
-        cur = stack.pop()
+    ancestors = {}
+    stack = [(root, "")]
+    while stack:
+        current, leaving = stack.pop()
+        if leaving:
+            del ancestors[leaving]
+            continue
         try:
-            names = sorted(os.listdir(cur))
-        except OSError:
-            names = []
-        i = 0
-        while i < len(names):
-            name = names[i]
-            if name in (
-                ".git",
-                ".hg",
-                ".mypy_cache",
-                ".pytest_cache",
-                ".ruff_cache",
-                "__pycache__",
-                "build",
-                "dist",
-                ".venv",
-                "venv",
-            ):
-                i += 1
+            state = os.stat(current)
+            if state.st_ino:
+                identity = str(state.st_dev) + ":" + str(state.st_ino)
+            else:
+                identity = "path:" + os.path.normcase(os.path.realpath(current))
+            if identity in ancestors:
+                if cycles is not None:
+                    cycles.append(current + "\0" + ancestors[identity])
                 continue
-            full = os.path.join(cur, name)
-            if os.path.isdir(full):
-                stack.append(full)
-            elif name.endswith(".py"):
-                out.append(os.path.abspath(full))
-            i += 1
+            ancestors[identity] = current
+            stack.append(("", identity))
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if name in (
+                        ".git", ".hg", ".mypy_cache", ".pytest_cache", ".ruff_cache",
+                        "__pycache__", "build", "dist", ".venv", "venv",
+                    ):
+                        continue
+                    try:
+                        directory = entry.is_dir()
+                    except OSError:
+                        directory = False
+                    if directory:
+                        stack.append((entry.path, ""))
+                    elif name.endswith(".py"):
+                        out.append(entry.path)
+        except OSError:
+            continue
     out.sort()
     return out
 
@@ -118,7 +128,11 @@ def run_cache_identity(
     seen = set()
     for root in roots:
         digest.update(("root\0" + os.path.abspath(root) + "\0").encode("utf-8"))
-        for path in _iter_py_sources_under(root):
+        cycles = []
+        sources = _iter_py_sources_under(root, cycles)
+        for edge in sorted(cycles):
+            digest.update(("cycle\0" + edge + "\0").encode("utf-8"))
+        for path in sources:
             if path in seen:
                 continue
             seen.add(path)

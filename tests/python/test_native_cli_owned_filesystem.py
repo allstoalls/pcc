@@ -135,3 +135,32 @@ def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path):
     assert (direct.returncode, direct.stdout, direct.stderr) == (
         0, f"{image}\n{image} ['user argument']\n", "",
     )
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_script_cache_tracks_directory_loops_and_package_aliases(native_cli, tmp_path):
+    site = tmp_path / "application"
+    site.mkdir()
+    pkg = tmp_path / "outside"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    dependency = pkg / "values.py"
+    dependency.write_text("def value(): return 21\n")
+    for name in ("left", "right"):
+        (site / name).symlink_to(pkg, target_is_directory=True)
+    loop = site / "up"
+    loop.symlink_to(site, target_is_directory=True)
+    program = site / "entry.py"
+    program.write_text("from left.values import value as a\nfrom right.values import value as b\n"
+                       "def main(): return a()+b()\nprint(main())\n")
+    cache = native_cli[3]
+    assert _run(native_cli, [str(program)]) == "42\n"
+    files = set(cache.rglob("entry"))
+    assert len(files) == 1
+    assert _run(native_cli, [str(program)]) == "42\n"
+    assert set(cache.rglob("entry")) == files
+    loop.unlink()
+    assert _run(native_cli, [str(program)]) == "42\n"
+    assert len(set(cache.rglob("entry"))) == 2
+    dependency.write_text("def value(): return 31\n")
+    assert _run(native_cli, [str(program)]) == "62\n"
