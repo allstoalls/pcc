@@ -561,3 +561,57 @@ def test_open_errno_native_five_gc(owner, worker_id):
         assert result.returncode != 0 and not source.with_suffix(".controller").exists()
         assert not (rejected / "inventory/controller.json").exists()
     assert run.summarize_batch(output, expected, frozen, workers=0)["evidence_errors"] == []
+
+
+@pytest.mark.parametrize("domain,lane,node", [
+    ("shared", "ordinary",
+     "tests/python/test_native_c_parse_driver.py::test_compiled_driver_builds_and_calls_native_action_table"),
+    ("shared", "integration",
+     "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]"),
+    ("ci-contracts", "integration", EXPECTED[0]),
+])
+def test_exact_linux_native_singleton_admits_inner_compile_budget(tmp_path, monkeypatch, domain, lane, node):
+    from scripts import ci_validation_coverage as coverage
+
+    row = _row(node, lane=lane, groups=())
+    timeout = run.campaign_batch_timeout([row], domain, lane, platform="linux-x86_64")
+    assert timeout == 600
+    command = run.guarded_command(tmp_path, ["pytest"], timeout_s=timeout)
+    assert command[command.index("--timeout") + 1] == "600"
+    assert command[command.index("--auto-tree-rss-ceiling-bytes") + 1] == str(run.RSS)
+    assert command[command.index("--min-tree-rss-bytes") + 1] == str(run.RSS)
+    assert "--performance-lock" in command
+    # A related test, different platform, lane, owner or non-singleton does
+    # not inherit the enlarged deadline.
+    other = dict(row, canonical_nodeid=node + "_different")
+    assert run.campaign_batch_timeout([other], domain, lane, platform="linux-x86_64") == 90
+    assert run.campaign_batch_timeout([row, other], domain, lane, platform="linux-x86_64") == 90
+    assert run.campaign_batch_timeout([row], domain, lane, platform="macos-arm64") == 90
+    assert run.campaign_batch_timeout([row], domain, lane, platform=None) == 90
+    assert run.campaign_batch_timeout([row], "rust", lane, platform="linux-x86_64") == 90
+    assert run.campaign_batch_timeout([row], domain, "reference", platform="linux-x86_64") == 90
+
+    receipt = dict(status="COMPLETE", timeout_s=600, max_tree_rss_bytes=run.RSS,
+                   peak_tree_rss_bytes=100, returncode=0)
+    original = {"sha": "exact-source-fixture"}
+    monkeypatch.setattr(run, "identity", lambda: original)
+    def invoke(command, **kwargs):
+        assert command[command.index("--timeout") + 1] == "600"
+        return subprocess.CompletedProcess(command, 0)
+    monkeypatch.setattr(run.subprocess, "run", invoke)
+    run.save(tmp_path / "result.json", receipt)
+    assert run.run_guard(tmp_path, ["pytest"], {}, original, timeout_s=timeout) == 0
+    assert coverage.guard(tmp_path, (0,), timeout_s=timeout) == 0
+    with pytest.raises(ValueError, match="incomplete/resource/cleanup guard"):
+        coverage.guard(tmp_path, (0,))
+    for changed in (90, 599, 601):
+        run.save(tmp_path / "result.json", dict(receipt, timeout_s=changed))
+        with pytest.raises(ValueError, match="resource/guard anomaly"):
+            run.run_guard(tmp_path, ["pytest"], {}, original, timeout_s=timeout)
+        with pytest.raises(ValueError, match="incomplete/resource/cleanup guard"):
+            coverage.guard(tmp_path, (0,), timeout_s=timeout)
+    for defect in (dict(status="TIMEOUT"), dict(peak_tree_rss_bytes=run.RSS + 1),
+                   dict(post_exit_cleanup_pids=[1])):
+        run.save(tmp_path / "result.json", dict(receipt, **defect))
+        with pytest.raises(ValueError, match="incomplete/resource/cleanup guard"):
+            coverage.guard(tmp_path, (0,), timeout_s=timeout)

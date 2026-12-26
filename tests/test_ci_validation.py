@@ -1430,7 +1430,7 @@ def test_campaign_saves_failed_batch_before_deciding_independent_continuation(tm
     monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(tmp_path / "stale-reports"))
     attempts = []
 
-    def guarded(directory, command, environment, original):
+    def guarded(directory, command, environment, original, *, timeout_s=run.TIMEOUT):
         if directory.name.startswith("collection-"):
             files = json.loads((directory / "modules.json").read_text())
             return _collection_reports(directory, files, [entry for entry in rows if entry["file"] in files])[2]
@@ -1530,7 +1530,7 @@ def test_collection_abort_keeps_completed_shards_and_never_admits_test_bodies(tm
     monkeypatch.setattr(run, "modules", lambda domain: files)
     attempts = []
 
-    def guarded(directory, command, environment, original):
+    def guarded(directory, command, environment, original, *, timeout_s=run.TIMEOUT):
         attempts.append(directory.name)
         assert directory.name.startswith("collection-")
         assert "PCC_VALIDATION_SELECTION" not in environment
@@ -1604,7 +1604,7 @@ def test_only_linux_shared_integration_names_a_receipt_selected_compiler(tmp_pat
         calls.append((directory, native_inputs, original))
         return {"compiler": "copy"}, dict.fromkeys(run.RECEIPT_COMPILER_NODES, "copy")
 
-    def guarded(directory, command, environment, original):
+    def guarded(directory, command, environment, original, *, timeout_s=run.TIMEOUT):
         assert [environment.get(name) for name in run.RECEIPT_COMPILER_NODES] == ["copy" if expected else None] * 2
         raise ValueError("model stops at the first collection")
 
@@ -2005,7 +2005,7 @@ def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path,
     monkeypatch.setattr(run.shutil, "disk_usage", lambda path: SimpleNamespace(free=2 * run.DISK_FLOOR))
     monkeypatch.setattr(run.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
 
-    def guarded(directory, command, environment, frozen):
+    def guarded(directory, command, environment, frozen, *, timeout_s=run.TIMEOUT):
         assert frozen == original
         assert environment["PCC_GO_REFERENCE_CACHE"] == str(tmp_path / "shared-cache")
         assert run.TIMEOUT == 90 and run.RSS == run.DISK_FLOOR == 1073741824
@@ -2034,7 +2034,7 @@ def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path,
             "peak_tree_rss_bytes": 0, "returncode": 0,
             "post_exit_cleanup_pids": [12345] if stop else [],
         }))
-        return real_run_guard(directory, command, environment, frozen)
+        return real_run_guard(directory, command, environment, frozen, timeout_s=timeout_s)
 
     monkeypatch.setattr(run, "run_guard", guarded)
     out = tmp_path / "campaign"
@@ -2113,7 +2113,7 @@ def test_campaign_keyboard_interrupt_persists_terminal_status_and_propagates(
     interruption = KeyboardInterrupt("fixture interruption")
     admitted = []
 
-    def guarded(directory, command, environment, frozen):
+    def guarded(directory, command, environment, frozen, *, timeout_s=run.TIMEOUT):
         admitted.append(directory.name)
         if directory.name == interrupt_at:
             raise interruption

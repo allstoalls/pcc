@@ -726,7 +726,8 @@ def test_mocked_campaign_transfers_never_pass_or_mask_local_failures(tmp_path, m
     monkeypatch.setattr(run, "summarize_collection", lambda *_: {
         "modules": [MODULE], "rows": rows, "selected_count": 1, "status": "COLLECTED_NOT_EXECUTED"})
     selections = []
-    def guard(directory, command, env, original):
+    def guard(directory, command, env, original, *, timeout_s=run.TIMEOUT):
+        assert timeout_s == run.TIMEOUT
         if directory.name.startswith("batch"):
             selections.append(json.loads((directory / "selection.json").read_text()))
             if failure == "interrupt":

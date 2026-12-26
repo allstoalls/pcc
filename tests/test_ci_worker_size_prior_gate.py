@@ -1892,7 +1892,7 @@ def assert_workflow_job_budgets(text):
     expected = {
         "validation-plan": 5,
         "source-validation": 15,
-        "shared-source-validation": 15,
+        "shared-source-validation": 30,
         "source-platform-validation": 15,
         "source-platform-native-validation": 15,
         "source-platform-coverage": 15,

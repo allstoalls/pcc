@@ -107,7 +107,8 @@ def test_all_source_producers_keep_original_guards_and_frozen_sparse_inputs():
     for name in ("source-validation", "shared-source-validation", "source-platform-validation",
                  "source-platform-native-validation"):
         text = job(name)
-        assert "timeout-minutes: 15" in text and "fail-fast: false" in text
+        minutes = 30 if name == "shared-source-validation" else 15
+        assert f"timeout-minutes: {minutes}" in text and "fail-fast: false" in text
         assert "continue-on-error:" not in text
         assert "python-version-file: .python-version" in text
         assert "uv sync --frozen --dev --no-install-project" in text

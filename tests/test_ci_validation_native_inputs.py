@@ -406,7 +406,8 @@ def test_workflow_consumes_same_run_attempt_bundle_only_in_native_job():
     for job in (independent, consumer):
         assert 'PCC_TEST_NO_NATIVE_PROVISIONING: "1"' in job
         assert 'PCC_NO_AUTO_PCC1: "1"' in job
-        assert 'timeout-minutes: 15' in job and 'continue-on-error' not in job
+        minutes = 30 if job is consumer else 15
+        assert f'timeout-minutes: {minutes}' in job and 'continue-on-error' not in job
         assert job.count('scripts/ci_validation_run.py') == 1
         assert 'name: Source / ${{ matrix.domain }} / ${{ matrix.lane }}' in job
         assert 'name: source-${{ matrix.domain }}-${{ matrix.lane }}-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}' in job

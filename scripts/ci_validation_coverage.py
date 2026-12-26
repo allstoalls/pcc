@@ -76,9 +76,9 @@ def validate_plan(plan, manifest, manifest_sha, current):
     return [dict(row, platform=manifest['default_platform']) for row in expected] + extra
 
 
-def guard(directory, allowed):
+def guard(directory, allowed, *, timeout_s=runner.TIMEOUT):
     result = read(directory / 'result.json')
-    require(result.get('status') == 'COMPLETE' and result.get('timeout_s') == runner.TIMEOUT
+    require(result.get('status') == 'COMPLETE' and result.get('timeout_s') == timeout_s
             and result.get('max_tree_rss_bytes') == runner.RSS
             and type(result.get('peak_tree_rss_bytes')) is int
             and 0 <= result['peak_tree_rss_bytes'] <= runner.RSS
@@ -236,7 +236,8 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root, *, r
         path = directory / f'batch-{index:03}'
         require(read(path / 'selection.json') == expected, 'batch selection differs')
         live_host(path, HOSTS[platform])
-        code = guard(path, (0, 1))
+        timeout_s = runner.campaign_batch_timeout(batch, domain, lane, platform=platform)
+        code = guard(path, (0, 1), timeout_s=timeout_s)
         files = {row['file'] for row in batch}
         workers = runner.campaign_batch_workers(batch, domain, lane, compile_files, compile_workers,
                                                 platform=platform)

@@ -786,7 +786,9 @@ jobs:
     # A completed export remains valid if an unrelated later producer gate fails.
     if: ${{ !cancelled() && needs.validation-plan.result == 'success' && needs.validation-plan.outputs.source_native == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Isolated native compile witnesses retain their inner limits; allow the
+    # larger source batch deadline plus collection, setup and artifact upload.
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
