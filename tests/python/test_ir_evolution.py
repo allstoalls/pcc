@@ -137,6 +137,15 @@ def test_pending_contracts_reject_vacuous_answers(check, stub):
         check(stub)
 
 
+def test_kernel_map_rejects_copying_the_input_without_evaluating_the_function():
+    def copy_only(function, shape):
+        b = evolution.Builder()
+        return evolution.lower_map(b.finish(b.argument("i32")), shape)
+
+    with pytest.raises(AssertionError):
+        evolution._kernel_map(copy_only)
+
+
 def test_architecture_order_uses_real_consumers_before_indexed_elimination():
     order = [case.name for case in evolution.CASES]
     gates = ["runtime-calls", "indexed-execution", "python-consumer", "kernel-map", "indexed-dce"]

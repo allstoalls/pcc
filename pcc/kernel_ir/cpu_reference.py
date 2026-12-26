@@ -12,7 +12,7 @@ import struct
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from pcc.kernel_ir.ir import KernelModule, MemoryScope
+from pcc.kernel_ir.ir import KernelIRError, KernelModule, MemoryScope, wrapping_binary_names
 from pcc.kernel_ir.scalar_semantics import KernelScalarError, coerce_pod_scalar
 from pcc.kernel_ir.tirx_adapter import PlainTirModule, lower_to_plain_tir
 
@@ -118,28 +118,20 @@ def execute_static_indexed_reference(
     module: KernelModule | PlainTirModule,
     inputs: Mapping[str, Sequence[Sequence[Number]]],
 ) -> CpuReferenceResult:
-    """Execute one canonical flat indexed store for scheduled-loop oracles."""
+    """Execute lane-local i32 definitions followed by one flat indexed store."""
     plain = module if isinstance(module, PlainTirModule) else lower_to_plain_tir(module, target="metal")
     if len(plain.funcs) != 1:
         raise KernelCpuReferenceError("indexed oracle requires exactly one function")
     func = plain.funcs[0]
-    stores = [op for op in func.get("ops", []) if op.get("tir_op") == "tir.indexed_store"]
-    unsupported = [
-        op.get("tir_op")
-        for op in func.get("ops", [])
-        if op.get("tir_op") not in {"tir.parallel_for", "tir.indexed_store"}
-    ]
-    if len(stores) != 1 or unsupported:
-        raise KernelCpuReferenceError(
-            f"indexed oracle requires one store and parallel metadata; "
-            f"stores={len(stores)}, unsupported={unsupported}"
-        )
+    ops = func.get("ops", [])
+    if not ops or ops[-1].get("tir_op") != "tir.indexed_store":
+        raise KernelCpuReferenceError("indexed oracle requires a final indexed store")
+    store = ops[-1]
     records = {
         str(param.get("name")): param
         for param in func.get("params", [])
         if param.get("kind") == "buffer"
     }
-    store = stores[0]
     args = store.get("args") or []
     if not args or str(args[0]) not in records:
         raise KernelCpuReferenceError("indexed store has no shaped output buffer")
@@ -156,6 +148,33 @@ def execute_static_indexed_reference(
         raise KernelCpuReferenceError("indexed oracle requires static rank-2 output")
     rows, cols = shape
     count = rows * cols
+    definitions: dict[str, Any] = {}
+    # Check the binding set before sizing the output, including large maps
+    # for which a missing input must fail without allocating any lanes.
+    for op in ops:
+        for name in op.get("args", ()):
+            if name in records and name != output_name and name not in inputs:
+                raise KernelCpuReferenceError(f"indexed oracle has no input {name!r}")
+    for op in ops[:-1]:
+        attrs = op.get("attrs") or {}
+        if op.get("tir_op") == "tir.parallel_for":
+            if type(attrs.get("extent")) is not int or attrs["extent"] != count:
+                raise KernelCpuReferenceError("parallel extent must match the output shape")
+            continue
+        target = attrs.get("target")
+        if (op.get("tir_op") != "tir.scalar_assign" or attrs.get("dtype") != "i32"
+                or attrs.get("declare") is not True or not isinstance(target, str)
+                or not target or target in definitions or target in records):
+            raise KernelCpuReferenceError("expected unique i32 definitions before the store")
+        expression = attrs.get("expr")
+        if isinstance(expression, dict) and expression.get("kind") == "wrapping_binary":
+            try:
+                left, right = wrapping_binary_names(expression)
+            except KernelIRError as exc:
+                raise KernelCpuReferenceError(str(exc)) from exc
+            if left not in definitions or right not in definitions:
+                raise KernelCpuReferenceError("wrapping operands require prior i32 definitions")
+        definitions[target] = expression
     flat_inputs: dict[str, list[Number]] = {}
     for name, matrix in inputs.items():
         record = records.get(name)
@@ -177,6 +196,11 @@ def execute_static_indexed_reference(
             return gid
         if kind == "literal":
             return expr.get("value")
+        if kind == "name":
+            name = expr.get("name")
+            if not isinstance(name, str) or name not in scalars:
+                raise KernelCpuReferenceError(f"undefined indexed scalar {name!r}")
+            return scalars[name]
         if kind == "load":
             name = expr.get("buffer")
             data = flat_inputs.get(name)
@@ -205,6 +229,24 @@ def execute_static_indexed_reference(
     value_expr = attrs.get("value")
     flat_output: list[Number] = [0] * count
     for gid in range(count):
+        scalars: dict[str, int] = {}
+        try:
+            for target, expr in definitions.items():
+                if isinstance(expr, dict) and expr.get("kind") == "wrapping_binary":
+                    left = scalars[expr["left"]["name"]]
+                    right = scalars[expr["right"]["name"]]
+                    op = expr["op"]
+                    if op == "add":
+                        value = left + right
+                    elif op == "sub":
+                        value = left - right
+                    else:  # wrapping_binary_names limited the operations to add, sub and mul.
+                        value = left * right
+                    scalars[target] = (value + (1 << 31)) % (1 << 32) - (1 << 31)
+                else:
+                    scalars[target] = coerce_pod_scalar("i32", evaluate(expr, gid))
+        except KernelScalarError as exc:
+            raise KernelCpuReferenceError(f"indexed scalar {target!r}: {exc}") from exc
         index = evaluate(index_expr, gid)
         if type(index) is not int or index < 0 or index >= count:
             raise KernelCpuReferenceError(f"indexed store index {index!r} is out of range")

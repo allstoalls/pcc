@@ -73,7 +73,7 @@ use, Stage2 timings, device execution and [package compatibility](#package-accep
     |                    |
     |           verified Function
     |              /           \
-    +-----> PCC IR builder   static i32 fill -> Kernel IR
+    +-----> PCC IR builder   i32 fill or map -> Kernel IR
              /       \                         /     \
           text     indexed records       CPU oracle   Metal source
              \       /                                   |
@@ -122,7 +122,7 @@ kernel_module = lower_fill(folded, (2, 3))
 | [passes.py](../../pcc/ir/structured/passes.py) | `run(fn, names)` preflights the ordered list and reports every actual change. It preserves repeated names. | Share analysis lifetimes and per-pass reporting with the production dispatcher. |
 | [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates one structured function, including loops, within the step budget. `execute_ir(text, args, budget=..., name=...)` runs one integer definition with branches, switches and PHIs. It reads the blocks and edges that the emitters use, after their verifier accepts them. `execute_indexed(module, args, budget=..., name=...)` runs those same verified integer records directly from the builder or decoder. Inline error edges are rejected before execution. Every operation, PHI and terminator costs one step. Results are wrapped bit patterns, computed without the constant folder. Poison is followed, and a branch, divisor or result that depends on it is refused. So are calls, memory, floating point, pointers, integers above i64 and flags the parser does not record, on every path. | Calls and memory need defined effects first. Runtime behavior remains a separate gate. |
 | [cpu.py](../../pcc/ir/structured/cpu.py) | The [CPU builder](../../pcc/ir/ir.py) emits either an entire `evaluate` function or one expression in an existing block. `emit_expression` checks argument counts and widths before emission and leaves the exit to its caller. | In-place control flow and target-specific native ABI qualification. |
-| [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
+| [kernel.py](../../pcc/ir/structured/kernel.py) | A closed i32 constant supplies a fill. `lower_map` takes one verified i32 argument and applies the function to each element of a rank-two `src` buffer. Both use [Kernel IR](pcc-kernel-ir.md). | The map is an explicit host path. The CPU reference handles wrapping arithmetic. Device lowering of wrapping operations, submission and lifetime require separate evidence. |
 | [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters, locals and result are `pcc.i64`. Its body can assign locals, use `if`, `while` and early returns, compare two lanes and combine them with `+`, `-` or `*`. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals, truth tests, `break`, possibly unassigned locals and other statements are refused with their source location. | Ordinary Python uses the single-return arithmetic subset. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
 | [C structured_projection.py](../../pcc/frontends/c/structured_projection.py) | `project_translation_unit_function(unit, name, target)` projects one definition whose parameters and result share an `unsigned int`, `unsigned long` or `unsigned long long` lane sized by the target layout. Its body returns `+`, `-` or `*` of parameters and integer constants that do not outrank the lane. The operations wrap modulo 2**N. Signed and promoted types, volatile access, pointers, casts, calls, globals, typedef names, operations between two constants and other statements are refused with their source location. | The ordinary C route does not select it. Typedef resolution, mixed widths and conversions need conversion operations first. |
 | [ownership effects.py](../../pcc/analysis/ownership/effects.py) | `permits` checks erase, duplicate and move. DCE, InstCombine and SimplifyCFG share function attributes collected after the complete parameter list. SimplifyCFG checks speculation before hoisting. | Moves involving a pointer need lifetime and root facts. Indexed transformations still need their own operand and effect checks. |
@@ -160,8 +160,8 @@ kernel_module = lower_fill(folded, (2, 3))
    confined to one thread until an isolated native producer and consumer exercise a
    handoff, a collection, an exception and final release. Check for balanced ownership
    and the process-wide collector policy. Coordinate that separate native check
-   with the runtime owner. Extend the scalar-to-kernel path with an indexed map,
-   then verify the same inputs on a device. Keep indexed elimination last and
+   with the runtime owner. Qualify the indexed map on a device separately
+   from its host checks. Keep indexed elimination last and
    outside the default schedule pending new evidence.
 
 Each row below has a prewritten acceptance function in
@@ -250,7 +250,16 @@ native batches and any performance measurement.
   Confirm local argument IDs, callee order and type errors across the codec.
   For the related static call checks run
   `uv run --frozen pytest -x tests/python/test_llvm_capi_direct_indexed_kernel.py -k hot_calls`.
-- For device work run `uv run --frozen pytest -x tests/kernel/test_structured_fill.py`.
+- For `kernel-map` run `uv run --frozen pytest -x tests/kernel/test_structured_map.py`.
+  Compare the scalar interpreter with the indexed CPU reference before and
+  after freezing to plain TIR. A single straight-line function reads a signed
+  i32 lane, binds one local per SSA definition and stores its selected result.
+  Constants and add, subtract and multiply use the low 32 bits at every step.
+  A positive rank-two shape supplies the exact row-major extent, which must fit
+  in u32. Reject other widths, control flow and extra or missing arguments.
+  The C witness uses the bit pattern of an unsigned lane. Neither this adapter
+  nor the CPU reference selects a device or changes ordinary C compilation.
+- For device fill work run `uv run --frozen pytest -x tests/kernel/test_structured_fill.py`.
   Check the selected count and require device submission, completion,
   numerical readback and resource release. Report missing hardware or tools.
 
@@ -266,7 +275,7 @@ gate as unverified. A registered name alone proves no execution.
 | Text IR | [Runtime builder](../../pcc/frontends/python/owned_runtime_build.py) reads the Makefile list, accounts for the frontend prefix, inlining exclusions and deferred outlining, and calls [the driver](../../pcc/ir/optimization/driver.py). It dispatches to `run_owned_passes`. | Connected for the host runtime build. Record the observed passes, changed modules, archive and executed consumer. Native execution of the optimizer is a separate check. |
 | Direct indexed records | [Frontend worker](../../pcc/frontends/python/pipeline_frontend_worker_execution.py) selects indexed slot promotion when eligible. Every capture publishes operand uses as the builder appends records, so the kernel adopts them without rescanning the function. | Local evidence from the indexed cases includes a codec round trip. Indexed DCE is missing. Confirm the actual worker route on a stage before claiming coverage there. |
 | C frontend | Its [registry](../../pcc/frontends/c/passes/registry.py) maps pass requests to [SSA ADCE](../../pcc/frontends/c/passes/ssa_adce.py) and other passes over C source. | Check the selected C profile and [the C pass tests](../../tests/c/test_ssa_adce_pass.py) separately. A C assignment removal is independent of text and indexed IR deletion. |
-| Kernel IR | The kernel validator and CPU reference cover selected typed operations. | Local numerical evidence from `kernel-reference` excludes a real device launch. Keep the [device check](../../tests/kernel/test_metal_tilelang_general_fill_runtime.py) separate. |
+| Kernel IR | The kernel validator and CPU reference cover a constant fill and an indexed map from a scalar function. | `kernel-reference` and `kernel-map` give local numerical evidence. The [device fill check](../../tests/kernel/test_structured_fill.py) cannot qualify a map. |
 
 ## Stage2 decision
 

@@ -457,6 +457,20 @@ def _validate_site(expr: dict, *, func_name: str, faults: bool) -> None:
         )
 
 
+def wrapping_binary_names(expr: dict[str, Any]) -> tuple[str, str]:
+    """Read a fixed-width operation on two scalar definitions, with no fault site."""
+    if (set(expr) != {"kind", "op", "dtype", "left", "right"}
+            or expr["kind"] != "wrapping_binary" or expr["dtype"] != "i32"
+            or expr["op"] not in ("add", "sub", "mul")):
+        raise KernelIRError("expected wrapping i32 add, sub or mul")
+    for operand in (expr["left"], expr["right"]):
+        if (not isinstance(operand, dict) or set(operand) != {"kind", "name"}
+                or operand["kind"] != "name" or not isinstance(operand["name"], str)
+                or not operand["name"]):
+            raise KernelIRError("wrapping operands must name scalars")
+    return expr["left"]["name"], expr["right"]["name"]
+
+
 def _validate_indexed_expr(
     expr: Any, *, func_name: str, faults: bool = False
 ) -> set[str]:
@@ -546,6 +560,8 @@ def _validate_indexed_expr(
             )
         _validate_site(expr, func_name=func_name, faults=faults)
         return _validate_indexed_expr(expr.get("value"), func_name=func_name, faults=faults)
+    if kind == "wrapping_binary":
+        return set(wrapping_binary_names(expr))
     if kind == "checked_binary":
         if set(expr) != {"kind", "op", "dtype", "left", "right", "site"}:
             raise KernelIRError(

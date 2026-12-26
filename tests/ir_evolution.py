@@ -34,7 +34,7 @@ from pcc.ir import ir
 from pcc.ir.structured.cpu import lower_cpu
 from pcc.ir.structured.effects import permits
 from pcc.ir.structured.interpreter import execute, execute_indexed, execute_ir
-from pcc.ir.structured.kernel import lower_fill
+from pcc.ir.structured.kernel import lower_fill, lower_map
 from pcc.ir.structured.model import Builder, Function, Operation, verify
 from pcc.ir.structured.passes import run
 from pcc.ir.structured.uses import uses
@@ -662,17 +662,26 @@ def _kernel_map(lower):
     x = b.argument("i32")
     shifted = b.binary("sub", x, b.literal("i32", 2))
     fn = b.finish(b.binary("mul", shifted, x))
-    for shape in ((1, 1), (2, 3), (3, 11)):
-        rows, cols = shape
-        data = tuple(tuple(row * cols + col - 3 for col in range(cols)) for row in range(rows))
-        expected = tuple(tuple(execute(fn, (v,)) for v in row) for row in data)
-        module = lower(fn, shape)
+
+    def compare(function, data):
+        shape = (len(data), len(data[0]))
+        expected = tuple(tuple(execute(function, (v,)) for v in row) for row in data)
+        module = lower(function, shape)
         validate_kernel(module)
         result = execute_static_indexed_reference(module, {"src": data})
         bits = tuple(tuple(v & 0xffffffff for v in row) for row in result.outputs["out"])
         assert bits == expected and not result.runtime_launch_executed
+
+    for rows, cols in ((1, 1), (2, 3), (3, 11)):
+        compare(fn, tuple(tuple(row * cols + col - 3 for col in range(cols)) for row in range(rows)))
+    # Reuse an actual frontend projection. The signed buffer carries the same
+    # 32 bits as the C unsigned lane, including overflowing sums and products.
+    projected = _c_projection("unsigned f(unsigned x) { return (x + 1u) * x; }")
+    compare(projected, ((0, -1, 65537), (-2147483648, 2147483647, 3)))
     for shape in ((0, 4), (1, 1 << 32), (True, 1)):
         _reject(lower, fn, shape)
+    b = Builder()
+    _reject(lower, b.finish(b.binary("add", b.argument("i32"), b.argument("i32"))), (1, 1))
     _reject(lower, _python_projection(
         "import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 1\n"
     ), (2, 3))
@@ -718,7 +727,7 @@ CASES = (
          requires=("interpret", "control-flow", "c-input", "indexed-uses")),
     Case("python-consumer", _python_consumer, L1CodeGen.generate, owner="pcc/frontends/python",
          requires=("runtime-calls", "indexed-execution", "python-input")),
-    Case("kernel-map", _kernel_map, owner="pcc/ir/structured/kernel.py",
+    Case("kernel-map", _kernel_map, lower_map, owner="pcc/ir/structured/kernel.py",
          requires=("indexed-execution", "kernel-reference", "dual-lowering")),
     Case("indexed-dce", _indexed_dce, owner="pcc/ir/direct_indexed_kernel.py",
          requires=("runtime-calls", "indexed-execution", "indexed-uses")),
