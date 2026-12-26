@@ -93,7 +93,32 @@ keeps its existing arguments, frames, safepoints and cleanup. Library and
 runtime compilation keep their existing paths. Control flow and the C
 projection remain explicit. This is a host codegen boundary. Check native
 compilation and bootstrap separately.
-[C++, Rust, Java and Go](../multilanguage-status.md) keep their upstream project gates.
+### Shared backend checks
+
+For a shared backend change, account for every row of the
+[source language table](../project-intent.md#the-source-languages-are-a-closed-list).
+Use [the actual programs](../../tests/shared_backend.txt) under the
+[coordinator's guard](../validation-workflow.md#heavy-builds-timing-and-bootstrap)
+on a supported host with the matching runtime and native compiler.
+
+```sh
+export PCC_NO_AUTO_PCC1=1 PCC_TEST_NO_NATIVE_PROVISIONING=1
+PCC1="$PCC1_BINARY" uv run --frozen python -m pytest -x -v @tests/shared_backend.txt
+```
+
+* Python, C, C++, Rust, Go and Java must compile and run with both pcc0
+  and pcc1. Rust also checks accepted and rejected borrows and executes
+  the original version function from uv.
+* TypeScript, Scheme, OCaml, Prolog and Haskell reach the backend through
+  their library frontends. Their existing programs check execution.
+* Scala is missing. Both compilers must diagnose Spark's pinned
+  `Partition.scala`. This is a rejection control. Java and Scala share
+  the [Spark target](../multilanguage-roadmap.md#scala-and-apache-spark).
+
+Report any unrun case and keep [upstream project gates](../multilanguage-status.md)
+separate. A program can pass without reaching the changed optimization.
+Show the actual route and compare decisions or output with the full
+algorithm before attributing a benefit to a language.
 
 ### One executable example
 

@@ -980,7 +980,7 @@ class TestObligation6GCEquality:
 
 
 @pytest.mark.intent
-def test_the_source_languages_are_the_closed_list_of_the_project_intent():
+def test_the_source_languages_are_the_closed_list_of_the_project_intent(request):
     """Maintainer, 2026-12-24: no language is added. A new row needs a new decision."""
     from pcc.driver.cli_language_entry import _PENDING
     root = Path(__file__).resolve().parents[2]
@@ -998,6 +998,22 @@ def test_the_source_languages_are_the_closed_list_of_the_project_intent():
     assert {row[0] for row in rows if row[2] == "library only"} == set(unwired)
     assert {row[0] for row in rows if row[2] == "no"} == {"Scala"}
     assert {language for _, language, _ in _PENDING} == {"Scala", *unwired}
+
+    # The shared backend check must keep every route, including negative
+    # controls. Pytest resolves the exact node IDs when it reads this file.
+    nodes = (root / "tests/shared_backend.txt").read_text(encoding="utf-8").splitlines()
+    assert len(nodes) == len(set(nodes))
+    if any(str(arg).startswith("@") and Path(str(arg)[1:]).name == "shared_backend.txt"
+           for arg in request.config.invocation_params.args):
+        selected = {item.nodeid.split("@", 1)[0] for item in request.session.items}
+        missing = set(nodes) - selected
+        assert not missing, f"shared backend checks require PCC1 and a supported native host: {sorted(missing)}"
+    cli = "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language"
+    assert {node for node in nodes if node.startswith(cli)} == {f"{cli}[{name}]" for name in compiled}
+    for directory in unwired.values():
+        assert any(node.startswith(f"tests/{directory}/test_execution.py::test_") for node in nodes), directory
+    for driver in ("the_cli", "pcc1"):
+        assert f"tests/java/test_source_spark_project.py::test_{driver}_reports_that_scala_has_no_frontend" in nodes
 
 
 # =========================================================================== #

@@ -5,6 +5,7 @@ advances past it; a change elsewhere must not silently move it. Nothing here
 builds Spark or runs an upstream test.
 """
 import functools
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -76,9 +77,19 @@ def test_each_sketch_unit_stops_at_its_recorded_first_blocker(name):
 
 
 def test_the_cli_reports_that_scala_has_no_frontend(tmp_path):
-    source = PROJECT / "core/src/main/scala/org/apache/spark/Partition.scala"
+    _check_scala_boundary([sys.executable, "-m", "pcc"], tmp_path)
+
+
+@pytest.mark.pcc_gate(env="PCC1")
+def test_pcc1_reports_that_scala_has_no_frontend(tmp_path):
+    _check_scala_boundary([os.environ["PCC1"]], tmp_path)
+
+
+def _check_scala_boundary(driver, tmp_path):
+    name = "core/src/main/scala/org/apache/spark/Partition.scala"
+    assert "trait Partition extends Serializable" in read(name)
     output = tmp_path / "partition"
-    result = subprocess.run([sys.executable, "-m", "pcc", str(source), "-o", str(output)],
+    result = subprocess.run([*driver, str(PROJECT / name), "-o", str(output)],
                             capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert result.returncode == 1 and not output.exists()
     assert result.stderr.startswith("Error: Scala source ") and "no Scala frontend" in result.stderr

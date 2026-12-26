@@ -1,16 +1,13 @@
-"""The CLI's routes for C++, Go, Rust and Java sources (Command-line entry).
+"""Source program routes from docs/multilanguage-roadmap.md.
 
-docs/multilanguage-roadmap.md, "Command-line entry": a language of the closed list
-in docs/project-intent.md that has no frontend is pending;
-Go, Rust and Java route to their program modules (run by
-tests/go/test_go_cli_program.py, tests/rust/test_rust_cli_program.py,
-tests/java/test_java_cli_program.py). Native pcc1 contains all four
-frontends; its lane compiles and runs one program of each language.
+Exercise each CLI frontend with pcc0 and native pcc1. Other languages
+must report the actual missing boundary before compilation begins.
 """
 from __future__ import annotations
 
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -52,21 +49,34 @@ def test_program_routes_are_recognized_by_suffix(name, predicate):
 PCC1 = os.environ.get("PCC1")
 
 
-# Opt-in lane: PCC1 names a native pcc1 built from this source.
+# PCC1 names a native compiler built from this source.
+PROGRAMS = {
+    "Python": ("hello.py", "def f(n):\n    return n * 6\nprint(f(7))\n"),
+    "C": ("hello.c", '#include <stdio.h>\nint main(void) { printf("%d\\n", 42); return 0; }\n'),
+    "C++": ("hello.cpp", '#include <cstdio>\nint main() { std::printf("%d\\n", 42); return 0; }\n'),
+    "Rust": ("hello.rs", 'fn main() { let x = 42; println!("{x}"); }\n'),
+    "Go": ("hello.go", "package main\n\nfunc main() { println(42) }\n"),
+    "Java": ("Main.java", "public class Main { public static void main(String[] a) { System.out.println(42); } }\n"),
+}
+
+
 @pytest.mark.pcc_gate(env="PCC1")
-@pytest.mark.parametrize("language,name,text", [
-    ("C++", "hello.cpp", "#include <cstdio>\nint main() { std::printf(\"%d\\n\", 42); return 0; }\n"),
-    ("Go", "hello.go", "package main\n\nfunc main() { println(42) }\n"),
-    ("Rust", "hello.rs", "fn main() { let x = 42; println!(\"{x}\"); }\n"),
-    ("Java", "Main.java", "public class Main { public static void main(String[] a) { System.out.println(42); } }\n"),
-])
-def test_pcc1_compiles_and_runs_each_language(language, name, text, tmp_path):
+@pytest.mark.parametrize("language", PROGRAMS)
+def test_pcc1_compiles_and_runs_each_language(language, tmp_path):
+    from scripts.verify_nolibpython import check_native_linkage
+
+    name, text = PROGRAMS[language]
     source = tmp_path / name
     source.write_text(text)
-    binary = tmp_path / "out"
-    built = subprocess.run([PCC1, str(source), "-o", str(binary)],
-                           capture_output=True, text=True, timeout=600)
-    assert built.returncode == 0, (language, built.stderr)
-    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
-    # Go's println writes to stderr; the others write to stdout.
-    assert ran.returncode == 0 and (ran.stdout + ran.stderr) == "42\n", (language, ran)
+    env = dict(os.environ, PATH=str(tmp_path), CC="/nonexistent", CXX="/nonexistent")
+    for tag, driver in (("pcc0", [sys.executable, "-m", "pcc"]), ("pcc1", [PCC1])):
+        binary = tmp_path / tag / ("out.exe" if os.name == "nt" else "out")
+        binary.parent.mkdir()
+        built = subprocess.run([*driver, str(source), "-o", str(binary)], env=env,
+                               capture_output=True, text=True, timeout=600)
+        assert built.returncode == 0, (tag, language, built.stderr)
+        check_native_linkage(binary)
+        ran = subprocess.run([str(binary)], env=env, capture_output=True, text=True, timeout=30)
+        # Go's println writes to stderr. The other programs use stdout.
+        expected = ("", "42\n") if language == "Go" else ("42\n", "")
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, *expected), (tag, language, ran)

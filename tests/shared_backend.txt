@@ -1,0 +1,17 @@
+tests/python/test_intent_constraints.py::test_the_source_languages_are_the_closed_list_of_the_project_intent
+tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Python]
+tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[C]
+tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[C++]
+tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Rust]
+tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Go]
+tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Java]
+tests/java/test_source_spark_project.py::test_the_cli_reports_that_scala_has_no_frontend
+tests/java/test_source_spark_project.py::test_pcc1_reports_that_scala_has_no_frontend
+tests/typescript/test_execution.py::test_a_program_prints_what_node_prints[functions]
+tests/scheme/test_execution.py::test_a_program_prints_what_scheme_prints[language]
+tests/ocaml/test_execution.py::test_a_program_prints_what_ocaml_prints[language]
+tests/prolog/test_execution.py::test_clauses_and_control
+tests/haskell/test_execution.py::test_a_program_prints_what_ghc_prints[loops]
+tests/rust/test_rust_owned_mutable_loans.py::test_mutable_loans_match_a_rustc_build_without_running_rustc[struct-field-mut-arg-pair]
+tests/rust/test_rust_owned_mutable_loans.py::test_mutable_loans_match_a_rustc_build_without_running_rustc[if-mut-ref-value-live]
+tests/rust/test_uv_source_frontier.py::test_uv_version_compiles_and_runs_natively
