@@ -26,6 +26,8 @@ class C:
 def invoke(fn,x):
     y=x
     result=fn(x,y)
+    unpacked=fn(x,y,**{})
+    assert result == unpacked
     return result and x is y
 def invoke_literal(fn,x):
     return fn(x,1),x
@@ -207,30 +209,35 @@ except KeyError as e:
     print(str(e))
 """
 
-def test_borrowed_positional_locals_ir(tmp_path, monkeypatch):
+def test_borrowed_positional_locals_ir(tmp_path):
     src=tmp_path/"main.py"
     src.write_text("def invoke(fn,x):\n    y=x\n    return fn(x,y)\ndef method(obj,x):\n    y=x\n    return obj.method(x,y)\ndef mixed(fn,x):\n    return fn(x,(x:=[3]))\ndef keyword(fn,x):\n    return fn(x,b=x)\ndef literal(fn,x):\n    return fn(x,1)\ndef method_literal(obj,x):\n    return obj.method(\"tag\",x)\ndef method_zero(obj):\n    return obj.zero()\ndef method_complex(obj,x):\n    return obj.method(x,[1])\n")
-    monkeypatch.setenv("PCC_VECTOR_VALUES","1")
-    for flag in ("0","1"):
-        monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS",flag)
-        out=tmp_path/("main"+flag+".ll")
-        compile_python_multi([str(src)],str(out),emit_llvm_only=True,entry_module="main",module_names=["main"])
-        text=out.read_text()
-        for name in ("invoke","method","mixed","keyword","literal","method_literal","method_zero","method_complex"):
-            body=re.search(r"define[^\n]+@user_main_"+name+r"[^\n]*\{(.*?)\n\}",text,re.S)
-            assert body is not None
-            assert ("@py_obj_call_vector_borrowed_roots" in body[1]) == (flag=="1" and name in ("invoke","method","literal","method_literal"))
-            assert ("@py_obj_call_loaded_method_owned_roots" in body[1]) == (flag=="1" and name in ("method_zero","method_complex"))
+    out = tmp_path / "main.ll"
+    compile_python_multi([str(src)], str(out), emit_llvm_only=True,
+                         entry_module="main", module_names=["main"])
+    text = out.read_text()
+    for name in ("invoke", "method", "mixed", "keyword", "literal", "method_literal",
+                 "method_zero", "method_complex"):
+        body = re.search(r"define[^\n]+@user_main_" + name + r"\([^\n]*\{(.*?)\n\}", text, re.S)
+        assert body is not None
+        assert ("@py_obj_call_vector_borrowed_roots" in body[1]) == (
+            name in ("invoke", "method", "literal", "method_literal"))
+        assert ("@py_obj_call_loaded_method_owned_roots" in body[1]) == (
+            name in ("method_zero", "method_complex"))
+        if name == "mixed":
+            assert "@py_obj_call_value_roots(" in body[1]
+        if name == "keyword":
+            assert "@py_obj_call_keywords_borrowed_roots(" in body[1]
+
 
 @pytest.mark.integration
-@pytest.mark.parametrize("flag",("0","1"))
-def test_borrowed_positional_locals_native(tmp_path,monkeypatch,threaded_pcc_runtime_archive,flag):
-    src=tmp_path/"main.py";src.write_text(PROGRAM)
-    monkeypatch.setenv("PCC_VECTOR_VALUES","1")
-    monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS",flag)
+@pytest.mark.parametrize("audit", ("0", "2"))
+def test_borrowed_positional_locals_native(tmp_path, threaded_pcc_runtime_archive, audit):
+    src = tmp_path / "main.py"
+    src.write_text(PROGRAM)
     out=tmp_path/("native.exe" if sys.platform=="win32" else "native")
     compile_python_multi([str(src)],str(out),entry_module="main",module_names=["main"],backend="self",ir_scaffold_mode="on",runtime_archive=str(threaded_pcc_runtime_archive))
     expected=subprocess.run([sys.executable,str(src)],capture_output=True,text=True,timeout=120)
-    actual=subprocess.run([str(out)],capture_output=True,text=True,timeout=120,env=dict(os.environ,PATH="/nonexistent"))
+    actual=subprocess.run([str(out)],capture_output=True,text=True,timeout=120,env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=audit))
     assert expected.returncode==0,expected.stderr
     assert (actual.returncode,actual.stdout,actual.stderr)==(0,expected.stdout,"")

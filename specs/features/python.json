@@ -1722,24 +1722,32 @@
       "chapter_ids": [
         "expressions.calls"
       ],
-      "scope": "A plain compiled function or method can receive its exact positional arguments from a registered vector frame with up to eight arguments including any receiver. Synchronous managed pointer parameters can borrow from that frame. Calls needing signature binding still use the binder. A raised exception ends the call without retry.",
+      "scope": "A plain compiled function or method can receive its exact positional arguments from a registered vector frame with up to eight arguments including any receiver. Synchronous managed pointer parameters can borrow from that frame. Calls needing signature binding still use the binder. A raised exception ends the call without retry. The compiler selects borrowed slots for eligible locals, owning slots for temporaries and the tuple binder for unpacking and wider calls.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
+            "path": "pcc/frontends/python/codegen/call_object_lowering.py",
+            "sha256": "d79fd575aee55c6882e64b2c2c194b3861987770948267376772ff67b52fe86e"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "e2af418a06624f8f6337355548c59062719dc5f948f0717e32a57d0155c138e9"
+          },
+          {
             "path": "pcc/frontends/python/codegen/user_function_lowering.py",
-            "sha256": "fb34277b62a469b03e3402ad2a1966a618f0e3bdd6962f8e42f8dc1fbedb3e50"
+            "sha256": "33a44afa8bd8494a5ce1f0a59742fb8441942912da3d65b91dc20be6a1ead1e5"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "554f31cb3f8953efa32f6fc772bc9635f0a59cc8752b00e28de8b127cf112b78"
+            "sha256": "ec4544e2caaddc9840effdf84f2cb2e1ffacbd3de646eb8f68a3926e6de32c84"
           },
           {
             "path": "pcc/runtime/py/py_func.py",
-            "sha256": "7d648eba66deba8afbb9cb189f492d789c0aa0f8f683c37effd5e5a077ccb5d7"
+            "sha256": "233101f74f8af2ab3765e63f3d60201763ec5c1fb3347f5ff6f72a89c4a931fe"
           }
         ],
-        "source_revision": "sha256:467493bdd262bf05260258bc83c02ef9f91bf2fabeb878da547993b80f3f8e0a"
+        "source_revision": "sha256:14dd7ee0117d81ec0111f5c0a57aef3c1e2572f6b5d7499d36503a5191440598"
       },
       "acceptance": [],
       "tests": [
@@ -1748,7 +1756,12 @@
         "tests/python/test_method_vector_call.py::test_exact_function_value_dispatch_matches_cpython",
         "tests/python/test_method_vector_call.py::test_method_calls_match_cpython_on_every_collector",
         "tests/python/test_vector_call_values.py::test_callable_positional_roots_native",
-        "tests/python/test_vector_borrowed_roots.py::test_borrowed_positional_locals_native"
+        "tests/python/test_vector_borrowed_roots.py::test_borrowed_positional_locals_native",
+        "tests/python/test_vector_call_values.py::test_callable_positional_roots_ir",
+        "tests/python/test_vector_borrowed_roots.py::test_borrowed_positional_locals_ir",
+        "tests/python/test_imported_constructor_binding.py::test_imported_constructor_uses_one_published_binder",
+        "tests/python/test_variadic_parameter_carriers.py::test_scalar_variadic_calls_bind_and_forward_pointer_carriers",
+        "tests/python/test_walrus_object_ownership.py::test_walrus_call_operand_publishes_before_rebinding"
       ],
       "diagnostics": [],
       "evidence": []

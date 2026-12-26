@@ -604,7 +604,9 @@ TWO_ROOT_PROGRAM = textwrap.dedent('''\
         raise AssertionError("entered callee")
 
     def probe(callee):
-        return callee(make(), fail())
+        # Unpacking requires an argument tuple. fail() raises before the
+        # empty mapping is evaluated, while the first argument is owned.
+        return callee(make(), fail(), **{})
 
     def main():
         try:
@@ -623,13 +625,6 @@ TWO_ROOT_PROGRAM = textwrap.dedent('''\
 
     main()
 ''')
-
-
-@pytest.fixture
-def tuple_call(monkeypatch):
-    """Positional calls build their tuple, as calls with keywords or more
-    than eight arguments still do: its error edge owns exactly two roots."""
-    monkeypatch.setenv("PCC_VECTOR_VALUES", "0")
 
 
 def _assert_two_root_program_error_edge(program=TWO_ROOT_PROGRAM):
@@ -740,12 +735,12 @@ def _assert_two_root_program_error_edge(program=TWO_ROOT_PROGRAM):
     return text
 
 
-def test_two_root_cleanup_program_reference_and_error_edge(tmp_path, tuple_call):
+def test_two_root_cleanup_program_reference_and_error_edge(tmp_path):
     assert_reference_program(TWO_ROOT_PROGRAM, "TWO_ROOT_CLEANUP_EXCEPTION_OK\n", tmp_path)
     (tmp_path / "two-root-cleanup.ll").write_text(_assert_two_root_program_error_edge())
 
 
-def test_two_root_cyclic_program_reference_and_error_edge(tmp_path, tuple_call):
+def test_two_root_cyclic_program_reference_and_error_edge(tmp_path):
     from tests.python.two_root_lifecycle_support import TRACING_TWO_ROOT_PROGRAM
 
     assert_reference_program(TRACING_TWO_ROOT_PROGRAM, "TWO_ROOT_TRACING_CLEANUP_OK\n", tmp_path)
@@ -757,7 +752,7 @@ def test_two_root_cyclic_program_reference_and_error_edge(tmp_path, tuple_call):
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_two_root_cleanup_error_path_native_five_gc(
-    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd, tuple_call,
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     from tests.python.two_root_lifecycle_support import (
         TRACING_TWO_ROOT_PROGRAM,

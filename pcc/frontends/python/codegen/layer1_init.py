@@ -274,8 +274,6 @@ class Layer1InitMixin:
         # intrinsics must not consult the host platform during cross-target
         # codegen; the IR triple is only serialized after generation.
         self._target_triple: str = ""
-        self._vector_values_enabled = os.environ.get("PCC_VECTOR_VALUES", "") != "0"
-        self._vector_borrowed_roots_enabled = os.environ.get("PCC_VECTOR_BORROWED_ROOTS", "") != "0"
         self._cpy_module_flags: dict[str, bool] = {}
         self.env_class_hint: dict[str, str] = {}
         self.env_class_object_hint: dict[str, str] = {}

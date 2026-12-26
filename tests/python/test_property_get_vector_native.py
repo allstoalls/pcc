@@ -98,8 +98,7 @@ print(total, after - before)
 """
 
 
-def _compile(tmp_path, name, program, archive, monkeypatch):
-    monkeypatch.setenv("PCC_VECTOR_VALUES", "1")
+def _compile(tmp_path, name, program, archive):
     source = tmp_path / (name + ".py")
     source.write_text(program)
     binary = tmp_path / name
@@ -110,9 +109,9 @@ def _compile(tmp_path, name, program, archive, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_property_vector_matches_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
+def test_property_vector_matches_cpython(tmp_path, pcc_runtime_archive):
     source, binary = _compile(tmp_path, "property_semantics", SEMANTICS,
-                              pcc_runtime_archive, monkeypatch)
+                              pcc_runtime_archive)
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=120)
     actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120,
                             env=dict(os.environ, PATH="/nonexistent"))
@@ -122,9 +121,9 @@ def test_property_vector_matches_cpython(tmp_path, pcc_runtime_archive, monkeypa
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_property_vector_avoids_positional_argument_tuple(tmp_path, pcc_runtime_archive, monkeypatch):
+def test_property_vector_avoids_positional_argument_tuple(tmp_path, pcc_runtime_archive):
     _, binary = _compile(tmp_path, "property_allocations", ALLOCATIONS,
-                         pcc_runtime_archive, monkeypatch)
+                         pcc_runtime_archive)
     actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120,
                             env=dict(os.environ, PATH="/nonexistent"))
     assert actual.returncode == 0, actual.stderr

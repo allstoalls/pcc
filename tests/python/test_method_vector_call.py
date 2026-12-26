@@ -312,11 +312,8 @@ def _run(binary):
 
 
 @pytest.mark.integration
-def test_exact_function_value_dispatch_matches_cpython(tmp_path, pcc_runtime_archive, monkeypatch):
-    # Keep the tuple-producing caller. This verifies runtime specialization
-    # independently of the opt-in root-array argument producers.
-    monkeypatch.setenv("PCC_VECTOR_VALUES", "0")
-    monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS", "0")
+@pytest.mark.parametrize("unpack", [False, True])
+def test_exact_function_value_dispatch_matches_cpython(tmp_path, pcc_runtime_archive, unpack):
     program = '''import gc
 
 def zero():
@@ -402,6 +399,12 @@ try:
 except TypeError:
     print("arity")
 '''
+    if unpack:
+        # Keep the exact tuple-producing calls even for zero and eight
+        # arguments. The empty mapping does not change the call signature.
+        program, count = re.subn(r"return fn\((.*)\)", lambda m:
+            "return fn(" + (m[1] + ", " if m[1] else "") + "**{})", program)
+        assert count == 5
     source, binary = _compile(tmp_path, "exact_dispatch", program, pcc_runtime_archive)
     expected = subprocess.run([sys.executable, str(source)], text=True, capture_output=True,
                               check=True, timeout=20)

@@ -122,12 +122,11 @@ def test_method_variadics_use_body_carriers(kind):
     assert "@py_str_index(" not in body
 
 
-@pytest.mark.parametrize("borrowed_roots,entry", (
-    ("0", "py_obj_call_slots"),
-    ("1", "py_obj_call_keywords_borrowed_roots"),
+@pytest.mark.parametrize("argument,entry,other", (
+    ("value=3", "py_obj_call_keywords_borrowed_roots", "py_obj_call_slots"),
+    ('**{"value": 3}', "py_obj_call_slots", "py_obj_call_keywords_borrowed_roots"),
 ))
-def test_scalar_variadic_calls_bind_and_forward_pointer_carriers(monkeypatch, borrowed_roots, entry):
-    monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS", borrowed_roots)
+def test_scalar_variadic_calls_bind_and_forward_pointer_carriers(argument, entry, other):
     text = _emit('''def target(*parts: int, **named: int):
     return parts, named
 def direct():
@@ -137,7 +136,7 @@ def dynamic():
     return alias(1, value=3)
 def keyword():
     return target(value=3)
-''')
+'''.replace('value=3', argument))
     target = _function(text, "user_binding_target")
     assert "(ptr %parts, ptr %named)" in target.splitlines()[0]
     adapter = _function(text, "user_binding_target_native_adapter")
@@ -152,12 +151,8 @@ def keyword():
     assert "@py_int_from_" not in adapter
     for name in ("direct", "dynamic", "keyword"):
         body = _function(text, "user_binding_" + name)
-        # The original slot binder is retained when the borrowed-root route
-        # is disabled. Both routes must bind the variadic body carriers in
-        # the runtime, rather than bypassing them with a direct typed call.
+        # Both ordinary and unpacked calls must bind the same carriers.
         assert body.count("@" + entry + "(") == 1
-        other = ("py_obj_call_slots" if borrowed_roots == "1"
-                 else "py_obj_call_keywords_borrowed_roots")
         assert "@" + other + "(" not in body
         assert "@user_binding_target(" not in body
 
@@ -229,6 +224,9 @@ def check():
     alias_int = collect_int
     assert alias_int(1, value=3) == ((1,), {'value': 3})
     assert collect_int(value=3) == ((), {'value': 3})
+    assert collect_int(1, 2, **{'value': 3}) == ((1, 2), {'value': 3})
+    assert alias_int(1, **{'value': 3}) == ((1,), {'value': 3})
+    assert collect_int(**{'value': 3}) == ((), {'value': 3})
     alias = first
     assert first('direct', 'tail') == 'direct'
     assert alias('alias', 'tail') == 'alias'

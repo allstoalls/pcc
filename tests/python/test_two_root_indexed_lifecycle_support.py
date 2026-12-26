@@ -162,7 +162,7 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
         sources.linkage = "internal"
         sources.global_constant = True
         source_values = []
-        data = b"return callee(make(), fail())\0"
+        data = b"return callee(make(), fail(), **{})\0"
         for name in ("first", "second"):
             source_type = ir.ArrayType(ir.IntType(8), len(data))
             source = ir.GlobalVariable(module, source_type, name="traceback.source." + name)
@@ -466,9 +466,7 @@ def test_real_frontend_inline_witness_is_not_a_text_projection(tmp_path, monkeyp
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_VALIDATE", "0")
     monkeypatch.setenv("PCC_TEXT_INDEXED_KERNEL_EMIT", "0")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    # This exact two-owner helper witness deliberately exercises the tuple
-    # argument route, like the native two-root regression's tuple_call fixture.
-    monkeypatch.setenv("PCC_VECTOR_VALUES", "0")
+    # The real unpacking syntax in the fixture requires the tuple binder.
     source = tmp_path / "witness.py"
     source.write_text(TRACING_TWO_ROOT_PROGRAM, encoding="utf-8")
     modules, exports, derived = build_closed_world_context([str(source)], ["witness"])

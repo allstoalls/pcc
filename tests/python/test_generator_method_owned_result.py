@@ -233,18 +233,18 @@ def compare_throw():
 def close_value():
     generator = closing()
     assert next(generator) == 0
-    value = take(generator.close(), later())
+    value = take(generator.close(), later(), **{})
     assert value[0] == 73
 def heap_send():
     generator = sending_heap()
     next(generator)
-    value = take(generator.send(None), later())
+    value = take(generator.send(None), later(), **{})
     assert value[0] == 73
     generator.close()
 def heap_throw():
     generator = throwing_heap()
     next(generator)
-    value = take(generator.throw(ValueError("sentinel")), later())
+    value = take(generator.throw(ValueError("sentinel")), later(), **{})
     assert value[0] == 73
     generator.close()
 def discard_send():
@@ -513,10 +513,7 @@ def test_generator_method_owned_result_ir(tmp_path, monkeypatch, target):
     from tests.owned_ir_validation import verify_ir_text
 
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
-    # The checks follow the result into an owned argument tuple, which calls
-    # the tuple-free entries do not take (over eight operands, keywords) build.
-    monkeypatch.setenv("PCC_VECTOR_VALUES", "0")
-    monkeypatch.setenv("PCC_VECTOR_BORROWED_ROOTS", "0")
+    # The unpacked calls retain the result in the owning argument tuple.
     source = tmp_path / "generator_method_owner.py"
     source.write_text(PROGRAM)
     output = source.with_suffix(".ll")

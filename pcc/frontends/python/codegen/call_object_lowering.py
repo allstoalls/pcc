@@ -2245,7 +2245,7 @@ class CallObjectLoweringMixin:
         return output
 
     def _can_vector_loaded_owned_sources(self, operands, receiver):
-        return (self._vector_borrowed_roots_enabled and len(operands) <= 8
+        return (len(operands) <= 8
                 and not getattr(self, "_generator_ctx_stack", ())
                 and not getattr(self, "_async_body_depth", 0)
                 and not self._value_is_never_gc_object(receiver)
@@ -2631,8 +2631,7 @@ class CallObjectLoweringMixin:
         lookup and arbitrary expressions before evaluating anything. Keep
         literal owners alive in the normal cleanup scope on both call arms.
         """
-        if (not self._vector_borrowed_roots_enabled
-                or not 1 <= len(operands) <= 8
+        if (not 1 <= len(operands) <= 8
                 or getattr(self, "_generator_ctx_stack", ())
                 or getattr(self, "_runtime_port_module", False)
                 or getattr(self, "_freestanding_module", False)
@@ -2669,7 +2668,6 @@ class CallObjectLoweringMixin:
         """Whether the call can pass the slots of its values and its keywords' names."""
         operands = tuple(positional) + tuple(value for _, value in keywords)
         return (len(keywords) > 0 and len(operands) <= 8
-                and self._vector_values_enabled and self._vector_borrowed_roots_enabled
                 and not getattr(self, "_generator_ctx_stack", ())
                 and not getattr(self, "_async_body_depth", 0)
                 and not getattr(self, "_runtime_port_module", False)
@@ -2810,7 +2808,7 @@ class CallObjectLoweringMixin:
             positional, keywords = self._slot_call_split_operands(expr)
             keyword_sources = self._can_call_keyword_sources(positional, keywords)
             borrowed_sources = None
-            if (self._vector_borrowed_roots_enabled and method_snapshot is None
+            if (method_snapshot is None
                     and not keywords and 1 <= len(positional) <= 8
                     and not self._has_unpacked_operands(expr.args, expr.kwargs)):
                 borrowed_sources = frame_operand_sources(self, positional)
@@ -2846,7 +2844,7 @@ class CallObjectLoweringMixin:
                 self._slot_call_note_published(output)
                 self._slot_call_check_status(status, "borrowed object call", expr.span)
                 self._emit_post_call_err_check(expr.span)
-            elif (self._vector_values_enabled and bound_self is None and not keywords
+            elif (bound_self is None and not keywords
                     and len(positional) <= 8
                     and not getattr(self, "_generator_ctx_stack", ())
                     and not self._has_unpacked_operands(expr.args, expr.kwargs)

@@ -1,4 +1,5 @@
 """Module-qualified constructors keep Python operand shape until binding."""
+import ast
 import re
 
 import pytest
@@ -57,7 +58,7 @@ def _body(text, name='probe'):
     return match.group(0)
 
 
-@pytest.mark.parametrize('expression', [
+CALLS = [
     'provider.Required(1, 2, c=3)',
     'provider.Required(1, c=3, b=2)',
     'provider.AllKinds(1, 2, 4, 5, c=3, extra=6)',
@@ -70,16 +71,24 @@ def _body(text, name='probe'):
     'provider.Required(1, c=3)',  # runtime missing argument
     'provider.Required(1, 2, **{"c": 3}, **{"c": 4})',
     'provider.Required(1, 2, c=3, **{"c": 4})',
-])
+]
+# Expand a real mapping on the same calls to exercise the tuple binder.
+UNPACKED = [expr[:-1] + ', **{})' for expr in CALLS if '*' not in expr]
+
+
+@pytest.mark.parametrize('expression', CALLS + UNPACKED)
 def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, expression):
-    # Tuple and keyword operands share this protocol. Plain positional calls
-    # take it when the tuple-free entries are off.
-    monkeypatch.setenv('PCC_VECTOR_VALUES', '0')
-    monkeypatch.setenv('PCC_VECTOR_BORROWED_ROOTS', '0')
     text = _compile(tmp_path, monkeypatch, 'def probe():\n    return ' + expression + '\n')
     body = _body(text)
-    calls = list(re.finditer(r'\bcall [^\n]*@py_obj_call_slots\(([^\n)]*)\)', body))
-    assert len(calls) == 1
+    call = ast.parse(expression, mode='eval').body
+    if any(kw.arg is None for kw in call.keywords):
+        binder = 'py_obj_call_slots'
+    elif call.keywords:
+        binder = 'py_obj_call_keywords_borrowed_roots'
+    else:
+        binder = 'py_obj_call_vector_borrowed_roots'
+    calls = list(re.finditer(r'\bcall [^\n]*@py_obj_call_(?:slots|\w+_roots)\(([^\n)]*)\)', body))
+    assert len(calls) == 1 and '@' + binder + '(' in calls[0][0]
     assert not re.search(r'\bcall [^\n]*@py_obj_call\(', body)
     assert not re.search(r'\bcall [^\n]*@user_binding_provider_[^\n]*__init__\(', body)
     aliases = dict(re.findall(r'(%[^\s]+) = bitcast ptr (%[^\s]+) to ptr', body))
@@ -93,13 +102,33 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
         return value
 
     slots = [root_slot(value) for value in re.findall(r'ptr (%[^,\s]+)', calls[0].group(1))]
-    assert len(slots) == len(set(slots)) == 4
+    if binder == 'py_obj_call_slots':
+        roles = ['callable', 'args', 'kwargs', 'result']
+    else:
+        # The ABI points to an array of owning cells followed by keyword
+        # names. Follow the actual stores, including each literal's cell.
+        target, sources, result = slots
+        count = len(call.args) + len(call.keywords)
+        packed = len(call.args) + 256 * len(call.keywords)
+        assert f', i64 {packed}, ptr ' in calls[0][0]
+        addresses = re.findall(
+            r'(%[\w.]+) = getelementptr \[\d+ x ptr\], ptr ' + re.escape(sources)
+            + r', i32 0, i32 (\d+)', body[:calls[0].start()])
+        assert [int(i) for _, i in addresses] == list(range(count + len(call.keywords)))
+        items = []
+        for addr, _ in addresses[:count]:
+            value, = re.findall(r'store ptr (%[\w.]+), ptr ' + re.escape(addr) + r'\s',
+                                body[:calls[0].start()])
+            items.append(root_slot(value))
+        slots = [target, *items, result]
+        roles = ['callable', *(['item'] * count), 'result']
+    assert len(slots) == len(set(slots)) == len(roles)
     class_name = expression.split('provider.', 1)[1].split('(', 1)[0]
     registrations = list(re.finditer(
         r'\bcall [^\n]*@pcc_gc_frame_enter_lifo(?:_local)?(?:_mapped)?\(ptr [^,\n]+, ptr ([^\n)]+)\)', body))
     # Each distinct owning cell uses the lexical LIFO protocol, including
     # the result cell that survives operand cleanup until the final take.
-    for role, slot in zip(('callable', 'args', 'kwargs', 'result'), slots):
+    for role, slot in zip(roles, slots):
         assert slot.startswith('%compiled.module.call.' + class_name + '.' + role + '.operand.')
         allocation = re.search(re.escape(slot) + r' = alloca ptr\b', body)
         initialized = re.search(r'store ptr null, ptr ' + re.escape(slot) + r'(?=\s|$)', body)
@@ -107,11 +136,11 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
         assert allocation is not None and initialized is not None
         assert len(registered) == 1
         assert allocation.start() < initialized.start() < registered[0].start() < calls[0].start()
-    # The slot ABI returns status; its fourth argument retains the new owner
+    # Each binder returns status and retains the published result
     # through operand cleanup and transfers that same owner at the return.
     takes = list(re.finditer(r'\bcall [^\n]*@pcc_gc_take_slot\(ptr ([^,\n)]+)\)', body))
     assert len(takes) == 1
-    assert root_slot(takes[0].group(1)) == slots[3]
+    assert root_slot(takes[0].group(1)) == slots[-1]
     assert calls[0].start() < takes[0].start()
     # Follow successful CFG edges, since error cleanup blocks can appear
     # between the invocation and take in textual order.
@@ -122,7 +151,7 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
     blocks = get_indexed_function_kernel(function).materialize_legacy_blocks(function)
     by_name = {block.name: block for block in blocks}
     block = next(block for block in blocks if any(
-        ins.kind == 'call' and ins.data[2] == 'py_obj_call_slots' for ins in block.instructions))
+        ins.kind == 'call' and ins.data[2] == binder for ins in block.instructions))
     left, cleared, seen = [], [], set()
     finished = False
     while not finished:
@@ -144,8 +173,8 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
             term = block.terminator
             assert term.kind in ('br', 'br_cond')
             block = by_name[term.data[0] if term.kind == 'br' else term.data[2]]
-    assert left == [slots[2], slots[1], slots[0], slots[3]]
-    assert slots[3] not in cleared, 'result owner must survive operand cleanup until take'
+    assert left == [*reversed(slots[:-1]), slots[-1]]
+    assert slots[-1] not in cleared, 'result owner must survive operand cleanup until take'
 
 
 
@@ -181,7 +210,6 @@ def probe():
 
 
 def test_native_binding_fixture_verifies_owned_ir(tmp_path, monkeypatch):
-    import ast
     from pathlib import Path
     source = Path(__file__).with_name('test_imported_constructor_binding_native.py').read_text()
     constants = {node.targets[0].id: ast.literal_eval(node.value)

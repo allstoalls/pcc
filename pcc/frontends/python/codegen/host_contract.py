@@ -133,8 +133,6 @@ L1_CODEGEN_HOST_ATTRS = (
     "_valueclass_payload_source_index",
     "_fn_valueclass_error_slots",
     "_valueclass_payload_temporaries",
-    "_vector_values_enabled",
-    "_vector_borrowed_roots_enabled",
     "_funcdef_functions",
     "_funcdef_yield_sentinel_cache",
     "_vthread_binding_cache",

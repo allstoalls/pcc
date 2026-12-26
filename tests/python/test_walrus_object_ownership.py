@@ -91,8 +91,8 @@ main()
         assert ran.stdout.strip() == "['false', 'throws']"
 
 
-@pytest.mark.parametrize("vector", ("0", "1"))
-def test_walrus_call_operand_publishes_before_rebinding(tmp_path, monkeypatch, pcc_runtime_archive, vector):
+@pytest.mark.parametrize("extra", ("", ", **{}"))
+def test_walrus_call_operand_publishes_before_rebinding(tmp_path, pcc_runtime_archive, extra):
     from pcc.frontends.python.pipeline import compile_python
     import sys
 
@@ -109,10 +109,10 @@ class Receiver:
     def method(self,a,b):
         return inspect(a,b)
 def invoke(fn,x):
-    result=fn(x,(x:=Probe("new")))
+    result=fn(x,(x:=Probe("new"))EXTRA)
     return result is x
 def invoke_method(obj,x):
-    result=obj.method(x,(x:=Probe("new")))
+    result=obj.method(x,(x:=Probe("new"))EXTRA)
     return result is x
 print(invoke(inspect,Probe("old")))
 print(invoke_method(Receiver(),Probe("old")))
@@ -125,9 +125,9 @@ def inspect_list(a,b):
 def list_operands(fn):
     x = [1]
     alias = [2]
-    result = fn(x,(x:=alias))
+    result = fn(x,(x:=alias)EXTRA)
     print(result is x, x is alias)
-    result = fn(x,(x:=[3]))
+    result = fn(x,(x:=[3])EXTRA)
     print(result is x)
 
 def identity(a):
@@ -137,7 +137,7 @@ def identity(a):
 def nested(fn):
     x = [4]
     y = [5]
-    result = fn((x:=(y:=[6])))
+    result = fn((x:=(y:=[6]))EXTRA)
     print(result is x, x is y)
 
 def fail():
@@ -147,21 +147,20 @@ def fail():
 def fail_after_binding(fn):
     x = [7]
     try:
-        fn((x:=[8]),fail())
+        fn((x:=[8]),fail()EXTRA)
     except ValueError as e:
         print(str(e), x)
 
 def scalar(fn):
     n = 1
-    print(fn((n:=2)), n)
-    print(fn((n:=3)), n)
+    print(fn((n:=2)EXTRA), n)
+    print(fn((n:=3)EXTRA), n)
 
 list_operands(inspect_list)
 nested(identity)
 fail_after_binding(inspect_list)
 scalar(identity)
-''')
-    monkeypatch.setenv("PCC_VECTOR_VALUES", vector)
+'''.replace('EXTRA', extra))
     binary = tmp_path / ("walrus_call.exe" if sys.platform == "win32" else "walrus_call")
     compile_python(str(source),str(binary),backend="self",ir_scaffold_mode="on",runtime_archive=str(pcc_runtime_archive))
     expected = subprocess.run([sys.executable,str(source)],capture_output=True,text=True,check=True,timeout=30)

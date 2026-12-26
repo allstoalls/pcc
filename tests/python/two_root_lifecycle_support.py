@@ -48,7 +48,7 @@ def consume(*arguments):
     raise AssertionError("entered callee")
 
 def probe(callee):
-    return callee(make(), fail())
+    return callee(make(), fail(), **{})
 
 def produce():
     try:

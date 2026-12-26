@@ -766,7 +766,7 @@ class MethodCallExpressionLoweringMixin:
                 name=self._fresh(label + ".self.flag"),
             )
             borrowed_sources = None
-            if self._vector_borrowed_roots_enabled and 1 <= len(expr.args) <= 8:
+            if 1 <= len(expr.args) <= 8:
                 borrowed_sources = frame_operand_sources(self, expr.args)
                 if borrowed_sources is not None and any(
                     source[0] is output or source[0] is receiver or source[0] is method
