@@ -119,9 +119,13 @@ def _install_cli_core(cli_core) -> None:
         env_updates = _env_from_cli_opts(opts)
         with _temporary_env(env_updates):
             if opts.get("diagnostic_format") or opts.get("profile_json") or opts.get("explain_fallback"):
+                # Python's frontend owns the profile, including on errors.
+                # Keep this outer wrapper for diagnostics and other languages.
+                path = kwargs.get("path")
+                python = isinstance(path, str) and path.endswith(".py")
                 observed_opts = ObservabilityOptions(
                     diagnostic_format=str(opts.get("diagnostic_format") or "text"),
-                    profile_json=opts.get("profile_json"),
+                    profile_json=None if python else opts.get("profile_json"),
                     explain_fallback=bool(opts.get("explain_fallback")),
                     phase="cli-core",
                     entry="pcc.driver.cli_core",
@@ -194,7 +198,10 @@ def _install_pipeline_profile(pipeline) -> None:
     @functools.wraps(original)
     def compile_python_profiled(*args, **kwargs):
         profile_path = kwargs.pop("profile_json", None) or os.environ.get("PCC_PROFILE_JSON")
-        if not profile_path:
+        profile = kwargs.get("profile")
+        if not profile_path or (profile is not None and "_origin_ms" in profile):
+            # Full CLI requests already have an owner. Patching the same
+            # phases would count them twice and write a second report.
             return original(*args, **kwargs)
         recorder = ProfileRecorder()
         recorder.set_metadata("entry", "pcc.frontends.python.pipeline.compile_python")

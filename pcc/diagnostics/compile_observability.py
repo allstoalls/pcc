@@ -110,6 +110,7 @@ def observed_compile(
     *args: Any,
     options: ObservabilityOptions,
     metadata: Optional[dict[str, Any]] = None,
+    _python_pipeline: bool = False,
     **kwargs: Any,
 ) -> Any:
     """Run ``compile_fn`` with diagnostics/profile observability.
@@ -125,6 +126,12 @@ def observed_compile(
         for key, value in metadata.items():
             recorder.set_metadata(key, value)
 
+    # Only the two full Python CLI entries own this parameter. An arbitrary
+    # compile callback can have the same phase label and no profile argument.
+    pipeline = None
+    if options.profile_json and _python_pipeline:
+        pipeline = recorder.pipeline_profile()
+        kwargs["profile"] = pipeline
     try:
         with recorder.phase(options.phase, metadata=_compile_metadata(args, kwargs)):
             return compile_fn(*args, **kwargs)
@@ -156,6 +163,8 @@ def observed_compile(
             parent = os.path.dirname(os.path.abspath(options.profile_json))
             if parent:
                 os.makedirs(parent, exist_ok=True)
+            if pipeline is not None:
+                recorder.include_pipeline_events(pipeline)
             write_profile_json(options.profile_json, recorder)
 
 

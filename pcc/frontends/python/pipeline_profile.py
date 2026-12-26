@@ -158,6 +158,8 @@ def profile_end(
     events = profile_events(profile)
     if events is not None:
         event = {"name": name, "ms": elapsed}
+        if "_origin_ms" in profile:
+            event["start_ms"] = start_ms - profile["_origin_ms"]
         if detail is not None:
             event["detail"] = detail
         events.append(event)

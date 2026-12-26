@@ -100,6 +100,23 @@ class ProfileRecorder:
             metadata=dict(metadata or {}),
         ))
 
+    def pipeline_profile(self) -> dict:
+        """Use the pipeline's monotonic millisecond clock for its event offsets."""
+        return {"counters": self.counters, "_origin_ms": int(time.monotonic() * 1000.0)}
+
+    def include_pipeline_events(self, pipeline: dict) -> None:
+        # Phase totals are derived from events once, including repeated
+        # names. Do not add the inclusive durations to the wall time.
+        for row in pipeline.get("events", []):
+            details = {}
+            if "detail" in row:
+                details["detail"] = row["detail"]
+            self.events.append(ProfileEvent(
+                name=row["name"], category="phase",
+                start_ns=row["start_ms"] * 1_000_000,
+                duration_ns=row["ms"] * 1_000_000, metadata=details,
+            ))
+
     def increment(self, name: str, value: int = 1) -> None:
         self.counters[name] = self.counters.get(name, 0) + value
 
