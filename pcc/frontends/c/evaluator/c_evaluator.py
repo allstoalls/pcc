@@ -1315,7 +1315,6 @@ class CEvaluator(object):
             ]
 
         max_workers = min(jobs, len(units))
-        import sys
         if sys.implementation.name != "pcc":
             # CPython uses processes for CPU-bound parsing and code generation.
             from concurrent.futures import ProcessPoolExecutor
