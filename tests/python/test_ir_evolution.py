@@ -148,12 +148,30 @@ def test_kernel_map_rejects_copying_the_input_without_evaluating_the_function():
 
 def test_architecture_order_uses_real_consumers_before_indexed_elimination():
     order = [case.name for case in evolution.CASES]
-    gates = ["runtime-calls", "indexed-execution", "python-consumer", "kernel-map", "indexed-dce"]
+    gates = ["runtime-calls", "indexed-execution", "python-consumer", "kernel-map",
+             "indexed-publication", "indexed-dce"]
     assert [name for name in order if name in gates] == gates
     with pytest.raises(AssertionError, match="ordinary frontend"):
         evolution._python_consumer(lambda host, module: module)
     with pytest.raises(AssertionError):
         evolution._indexed_execution(lambda graph, args, budget: 0)
+    with pytest.raises(AssertionError, match="ordinary worker"):
+        evolution._indexed_publication(lambda worker: None)
+
+
+def test_deferred_optimization_stays_visible_without_displacing_a_real_consumer(monkeypatch, capsys):
+    deferred = evolution.Case("later", evolution._effects, owner="a", defer_reason="needs evidence")
+    live = evolution.Case("consumer", evolution._effects, owner="b")
+    monkeypatch.setattr(evolution, "CASES", (deferred, live))
+    assert evolution.main(["--next"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "DEFER later needs evidence", "READY consumer b", "NEXT consumer b",
+    ]
+    monkeypatch.setattr(evolution, "CASES", (deferred,))
+    assert evolution.main(["--next"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "DEFER later needs evidence" and lines[-1].startswith("REVIEW-GOALS ")
+    assert evolution.main(["later"]) == 2
 
 
 def test_bound_case_cannot_skip_an_unimplemented_prerequisite(monkeypatch, capsys):

@@ -16,10 +16,11 @@ uv run --frozen python -c 'import sys, pcc; print(sys.executable, pcc.__file__)'
 uv run --frozen python -m tests.ir_evolution --next
 ```
 
-The [runner](../../tests/ir_evolution.py) tests every binding, then names
-one action in inventory order. Keep the trusted starting SHA, check the
-printed import path and set `CASE` to the name printed after `REPAIR`
-or `NEXT`. Exercise that case before editing.
+The [runner](../../tests/ir_evolution.py) tests every host binding. Repair a
+failure first. Use the [outcome order](#independent-work-and-integration-order)
+to select the workload and its first failing producer. For a matching host
+case keep the trusted starting SHA, check the printed import path and set
+`CASE` to its name. Exercise it before editing.
 
 ```sh
 uv run --frozen python -m tests.ir_evolution "$CASE"
@@ -29,7 +30,9 @@ Exit 2 is expected for an unbound case. Read its witness and trace the
 producer and consumer. Check issue ownership and publication permissions
 under [the repository rules](../../AGENTS.md). Readiness is local to the
 checkout. If the named case is taken, record the issue and choose the first
-free `READY` row. A failing baseline takes priority over any new capability.
+free `READY` row serving that outcome. A passing host row proves only its
+stated boundary. With no matching row, start with the failing workload and
+add a regression at its owner before the fix.
 For `BLOCKED` inspect `--list` and report the missing dependency.
 `HOST-COMPLETE` covers only the executable host inventory. Check the
 separate native, thread, bootstrap, package and device evidence below.
@@ -51,7 +54,7 @@ use, Stage2 timings, device execution and [package compatibility](#package-accep
 | --- | --- |
 | `--list` | Show bindings and missing owners without execution. |
 | `--current` | Execute bound cases only. A green result covers just those cases. |
-| `--next` | Print `NEXT` after eligible `READY` rows, `REPAIR` on a failed check, `BLOCKED` for unmet prerequisites or `HOST-COMPLETE` when the host inventory passes. |
+| `--next` | Print `NEXT` for eligible host work, `REPAIR` on a failed check, `BLOCKED` for unmet prerequisites or `HOST-COMPLETE` when the host inventory passes. `DEFER` records the missing workload evidence. `REVIEW-GOALS` returns selection to the outcome order. |
 | `--check-round BASE CASE` | Run the current inventory, replay previous contracts on the new adapters and compare the selected case to its baseline. Exit 1 for failure or no demonstrated progress. |
 | One or more case names | Run exactly those checks. Unbound exits 2. A broken binding exits 1. |
 | No arguments | Check the complete inventory. Missing work stays visible and returns nonzero. |
@@ -145,18 +148,38 @@ kernel_module = lower_fill(folded, (2, 3))
 
 ## Independent work and integration order
 
-1. **P0, correctness.** Repair a failing binding before opening a new case.
+Select one outcome with a measurable gap in the [work order](../status.md#acceptance-targets).
+An explicit request selects its own target. Keep the ordinary program unchanged.
+
+| Priority and outcome | First checks | Evidence that closes the gap |
+| --- | --- | --- |
+| P0. Replace CPython, starting with NumPy | Verify the original sources, configuration, generators and target. Use the [NumPy census](../../scripts/numpy_compile_census.py) to reproduce the first missing input with both compilers. Fix the language, ABI, runtime, loader or packaging owner. | Each compiler builds and links the package independently. Run meaningful array operations and upstream tests with each result. Apply the [package checks](#package-acceptance). |
+| Self-hosting | Compile the same PCC source with pcc0 and pcc1. Trace the effective passes, direct records, codec and emitter. Start where profiling shows repeated or expensive work. | Preserve verification, equivalent output, zero fallback and the native execution barriers. Compare Stage1 and Stage2 separately under the [measurement protocol](#stage2-decision). |
+| asyncio and aiohttp | Check identical requests and responses, then isolate scheduling, wakeups, allocations and reference traffic in the handler and real server. | Compare throughput, latency and peak RSS against CPython and the prior compiler at one and four workers. Use the [runtime workflow](../performance-workflow.md) and the scaling targets in item 3. |
+| Concurrent collection | Identify the actual transition for a root, an owner, a handoff or retirement. Extend the [proof checker](../../pcc/proof/) coverage at that transition and test a counterexample. | Match the proof to the implementation. Also run native concurrency, exception, finalizer, weak reference and resurrection cases. Measure pauses, throughput and memory with the same collector. |
+
+Look for performance problems during every repair. Measure compile cost apart
+from program execution. Compare identical results before investigating a gap
+against CPython. Report caller, workload size, control noise and cost on the
+ordinary path. A default change must preserve performance. A host-only adapter,
+an enabled switch or a microbenchmark cannot establish an end-to-end gain.
+When new commits arrive, review each diff and recheck affected consumers before
+integrating. The CI owner handles CI separately.
+
+Within the IR work for that outcome:
+
+1. **Correctness.** Repair a failing binding before opening a new case.
    For a newly found bug, extend the existing witness. Include a counterexample
    that distinguishes the wrong output from the expected output. In particular
    reject narrowing a rebound machine marker and erasing a call because one
    parameter is read-only. Exercise ordinary code generation and the runtime
    pass list as applicable.
-2. **P1, shared semantics and consumers.** Establish the runtime call contract
+2. **Shared semantics and consumers.** Establish the runtime call contract
    from the actual ABI. Compare execution across text, direct records and their
    decoded form before connecting a projected region to ordinary Python codegen.
    Check that changing the projected value actually changes the emitted body.
    Preserve frames, argument checks, object ownership, error edges and polls.
-3. **P2, concurrent use and kernels.** Keep [counted objects](functional-layer.md#what-is-missing)
+3. **Concurrent use and kernels.** Keep [counted objects](functional-layer.md#what-is-missing)
    confined to one thread until an isolated native producer and consumer exercise a
    handoff, a collection, an exception and final release. Check for balanced ownership
    and the process-wide collector policy. Coordinate that separate native check
@@ -182,6 +205,7 @@ the model. Recheck dependencies after integration.
 | `indexed-execution` — [interpreter](../../pcc/ir/structured/interpreter.py) | Execute verified direct and decoded graphs without text. Compare Python loop and C wraparound cases before and after rewriting. Enforce a budget and refuse unsupported implicit error transfers. | interpret, control-flow, c-input, indexed-uses |
 | `python-consumer` — [Python frontend](../../pcc/frontends/python/) | Bind the ordinary `L1CodeGen.generate` entry. Substitute a scalar in the projected function in the test and require that value in the emitted body. Keep ordinary integers boxed. Check the native call boundary separately. | runtime-calls, indexed-execution, python-input |
 | `kernel-map` — [kernel lowering](../../pcc/ir/structured/kernel.py) | Lower a typed i32 expression over a shaped `src` buffer to `out`. Compare individual elements with the scalar interpreter. Reject invalid shapes and widths. Device qualification remains separate. | indexed-execution, kernel-reference, dual-lowering |
+| `indexed-publication` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use the ordinary worker on PCC's own entry module. Publish complete operand facts once. Compare the first write with the verified graph and the decoded records. Check full stages separately. | indexed-uses, indexed-execution, python-consumer |
 | `indexed-dce` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use indexed operands without rendering text. Preserve exceptional uses and effects. Verify the codec round trip. Read the [measured ceiling](#indexed-dce-ceiling) first. | runtime-calls, indexed-execution, indexed-uses |
 
 After the first two adapters, compare equivalent unsigned or explicitly
@@ -316,6 +340,16 @@ only path. Record the measurement and the regression that holds it.
 | `PCC_DIRECT_INDEXED_KERNEL_FUSE_USES` | Direct capture always records uses. The builder resolves local argument IDs and puts an indirect callee before the arguments. [Host measurements](https://github.com/allstoalls/pcc/commit/28a8f8f456b237c54e3f1734dd31d21ee44dd462) on seven compiler modules used CPython and Darwin arm64 structured emission at `0e97ce32`. They reported identical output, zero fallbacks, unchanged peak RSS and 1–3% faster generation plus emission. Bootstrap already enabled this path. Its wall time requires a separate measurement. | [Default capture](../../tests/python/test_direct_indexed_fused_uses_default.py) |
 
 ## Package acceptance
+
+For NumPy, run [both compiler paths](../developer-reference.md#numpy-and-other-packages)
+from unmodified source. Include generator execution, all configured C and C++
+units, extension linking by the selected compiler, the installed import closure,
+array creation, arithmetic, sorting, linear algebra and upstream tests. Record
+failures and omissions. Count each input once. Check tool invocations and
+linked libraries as well as results. Neither Clang nor a borrowed object,
+prebuilt extension or libpython can supply a step. CPython may host pcc0 and
+the independent reference. The pcc1 toolchain and both native applications
+must work without it. A scalar census over existing Meson output is partial.
 
 Record distribution versions, wheel hashes, installed site and reference
 Python. Use the [package harness](../../tests/integration/pcc_native_e2e.py)

@@ -55,9 +55,11 @@ assignment and publication to `origin/main`. A named item, issue or project sele
 target has no executable unit, report its blocker. “推进架构演进” follows the
 [architecture guide](docs/design/pcc-ir-optimization.md#start-here-for-推进架构演进).
 Run `uv run --frozen python -m tests.ir_evolution --next` at the starting commit. Repair a broken
-contract first. Otherwise take the first unclaimed ready case in that order. Require the original
-witness, a rejection control, the real consumer and `--check-round BASE CASE`. Report host, native,
-bootstrap and device results separately. A host inventory can finish while qualification is open.
+contract first. Select the first unclaimed gap in the [outcome order](docs/design/pcc-ir-optimization.md#independent-work-and-integration-order).
+The runner orders host IR checks only. For those require the original witness, a rejection control,
+the real consumer and `--check-round BASE CASE`. Exercise the ordinary path without a new switch
+and verify the affected workload. Report host, native, bootstrap and device results separately.
+An explicit adapter can pass its contract while ordinary use and performance remain unverified.
 
 - Choose one issue with an observable acceptance outcome and claim it through its GitHub assignee. Check
   ownership before work and publication. Release it when the fix lands or the blocker is recorded. Claims need
@@ -96,16 +98,19 @@ bootstrap and device results separately. A host inventory can finish while quali
 - Take priorities from the [work order](docs/status.md#work-order). Drive C++, Rust, Java and Go source
   frontend work from unchanged upstream projects in `projects/` and their own tests. Fix the first observed
   blocker using owned parsing, semantic analysis and PCC IR. Java class-file/JAR work is frozen. The owned
-  NumPy extension chain is second priority, Linux first, subject to the work order. Python interop proceeds
-  from same-executable `pcc.extern` scalar calls to buffers, GC handles and extensions.
+  NumPy chain is P0 for replacing CPython, Linux first. Both pcc0 and pcc1 must independently build
+  unchanged NumPy from source, link, import and pass its tests. No Clang, prebuilt extension or libpython may
+  supply a missing step. Only the pcc0 host and separate oracle may use CPython. Python interop
+  proceeds from same-executable `pcc.extern` scalar calls to buffers, GC handles and extensions.
   [Implementation status](docs/multilanguage-status.md) · [Acceptance roadmap](docs/multilanguage-roadmap.md)
 
 ## Shared work and changes
 
 - An implementation request includes local commits. Commit each outcome as soon as it stands. Stage only the
   task's files, use `[skip ci]`, pull `origin/main` with rebase, integrate both sides of conflicts and push
-  normally. Repeat if the remote advances. Trust peers' conflict-free validation and verify actual resolutions.
-  Preserve local changes and published history. No force-push, destructive restore/reset/revert/stash/clean or
+  normally. If the remote advances, read each incoming diff and its tests. Check the actual callers and
+  independently exercise affected contracts even when Git reports no conflict. Preserve local changes
+  and published history. No force-push, destructive restore/reset/revert/stash/clean or
   branch switch that discards work.
 - Author and committer are `jiamo` with the email of the existing commits on `main`, on every machine. Before
   each push read `git log --format='%h %an <%ae> | %cn <%ce>' origin/main..HEAD` and stop if a line differs.

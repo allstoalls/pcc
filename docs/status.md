@@ -7,10 +7,10 @@ repository carries the assignment, current blocker and next step. Update this
 page when the choice of work changes. Keep it within 200 lines. The
 [round procedure](../AGENTS.md#continuing-on-推进) applies to every host.
 
-**For a core round, first reduce the failing CI baseline.** Choose a failing
-producer or upstream project test, fix its cause and validate that same path.
-Independent frontend work can continue. The numbered targets below keep their
-existing identities for requests such as “推进 3” or “推进 Go”.
+**P0 is replacing CPython, starting with both compilers building and running NumPy (item 5).**
+For architecture work use the [outcome order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
+The CI owner reduces the failing baseline at its producer. Numbered targets retain
+their identities for requests such as “推进 3” or “推进 Go”.
 
 ### Release candidate
 
@@ -101,7 +101,7 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    exercise the public CLI, including native pcc1. Coordinate shared Go/Java
    storage with item 2. See the [source targets](multilanguage-status.md)
    and [acceptance roadmap](multilanguage-roadmap.md).
-5. **NumPy and the value model.** Complete the [object census](../scripts/numpy_compile_census.py) with both compilers.
+5. **P0, NumPy and the value model.** Run the [object census](../scripts/numpy_compile_census.py) with both compilers.
    The independent Linux CI check proves the pinned stock source, TU flags, public
    config, API and template outputs only. It does not compile target objects
    without private config. When Linux Stage1 is scheduled, its same-run bundle
@@ -122,8 +122,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    byte for byte, including all 15 pairs that differed at `8b4a33783`.
    The [owned link check](developer-reference.md#numpy-and-other-packages)
    resolved all 22 Accelerate imports. It still lacks 7 of 136 inputs and 20 symbols.
-   Next address [Highway and exceptions](cpp-frontend.md#numpy-sources-that-do-not-compile)
-   [#214](https://github.com/allstoalls/pcc/issues/214) and repeat with `--link-runtime`.
+   The [C++ checks](cpp-frontend.md#numpy-sources-that-do-not-compile) now reach Highway's compiler check.
+   Rerun [#214](https://github.com/allstoalls/pcc/issues/214) with `--link-runtime` for both compilers.
    On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
    Host pcc [compiles `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067) at `e29b75987`. The runtime has the float and `long double`
    [complex functions](../tests/c/test_owned_linux_x87_complex.py) that NumPy needs on Linux x86-64. Stage1 has yet to compile `halffloat.cpp` [#217](https://github.com/allstoalls/pcc/issues/217).
@@ -149,9 +149,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    The [setter probe](../tests/python/test_capi_set_handled_exception.py) compares
    replacement, clearing, generator suspension and propagation through finally with
    [CPython's exception API](https://docs.python.org/3.15/c-api/exceptions.html#c.PyErr_SetHandledException).
-   Require both compilers to build and link the extension independently,
-   [import NumPy](https://github.com/allstoalls/pcc/issues/155) and pass NumPy's own
-   tests. Only the pcc0 host and the separate reference may use CPython.
+   Both pcc0 and pcc1 must build and link all extensions from source independently, without
+   Clang, prebuilt extensions or libpython, [import NumPy](https://github.com/allstoalls/pcc/issues/155)
+   and pass its own tests. Only the pcc0 host and separate reference may use CPython.
    Keep [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182).
    `Py_UNICODE_IS*` agrees with CPython for every code point. The runtime uses Unicode properties for
    `str.isspace()` and [eight other `str` predicates](../tests/python/test_str_unicode_predicates.py).

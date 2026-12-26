@@ -269,6 +269,57 @@ def _indexed_uses(finish):
         assert (kernel.value_name(callee), kernel.value_name(argument)) == ("callback", "x")
 
 
+def _indexed_publication(generate):
+    """Observe the first write of each instruction on actual compiler input."""
+    from pcc.backend.self_backend_value_arena import CompilerIntArena
+
+    assert generate is L1CodeGen._generate_initial_module, "use the ordinary worker"
+    entry = Path(__file__).resolve().parents[1] / "pcc" / "__main__.py"
+    first_writes = {}
+    capture = ir.Module.direct_indexed_module
+    append = CompilerIntArena.append4
+
+    def observe(module):
+        for fn in module.functions:
+            builder = fn._direct_indexed_builder
+            if builder is not None:
+                first_writes[builder.seed.instruction_facts] = []
+
+        def record(arena, dest, count, first, second):
+            if arena in first_writes:
+                first_writes[arena].append((dest, count, first, second))
+            return append(arena, dest, count, first, second)
+
+        with patch.object(CompilerIntArena, "append4", record):
+            return capture(module)
+
+    with _capture(True), patch.dict(os.environ, {"PCC_PYTHON_IR_PASSES": "off"}):
+        typed = infer_module(parse_and_lift(entry.read_text(), str(entry), "__main__"))
+        worker = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
+        with patch.object(ir.Module, "direct_indexed_module", observe):
+            assert not generate(worker), "unexpected text emission"
+        direct = worker._direct_indexed_module
+        assert direct is not None and worker.module._direct_indexed_fallback_records == 0
+    verify_parsed_module(direct)
+    decoded = _round_trip(direct)
+    verify_parsed_module(decoded)
+    assert [fn.name for fn in direct.functions] == [fn.name for fn in decoded.functions]
+    operands = 0
+    for fn, restored in zip(direct.functions, decoded.functions):
+        kernel = get_indexed_function_kernel(fn)
+        frozen = get_indexed_function_kernel(restored)
+        written = first_writes[kernel.instruction_facts]
+        assert len(written) == len(kernel.instruction_facts) // 4 == len(frozen.instruction_facts) // 4
+        for index, initial in enumerate(written):
+            fact = kernel.instruction_fact_by_id(index)
+            assert initial == (fact.first, fact.second, fact.third, fact.fourth), (
+                f"{fn.name} instruction {index} needed operand backpatching"
+            )
+            assert frozen.instruction_fact_by_id(index) == fact
+            operands += fact.second
+    assert operands > 0, "no compiler operand uses observed"
+
+
 def _indexed_dce(finish):
     _indexed_case(finish, eliminate=True)
     _indexed_preservation(finish)
@@ -694,6 +745,7 @@ class Case:
     adapter: Callable | None = None
     owner: str = ""
     requires: tuple[str, ...] = ()
+    defer_reason: str = ""
 
 
 CASES = (
@@ -729,8 +781,11 @@ CASES = (
          requires=("runtime-calls", "indexed-execution", "python-input")),
     Case("kernel-map", _kernel_map, lower_map, owner="pcc/ir/structured/kernel.py",
          requires=("indexed-execution", "kernel-reference", "dual-lowering")),
+    Case("indexed-publication", _indexed_publication, owner="pcc/ir/direct_indexed_kernel.py",
+         requires=("indexed-uses", "indexed-execution", "python-consumer")),
     Case("indexed-dce", _indexed_dce, owner="pcc/ir/direct_indexed_kernel.py",
-         requires=("runtime-calls", "indexed-execution", "indexed-uses")),
+         requires=("runtime-calls", "indexed-execution", "indexed-uses"),
+         defer_reason="measure a material opportunity on current compiler inputs first"),
 )
 
 
@@ -802,11 +857,17 @@ def main(argv=None):
             print("REPAIR", failures[0])
         else:
             pending = [case for case in CASES if case.adapter is None]
-            ready = [case for case in pending if passed.issuperset(case.requires)]
+            eligible = [case for case in pending if passed.issuperset(case.requires)]
+            ready = [case for case in eligible if not case.defer_reason]
+            for case in eligible:
+                if case.defer_reason:
+                    print("DEFER", case.name, case.defer_reason)
             for case in ready:
                 print("READY", case.name, case.owner)
             if ready:
                 print("NEXT", ready[0].name, ready[0].owner)
+            elif eligible:
+                print("REVIEW-GOALS docs/design/pcc-ir-optimization.md#independent-work-and-integration-order")
             elif pending:
                 print("BLOCKED", pending[0].name, "requires", *pending[0].requires)
                 status = 2
