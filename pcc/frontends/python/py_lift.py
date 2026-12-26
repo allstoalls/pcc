@@ -2186,6 +2186,8 @@ def _lift_type_in(node, lifter) -> pa.Type:
             parts.insert(0, _node_attr_name(owner))
             owner = owner.obj
         if isinstance(owner, pp._Name):
+            if _marker_binding_of(_node_ident(owner), lifter) == _TYPE_ONLY:
+                return _DYN
             parts.insert(0, _node_ident(owner))
             return pa.ClassType(parts[-1], ".".join(parts[:-1]), (), ())
         return _DYN
@@ -2330,7 +2332,7 @@ def _lift_type_in(node, lifter) -> pa.Type:
         for raw_text, is_raw in parts:
             cooked.append(raw_text if is_raw else _decode_escapes(raw_text))
         name = "".join(cooked).strip()
-        if not name:
+        if not name or _marker_binding_of(name.split(".", 1)[0], lifter) == _TYPE_ONLY:
             return _DYN
         ty = _lookup_type_name(name)
         if ty is not None:

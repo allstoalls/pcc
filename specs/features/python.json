@@ -696,10 +696,10 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "5e9c35ca31ba10a4fe5cf2a71cbae2e7fe562703e1bb6cc70a4d985ca401bd09"
+            "sha256": "dd046761b57fc5f87951f65e959ac6e31e25218f764cd544d495933d2c3950b0"
           }
         ],
-        "source_revision": "sha256:eb1a8cfdac2b16ab4ca43b0e73aa2105c6f3ed3167d8b727017d81dd8b308008"
+        "source_revision": "sha256:4d951e63bcffb52f578fa98318c7b3085874cc55f4a023dc0552f13353c770bc"
       },
       "acceptance": [],
       "tests": [

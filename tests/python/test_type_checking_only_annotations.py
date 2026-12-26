@@ -34,11 +34,14 @@ def choose(value: Payload) -> Record:
     result: Record = value
     return result
 
+def options() -> "Record":
+    return {"count": 42}
+
 def filename() -> T.List[str]:
     return "a.in".replace(".in", ".out")
 
 def main():
-    item = Holder(42).record
+    item = Holder(options()["count"]).record
     result = choose(item)
     print(item is result, result["count"], filename().upper())
     print(choose.__annotations__["return"], filename.__annotations__["return"])
@@ -64,7 +67,16 @@ def test_type_only_names_carry_no_layout_to_callers(shallow):
     functions = _functions(PROGRAM, shallow)
     assert isinstance(functions["choose"].args[0].annotation, DynType)
     assert isinstance(functions["choose"].return_ty, DynType)
+    assert isinstance(functions["options"].return_ty, DynType)
     assert isinstance(functions["filename"].return_ty, DynType)
+
+
+@pytest.mark.parametrize("hint", ["schema.Record", "'schema.Record'"])
+def test_a_type_only_owner_cannot_supply_an_unrelated_layout(hint):
+    source = ("import typing\nif typing.TYPE_CHECKING:\n    import schema\n"
+              f"def read() -> {hint}: return {{}}\n")
+    assert isinstance(_functions(source, False)["read"].return_ty, DynType)
+    assert isinstance(_functions(source, True)["read"].return_ty, DynType)
 
 
 def test_a_type_only_record_accepts_the_actual_dictionary():
