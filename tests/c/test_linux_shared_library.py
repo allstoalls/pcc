@@ -134,7 +134,7 @@ def build(work, pcc_runtime_archive):
 @pytest.fixture(scope="module")
 def position_independent(work):
     """Compile one C source to an object that reaches foreign names through the GOT."""
-    from pcc.backend.owned_elf_link import assemble_position_independent
+    from pcc.backend.owned_object_emit import assemble_position_independent
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, TranslationUnit, _artifact_to_compiled_unit
 
     def make(name, text):

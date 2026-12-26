@@ -68,7 +68,7 @@ def extension_library(source, name, symbols, runtime_archive, work):
     from pcc.backend.elf_shared import link_shared_library
     from pcc.backend.elf_x86_64 import _global_state
     from pcc.backend.linux_c_library import c_library_names
-    from pcc.backend.owned_elf_link import assemble_position_independent
+    from pcc.backend.owned_object_emit import assemble_position_independent
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     obj = assemble_position_independent(artifact.ir_text, host_target_triple())

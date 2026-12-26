@@ -1812,10 +1812,11 @@ class CEvaluator(object):
                         object_bytes = native_object.to_macho()
                 elif target_identity in ("self-x86_64-linux-v0", "self-aarch64-linux-v0"):
                     from pcc.backend.elf_x86_64 import emit_relocatable
-                    from pcc.backend.owned_elf_link import assemble, assemble_position_independent
+                    from pcc.backend.owned_elf_link import assemble
                     from pcc.backend.relocatable_merge import merge_elf_objects
 
                     if pic:
+                        from pcc.backend.owned_object_emit import assemble_position_independent
                         from pcc.backend.x86_64_pic import validate_pic_relocations
 
                         objects = []

@@ -13,7 +13,7 @@ import pytest
 from pcc.backend import elf_shared, elf_x86_64 as elf
 from pcc.backend.elf_shared import link_shared_library
 from pcc.backend.linux_c_library import c_library_names, exports_for_libraries
-from pcc.backend.owned_elf_link import assemble_position_independent
+from pcc.backend.owned_object_emit import assemble_position_independent
 
 ROOT = Path(__file__).resolve().parents[1]
 X86 = "x86_64-unknown-linux-gnu"

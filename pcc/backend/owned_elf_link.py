@@ -56,15 +56,6 @@ def assemble(text: str, target: str, *, phase_timing=None):
         raise ElfError("unsupported owned ELF target: " + target)
 
 
-def assemble_position_independent(ir_text: str, target: str):
-    """Assemble one prepared unit whose code may load at any address."""
-    if is_x86_64_linux_triple(target):
-        from .self_backend_x86_64_linux import _emit_x86_64_module
-        return assemble(_emit_x86_64_module(ir_text, pic=True), target)
-    from .self_backend_dispatch import emit_self_asm
-    return assemble(emit_self_asm(ir_text, target), target)
-
-
 def _thread_pointer_object(target: str):
     if is_aarch64_linux_triple(target):
         text = """.section __TEXT,__text,regular,pure_instructions

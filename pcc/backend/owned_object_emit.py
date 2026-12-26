@@ -9,6 +9,19 @@ from __future__ import annotations
 
 import re
 
+
+def assemble_position_independent(ir_text: str, target: str):
+    """Assemble one prepared unit whose code may load at any address."""
+    from .owned_elf_link import assemble
+    from .self_backend_target_match import is_x86_64_linux_triple
+
+    if is_x86_64_linux_triple(target):
+        from .self_backend_x86_64_linux import _emit_x86_64_module
+        return assemble(_emit_x86_64_module(ir_text, pic=True), target)
+    from .self_backend_dispatch import emit_self_asm
+    return assemble(emit_self_asm(ir_text, target), target)
+
+
 def _contains_module_asm(ir_text: str) -> bool:
     for line in ir_text.splitlines():
         if line.lstrip().startswith('module asm "'):

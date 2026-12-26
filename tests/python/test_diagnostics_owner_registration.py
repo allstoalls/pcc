@@ -88,6 +88,9 @@ def test_linker_source_closure_keeps_diagnostics_without_the_python_compiler():
     assert not set(modules).intersection({
         "pcc.frontends.python.pipeline", "pcc.frontends.python.py_lift",
         "pcc.frontends.python.type_infer", "pcc.frontends.python.codegen.layer1",
+        # A position-independent object starts from IR. Its producer must
+        # remain outside the standalone assembly and object linker.
+        "pcc.backend.owned_object_emit", "pcc.backend.self_backend_dispatch",
         "pcc.backend.self_backend_precise_stackmaps",
         "pcc.backend.self_backend_x86_64_linux",
         "pcc.backend.self_backend_x86_64_windows",

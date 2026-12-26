@@ -54,7 +54,7 @@ def _darwin_image(units, target, output, link_args) -> bytes:
 
 def _library_atexit(target: str):
     from .elf_x86_64 import STV_HIDDEN, ElfObject, ElfSymbol
-    from .owned_elf_link import assemble_position_independent
+    from .owned_object_emit import assemble_position_independent
 
     obj = assemble_position_independent('target triple = "' + target + '"' + _LIBRARY_ATEXIT, target)
     symbols = []
@@ -70,7 +70,7 @@ def _linux_image(units, target) -> bytes:
     from .elf_shared import link_shared_library
     from .elf_x86_64 import ElfError, _global_state
     from .linux_c_library import c_library_names
-    from .owned_elf_link import assemble_position_independent
+    from .owned_object_emit import assemble_position_independent
 
     objects = [assemble_position_independent(text, target) for _name, text, _return, _definitions in units]
     if "atexit" in _global_state(objects)[1]:
