@@ -64,11 +64,24 @@ def main(argv: list[str] | None = None) -> int:
     plan = _plan_to_resume(codegen_plan, link_plan)
     if not plan:
         return 0
-    # Replace this process, exactly as the shell wrapper's ``exec`` did: the
-    # continuation owns the exit status and the wrapper adds no frame.
-    os.execv(compiler, [compiler, "--pcc-native-deferred-worker", plan])
+    continuation = [compiler, "--pcc-native-deferred-worker", plan]
+    if sys.platform == "darwin":
+        # Darwin resets RUSAGE_CHILDREN across exec. Let this small launcher
+        # reap the continuation too, so the guard sees both phases when it
+        # waits for us. The frontend has already exited and freed its heap.
+        return subprocess.run(continuation, check=False).returncode
+    os.execv(compiler, continuation)
     return 0  # pragma: no cover - os.execv never returns
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    status = main()
+    if os.name == "posix" and status < 0:
+        # SystemExit(-SIGTERM) would turn a killed compiler into exit 241.
+        import signal
+
+        signum = -status
+        if signum != signal.SIGKILL:
+            signal.signal(signum, signal.SIG_DFL)
+        signal.raise_signal(signum)
+    raise SystemExit(status)

@@ -152,8 +152,9 @@ def test_wrapper_preserves_coordinator_status_after_successful_check(
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize("platform", ["linux", "win32"])
 def test_wrapper_preserves_same_compiler_continuation_after_successful_check(
-    tmp_path, monkeypatch, capsys,
+    tmp_path, monkeypatch, capsys, platform,
 ):
     from scripts import run_pcc_native_deferred as wrapper
 
@@ -174,6 +175,7 @@ def test_wrapper_preserves_same_compiler_continuation_after_successful_check(
         wrapper.subprocess, "run",
         lambda command, **kwargs: subprocess.CompletedProcess(command, 0),
     )
+    monkeypatch.setattr(wrapper.sys, "platform", platform)
     monkeypatch.setattr(wrapper.os, "execv", fake_execv)
     with pytest.raises(ContinuationReached):
         wrapper.main(["compiler", str(codegen), str(link), "--", "coordinator"])
@@ -183,6 +185,81 @@ def test_wrapper_preserves_same_compiler_continuation_after_successful_check(
     assert codegen.read_text() == "unchanged codegen plan"
     assert link.read_text() == "unchanged link plan"
     assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("phase", ["codegen", "link"])
+@pytest.mark.parametrize("status", [0, 23, -15])
+def test_darwin_wrapper_waits_for_same_compiler_and_retains_status(
+    tmp_path, monkeypatch, phase, status,
+):
+    from scripts import run_pcc_native_deferred as wrapper
+
+    compiler = "private compiler path"
+    codegen, link = tmp_path / "codegen plan", tmp_path / "link plan"
+    if phase == "codegen":
+        codegen.write_text("unchanged")
+    link.write_text("unchanged")
+    plan = codegen if phase == "codegen" else link
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, status if len(calls) == 3 else 0)
+
+    monkeypatch.setattr(wrapper.sys, "platform", "darwin")
+    monkeypatch.setattr(wrapper.os, "execv", lambda *_: pytest.fail("exec discards waited CPU"))
+    monkeypatch.setattr(wrapper.subprocess, "run", run)
+    args = [compiler, str(codegen), str(link), "--", compiler, "source with spaces"]
+    assert wrapper.main(args) == status
+    assert calls == [
+        ([compiler, "--pcc-native-deferred-worker", "--check"], {"check": False}),
+        ([compiler, "source with spaces"], {"check": False}),
+        ([compiler, "--pcc-native-deferred-worker", str(plan)], {"check": False}),
+    ]
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+@pytest.mark.parametrize("failure", ["", "coordinator", "continuation"], ids=["cpu", "coordinator", "continuation"])
+def test_deferred_command_accounts_for_reaped_cpu_and_preserves_signals(tmp_path, failure):
+    """Exercise the launcher's OS accounting with a test process, without building a compiler."""
+    import signal
+    from scripts import bootstrap
+
+    tool = tmp_path / "test driver"
+    plan = tmp_path / "codegen plan"
+    plan.write_text("fixture")
+    tool.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, sys, time\n"
+        "if sys.argv[1] == '--pcc-native-deferred-worker':\n"
+        "    if sys.argv[2] == '--check': sys.exit(0)\n"
+        f"    assert sys.argv[2] == {str(plan)!r}\n"
+        "    role = 'continuation'\n"
+        "else:\n"
+        "    role = 'coordinator'\n"
+        "print(role, os.getpgrp(), flush=True)\n"
+        f"if role == {failure!r}: os.kill(os.getpid(), signal.SIGTERM)\n"
+        f"if role == 'coordinator' and not {failure!r}:\n"
+        "    start = time.process_time()\n"
+        "    while time.process_time() - start < 0.25: pass\n"
+    )
+    tool.chmod(0o700)
+    before = bootstrap._children_cpu_split()
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / "run_pcc_native_deferred.py"), str(tool),
+         str(plan), "", "--", str(tool), "compile"],
+        capture_output=True, text=True, timeout=15,
+    )
+    after = bootstrap._children_cpu_split()
+    assert result.returncode == (-signal.SIGTERM if failure else 0), result.stderr
+    assert not result.stderr
+    group = os.getpgrp()
+    expected = [f"coordinator {group}"]
+    if failure != "coordinator":
+        expected.append(f"continuation {group}")
+    assert result.stdout.splitlines() == expected
+    if not failure:
+        assert sum(after) - sum(before) >= 0.24
 
 
 def test_bootstrap_rejects_missing_deferred_runtime_before_compilation(tmp_path):
