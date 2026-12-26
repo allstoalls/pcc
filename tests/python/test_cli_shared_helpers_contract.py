@@ -16,8 +16,7 @@ import pcc.driver.cli_bootstrap as cli_bootstrap
 import pcc.driver.cli_core as cli_core
 import pcc.driver.cli_shared_paths as shared
 
-HELPERS = ("_fnv1a_update_u64", "_fnv1a_update_bytes_u64", "_iter_py_sources_under")
-FNV_OFFSET = 1469598103934665603
+HELPERS = ("_iter_py_sources_under", "run_cache_identity")
 
 
 def _repo_root() -> Path:
@@ -29,36 +28,52 @@ def _repo_root() -> Path:
     raise RuntimeError("AGENTS.md not found above " + __file__)
 
 
-@pytest.mark.parametrize("name", (*HELPERS, "run_cache_identity"))
+@pytest.mark.parametrize("name", HELPERS)
 def test_both_drivers_use_the_same_helper(name):
     assert getattr(cli_core, name) is getattr(shared, name)
     assert getattr(cli_bootstrap, name) is getattr(shared, name)
 
 
-def _expected_hash(data):
-    value = FNV_OFFSET
-    for byte in data:
-        value = ((value ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-    return value
+@pytest.mark.parametrize(
+    "text", ["", "a", "pcc/driver/cli_core.py", "x" * 100, "é中文", "0" * 4096],
+)
+def test_text_hash_matches_the_request_encoding(tmp_path, text, monkeypatch):
+    import hashlib
+    import sys
+
+    script = str(tmp_path / "program.py")
+    for name in ("PCC_PYTHON_IR_PASSES", "PCC_PY_DEBUG_INFO", "PCC_SELF_LINK"):
+        monkeypatch.delenv(name, raising=False)
+    request = (shared._PY_RUN_CACHE_VERSION, script, "False", "on", "self", sys.platform, text, "", "")
+    actual = shared.run_cache_identity(script, (), "", "", False, "on", "self", module_name=text)
+    expected = hashlib.sha256(("\0".join(request) + "\0pcc\0\0False\0\0\0").encode("utf-8"))
+    assert actual == expected.hexdigest()
 
 
 @pytest.mark.parametrize(
-    "text",
-    ["", "a", "pcc/driver/cli_core.py", "x" * 100, "é中文", "0" * 4096],
+    "data", [b"", b"abc", bytes(range(256)), b"\x00" * 1024, b"\xff" * 33, b"x" * 65536 + b"y"],
+    ids=["empty", "short", "all-bytes", "zeros", "max-byte", "two-reads"],
 )
-def test_text_hash_matches_the_request_encoding(text):
-    expected = _expected_hash(ord(char) & 255 for char in text)
-    assert cli_bootstrap._fnv1a_update_u64(FNV_OFFSET, text) == expected
-    assert cli_core._fnv1a_update_u64(FNV_OFFSET, text) == expected
+def test_bytes_hash_matches_the_request_encoding(tmp_path, data, monkeypatch):
+    import hashlib
+    import sys
 
-
-@pytest.mark.parametrize(
-    "data", [b"", b"abc", bytes(range(256)), b"\x00" * 1024, b"\xff" * 33]
-)
-def test_bytes_hash_matches_the_request_encoding(data):
-    expected = _expected_hash(data)
-    assert cli_bootstrap._fnv1a_update_bytes_u64(FNV_OFFSET, data) == expected
-    assert cli_core._fnv1a_update_bytes_u64(FNV_OFFSET, data) == expected
+    script = str(tmp_path / "program.py")
+    path = tmp_path / "object.o"
+    args = (script, (), "", "", False, "on", "self")
+    for name in ("PCC_PYTHON_IR_PASSES", "PCC_PY_DEBUG_INFO", "PCC_SELF_LINK"):
+        monkeypatch.delenv(name, raising=False)
+    path.write_bytes(data)
+    key = shared.run_cache_identity(*args, link_args=(str(path),))
+    assert key == shared.run_cache_identity(*args, link_args=(str(path),))
+    path.write_bytes(data + b"\x00")
+    assert key != shared.run_cache_identity(*args, link_args=(str(path),))
+    assert key != shared.run_cache_identity(*args)
+    request = (shared._PY_RUN_CACHE_VERSION, script, "False", "on", "self", sys.platform, "", "", "")
+    expected = hashlib.sha256(("\0".join(request) + "\0").encode("utf-8"))
+    expected.update(("link-arg\0" + str(path) + "\0" + str(path) + "\0").encode("utf-8"))
+    expected.update(b"object\0" + hashlib.sha256(data).digest() + b"pcc\0\0False\0\0\0")
+    assert key == expected.hexdigest()
 
 
 import pcc.driver.cli_bootstrap_array_core as array_core

@@ -129,6 +129,25 @@ def test_compiler_output_settings_are_part_of_script_reuse(tmp_path, monkeypatch
         assert key(entry) == before
 
 
+def test_the_same_request_has_one_identity_for_both_drivers(tmp_path):
+    entry = str(_tree(tmp_path, 2, 64))
+    primary = cli_bootstrap._python_run_cache_key(entry, **_KEY_ARGS)
+    assert cli_core._python_run_cache_key(entry, gpu_backend=None, **_KEY_ARGS) == primary
+    assert cli_core._python_run_cache_key(entry, gpu_backend="metal", **_KEY_ARGS) != primary
+    assert cli_core._python_run_cache_key(entry, gpu_backend=None, target_triple="arm64-apple-darwin",
+                                         **_KEY_ARGS) != primary
+
+
+def test_non_ascii_module_and_linker_names_use_the_entire_text(tmp_path):
+    entry = str(_tree(tmp_path, 2, 64))
+    # Two legal module names whose first characters have equal low bytes.
+    names = ["a", "š"]
+    assert len({cli_bootstrap._python_run_cache_key(entry, module_name=name, **_KEY_ARGS)
+                for name in names}) == 2
+    assert len({cli_core._python_run_cache_key(entry, gpu_backend=None, link_args=["-l" + name], **_KEY_ARGS)
+                for name in names}) == 2
+
+
 def test_cost_is_linear_in_file_count_not_in_bytes(tmp_path: Path) -> None:
     small = _tree(tmp_path / "small", 400, 200)
     fat = _tree(tmp_path / "fat", 400, 200_000)

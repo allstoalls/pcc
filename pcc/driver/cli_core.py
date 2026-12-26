@@ -94,9 +94,6 @@ def _normalize_pass_names(values):
     return names
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v49"
-
-
 def _path_list_sep() -> str:
     return ";" if sys.platform.startswith("win") else ":"
 
@@ -144,8 +141,7 @@ def _seed_package_site_for_python_entry(src_path: str) -> None:
 
 
 from pcc.driver.cli_shared_paths import (
-    _fnv1a_update_bytes_u64,
-    _fnv1a_update_u64,
+    _is_object_link_input,
     _iter_py_sources_under,
     run_cache_identity,
 )
@@ -153,12 +149,6 @@ from pcc.driver.cli_language_entry import (
     is_go_program, is_java_program, is_rust_program,
     pending_language_message,
 )
-
-
-def _is_object_link_input(argument):
-    argument = str(argument)
-    return (not argument.startswith(("-", "@"))
-            and argument.lower().endswith((".o", ".obj")))
 
 
 def _python_link_input_groups(backend, link_args):
@@ -210,37 +200,11 @@ def _python_run_cache_key(
 ):
     roots = _inferred_package_site_roots(src_path)
     _append_unique_path(roots, src_path)
-    h = 1469598103934665603
-    for part in (
-        _PY_RUN_CACHE_VERSION,
-        os.path.abspath(src_path),
-        str(bool(python_library)),
-        str(ir_scaffold or ""),
-        str(backend or ""),
-        str(gpu_backend or ""),
-        str(target_triple or ""),
-        sys.platform,
-    ):
-        h = _fnv1a_update_u64(h, part)
-        h = _fnv1a_update_u64(h, "\0")
-    for link_arg in _copy_seq(link_args):
-        h = _fnv1a_update_u64(h, "link-arg:" + str(link_arg))
-        if _is_object_link_input(link_arg):
-            # Explicit native inputs are outside the Python source walk.
-            # Bind their content, including same-size replacements at the
-            # same path, before deciding to execute a cached program.
-            h = _fnv1a_update_u64(h, os.path.abspath(link_arg))
-            try:
-                with open(link_arg, "rb") as stream:
-                    chunk = stream.read(65536)
-                    while chunk:
-                        h = _fnv1a_update_bytes_u64(h, chunk)
-                        chunk = stream.read(65536)
-            except OSError:
-                h = _fnv1a_update_u64(h, "missing")
-        h = _fnv1a_update_u64(h, "\0")
-    return run_cache_identity(format(h, "016x"), roots, sys.executable,
-                              os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
+    return run_cache_identity(
+        src_path, roots, sys.executable, os.environ.get("PCC_RUNTIME_ARCHIVE", ""),
+        python_library, ir_scaffold, backend, gpu_backend=gpu_backend, target_triple=target_triple,
+        link_args=_copy_seq(link_args),
+    )
 
 
 def _python_run_cache_path(

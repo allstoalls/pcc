@@ -6,8 +6,6 @@ import sys
 from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES, IR_SCAFFOLD_CHOICES, cli_input_path
 
 from pcc.driver.cli_shared_paths import (
-    _fnv1a_update_bytes_u64,
-    _fnv1a_update_u64,
     _iter_py_sources_under,
     run_cache_identity,
 )
@@ -297,9 +295,6 @@ def _copy_seq(values):
     return out
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v49"
-
-
 def _path_list_sep() -> str:
     return ";" if sys.platform.startswith("win") else ":"
 
@@ -362,23 +357,10 @@ def _python_run_cache_key(
 ):
     roots = _inferred_package_site_roots(src_path, module_name)
     _append_unique_path(roots, src_path)
-    h = 1469598103934665603
-    parts = (
-        _PY_RUN_CACHE_VERSION,
-        os.path.abspath(src_path),
-        str(bool(python_library)),
-        str(ir_scaffold or ""),
-        str(backend or ""),
-        sys.platform,
-        module_name,
+    return run_cache_identity(
+        src_path, roots, sys.executable, os.environ.get("PCC_RUNTIME_ARCHIVE", ""),
+        python_library, ir_scaffold, backend, module_name=module_name,
     )
-    i = 0
-    while i < len(parts):
-        h = _fnv1a_update_u64(h, parts[i])
-        h = _fnv1a_update_u64(h, "\0")
-        i += 1
-    return run_cache_identity(format(h, "016x"), roots, sys.executable,
-                              os.environ.get("PCC_RUNTIME_ARCHIVE", ""))
 
 
 def _python_run_cache_path(

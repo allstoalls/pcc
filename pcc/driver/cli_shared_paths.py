@@ -6,39 +6,16 @@ without initializing the compiler.
 """
 
 import os
+import sys
 
 
-def _fnv1a_update_u64(value: object, text: str) -> object:
-    # The state is a u64, often 2**63 or more, which pcc's raw i64 int lane
-    # cannot hold (pcc1 read it as 0, and now raises OverflowError).  It
-    # crosses calls as an int object; the loop runs on two 32-bit halves.
-    # The FNV prime is 2**40 + 435, so every intermediate stays below 2**42
-    # and the result equals ``(h * 1099511628211) & 0xFFFFFFFFFFFFFFFF``.
-    hi: int = (value >> 32) & 0xFFFFFFFF
-    lo: int = value & 0xFFFFFFFF
-    data = str(text or "")
-    i = 0
-    while i < len(data):
-        lo = lo ^ (ord(data[i]) & 0xFF)
-        t: int = lo * 435
-        hi = (hi * 435 + (t >> 32) + ((lo & 0xFFFFFF) << 8)) & 0xFFFFFFFF
-        lo = t & 0xFFFFFFFF
-        i += 1
-    return int(format(hi, "08x") + format(lo, "08x"), 16)
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v50"
 
 
-def _fnv1a_update_bytes_u64(value: object, data) -> object:
-    # See _fnv1a_update_u64.
-    hi: int = (value >> 32) & 0xFFFFFFFF
-    lo: int = value & 0xFFFFFFFF
-    i = 0
-    while i < len(data):
-        lo = lo ^ (data[i] & 0xFF)
-        t: int = lo * 435
-        hi = (hi * 435 + (t >> 32) + ((lo & 0xFFFFFF) << 8)) & 0xFFFFFFFF
-        lo = t & 0xFFFFFFFF
-        i += 1
-    return int(format(hi, "08x") + format(lo, "08x"), 16)
+def _is_object_link_input(argument):
+    argument = str(argument)
+    return (not argument.startswith(("-", "@"))
+            and argument.lower().endswith((".o", ".obj")))
 
 
 def _iter_py_sources_under(root: str):
@@ -96,12 +73,36 @@ def _run_file_identity(path: str) -> str:
             + ":" + str(state.st_mtime_ns) + ":" + str(state.st_ctime_ns))
 
 
-def run_cache_identity(request: str, roots, compiler: str, runtime: str) -> str:
-    """Bind the run cache to ordered roots and unique source files in one walk."""
+def run_cache_identity(
+    script, roots, compiler, runtime, python_library, ir_scaffold, backend,
+    module_name="", gpu_backend=None, target_triple=None, link_args=(),
+) -> str:
+    """Hash the full request and the ordered, deduplicated input closure."""
     import hashlib
 
-    digest = hashlib.sha256()
-    digest.update(request.encode("utf-8"))
+    # argv strings cannot contain a NUL. Encode the entire text once, including
+    # non-ASCII module and linker names. A second per-character loop is costly
+    # for native scripts and dropped all but the low byte of a character.
+    request = (_PY_RUN_CACHE_VERSION, os.path.abspath(script), str(bool(python_library)),
+               str(ir_scaffold or ""), str(backend or ""), sys.platform, module_name,
+               str(gpu_backend or ""), str(target_triple or ""))
+    digest = hashlib.sha256(("\0".join(request) + "\0").encode("utf-8"))
+    for argument in link_args:
+        digest.update(("link-arg\0" + str(argument) + "\0").encode("utf-8"))
+        if _is_object_link_input(argument):
+            # Object inputs can change while keeping both size and mtime.
+            # A separate digest gives the binary argument a fixed boundary.
+            digest.update((os.path.abspath(argument) + "\0").encode("utf-8"))
+            try:
+                content = hashlib.sha256()
+                with open(argument, "rb") as stream:
+                    chunk = stream.read(65536)
+                    while chunk:
+                        content.update(chunk)
+                        chunk = stream.read(65536)
+                digest.update(b"object\0" + content.digest())
+            except OSError:
+                digest.update(b"missing\0")
     # A run hit skips compilation entirely. Keep explicit pass selection and
     # debug info on the executable key even though passes run after the
     # frontend IR cache. The bootstrap and full drivers use this same key.
