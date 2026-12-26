@@ -15,6 +15,10 @@ def render_inputs(tmp_path, monkeypatch):
     source = tmp_path / "source"
     source.mkdir()
     (source / "template").write_bytes(b"stock")
+    package = source / renderer.MESON_ROOT / "mesonbuild"
+    package.mkdir(parents=True)
+    (package / "options.py").write_bytes(b"options")
+    monkeypatch.setattr(renderer, "MESONBUILD_SHA256", renderer._mesonbuild_digest(source.resolve()))
     compiler = tmp_path / "pcc1"
     compiler.write_bytes(b"compiler")
     runtime = tmp_path / "lib.a"
@@ -73,11 +77,13 @@ def test_only_the_selected_compiler_builds_the_renderer(tmp_path, render_inputs,
     assert proof["compiler_sha256"] == (renderer.digest(compiler) if native else None)
     assert proof["runtime_sha256"] == renderer.digest(runtime)
     assert proof["renderer_sha256"] == renderer.sha(b"renderer")
+    assert proof["mesonbuild_sha256"] == renderer.MESONBUILD_SHA256
     assert proof["libraries"] == ["system"]
 
 
 @pytest.mark.parametrize(("fault", "reason"), [
     ("compiler", "build failed"), ("stale", "pre-rendered"), ("link", "libpython"),
+    ("package", "inputs changed"),
     ("failure", "run failed"), ("missing", "regular CPU header"), ("output", "differs"),
     ("template", "inputs changed"), ("runtime", "inputs changed"), ("values", "inputs changed"),
 ])
@@ -100,6 +106,8 @@ def test_fail_closed_without_a_host_retry(tmp_path, render_inputs, monkeypatch, 
             return subprocess.CompletedProcess(argv, int(fault == "compiler"))
         if fault != "missing":
             Path(argv[3]).write_bytes(b"wrong" if fault == "output" else b"scalar")
+        if fault == "package":
+            (source / renderer.MESON_ROOT / "mesonbuild" / "options.py").write_bytes(b"changed")
         if fault in ("template", "runtime", "values"):
             {"template": source / "template", "runtime": runtime, "values": Path(argv[4])}[fault].write_bytes(b"x")
         return subprocess.CompletedProcess(argv, int(fault == "failure"))
@@ -109,3 +117,19 @@ def test_fail_closed_without_a_host_retry(tmp_path, render_inputs, monkeypatch, 
     with pytest.raises((ValueError, RuntimeError), match=reason):
         renderer.render_scalar_header(source, tmp_path / "render", compiler=compiler, archive=runtime)
     assert len(calls) == (1 if fault in ("compiler", "stale", "link") else 2)
+
+
+@pytest.mark.parametrize("change", ["edit", "missing", "extra"])
+def test_check_dependency_tree_before_running_the_build(tmp_path, render_inputs, monkeypatch, change):
+    source, compiler, runtime = render_inputs
+    package = source / renderer.MESON_ROOT / "mesonbuild"
+    original = package / "options.py"
+    if change == "edit":
+        original.write_bytes(b"modified")
+    elif change == "missing":
+        original.unlink()
+    else:
+        (package / "shadow.py").write_bytes(b"extra")
+    monkeypatch.setattr(renderer, "_run", lambda *args: pytest.fail("ran a modified provider"))
+    with pytest.raises(ValueError, match="mesonbuild package differs"):
+        renderer.render_scalar_header(source, tmp_path / "build", compiler=compiler, archive=runtime)

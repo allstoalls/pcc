@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from scripts.bootstrap_parity import native_environment
-from scripts.numpy_meson_renderer import render_scalar_header
+from scripts.numpy_meson_renderer import MESONBUILD_SHA256, render_scalar_header
 from scripts.numpy_private_config_plan import plan
 from scripts.numpy_source_config import render_command
 from scripts.numpy_source_frontier import MANIFEST, digest
@@ -29,6 +29,7 @@ def test_stock_cpu_header(tmp_path, compiler):
     native = pcc1_binary() if compiler == "pcc1" else None
     data, proof = render_scalar_header(source, tmp_path / "owned", compiler=native, archive=archive)
     assert proof["owner"] == compiler
+    assert proof["mesonbuild_sha256"] == MESONBUILD_SHA256
     assert proof["compiler_sha256"] == (digest(native) if native else None)
     assert proof["runtime_sha256"] == digest(archive)
     output = tmp_path / "oracle.h"

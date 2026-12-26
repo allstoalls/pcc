@@ -22,6 +22,29 @@ CPU_HEADER = "npy_cpu_dispatch_config.h"
 CPU_SHA256 = "3ce3d22145ea1e2cb32afd83814b37ef9d51c7d8c253ebf2bd2c059db5aca7f1"
 
 
+# NumPy 2.4.4, tree a9a79aa3af7f1cf4452c7759870971c77fed867b. The
+# configuration plan authenticates specific inputs. The renderer also
+# imports Python code outside that list, including configuration options.
+MESONBUILD_SHA256 = "5565478f4e6f9782836ba65d154563248ba1b915283af21b249e35080cc73e45"
+
+
+def _mesonbuild_digest(source: Path) -> str:
+    package = source / MESON_ROOT / "mesonbuild"
+    if package.resolve() != package or not package.is_dir():
+        raise ValueError("expected the original mesonbuild package directory")
+    entries = {}
+    for path in package.rglob("*"):
+        relative = path.relative_to(package)
+        if path.is_symlink():
+            raise ValueError(f"unexpected link in mesonbuild: {relative}")
+        if "__pycache__" in relative.parts or path.is_dir():
+            continue
+        if not path.is_file():
+            raise ValueError(f"invalid mesonbuild input: {relative}")
+        entries[relative.as_posix()] = digest(path)
+    return sha(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode())
+
+
 def _run(argv, work, env, label, timeout):
     with (work / (label + ".stdout")).open("xb") as stdout, (
         work / (label + ".stderr")
@@ -39,6 +62,9 @@ def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=Non
     work.mkdir()
     manifest = json.loads(MANIFEST.read_text())
     proof = plan(source, manifest)
+    package_hash = _mesonbuild_digest(source)
+    if package_hash != MESONBUILD_SHA256:
+        raise ValueError("mesonbuild package differs from pinned source")
     values = json.dumps(proof["cpu_values"], sort_keys=True).encode()
     inputs = work / "values.json"
     inputs.write_bytes(values)
@@ -81,7 +107,8 @@ def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=Non
          work, env, "run", 60)
     if (driver.read_bytes() != STOCK_RENDER.encode() or inputs.read_bytes() != values
             or digest(renderer) != renderer_hash or (compiler and digest(compiler) != compiler_hash)
-            or (archive and digest(archive) != runtime_hash) or plan(source, manifest) != proof):
+            or (archive and digest(archive) != runtime_hash) or plan(source, manifest) != proof
+            or _mesonbuild_digest(source) != package_hash):
         raise ValueError("Meson renderer or its inputs changed during configuration")
     if output.is_symlink() or not output.is_file():
         raise ValueError("Meson renderer did not emit a regular CPU header")
@@ -93,6 +120,7 @@ def render_scalar_header(source: Path, work: Path, *, compiler=None, archive=Non
         "compiler_sha256": compiler_hash,
         "runtime_sha256": runtime_hash,
         "source_sha256": proof["source_sha256"],
+        "mesonbuild_sha256": package_hash,
         "driver_sha256": sha(STOCK_RENDER.encode()),
         "values_sha256": sha(values),
         "renderer_sha256": renderer_hash,
