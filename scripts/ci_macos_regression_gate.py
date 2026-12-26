@@ -473,7 +473,7 @@ def collect_evidence(out):
         with path.open("rb") as source, gzip.open(target, "wb") as output:
             shutil.copyfileobj(source, output)
         size = target.stat().st_size
-        record = {"source": str(relative), "bytes": path.stat().st_size,
+        record = {"source": relative.as_posix(), "bytes": path.stat().st_size,
                   "sha256": _sha256(path), "compressed_bytes": size}
         if used + size > EVIDENCE_LIMIT:
             target.unlink()
@@ -481,7 +481,7 @@ def collect_evidence(out):
             omitted = True
         else:
             used += size
-            record.update(status="COMPLETE", artifact=str(target.relative_to(destination)))
+            record.update(status="COMPLETE", artifact=target.relative_to(destination).as_posix())
         index.append(record)
     _save(destination / "index.json", {"limit_bytes": EVIDENCE_LIMIT,
           "compressed_bytes": used, "status": "LIMIT_EXCEEDED" if omitted else "COMPLETE",

@@ -77,11 +77,12 @@ def test_incomplete_or_nonexecuted_gate_cannot_pass(tmp_path, mutation):
         gate.verify_execution_report(path, nodes)
 
 
-def test_receipts_are_complete_compressed_and_exclude_native_artifacts(tmp_path):
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_receipts_are_complete_compressed_and_exclude_native_artifacts(tmp_path, ending):
     work = tmp_path / "work" / "root-joins"
     work.mkdir(parents=True)
-    original = "an exact failure traceback\n" * 100
-    (work / "target.stderr").write_text(original)
+    original = (b"an exact failure traceback" + ending) * 100
+    (work / "target.stderr").write_bytes(original)
     (work / "junit.xml").write_text("<testsuites />")
     (work / "program.out").write_bytes(b"native binary")
     (work / "program.ll").write_text("compiler IR")
@@ -91,12 +92,17 @@ def test_receipts_are_complete_compressed_and_exclude_native_artifacts(tmp_path)
     (runtime / "libpy_runtime_pcc_py.a").write_bytes(b"archive")
     gate.collect_evidence(tmp_path)
     evidence = tmp_path / "evidence"
-    assert gzip.decompress((evidence / "root-joins/target.stderr.gz").read_bytes()).decode() == original
+    assert gzip.decompress((evidence / "root-joins/target.stderr.gz").read_bytes()) == original
     index = json.loads((evidence / "index.json").read_text())
     assert index["status"] == "COMPLETE"
     assert {row["source"] for row in index["files"]} == {
         "root-joins/target.stderr", "root-joins/junit.xml",
     }
+    assert {row["artifact"] for row in index["files"]} == {
+        "root-joins/target.stderr.gz", "root-joins/junit.xml.gz",
+    }
+    for row in index["files"]:
+        assert row["sha256"] == gate._sha256(tmp_path / "work" / row["source"])
 
 
 def test_evidence_limit_is_explicit_and_fails_closed(tmp_path, monkeypatch):
@@ -689,7 +695,7 @@ def test_float_cleanup_receipt_is_collected_complete(tmp_path):
     gate.collect_evidence(tmp_path)
     evidence = tmp_path / "evidence"
     path = evidence / "float-callback-cleanup/tests/float-callback-cleanup.json.gz"
-    assert gzip.decompress(path.read_bytes()).decode() == original
+    assert gzip.decompress(path.read_bytes()) == (work / "float-callback-cleanup.json").read_bytes()
     index = json.loads((evidence / "index.json").read_text())
     assert index["status"] == "COMPLETE"
     assert [row["source"] for row in index["files"]] == [
