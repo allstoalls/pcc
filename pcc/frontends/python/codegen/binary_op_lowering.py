@@ -29,6 +29,7 @@ from pcc.frontends.python.py_ast import (
     Type,
     UnaryOp,
 )
+from pcc.frontends.python.codegen.float_tree_lowering import emit_boxed_float_tree, float_tree_names
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     frame_operand_sources,
@@ -323,7 +324,7 @@ class BinaryOpLoweringMixin:
             return marked[1]
         return None
 
-    def _emit_slot_call_binary_in_place(self, expr, label, runtime_name):
+    def _emit_slot_call_binary_in_place(self, expr, label, runtime_name, output):
         """``local <op> literal`` and friends without staging their operands.
 
         The literal's tagged word sits in a scratch word (no managed object,
@@ -331,7 +332,6 @@ class BinaryOpLoweringMixin:
         ints are combined inline straight into the output root; otherwise
         the runtime call leases the operand slots as any slot-call does.
         """
-        output = self._new_slot_call_root(label + ".result")
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -397,6 +397,36 @@ class BinaryOpLoweringMixin:
         return output
 
     def _emit_slot_call_binary(self, expr, label, runtime_name):
+        """The NEW result of a binary operation in a root of its own."""
+        names = float_tree_names(self, expr)
+        output = self._new_slot_call_root(label + ".result")
+        if names is None:
+            return self._emit_slot_call_binary_general(expr, label, runtime_name, output)
+        slow = self.current_function.append_basic_block(name=self._fresh("float.tree.slow"))
+        join = self.current_function.append_basic_block(name=self._fresh("float.tree.join"))
+        previous = self._current_try_err_block()
+        saved_cpy = self._cpy_operand_cleanup_block
+        self._try_err_block = self._slot_call_cleanup_block(
+            (output,), previous if previous is not None else self._ensure_fn_err_exit(),
+        )
+        self._cpy_operand_cleanup_block = self._try_err_block
+        try:
+            emit_boxed_float_tree(self, expr, names, slow, output)
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        self.builder.branch(join)
+        self.builder.position_at_end(slow)
+        self._float_tree_general = True
+        try:
+            self._emit_slot_call_binary_general(expr, label, runtime_name, output)
+        finally:
+            self._float_tree_general = False
+        self.builder.branch(join)
+        self.builder.position_at_end(join)
+        return output
+
+    def _emit_slot_call_binary_general(self, expr, label, runtime_name, output):
         """Publish the NEW binary result before checking or releasing inputs.
 
         Both operands are independently rooted in source order. Counted
@@ -412,8 +442,7 @@ class BinaryOpLoweringMixin:
                         for ty in (expr.lhs.ty, expr.rhs.ty))
                 and self._slot_call_in_place_operand(expr.lhs)
                 and self._slot_call_in_place_operand(expr.rhs)):
-            return self._emit_slot_call_binary_in_place(expr, label, runtime_name)
-        output = self._new_slot_call_root(label + ".result")
+            return self._emit_slot_call_binary_in_place(expr, label, runtime_name, output)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block

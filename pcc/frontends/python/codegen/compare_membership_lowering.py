@@ -40,6 +40,7 @@ from pcc.frontends.python.py_ast import (
     Type,
     IfExpr,
 )
+from pcc.frontends.python.codegen.float_tree_lowering import emit_float_comparison, float_comparison_names
 from pcc.frontends.python.codegen.method_call_lowering import (
     _method_pointer_provenance,
     _method_source_arg_type,
@@ -537,6 +538,9 @@ class CompareMembershipLoweringMixin:
                 raise NotImplementedError("raw pointer comparison requires ptr ABI values")
             op = "==" if expr.op == "is" else "!=" if expr.op == "is not" else expr.op
             return self.builder.icmp_unsigned(op, lhs, rhs, name=self._fresh("raw.ptr.compare"))
+        float_names = float_comparison_names(self, expr)
+        if float_names is not None:
+            return emit_float_comparison(self, expr, float_names, self._emit_compare)
         builtin_type_cmp = self._emit_builtin_type_name_compare(expr)
         if builtin_type_cmp is not None:
             return builtin_type_cmp

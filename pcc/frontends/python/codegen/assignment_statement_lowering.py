@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.frontends.python.codegen.float_tree_lowering import emit_boxed_float_tree, float_tree_names
 from pcc.frontends.python.codegen.attr_store_lowering import (
     rooted_attribute_store,
 )
@@ -210,12 +211,13 @@ def _assign_list_elem(ty):
 def _emit_rooted_name_augassign(host, stmt, op, declared):
     """Own both operands and replace the binding through the root protocol."""
     code = _INPLACE_OP_CODES.get(op)
+    combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op,
+                     lhs=stmt.target, rhs=stmt.value)
+    names = None if code is None else float_tree_names(host, combined)
     if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
             and not isinstance(stmt.value.ty, (FloatType, ComplexType))):
         host._guard_integer_power_operand_provenance(stmt.target, stmt.value)
     if code is None:
-        combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op,
-                         lhs=stmt.target, rhs=stmt.value)
         result = host._emit_slot_call_operand(combined, "augassign.result")
         roots = [result]
     else:
@@ -227,6 +229,12 @@ def _emit_rooted_name_augassign(host, stmt, op, declared):
     try:
         host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
         host._cpy_operand_cleanup_block = host._try_err_block
+        if names is not None:
+            slow = host.current_function.append_basic_block(name=host._fresh("augassign.float.slow"))
+            float_join = host.current_function.append_basic_block(name=host._fresh("augassign.float.join"))
+            emit_boxed_float_tree(host, combined, names, slow, result)
+            host.builder.branch(float_join)
+            host.builder.position_at_end(slow)
         if code is not None:
             for expr in (stmt.target, stmt.value):
                 roots.append(host._emit_slot_call_operand(expr, "augassign.input"))
@@ -258,6 +266,14 @@ def _emit_rooted_name_augassign(host, stmt, op, declared):
             if join is not None:
                 host.builder.branch(join)
                 host.builder.position_at_end(join)
+        if names is not None:
+            # The float arm has no operands to release.
+            host._release_slot_call_roots(tuple(roots[1:]))
+            roots = [result]
+            host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
+            host._cpy_operand_cleanup_block = host._try_err_block
+            host.builder.branch(float_join)
+            host.builder.position_at_end(float_join)
         host._store_unpack_root_target(stmt.target, result, DynType(name="dyn"))
         host._release_slot_call_roots(tuple(roots))
     finally:

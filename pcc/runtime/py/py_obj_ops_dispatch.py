@@ -78,6 +78,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_WEAKREF,
 )
 from pcc.unsafe import (
+    load_f64,
+    untag_int,
     store_ptr,
     stack_alloc,
     memset,
@@ -1127,11 +1129,30 @@ def _has_class_operators(tag: int) -> int:
     return 0
 
 
+def _plain_float_pair(a, b) -> int:
+    """Whether ``a`` and ``b`` are an exact float each, or one of them and a
+    small int. No class can change what an operator does with such a pair."""
+    if is_tagged_int(a) != 0:
+        return 1 if is_tagged_int(b) == 0 and load_i32(b, 8) == PY_TYPE_FLOAT else 0
+    if load_i32(a, 8) != PY_TYPE_FLOAT:
+        return 0
+    return 1 if is_tagged_int(b) != 0 or load_i32(b, 8) == PY_TYPE_FLOAT else 0
+
+
+def _plain_float_value(value) -> float:
+    if is_tagged_int(value) != 0:
+        small: int = untag_int(value)
+        return float(small)
+    return load_f64(value, 16)
+
+
 @c_abi_export("py_obj_add")
 def py_obj_add(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
         py_raise_owned(py_exc_new(3, cstr("unsupported operand type(s) for +")))
         return null()
+    if _plain_float_pair(a, b) != 0:
+        return py_float_from_f64(_plain_float_value(a) + _plain_float_value(b))
     at: int = _type_of(a)
     bt: int = _type_of(b)
     # C-extension slots take precedence over builtin numeric fast paths for
@@ -1229,6 +1250,8 @@ def py_obj_sub(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
         py_raise_owned(py_exc_new(3, cstr("unsupported operand type(s) for -")))
         return null()
+    if _plain_float_pair(a, b) != 0:
+        return py_float_from_f64(_plain_float_value(a) - _plain_float_value(b))
     at: int = _type_of(a)
     bt: int = _type_of(b)
     if (at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
@@ -1614,6 +1637,8 @@ def py_obj_mul(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
         py_raise_owned(py_exc_new(3, cstr("unsupported operand type(s) for *")))
         return null()
+    if _plain_float_pair(a, b) != 0:
+        return py_float_from_f64(_plain_float_value(a) * _plain_float_value(b))
     at: int = _type_of(a)
     bt: int = _type_of(b)
     if (at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
@@ -2267,6 +2292,10 @@ def py_obj_truediv(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
         py_raise_owned(py_exc_new(3, cstr("unsupported operand type(s) for /")))
         return null()
+    if _plain_float_pair(a, b) != 0:
+        divisor: float = _plain_float_value(b)
+        if divisor != 0.0:
+            return py_float_from_f64(_plain_float_value(a) / divisor)
     at: int = _type_of(a)
     bt: int = _type_of(b)
     a_num: int = 0

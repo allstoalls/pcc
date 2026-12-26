@@ -73,6 +73,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_current_param_names",
     "_comprehension_stop",
     "_first_item_source",
+    "_float_tree_general",
     "_debug_release_checks",
     "_decorated_binding_checks",
     "_known_object_refcounts",

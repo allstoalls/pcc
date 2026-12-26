@@ -29,6 +29,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_LIST,
     PY_TYPE_STR,
@@ -392,6 +393,17 @@ def py_obj_mul_slots(left_owner: c_ptr, right_owner: c_ptr, output_owner: c_ptr)
         return _mul_error(7, cstr("multiplication requires owning slots"))
     if ptr_eq(output_owner, left_owner) != 0 or ptr_eq(output_owner, right_owner) != 0 or ptr_is_null(load_ptr(output_owner, 0)) == 0:
         return _mul_error(7, cstr("multiplication output must be distinct and empty"))
+    left = load_ptr(left_owner, 0)
+    right = load_ptr(right_owner, 0)
+    if ptr_is_null(left) == 0 and ptr_is_null(right) == 0:
+        left_kind: int = _mul_type(left)
+        right_kind: int = _mul_type(right)
+        if ((left_kind == PY_TYPE_FLOAT or left_kind == PY_TYPE_INT)
+                and (right_kind == PY_TYPE_FLOAT or right_kind == PY_TYPE_INT)):
+            # The product of two numbers runs no code of the program, so the
+            # caller's roots keep both of them for it.
+            store_ptr(output_owner, 0, py_obj_mul(left, right))
+            return 0 if ptr_is_null(load_ptr(output_owner, 0)) == 0 else -1
     slots = stack_alloc(_MUL_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _MUL_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_binary_mul_owned_map"), slots)

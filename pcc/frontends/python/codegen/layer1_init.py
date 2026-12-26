@@ -45,6 +45,8 @@ class Layer1InitMixin:
         # lowered as ``x = x <op> y``; the code while its operation is
         # emitted from lowered operands.
         self._inplace_binop = None
+        # Set in the general arm of a float expression (float_tree_lowering).
+        self._float_tree_general = False
         self._binop_inplace_code = None
         self._return_handoff_sites: list = []
         self._return_cleanup_roots: list = []

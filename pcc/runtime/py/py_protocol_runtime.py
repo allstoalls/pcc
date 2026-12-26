@@ -1705,6 +1705,9 @@ def py_obj_inplace_op(a, b, op_code: int):
         return null()
     if ptr_is_null(a) == 0 and is_tagged_int(a) == 0:
         at: int = _type_of(a)
+        if at == PY_TYPE_FLOAT:
+            # float has no in-place slots.
+            return _binary_for_inplace(a, b, op_code)
         if pcc_capi_is_cext_type_tag(at) != 0:
             result = pcc_capi_cext_inplace_number(a, b, op_code)
             if ptr_is_null(result) != 0:
