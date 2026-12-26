@@ -94,8 +94,9 @@ class ClassAliasLoweringMixin:
 
     def _class_object_hint_for_expr(self, expr) -> str | None:
         if isinstance(expr, Name):
-            if self._local_hides_class(expr.ident):
-                return self.env_class_object_hint.get(expr.ident)
+            bound = self.env_class_object_hint.get(expr.ident)
+            if bound is not None or self._local_hides_class(expr.ident):
+                return bound
             class_name = self._resolve_class_alias(expr.ident)
             if class_name in self.class_lowering.classes:
                 return class_name

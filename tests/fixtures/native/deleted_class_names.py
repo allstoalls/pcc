@@ -28,3 +28,32 @@ class Local: x = 2
 
 
 print(Local().x, type(kept) is Local)
+
+
+# A class's own __call__ belongs to its instances, including when a later
+# statement deletes or reuses the class name (Python data model 3.3.6).
+class Factory:
+    def __call__(self, value):
+        return value
+
+
+first = Factory()
+Alias = Factory
+Left = Right = Factory
+second = Factory()
+del Factory
+print(first(11), second(13), first is second, type(first) is Alias)
+print(Alias()(17), Left()(19), Right()(23), Left is Right)
+try:
+    Factory()
+except NameError:
+    print("deleted")
+
+
+class Modifier:
+    def __call__(self, value):
+        return value + 1
+
+
+Modifier = Modifier()
+print(Modifier(27))

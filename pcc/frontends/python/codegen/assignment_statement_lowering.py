@@ -1037,9 +1037,13 @@ class AssignmentStatementLoweringMixin:
         # This is a read-only alias. The root itself owns the value; every
         # destination obtains its own reference through ordinary assignment.
         self._borrowed_gc_rooted_local_names.add(ident)
-        hint = self._class_hint_for_expr(stmt.value)
-        if hint is not None:
-            self.env_class_hint[ident] = hint
+        class_object = self._class_object_hint_for_expr(stmt.value)
+        if class_object is not None:
+            self.env_class_object_hint[ident] = class_object
+        else:
+            hint = self._class_hint_for_expr(stmt.value)
+            if hint is not None:
+                self.env_class_hint[ident] = hint
         previous = self._current_try_err_block()
         error = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -1055,6 +1059,7 @@ class AssignmentStatementLoweringMixin:
             self.env.pop(ident, None)
             self._borrowed_gc_rooted_local_names.discard(ident)
             self.env_class_hint.pop(ident, None)
+            self.env_class_object_hint.pop(ident, None)
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
@@ -1283,6 +1288,10 @@ class AssignmentStatementLoweringMixin:
         if hasattr(self, "class_lowering"):
             class_object_hint = self._class_object_hint_for_expr(stmt.value)
         if class_object_hint is not None:
+            # A rebound class statement publishes the class under its
+            # original name. Calling it constructs an instance. Only the
+            # instance can use the class's __call__ method as its target.
+            self.env_class_hint.pop(target.ident, None)
             self.env_class_object_hint[target.ident] = class_object_hint
         else:
             self.env_class_object_hint.pop(target.ident, None)
