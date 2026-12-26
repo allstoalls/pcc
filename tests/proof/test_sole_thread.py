@@ -59,6 +59,10 @@ def test_the_theorems_say_that_no_update_is_lost():
     ("freestanding_linux_static_loader.py", '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n    _acquire()\n    library = _open(path, flags)\n',
      '    _acquire()\n    library = _open(path, flags)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n', "foreign_code_says_more_first"),
     ("freestanding_process_threads.py", 'define_global_i32("pcc_sole_thread", 0)', 'define_global_i32("pcc_sole_thread", 1)', "nobody_else_writes"),
+    ("freestanding_c_linux_start.py", "return c_main(argc, argv, envp)",
+     'store_i32(global_addr("pcc_sole_thread"), 0, 1)\n    return c_main(argc, argv, envp)',
+     "nobody_else_writes"),
+    ("freestanding_process_threads.py", 'define_global_i32("pcc_sole_thread", 0)', "", "nobody_else_writes"),
     ("py_gc_backend.py", "__pcc_runtime_port__ = True\n", '__pcc_runtime_port__ = True\n\n\ndef again():\n    store_i32(global_addr("pcc_sole_thread"), 0, 1)\n',
      "nobody_else_writes"),
 ])

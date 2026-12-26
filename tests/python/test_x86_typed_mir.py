@@ -1036,8 +1036,9 @@ def test_runtime_objects_use_the_typed_route_on_every_x86_64_target(tmp_path, mo
     config = build.runtime_build_config()
     assert set(config) == {"threads", "refcount"}
     seen = []
-    def emit(_ir, _target):
-        seen.append({key: os.environ.get(key) for key in keys})
+    def emit(_ir, _target, *, x86_runtime_module=""):
+        assert {key: os.environ.get(key) for key in keys} == before
+        seen.append(x86_runtime_module)
         return b"owned-object"
     monkeypatch.setattr(owned_object_emit, "emit_owned_object", emit)
     monkeypatch.setattr(runtime_archive_provenance, "write_pcc_python_receipt", lambda **kw: None)
@@ -1048,11 +1049,40 @@ def test_runtime_objects_use_the_typed_route_on_every_x86_64_target(tmp_path, mo
         return build._emit_runtime_module_object(
             "unit", str(source), str(ir), str(obj), "test", target, str(tmp_path), config, None, None)
     assert run() == b"owned-object"
-    assert seen == [dict.fromkeys(keys, "1") if typed else before]
+    assert seen == ["unit" if typed else ""]
     assert {key: os.environ.get(key) for key in keys} == before
-    def failed(_ir, _target):
+    def failed(_ir, _target, *, x86_runtime_module=""):
+        assert {key: os.environ.get(key) for key in keys} == before
+        assert x86_runtime_module == ("unit" if typed else "")
         raise ValueError("emitter failure")
     monkeypatch.setattr(owned_object_emit, "emit_owned_object", failed)
     with pytest.raises(ValueError, match="emitter failure"):
         run()
     assert {key: os.environ.get(key) for key in keys} == before
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+@pytest.mark.parametrize("passes", ["off", "strip-trailing-whitespace"])
+def test_runtime_mir_is_local_to_the_emission(monkeypatch, target, passes):
+    from pcc.backend import self_backend_x86_64_linux as backend
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.python.runtime_object_step import emit_runtime_object
+
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "0")
+    monkeypatch.setenv("PCC_SELF_TARGET_PASSES", passes)
+    monkeypatch.setenv("PCC_SELF_TARGET_PASS_TRANSPORT", "text")
+    prepared = backend._emit_prepared_x86_64_module
+    modes = []
+
+    def observe(*args, **kwargs):
+        modes.append((backend._X86_TYPED_MIR, backend._X86_TYPED_MIR_COMPACT,
+                      kwargs["private_runtime_atomics"]))
+        return prepared(*args, **kwargs)
+
+    monkeypatch.setattr(backend, "_emit_prepared_x86_64_module", observe)
+    source = "define i64 @unit(i64 %n) {\nentry:\n  ret i64 %n\n}\n"
+    emit_owned_object(source, target)
+    emit_runtime_object(source, target, "py_list")
+    emit_owned_object(source, target)
+    assert modes == [(False, False, False), (True, True, "linux" in target), (False, False, False)]

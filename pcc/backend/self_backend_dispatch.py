@@ -27,6 +27,7 @@ def emit_self_asm(
     triple: str | None = None,
     *,
     aarch64_optimize: bool | None = None,
+    x86_runtime_module: str = "",
 ) -> str:
     """Emit with the target defaults unless AArch64 optimization is explicit."""
     if triple is None:
@@ -39,7 +40,13 @@ def emit_self_asm(
 
             triple = host_target_triple()
     target_id, emitter = resolve_self_asm_emitter(triple)
-    if aarch64_optimize is None:
+    if x86_runtime_module:
+        from .self_backend_x86_64_linux import _emit_x86_64_module
+
+        asm_text = _emit_x86_64_module(
+            ir_text, windows=target_id == "self-x86_64-windows-v0", runtime_module=x86_runtime_module,
+        )
+    elif aarch64_optimize is None:
         asm_text = emitter(ir_text)
     elif target_id == "self-aarch64-linux-v0":
         from .self_backend_aarch64_linux import emit_aarch64_linux_asm

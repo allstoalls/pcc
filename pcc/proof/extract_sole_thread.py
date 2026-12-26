@@ -82,14 +82,23 @@ def translate(root=RUNTIME):
     foreign = says_first(body(FOREIGN), "_open") and sum(
         plain(node.func) == "_open" for node in ast.walk(trees[FOREIGN[0]]) if isinstance(node, ast.Call)
     ) == 1
-    others = uses == 1
+    # Each authorized site accounts for one occurrence. Counting every
+    # matching store in a file would permit another function to reset the
+    # word to 1 after a thread has started.
+    required = {
+        ENTRY[0]: says(1),
+        START[0]: says(-1),
+        FOREIGN[0]: says(-1),
+        OWNER: f"define_global_i32('{WORD}', 0)",
+    }
+    others = uses == 1 and required.keys() <= trees.keys()
     for name, tree in trees.items():
-        texts = [plain(node) for node in ast.walk(tree) if isinstance(node, ast.Call)]
         mentions = sum(isinstance(node, ast.Constant) and node.value == WORD for node in ast.walk(tree))
-        known = texts.count(says(1)) if name == ENTRY[0] else 0
-        known += texts.count(says(-1)) if name in (START[0], FOREIGN[0]) else 0
-        known += texts.count(f"define_global_i32('{WORD}', 0)") if name == OWNER else 0
-        others = others and mentions == known
+        if name in required:
+            matches = sum(isinstance(node, ast.Call) and plain(node) == required[name] for node in ast.walk(tree))
+            others = others and mentions == 1 and matches == 1
+        else:
+            others = others and mentions == 0
     parts = [HEADER]
     for title, text, value in (
         ("entry_says_one_before_all", "The process entry writes 1 before any code but the thread pointer's.", first),

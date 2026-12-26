@@ -101,8 +101,8 @@ from .x86_64_symbol_names import object_symbol_name
 
 _WINDOWS_ABI = False
 _PIC_OBJECT = False
-# A runtime module of an owned Linux program (x86_64_sole_thread.py).
-_SOLE_THREAD_LOCKS = False
+# A pthread mutex can live in memory shared with another process.
+_PROCESS_SHARED_MODULES = ("freestanding_linux_threads",)
 # Instruction-selection tests read the selector's own text with this off;
 # emission always runs the register, jump and copy passes over it.
 _POST_SELECTION_PASSES = True
@@ -4414,9 +4414,9 @@ def _emit_x86_64_module(
     phase_timing=None,
     builder=None,
     pic: bool = False,
+    runtime_module: str = "",
 ) -> str:
     global _WINDOWS_ABI, _PIC_OBJECT, _X86_EMISSION_ACTIVE, _X86_TYPED_MIR, _X86_TYPED_MIR_COMPACT
-    global _SOLE_THREAD_LOCKS
     if pic and (windows or builder is not None):
         raise BackendUnavailable("PIC currently requires textual Linux x86-64 object emission")
     if _X86_EMISSION_ACTIVE:
@@ -4424,9 +4424,12 @@ def _emit_x86_64_module(
     _X86_EMISSION_ACTIVE = True
     _WINDOWS_ABI = windows
     _PIC_OBJECT = pic
-    _SOLE_THREAD_LOCKS = not pic and not windows and os.environ.get("PCC_SELF_X86_SOLE_THREAD_LOCKS", "") == "1"
-    _X86_TYPED_MIR = not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
-    _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
+    if runtime_module:
+        _X86_TYPED_MIR = not pic
+        _X86_TYPED_MIR_COMPACT = not pic
+    else:
+        _X86_TYPED_MIR = not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
+        _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
     try:
         if module is None:
             prepared = prepare_module_for_target(
@@ -4455,13 +4458,15 @@ def _emit_x86_64_module(
             phase_timing=phase_timing,
             _share_globals_index=True,
             builder=builder,
+            private_runtime_atomics=(
+                bool(runtime_module) and not pic and not windows and runtime_module not in _PROCESS_SHARED_MODULES
+            ),
         )
     finally:
         _X86_TYPED_MIR = False
         _X86_TYPED_MIR_COMPACT = False
         _WINDOWS_ABI = False
         _PIC_OBJECT = False
-        _SOLE_THREAD_LOCKS = False
         _X86_EMISSION_ACTIVE = False
 
 
@@ -4517,7 +4522,7 @@ def _stream_x86_globals(builder, globals_, module_symbols) -> None:
 
 def _emit_prepared_x86_64_module(
     prepared, ir_text: str, *, stack_map_plans_out=None, phase_timing=None,
-    _share_globals_index: bool = False, builder=None,
+    _share_globals_index: bool = False, builder=None, private_runtime_atomics: bool = False,
 ) -> str:
     """Emit the module's assembly text, or stream it into ``builder``.
 
@@ -4655,7 +4660,7 @@ def _emit_prepared_x86_64_module(
                 else:
                     emitted_lines = _emit_function(func, plan, phase_timing=phase_timing,
                                                    _detail=emit_detail)
-            if _SOLE_THREAD_LOCKS:
+            if private_runtime_atomics:
                 emitted_lines = skip_locks_of_one_thread(
                     emitted_lines, _value_label(func.name, "locks", "one_thread"),
                 )

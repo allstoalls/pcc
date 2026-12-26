@@ -234,33 +234,13 @@ def typed_mir_runtime_target(target: str) -> bool:
     return is_x86_64_linux_triple(target) or is_x86_64_windows_triple(target)
 
 
-#: Runtime modules whose atomics can be on memory that other processes share:
-#: a program maps such memory and puts a pthread mutex in it.
-_PROCESS_SHARED_MODULES = ("freestanding_linux_threads",)
-
-
 def emit_runtime_object(ir_text: str, target: str, name: str) -> bytes:
-    """Object bytes for ``ir_text``, the module ``name``, by the target's own route."""
+    """Only runtime emission supplies an x86 module identity to the backend."""
     from pcc.backend.owned_object_emit import emit_owned_object
 
-    if not typed_mir_runtime_target(target):
-        return emit_owned_object(ir_text, target)
-    # An application's own selection must not reach its runtime objects.
-    keys = ("PCC_SELF_X86_TYPED_MIR", "PCC_SELF_X86_TYPED_MIR_COMPACT", "PCC_SELF_X86_SOLE_THREAD_LOCKS")
-    previous = {key: os.environ.get(key) for key in keys}
-    try:
-        for key in keys:
-            os.environ[key] = "1"
-        if name in _PROCESS_SHARED_MODULES:
-            os.environ["PCC_SELF_X86_SOLE_THREAD_LOCKS"] = "0"
-        return emit_owned_object(ir_text, target)
-    finally:
-        for key in keys:
-            value = previous[key]
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    if typed_mir_runtime_target(target):
+        return emit_owned_object(ir_text, target, x86_runtime_module=name)
+    return emit_owned_object(ir_text, target)
 
 
 def host_load_guard(manifest: dict):

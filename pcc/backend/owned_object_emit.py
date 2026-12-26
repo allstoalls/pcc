@@ -16,7 +16,7 @@ def _contains_module_asm(ir_text: str) -> bool:
     return False
 
 
-def emit_owned_object(ir_text: str, triple: str) -> bytes:
+def emit_owned_object(ir_text: str, triple: str, *, x86_runtime_module: str = "") -> bytes:
     from .self_backend_parse import parse_self_backend_module
     from .target_objects import emit_indexed_assembly, encode_assembly_object
     from .self_backend_dispatch import emit_self_asm, self_backend_target_identity
@@ -39,7 +39,7 @@ def emit_owned_object(ir_text: str, triple: str) -> bytes:
     passes = resolve_self_target_pass_names(transport=transport_kind)
     if transport_kind == "text" and passes:
         # Explicit text passes retain their established dispatch and order.
-        assembly = emit_self_asm(ir_text, triple)
+        assembly = emit_self_asm(ir_text, triple, x86_runtime_module=x86_runtime_module)
         if is_aarch64_darwin_triple(triple):
             from .arm64_asm_driver import assemble_file
             from .native_object import NativeObject
@@ -69,10 +69,12 @@ def emit_owned_object(ir_text: str, triple: str) -> bytes:
         # and reparsing of every stack-map field. Final label offsets are still
         # resolved by the owned assembler before the plans are consumed.
         stack_map_plans = []
-        assembly = emit_indexed_assembly(module, stack_map_plans_out=stack_map_plans)
+        assembly = emit_indexed_assembly(
+            module, stack_map_plans_out=stack_map_plans, x86_runtime_module=x86_runtime_module,
+        )
         return encode_assembly_object(
             assembly, triple, stack_map_plans=stack_map_plans,
             consume_stack_map_plans=True,
         )
-    assembly = emit_indexed_assembly(module)
+    assembly = emit_indexed_assembly(module, x86_runtime_module=x86_runtime_module)
     return encode_assembly_object(assembly, triple)

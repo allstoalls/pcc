@@ -201,7 +201,7 @@ def test_archive_applies_remaining_tail_and_the_kernel_its_scalar_passes(
     monkeypatch.setattr(owned, "runtime_modules", lambda *args: ["probe", owned._THREAD_KERNEL_MODULE])
     monkeypatch.setattr(locks, "_acquire_runtime_build_lock", lambda *args: None)
     monkeypatch.setattr(locks, "_remove_runtime_build_lock", lambda *args: None)
-    monkeypatch.setattr(owned_object_emit, "emit_owned_object", lambda *args: b"object")
+    monkeypatch.setattr(owned_object_emit, "emit_owned_object", lambda *args, **kwargs: b"object")
     monkeypatch.setattr(ar_writer, "write_archive", lambda members: b"archive")
     monkeypatch.setattr(ar_writer, "_defined_symbols", lambda data: ("test", []))
     monkeypatch.setattr(provenance, "write_pcc_python_receipt", lambda **kwargs: None)

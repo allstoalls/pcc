@@ -53,28 +53,43 @@ def test_the_prefix_alone_makes_the_same_bytes(operation):
     assert code("lock") + code(operation) == code("lock " + operation)
 
 
-def text_of(module):
-    parsed = parse_relocatable(emit_owned_object(module, LINUX))
+def text_of(obj):
+    parsed = parse_relocatable(obj)
     section = next(section for section in parsed.sections if section.name == ".text")
     return section.data, sorted({parsed.symbols[item.symbol_index].name for item in section.relocations})
 
 
-def test_only_runtime_objects_test_the_word(monkeypatch):
+@pytest.mark.parametrize("passes", ["off", "strip-trailing-whitespace"])
+def test_only_runtime_objects_test_the_word(monkeypatch, passes):
+    from pcc.frontends.python.runtime_object_step import emit_runtime_object
+
+    monkeypatch.setenv("PCC_SELF_TARGET_PASSES", passes)
+    monkeypatch.setenv("PCC_SELF_TARGET_PASS_TRANSPORT", "text")
     monkeypatch.delenv("PCC_SELF_X86_SOLE_THREAD_LOCKS", raising=False)
-    assert text_of(COUNTER)[1] == []
+    application = emit_owned_object(COUNTER, LINUX)
+    assert text_of(application)[1] == []
+    assert b"\xf0" in text_of(application)[0]
+    # A private process word cannot decide how to update a user's shared cell.
     monkeypatch.setenv("PCC_SELF_X86_SOLE_THREAD_LOCKS", "1")
-    data, names = text_of(COUNTER)
+    assert emit_owned_object(COUNTER, LINUX) == application
+    private = emit_runtime_object(COUNTER, LINUX, "py_list")
+    data, names = text_of(private)
     assert names == ["pcc_sole_thread"]
     # cmp dword ptr [rip+word], 0; jg over one byte; the prefix
     assert len(re.findall(rb"\x83\x3d\x00{4}\x00\x0f\x8f\x01\x00{3}\xf0", data)) == 2
+    monkeypatch.setenv("PCC_SELF_X86_SOLE_THREAD_LOCKS", "0")
+    assert emit_runtime_object(COUNTER, LINUX, "py_list") == private
+    assert emit_owned_object(COUNTER, LINUX) == application
 
 
 def test_a_mutex_that_processes_share_keeps_its_locks(monkeypatch):
     from pcc.frontends.python.runtime_object_step import emit_runtime_object
 
-    with_word, without = [parse_relocatable(emit_runtime_object(COUNTER, LINUX, name)) for name in ("py_list", "freestanding_linux_threads")]
-    assert "pcc_sole_thread" in [symbol.name for symbol in with_word.symbols]
-    assert "pcc_sole_thread" not in [symbol.name for symbol in without.symbols]
+    monkeypatch.setenv("PCC_SELF_X86_SOLE_THREAD_LOCKS", "1")
+    data, names = text_of(emit_runtime_object(COUNTER, LINUX, "freestanding_linux_threads"))
+    assert "pcc_sole_thread" not in names
+    # The lock prefixes are immediately followed by REX.W and xadd or cmpxchg.
+    assert len(re.findall(rb"\xf0[\x48-\x4f]\x0f[\xc1\xb1]", data)) == 2
 
 
 PROGRAM = """
