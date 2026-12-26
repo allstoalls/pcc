@@ -20,22 +20,9 @@ from __future__ import annotations
 
 import re
 
-from pcc.analysis.ownership.effects import erasable, instruction_code
+from pcc.analysis.ownership.effects import erasable, function_effects, instruction_code
 
 
-_ATTR_GROUP_RE = re.compile(
-    r"^\s*attributes\s+(?P<group>#\d+)\s*=\s*\{(?P<body>[^}]*)\}\s*$"
-)
-_FUNC_ATTR_RE = re.compile(
-    r"""
-    ^\s*
-    (?:declare|define)\s+
-    .*?@(?P<name>[\w.$-]+)\([^)]*\)
-    (?P<tail>.*?)
-    (?:\s*\{)?\s*$
-    """,
-    re.VERBOSE,
-)
 _ASSIGN_RE = re.compile(r"^\s*%([\w.$-]+)\s*=\s*(\w+)")
 
 
@@ -44,7 +31,7 @@ def dce_module_text(
 ) -> tuple[str, bool]:
     """Remove dead instructions from the IR; return (new_ir, changed)."""
     if function_attrs is None:
-        function_attrs = _collect_function_attrs(ir_text)
+        function_attrs = function_effects(ir_text)
     lines = ir_text.splitlines(keepends=True)
     changed = False
     start = -1
@@ -59,42 +46,6 @@ def dce_module_text(
     if not changed:
         return ir_text, False
     return "".join(lines), True
-
-
-def _collect_function_attrs(ir_text: str) -> dict[str, set[str]]:
-    """Return direct-function attribute keywords keyed by function name."""
-    attr_groups: dict[str, set[str]] = {}
-    for line in ir_text.splitlines():
-        if not line.lstrip().startswith("attributes"):
-            continue
-        match = _ATTR_GROUP_RE.match(instruction_code(line))
-        if match is None:
-            continue
-        body = match.group("body").replace("{", " ").replace("}", " ")
-        attr_groups[match.group("group")] = {
-            tok
-            for tok in body.split()
-            if tok and tok != ","
-        }
-
-    attrs_by_func: dict[str, set[str]] = {}
-    for line in ir_text.splitlines():
-        if not line.lstrip().startswith(("define", "declare")):
-            continue
-        match = _FUNC_ATTR_RE.match(instruction_code(line))
-        if match is None:
-            continue
-        tail = match.group("tail")
-        attrs: set[str] = set()
-        for tok in tail.replace(",", " ").split():
-            if not tok or tok == "{":
-                continue
-            if tok.startswith("#") and tok in attr_groups:
-                attrs.update(attr_groups[tok])
-                continue
-            attrs.add(tok)
-        attrs_by_func[match.group("name")] = attrs
-    return attrs_by_func
 
 
 def _remove_dead_definitions(

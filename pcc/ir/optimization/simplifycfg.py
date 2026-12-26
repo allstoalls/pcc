@@ -30,9 +30,9 @@ import re
 from dataclasses import dataclass
 
 
-from pcc.analysis.ownership.effects import speculatable
+from pcc.analysis.ownership.effects import function_effects, speculatable
 
-from .dce import dce_module_text, _collect_function_attrs
+from .dce import dce_module_text
 from .text_tokens import replace_local_names
 
 
@@ -1629,7 +1629,7 @@ def simplify_cfg_text(ir_text: str) -> tuple[str, bool]:
     """Apply a focused local SimplifyCFG subset across all functions."""
     out: list[str] = []
     changed = False
-    function_attrs = _collect_function_attrs(ir_text)
+    function_attrs = function_effects(ir_text)
     for is_function, chunk in _split_functions(ir_text):
         if not is_function:
             out.append(chunk)

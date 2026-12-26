@@ -27,6 +27,51 @@ def test_one_dce_removes_the_entire_unused_chain(length):
     verify_ir_text(result)
 
 
+_PARAMETER_EFFECTS = """declare i32 @copy(ptr dereferenceable(4) %p, ptr readonly %src, ptr %out) #1
+declare i32 @inspect(ptr dereferenceable(4) %p, ptr readonly %src, ptr %out) #2
+define i32 @read_back(ptr %p, ptr %src, ptr %out) {
+entry:
+  store i32 0, ptr %out
+  %written = call i32 @copy(ptr %p, ptr %src, ptr %out)
+  %unused = call i32 @inspect(ptr %p, ptr %src, ptr %out)
+  %read = load i32, ptr %out
+  ret i32 %read
+}
+attributes #1 = { willreturn nounwind }
+attributes #2 = { willreturn nounwind memory(read) }
+"""
+
+
+@pytest.mark.parametrize("parameter", [
+    "dereferenceable(4)", "byval(i32)", "dereferenceable_or_null(8)",
+])
+@pytest.mark.parametrize("definition", [False, True])
+def test_parameter_readonly_does_not_prove_function_readonly(parameter, definition):
+    source = _PARAMETER_EFFECTS.replace("dereferenceable(4)", parameter)
+    if definition:
+        source = source.replace("declare i32 @copy", "define i32 @copy").replace(
+            "%out) #1\n", "%out) #1 {\nentry:\n  store i32 42, ptr %out\n  ret i32 1\n}\n",
+        )
+    verify_ir_text(source)
+    expected = source.replace("  %unused = call i32 @inspect(ptr %p, ptr %src, ptr %out)\n", "")
+    assert dce_module_text(source) == (expected, True)
+    assert dce_module_text(expected) == (expected, False)
+    verify_ir_text(expected)
+
+
+def test_runtime_pipeline_keeps_the_write_before_the_read(monkeypatch):
+    from pcc.frontends.python.owned_runtime_build import runtime_ir_passes
+    from pcc.ir.optimization.driver import optimize_ir
+
+    monkeypatch.delenv("PCC_RUNTIME_IR_PASSES", raising=False)
+    passes = runtime_ir_passes(str(Path(__file__).resolve().parents[2] / "pcc/runtime"))
+    result = optimize_ir(_PARAMETER_EFFECTS, passes)
+    verify_ir_text(result)
+    assert result.count("call i32 @copy(") == 1
+    assert result.index("call i32 @copy(") < result.index("load i32, ptr %out")
+    assert "call i32 @inspect(" not in result
+
+
 def test_dce_counts_only_real_users_and_keeps_indirect_calls():
     source = """declare i64 @pure(i64) #0
 define i64 @effects(ptr %callee, i64 %arg) {
@@ -181,7 +226,7 @@ main()
     )
     check_native_linkage(binary)
     chain = "".join(f"  %v{i+1} = add i32 %v{i}, %v{i}\n" for i in range(64))
-    source = _UNWIND + """declare i32 @pure(i32) #0
+    source = _PARAMETER_EFFECTS + _UNWIND + """declare i32 @pure(i32) #0
 define i32 @f(i32 %x) {
 entry:
   %v0 = call i32 @pure(i32 %x)
@@ -192,6 +237,7 @@ attributes #0 = { nounwind willreturn memory(none) }
     for iteration in range(2):
         expected, changed = dce_module_text(source)
         assert changed == (iteration == 0) and "%v0" not in expected
+        assert "call i32 @copy(" in expected and "call i32 @inspect(" not in expected
         path = tmp_path / "input.ll"
         output = tmp_path / f"output-{iteration}.ll"
         path.write_bytes(source.encode())

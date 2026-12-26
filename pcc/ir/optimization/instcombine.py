@@ -49,7 +49,9 @@ from __future__ import annotations
 import re
 
 
-from .dce import dce_module_text, _collect_function_attrs
+from pcc.analysis.ownership.effects import function_effects
+
+from .dce import dce_module_text
 from .instsimplify import simplify_module_text
 from .integer_fold_contract import (
     FOLD_CONSTANT,
@@ -2521,7 +2523,7 @@ def instcombine_text(ir_text: str) -> tuple[str, bool]:
     """Apply local InstCombine-style peepholes; return (new_ir, changed)."""
     out: list[str] = []
     changed = False
-    function_attrs = _collect_function_attrs(ir_text)
+    function_attrs = function_effects(ir_text)
     for is_function, chunk in _split_functions(ir_text):
         if not is_function:
             out.append(chunk)

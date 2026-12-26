@@ -45,6 +45,9 @@ _MAYBE_AGGREGATE_OPCODES = {"select", "extractvalue", "insertvalue"}
 
 _OPCODE_RE = re.compile(r'^\s*(?:%(?:""|[\w.$-]+)\s*=\s*)?([a-z_]\w*)\s')
 _POINTER_RE = re.compile(r"\bptr\b|\*")
+_FUNCTION_START = re.compile(r"^\s*(?:declare|define)\s+[^@]*@([\w.$-]+)\s*\(")
+_ATTRIBUTE_GROUP = re.compile(r"^\s*attributes\s+(#\d+)\s*=\s*\{([^}]*)\}\s*$")
+_NO_WRITES = ("readnone", "readonly", "memory(none)", "memory(read)")
 _CONSTANT_DIVISOR_RE = re.compile(
     r"\b[us](?:div|rem)\s+(?:exact\s+)?i(\d+)\s+[^,]+,\s*(-?\d+)\s*(?:,\s*!.*)?$"
 )
@@ -68,6 +71,58 @@ def instruction_code(line: str) -> str:
     return line
 
 
+def _attribute_proofs(text: str, groups: dict[str, set[str]]) -> set[str]:
+    """Read only complete, top-level function attributes."""
+    proofs: set[str] = set()
+    depth = 0
+    for token in text.split():
+        if depth == 0:
+            if token.startswith("{"):
+                break
+            if token in _NO_WRITES or token in ("willreturn", "nounwind"):
+                proofs.add(token)
+            elif token in groups:
+                proofs.update(groups[token])
+        depth += token.count("(") - token.count(")")
+        if depth < 0:
+            return set()
+    return proofs if depth == 0 else set()
+
+
+def function_effects(ir_text: str) -> dict[str, set[str]]:
+    """Collect direct-call proofs once, separately from parameter attributes.
+
+    A parameter like ``ptr dereferenceable(4)`` contains its own closing
+    parenthesis. A subsequent ``ptr readonly`` says nothing about writes
+    through other arguments. Incomplete headers provide no proof.
+    """
+    groups: dict[str, set[str]] = {}
+    headers: list[str] = []
+    for line in ir_text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith(("define", "declare")):
+            headers.append(instruction_code(stripped))
+        elif stripped.startswith("attributes"):
+            group = _ATTRIBUTE_GROUP.match(instruction_code(stripped))
+            if group is not None:
+                groups[group.group(1)] = _attribute_proofs(group.group(2), {})
+    functions: dict[str, set[str]] = {}
+    for header in headers:
+        start = _FUNCTION_START.match(header)
+        if start is None:
+            continue
+        depth = 1
+        for index in range(start.end(), len(header)):
+            if header[index] == "(":
+                depth += 1
+            elif header[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    functions[start.group(1)] = _attribute_proofs(header[index + 1:], groups)
+                    break
+    return functions
+
+
 def erasable(opcode: str, code: str, function_attrs: dict[str, set[str]]) -> bool:
     """Whether an unused result makes ``code`` removable.
 
@@ -85,16 +140,11 @@ def erasable(opcode: str, code: str, function_attrs: dict[str, set[str]]) -> boo
     if match is None:
         return False
     attrs = function_attrs.get(match.group("callee"), set())
-    return (
-        (
-            "readnone" in attrs
-            or "readonly" in attrs
-            or "memory(none)" in attrs
-            or "memory(read)" in attrs
-        )
-        and "willreturn" in attrs
-        and "nounwind" in attrs
-    )
+    if "willreturn" in attrs and "nounwind" in attrs:
+        for proof in _NO_WRITES:
+            if proof in attrs:
+                return True
+    return False
 
 
 def speculatable(opcode: str, code: str) -> bool:

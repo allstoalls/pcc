@@ -53,6 +53,24 @@ def _text_dce(optimize):
     assert result == expected, "remove the entire dead chain and keep the observable call"
     assert optimize(result) == result, "the second invocation must be stable"
     verify_ir_text(result)
+    # A parameter can be read-only while the callee writes its third argument.
+    # Only the second declaration gives permission to discard the call.
+    params = "ptr dereferenceable(4) %p, ptr readonly %src, ptr %out"
+    calls = f"""declare i32 @copy({params}) nounwind willreturn
+declare i32 @inspect({params}) nounwind willreturn memory(read)
+define i32 @observe_copy(ptr %p, ptr %src, ptr %out) {{
+entry:
+  %ignored = call i32 @copy(ptr %p, ptr %src, ptr %out)
+  %discard = call i32 @inspect(ptr %p, ptr %src, ptr %out)
+  %read = load i32, ptr %out
+  ret i32 %read
+}}
+"""
+    result = optimize(calls)
+    assert result == "".join(line for line in calls.splitlines(True) if "%discard" not in line), (
+        "only a function-wide memory proof can make a call removable"
+    )
+    verify_ir_text(result)
 
 
 def _round_trip(parsed):

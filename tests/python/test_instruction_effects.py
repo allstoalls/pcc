@@ -7,7 +7,7 @@ and hoisted it above the branch that excludes a zero divisor.
 
 import pytest
 
-from pcc.analysis.ownership.effects import permits
+from pcc.analysis.ownership.effects import function_effects, permits
 from pcc.ir.optimization.jump_thread import _PURE_OPCODES
 from pcc.ir.optimization.simplifycfg import simplify_cfg_text
 from tests.owned_ir_validation import verify_ir_text
@@ -62,6 +62,19 @@ def test_calls_need_every_proof_and_are_only_erasable():
     assert not permits("erase", call + ' [ "deopt"(i64 %a) ]', {"pure": proof})
     assert not permits("duplicate", call, {"pure": proof})
     assert not permits("move", call, {"pure": proof})
+
+
+@pytest.mark.parametrize("header,erase", [
+    ("declare i32 @f(ptr byval(i32 (i32)*) %a, ptr readonly %b) #0", False),
+    ("declare i32 @f(ptr byval(i32 (i32)*) %a, ptr readonly %b) #0 readonly", True),
+    ('declare i32 @f(ptr %"name) readonly") #0 ; readonly', False),
+    ("declare i32 @f(ptr dereferenceable(4) %a, ptr readonly %b #0", False),
+    ("declare i32 @f(ptr %a) #0 memory(argmem: read, other: write)", False),
+    ("declare i32 @f(ptr %a) #0 memory(none)", True),
+])
+def test_call_proof_is_scoped_to_the_complete_signature(header, erase):
+    attrs = function_effects(header + '\nattributes #0 = { nounwind willreturn "readonly" }\n')
+    assert permits("erase", "%r = call i32 @f(ptr %a)", attrs) is erase
 
 
 def test_unknown_action_is_an_error():
