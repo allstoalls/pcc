@@ -2982,6 +2982,13 @@ class IndexedFunctionKernel:
     def call_flags(self, call_id: int) -> int:
         return self.call_scalars.get_unchecked(call_id * 8 + 2)
 
+    def any_call_has_flag(self, mask: int) -> bool:
+        """Test the full call table, including any unreferenced records."""
+        for call_id in range(len(self.call_scalars) // 8):
+            if self.call_flags(call_id) & mask:
+                return True
+        return False
+
     def call_aux_state_id(self, call_id: int) -> int:
         """Return the call plane's kind-specific shared analysis state.
 

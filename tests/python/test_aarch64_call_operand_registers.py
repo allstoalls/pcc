@@ -105,6 +105,62 @@ def test_simple_call_predicate_admits_scalar_direct_calls_only():
     assert regalloc.call_operands_may_use_caller_registers(kernel, 0)
 
 
+@pytest.mark.parametrize("gap", [1, 4, 16])
+def test_liveness_barriers_are_the_only_calls_that_need_classification(monkeypatch, gap):
+    """Compare the allocator's real interval decisions with a full instruction scan."""
+    from pcc.backend.self_backend_ir import PARSED_INSTRUCTION_KIND_CALL
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from tests.ir_evolution import _round_trip
+
+    body = ["entry:", "  %start = call i64 @one(i64 %arg)"]
+    for index in range(gap):
+        body.extend([f"  br label %empty{index}", f"empty{index}:"])
+    body.extend([
+        "  br label %body", "body:",
+        "  %value = add i64 %start, %arg",
+        "  %stack = call i64 @nine(" + ", ".join(["i64 %value"] * 9) + ")",
+        "  %last = call i64 @one(i64 %stack)",
+        "  br label %exit", "exit:",
+        "  %forward = call i64 @one(i64 %last)", "  ret i64 %forward",
+    ])
+    graph = parse_self_backend_module(
+        'target triple = "arm64-apple-darwin"\n'
+        'declare i64 @one(i64)\n'
+        'declare i64 @nine(i64, i64, i64, i64, i64, i64, i64, i64, i64)\n'
+        'define i64 @calls(i64 %arg) {\n' + "\n".join(body) + "\n}\n"
+    )
+    for module in (graph, _round_trip(graph)):
+        kernel = get_indexed_function_kernel(module.functions[0])
+        bases, _, _, _, calls, _, _ = regalloc._function_level_facts(kernel)
+        assert len(calls) == 4
+        complete = set()
+        for block, base in enumerate(bases):
+            for index in range(kernel.instruction_count(block)):
+                if kernel.instruction_kind_id(block, index) == PARSED_INSTRUCTION_KIND_CALL:
+                    call = kernel.instruction_call_id(block, index)
+                    if regalloc.call_operands_may_use_caller_registers(kernel, call):
+                        complete.add(base + index)
+        assert complete == {calls[0], calls[2], calls[3]}
+
+        def unexpected(*args):
+            pytest.fail("rescanned instructions to rediscover a call")
+
+        # A forwarding sibling call is removed after the liveness walk.
+        for barriers in (calls, calls[:-1], calls[1:3], []):
+            with monkeypatch.context() as patch:
+                patch.setattr(type(kernel), "instruction_metadata_by_id", unexpected)
+                patch.setattr(type(kernel), "instruction_kind_id", unexpected)
+                simple = regalloc._simple_call_positions(kernel, bases, barriers)
+            assert simple == complete.intersection(barriers)
+            precise = regalloc._PreciseCallCrossing(kernel, bases)
+            for start in range(calls[-1] + 1):
+                for end in range(start, calls[-1] + 1):
+                    for crossing in (None, precise):
+                        args = (crossing, kernel.value_id("value"), start, end, barriers)
+                        needs = regalloc._call_crossing_needs_callee_saved
+                        assert needs(*args, simple) == needs(*args, complete)
+
+
 def test_operands_ending_at_a_simple_call_keep_their_argument_registers():
     assembly = emit_aarch64_darwin_asm(SOURCE, optimize=True)
     swap = _body(assembly, "swap")

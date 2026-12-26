@@ -246,6 +246,10 @@ def plan_aarch64_madd_fusions(
         return
 
     kernel = get_indexed_function_kernel(func)
+    # Every binary opcode indexes this function's text table. A spelling
+    # may also name a callee, so only absence can decide the plan.
+    if "mul" not in kernel.call_texts:
+        return
     fusions: list[AArch64MaddFusion] = []
     use_counts = _aarch64_collect_indexed_value_use_counts(func)
     for block_id in range(len(kernel.block_names)):
@@ -269,7 +273,9 @@ def plan_aarch64_madd_fusions(
             producer_record: CompilerInt4 = kernel.instruction_record(
                 metadata.second
             )
-            op = kernel.call_texts[producer_record.first]
+            if kernel.call_texts[producer_record.first] != "mul":
+                producer_index += 1
+                continue
             producer_fact: CompilerInt4 = kernel.instruction_fact_by_id(
                 instruction_id
             )
@@ -291,8 +297,7 @@ def plan_aarch64_madd_fusions(
                 else kernel.call_texts[-producer_record.fourth - 1]
             )
             if (
-                op != "mul"
-                or value_type.first != TYPE_KIND_INT
+                value_type.first != TYPE_KIND_INT
                 or value_type.second != 64
                 or product_id < 0
                 or use_counts[product_id] != 1

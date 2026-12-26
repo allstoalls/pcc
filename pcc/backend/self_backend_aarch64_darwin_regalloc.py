@@ -449,7 +449,7 @@ def _interval_touches_call(
     return low < len(call_positions) and call_positions[low] <= end
 
 
-def call_operands_may_use_caller_registers(kernel, call_id: int) -> bool:
+def call_operands_may_use_caller_registers(kernel: IndexedFunctionKernel, call_id: int) -> bool:
     """Whether a call's operands may live in caller-saved x0-x8.
 
     True for a direct, non-variadic call to a compiled or runtime function
@@ -495,27 +495,27 @@ def call_operands_may_use_caller_registers(kernel, call_id: int) -> bool:
     return gpr_count <= 8 and fpr_count <= 8
 
 
-def _simple_call_positions(kernel, block_base: list[int]) -> set[int]:
-    """Positions of calls whose operands may stay in caller-saved registers."""
+def _simple_call_positions(
+    kernel: IndexedFunctionKernel, block_base: list[int], call_barriers: list[int],
+) -> set[int]:
+    """Classify only calls that can clobber an interval.
 
+    The liveness walk already lists these positions in layout order. Unsafe
+    blocks have hard barriers and forwarding tail calls do not return. A
+    simple operand can only exempt the call at its own position.
+    """
     positions: set[int] = set()
     block_id = 0
-    while block_id < len(kernel.block_names):
-        block_fact: CompilerInt4 = kernel.block_fact(block_id)
-        instruction_index = 0
-        while instruction_index < block_fact.second:
-            metadata: CompilerInt4 = kernel.instruction_metadata_by_id(
-                block_fact.first + instruction_index
-            )
-            if metadata.first == PARSED_INSTRUCTION_KIND_CALL:
-                if call_operands_may_use_caller_registers(kernel, metadata.second):
-                    positions.add(block_base[block_id] + instruction_index)
-            instruction_index += 1
-        block_id += 1
+    for position in call_barriers:
+        while block_id + 1 < len(block_base) and block_base[block_id + 1] <= position:
+            block_id += 1
+        call_id = kernel.instruction_call_id(block_id, position - block_base[block_id])
+        if call_operands_may_use_caller_registers(kernel, call_id):
+            positions.add(position)
     return positions
 
 
-def _returned_value_ids(kernel) -> set[int]:
+def _returned_value_ids(kernel: IndexedFunctionKernel) -> set[int]:
     """Values a ``ret`` terminator returns."""
 
     returned: set[int] = set()
@@ -605,7 +605,7 @@ class _PreciseCallCrossing:
         self.use_blocks[value_id].append(block_id)
 
     def _build(self) -> None:
-        kernel = self.kernel
+        kernel: IndexedFunctionKernel = self.kernel
         indexed = type(kernel) is IndexedFunctionKernel
         block_count = len(kernel.block_names)
         block_id = 0
@@ -977,7 +977,7 @@ if sys.implementation.name == "cpython":
 
 
 def _function_level_facts(
-    kernel,
+    kernel: IndexedFunctionKernel,
 ) -> tuple[
     list[int], dict[int, int], list[int], list[bool], list[int], list[int],
     dict[int, int],
@@ -2051,7 +2051,7 @@ def _append_phi_intervals(
         )
 
 
-def _branch_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int]:
+def _branch_condition_candidates(kernel: IndexedFunctionKernel, reads: dict[int, int]) -> dict[int, int]:
     """Compares a block's ``br_cond`` can take from the flags.
 
     An integer or pointer icmp that is its block's last instruction, and
@@ -2098,7 +2098,7 @@ def _branch_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int
     return candidates
 
 
-def _error_edge_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, int]:
+def _error_edge_condition_candidates(kernel: IndexedFunctionKernel, reads: dict[int, int]) -> dict[int, int]:
     """Compares that the inline error edge right after them can take from the
     flags.
 
@@ -2142,7 +2142,7 @@ def _error_edge_condition_candidates(kernel, reads: dict[int, int]) -> dict[int,
     return candidates
 
 
-def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str]:
+def _select_condition_candidates(kernel: IndexedFunctionKernel, reads: dict[int, int]) -> dict[int, str]:
     """Compares that the select or widening right after them can take from the flags.
 
     An integer or pointer icmp immediately followed, in its block, by a
@@ -2226,7 +2226,7 @@ def _select_condition_candidates(kernel, reads: dict[int, int]) -> dict[int, str
     return candidates
 
 
-def _plan_condition_fusions(func: ParsedFunction, kernel) -> None:
+def _plan_condition_fusions(func: ParsedFunction, kernel: IndexedFunctionKernel) -> None:
     """Check branch, select and masked-compare readers in one traversal.
 
     Count instruction operands only for possible fusions. An edge reader
@@ -2298,7 +2298,7 @@ def _integer_literal(text: str) -> int | None:
 
 
 def _masked_test_fusions(
-    func: ParsedFunction, kernel, fused: dict[int, int], reads: dict[int, int],
+    func: ParsedFunction, kernel: IndexedFunctionKernel, fused: dict[int, int], reads: dict[int, int],
 ) -> None:
     """Fused compares of a masked value that select as one ``tst``.
 
@@ -2692,7 +2692,7 @@ def allocate_aarch64_block_registers(func: ParsedFunction) -> None:
             if forwarding_positions:
                 call_barriers = [position for position in call_barriers
                                  if position not in forwarding_positions]
-            simple_calls = _simple_call_positions(kernel, block_base)
+            simple_calls = _simple_call_positions(kernel, block_base, call_barriers)
             if len(kernel.block_names) <= _PRECISE_CALL_CROSSING_BLOCK_LIMIT:
                 precise = _PreciseCallCrossing(kernel, block_base)
         # A fused multiply reads its inputs at the consumer, not at the mul.

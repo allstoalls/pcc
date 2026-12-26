@@ -109,6 +109,10 @@ def require_planned_tail_calls(func: ParsedFunction) -> None:
     the program would run and then exhaust the stack.
     """
     kernel = get_indexed_function_kernel(func)
+    # A negative table probe covers interior calls too. A positive one
+    # still needs the instruction walk for reachability and diagnostic order.
+    if not kernel.any_call_has_flag(CALL_FLAG_REQUIRED_TAIL):
+        return
     for block_id in range(len(kernel.block_names)):
         for index in range(kernel.instruction_count(block_id)):
             if kernel.instruction_kind_id(block_id, index) != PARSED_INSTRUCTION_KIND_CALL:
