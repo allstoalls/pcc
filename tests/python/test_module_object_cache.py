@@ -248,6 +248,33 @@ def test_module_lists_note_what_they_are_asked(monkeypatch):
     assert unrecorded == {"program": True}
 
 
+def test_teardown_iteration_preserves_order_and_records_the_list_read(monkeypatch):
+    import ast
+    from types import SimpleNamespace
+
+    source = ROOT / "pcc/frontends/python/codegen/module_lifecycle_lowering.py"
+    tree = ast.parse(source.read_text())
+    main = next(node for node in ast.walk(tree)
+                if isinstance(node, ast.FunctionDef) and node.name == "_emit_program_main")
+    loops = [node for node in ast.walk(main) if isinstance(node, ast.For)
+             and any(isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                     and call.func.attr == "_emit_module_teardown_call"
+                     for call in ast.walk(node))]
+    assert len(loops) == 1
+    code = compile(ast.Module(body=loops, type_ignores=[]), str(source), "exec")
+
+    names = ("alpha", "beta", "gamma")
+    unrecorded = {}
+    monkeypatch.setattr(module_inputs, "_unrecorded", unrecorded)
+    for collection in (names, module_inputs.ProgramNames("inits", names)):
+        calls = []
+        host = SimpleNamespace(_sibling_module_inits=collection,
+                               _emit_module_teardown_call=calls.append)
+        exec(code, {"self": host})
+        assert calls == ["gamma", "beta", "alpha"]
+    assert unrecorded == {"inits": True}
+
+
 def test_each_set_of_exports_keeps_its_object(program):
     for number in "12345678":
         program.exports["beta"] = exported(beta_f=number)

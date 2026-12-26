@@ -816,7 +816,9 @@ class ModuleLifecycleLoweringMixin:
                 exit_code = ir.Constant(_I32, 0)
             self._emit_program_end_call()
             self._emit_module_teardown_call(self.module.name or "mod")
-            for sibling_mod in reversed(self._sibling_module_inits):
+            # ProgramNames records an untracked full-list read on iteration.
+            # Materialize that same order before reversing it for teardown.
+            for sibling_mod in reversed(list(self._sibling_module_inits)):
                 self._emit_module_teardown_call(sibling_mod)
             self._emit_owned_local_cleanup()
             self.builder.ret(exit_code)
