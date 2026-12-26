@@ -6,7 +6,9 @@ distinct without changing ordinary ASCII Python identifiers. ``getattr`` and
 ``setattr`` take any text for a name, so the other characters are escaped too.
 """
 
-_PLAIN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+# Components may contain digits after their prefix. Escape dollar signs
+# for uniqueness and punctuation outside check_simple_symbol_name's alphabet.
+_PLAIN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_."
 
 
 def identifier_symbol(name: str) -> str:
