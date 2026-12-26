@@ -156,6 +156,7 @@ def test_cached_script_reuse_does_not_import_the_compiler(tmp_path):
         import os
         import sys
         from pathlib import Path
+        before = set(sys.modules)
         from pcc.driver import cli_bootstrap as cli
 
         assert "pcc.frontends.python.pipeline" not in sys.modules
@@ -177,6 +178,9 @@ def test_cached_script_reuse_does_not_import_the_compiler(tmp_path):
         assert calls == [[str(image), "--pcc-internal-python-argv0-v1", "script", str(script), "argument"]]
         assert "pcc.frontends.python.pipeline" not in sys.modules
         assert "pcc.backend.self_backend_indexed_emit" not in sys.modules
+        added = set(sys.modules) - before
+        assert not added.intersection(("shutil", "subprocess", "signal",
+                                       "pcc.frontends.python.worker_process_fork_server")), added
         script.write_text("print(420)")
         assert cli._python_run_cache_path(
             str(script), python_library=False, ir_scaffold=mode, backend=backend,

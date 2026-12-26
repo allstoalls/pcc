@@ -5,8 +5,6 @@ command reaches the program. A service manager knows only the command's process:
 a program that ran as its child would outlive it.
 """
 import os
-import signal
-import subprocess
 import sys
 
 _PASSED_ON = ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2")
@@ -30,6 +28,11 @@ def run(command) -> int:
     """Run ``command`` as a child that has files to clean up after it, and
     return its exit status: as in a shell, 128 more than the signal that
     ended it."""
+    # A cache hit replaces the launcher on POSIX. Only the child process
+    # path needs signal forwarding and process creation.
+    import signal
+    import subprocess
+
     children = []
 
     def pass_on(number, _frame):

@@ -17,7 +17,7 @@ def test_bootstrap_subprocess_wrapper_enforces_configured_timeout(monkeypatch):
         calls.append((args, check, timeout))
         return object()
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("PCC_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS", "7")
 
     assert cli._bootstrap_subprocess_run(["tool", "arg"], check=True) is None
@@ -299,7 +299,7 @@ def test_bootstrap_cli_pytest_mode_uses_pcc1_native_runner(monkeypatch, tmp_path
         calls.append((cmd, check))
         return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(cli.sys, "executable", "/tmp/pcc1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
 
@@ -328,7 +328,7 @@ def test_bootstrap_cli_pytest_mode_defaults_to_tests(monkeypatch, tmp_path):
         calls.append((cmd, check))
         return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(cli.sys, "executable", "/tmp/pcc1")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
@@ -352,7 +352,7 @@ def test_bootstrap_cli_pytest_mode_reports_failure(monkeypatch, capsys):
     def fake_run(cmd, *, check, timeout=None):
         raise subprocess.CalledProcessError(1, cmd)
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
 
     status = cli.bootstrap_cli_main(["--pytest", "-m", "slow"])
 
@@ -380,7 +380,7 @@ def test_bootstrap_cli_pytest_mode_honors_integration_marker(monkeypatch, tmp_pa
         calls.append((cmd, check))
         return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(cli.sys, "executable", "/tmp/pcc1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
 
@@ -415,7 +415,7 @@ def test_bootstrap_cli_pytest_mode_honors_literal_skipif(monkeypatch, tmp_path):
         calls.append((cmd, check))
         return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(cli.sys, "executable", "/tmp/pcc1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
 
@@ -606,7 +606,7 @@ def test_bootstrap_cli_pytest_mode_does_not_run_failed_compile(
         calls.append((cmd, check, timeout))
         raise subprocess.CalledProcessError(1, cmd)
 
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(cli.sys, "executable", "/tmp/pcc1")
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setenv("PCC_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS", "7")

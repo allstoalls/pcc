@@ -64,7 +64,7 @@ def test_extracted_harness_launcher_uses_supplied_stage_and_bounded_runs(
         calls.append((cmd, check, timeout))
         return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(harness.subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
 
     status = harness.run_pcc1_pytest(
@@ -140,7 +140,10 @@ def test_pytest_harness_source_is_owned_by_sibling_and_facade_stays_thin() -> No
         for alias in node.names
     }
     assert harness_from_imports == {(0, "__future__")}
-    assert harness_plain_imports == {"os", "subprocess", "sys"}
+    assert harness_plain_imports == {"os", "sys"}
+    local = [(owner.name, alias.name) for owner in harness_tree.body if isinstance(owner, ast.FunctionDef)
+             for node in ast.walk(owner) if isinstance(node, ast.Import) for alias in node.names]
+    assert local == [("_pcc1_pytest_run_checked", "subprocess")]
 
 
 def test_repo_main_closure_and_static_exports_include_pytest_harness() -> None:

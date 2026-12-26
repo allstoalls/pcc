@@ -14,7 +14,6 @@ attribute callbacks.
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 
 
@@ -81,6 +80,8 @@ def _pcc1_pytest_sanitize_tag(text: str) -> str:
 def _pcc1_pytest_run_checked(args, timeout_seconds: int) -> None:
     if timeout_seconds <= 0:
         raise ValueError("pcc1 pytest subprocess timeout must be positive")
+    import subprocess
+
     subprocess.run(args, check=True, timeout=timeout_seconds)
 
 

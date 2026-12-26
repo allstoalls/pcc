@@ -1,6 +1,4 @@
 import os
-import shutil
-import subprocess
 import sys
 
 from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES, IR_SCAFFOLD_CHOICES, cli_input_path
@@ -74,6 +72,8 @@ def _windows_file_command(args) -> bool:
     elif name == "rm":  # rm -f FILE, rm -rf PATH
         path = args[2]
         if args[1] == "-rf" and os.path.isdir(path) and not os.path.islink(path):
+            import shutil
+
             shutil.rmtree(path)
         elif os.path.lexists(path):
             os.unlink(path)
@@ -104,6 +104,8 @@ def _bootstrap_subprocess_run(args, *, check=False):
         raise ValueError("bootstrap subprocess calls must use check=True")
     if sys.platform == "win32" and _windows_file_command(args):
         return None
+    import subprocess
+
     subprocess.run(
         args,
         check=True,
@@ -129,9 +131,11 @@ def _end_compiler_workers() -> None:
     """
     import sys as execution_runtime
     if execution_runtime.implementation.name != "pcc":
-        from pcc.frontends.python.worker_process_fork_server import close_server
-
-        close_server()
+        # A cache hit has no workers. Importing their owner solely for
+        # cleanup would initialize the process and socket libraries.
+        workers = execution_runtime.modules.get("pcc.frontends.python.worker_process_fork_server")
+        if workers is not None:
+            workers.close_server()
 
 
 def _native_bootstrap_executable() -> str:
@@ -485,6 +489,8 @@ def _remove_bootstrap_run_tempdir(path: str) -> None:
     if os.path.islink(path):
         os.unlink(path)
     elif os.path.exists(path):
+        import shutil
+
         shutil.rmtree(path)
 
 

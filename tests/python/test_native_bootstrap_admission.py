@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -47,7 +48,7 @@ def test_host_console_and_module_are_not_native_compilers(tmp_path, monkeypatch,
         raise AssertionError("host entry must not start an owned build process")
 
     monkeypatch.setattr(cli_bootstrap, "_bootstrap_subprocess_run", unexpected_process)
-    monkeypatch.setattr(cli_bootstrap.subprocess, "run", unexpected_process)
+    monkeypatch.setattr(subprocess, "run", unexpected_process)
     assert cli_bootstrap._native_bootstrap_executable() == ""
     project = _meson_source(tmp_path / "demo")
     report = json.loads(cli_bootstrap._native_owned_meson_build_json("demo", str(project)))
