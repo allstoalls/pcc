@@ -21,7 +21,16 @@ python scripts/pcc_meson_setup.py --tool c -std=c11 -c main.c -o main.o
 python scripts/pcc_meson_setup.py --tool c main.o libexample.a -o program
 ```
 
-Unsupported options and interleaved source/object/archive order fail rather than silently selecting another tool or precision. There is no fallback to a system compiler, linker, archiver, target `libm` or downloaded generator. Use only trusted projects and Meson distributions: Meson build descriptions themselves can run programs; this adapter is not a security sandbox. Header dependency-file generation for native target graphs, dynamic/shared linkage, implicit named libraries, other languages and cross-compilation are not qualified here.
+For compile-only `-fPIC`, the [object tests](../tests/cpp/test_cpp_pic_object.py)
+cover the [GNU macro values](https://gcc.gnu.org/onlinedocs/gcc/Code-Gen-Options.html)
+and symbol interposition. On arm64, externally visible data uses the
+[AAELF64](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst)
+global offset table. Internal data can use page-relative addresses. The linker
+resolves public calls, including recursive calls. An address in constant data
+can be relocated before read-only protection. Dynamic TLS and absolute
+addresses in read-only code are rejected.
+
+Unsupported options and interleaved input order fail before publication. There is no fallback to a system compiler, linker, archiver, target `libm` or downloaded generator. Use only trusted projects and Meson distributions: Meson build descriptions themselves can run programs; this adapter is not a security sandbox. Header dependency-file generation for native target graphs, dynamic/shared linkage, implicit named libraries, other languages and cross-compilation are not qualified here.
 
 An optional `--cython-source-generator /absolute/path/to/cython` binds a
 trusted Cython executable for C/C++ source generation only. It does not

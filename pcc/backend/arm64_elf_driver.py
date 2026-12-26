@@ -40,7 +40,7 @@ def _section_spec(section):
     return _SECTIONS[key]
 
 
-def from_sections(sections, undefined=()) -> ElfObject:
+def from_sections(sections, undefined=(), *, pic: bool = False) -> ElfObject:
     local = []
     public = []
     tls_names = set()
@@ -94,6 +94,9 @@ def from_sections(sections, undefined=()) -> ElfObject:
     output = []
     for section in sections:
         name, flags = _section_spec(section)
+        # The loader writes absolute pointers here before applying RELRO.
+        if pic and name == ".data.rel.ro":
+            flags |= SHF_WRITE
         data = bytearray(section.data)
         relocs = []
         for relocation in section.relocations:
@@ -132,6 +135,52 @@ def from_sections(sections, undefined=()) -> ElfObject:
                                  flags, 1 << section.align_log2, bytes(data),
                                  section.zerofill_size, tuple(relocs)))
     return ElfObject(tuple(output), tuple(symbols), EM_AARCH64)
+
+
+def _validate_pic_relocations(obj: ElfObject) -> None:
+    """Admit only the supported AAELF64 small-code-model PIC forms."""
+    from . import BackendUnavailable
+    from . import elf_aarch64_relocations as arm
+
+    if any(symbol.type == STT_TLS for symbol in obj.symbols):
+        raise BackendUnavailable("Linux arm64 PIC does not implement dynamic TLS")
+    for section in obj.sections:
+        if not section.flags & SHF_ALLOC:
+            continue
+        for row in section.relocations:
+            if row.type in (0, arm.R_AARCH64_CALL26, arm.R_AARCH64_JUMP26,
+                            arm.R_AARCH64_ADR_GOT_PAGE, arm.R_AARCH64_LD64_GOT_LO12_NC):
+                continue
+            if row.type == arm.R_AARCH64_ABS64 and section.flags & SHF_WRITE and not section.flags & SHF_EXECINSTR:
+                continue
+            symbol = obj.symbols[row.symbol_index]
+            if (symbol.section_index != SHN_UNDEF
+                    and (symbol.binding == STB_LOCAL or symbol.visibility == STV_HIDDEN)
+                    and row.type in (
+                        arm.R_AARCH64_ADR_PREL_PG_HI21, arm.R_AARCH64_ADD_ABS_LO12_NC,
+                        arm.R_AARCH64_LDST8_ABS_LO12_NC, arm.R_AARCH64_LDST16_ABS_LO12_NC,
+                        arm.R_AARCH64_LDST32_ABS_LO12_NC, arm.R_AARCH64_LDST64_ABS_LO12_NC,
+                        arm.R_AARCH64_LDST128_ABS_LO12_NC,
+                    )):
+                continue
+            raise BackendUnavailable(
+                f"Linux arm64 PIC cannot publish relocation {row.type} "
+                f"in {section.name} against {symbol.name!r}"
+            )
+
+
+def assemble_pic_file(text: str) -> ElfObject:
+    from .arm64_asm_driver import AArch64ModuleBuilder
+
+    builder = AArch64ModuleBuilder()
+    try:
+        builder.append_chunk(text)
+        sections, undefined = builder.finish(preemptible=True)
+    finally:
+        builder.close()
+    obj = from_sections(sections, undefined, pic=True)
+    _validate_pic_relocations(obj)
+    return obj
 
 
 def assemble_file(text: str) -> ElfObject:

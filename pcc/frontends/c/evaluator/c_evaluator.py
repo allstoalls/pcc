@@ -1728,9 +1728,9 @@ class CEvaluator(object):
                 target_identity,
             )
         if pic and (not emit_obj or emit_asm or emit_llvm
-                    or target_identity != "self-x86_64-linux-v0"
+                    or target_identity not in ("self-x86_64-linux-v0", "self-aarch64-linux-v0")
                     or object_emitter != _SELF_OBJECT_EMITTER_PCC):
-            raise BackendUnavailable("PIC requires owned Linux x86-64 object-only emission")
+            raise BackendUnavailable("PIC requires owned Linux x86-64 or arm64 object-only emission")
         asm_text = ""
         if emit_asm or (emit_obj and object_emitter != _SELF_OBJECT_EMITTER_PCC):
             asm_text = self._self_backend_asm_text(prepared_units)
@@ -1816,15 +1816,10 @@ class CEvaluator(object):
                     from pcc.backend.relocatable_merge import merge_elf_objects
 
                     if pic:
-                        from pcc.backend.owned_object_emit import assemble_position_independent
-                        from pcc.backend.x86_64_pic import validate_pic_relocations
+                        from pcc.backend.owned_object_emit import assemble_pic_object
 
-                        objects = []
-                        for text in ir_texts:
-                            native = assemble_position_independent(
-                                text, parse_self_backend_target_triple(text))
-                            validate_pic_relocations(native)
-                            objects.append(native)
+                        objects = [assemble_pic_object(text, parse_self_backend_target_triple(text))
+                                   for text in ir_texts]
                     else:
                         objects = [assemble(emit_self_asm(unit[1]), parse_self_backend_target_triple(unit[1]))
                                    for unit in prepared_units]

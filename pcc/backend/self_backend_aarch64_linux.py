@@ -22,6 +22,46 @@ def emit_aarch64_linux_asm(ir_text: str, optimize: bool = False) -> str:
     return emit_aarch64_darwin_asm(ir_text, optimize=optimize)
 
 
+def emit_aarch64_linux_pic_asm(ir_text: str) -> str:
+    """Emit an ELF object whose public definitions can be interposed.
+
+    The selector uses the defined and local-external sets to justify direct
+    addressing, including folded page-offset memory operations. Keep that
+    permission only for internal definitions. The actual definitions and
+    the private name prefix still come from the complete module.
+    """
+    from .self_backend_aarch64_darwin import _emit_prepared_aarch64_darwin_module
+    from .self_backend_aarch64_darwin_abi import (
+        aggregate_returned_indirect, aggregate_returned_indirect_indexed,
+    )
+    from .self_backend_module_symbols import PreparedModuleSymbols
+    from .self_backend_prepare import PreparedSelfBackendModule, prepare_module_for_target
+    from .self_backend_target_passes import run_self_target_pass_pipeline
+
+    if not is_aarch64_linux_triple(parse_self_backend_target_triple(ir_text)):
+        raise BackendUnavailable("AArch64 Linux PIC requires a matching module target")
+    prepared = prepare_module_for_target(
+        ir_text,
+        aggregate_returned_indirect=aggregate_returned_indirect,
+        aggregate_returned_indirect_indexed=aggregate_returned_indirect_indexed,
+        materialize_legacy_slots=False,
+        source_debug=True,
+    )
+    symbols = prepared.module_symbols
+    local = PreparedModuleSymbols(
+        internal_prefix=symbols.internal_prefix,
+        defined_symbols=symbols.internal_symbols & symbols.defined_symbols,
+        internal_symbols=symbols.internal_symbols,
+        thread_local_symbols=symbols.thread_local_symbols,
+        target_triple=symbols.target_triple,
+        type_context=symbols.type_context,
+        low_alignments=symbols.low_alignments,
+    )
+    pic = PreparedSelfBackendModule(prepared.triple, prepared.globals_, prepared.functions, local)
+    assembly = _emit_prepared_aarch64_darwin_module(pic, False, profile_ir_text=ir_text)
+    return run_self_target_pass_pipeline(assembly, "self-aarch64-linux-v0")
+
+
 def emit_linux_vararg_start(func, ap_ptr, module_symbols):
     from .self_backend_aarch64_darwin_abi import assign_abi_arg_layout
     from .self_backend_aarch64_darwin_materialize import materialize_pointer

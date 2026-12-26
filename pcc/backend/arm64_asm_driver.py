@@ -586,15 +586,15 @@ class AArch64ModuleBuilder:
         self.current.append_text_line(line)
 
 
-    def finish(self, structured_sections=()) -> tuple[list[Section], list[str]]:
+    def finish(self, structured_sections=(), *, preemptible: bool = False) -> tuple[list[Section], list[str]]:
         try:
             if self.closed:
                 raise EncodeError("module builder is closed")
-            return self._finish_sections(structured_sections)
+            return self._finish_sections(structured_sections, preemptible)
         finally:
             self.close()
 
-    def _finish_sections(self, structured_sections) -> tuple[list[Section], list[str]]:
+    def _finish_sections(self, structured_sections, preemptible: bool) -> tuple[list[Section], list[str]]:
         if not self.order and not structured_sections:
             # as(1) always creates its default __TEXT,__text section and its
             # local section-start symbol ltmp0, so an empty module (an empty C
@@ -625,7 +625,13 @@ class AArch64ModuleBuilder:
                 if buf.text_error is not None:
                     raise buf.text_error
                 assert buf.text_builder is not None
-                assembled = buf.text_builder.finish(weak_definitions=self.weak_definitions)
+                # A public ELF call, even a recursive one, can be bound to a
+                # different definition. Leave its branch for the linker while
+                # preserving the actual strong/weak binding in the symbol table.
+                retained = self.weak_definitions
+                if preemptible:
+                    retained = retained | (self.globl - self.private_extern)
+                assembled = buf.text_builder.finish(weak_definitions=retained)
                 symbols = tuple(
                     TextSymbol(
                         name,

@@ -22,6 +22,21 @@ def assemble_position_independent(ir_text: str, target: str):
     return assemble(emit_self_asm(ir_text, target), target)
 
 
+def assemble_pic_object(ir_text: str, target: str):
+    """A relocatable -fPIC object must still allow public symbol interposition."""
+    from .self_backend_target_match import is_aarch64_linux_triple
+
+    if is_aarch64_linux_triple(target):
+        from .arm64_elf_driver import assemble_pic_file
+        from .self_backend_aarch64_linux import emit_aarch64_linux_pic_asm
+        return assemble_pic_file(emit_aarch64_linux_pic_asm(ir_text))
+    from .x86_64_pic import validate_pic_relocations
+
+    obj = assemble_position_independent(ir_text, target)
+    validate_pic_relocations(obj)
+    return obj
+
+
 def _contains_module_asm(ir_text: str) -> bool:
     for line in ir_text.splitlines():
         if line.lstrip().startswith('module asm "'):
