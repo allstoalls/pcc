@@ -1516,15 +1516,27 @@ def verify_fixed_point(options: Options) -> int:
     return 2
 
 
+def _check_stage2_archive_argument(options: Options) -> None:
+    """An explicit, absent Stage2 input is invalid even while another build runs."""
+    if options.start_stage == 2 and options.defer_frontend_codegen == "1":
+        environment = stage_environment(2, options)
+        # Never ask the owned builder for an implicit archive outside the lock.
+        if environment.get("PCC_RUNTIME_ARCHIVE", "").strip():
+            _deferred_runtime_archive(environment)
+
+
 def run_chain(options: Options) -> int:
     from scripts.file_lock import exclusive_file_lock, performance_lock_path
 
-    # Receipt-bound callers already supervise and lock the complete tree.
-    guard = (
-        contextlib.nullcontext() if options.external_memory_guard == "1"
-        else exclusive_file_lock(performance_lock_path(ROOT), blocking=False)
-    )
-    with guard:
+    _check_stage2_archive_argument(options)
+    with contextlib.ExitStack() as stack:
+        # Receipt-bound callers already supervise and lock the complete tree.
+        if options.external_memory_guard != "1":
+            lock = performance_lock_path(ROOT)
+            try:
+                stack.enter_context(exclusive_file_lock(lock, blocking=False))
+            except OSError as error:
+                raise BootstrapError(f"cannot acquire bootstrap performance lock {lock}: {error}") from error
         return _run_locked_chain(options)
 
 
@@ -1549,10 +1561,8 @@ def _run_locked_chain(options: Options) -> int:
 
     if options.start_stage <= 2 <= options.stage_limit:
         if not checked_stage1:
-            # Reject a named but missing archive before any compiler runs.
-            environment = stage_environment(2, options)
-            if options.defer_frontend_codegen == "1" and environment.get("PCC_RUNTIME_ARCHIVE", "").strip():
-                _deferred_runtime_archive(environment)
+            # Recheck under the lock before the compiler parity barrier.
+            _check_stage2_archive_argument(options)
             # A separately started Stage2 has no in-process proof that the
             # supplied compiler ever passed this checkout's parity controls.
             status = stage_exec_barrier(options.stage_output(1), 1, options)

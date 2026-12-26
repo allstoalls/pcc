@@ -92,6 +92,38 @@ def test_stage_boundaries_are_restartable(tmp_path):
     assert short.start_stage == 2 and short.stage_limit == 2
 
 
+@pytest.mark.parametrize("archive", ["missing", "present", "automatic"])
+def test_separate_stage2_checks_its_named_input_before_lock_admission(tmp_path, monkeypatch, archive):
+    runtime = tmp_path / "runtime.a"
+    if archive == "present":
+        runtime.touch()
+    options = _options(
+        tmp_path, PCC_RUNTIME_ARCHIVE=str(runtime) if archive != "automatic" else "",
+        PCC_BOOTSTRAP_DEFER_FRONTEND_CODEGEN="1",
+    )
+    options.start_stage = options.stage_limit = 2
+    _private_performance_lock(monkeypatch, tmp_path)
+    monkeypatch.setattr(bootstrap, "_run_locked_chain", lambda _: pytest.fail("started a second build"))
+    if archive == "automatic":
+        monkeypatch.setattr(bootstrap, "owned_runtime_archive", lambda _: pytest.fail("unguarded build"))
+    message = "requires a runtime archive" if archive == "missing" else "performance lock"
+    with file_lock.exclusive_file_lock(tmp_path / "performance.lock"):
+        with pytest.raises(bootstrap.BootstrapError, match=message):
+            bootstrap.run_chain(options)
+    assert not options.out_dir.exists()
+
+
+def test_locked_chain_io_error_is_not_misreported_as_contention(tmp_path, monkeypatch):
+    _private_performance_lock(monkeypatch, tmp_path)
+
+    def fail(_):
+        raise BlockingIOError("worker pipe")
+
+    monkeypatch.setattr(bootstrap, "_run_locked_chain", fail)
+    with pytest.raises(BlockingIOError, match="worker pipe"):
+        bootstrap.run_chain(_options(tmp_path))
+
+
 def test_chain_runs_only_the_requested_stages(tmp_path, monkeypatch):
     options = _options(tmp_path)
     options.start_stage = 2
