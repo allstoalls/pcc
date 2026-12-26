@@ -157,6 +157,11 @@ class ErrorMemory(DecodeMemory):
                         py_builtin_exception_member=lambda *_: None,
                         pcc_capi_builtin_object_getattr=lambda *_: None,
                         pcc_capi_is_cext_type_tag=lambda tag: int(tag >= abi.PY_TYPE_CEXT_TAG_BASE))
+        # These fixtures model exception objects, not the instance resolution
+        # cache. Exercise the real exported fast-path admission body with an
+        # unconfirmed sole-thread state; it must hand off to ordinary lookup.
+        dispatch['pcc_gc_counts_alone'] = lambda: 0
+        bodies(source / 'pcc/runtime/py/py_class.py', dispatch, names={'_attr_load_alone'})
         bodies(source / 'pcc/runtime/py/py_obj_ops_dispatch.py', dispatch)
         # The name and obj members of an AttributeError are not modelled.
         dispatch['_attribute_error_context'] = lambda *_: None
@@ -237,6 +242,27 @@ def test_tempfile_metadata_reaches_shared_exception_owner(phase):
     oracle = FileNotFoundError(2, os.strerror(2), '/missing/owned')
     assert memory.render() == str(oracle)
     assert memory.render(1) == repr(oracle)
+    assert not memory.pin_metric and not memory.graph_depth
+
+
+@pytest.mark.parametrize('alone', [0, 1])
+def test_os_error_fast_attribute_admission_uses_ordinary_lookup(alone):
+    memory = ErrorMemory()
+    error = memory.fail_path()
+    memory.store_root(memory.handled, error)
+    memory.namespace['py_clear_exception']()
+    owner = memory.handled.fields[0]
+    assert owner.tag == abi.PY_TYPE_EXC
+    dispatch = memory.dispatch
+    dispatch['pcc_gc_counts_alone'] = lambda: alone
+    # A built-in exception is not a user instance. Even in the sole-thread
+    # state its lookup must not touch an instance's resolution records.
+    dispatch['_attr_res_find_any'] = lambda *_: pytest.fail('exception entered instance cache')
+    assert dispatch['pcc_class_attr_load_alone'](owner, 'errno', None) is None
+    actual = dispatch['py_obj_getattr'](owner, 'errno')
+    assert memory.python(actual) == 2
+    memory.decref(actual)
+    assert memory.pending.fields[0] is None
     assert not memory.pin_metric and not memory.graph_depth
 
 
