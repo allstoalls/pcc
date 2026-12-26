@@ -752,25 +752,26 @@
         "library.typing-type-checking",
         "library.typing-generics"
       ],
-      "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
+      "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. Direct TypeVar, ParamSpec and TypeVarTuple declarations keep their runtime objects and supply no nominal field type to importers. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "25ce268d8a2580cd2cab3803d710a19aed1425fe74fc104a9dff5c2d2982d6d6"
+            "sha256": "7ace42ceb25098d5719d67b96d695c5f2f8e07770a76a9840aaad39b071a95f8"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "e26999e425c36a74b5c5ee0076f03b920eb3e4499cccedb8aaca70db6e1303b4"
+            "sha256": "9d492fe0a0d820eec77867e9d2d1fa854886776b5b50cad3ed9798087bb1f063"
           }
         ],
-        "source_revision": "sha256:8068896c764935c7f930cee2444ec0e6d3344b72d0fa6c7547c3f826adcad2bf"
+        "source_revision": "sha256:e3aac4e84c5f4fa9fe4acc718f5d71902890d0847fce912d9f376505bc76c0bb"
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_type_checking_only_annotations.py",
-        "tests/python/test_pipeline_import_scan.py::test_discovery_masks_strings_comments_and_type_checking_suites"
+        "tests/python/test_pipeline_import_scan.py::test_discovery_masks_strings_comments_and_type_checking_suites",
+        "tests/python/test_type_parameter_field_exports.py"
       ],
       "diagnostics": [],
       "evidence": []

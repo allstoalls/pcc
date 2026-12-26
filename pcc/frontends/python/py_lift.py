@@ -418,7 +418,7 @@ class _Lifter:
         for name in owner.expression_bindings:
             _bind_marker_name(bindings, name, "")
         if isinstance(owner, pp._Module):
-            self.type_checking_guards = _mark_type_checking_declarations(owner, bindings)
+            self.type_checking_guards = _mark_static_typing_declarations(owner, bindings)
             self.raw_module = "__pcc_freestanding__" in bindings or "__pcc_runtime_port__" in bindings
         # The names it declares global; None for the module, whose own are.
         global_names = None if isinstance(owner, pp._Module) else set()
@@ -1924,6 +1924,9 @@ _TYPE_ALIAS_BINDING = "type alias"
 # typing forms. ``List`` bound to anything else is the program's own name.
 _TYPING_BINDING = "typing"
 _TYPING_PACKAGE = "typing package"
+_TYPING_EXTENSIONS = "typing extensions package"
+_PARAMETER_FACTORY = "typing parameter factory"
+_PARAMETER_NAMES = ("TypeVar", "TypeVarTuple", "ParamSpec")
 _TYPE_CHECKING = "typing.TYPE_CHECKING"
 _TYPE_ONLY = "type checking only"
 _TYPING_MODULES = ("typing", "typing_extensions", "collections", "collections.abc", "types")
@@ -2062,6 +2065,8 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                         value = _EXTERN_BINDING
                     if module == "typing":
                         value = _TYPING_PACKAGE
+                    if module == "typing_extensions":
+                        value = _TYPING_EXTENSIONS
                     if module == "abc":
                         value = _ABC_BINDING
                     _bind_marker_name(bindings, alias, value)
@@ -2070,6 +2075,8 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                     value = _PCC_PACKAGE_BINDING if top == "pcc" else ""
                     if top == "typing":
                         value = _TYPING_PACKAGE
+                    if top == "typing_extensions":
+                        value = _TYPING_EXTENSIONS
                     if top == "abc":
                         value = _ABC_BINDING
                     _bind_marker_name(bindings, top, value)
@@ -2084,6 +2091,9 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                     value = _EXTERN_BINDING
                 elif not s.level and s.module == "typing" and name == "TYPE_CHECKING":
                     value = _TYPE_CHECKING
+                elif (not s.level and s.module in ("typing", "typing_extensions")
+                      and name in _PARAMETER_NAMES):
+                    value = _PARAMETER_FACTORY
                 elif not s.level and s.module in _TYPING_MODULES:
                     value = _TYPING_BINDING
                 elif not s.level and s.module == "abc" and name == "abstractmethod":
@@ -2114,35 +2124,59 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                 declared.append((name, isinstance(s, pp._Global)))
 
 
-def _mark_type_checking_declarations(module, bindings: dict) -> list:
-    """Identify module-level typing.TYPE_CHECKING suites in both lifts.
+def _mark_static_typing_declarations(module, bindings: dict) -> list:
+    """Keep static typing names out of both local and exported layouts.
 
-    Require a direct import before the guard and an unambiguous binding
-    throughout the scope. Live declarations win, including the else suite.
-    The original annotation expressions still supply runtime metadata.
+    Require a direct import before the guard or factory call. Another live
+    declaration wins, including one in the else suite. The actual TypeVar
+    object and annotation expressions still supply runtime metadata.
     """
     guards = []
-    if _TYPING_PACKAGE not in bindings.values() and _TYPE_CHECKING not in bindings.values():
+    markers = bindings.values()
+    if (_TYPING_PACKAGE not in markers and _TYPE_CHECKING not in markers
+            and _PARAMETER_FACTORY not in markers and _TYPING_EXTENSIONS not in markers):
         return guards
     imported = {}
     guarded = {}
+    factories = {}
+    parameters = set()
     live = []
     for stmt in module.body:
         if isinstance(stmt, pp._Import):
             for path, alias in stmt.names:
                 if path == "typing":
                     imported[alias or path] = True
+                if path in ("typing", "typing_extensions"):
+                    owner = alias or path
+                    if bindings.get(owner) in (_TYPING_PACKAGE, _TYPING_EXTENSIONS):
+                        factories[owner] = "module"
         elif isinstance(stmt, pp._ImportFrom):
             for name, alias in stmt.names:
                 if name == "*":
                     imported.clear()
+                    factories.clear()
+                    parameters.clear()
+                elif (not stmt.level and stmt.module in ("typing", "typing_extensions")
+                      and name in _PARAMETER_NAMES and bindings.get(alias or name) == _PARAMETER_FACTORY):
+                    factories[alias or name] = "callable"
                 elif not stmt.level and stmt.module == "typing" and name == "TYPE_CHECKING":
                     imported[alias or name] = True
         elif isinstance(stmt, (pp._Assign, pp._AugAssign)):
             target = stmt.target
-            if (isinstance(target, pp._Attr) and _node_attr_name(target) == "TYPE_CHECKING"
-                    and isinstance(target.obj, pp._Name)):
-                imported.pop(_node_ident(target.obj), None)
+            if isinstance(target, pp._Attr) and isinstance(target.obj, pp._Name):
+                if _node_attr_name(target) == "TYPE_CHECKING":
+                    imported.pop(_node_ident(target.obj), None)
+                if _node_attr_name(target) in _PARAMETER_NAMES:
+                    factories.pop(_node_ident(target.obj), None)
+            if (factories and isinstance(stmt, pp._Assign) and stmt.has_value
+                    and isinstance(target, pp._Name) and isinstance(stmt.value, pp._Call)):
+                func = stmt.value.func
+                if ((isinstance(func, pp._Name) and factories.get(_node_ident(func)) == "callable")
+                        or (isinstance(func, pp._Attr) and isinstance(func.obj, pp._Name)
+                            and _node_attr_name(func) in _PARAMETER_NAMES
+                            and factories.get(_node_ident(func.obj)) == "module")):
+                    parameters.add(_node_ident(target))
+                    continue
         elif isinstance(stmt, pp._If):
             test = stmt.cond
             owner = ""
@@ -2158,9 +2192,12 @@ def _mark_type_checking_declarations(module, bindings: dict) -> list:
                 live.extend(stmt.else_body)
                 continue
         live.append(stmt)
-    if guarded:
+    if guarded or parameters:
         runtime = {}
         scope_bindings(live, runtime, [])
+        for name in parameters:
+            if name not in runtime and name not in module.expression_bindings:
+                bindings[name] = _TYPE_ALIAS_BINDING
         for name in guarded:
             if name not in runtime and name not in module.expression_bindings:
                 bindings[name] = _TYPE_ONLY
@@ -2257,7 +2294,7 @@ def _lift_type_in(node, lifter) -> pa.Type:
             parts.insert(0, _node_attr_name(owner))
             owner = owner.obj
         if isinstance(owner, pp._Name):
-            if _marker_binding_of(_node_ident(owner), lifter) == _TYPE_ONLY:
+            if _is_annotation_scope_name(_node_ident(owner), lifter):
                 return _DYN
             parts.insert(0, _node_ident(owner))
             return pa.ClassType(parts[-1], ".".join(parts[:-1]), (), ())
@@ -2403,7 +2440,7 @@ def _lift_type_in(node, lifter) -> pa.Type:
         for raw_text, is_raw in parts:
             cooked.append(raw_text if is_raw else _decode_escapes(raw_text))
         name = "".join(cooked).strip()
-        if not name or _marker_binding_of(name.split(".", 1)[0], lifter) == _TYPE_ONLY:
+        if not name or _is_annotation_scope_name(name.split(".", 1)[0], lifter):
             return _DYN
         ty = _lookup_type_name(name)
         if ty is not None:
