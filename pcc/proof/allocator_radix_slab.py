@@ -1,7 +1,9 @@
 """The successful registration loop publishes each of the 16 page words.
 
-The source-cut loop is represented by publish_prefix; a stable preflight
-leaf roster, admitted mapped memory and successful hash binds are premises.
+The bound loop updates the hash table, occupancy counter and radix tree.
+On disjoint radix nodes the first two writes preserve the projected reads.
+A stable preflight leaf roster, disjoint memory, valid slot indices,
+non-wrapping arithmetic and successful reservations and probes are premises.
 The proof checks non-aliasing even across radix leaf boundaries, preservation
 of the intermediate path, and the actual acquire walk after the prefix.
 It does not prove successful allocation, hash reserve/bind, or concurrency.
@@ -12,12 +14,12 @@ from pcc.proof.allocator_radix_walk import published_path
 from pcc.proof.collector_refinement import differ, true_is_false
 from pcc.proof.allocator_radix_publish import own_write, distinct_node_write
 from pcc.proof.allocator_radix_publish_source import write_word
-from pcc.proof.allocator_radix_slab_source import publish_prefix
+from pcc.proof.allocator_radix_slab_source import bind_word, bound_prefix, publish_prefix
 from pcc.proof.arithmetic import both, nat_eq_true, nat_eq_of_eq
 from pcc.proof.division import division, mod_less
 from pcc.proof.loops import known
 from pcc.proof.prelude import Empty, Eq, Inl, Inr, Refl, absurd, trans
-from pcc.proof.runtime import Fn, Nat, Pi, linear, rewrite
+from pcc.proof.runtime import Bool, Fn, Nat, Pi, linear, rewrite
 
 
 def quotient_one(n: Nat) -> Eq[n//1,n]:
@@ -126,3 +128,88 @@ def slab_key_in_range(base: Nat,i: Nat,positive: Eq[0<base,True],
     lower: Eq[0<base+i,True] = linear(positive)
     upper: Eq[base+i<281474976710656,True] = linear(last_valid,inside)
     return both(lower,upper)
+
+
+def bind_preserves_radix(read: Fn[Nat, Fn[Nat, Nat]], table: Nat, counter: Nat,
+                         cap: Nat, slot: Nat, key: Nat, span: Nat, fresh: Bool,
+                         node: Nat, off: Nat, away: Eq[node == table, False],
+                         apart: Eq[node == counter, False]) -> Eq[
+    bind_word(read, table, counter, cap, slot, key, span, fresh, node, off), read(node)(off)
+]:
+    match fresh:
+        case True:
+            return rewrite(apart, rewrite(away, rewrite(away, Refl())))
+        case False:
+            return rewrite(away, rewrite(away, Refl()))
+
+
+def radix_projection(read: Fn[Nat, Fn[Nat, Nat]], leaves: Fn[Nat, Nat], base: Nat, span: Nat,
+                     table: Nat, counter: Nat, cap: Nat, slots: Fn[Nat, Nat], fresh: Fn[Nat, Bool],
+                     n: Nat, node: Nat, off: Nat, away: Eq[node == table, False],
+                     apart: Eq[node == counter, False]) -> Eq[
+    bound_prefix(read, leaves, base, span, table, counter, cap, slots, fresh, n, node, off),
+    publish_prefix(read, leaves, base, span, n, node, off)
+]:
+    match n:
+        case 0:
+            return Refl()
+        case _:
+            key = base + (n - 1)
+            previous = radix_projection(read, leaves, base, span, table, counter, cap, slots,
+                                        fresh, n - 1, node, off, away, apart)
+            same = trans(bind_preserves_radix(
+                lambda b: lambda o: bound_prefix(read, leaves, base, span, table, counter,
+                                                 cap, slots, fresh, n - 1, b, o),
+                table, counter, cap, slots(key), key, span, fresh(key), node, off, away, apart), previous)
+            match known(node == leaves(key)):
+                case Inr(other):
+                    return rewrite(other, same)
+                case Inl(hit):
+                    match known(off == offset(key, 1)):
+                        case Inl(own):
+                            return rewrite(hit, rewrite(own, Refl()))
+                        case Inr(other):
+                            return rewrite(hit, rewrite(other, same))
+
+
+def bound_walk(read: Fn[Nat, Fn[Nat, Nat]], leaves: Fn[Nat, Nat],
+               root: Nat, base: Nat, span: Nat, n: Nat, i: Nat, l2: Nat, l3: Nat,
+               table: Nat, counter: Nat, cap: Nat, slots: Fn[Nat, Nat], fresh: Fn[Nat, Bool],
+               inside: Eq[i < n, True], bounded: Eq[n <= 16, True],
+               root_live: Eq[root == 0, False], l2_live: Eq[l2 == 0, False],
+               l3_live: Eq[l3 == 0, False], leaf_live: Eq[leaves(base + i) == 0, False],
+               root_apart: Pi[Nat, lambda j: Fn[Eq[j < 16, True], Eq[root == leaves(base + j), False]]],
+               l2_apart: Pi[Nat, lambda j: Fn[Eq[j < 16, True], Eq[l2 == leaves(base + j), False]]],
+               l3_apart: Pi[Nat, lambda j: Fn[Eq[j < 16, True], Eq[l3 == leaves(base + j), False]]],
+               root_table: Eq[root == table, False], root_count: Eq[root == counter, False],
+               l2_table: Eq[l2 == table, False], l2_count: Eq[l2 == counter, False],
+               l3_table: Eq[l3 == table, False], l3_count: Eq[l3 == counter, False],
+               leaf_table: Eq[leaves(base + i) == table, False],
+               leaf_count: Eq[leaves(base + i) == counter, False],
+               w2: Eq[read(root)(offset(base + i, 68719476736)), l2],
+               w3: Eq[read(l2)(offset(base + i, 16777216)), l3],
+               wl: Eq[read(l3)(offset(base + i, 4096)), leaves(base + i)]) -> Eq[
+    actual_walk(lambda b: lambda o: bound_prefix(read, leaves, base, span, table, counter,
+                                                  cap, slots, fresh, n, b, o), root, base + i), span
+]:
+    key = base + i
+    first = offset(key, 68719476736)
+    second = offset(key, 16777216)
+    third = offset(key, 4096)
+    head = radix_projection(read, leaves, base, span, table, counter, cap, slots, fresh, n,
+                            root, first, root_table, root_count)
+    middle = radix_projection(read, leaves, base, span, table, counter, cap, slots, fresh, n,
+                              l2, second, l2_table, l2_count)
+    tail = radix_projection(read, leaves, base, span, table, counter, cap, slots, fresh, n,
+                            l3, third, l3_table, l3_count)
+    leaf = radix_projection(read, leaves, base, span, table, counter, cap, slots, fresh, n,
+                            leaves(key), offset(key, 1), leaf_table, leaf_count)
+    root_same = prefix_preserves_node(read, leaves, base, span, n, root, first, root_apart, bounded)
+    l2_same = prefix_preserves_node(read, leaves, base, span, n, l2, second, l2_apart, bounded)
+    l3_same = prefix_preserves_node(read, leaves, base, span, n, l3, third, l3_apart, bounded)
+    return published_path(
+        lambda b: lambda o: bound_prefix(read, leaves, base, span, table, counter,
+                                         cap, slots, fresh, n, b, o),
+        root, key, l2, l3, leaves(key), span, root_live, l2_live, l3_live, leaf_live,
+        trans(head, trans(root_same, w2)), trans(middle, trans(l2_same, w3)),
+        trans(tail, trans(l3_same, wl)), trans(leaf, prefix_hit(read, leaves, base, span, n, i, inside, bounded)))

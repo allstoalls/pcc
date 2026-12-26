@@ -138,10 +138,13 @@ def validate_bindings(tree, expected=None):
                     seen[key].append(binding)
                 else:
                     written.add(key)
-        if scope is not tree and written.intersection(declared):
-            raise ValueError('unsupported root transfer primitive binding')
-    if any(seen[name] != [binding] for name, binding in expected.items()):
-        raise ValueError('unsupported root transfer primitive binding')
+        if scope is not tree:
+            rebound = written.intersection(declared)
+            if rebound:
+                raise ValueError('unsupported root transfer primitive binding: ' + ', '.join(sorted(rebound)))
+    changed = [name for name, binding in expected.items() if seen[name] != [binding]]
+    if changed:
+        raise ValueError('unsupported root transfer primitive binding: ' + ', '.join(sorted(changed)))
 
 
 def translate(source=SOURCE):
