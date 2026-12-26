@@ -716,10 +716,8 @@ class ImportLoweringMixin:
 
         Keep this narrower than ``_COMPILE_TIME_ONLY_MODULES``: only
         names whose runtime binding is provably unused by pcc's lowered
-        code should vanish here. ``dataclass`` and ``field`` are handled
-        natively by class lowering / call lowering, while other
-        dataclasses helpers such as ``replace`` still need a real runtime
-        binding.
+        code should vanish here. Keep runtime field uses and send aliases
+        to the same binding logic as their standalone imports.
         """
         import_module = _absolute_import_from_module(stmt)
         compile_only = None
@@ -1466,6 +1464,11 @@ class ImportLoweringMixin:
         stmt_names = self._filter_runtime_import_from_names(stmt)
         if not stmt_names:
             return
+        if len(stmt_names) != len(stmt.names):
+            # Discovery already omitted compile-time-only names. Asking
+            # ownership of the original group could turn a native alias
+            # into a spurious runtime import of the entire module.
+            stmt = ImportFrom(stmt.span, stmt.module, tuple(stmt_names), stmt.level)
         # pcc markers must not enter its lazy module namespace. Other imports
         # first bind real compiled exports, including first-class constructors.
         import_module = self._resolve_relative_import(stmt)
