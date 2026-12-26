@@ -26,6 +26,7 @@ from pcc.backend.target_objects import emit_indexed_assembly
 from pcc.frontends.c.parse import make_c_parser
 from pcc.frontends.c.structured_projection import project_translation_unit_function
 from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.structured_projection import project_module_function
 from pcc.frontends.python.type_infer import infer_module
@@ -626,8 +627,6 @@ def _indexed_execution(evaluate):
 
 def _python_consumer(generate):
     """Require ordinary codegen to consume the projected value, even under a test substitution."""
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen
-
     assert generate is L1CodeGen.generate, "use the ordinary frontend entry point"
     source = (
         "import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 37\n"
@@ -717,7 +716,7 @@ CASES = (
          lambda graph, args, budget: execute_indexed(graph, args, budget=budget),
          owner="pcc/ir/structured/interpreter.py",
          requires=("interpret", "control-flow", "c-input", "indexed-uses")),
-    Case("python-consumer", _python_consumer, owner="pcc/frontends/python",
+    Case("python-consumer", _python_consumer, L1CodeGen.generate, owner="pcc/frontends/python",
          requires=("runtime-calls", "indexed-execution", "python-input")),
     Case("kernel-map", _kernel_map, owner="pcc/ir/structured/kernel.py",
          requires=("indexed-execution", "kernel-reference", "dual-lowering")),

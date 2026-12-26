@@ -18,6 +18,8 @@ def signed_sub(a: i64, b: i64) -> i64:
     return a - b
 def signed_mul(a: i64, b: i64) -> i64:
     return a * b
+def signed_expression(a: i64, b: i64) -> i64:
+    return (a + 3) * (a - b)
 def signed_div(a: i64, b: i64) -> i64:
     return a // b
 def signed_mod(a: i64, b: i64) -> i64:
@@ -101,6 +103,8 @@ NATIVE_CHECKS = """def check_signed(maximum: i64, minimum: i64, one: i64, zero: 
     assert signed_add(maximum, one) == minimum
     assert signed_sub(minimum, one) == maximum
     assert signed_mul(maximum, two) == -two
+    assert signed_expression(7, 3) == 40
+    assert signed_expression(maximum, maximum - one) == minimum + two
     assert signed_neg(minimum) == minimum
     assert signed_pos(minimum) == minimum
     assert signed_invert(zero) == -one
@@ -211,6 +215,33 @@ def test_explicit_machine_binary_routes_owned_ir(tmp_path, monkeypatch):
             if suffix in ("div", "mod"):
                 assert "@llvm.trap" in body
                 assert "raw.div.zero" in body
+
+
+def test_projected_return_keeps_the_ordinary_call_frame(tmp_path, monkeypatch):
+    from pcc.ir.structured import model
+
+    finish = model.Builder.finish
+    projected = []
+
+    def observe(builder, *args, **kwargs):
+        result = finish(builder, *args, **kwargs)
+        projected.append(tuple(op.opcode for op in result.operations))
+        return result
+
+    monkeypatch.setattr(model.Builder, "finish", observe)
+    monkeypatch.setenv("PCC_IMPLICIT_THREAD_SAFEPOINTS", "1")
+    text = _pipeline_ir(tmp_path, monkeypatch, MACHINE_FUNCTIONS + ORDINARY_FUNCTIONS)
+    assert projected == [
+        ("arg", "arg", "add"), ("arg", "arg", "sub"), ("arg", "arg", "mul"),
+        ("arg", "arg", "const", "add", "sub", "mul"),
+    ]
+    body = _function(text, "signed_expression")
+    assert body.index("@py_recursion_enter(") < body.index("@pcc_thread_safepoint_gate(")
+    assert body.index("@pcc_thread_safepoint_gate(") < body.index(" = mul i64 ")
+    assert body.index(" = mul i64 ") < body.index("@py_recursion_leave(")
+    assert body.count(" = mul i64 ") == 1
+    assert "@llvm.trap" in _function(text, "signed_div")
+    assert "define external ptr " in _function(text, "exact_mul")
 
 
 def test_explicit_machine_unary_routes_owned_ir(tmp_path, monkeypatch):

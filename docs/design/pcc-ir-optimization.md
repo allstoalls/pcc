@@ -63,7 +63,7 @@ use, Stage2 timings, device execution and [package compatibility](#package-accep
     |      |    |      |     |     |             |
   existing language-specific type and ownership decisions
     |                                            |
-    |    future adapters for eligible regions     | Builder
+    |    Python returns and explicit adapters     | Builder
     |                 v                          v
     |       structured Function (typed SSA, verified)
     |          |       |               |
@@ -83,8 +83,13 @@ use, Stage2 timings, device execution and [package compatibility](#package-accep
 A frontend keeps responsibility for Python objects, C conversions, exceptions,
 lifetimes and overflow rules. It can project an eligible region into the
 shared layer. Existing source paths remain authoritative for everything else.
-The initial producer is the builder API used in [the tests](../../tests/python/test_structured_ir.py).
-None of the six language drivers selects the new path by default.
+Ordinary Python [return lowering](../../pcc/frontends/python/codegen/return_lowering.py)
+uses the verified expression for eligible module functions returning a single
+`pcc.i64` sum, difference or product, including nested arithmetic. The caller
+keeps its existing arguments, frames, safepoints and cleanup. Library and
+runtime compilation keep their existing paths. Control flow and the C
+projection remain explicit. This is a host codegen boundary. Check native
+compilation and bootstrap separately.
 [C++, Rust, Java and Go](../multilanguage-status.md) keep their upstream project gates.
 
 ### One executable example
@@ -116,9 +121,9 @@ kernel_module = lower_fill(folded, (2, 3))
 | [rewrite.py](../../pcc/ir/structured/rewrite.py) | One forward traversal redirects values or replaces definitions across blocks. Blocks and edges stay as they are, also when a branch condition folds. Replacement types, dominance and effect permissions are checked. Rebuild uses after each new function. | Removal of folded branches, cross-block movement, convergence checks and provenance of transformations. |
 | [passes.py](../../pcc/ir/structured/passes.py) | `run(fn, names)` preflights the ordered list and reports every actual change. It preserves repeated names. | Share analysis lifetimes and per-pass reporting with the production dispatcher. |
 | [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates one structured function, including loops, within the step budget. `execute_ir(text, args, budget=..., name=...)` runs one integer definition with branches, switches and PHIs. It reads the blocks and edges that the emitters use, after their verifier accepts them. `execute_indexed(module, args, budget=..., name=...)` runs those same verified integer records directly from the builder or decoder. Inline error edges are rejected before execution. Every operation, PHI and terminator costs one step. Results are wrapped bit patterns, computed without the constant folder. Poison is followed, and a branch, divisor or result that depends on it is refused. So are calls, memory, floating point, pointers, integers above i64 and flags the parser does not record, on every path. | Calls and memory need defined effects first. Runtime behavior remains a separate gate. |
-| [cpu.py](../../pcc/ir/structured/cpu.py) | Emits an `evaluate` function through the [existing builder](../../pcc/ir/ir.py). Block parameters become PHIs. Compare native results before and after rewriting. | Actual frontend selection and target-specific ABI qualification. |
+| [cpu.py](../../pcc/ir/structured/cpu.py) | The [CPU builder](../../pcc/ir/ir.py) emits either an entire `evaluate` function or one expression in an existing block. `emit_expression` checks argument counts and widths before emission and leaves the exit to its caller. | In-place control flow and target-specific native ABI qualification. |
 | [kernel.py](../../pcc/ir/structured/kernel.py) | A closed, folded i32 expression supplies a signed rank-two fill through [Kernel IR](pcc-kernel-ir.md). CPU reference and Metal source are independently checkable. | Live inputs, checked arithmetic, launch and device lifetime. A constant fill does no device multiplication. |
-| [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters, locals and result are `pcc.i64`. Its body can assign locals, use `if`, `while` and early returns, compare two lanes and combine them with `+`, `-` or `*`. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals, truth tests, `break`, possibly unassigned locals and other statements are refused with their source location. | The ordinary compile route does not select it. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
+| [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters, locals and result are `pcc.i64`. Its body can assign locals, use `if`, `while` and early returns, compare two lanes and combine them with `+`, `-` or `*`. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals, truth tests, `break`, possibly unassigned locals and other statements are refused with their source location. | Ordinary Python uses the single-return arithmetic subset. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
 | [C structured_projection.py](../../pcc/frontends/c/structured_projection.py) | `project_translation_unit_function(unit, name, target)` projects one definition whose parameters and result share an `unsigned int`, `unsigned long` or `unsigned long long` lane sized by the target layout. Its body returns `+`, `-` or `*` of parameters and integer constants that do not outrank the lane. The operations wrap modulo 2**N. Signed and promoted types, volatile access, pointers, casts, calls, globals, typedef names, operations between two constants and other statements are refused with their source location. | The ordinary C route does not select it. Typedef resolution, mixed widths and conversions need conversion operations first. |
 | [ownership effects.py](../../pcc/analysis/ownership/effects.py) | `permits` checks erase, duplicate and move. DCE, InstCombine and SimplifyCFG share function attributes collected after the complete parameter list. SimplifyCFG checks speculation before hoisting. | Moves involving a pointer need lifetime and root facts. Indexed transformations still need their own operand and effect checks. |
 | [runtime_calls.py](../../pcc/analysis/ownership/runtime_calls.py) | The Python ABI emitter and poll policies use the same owned call records. The optimizer consumes the emitted attributes. A parameter's read-only promise cannot cover other arguments. A bounded leaf requires a separate body check. | Ownership describes audited calls. Unknown callees remain conservative. Native unwinding and Python's exception slot are separate effects. |
@@ -219,6 +224,10 @@ native batches and any performance measurement.
   already checks preservation without deleting anything. The negative
   controls in `test_ir_evolution.py` must reject over-deletion, stale
   decoded locations, identity and a detour through rendered module text.
+- For `python-consumer`, [substitute a constant](../../tests/ir_evolution.py)
+  in the projected value and check ordinary output. Exercise the direct
+  worker and its codec in `test_structured_python_projection.py` and retain
+  the native boundary checks in `test_explicit_machine_arithmetic_boundaries.py`.
 - For Python and C input, compare the interpreter with the intended scalar
   result. The case checks that text, direct indexed and decoded records
   emit identical arm64 assembly. On Darwin arm64 or Linux x86-64 run

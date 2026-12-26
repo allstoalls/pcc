@@ -14,6 +14,40 @@ def _constant(ty: ir.Type, dtype: str, value: int) -> ir.Constant:
     return ir.Constant(ty, spell(value, WIDTHS[dtype]))
 
 
+def _emit_scalar(builder, op, ty, values):
+    if op.opcode == "const":
+        return _constant(ty, op.dtype, op.value)
+    lhs, rhs = op.operands
+    left, right = values[lhs], values[rhs]
+    if op.opcode == "add":
+        return builder.add(left, right)
+    if op.opcode == "sub":
+        return builder.sub(left, right)
+    if op.opcode == "mul":
+        return builder.mul(left, right)
+    if op.opcode in COMPARISONS:
+        compare = builder.icmp_unsigned if op.opcode[0] == "u" else builder.icmp_signed
+        return compare(_RELATIONS[op.opcode[-2:]], left, right)
+    raise ValueError(f"no CPU lowering for {op.opcode}")
+
+
+def emit_expression(function: Function, builder: ir.IRBuilder, arguments) -> ir.Value:
+    """Emit one verified expression in the caller's block, leaving its exit to the caller."""
+    verify(function)
+    if function.blocks:
+        raise ValueError("an embedded expression must have a single block")
+    params = [op for op in function.operations if op.opcode == "arg"]
+    if len(params) != len(arguments):
+        raise ValueError("expression argument count mismatch")
+    for op, argument in zip(params, arguments):
+        if not isinstance(argument.type, ir.IntType) or argument.type.width != WIDTHS[op.dtype]:
+            raise ValueError(f"expression argument must have type {op.dtype}")
+    values = list(arguments)
+    for op in function.operations[len(params):]:
+        values.append(_emit_scalar(builder, op, ir.IntType(WIDTHS[op.dtype]), values))
+    return values[function.result]
+
+
 def lower_cpu(function: Function, target: str) -> ir.Module:
     verify(function)
     module = ir.Module("structured")
@@ -28,7 +62,6 @@ def lower_cpu(function: Function, target: str) -> ir.Module:
         for index in range(len(blocks))
     ]
     builder = ir.IRBuilder(targets[0])
-    binary = {"add": builder.add, "sub": builder.sub, "mul": builder.mul}
     values = []
     for index, block in enumerate(blocks):
         builder.position_at_end(targets[index])
@@ -37,17 +70,8 @@ def lower_cpu(function: Function, target: str) -> ir.Module:
                 value = fn.args[len(values)]
             elif op.opcode == "param":
                 value = builder.phi(ty)
-            elif op.opcode == "const":
-                value = _constant(ty, op.dtype, op.value)
-            elif op.opcode in COMPARISONS:
-                left, right = op.operands
-                compare = builder.icmp_unsigned if op.opcode[0] == "u" else builder.icmp_signed
-                value = compare(_RELATIONS[op.opcode[-2:]], values[left], values[right])
-            elif op.opcode in binary:
-                left, right = op.operands
-                value = binary[op.opcode](values[left], values[right])
             else:
-                raise ValueError(f"no CPU lowering for {op.opcode}")
+                value = _emit_scalar(builder, op, ty, values)
             values.append(value)
         if not block.edges:
             builder.ret(values[block.value])

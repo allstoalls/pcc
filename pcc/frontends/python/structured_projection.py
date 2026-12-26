@@ -2,8 +2,9 @@
 
 It reads the typed py_ast produced by ``parse_and_lift`` and
 ``infer_module`` and returns a verified ``pcc.ir.structured.model.Function``
-describing the value of the function body. The ordinary compile route does
-not call it yet; see docs/design/pcc-ir-optimization.md.
+describing the value of the function body. Ordinary code generation embeds
+single-return arithmetic expressions in the existing function. The broader
+control-flow subset remains available to explicit callers.
 
 Only explicit ``pcc.i64`` lanes qualify. Their ``+``, ``-`` and ``*`` wrap
 modulo 2**64, as the plain LLVM ``add``, ``sub`` and ``mul`` of the existing

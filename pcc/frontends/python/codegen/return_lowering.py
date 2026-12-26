@@ -43,6 +43,37 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 _CSTR = ir.IntType(8).as_pointer()
 
 
+def _projected_return(host, fd, fn, stmt):
+    """Use incoming SSA arguments only when nothing can rebind them before the return."""
+    if (fd is None or not isinstance(fd.return_ty, IntType) or fd.return_ty.name != "pcc.i64"
+            or not isinstance(stmt.value, BinOp) or stmt.value.op not in ("+", "-", "*")
+            or len(fd.body) != 1 or fd.body[0] is not stmt
+            or host._runtime_port_module or host._python_library
+            or fd.manual_pointer_abi or fn.name in host._manual_pointer_abi_functions
+            or fd.name in host._hoisted_qualnames or not funcdef_defined_here(host, fd)):
+        return None
+    result = fn.function_type.return_type
+    if not isinstance(result, ir.IntType) or result.width != 64:
+        return None
+    parameters = [param for param in fd.args if param.name]
+    if len(fn.args) != len(parameters):
+        return None
+    for arg, param in zip(fn.args, parameters):
+        if (arg.name != param.name or not isinstance(arg.type, ir.IntType)
+                or arg.type.width != 64):
+            return None
+    from pcc.frontends.python.structured_projection import ProjectionError, project_function
+    from pcc.ir.structured.cpu import emit_expression
+
+    # Admission is side-effect free. Once emission starts, a broken contract
+    # is a compiler error and cannot be retried in the partially written block.
+    try:
+        expression = project_function(fd)
+    except ProjectionError:
+        return None
+    return emit_expression(expression, host.builder, fn.args)
+
+
 def emit_return_handoff(host, slot, name: str):
     """Take a function's result out of its root, the last step before ``ret``.
 
@@ -1055,7 +1086,9 @@ class ReturnLoweringMixin:
         elif isinstance(ret_ty, ir.PointerType) and self._is_object(self.current_func_def.return_ty):
             value = self._emit_expr_keeping_object(stmt.value)
         else:
-            value = self._emit_expr(stmt.value)
+            value = _projected_return(self, fd, fn, stmt)
+            if value is None:
+                value = self._emit_expr(stmt.value)
         self._return_log("value coerce")
         if (
             self._is_valueclass_payload_type(valueclass_target_ty)

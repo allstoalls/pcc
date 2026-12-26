@@ -61,6 +61,33 @@ def test_operands_follow_evaluation_order_and_reuse_parameters():
         assert execute(function, (x, y)) == (x * x - (y - 7)) & MASK64
 
 
+def test_worker_consumes_the_same_expression_across_the_codec():
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+    from pcc.backend.self_backend_verify import verify_parsed_module
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from tests.ir_evolution import _capture, _round_trip
+
+    source = HEADER + "def f(x: pcc.i64, /, y: pcc.i64) -> pcc.i64:\n    return (x + 37) * (x - y)\n"
+    with _capture(True):
+        typed = infer_module(parse_and_lift(source, "consumer.py", "consumer"))
+        worker = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
+        assert not worker._generate_initial_module()
+        direct = worker.module.direct_indexed_module()
+        assert worker.module._direct_indexed_fallback_records == 0
+    for graph in (direct, _round_trip(direct)):
+        verify_parsed_module(graph)
+        fn = next(func for func in graph.functions if func.name == "user_consumer_f")
+        kernel = get_indexed_function_kernel(fn)
+        operations = [
+            op.data for index in range(len(kernel.block_names))
+            for op in kernel.diagnostic_block(index).instructions if op.kind == "binop"
+        ]
+        add, sub, mul = operations
+        assert [op[0] for op in operations] == ["add", "sub", "mul"]
+        assert add[3:] == ("x", "37") and sub[3:] == ("x", "y")
+        assert mul[3:] == (add[1], sub[1])
+
+
 def test_positional_only_separator_does_not_allocate_an_ssa_argument():
     fn = _project(HEADER + "def f(x: pcc.i64, /, y: pcc.i64) -> pcc.i64:\n    return y - x\n")
     assert fn.operations == (

@@ -129,6 +129,29 @@ def _power():
     return b.finish()
 
 
+def test_expression_embedding_refuses_incompatible_inputs_before_emission():
+    from pcc.ir import ir
+    from pcc.ir.structured.cpu import emit_expression
+
+    module = ir.Module("embedding")
+    i32 = ir.IntType(32)
+    fn = ir.Function(module, ir.FunctionType(i32, [i32]), name="caller")
+    b = ir.IRBuilder(fn.append_basic_block("entry"))
+    source = Builder()
+    x = source.argument("i32")
+    expression = source.finish(source.binary("mul", x, x))
+    with pytest.raises(ValueError, match="single block"):
+        emit_expression(_power(), b, [fn.args[0], fn.args[0]])
+    with pytest.raises(ValueError, match="count"):
+        emit_expression(expression, b, [])
+    with pytest.raises(ValueError, match="i32"):
+        emit_expression(expression, b, [ir.Constant(ir.IntType(64), 1)])
+    assert not b.block.instructions
+    value = emit_expression(expression, b, fn.args)
+    assert [inst.opname for inst in b.block.instructions] == ["mul"]
+    b.ret(value)
+
+
 def test_a_loop_keeps_its_edges_through_rewriting_and_lowering():
     from pcc.ir.structured.cpu import lower_cpu
     from pcc.ir.structured.interpreter import execute, execute_ir
