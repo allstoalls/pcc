@@ -569,6 +569,7 @@ def test_open_errno_native_five_gc(owner, worker_id):
     ("shared", "integration",
      "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]"),
     ("ci-contracts", "integration", EXPECTED[0]),
+    ("ci-contracts", "integration", EXPECTED[4]),
 ])
 def test_exact_linux_native_singleton_admits_inner_compile_budget(tmp_path, monkeypatch, domain, lane, node):
     from scripts import ci_validation_coverage as coverage

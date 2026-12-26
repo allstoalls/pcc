@@ -976,6 +976,12 @@ LINUX_EXTENDED_SINGLETON_TIMEOUTS = {
      "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]"): 600,
     ("ci-contracts", "integration",
      "tests/python/test_ci_weakset_owners.py::test_ci_weakset_explicit_owners[weakset_order-pcc0]"): 600,
+    # Run 51983942895 batch-004 hit 90s during the actual pcc0 driver
+    # (471531520-byte tree peak). It compiles once before six independently
+    # bounded 20s executions. Keep the 1-GiB cap, inner case deadlines and
+    # exact receipt inventory; admit enough outer time for those contracts.
+    ("ci-contracts", "integration",
+     "tests/python/test_worker_resource_plan.py::test_resource_acceptance_driver_native_five_collectors[pcc0]"): 600,
 }
 
 
