@@ -8,7 +8,12 @@ from pcc.driver.cli_shared_paths import (
     run_cache_identity,
 )
 from pcc.driver.paths import resolve_pcc_dir_from_environment
-from pcc.driver.python_program import become as _become_program, run as _run_program
+from pcc.driver.python_program import (
+    _PYTHON_ARGV0_MARKER,
+    become as _become_program,
+    run as _run_program,
+    script_command as _python_program_command,
+)
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
 from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
 from pcc.package.metadata_paths import (
@@ -25,8 +30,6 @@ from pcc.driver.cli_bootstrap_pytest import run_pcc1_pytest as _run_pcc1_pytest_
 _DEFAULT_EMIT_LL = DEFAULT_EMIT_LL
 _VALID_DIAGNOSTIC_FORMATS = DIAGNOSTIC_FORMAT_CHOICES
 _DEFAULT_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS = 300
-_PYTHON_ARGV0_MARKER = "--pcc-internal-python-argv0-v1"
-_PYTHON_LAUNCHER_MARKER = "--pcc-internal-python-argv0-v2"
 
 
 def _bootstrap_subprocess_timeout_seconds() -> int:
@@ -492,28 +495,6 @@ def _remove_bootstrap_run_tempdir(path: str) -> None:
         import shutil
 
         shutil.rmtree(path)
-
-
-def _python_program_command(
-    executable: str, execution_mode: str, logical_argv0: str, program_args
-):
-    """Build the private argv envelope consumed by ``py_set_program_args``.
-
-    A native script can run another script using sys.executable. Keep the
-    native launcher's path separate from the cache file and sys.argv[0].
-    A host invocation must never publish CPython as a reusable interpreter.
-    Direct execution of the compiled file consumes neither envelope.
-    """
-    launcher = sys.executable if sys.implementation.name == "pcc" else ""
-    if launcher:
-        command = [executable, _PYTHON_LAUNCHER_MARKER, execution_mode, launcher, logical_argv0]
-    else:
-        command = [executable, _PYTHON_ARGV0_MARKER, execution_mode, logical_argv0]
-    i = 0
-    while i < len(program_args):
-        command.append(program_args[i])
-        i += 1
-    return command
 
 
 def _read_python_stdin_source() -> str:

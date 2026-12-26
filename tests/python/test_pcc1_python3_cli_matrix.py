@@ -198,10 +198,11 @@ def test_runtime_strips_private_logical_argv_envelope(tmp_path, pcc_runtime_arch
 
 def test_native_launcher_name_is_distinct_from_image_and_script(monkeypatch):
     from types import SimpleNamespace
-    import pcc.driver.cli_bootstrap as cli
+    from pcc.driver import cli_bootstrap as cli, cli_core, python_program
 
+    assert cli._python_program_command is cli_core._python_program_command is python_program.script_command
     runner = SimpleNamespace(implementation=SimpleNamespace(name="pcc"), executable="/bin/pcc1")
-    monkeypatch.setattr(cli, "sys", runner)
+    monkeypatch.setattr(python_program, "sys", runner)
     for mode in ("command", "stdin", "script", "module=tool"):
         assert cli._python_program_command("/cache/app", mode, "a.py", ["x"]) == [
             "/cache/app", "--pcc-internal-python-argv0-v2", mode, "/bin/pcc1", "a.py", "x",

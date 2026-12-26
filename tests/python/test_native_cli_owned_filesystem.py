@@ -120,7 +120,23 @@ def test_run_cache_observes_importable_build_directory(native_cli, tmp_path):
     assert set(cache.rglob("entry")) == products
 
 
-def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path):
+def test_unsupported_emit_requests_do_not_launch_a_python_program(native_cli, tmp_path):
+    compiler, env, _scratch, cache = native_cli
+    source = tmp_path / "entry.py"
+    source.write_text("def main(): print('unexpected run')\nmain()\n")
+    for flag in ("--emit-obj", "--emit-asm", "--emit-shared"):
+        output = tmp_path / "artifact"
+        result = subprocess.run(
+            [str(compiler), flag, str(output), str(source)],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 1 and not result.stdout
+        assert flag in result.stderr and "Python inputs" in result.stderr
+        assert not output.exists() and not list(cache.rglob("entry"))
+
+
+@pytest.mark.parametrize("flags", [[], ["--no-cache"]], ids=["ordinary", "full"])
+def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path, flags):
     """https://docs.python.org/3.15/library/sys.html#sys.executable"""
     from scripts.verify_nolibpython import check_native_linkage
 
@@ -148,7 +164,7 @@ def test_script_can_use_the_native_interpreter_again(native_cli, tmp_path):
     for _ in range(2):
         # Passing -c to the cached image by mistake takes the other branch
         # in main. It must never recursively start the test program.
-        assert _run(native_cli, [str(source), "run child"]) == expected
+        assert _run(native_cli, [*flags, str(source), "run child"]) == expected
 
     # Launching the very same file outside the runner has no interpreter.
     image, = [entry for entry in cache.rglob("*") if entry.is_file()]

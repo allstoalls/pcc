@@ -9,7 +9,11 @@ from pcc.driver.cli_contract import (
     IR_SCAFFOLD_CHOICES,
     cli_input_path,
 )
-from pcc.driver.python_program import become as _become_program, run as _run_program
+from pcc.driver.python_program import (
+    become as _become_program,
+    run as _run_program,
+    script_command as _python_program_command,
+)
 from pcc.package.environment import apply_locked_environment_resource_defaults, environment_info_json, environment_info_text, package_site_roots
 
 _PASS_DISABLE_ENV = "PCC_DISABLE_PASSES"
@@ -964,7 +968,29 @@ def _execute_python_path(
     link_args,
     verbose,
     prog_args,
+    freestanding_libc,
+    emit_obj,
+    emit_asm,
+    emit_shared,
 ):
+    # A request to emit an artifact must never fall through to running
+    # the source. Keep this check shared by both full CLI entry points.
+    unsupported = ""
+    if freestanding_libc:
+        unsupported = "--freestanding-libc"
+    elif emit_obj is not None:
+        unsupported = "--emit-obj"
+    elif emit_asm is not None:
+        unsupported = "--emit-asm"
+    elif emit_shared is not None:
+        unsupported = "--emit-shared"
+    if unsupported:
+        detail = " is only valid for C inputs" if freestanding_libc else " is unsupported for Python inputs"
+        _write_text("Error: " + unsupported + detail, err=True)
+        return 1
+    if not os.path.isfile(path):
+        _write_text("Error: input file not found: " + path, err=True)
+        return 1
     from pcc.frontends.python.pipeline import PyPipelineError, compile_python
     from pcc.diagnostics.compile_observability import ObservabilityOptions, ObservedCompileError, observed_compile
 
@@ -1060,7 +1086,7 @@ def _execute_python_path(
     )
     if cache_path and os.path.isfile(cache_path):
         try:
-            return _become_program([cache_path] + _copy_seq(prog_args))
+            return _become_program(_python_program_command(cache_path, "script", src_path, prog_args))
         except OSError as exc:
             _write_text(f"Error running cached exe: {exc}", err=True)
             return 1
@@ -1092,7 +1118,7 @@ def _execute_python_path(
         except OSError:
             cache_path = exe_path
         try:
-            return _become_program([cache_path] + _copy_seq(prog_args))
+            return _become_program(_python_program_command(cache_path, "script", src_path, prog_args))
         except OSError as exc:
             _write_text(f"Error running exe: {exc}", err=True)
             return 1
@@ -1113,7 +1139,7 @@ def _execute_python_path(
             _write_text("Error: " + str(exc), err=True)
             return 1
         try:
-            return _run_program([exe_path] + _copy_seq(prog_args))
+            return _run_program(_python_program_command(exe_path, "script", src_path, prog_args))
         except OSError as exc:
             _write_text(f"Error running exe: {exc}", err=True)
             return 1
@@ -1170,13 +1196,6 @@ def execute_cli(
         return 1
 
     if isinstance(path, str) and path.endswith(".py"):
-        if freestanding_libc or emit_shared:
-            _write_text(
-                "Error: " + ("--freestanding-libc" if freestanding_libc else "--emit-shared")
-                + " is only valid for C inputs",
-                err=True,
-            )
-            return 1
         return _execute_python_path(
             path=path,
             emit_llvm=emit_llvm,
@@ -1189,6 +1208,10 @@ def execute_cli(
             link_args=link_args,
             verbose=verbose,
             prog_args=prog_args,
+            freestanding_libc=freestanding_libc,
+            emit_obj=emit_obj,
+            emit_asm=emit_asm,
+            emit_shared=emit_shared,
         )
 
     if emit_llvm == _DEFAULT_EMIT_LL:
@@ -1559,172 +1582,15 @@ def _cli_main_impl(argv=None) -> int:
         from pcc.driver.cli_java_program import compile_java_program
         return compile_java_program(path, output_path, lambda text: _write_text(text, err=True))
     if path.endswith(".py"):
-        if freestanding_libc_raw:
-            _write_text(
-                "Error: --freestanding-libc is only valid for C inputs",
-                err=True,
-            )
-            return 1
-        if not os.path.isfile(path):
-            _write_text("Error: input file not found: " + path, err=True)
-            return 1
         apply_locked_environment_resource_defaults()
-        _seed_package_site_for_python_entry(path)
-        from pcc.frontends.python.pipeline import PyPipelineError, compile_python
-        from pcc.diagnostics.compile_observability import ObservabilityOptions, ObservedCompileError, observed_compile
-
-        object_inputs, forwarded_link_args = _python_link_input_groups(backend_raw, link_args_raw)
-
-        def _observed_compile(
-            compile_input,
-            compile_output,
-            compile_verbose,
-            compile_emit_llvm_only,
-            compile_python_library,
-            compile_ir_scaffold_mode,
-            compile_backend,
-            compile_gpu_backend,
-        ):
-            opts = ObservabilityOptions(
-                diagnostic_format=os.getenv("PCC_DIAGNOSTIC_FORMAT", "text"),
-                profile_json=os.getenv("PCC_PROFILE_JSON") or None,
-                explain_fallback=os.getenv("PCC_EXPLAIN_FALLBACK") == "1",
-                phase="python-frontend",
-                entry="pcc.driver.cli_core",
-            )
-            try:
-                return observed_compile(
-                    compile_python,
-                    compile_input,
-                    compile_output,
-                    options=opts,
-                    metadata={"entry": "cli_core"},
-                    _python_pipeline=True,
-                    verbose=compile_verbose,
-                    emit_llvm_only=compile_emit_llvm_only,
-                    python_library=compile_python_library,
-                    ir_scaffold_mode=compile_ir_scaffold_mode,
-                    backend=compile_backend,
-                    gpu_backend=compile_gpu_backend,
-                    target_triple=target_triple_raw,
-                    link_args=tuple(forwarded_link_args),
-                    object_inputs=tuple(object_inputs),
-                )
-            except ObservedCompileError as exc:
-                raise PyPipelineError(exc.formatted) from exc
-
-        emit_ll_only = emit_llvm is not None
-        if emit_ll_only:
-            if emit_llvm == _DEFAULT_EMIT_LL:
-                stem = path[:-3]
-                ll_out = output_path if output_path else stem + ".ll"
-            else:
-                ll_out = output_path if output_path else emit_llvm
-            try:
-                _observed_compile(
-                    path,
-                    ll_out,
-                    verbose,
-                    True,
-                    bool(python_library_raw),
-                    ir_scaffold_raw,
-                    backend_raw,
-                    gpu_backend_raw,
-                )
-            except PyPipelineError as exc:
-                _write_text("Error: " + str(exc), err=True)
-                return 1
-            return 0
-
-        if output_path:
-            try:
-                _observed_compile(
-                    path,
-                    output_path,
-                    verbose,
-                    False,
-                    bool(python_library_raw),
-                    ir_scaffold_raw,
-                    backend_raw,
-                    gpu_backend_raw,
-                )
-            except PyPipelineError as exc:
-                _write_text("Error: " + str(exc), err=True)
-                return 1
-            return 0
-
-        import tempfile as _tmp
-
-        cache_path = _python_run_cache_path(
-            path,
-            python_library=bool(python_library_raw),
-            ir_scaffold=ir_scaffold_raw,
-            backend=backend_raw,
-            gpu_backend=gpu_backend_raw,
-            link_args=link_args_raw,
-            target_triple=target_triple_raw,
+        return _execute_python_path(
+            path=path, emit_llvm=emit_llvm, output_path=output_path,
+            target_triple=target_triple_raw, backend=backend_raw,
+            python_library=bool(python_library_raw), ir_scaffold=ir_scaffold_raw,
+            gpu_backend=gpu_backend_raw, link_args=link_args_raw, verbose=verbose,
+            prog_args=prog_args, freestanding_libc=freestanding_libc_raw,
+            emit_obj=emit_obj_raw, emit_asm=emit_asm_raw, emit_shared=emit_shared_raw,
         )
-        if cache_path and os.path.isfile(cache_path):
-            try:
-                return _become_program([cache_path] + _copy_seq(prog_args))
-            except OSError as exc:
-                _write_text(f"Error running cached exe: {exc}", err=True)
-                return 1
-
-        if cache_path:
-            cache_dir = os.path.dirname(cache_path)
-            try:
-                os.makedirs(cache_dir, exist_ok=True)
-            except OSError:
-                cache_path = None
-
-        if cache_path:
-            exe_path = cache_path + ".tmp." + str(os.getpid())
-            try:
-                _observed_compile(
-                    path,
-                    exe_path,
-                    verbose,
-                    False,
-                    bool(python_library_raw),
-                    ir_scaffold_raw,
-                    backend_raw,
-                    gpu_backend_raw,
-                )
-            except PyPipelineError as exc:
-                _write_text("Error: " + str(exc), err=True)
-                return 1
-            try:
-                os.replace(exe_path, cache_path)
-            except OSError:
-                cache_path = exe_path
-            try:
-                return _become_program([cache_path] + _copy_seq(prog_args))
-            except OSError as exc:
-                _write_text(f"Error running exe: {exc}", err=True)
-                return 1
-
-        with _tmp.TemporaryDirectory(prefix="pcc_py_run_") as td:
-            exe_path = os.path.join(td, os.path.basename(path)[:-3] or "pcc_run")
-            try:
-                _observed_compile(
-                    path,
-                    exe_path,
-                    verbose,
-                    False,
-                    bool(python_library_raw),
-                    ir_scaffold_raw,
-                    backend_raw,
-                    gpu_backend_raw,
-                )
-            except PyPipelineError as exc:
-                _write_text("Error: " + str(exc), err=True)
-                return 1
-            try:
-                return _run_program([exe_path] + _copy_seq(prog_args))
-            except OSError as exc:
-                _write_text(f"Error running exe: {exc}", err=True)
-                return 1
 
     enabled_passes = _normalize_cli_text_seq(enabled_passes_raw)
     disabled_passes = _normalize_cli_text_seq(disabled_passes_raw)

@@ -621,3 +621,59 @@ def test_bootstrap_cli_pytest_mode_does_not_run_failed_compile(
           "--ir-scaffold=on"], True, 7),
     ]
     assert "0 pcc1 pytest file(s) passed, 1 failed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("route", ["bootstrap", "full", "execute"])
+@pytest.mark.parametrize("cached", [True, False])
+def test_full_driver_retains_logical_script_arguments(tmp_path, monkeypatch, route, cached):
+    from pcc.driver import cli_bootstrap, cli_core
+    from pcc.frontends.python import pipeline
+
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("PCC_DISABLE_PY_RUN_CACHE", "" if cached else "1")
+    source = tmp_path / "sample with spaces.py"
+    source.write_text("def main(): return 42\nprint(main())\n")
+    compiled = []
+    ran = []
+
+    def compile_script(src, out, **_options):
+        compiled.append(src)
+        Path(out).write_text("built")
+
+    def launch(argv):
+        assert Path(argv[0]).read_text() == "built"
+        ran.append(argv[1:])
+        return 0
+
+    monkeypatch.setattr(pipeline, "compile_python", compile_script)
+    monkeypatch.setattr(cli_core, "_become_program", launch)
+    monkeypatch.setattr(cli_core, "_run_program", launch)
+    args = ["a b", "--pass", "汉字"]
+    for _ in range(2):
+        if route == "execute":
+            status = cli_core.execute_cli(path=str(source), prog_args=args)
+        else:
+            entry = cli_bootstrap.bootstrap_cli_main if route == "bootstrap" else cli_core.cli_main
+            status = entry(["--no-cache", str(source), "--", *args])
+        assert status == 0
+    assert compiled == [str(source)] * (1 if cached else 2)
+    assert ran == [["--pcc-internal-python-argv0-v1", "script", str(source), *args]] * 2
+
+
+@pytest.mark.parametrize("flag", ["--emit-obj", "--emit-asm", "--emit-shared"])
+@pytest.mark.parametrize("route", ["command", "execute"])
+def test_unsupported_emission_never_executes_the_script(tmp_path, monkeypatch, capsys, flag, route):
+    from pcc.driver import cli_core
+
+    source = tmp_path / "program.py"
+    source.write_text("raise AssertionError('unexpected run')\n")
+    output = tmp_path / "output"
+    monkeypatch.setattr(cli_core, "_run_program", lambda argv: pytest.fail("executed the script"))
+    monkeypatch.setattr(cli_core, "_python_run_cache_path", lambda *a, **kw: pytest.fail("ran the script"))
+    if route == "command":
+        status = cli_core.cli_main([flag, str(output), str(source)])
+    else:
+        status = cli_core.execute_cli(path=str(source), **{flag[2:].replace("-", "_"): str(output)})
+    assert status == 1 and flag in capsys.readouterr().err
+    assert not output.exists()

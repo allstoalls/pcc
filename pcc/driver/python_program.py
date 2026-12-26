@@ -8,6 +8,28 @@ import os
 import sys
 
 _PASSED_ON = ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGUSR1", "SIGUSR2")
+_PYTHON_ARGV0_MARKER = "--pcc-internal-python-argv0-v1"
+_PYTHON_LAUNCHER_MARKER = "--pcc-internal-python-argv0-v2"
+
+
+def script_command(executable: str, execution_mode: str, logical_argv0: str, program_args):
+    """Build the private argv envelope consumed by ``py_set_program_args``.
+
+    A native script can run another script using sys.executable. Keep the
+    native launcher's path separate from the cache file and sys.argv[0].
+    A host invocation must never publish CPython as a reusable interpreter.
+    Direct execution of the compiled file consumes neither envelope.
+    """
+    launcher = sys.executable if sys.implementation.name == "pcc" else ""
+    if launcher:
+        command = [executable, _PYTHON_LAUNCHER_MARKER, execution_mode, launcher, logical_argv0]
+    else:
+        command = [executable, _PYTHON_ARGV0_MARKER, execution_mode, logical_argv0]
+    i = 0
+    while i < len(program_args):
+        command.append(program_args[i])
+        i += 1
+    return command
 
 
 def become(command) -> int:
