@@ -84,11 +84,11 @@ def test_exact_memory_thresholds_and_explicit_budget_priority(monkeypatch, tmp_p
     monkeypatch.setattr(workers, "sys", SimpleNamespace(
         platform="darwin", implementation=SimpleNamespace(name="pcc")))
     monkeypatch.delenv(workers.WORKER_TREE_BUDGET_ENV, raising=False)
-    for observed, width, light, overlap in (
-        (-78, 2, 2, False), (0, 2, 2, False),
-        (10 * gib - 1, 2, 10, False), (10 * gib, 3, 10, False),
-        (25 * gib - 1, 7, 10, False), (25 * gib, 8, 10, True),
-        (80 * gib, 10, 10, True),
+    for observed, width, light in (
+        (-78, 2, 2), (0, 2, 2),
+        (10 * gib - 1, 2, 10), (10 * gib, 3, 10),
+        (13 * gib - 1, 3, 10), (13 * gib, 4, 10),
+        (25 * gib - 1, 4, 10), (25 * gib, 4, 10), (80 * gib, 4, 10),
     ):
         def observe(*args):
             assert args == (1080, 0, 0, 0, 0, 0, 0)
@@ -97,7 +97,9 @@ def test_exact_memory_thresholds_and_explicit_budget_priority(monkeypatch, tmp_p
         assert workers.compiled_native_auto_jobs(10) == width
         assert workers.compiled_native_export_jobs(10) == light
         assert workers.compiled_native_summary_jobs(10) == light
-        assert workers.unguarded_codegen_overlaps(4) is overlap
+        assert workers.compiled_native_auto_jobs(3) == min(3, width)
+        assert not workers.unguarded_codegen_overlaps(width)
+        assert not workers.unguarded_codegen_overlaps(2)
         assert workers.compiled_native_auto_jobs(1) == 1
 
     def forbidden(*args):
@@ -109,6 +111,23 @@ def test_exact_memory_thresholds_and_explicit_budget_priority(monkeypatch, tmp_p
     assert workers.compiled_native_auto_jobs(10) == 1
     assert workers.compiled_native_export_jobs(10) == 2
     assert workers.free_memory_bytes(str(tmp_path / "absent")) == 0
+
+
+def test_ordinary_darwin_codegen_bounds_only_regular_workers(monkeypatch):
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
+
+    monkeypatch.setattr(workers, "sys", SimpleNamespace(
+        platform="darwin", implementation=SimpleNamespace(name="pcc")))
+    monkeypatch.setattr(workers, "_native_posix_call", lambda *args: 80 * 1024**3)
+    monkeypatch.delenv(workers.WORKER_TREE_BUDGET_ENV, raising=False)
+    width = parallel._codegen_safe_worker_jobs(10, True, 8, "")
+    assert width == 4
+    assert parallel._serial_codegen_prefix_count(2, True, width) == 2
+    assert parallel._codegen_safe_worker_jobs(10, False, 8, "") == 10
+    monkeypatch.setenv(workers.WORKER_TREE_BUDGET_ENV, str(16 * 1024**3))
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", "/guard")
+    assert parallel._codegen_safe_worker_jobs(10, True, 8, "") == 10
+    assert parallel._serial_codegen_prefix_count(2, True, 10) == 0
 
 
 @pytest.mark.integration
@@ -141,6 +160,6 @@ main()
     memory, codegen, exports = map(int, result.stdout.split())
     assert 0 < memory <= os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGESIZE")
     assert memory % os.sysconf("SC_PAGESIZE") == 0
-    assert 2 <= codegen <= exports <= 10
+    assert 2 <= codegen <= 4 and codegen <= exports <= 10
     if memory > 12 * 1024**3:
         assert codegen >= 3 and exports == 10

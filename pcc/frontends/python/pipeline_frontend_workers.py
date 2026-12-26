@@ -90,6 +90,12 @@ COMPILED_SUMMARY_AUTO_CAP = 10
 # modules of the compiler included, peaked at 1.31 GB (pcc.frontends.python.
 # codegen.class_gen, 459 KB of source).
 COMPILED_CODEGEN_WORKER_PEAK_BYTES = 1610612736
+# Ordinary Darwin builds do not have a process-tree guard. In a cold
+# Cython build we sampled up to 0.90 GB per regular codegen worker
+# and 0.68 GB in the coordinator. Four at those sizes would stay under
+# the 4.47 GB link peak. Eight reached 5.03 GB together. These are
+# estimates for admission, not limits on a worker's actual memory.
+DARWIN_CODEGEN_WORKER_CAP = 4
 
 
 class FrontendWorkerContractError(ValueError):
@@ -278,24 +284,21 @@ def unguarded_native_jobs(jobs: int, worker_peak_bytes: int, hard_cap: int) -> i
 def unguarded_codegen_overlaps(jobs: int) -> bool:
     """Whether an ordinary run's largest modules can share the pool of the
     others. Where free memory gives only the old width they run alone first."""
-    free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
-    peak = COMPILED_CODEGEN_WORKER_PEAK_BYTES
     if sys.platform == "darwin" and sys.implementation.name == "pcc":
-        # Large application modules can exceed the Linux compiler's peak.
-        # Keep the oversized prefix serial unless the whole pool fits the
-        # existing 6 GiB per large worker bound.
-        peak = 2 * COMPILED_SAFE_WORKER_PEAK_BYTES
-    return free >= max(SOURCE_WORKER_AUTO_SAFE_JOBS, int(jobs)) * peak
+        # One oversized application module reached 3.24 GB. Keep the
+        # existing serial prefix even on an otherwise idle machine.
+        return False
+    free = free_memory_bytes() - WORKER_COORDINATOR_RESERVE_BYTES
+    return free >= max(SOURCE_WORKER_AUTO_SAFE_JOBS, int(jobs)) * COMPILED_CODEGEN_WORKER_PEAK_BYTES
 
 
 def compiled_native_auto_jobs(jobs: int) -> int:
     """Bound an automatic compiled-worker lane by its memory contract."""
     budget = worker_tree_budget_bytes(os.environ.get(WORKER_TREE_BUDGET_ENV, ""))
     if budget <= 0:
-        peak = COMPILED_CODEGEN_WORKER_PEAK_BYTES
         if sys.platform == "darwin" and sys.implementation.name == "pcc":
-            peak = COMPILED_SAFE_WORKER_PEAK_BYTES
-        return unguarded_native_jobs(jobs, peak, HOST_SOURCE_WORKER_AUTO_CAP)
+            return unguarded_native_jobs(jobs, COMPILED_SAFE_WORKER_PEAK_BYTES, DARWIN_CODEGEN_WORKER_CAP)
+        return unguarded_native_jobs(jobs, COMPILED_CODEGEN_WORKER_PEAK_BYTES, HOST_SOURCE_WORKER_AUTO_CAP)
     reserve = _resident_coordinator_reserve(WORKER_COORDINATOR_RESERVE_BYTES, _coordinator_rss_bytes())
     return _phase_budget_jobs(
         jobs, budget, COMPILED_SAFE_WORKER_PEAK_BYTES,
