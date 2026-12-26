@@ -1459,23 +1459,22 @@ References, `this`, template instances, virtual dispatch and cleanup then lower
 to the existing C AST/IR/backend. They must not be implemented by deleting
 tokens or borrowing Python garbage collection semantics.
 
-### NumPy sources that do not compile
+### NumPy scalar compilation
 
-Six of the 27 C++ compile steps of NumPy 2.4.4 fail on macOS arm64
-([census](../scripts/numpy_compile_census.py)), all for one reason: the five
-`dispatch.cpp` steps that use Highway, and its own `abort.cc`, stop at
-`#error "Unsupported compiler"` in `detect_compiler_arch.h`, because Highway
-requires a compiler that it recognizes. All six compile when the build defines
-the macros of a recognized compiler.
+At `d61341660` on macOS arm64, host pcc0 compiled all 27 C++ steps of
+NumPy 2.4.4 in the [scalar census](../scripts/numpy_compile_census.py).
+The five Highway dispatch units and `abort.cc` pass the original compiler
+check without user definitions. The C++ frontend identifies itself with
+`__PCC_CXX__`. On Darwin arm64 and Linux x86-64 and arm64 it advertises GNU
+extension level 4.2.0. [Builtin queries](../tests/cpp/test_cpp_extension_queries.py)
+use the parser's operation names and target ABI. The C language mode does
+not acquire the C++ compatibility definitions.
 
-All 27 steps also compile when the build defines the identity macros of Clang 16
-(`__GNUC__`, `__clang__` and their versions) and `HWY_NEON_HAVE_F16C=0`. This
-identity selects other code in NumPy's own headers: attributes after parameters
-and declarators, `__builtin_popcountll` and compiler branches such as the
-`BitScanReverse` one described below. Without the last macro the six Highway
-units stop in `base.h` at `hwy::float16_t`, which needs implicit conversion
-functions, constexpr constructors of floating members and `decltype` in the
-default arguments of templates. pcc does not define these macros itself.
+Highway's function objects call dependent functions such as `Add(a, b)`.
+Their [member templates](../tests/cpp/test_cpp_member_function_template_instances.py)
+now retain an empty definition-time overload set and perform argument-dependent
+lookup at instantiation. This covers the scalar build. SIMD targets and the
+execution of these algorithms require independent checks.
 
 `_pocketfft_umath.cpp` compiles. A program that runs its transforms of 37 lengths
 up to 2310 in each floating type returns the same bits as with another compiler
@@ -1510,8 +1509,7 @@ check all 154 macros against the target integer types, including Darwin's
 different `int64_t` and `intmax_t` spellings. A Darwin program formats and
 scans 64-bit values with libSystem. The declarations alone do not supply
 freestanding implementations. The C spelling `<time.h>` now shares the
-Darwin and Linux declarations of `<ctime>`. The Highway compiler check
-still blocks the unmodified build.
+Darwin and Linux declarations of `<ctime>`.
 
 The [GNU memory builtin tests](../tests/cpp/test_cpp_memory_builtins.py)
 cover `__builtin_memcpy`, `__builtin_memmove`, `__builtin_memset` and
@@ -1599,12 +1597,9 @@ three clocks of C++17, and the coarse durations and `sys_time` of C++20
 the time that a Mac sleeps. Calendars, time zones, formatting, stream output and the other clocks of C++20 are
 missing. `<ctime>` also declares the POSIX functions of its C library.
 
-The six original translation units now reach the compiler check at
-[`detect_compiler_arch.h`](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151).
-Repeat with `--only abort.cc`. Keep the original compiler check active.
-
-A probe answers that check with Highway's own overrides,
-`-DHWY_COMPILER_CLANG=1600 -DHWY_NEON_HAVE_F16C=0`, to find what follows it. On
+Earlier EMU128 measurements used Highway overrides
+`-DHWY_COMPILER_CLANG=1600 -DHWY_NEON_HAVE_F16C=0` to probe beyond the
+[compiler check](../projects/numpy-2.4.4/numpy/_core/src/highway/hwy/detect_compiler_arch.h#L147-L151). On
 macOS arm64 host pcc0 then compiles the unmodified sources of the three
 mathematical units (`loops_trigonometric`, `loops_hyperbolic` and `loops_logical`)
 for Highway's EMU128 target. Their loops gave the results of the reference
@@ -1618,9 +1613,9 @@ the results are those of the reference compiler's EMU128 build. One change was
 needed for `half`: `npysort/quicksort.hpp` uses `np::BitScanReverse`, whose
 32-bit overload in `common/utils.hpp` has a template parameter that no call can
 deduce. The generic 64-bit version then calls itself without end. Compilers
-that define `__GNUC__`, `__clang__` or `_MSC_VER` never reach that version. pcc
-defines none of them, so the unmodified unit crashes when it sorts `half`. The
-driver used a copy that calls `BitScanReverse<int>`.
+that define `__GNUC__`, `__clang__` or `_MSC_VER` never reach that version. That
+probe predated the GNU compatibility definitions. The driver used a copy
+that calls `BitScanReverse<int>`. The current scalar build uses the original file.
 
 ## Evidence and reference discipline
 

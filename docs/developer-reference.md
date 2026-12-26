@@ -462,9 +462,9 @@ Omit `--only` for a full census. A successful replay measures generation and
 object emission separately from the extension link, import and upstream tests.
 
 `--define NAME=VALUE` defines a macro in every unit and can be repeated. Use it
-for macros that NumPy's sources let a build override, such as those of
-[Highway's compiler check](cpp-frontend.md#numpy-sources-that-do-not-compile).
-`census.json` lists them, so a count with them is told from one without.
+for diagnostic probes only. The [scalar census](cpp-frontend.md#numpy-scalar-compilation)
+keeps the original Highway compiler check and uses no extra definitions.
+`census.json` records overrides, source hashes and object hashes.
 
 On macOS arm64, add `--link-runtime /path/to/libpy_runtime_pcc_py.a` to the
 full command to link every extension module separately.
@@ -599,18 +599,23 @@ Six C++ steps still failed Highway's compiler check and `unique.cpp`
 still required `<unordered_map>`. Both compilers now reach
 `throw std::bad_alloc()` at `pocketfft_hdronly.h:174`.
 
-The remaining work follows these checks in order.
+At `d61341660` on macOS arm64, host pcc0 compiled all 177 scalar steps
+of NumPy 2.4.4 with the existing generated files, `--cython-limited-api 0x030e0000`
+and `--link-runtime`. All 19 extensions linked. The 136 inputs to
+`_multiarray_umath` left no unresolved archive names or unavailable imports.
+Its loadable image uses 353 PCC C API symbols and 22 Accelerate imports.
+The host and native compiler processes run without external programs on PATH.
+The [application gate](../tests/integration/numpy_native_import.py) uses the
+census site's own generated Python sources and checks the linked image hashes.
+The [behavior reference](../tests/integration/numpy_behavior.json) preserves
+the 99 stdout lines of [this program](../tests/integration/numpy_behavior.py)
+under CPython 3.14.7 with the macOS arm64 NumPy 2.4.4 wheel. Repeat the
+program without arguments in an isolated reference environment. Store each
+stdout line as a JSON string, including trailing spaces.
 
-1. Compile [`unique.cpp` and the FFT extension](cpp-frontend.md#numpy-sources-that-do-not-compile).
-   The six Highway units compile once its compiler check passes. Decide how
-   pcc answers that check.
-   Count all C and C++ steps in the same build. Report Cython generation
-   separately and count each generated object's compilation once.
-2. Link the updated extension, check its imports and exercise warnings and mutexes.
-3. Generate the Cython sources from the original inputs and run the stock Meson build.
-4. Repeat the generators and compilation with a matching Stage1 compiler.
-   Test each compiler's loadable extensions and run NumPy's own tests on
-   each independently built package.
+Qualify native pcc1 object emission and linking separately. Run the application
+checks with `PCC_NUMPY_SITE=<out>/site` on each build. Repeat with fresh
+Cython and Meson outputs, then run NumPy's own tests on each package.
 
 At `fd4ce8479`, the owned linker had 129 of Meson's 136 objects for
 `_multiarray_umath` on macOS arm64. The other successful core object belongs

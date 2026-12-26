@@ -1,9 +1,10 @@
 """Compare a program over NumPy's main areas with its CPython output.
 
-``numpy_behavior.txt`` is the output of ``numpy_behavior.py`` under CPython
-3.14 with the NumPy 2.4.4 wheel. The site must hold every
-extension module of the package; ``PCC_NUMPY_SITE`` selects it.
+``numpy_behavior.json`` holds every stdout line of ``numpy_behavior.py`` under
+CPython 3.14.7 with the NumPy 2.4.4 macOS arm64 wheel. JSON preserves the
+trailing space in the broadcasting error. PCC_NUMPY_SITE selects the site.
 """
+import json
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,6 @@ MODULES = (("fft", "_pocketfft_umath"), ("random", "mtrand"), ("random", "_gener
 @pytest.mark.parametrize("compiler", ["pcc0", "pcc1"])
 def test_numpy_areas_match_cpython(tmp_path, compiler):
     here = Path(__file__).parent
+    expected = json.loads((here / "numpy_behavior.json").read_text(encoding="utf-8"))
     check_numpy_program(tmp_path, compiler, (here / "numpy_behavior.py").read_text(),
-                        (here / "numpy_behavior.txt").read_text().removesuffix("\n"),
-                        modules=MODULES, compile_timeout=3600)
+                        "\n".join(expected), modules=MODULES, compile_timeout=3600)

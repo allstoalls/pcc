@@ -5,6 +5,8 @@ source is covered separately by the package gate.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 
@@ -28,6 +30,27 @@ def _extension(site: Path, package: str, module: str) -> Path:
     return extension
 
 
+def _configured_sources(site: Path, root: Path, extensions: tuple[Path, ...]) -> Path:
+    """Keep a census site with its own generated sources and exact linked images."""
+    receipt = site.parent / "census.json"
+    if not receipt.exists():
+        # The standalone loader gate also accepts an installed package site.
+        return root / "build" / "pcc-package" / "meson-build"
+    report = json.loads(receipt.read_text(encoding="utf-8"))
+    assert report["numpy"] == root.name, receipt
+    for extension in extensions:
+        rel = extension.relative_to(site.resolve())
+        matches = [link for path, link in report["links"].items()
+                   if Path(path).parent == rel.parent
+                   and Path(path).name.split(".")[0] == rel.name.split(".")[0]]
+        assert len(matches) == 1, rel
+        link = matches[0]
+        assert link["status"] == "linked" and link["defines_init"] and not link["missing"], rel
+        assert not link["archive_unresolved"] and not link["unavailable_imports"], rel
+        assert hashlib.sha256(extension.read_bytes()).hexdigest() == link["image_sha256"], rel
+    return site.parent / "generated"
+
+
 def check_numpy_program(
     tmp_path: Path, compiler: str, source: str, expected: str, *,
     modules: tuple[tuple[str, str], ...] = (), compile_timeout: int = 600,
@@ -36,11 +59,11 @@ def check_numpy_program(
     # scripts/numpy_compile_census.py --link-runtime writes.
     site = Path(os.environ.get("PCC_NUMPY_SITE") or REPO / "build" / "head-truth" / "numpy-core" / "site")
     root = REPO / "projects" / "numpy-2.4.4"
-    meson = root / "build" / "pcc-package" / "meson-build"
     extensions = tuple(
         _extension(site, package, module)
         for package, module in (("_core", "_multiarray_umath"), ("linalg", "_umath_linalg"), *modules)
     )
+    meson = _configured_sources(site, root, extensions)
     for path in (root / "numpy" / "__init__.py", meson / "numpy" / "__config__.py"):
         assert path.is_file(), path
     assert compiler in ("pcc0", "pcc1")

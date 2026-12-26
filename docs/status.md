@@ -120,10 +120,15 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    With the same compilers at `9d3418272`, both runs emitted 169/177 scalar
    objects, including 113/113 C and 17/24 C++ in `_core`. All 169 pairs matched
    byte for byte, including all 15 pairs that differed at `8b4a33783`.
-   The [owned link check](developer-reference.md#numpy-and-other-packages)
-   resolved all 22 Accelerate imports. It still lacks 7 of 136 inputs and 20 symbols.
-   The [C++ checks](cpp-frontend.md#numpy-sources-that-do-not-compile) now reach Highway's compiler check.
-   Rerun [#214](https://github.com/allstoalls/pcc/issues/214) with `--link-runtime` for both compilers.
+   At `d61341660`, macOS arm64 pcc0 produced **177/177** scalar objects
+   and [linked all 19 extensions](developer-reference.md#numpy-and-other-packages)
+   with existing generated inputs. The core used all 136 objects with zero
+   unresolved symbols. [C++ coverage](cpp-frontend.md#numpy-scalar-compilation)
+   includes the original Highway compiler check without manual definitions.
+   Repeat [#214](https://github.com/allstoalls/pcc/issues/214) with current pcc1.
+   [Native linking](https://github.com/allstoalls/pcc/issues/239) and the
+   [application comparison](../tests/integration/test_numpy_behavior_gate.py)
+   must use the same compiler's outputs.
    On Linux x86-64, Stage1 [compiled unchanged `alloc.c`](https://github.com/allstoalls/pcc/actions/runs/49109097974) at `5c2884209`.
    Host pcc [compiles `halffloat.cpp`](https://github.com/allstoalls/pcc/actions/runs/51754916067) at `e29b75987`. The runtime has the float and `long double`
    [complex functions](../tests/c/test_owned_linux_x87_complex.py) that NumPy needs on Linux x86-64. Stage1 has yet to compile `halffloat.cpp` [#217](https://github.com/allstoalls/pcc/issues/217).

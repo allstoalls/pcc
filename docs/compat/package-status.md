@@ -5,6 +5,12 @@ measured results behind that table and the rules for claiming support.
 
 ## NumPy build progress
 
+At `d61341660`, host pcc0 compiled all 177 scalar units on macOS arm64.
+The [link check](../developer-reference.md#numpy-and-other-packages) produced
+all 19 extensions, including the core from all 136 inputs. This run used
+Meson's existing generated files. Independent native pcc1 linking, loading,
+generation from source and the upstream tests are separate requirements.
+
 On macOS arm64, both compilers at `b967a4097` built native programs that
 imported NumPy 2.4.4, added a scalar to an array and fitted a quadratic.
 Their output matched CPython. Neither program loaded libpython. Both used
@@ -43,9 +49,8 @@ The C++ files that compiled in the scalar count include `halffloat.cpp`, `clip.c
 `npy_hashtable.cpp`, `selection.cpp`, `binsearch.cpp`, `umath_linalg.cpp` and
 the quicksort, mergesort, timsort, heapsort and radixsort sources. Each gave the
 same results as an Apple clang build of the same file, without fused
-multiply-add for `umath_linalg.cpp`. Of the [eight remaining C++ steps](../cpp-frontend.md#numpy-sources-that-do-not-compile),
-six use Highway. The others need hash containers, C++ exceptions and
-additional standard library support. You can [repeat the
+multiply-add for `umath_linalg.cpp`. Of the [eight C++ steps missing at that revision](../cpp-frontend.md#numpy-scalar-compilation),
+six use Highway. The other two were `unique.cpp` and `_pocketfft_umath.cpp`. You can [repeat the
 count](../developer-reference.md#numpy-and-other-packages) on your own build.
 
 ## Claiming support
