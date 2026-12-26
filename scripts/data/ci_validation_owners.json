@@ -5108,6 +5108,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_extension_queries.py::test_selected_builtin_branches_execute",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_external_variable_templates.py::test_owned_program[one-object-in-two-units]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -6642,6 +6649,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_member_class_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link[unions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_member_function_template_instances.py::test_programs_run_natively_with_owned_compile_assemble_and_link[adl-only-member-call]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
