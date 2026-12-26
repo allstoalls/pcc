@@ -5,8 +5,8 @@
 ``pcc/proof/lone_reader_source.py``. A test repeats this.
 
 This translator is trusted. It knows the conditions and statements below by
-their text and refuses any other. The gate that both functions stand behind is
-``_gc0_owner_fast_path``: no provenance probe, no PCC_DEBUG_RUNTIME and no log.
+their text and refuses any other. ``pcc_gc_counts_alone`` asks for the one
+thread, and the gate that both functions stand behind is ``_gc0_owner_fast_path``: no provenance probe, no PCC_DEBUG_RUNTIME and no log.
 """
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ import sys
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
 SOURCE = "py_obj.py"
 CONSTANTS = "py_abi_constants.py"
-GATE = "load_i32(global_addr('pcc_sole_thread'), 0) != 1 or _gc0_owner_fast_path() == 0"
+GATE = "pcc_gc_counts_alone() == 0"
+ALONE_BODY = "return load_i32(global_addr('pcc_sole_thread'), 0) == 1 and _gc0_owner_fast_path() != 0"
 GATE_BODY = (
     "return load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0"
     " and load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0"
@@ -129,6 +130,9 @@ def translate(root=RUNTIME):
     gate = functions["_gc0_owner_fast_path"].body
     if ast.unparse(gate[1]) != GATE_BODY:
         raise Unsupported(ast.unparse(gate[1]))
+    asks = functions["pcc_gc_counts_alone"].body
+    if ast.unparse(asks[-1]) != ALONE_BODY or len(asks) != 2:
+        raise Unsupported(ast.unparse(asks[-1]))
     alone = functions["pcc_gc_retain_alone"].body[1:]
     if ast.unparse(alone[0]) != f"if {GATE}:\n    return 0":
         raise Unsupported(ast.unparse(alone[0]))

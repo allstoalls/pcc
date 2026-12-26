@@ -105,7 +105,7 @@ def test_a_wrong_source_has_no_proof(tmp_path, old, new):
 
 
 @pytest.mark.parametrize("old, new", [
-    ('load_i32(global_addr("pcc_sole_thread"), 0) != 1 or ', ""),
+    ("pcc_gc_counts_alone() == 0", "_gc0_owner_fast_path() == 0"),
     ("    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)\n", "    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)\n    pcc_thread_safepoint()\n"),
 ])
 def test_an_unknown_statement_is_refused(tmp_path, old, new):
