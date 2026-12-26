@@ -323,6 +323,11 @@
       "url": "https://docs.python.org/3.15/c-api/structures.html#c.PyCFunction_NewEx"
     },
     {
+      "id": "capi.module-state",
+      "title": "Per-module state",
+      "url": "https://docs.python.org/3.15/c-api/module.html#c.PyModule_GetState"
+    },
+    {
       "id": "capi.cython-modules",
       "title": "Module construction, references and attributes",
       "url": "https://docs.python.org/3.15/c-api/import.html#c.PyImport_AddModuleRef"
@@ -2677,6 +2682,36 @@
       "tests": [
         "tests/python/test_capi_cython_callbacks.py::test_cpython_callback_objects",
         "tests/python/test_capi_cython_callbacks.py::test_native_callback_objects"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
+      "id": "python.capi-module-state",
+      "title": "Extension module state and GC roots",
+      "chapter_ids": [
+        "capi.module-state"
+      ],
+      "scope": "Retain the state, definition and root of each successfully registered extension module across overlapping registrations. Single-phase modules become visible to PyState_FindModule after loader attachment. This covers the append-only registry and excludes unloading, m_clear and m_free.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e2de0189f208857c2e03c27ea77ce776628827bce288207f983544e1095b4ddc",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_module_state_runtime.py",
+            "sha256": "e0ba35e75bf50feb3e16569a3ca32ceea5cccc86319afb0719a5cd0a5daec09d"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "ea77c4fec84198585d26324e2ec5b9bacd71c2eaf117c0f105a42612a33d4f89"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_capi_module_state_record_bounds.py::test_competing_registration_preserves_both_states_and_roots",
+        "tests/python/test_capi_module_state_record_bounds.py::test_find_module_returns_only_attached_single_phase_modules",
+        "tests/python/test_capi_module_state_publication.py::test_native_module_state_publication"
       ],
       "diagnostics": [],
       "evidence": []

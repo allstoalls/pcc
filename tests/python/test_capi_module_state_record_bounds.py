@@ -44,6 +44,11 @@ class _Memory:
             ptr_eq=lambda left, right: left is right,
             is_tagged_int=lambda ptr: isinstance(ptr, int),
             global_addr=self.globals.__getitem__,
+            int_to_ptr=lambda word: None if word == 0 else word,
+            ptr_to_int=lambda ptr: 0 if ptr is None else ptr,
+            atomic_load_i64=self.load_word,
+            atomic_store_i64=self.store_word,
+            atomic_cas_i64=self.publish,
             load_ptr=self.load,
             store_ptr=self.store,
             load_i32=lambda ptr, off: self.load(ptr, off, 4, 0),
@@ -81,6 +86,22 @@ class _Memory:
             type_ignores=[],
         )
         exec(compile(ast.fix_missing_locations(code), str(RUNTIME), "exec"), self.ns)
+
+    def load_word(self, ptr, offset, order):
+        assert order == "acquire"
+        return self.load(ptr, offset, 8, 0)
+
+    def store_word(self, ptr, offset, value, order):
+        assert order == "release"
+        self.store(ptr, offset, value)
+
+    def publish(self, ptr, offset, expected, value, order, failure):
+        assert ptr is self.head and offset == 0
+        assert (order, failure) == ("acq_rel", "acquire")
+        actual = self.load(ptr, offset, 8, 0)
+        if actual == expected:
+            self.store(ptr, offset, value)
+        return actual
 
     def add(self, ptr, offset):
         block, base = ptr if isinstance(ptr, tuple) else (ptr, 0)
@@ -136,6 +157,36 @@ class _Memory:
 
     def find(self, module):
         return self.ns["pcc_capi_find_module_state"](module)
+
+
+@pytest.mark.parametrize("prior", [False, True])
+def test_competing_registration_preserves_both_states_and_roots(prior):
+    memory = _Memory()
+    first, second, earlier = object(), object(), object()
+    modules = [first, second] + ([earlier] if prior else [])
+    states = {module: _Block(16) for module in modules}
+    if prior:
+        assert memory.register(earlier, None, states[earlier]) == 0
+    # Pause the first writer just after it prepared the next link. The
+    # second registration must remain visible after the first returns.
+    def after_link(ptr, offset, value):
+        memory.store(ptr, offset, value)
+        if offset == 24:
+            memory.ns["store_ptr"] = memory.store
+            assert memory.register(second, None, states[second]) == 0
+            assert memory.ns["PyModule_GetState"](second) is states[second]
+
+    memory.ns["store_ptr"] = after_link
+    assert memory.register(first, None, states[first]) == 0
+    for module in modules:
+        assert memory.ns["PyModule_GetState"](module) is states[module]
+    seen = []
+    memory.ns["pcc_capi_visit_extension_module_state_roots"](
+        lambda module, context: seen.append(module), None
+    )
+    assert seen == modules
+    assert memory.allocations == [(1, 40)] * len(modules)
+    assert memory.freed == memory.decrefs == []
 
 
 def test_registration_allocates_all_five_slots_and_preserves_chain():

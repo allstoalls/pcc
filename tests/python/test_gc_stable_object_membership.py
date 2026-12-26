@@ -38,7 +38,7 @@ class Index:
             'ptr_eq': lambda left, right: int(left == right),
             'ptr_diff': lambda left, right: left - right,
             'ptr_add': lambda base, offset: base + offset,
-            'int_to_ptr': lambda value: value,
+            'int_to_ptr': lambda value: value, 'ptr_to_int': lambda value: value,
             'logical_shift_right_i64': lambda value, shift: (value & ((1 << 64) - 1)) >> shift,
             'wrapping_mul_i64': lambda left, right: ((left * right + (1 << 63)) % (1 << 64)) - (1 << 63),
             'global_addr': lambda name: name,

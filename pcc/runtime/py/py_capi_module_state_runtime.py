@@ -7,6 +7,8 @@ the removed py_capi_shim.c.  The registry is a singly-linked list of 40-byte nod
 Every PyModule_Create2 module has a node, so its def is known (CPython's
 md_def); state is NULL when m_size <= 0.  attached marks the module the
 loader finished single-phase init for, which PyState_FindModule returns.
+Records stay allocated. A reader acquires one head and follows immutable
+links. Loader attachment is published separately after initialization.
 
 PyModuleDef layout (pcc fake_libc Python.h shape, NOT CPython's):
 PyModuleDef_Base is 32 bytes {ob_base@0, m_init@8, m_index@16, m_copy@24},
@@ -37,6 +39,9 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_cas_i64,
+    atomic_load_i64,
+    atomic_store_i64,
     call_i64_ptr1,
     call_i64_ptr3,
     call_ptr2,
@@ -47,6 +52,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     load_i32,
     load_i64,
     load_i8,
@@ -55,9 +61,9 @@ from pcc.unsafe import (
     ptr_add,
     ptr_eq,
     ptr_is_null,
+    ptr_to_int,
     stack_alloc,
     store_i32,
-    store_i64,
     store_ptr,
     strlen,
 )
@@ -112,7 +118,7 @@ def _system_error(message) -> None:
 @c_abi_typed_export("pcc_capi_find_module_state", "ptr", ("ptr",))
 def pcc_capi_find_module_state(module) -> c_ptr:
     head = global_addr("pcc_capi_module_states")
-    node = load_ptr(head, 0)
+    node = int_to_ptr(atomic_load_i64(head, 0, "acquire"))
     while not ptr_is_null(node):
         if ptr_eq(load_ptr(node, 0), module):
             return node
@@ -129,9 +135,15 @@ def pcc_capi_register_module_state(module, def_obj, state) -> int:
     store_ptr(node, 8, def_obj)
     store_ptr(node, 16, state)
     head = global_addr("pcc_capi_module_states")
-    store_ptr(node, 24, load_ptr(head, 0))
-    store_ptr(head, 0, node)
-    return 0
+    # A concurrent registration may have completed after we read the
+    # head. Keep the same unpublished record and relink it on contention.
+    previous: int = atomic_load_i64(head, 0, "acquire")
+    while True:
+        store_ptr(node, 24, int_to_ptr(previous))
+        observed: int = atomic_cas_i64(head, 0, previous, ptr_to_int(node), "acq_rel", "acquire")
+        if observed == previous:
+            return 0
+        previous = observed
 
 
 @c_abi_typed_export("PyModule_GetState", "ptr", ("ptr",))
@@ -156,7 +168,7 @@ def pcc_capi_state_attach_module(module) -> None:
     # CPython's _PyState_AddModule after a single-phase PyInit returns.
     node = pcc_capi_find_module_state(module)
     if not ptr_is_null(node):
-        store_i64(node, 32, 1)  # attached
+        atomic_store_i64(node, 32, 1, "release")  # attached
 
 
 @c_abi_typed_export("PyState_FindModule", "ptr", ("ptr",))
@@ -166,9 +178,9 @@ def PyState_FindModule(def_obj) -> c_ptr:
     if ptr_is_null(def_obj) or not ptr_is_null(load_ptr(def_obj, 64)):
         return null()
     head = global_addr("pcc_capi_module_states")
-    node = load_ptr(head, 0)
+    node = int_to_ptr(atomic_load_i64(head, 0, "acquire"))
     while not ptr_is_null(node):
-        if ptr_eq(load_ptr(node, 8), def_obj) and load_i64(node, 32) != 0:
+        if ptr_eq(load_ptr(node, 8), def_obj) and atomic_load_i64(node, 32, "acquire") != 0:
             return load_ptr(node, 0)
         node = load_ptr(node, 24)
     return null()
@@ -469,7 +481,7 @@ def pcc_capi_visit_extension_module_state_roots(visit, ctx) -> None:
     if ptr_is_null(visit):
         return
     head = global_addr("pcc_capi_module_states")
-    node = load_ptr(head, 0)
+    node = int_to_ptr(atomic_load_i64(head, 0, "acquire"))
     while not ptr_is_null(node):
         module = load_ptr(node, 0)
         if not ptr_is_null(module):
