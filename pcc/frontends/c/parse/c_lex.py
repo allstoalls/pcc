@@ -198,7 +198,7 @@ class CLexer:
             ch = src[self._pos]
 
             # Whitespace (excluding newline)
-            if ch in " \t":
+            if ch in " \t\v\f":
                 self._pos += 1
                 continue
             if ch == "\n":

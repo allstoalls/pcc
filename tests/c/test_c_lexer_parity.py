@@ -64,3 +64,22 @@ def test_native_lexer_matches_ply(name: str) -> None:
             f"  PLY:    {preview_ply}\n"
             f"  native: {preview_native}"
         )
+
+
+@pytest.mark.parametrize("lexer", [PLYCLexer, NativeCLexer])
+@pytest.mark.parametrize("separator", ["\v", "\f"])
+def test_c_nonnewline_whitespace_separates_tokens_without_advancing_line(lexer, separator):
+    def error(message, line, column):
+        pytest.fail(f"{line}:{column}: {message}")
+
+    cl = lexer(error, lambda: None, lambda: None, lambda _: False)
+    cl.build(optimize=False)
+    cl.input(f"int{separator}value = 42;\n{separator}int next;")
+    tokens = list(iter(cl.token, None))
+    assert [(t.type, t.value, t.lineno) for t in tokens] == [
+        ("INT", "int", 1), ("ID", "value", 1), ("EQUALS", "=", 1),
+        ("INT_CONST_DEC", "42", 1), ("SEMI", ";", 1),
+        ("INT", "int", 2), ("ID", "next", 2), ("SEMI", ";", 2),
+    ]
+    assert cl.find_tok_column(tokens[1]) == 5
+    assert cl.find_tok_column(tokens[5]) == 2

@@ -46,3 +46,13 @@ def test_default_cparser_uses_stable_cache_and_does_not_dirty_cwd(tmp_path, monk
     cache_dir = Path(_default_ply_cache_dir())
     assert (cache_dir / f"{_DEFAULT_PLY_YACCTAB}.py").exists()
     assert (cache_dir / f"{_DEFAULT_PLY_LEXTAB}.py").exists()
+
+
+
+def test_default_cached_lexer_recognizes_c_nonnewline_whitespace():
+    # Both the table builder and a subsequent cached parser must accept
+    # form feed and vertical tab without treating them as newlines.
+    for _ in range(2):
+        ast = CParser().parse("int\fvalue;\n\vint next;")
+        assert [decl.name for decl in ast.ext] == ["value", "next"]
+        assert [decl.coord.line for decl in ast.ext] == [1, 2]

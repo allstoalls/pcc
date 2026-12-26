@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None
 
 
-_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v14"
+_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v15"
 # Optimized PLY reuses any cached table whose actions still bind, without a
 # grammar-signature check, and every checkout shares this cache directory.
 # Bump the version whenever a grammar rule changes.

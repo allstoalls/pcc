@@ -387,7 +387,8 @@ class CLexer(object):
     ##
     ## Rules for the normal state
     ##
-    t_ignore = ' \t'
+    # C whitespace other than newline (which maintains source coordinates).
+    t_ignore = ' \t\v\f'
 
     # C-style block comments /* ... */
     def t_BLOCK_COMMENT(self, t):
