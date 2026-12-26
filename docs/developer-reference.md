@@ -523,7 +523,9 @@ After two full scalar builds with the same runtime and Cython reference,
 [compare the local products](../scripts/numpy_census_parity.py) before
 testing each site's imports. Give the host directory first. The comparison
 rechecks the renderer inputs and output, nine generated C sources, 177 objects
-and 19 linked libraries against both sets of files.
+and 19 linked libraries against both sets of files. Keep both producers'
+runtime include directories available. A separate checkout can verify
+the builds if its runtime and Python C API headers match the inputs.
 
 ```bash
 uv run --frozen python -m scripts.numpy_census_parity BUILD RUNTIME CYTHON_REFERENCE HOST NATIVE

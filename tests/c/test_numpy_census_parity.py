@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import shlex
+import shutil
 
 import pytest
 
@@ -63,6 +64,7 @@ def _fixture(tmp_path, monkeypatch):
             dict(source=module, source_sha256=_write(work / module), output=generated, status="generated",
                  sha256=source_sha, reference_sha256=source_sha, options=["-3"])
         ])
+        parity._materialize_pcc_capi_include(directory, execute=True)
         product = directory / "objects" / output
         row = dict(output=output, source=str(work / generated), language="C", group="other",
                    implicit=[], error="", status="object", source_sha256=source_sha,
@@ -88,6 +90,36 @@ def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypa
     args = _fixture(tmp_path, monkeypatch)
     result = parity.compare(*args)
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
+
+
+@pytest.mark.parametrize("change", ["none", "runtime", "extra", "capi", "misplaced"])
+def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypatch, change):
+    args = _fixture(tmp_path, monkeypatch)
+    *_, host, native = args
+    local = parity._pcc_runtime_include_dir()
+    producer = tmp_path.resolve() / "producer" / "pcc" / "runtime" / "include"
+    if change == "misplaced":
+        producer = producer.with_name("unrelated")
+    shutil.copytree(local, producer)
+    for folder in (host, native):
+        log = folder / "objects/numpy/input.o.log"
+        old, new = (f"--cpp-arg=-I{p}" for p in (local, producer))
+        argv = shlex.split(log.read_text())
+        assert argv.count(old) == 1
+        argv[argv.index(old)] = new
+        log.write_text(shlex.join(argv))
+
+    if change == "none":
+        assert parity.compare(*args)["objects"] == 1
+        return
+    if change == "runtime":
+        _write(producer / "py_runtime.h", b"stale")
+    elif change == "extra":
+        _write(producer / "math.h", b"shadow")
+    elif change == "capi":
+        _write(native / "pcc-capi-include/Python.h", b"stale")
+    with pytest.raises(ValueError, match="include|file differs"):
+        parity.compare(*args)
 
 
 @pytest.mark.parametrize("fault, message", [

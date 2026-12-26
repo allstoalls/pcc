@@ -12,9 +12,13 @@ from pathlib import Path
 import re
 import shlex
 
-from pcc.package.build_exec import _materialize_pcc_capi_include, _pcc_runtime_include_dir
+from pcc.package.build_exec import (
+    _materialize_pcc_capi_include,
+    _pcc_capi_source_dir,
+    _pcc_runtime_include_dir,
+)
 from pcc.package.metadata import current_platform_tag
-from pcc.package.schema import pcc_native_extension_suffix
+from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_head_gate as head, numpy_meson_renderer as meson
 from scripts.numpy_source_frontier import digest
@@ -92,7 +96,16 @@ def _generated(folder, build, reference, replay, artifacts):
     return outputs
 
 
-def _object_command(product, source, compiler, includes, defines):
+def _check_includes(directory, source, names):
+    _require(directory and source and directory.is_dir() and directory.resolve() == directory,
+             f"missing or indirect include directory: {directory}")
+    _require({path.name for path in directory.iterdir()} == set(names),
+             f"unexpected include inventory: {directory}")
+    for name in names:
+        _verified(directory / name, digest(source / name))
+
+
+def _object_command(product, source, compiler, capi, runtime, includes, defines):
     log = product.with_name(product.name + ".log")
     with log.open() as stream:
         argv = shlex.split(stream.readline())
@@ -102,10 +115,22 @@ def _object_command(product, source, compiler, includes, defines):
     else:
         _require(argv[1:3] == ["-m", "pcc"], f"expected host pcc: {product}")
         args = argv[3:]
-    expected = ["--target=arm64-apple-darwin", "--backend=self", "--no-cache",
-                "--emit-obj", str(product), *("--cpp-arg=-I" + str(p) for p in includes),
+    prefix = ["--target=arm64-apple-darwin", "--backend=self", "--no-cache",
+              "--emit-obj", str(product), "--cpp-arg=-I" + str(capi)]
+    _require(args[:len(prefix)] == prefix and len(args) > len(prefix),
+             f"wrong compile command: {product}")
+    if runtime is None:
+        # The first command binds the producer's checkout for the whole
+        # census. Verify its actual header set before accepting that path.
+        runtime = Path(args[len(prefix)].removeprefix("--cpp-arg=-I"))
+        local = _pcc_runtime_include_dir()
+        _require(local and runtime.is_absolute() and runtime.parts[-3:] == local.parts[-3:],
+                 f"wrong runtime include path: {runtime}")
+        _check_includes(runtime, local, [p.name for p in local.iterdir()])
+    expected = [*prefix, "--cpp-arg=-I" + str(runtime), *("--cpp-arg=-I" + str(p) for p in includes),
                 *("--cpp-arg=" + flag for flag in defines), str(source)]
     _require(args == expected, f"wrong compile command: {product}")
+    return runtime
 
 
 def _objects(folder, build, report, generated, artifacts):
@@ -115,7 +140,9 @@ def _objects(folder, build, report, generated, artifacts):
     _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
     objects = {}
     used = set()
-    headers = [_materialize_pcc_capi_include(folder, execute=False), _pcc_runtime_include_dir()]
+    capi = _materialize_pcc_capi_include(folder, execute=False)
+    _check_includes(capi, _pcc_capi_source_dir(), PCC_CAPI_HEADERS)
+    runtime = None
     for unit, row in zip(expected, rows):
         name = unit["output"]
         _require(name == row["output"] and name not in objects
@@ -136,7 +163,8 @@ def _objects(folder, build, report, generated, artifacts):
         _verified(source, row["source_sha256"])
         product = folder / "objects" / name
         _verified(product, row["object_sha256"], artifacts)
-        _object_command(product, source, report["compiler"], [*headers, *unit["includes"]], defines)
+        runtime = _object_command(product, source, report["compiler"], capi, runtime,
+                                  unit["includes"], defines)
         objects[name] = row["source_sha256"], row["object_sha256"]
     _require(used == set(generated), "uncompiled Cython output")
     return objects
