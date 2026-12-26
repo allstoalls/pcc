@@ -2,26 +2,26 @@
 
 ## Start here for “推进架构演进”
 
-The first implementation is in [pcc/ir/structured](../../pcc/ir/structured/).
-It is an opt-in layer for producers that can prove fixed-width semantics.
-The existing language pipelines, bootstrap pass choices and runtime remain
-independent. Keep the [compiler contract](../compiler-contract.md) intact.
+Start with the [work order](#independent-work-and-integration-order) below.
+The [structured IR](../../pcc/ir/structured/) accepts regions with proven
+fixed-width semantics. Inspect the selected consumer before claiming that
+ordinary compilation uses it. Preserve the [compiler contract](../compiler-contract.md).
 
 ```sh
 git status --short --branch
 BASE=$(git rev-parse HEAD)
 echo "$BASE"
+export PCC_NO_AUTO_PCC1=1 PCC_TEST_NO_NATIVE_PROVISIONING=1
 uv run --frozen python -c 'import sys, pcc; print(sys.executable, pcc.__file__)'
 uv run --frozen python -m tests.ir_evolution --next
 ```
 
 The [runner](../../tests/ir_evolution.py) tests every binding, then names
-one action in inventory order. Keep the trusted starting SHA and set
-`CASE` to the selected name. For example, when the last line reads
-`NEXT python-input pcc/frontends/python`, run the following before editing.
+one action in inventory order. Keep the trusted starting SHA, check the
+printed import path and set `CASE` to the name printed after `REPAIR`
+or `NEXT`. Exercise that case before editing.
 
 ```sh
-CASE=python-input
 uv run --frozen python -m tests.ir_evolution "$CASE"
 ```
 
@@ -30,7 +30,9 @@ producer and consumer. Check issue ownership and publication permissions
 under [the repository rules](../../AGENTS.md). Readiness is local to the
 checkout. If the named case is taken, record the issue and choose the first
 free `READY` row. A failing baseline takes priority over any new capability.
-For `BLOCKED` or `COMPLETE` inspect `--list` and report.
+For `BLOCKED` inspect `--list` and report the missing dependency.
+`HOST-COMPLETE` covers only the executable host inventory. Check the
+separate native, thread, bootstrap, package and device evidence below.
 
 Implement one missing capability at its owner, or reproduce and repair a
 broken architecture contract. Keep pass tuning and default changes separate.
@@ -49,8 +51,8 @@ use, Stage2 timings, device execution and [package compatibility](#package-accep
 | --- | --- |
 | `--list` | Show bindings and missing owners without execution. |
 | `--current` | Execute bound cases only. A green result covers just those cases. |
-| `--next` | Print `NEXT` after eligible `READY` rows, `REPAIR` on a failed check, `BLOCKED` for unmet prerequisites or `COMPLETE` for a fully passing inventory. |
-| `--check-round BASE CASE` | Execute all current bindings and compare the selected case to the starting commit. Exit 1 for a failed check or no demonstrated progress. |
+| `--next` | Print `NEXT` after eligible `READY` rows, `REPAIR` on a failed check, `BLOCKED` for unmet prerequisites or `HOST-COMPLETE` when the host inventory passes. |
+| `--check-round BASE CASE` | Run the current inventory, replay previous contracts on the new adapters and compare the selected case to its baseline. Exit 1 for failure or no demonstrated progress. |
 | One or more case names | Run exactly those checks. Unbound exits 2. A broken binding exits 1. |
 | No arguments | Check the complete inventory. Missing work stays visible and returns nonzero. |
 
@@ -137,6 +139,25 @@ kernel_module = lower_fill(folded, (2, 3))
 
 ## Independent work and integration order
 
+1. **P0, correctness.** Repair a failing binding before opening a new case.
+   For a newly found bug, extend the existing witness. Include a counterexample
+   that distinguishes the wrong output from the expected output. In particular
+   reject narrowing a rebound machine marker and erasing a call because one
+   parameter is read-only. Exercise ordinary code generation and the runtime
+   pass list as applicable.
+2. **P1, shared semantics and consumers.** Establish the runtime call contract
+   from the actual ABI. Compare execution across text, direct records and their
+   decoded form before connecting a projected region to ordinary Python codegen.
+   Check that changing the projected value actually changes the emitted body.
+   Preserve frames, argument checks, object ownership, error edges and polls.
+3. **P2, concurrent use and kernels.** Keep [counted objects](functional-layer.md#what-is-missing)
+   confined to one thread until an isolated native producer and consumer exercise a
+   handoff, a collection, an exception and final release. Check for balanced ownership
+   and the process-wide collector policy. Coordinate that separate native check
+   with the runtime owner. Extend the scalar-to-kernel path with an indexed map,
+   then verify the same inputs on a device. Keep indexed elimination last and
+   outside the default schedule pending new evidence.
+
 Each row below has a prewritten acceptance function in
 [tests/ir_evolution.py](../../tests/ir_evolution.py). Use separate issues
 and worktrees. One integrator owns `CASES` and changes to `model.py`.
@@ -151,7 +172,11 @@ the model. Recheck dependencies after integration.
 | `schedule` — [dispatch](../../pcc/frontends/python/compiled_owned_passes.py) | Report each actual transformation in order, including repeated passes. Reject unknown names before modifying input. | scalar-schedule, text-rewrite |
 | `interpret` — [reference execution](../../pcc/ir/structured/interpreter.py) | Interpret verified branches and PHIs, check the step limit and reject unsupported calls. Agree with the model owner on block and edge representation first. | ssa, scalar-execution |
 | `control-flow` — [structured layer](../../pcc/ir/structured/) | Project a loop with a branch and an early return. Compare reference execution before and after rewriting with the lowered blocks and PHIs. Reject a local that may be unassigned and a path without a return. | constraints, ssa, scalar-execution, python-input |
-| `indexed-dce` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use indexed operands without rendering text. Preserve exceptional uses and effects. Verify the codec round trip. Read the [measured ceiling](#indexed-dce-ceiling) first. | effects, indexed-uses |
+| `runtime-calls` — [ownership](../../pcc/analysis/ownership/) | Share memory and unwind promises, ownership and polling facts. Check actual runtime declarations and retained calls. A GC count flush and an acquire load must survive. | effects, text-dce |
+| `indexed-execution` — [interpreter](../../pcc/ir/structured/interpreter.py) | Execute verified direct and decoded graphs without text. Compare Python loop and C wraparound cases before and after rewriting. Enforce a budget and refuse unsupported implicit error transfers. | interpret, control-flow, c-input, indexed-uses |
+| `python-consumer` — [Python frontend](../../pcc/frontends/python/) | Bind the ordinary `L1CodeGen.generate` entry. Substitute a scalar in the projected function in the test and require that value in the emitted body. Keep ordinary integers boxed. Check the native call boundary separately. | runtime-calls, indexed-execution, python-input |
+| `kernel-map` — [kernel lowering](../../pcc/ir/structured/kernel.py) | Lower a typed i32 expression over a shaped `src` buffer to `out`. Compare individual elements with the scalar interpreter. Reject invalid shapes and widths. Device qualification remains separate. | indexed-execution, kernel-reference, dual-lowering |
+| `indexed-dce` — [direct builder](../../pcc/ir/direct_indexed_kernel.py) | Use indexed operands without rendering text. Preserve exceptional uses and effects. Verify the codec round trip. Read the [measured ceiling](#indexed-dce-ceiling) first. | runtime-calls, indexed-execution, indexed-uses |
 
 After the first two adapters, compare equivalent unsigned or explicitly
 bounded computations from both frontends. Bring C++, Rust, Java and Go into
@@ -163,7 +188,7 @@ when types, bounds, synchronization and buffer ownership can be preserved.
 
 ```sh
 uv run --frozen python -m tests.ir_evolution "$CASE"
-uv run --frozen pytest -x -n0 tests/python/test_structured_ir.py tests/python/test_ir_evolution.py
+uv run --frozen pytest -x tests/python/test_structured_ir.py tests/python/test_ir_evolution.py
 uv run --frozen python -m tests.ir_evolution --check-round "$BASE" "$CASE"
 uv run --frozen python -m tests.ir_evolution --next
 ```
@@ -173,11 +198,15 @@ a temporary Git archive using the same interpreter. It keeps the current
 checkout in place. A new capability must move from `READY` to `PASS` and
 change its implementation owner. A repair must move from `FAIL` to `PASS`.
 For a newly discovered bug, strengthen the bound witness so it fails on
-the old compiler. The original witness must also accept the current adapter.
-Removing a bound case, editing tests alone or retiming a passing case
+the old compiler. All previously passing witnesses and the original selected
+witness must accept the current adapters. Keep outstanding cases visible.
+Removing a case, editing tests alone or retiming a passing case
 cannot demonstrate progress. Keep performance investigations separate.
 
-Run the producer's own regression and the relevant consumer as well.
+Run the producer's own regression and the relevant consumer as well. Follow
+the [validation limits](../../AGENTS.md#validation) for any native work.
+Use the standard worker count for local pytest. The build coordinator owns
+native batches and any performance measurement.
 
 - For indexed elimination, remove the dead chain and preserve the live
   multiply used only by a PHI, the value read on the error path and the
@@ -192,26 +221,26 @@ Run the producer's own regression and the relevant consumer as well.
 - For Python and C input, compare the interpreter with the intended scalar
   result. The case checks that text, direct indexed and decoded records
   emit identical arm64 assembly. On Darwin arm64 or Linux x86-64 run
-  `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_structured_ir_before_and_after_lowering`.
+  `uv run --frozen pytest -x -v tests/python/test_ir_metamorph.py::test_structured_ir_before_and_after_lowering`.
   Require a passed node bearing the frontend's name. Builder-only nodes
   cover the control programs. Check the ordinary source route separately.
   For C input also run
-  `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_c_projection_matches_the_existing_c_route`.
+  `uv run --frozen pytest -x -v tests/python/test_ir_metamorph.py::test_c_projection_matches_the_existing_c_route`.
   It links the projected function with the C route's own `f` at -O0 and
   the default level and compares their native results. For control flow run
-  `uv run --frozen pytest -x -n0 -v tests/python/test_ir_metamorph.py::test_projected_control_flow_runs_natively`.
+  `uv run --frozen pytest -x -v tests/python/test_ir_metamorph.py::test_projected_control_flow_runs_natively`.
 - For a text pass, compare results with reference execution:
-  `uv run --frozen pytest -x -n0 tests/python/test_ir_reference_execution.py`.
+  `uv run --frozen pytest -x tests/python/test_ir_reference_execution.py`.
   [Seeded programs](../../tests/ir_programs.py) run through each scalar pass,
   slot promotion and inlining. Every input with a defined result must keep it.
   Reduce a failure to a named program there. For a backend change run
-  `uv run --frozen pytest -x -n0 tests/python/test_ir_metamorph.py -k "generated_programs or one_bit or narrow"`.
+  `uv run --frozen pytest -x tests/python/test_ir_metamorph.py -k "generated_programs or one_bit or narrow"`.
   It executes the same programs natively on Darwin arm64 or Linux x86-64.
-- For indexed uses run `uv run --frozen pytest -x -n0 tests/python/test_direct_indexed_fused_uses_default.py`.
+- For indexed uses run `uv run --frozen pytest -x tests/python/test_direct_indexed_fused_uses_default.py`.
   Confirm local argument IDs, callee order and type errors across the codec.
   For the related static call checks run
-  `uv run --frozen pytest -x -n0 tests/python/test_llvm_capi_direct_indexed_kernel.py -k hot_calls`.
-- For device work run `uv run --frozen pytest -x -n0 tests/kernel/test_structured_fill.py`.
+  `uv run --frozen pytest -x tests/python/test_llvm_capi_direct_indexed_kernel.py -k hot_calls`.
+- For device work run `uv run --frozen pytest -x tests/kernel/test_structured_fill.py`.
   Check the selected count and require device submission, completion,
   numerical readback and resource release. Report missing hardware or tools.
 

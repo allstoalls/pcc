@@ -52,8 +52,12 @@ These maintainer decisions settle questions that older wording left open. They w
 
 A bare "推进", "continue" or "proceed" starts at the [work order](docs/status.md#work-order) and includes issue
 assignment and publication to `origin/main`. A named item, issue or project selects that target instead. If the
-target has no executable unit, report its blocker. “推进架构演进” takes one case from the
+target has no executable unit, report its blocker. “推进架构演进” follows the
 [architecture guide](docs/design/pcc-ir-optimization.md#start-here-for-推进架构演进).
+Run `uv run --frozen python -m tests.ir_evolution --next` at the starting commit. Repair a broken
+contract first. Otherwise take the first unclaimed ready case in that order. Require the original
+witness, a rejection control, the real consumer and `--check-round BASE CASE`. Report host, native,
+bootstrap and device results separately. A host inventory can finish while qualification is open.
 
 - Choose one issue with an observable acceptance outcome and claim it through its GitHub assignee. Check
   ownership before work and publication. Release it when the fix lands or the blocker is recorded. Claims need

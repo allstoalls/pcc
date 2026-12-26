@@ -171,8 +171,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    automatically, with universe levels as parameters
    ([study](research/proof-capability-study.md)). For P3, host pcc compiles it
    to a native program with CPython's verdicts; the build by pcc1 remains. Take a named branch when requested. For “推进架构演进”
-   follow the [IR checks](design/pcc-ir-optimization.md) from `--next` through
-   `--check-round` and the selected consumer.
+   use the [architecture order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
+   Repair semantic failures, then verify shared calls, equivalent IR and the ordinary compiler path before pass tuning.
 7. **CPython replacement and standard library.** Advance the obligations in
    allstoalls/pcc issues 157–170 through the tracks above, or take an issue
    directly when requested.

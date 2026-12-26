@@ -69,8 +69,12 @@ def check_round(base, name, cases):
         # current tests changed. An adapter cannot replace its own contract.
         runner = root / "tests/ir_evolution.py"
         original = runpy.run_path(str(runner))["CASES"]
-        previous = next(case for case in original if case.name == name)
-        previous.check(bound[name].adapter)
+        current = {case.name for case in cases}
+        for previous in original:
+            if previous.name not in current:
+                raise ValueError(f"lost baseline case {previous.name}")
+            if previous.name == name or before.get(previous.name, ("", ""))[0] == "PASS":
+                previous.check(bound[previous.name].adapter)
         if state == "PASS":
             # A newly discovered regression must fail on the old compiler
             # under the same strengthened check that passes in this tree.

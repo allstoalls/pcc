@@ -137,6 +137,25 @@ def test_pending_contracts_reject_vacuous_answers(check, stub):
         check(stub)
 
 
+def test_architecture_order_uses_real_consumers_before_indexed_elimination():
+    order = [case.name for case in evolution.CASES]
+    gates = ["runtime-calls", "indexed-execution", "python-consumer", "kernel-map", "indexed-dce"]
+    assert [name for name in order if name in gates] == gates
+    with pytest.raises(AssertionError, match="ordinary frontend"):
+        evolution._python_consumer(lambda host, module: module)
+    with pytest.raises(AssertionError):
+        evolution._indexed_execution(lambda graph, args, budget: 0)
+
+
+def test_bound_case_cannot_skip_an_unimplemented_prerequisite(monkeypatch, capsys):
+    missing = evolution.Case("pending", evolution._effects, owner="pcc/analysis")
+    consumer = evolution.Case("early", lambda run: run(), lambda: True, requires=("pending",))
+    monkeypatch.setattr(evolution, "CASES", (missing, consumer))
+    assert evolution.main(["--next"]) == 1
+    output = capsys.readouterr().out
+    assert "FAIL early" in output and "REPAIR early" in output and "NEXT" not in output
+
+
 def test_contract_inventory_is_unambiguous():
     names = [case.name for case in evolution.CASES]
     assert len(names) == len(set(names))
@@ -177,7 +196,7 @@ def test_next_selects_one_case_in_inventory_order(monkeypatch, capsys):
     assert capsys.readouterr().out.splitlines()[-1] == "NEXT second b"
     monkeypatch.setattr(evolution, "CASES", (bound,))
     assert evolution.main(["--next"]) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == "COMPLETE"
+    assert capsys.readouterr().out.splitlines()[-1] == "HOST-COMPLETE"
 
 
 def test_round_cannot_claim_unbound_work_or_a_broken_baseline(monkeypatch, capsys):
@@ -209,7 +228,10 @@ def test_round_replays_the_original_witness_and_requires_owner_progress(tmp_path
     runner.write_text('''from types import SimpleNamespace
 def check(run):
     assert run(41) == 42, "old witness"
-CASES = [SimpleNamespace(name="increment", check=check)]
+def retain(run):
+    assert run("erase", "arg") is False, "lost earlier contract"
+CASES = [SimpleNamespace(name="baseline", check=retain),
+         SimpleNamespace(name="increment", check=check)]
 if __name__ == "__main__":
     print("PASS baseline")
     print("READY increment pcc/increment.py")
@@ -239,6 +261,10 @@ if __name__ == "__main__":
     monkeypatch.setattr(evolution, "CASES", (fixed,))
     assert evolution.main(command) == 1
     assert "lost baseline binding" in capsys.readouterr().out
+    weakened = evolution.Case("baseline", lambda run: None, lambda action, op: True)
+    monkeypatch.setattr(evolution, "CASES", (weakened, fixed))
+    assert evolution.main(command) == 1
+    assert "lost earlier contract" in capsys.readouterr().out
     monkeypatch.setattr(evolution, "CASES", (baseline, fixed))
     assert evolution.main(command) == 0
     assert "ROUND increment READY -> PASS" in capsys.readouterr().out

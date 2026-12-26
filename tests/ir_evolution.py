@@ -7,7 +7,7 @@ Unbound cases stay outside the compiler and cannot pass as identity passes.
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import tempfile
@@ -534,6 +534,149 @@ def _reference_execution(text, arguments, budget):
     return execute_ir(text, arguments, budget=budget)
 
 
+def _runtime_calls(describe):
+    """Exercise the declaration, polling policy and optimizer of the same calls."""
+    from pcc.frontends.python.codegen.runtime_abi import declare_runtime
+    from pcc.frontends.python.codegen.runtime_call_effects import (
+        ENTRY_POLL_RUNTIME_FUNCTIONS, NO_SAFEPOINT_RUNTIME_FUNCTIONS,
+    )
+
+    with _capture(False):
+        module = ir.Module("runtime_calls")
+        module.triple = "arm64-apple-darwin"
+        runtime = declare_runtime(module)
+        i64, ptr = ir.IntType(64), ir.PointerType(ir.IntType(8))
+        fn = ir.Function(module, ir.FunctionType(i64, [ptr]), name="probe")
+        b = ir.IRBuilder(fn.append_basic_block("entry"))
+        arg, = fn.args
+        calls = {
+            "py_tuple_len": [arg], "py_err_occurred": [],
+            "py_gc_get_count": [ir.Constant(ir.IntType(32), 0)],
+            "py_set_len": [arg], "py_list_len": [arg], "py_decref": [arg],
+        }
+        for name, args in calls.items():
+            b.call(runtime[name], args)
+        b.ret(ir.Constant(i64, 0))
+        text = str(module)
+    # A readonly query need not be a verified, bounded leaf. A name alone
+    # never gives permission to erase a call in an unrelated module.
+    for name in (*calls, "pcc_gc_load_ptr", "pcc_worker_cpu_sampler_handler", "unknown"):
+        facts = describe(name)
+        assert facts.no_safepoint == (name in NO_SAFEPOINT_RUNTIME_FUNCTIONS), name
+        assert facts.entry_poll == (name in ENTRY_POLL_RUNTIME_FUNCTIONS), name
+        if name in runtime:
+            assert set(runtime[name].attributes._attrs) == set(facts.attributes), name
+    assert describe("py_tuple_len").no_safepoint
+    assert not describe("py_err_occurred").no_safepoint
+    assert describe("pcc_gc_load_ptr").entry_poll
+    assert describe("py_decref").ownership == "release"
+    assert describe("py_incref").ownership == "retain"
+    assert not describe("unknown").attributes
+    result = run_owned_passes(text, ["dce"])
+    for name in calls:
+        needle = "@" + name + "("
+        assert text.count(needle) == 2, name
+        expected = 1 if name in ("py_tuple_len", "py_err_occurred") else 2
+        assert result.count(needle) == expected, f"wrong retained calls for {name}"
+    assert not instruction_effects.permits("erase", "%r = call i64 @py_tuple_len(ptr %p)")
+
+
+def _indexed_execution(evaluate):
+    """Run the same values through both frontend projections and all three CPU forms."""
+    programs = (
+        (_python_projection(
+            "import pcc\ndef f(x: pcc.i64, n: pcc.i64) -> pcc.i64:\n"
+            "    while n > 0:\n        x = (x + 0) * 3\n        n = n - 1\n    return x\n"
+        ), [((7, 0), 7), ((-5, 3), (-135) % (1 << 64)), ((1 << 62, 2), 1 << 62)]),
+        (_c_projection("unsigned f(unsigned x) { return (x + 1u) * x; }"),
+         [((5,), 30), ((0xffffffff,), 0), ((65536,), 65536)]),
+    )
+    for source, examples in programs:
+        optimized, _ = run(source, ("identities", "fold-constants"))
+        for fn in (source, optimized):
+            text = _check_cpu_paths(fn)
+            with _capture(True):
+                direct = _finish_indexed(ir.Module.direct_indexed_module, lower_cpu(fn, "arm64-apple-darwin"))
+            for graph in (direct, _round_trip(direct)):
+                for args, expected in examples:
+                    assert execute(fn, args) == execute_ir(text, args) == expected
+                    assert evaluate(graph, args, 4096) == expected
+                _reject(evaluate, graph, examples[0][0], 0)
+    # A scalar graph can have transfers invisible in the ordinary terminators.
+    # Never silently ignore an unsupported implicit exceptional edge.
+    with _capture(True), patch.dict(os.environ, {"PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1"}):
+        module = ir.Module("conditional_error")
+        module.triple = "arm64-apple-darwin"
+        i32 = ir.IntType(32)
+        fn = ir.Function(module, ir.FunctionType(i32, [i32]), name="guarded")
+        b = ir.IRBuilder(fn.append_basic_block("entry"))
+        error = fn.append_basic_block("error")
+        condition = b.icmp_signed("<", fn.args[0], ir.Constant(i32, 0))
+        assert ir.IRBuilder_try_inline_error_edge(b, condition, error, 9)
+        b.ret(fn.args[0])
+        b.position_at_end(error)
+        b.ret(ir.Constant(i32, 42))
+        direct = module.direct_indexed_module()
+    for graph in (direct, _round_trip(direct)):
+        verify_parsed_module(graph)
+        _reject(evaluate, graph, (-1,), 64)
+
+
+def _python_consumer(generate):
+    """Require ordinary codegen to consume the projected value, even under a test substitution."""
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+
+    assert generate is L1CodeGen.generate, "use the ordinary frontend entry point"
+    source = (
+        "import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 37\n"
+        "def wide(x: int) -> int:\n    return x * 4\n"
+    )
+    finish = Builder.finish
+
+    def substitute(builder, *args, **kwargs):
+        original = finish(builder, *args, **kwargs)
+        ops = tuple(replace(op, value=53) if op.opcode == "const" and op.value == 37 else op
+                    for op in original.operations)
+        return replace(original, operations=ops)
+
+    for hook, expected, forbidden in ((finish, 37, 53), (substitute, 53, 37)):
+        with _capture(False), patch.object(Builder, "finish", hook):
+            typed = infer_module(parse_and_lift(source, "consumer.py", "consumer"))
+            host = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
+            text = str(generate(host, typed))
+        assert "define external ptr @user_consumer_wide(ptr " in text, "narrowed ordinary int"
+        header = "define external i64 @user_consumer_f(i64 "
+        assert header in text
+        body = text.split(header, 1)[1].split("\n}", 1)[0]
+        additions = [line for line in body.splitlines() if " = add i64 " in line]
+        assert any(line.endswith(f", {expected}") for line in additions), "unused projection"
+        assert not any(line.endswith(f", {forbidden}") for line in additions), "duplicate lowering"
+
+
+def _kernel_map(lower):
+    """Go beyond a constant fill. Compare each input lane with the scalar interpreter."""
+    from pcc.kernel_ir.cpu_reference import execute_static_indexed_reference
+
+    b = Builder()
+    x = b.argument("i32")
+    shifted = b.binary("sub", x, b.literal("i32", 2))
+    fn = b.finish(b.binary("mul", shifted, x))
+    for shape in ((1, 1), (2, 3), (3, 11)):
+        rows, cols = shape
+        data = tuple(tuple(row * cols + col - 3 for col in range(cols)) for row in range(rows))
+        expected = tuple(tuple(execute(fn, (v,)) for v in row) for row in data)
+        module = lower(fn, shape)
+        validate_kernel(module)
+        result = execute_static_indexed_reference(module, {"src": data})
+        bits = tuple(tuple(v & 0xffffffff for v in row) for row in result.outputs["out"])
+        assert bits == expected and not result.runtime_launch_executed
+    for shape in ((0, 4), (1, 1 << 32), (True, 1)):
+        _reject(lower, fn, shape)
+    _reject(lower, _python_projection(
+        "import pcc\ndef f(x: pcc.i64) -> pcc.i64:\n    return x + 1\n"
+    ), (2, 3))
+
+
 @dataclass(frozen=True)
 class Case:
     name: str
@@ -566,8 +709,16 @@ CASES = (
          requires=("ssa", "scalar-execution")),
     Case("control-flow", _control_flow, _python_projection, owner="pcc/ir/structured",
          requires=("constraints", "ssa", "scalar-execution", "python-input")),
+    Case("runtime-calls", _runtime_calls, owner="pcc/analysis/ownership",
+         requires=("effects", "text-dce")),
+    Case("indexed-execution", _indexed_execution, owner="pcc/ir/structured/interpreter.py",
+         requires=("interpret", "control-flow", "c-input", "indexed-uses")),
+    Case("python-consumer", _python_consumer, owner="pcc/frontends/python",
+         requires=("runtime-calls", "indexed-execution", "python-input")),
+    Case("kernel-map", _kernel_map, owner="pcc/ir/structured/kernel.py",
+         requires=("indexed-execution", "kernel-reference", "dual-lowering")),
     Case("indexed-dce", _indexed_dce, owner="pcc/ir/direct_indexed_kernel.py",
-         requires=("effects", "indexed-uses")),
+         requires=("runtime-calls", "indexed-execution", "indexed-uses")),
 )
 
 
@@ -586,10 +737,13 @@ def main(argv=None):
     if (args.current or args.next or args.check_round) and args.names:
         parser.error("this mode checks the entire baseline")
     known = {case.name for case in CASES}
+    if len(known) != len(CASES):
+        parser.error("duplicate architecture case")
     unknown = set(args.check_round[1:] if args.check_round else args.names) - known
     if unknown:
         parser.error("unknown case " + ", ".join(sorted(unknown)))
     status = 0
+    bound = {case.name for case in CASES if case.adapter is not None}
     passed = set()
     failures = []
     for case in CASES:
@@ -605,6 +759,10 @@ def main(argv=None):
             print("BOUND", case.name)
         else:
             try:
+                available = bound if args.names else passed
+                missing = [key for key in case.requires if key not in available]
+                if missing:
+                    raise ValueError("missing prerequisites " + ", ".join(missing))
                 case.check(case.adapter)
             except Exception as error:
                 print("FAIL", case.name, type(error).__name__, str(error))
@@ -641,7 +799,7 @@ def main(argv=None):
                 print("BLOCKED", pending[0].name, "requires", *pending[0].requires)
                 status = 2
             else:
-                print("COMPLETE")
+                print("HOST-COMPLETE")
     return status
 
 
