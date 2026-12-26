@@ -13,8 +13,9 @@ import hashlib
 from pathlib import Path
 import sys
 
+from pcc.proof.extract_allocator_layout import PREFIX_LAYOUT, validate_layout
 from pcc.proof.extract_primary_side_index import function
-from pcc.proof.extract_root_transfer import normalized, expression, validate_bindings
+from pcc.proof.extract_root_transfer import normalized
 
 SOURCE = Path(__file__).resolve().parents[1] / "runtime" / "py" / "freestanding_allocator.py"
 
@@ -27,7 +28,7 @@ def require(ok, message):
 def translate(allocator=SOURCE):
     tree = ast.parse(Path(allocator).read_text())
     node = function(tree, "pcc_allocator_object_side_slot")
-    validate_bindings(tree, {
+    validate_layout(tree, {
         **{name:("pcc.unsafe",name) for name in
            ("ptr_is_null","null","load_i64","load_ptr","ptr_diff","logical_shift_right_i64",
             "atomic_load_i64","atomic_store_i64","int_to_ptr","ptr_add")},
@@ -35,15 +36,7 @@ def translate(allocator=SOURCE):
         "pcc_allocator_object_side_slot":("function","pcc_allocator_object_side_slot"),
         "_granule_radix_span_key":("function","_granule_radix_span_key"),
         "_object_side_array_new_locked":("function","_object_side_array_new_locked"),
-        "OBJECT_PREFIX_LEGACY":("other","OBJECT_PREFIX_LEGACY"),
-        "OBJECT_PREFIX_COMPACT":("other","OBJECT_PREFIX_COMPACT"),
-        "SPAN_PREFIX_OFFSET":("other","SPAN_PREFIX_OFFSET"),
-    })
-    for name,value in (("OBJECT_PREFIX_LEGACY",48),("OBJECT_PREFIX_COMPACT",32),("SPAN_PREFIX_OFFSET",120)):
-        assignments = [s for s in tree.body if isinstance(s,ast.Assign) and len(s.targets)==1
-                       and isinstance(s.targets[0],ast.Name) and s.targets[0].id == name]
-        require(len(assignments)==1 and normalized(assignments[0])==
-                normalized(ast.parse(f"{name} = {value}").body[0]),"actual " + name)
+    }, PREFIX_LAYOUT)
     expected = ast.parse("""
 @c_abi_export("pcc_allocator_object_side_slot")
 def pcc_allocator_object_side_slot(ptr, create: i64) -> c_ptr:

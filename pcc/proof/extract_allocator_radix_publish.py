@@ -8,9 +8,10 @@ import ast
 import hashlib
 import sys
 
+from pcc.proof.extract_allocator_layout import DESCRIPTOR_LAYOUT, validate_layout
 from pcc.proof.extract_allocator_radix_walk import SOURCE
 from pcc.proof.extract_primary_side_index import function
-from pcc.proof.extract_root_transfer import normalized, validate_bindings
+from pcc.proof.extract_root_transfer import normalized
 
 FINGERPRINTS = {
     "_granule_radix_leaf_slot_locked": "20f2aa31f0a54d6ff5e44ab48ffe80ff01d140475719976ad51397f689a0c284",
@@ -21,9 +22,10 @@ FINGERPRINTS = {
 
 def translate(allocator=SOURCE):
     tree = ast.parse(allocator.read_text())
-    validate_bindings(tree, {
+    validate_layout(tree, {
         **{n: ("pcc.unsafe", n) for n in (
-            "atomic_load_i64", "atomic_store_i64", "global_addr", "global_load_ptr",
+            "atomic_load_i64", "atomic_rmw_i64", "atomic_store_i64", "page_alloc",
+            "global_addr", "global_load_ptr",
             "global_store_ptr", "int_to_ptr", "load_i64", "logical_shift_right_i64",
             "ptr_diff", "ptr_add", "ptr_is_null", "null", "store_i64", "store_ptr")},
         **{n: ("function", n) for n in (
@@ -33,7 +35,7 @@ def translate(allocator=SOURCE):
         "i64": ("pcc", "i64"),
         "c_abi_export": ("pcc.extern", "c_abi_export"),
         "c_ptr": ("pcc.extern", "c_ptr"),
-    })
+    }, DESCRIPTOR_LAYOUT)
     for name, digest in FINGERPRINTS.items():
         if hashlib.sha256(normalized(function(tree, name)).encode()).hexdigest() != digest:
             raise ValueError("unsupported actual radix publication: " + name)
