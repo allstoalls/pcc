@@ -62,14 +62,13 @@ def _stage_zstd(library, root):
 def _generate(tool, directory, flags, source, output, reference, library_env):
     target = directory / output
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target.exists():
+    depfile = Path(str(target) + ".dep")
+    if any(p.exists() or p.is_symlink() for p in (target, depfile)):
         raise ValueError(f"pre-existing Cython output: {target}")
-    env = dict(os.environ, PATH="/nonexistent", CC="/nonexistent", CXX="/nonexistent",
+    env = {k: os.environ[k] for k in ("LANG", "LC_ALL", "SYSTEMROOT") if k in os.environ}
+    env.update(PATH="/nonexistent", CC="/nonexistent", CXX="/nonexistent",
                LD="/nonexistent", AR="/nonexistent", PCC_HOST_PCC="/nonexistent",
-               PCC_HOST_PYTHON="/nonexistent")
-    for name in ("PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
-                 "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"):
-        env.pop(name, None)
+               PCC_HOST_PYTHON="/nonexistent", HOME=str(directory), TMPDIR=str(directory))
     env.update(library_env)
     command = [str(tool), *flags, str(source), "-o", str(output)]
     row = {"source": str(source), "source_sha256": hashlib.sha256((directory / source).read_bytes()).hexdigest(),
@@ -79,7 +78,7 @@ def _generate(tool, directory, flags, source, output, reference, library_env):
     except subprocess.TimeoutExpired:
         return dict(row, error="Cython generation timed out")
     target.with_suffix(".log").write_bytes(process.stderr)
-    if process.returncode or not target.is_file() or target.stat().st_size == 0:
+    if process.returncode or target.is_symlink() or not target.is_file() or target.stat().st_size == 0:
         return dict(row, error=f"Cython exit {process.returncode}, see {target.with_suffix('.log')}")
     data = target.read_bytes()
     row.update(sha256=hashlib.sha256(data).hexdigest(), size=len(data))
@@ -88,6 +87,13 @@ def _generate(tool, directory, flags, source, output, reference, library_env):
         row["reference_sha256"] = hashlib.sha256(expected).hexdigest()
         if data != expected:
             return dict(row, error=f"Cython output differs from the reference: {output}")
+    if "-M" in flags or "--depfile" in flags:
+        key = ("source/" + source.relative_to(directory.parents[2]).as_posix()
+               if source.is_absolute() else "configured/" + source.as_posix())
+        dependencies = numpy_cython_inputs.dependencies(directory, output, key)
+        if dependencies[key] != row["source_sha256"]:
+            raise ValueError(f"Cython source changed during generation: {source}")
+        row["dependencies"] = dependencies
     row["status"] = "generated"
     return row
 

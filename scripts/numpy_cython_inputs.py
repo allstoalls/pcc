@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -26,6 +27,8 @@ DRIVER = "numpy/_build_utils/tempita.py"
 PROVIDER = (DRIVER, "numpy/_build_utils/tempita/__init__.py",
             "numpy/_build_utils/tempita/_tempita.py", "numpy/_build_utils/tempita/_looper.py")
 # Pinned stock source tree a9a79aa3af7f1cf4452c7759870971c77fed867b.
+# Cython 3.2.4 provides 128 declarations in its Includes package.
+INCLUDES_SHA256 = "191dec7b4078d8b9e84bea0f33a4bc72f8e1167471f4cb95f8c798ab74c805ff"
 PACKAGE_SHA256 = "54e9df6f70d48b2843861ff93273d2a87d5749fa123af598ca74fc5470de10a0"
 RULES_SHA256 = "9681b32b89121bd21594c8da3fc55d7ca184612ae652f9136b405bd034fc6cb1"
 
@@ -112,3 +115,44 @@ def verify_inputs(source, stage, directory, record):
                 raise ValueError(f"Tempita provider differs from source: {name}")
         if facts["driver_sha256"] != rules[DRIVER]:
             raise ValueError("Tempita driver identity differs")
+
+
+def dependencies(directory, output, source):
+    """Check the actual Cython -M inventory in the order-independent package layout.
+
+    The two NumPy trees are distinct. Cython also reads its own declarations,
+    including C API declarations in Cython/Includes/cpython.
+    """
+    depfile = directory / (str(output) + ".dep")
+    _file(depfile)
+    header, *paths = depfile.read_text().removesuffix("\n").split(" \\\n  ")
+    if header != str(output) + ":" or not paths:
+        raise ValueError(f"invalid Cython dependency file for {output}")
+    root = directory.parents[2]
+    headers = None
+    hashes = {}
+    for name in paths:
+        path = (directory / name).absolute()
+        if path.resolve(strict=True) != Path(os.path.abspath(path)):
+            raise ValueError(f"indirect Cython dependency: {name}")
+        path = path.resolve()
+        if path.is_relative_to(directory / "numpy"):
+            key = "configured/" + path.relative_to(directory).as_posix()
+        elif path.is_relative_to(root / "numpy"):
+            key = "source/" + path.relative_to(root).as_posix()
+        else:
+            provider = next((p for p in path.parents if p.parts[-2:] == ("Cython", "Includes")), None)
+            if provider is None or path.suffix != ".pxd" or headers not in (None, provider):
+                raise ValueError(f"unexpected Cython dependency: {name}")
+            headers = provider
+            key = "Cython/Includes/" + path.relative_to(provider).as_posix()
+        if key in hashes:
+            raise ValueError(f"duplicate Cython dependency: {name}")
+        hashes[key] = _file(path)
+    if headers is not None:
+        includes = {p.relative_to(headers).as_posix(): _file(p) for p in headers.rglob("*.pxd")}
+        if _fingerprint(includes) != INCLUDES_SHA256:
+            raise ValueError("Cython declaration package differs from pinned inputs")
+    if source not in hashes:
+        raise ValueError(f"Cython dependency file omits the main source: {source}")
+    return hashes

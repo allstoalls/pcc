@@ -112,6 +112,12 @@ def _generated(folder, build, reference, replay, artifacts, compiler, runtime):
             _require(source.as_posix() in sources["copies"] or source.as_posix() in sources["templates"],
                      f"unrecognized Cython input: {source}")
         _verified(staged, row["source_sha256"])
+        key = ("source/" + source.relative_to(build.parents[2]).as_posix()
+               if source.is_absolute() else "configured/" + source.as_posix())
+        _require("-M" in flags or "--depfile" in flags, f"missing Cython dependency rule: {name}")
+        actual = inputs.dependencies(directory, name, key)
+        _require(actual == row.get("dependencies") == inputs.dependencies(reference, name, key),
+                 f"Cython dependencies differ: {name}")
         _verified(reference / name, row["sha256"])
         _verified(directory / name, row["sha256"], artifacts)
         _require(not (reference / name).samefile(directory / name), f"reused Cython reference: {name}")

@@ -482,7 +482,10 @@ two `_bounded_integers` templates. Ten files come directly from the source
 package. The replay takes the Cython commands from Meson and runs them
 with external tools disabled. It ignores old Cython inputs and C products
 in the build directory. The independent reference directory must contain
-the rendered `.pxd` and `.pyx` files as well as the nine C outputs. `--cython-zstd` stages one native libzstd for
+the rendered `.pxd` and `.pyx` files, the nine C outputs and their `.dep`
+files. The comparison resolves every dependency relative to its build,
+including the declarations shipped with Cython 3.2.4. Keep those original
+source trees available. `--cython-zstd` stages one native libzstd for
 `compression.zstd` in the generator process. The report records the native
 tool and library hashes, generation status and C output hashes. Failed
 generation or a reference mismatch blocks that object and fails the replay.

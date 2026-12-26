@@ -28,9 +28,12 @@ def _fixture(tmp_path, monkeypatch):
     package = {module: _write(build.parents[2] / module)}
     monkeypatch.setattr(parity.inputs, "source_plan", lambda root: (package, package, {}, {}))
     _write(reference / generated, b"source")
+    _write(reference / module)
+    dependencies = (generated + ": " + chr(92) + "\n  " + module + "\n").encode()
+    _write(reference / (generated + ".dep"), dependencies)
     _write(build / header, b"original")
     _write(build / "compile_commands.json", json.dumps([
-        dict(file=module, directory=str(build), output=generated, command=f"cython -3 {module} -o {generated}"),
+        dict(file=module, directory=str(build), output=generated, command=f"cython -M -3 {module} -o {generated}"),
         dict(file=generated, output=output, command=f"cc -c {generated} -o {output}"),
     ]).encode())
     _write(build / "meson-info/intro-targets.json", json.dumps([
@@ -62,10 +65,12 @@ def _fixture(tmp_path, monkeypatch):
         tool = directory / "cython-bin"
         work = directory / "cython/build/pcc-package/meson-build"
         _write(directory / "cython" / module)
+        _write(work / (generated + ".dep"), dependencies)
         source_sha = _write(work / generated, b"source")
         replay = dict(tool=str(tool), sha256=_write(tool), libraries=[], limited_api="0x030e0000", outputs=[
             dict(source=module, source_sha256=_write(work / module), output=generated, status="generated",
-                 sha256=source_sha, reference_sha256=source_sha, options=["-3"])
+                 sha256=source_sha, reference_sha256=source_sha, options=["-M", "-3"],
+                 dependencies={"configured/" + module: package[module]})
         ])
         replay["inputs"] = dict(package_sha256=parity.inputs._fingerprint(package),
                                 rules_sha256=parity.inputs._fingerprint({}), copies=package, templates={})
@@ -130,7 +135,7 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
 @pytest.mark.parametrize("fault, message", [
     ("compiler", "file differs"), ("owner", "CPU renderer owner"),
     ("inventory", "CPU header inventory"), ("header", "file differs"),
-    ("input", "Cython input inventory"), ("no-inputs", "missing Cython source inventory"),
+    ("deps", "Cython dependencies differ"), ("input", "Cython input inventory"), ("no-inputs", "missing Cython source inventory"),
     ("reference", "file differs"), ("generator", "Cython job inventory"),
     ("implicit", "invalid compile"), ("stale", "file differs"),
     ("alias", "reused output"), ("command", "unexpected native compiler"),
@@ -153,6 +158,8 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         data["cpu_renderer"]["headers"] = []
     elif fault == "header":
         _write(native / "generated" / data["cpu_renderer"]["headers"][0], b"old")
+    elif fault == "deps":
+        data["cython"]["outputs"][0]["dependencies"] = {}
     elif fault == "input":
         _write(native / "cython/build/pcc-package/meson-build/numpy/input.pyx", b"wrong input")
     elif fault == "no-inputs":

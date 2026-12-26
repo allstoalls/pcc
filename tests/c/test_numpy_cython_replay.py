@@ -43,6 +43,43 @@ def recorded(tmp_path, monkeypatch):
     return build, copy, census.read_units(build, copy)
 
 
+def _record_dependency(command, cwd):
+    source = os.path.relpath(command[-3], cwd) if Path(command[-3]).is_absolute() else command[-3]
+    (cwd / (command[-1] + ".dep")).write_text(f"{command[-1]}: \\\n  {source}\n")
+
+
+@pytest.mark.parametrize("fault", ["ok", "target", "missing", "duplicate", "outside", "provider"])
+def test_declared_inputs_cannot_come_from_a_host_include_path(tmp_path, fault):
+    root = tmp_path.resolve()
+    directory = root / "build/pcc-package/meson-build"
+    module = Path("numpy/one.pyx")
+    output = Path("numpy/one.pyx.c")
+    (directory / "numpy").mkdir(parents=True)
+    (directory / module).write_text("body")
+    (root / "numpy").mkdir()
+    (root / "numpy/dep.pxd").write_text("source")
+    paths = [str(module), os.path.relpath(root / "numpy/dep.pxd", directory)]
+    if fault == "missing":
+        paths.pop(0)
+    elif fault == "duplicate":
+        paths.append(str(module))
+    elif fault in ("outside", "provider"):
+        extra = root / ("Cython/Includes/extra.pxd" if fault == "provider" else "old/dep.pxd")
+        extra.parent.mkdir(parents=True)
+        extra.write_text("other")
+        paths.append(str(extra))
+    target = "old" if fault == "target" else str(output)
+    (directory / (str(output) + ".dep")).write_text(" \\\n  ".join([target + ":", *paths]) + "\n")
+    def read():
+        return replay.numpy_cython_inputs.dependencies(directory, output, "configured/numpy/one.pyx")
+    if fault == "ok":
+        assert read() == {"source/numpy/dep.pxd": hashlib.sha256(b"source").hexdigest(),
+                          "configured/numpy/one.pyx": hashlib.sha256(b"body").hexdigest()}
+    else:
+        with pytest.raises(ValueError, match="Cython"):
+            read()
+
+
 def test_no_recorded_c_is_reused(recorded, tmp_path, monkeypatch):
     build, copy, units = recorded
     seen = []
@@ -55,6 +92,7 @@ def test_no_recorded_c_is_reused(recorded, tmp_path, monkeypatch):
         target = cwd / command[-1]
         assert not target.exists()
         target.write_text("fresh " + text)
+        _record_dependency(command, cwd)
         seen.append(text)
         return SimpleNamespace(returncode=0, stderr=b"")
 
@@ -161,12 +199,16 @@ def test_generator_only_sees_the_staged_zstd(recorded, tmp_path, monkeypatch, pl
         assert inspected == [tool.resolve(), root / name]
         assert "PYTHONPATH" not in env and "PYTHONHOME" not in env
         assert "LD_PRELOAD" not in env and "DYLD_INSERT_LIBRARIES" not in env
+        assert not {"PCC_PACKAGE_SITE", "PYTHONUSERBASE", "CYTHON_INCLUDE_PATH", "PCC_RUNTIME_ARCHIVE"} & env.keys()
         (cwd / command[-1]).write_text("fresh")
+        _record_dependency(command, cwd)
         return SimpleNamespace(returncode=0, stderr=b"")
 
     monkeypatch.setattr(replay.sys, "platform", platform)
     monkeypatch.setattr(replay, "check_native_linkage", check)
     monkeypatch.setattr(replay.subprocess, "run", invoke)
+    for variable in ("PCC_PACKAGE_SITE", "PYTHONUSERBASE", "CYTHON_INCLUDE_PATH", "PCC_RUNTIME_ARCHIVE"):
+        monkeypatch.setenv(variable, "host path")
     monkeypatch.setenv(key, "inherited")
     monkeypatch.setenv("LD_PRELOAD", "inherited")
     monkeypatch.setenv("DYLD_INSERT_LIBRARIES", "inherited")
