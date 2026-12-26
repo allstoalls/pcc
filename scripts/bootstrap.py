@@ -463,9 +463,6 @@ def stage_environment(stage: int, options: Options) -> dict[str, str]:
             "PCC_SELF_BACKEND_JOBS": options.self_backend_jobs,
             "PCC_MACHO_LINK_JOBS": options.macho_link_jobs,
             "PCC_WORKER_TREE_BUDGET_BYTES": str(options.max_tree_rss_bytes),
-            # Host pcc0 must discover the closure native pcc1 discovers, or
-            # pcc1 cannot reproduce itself as pcc2.
-            "PCC_OWNED_STDLIB_ONLY": "1",
         }
     )
     indexed_emit = environment.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
@@ -771,7 +768,6 @@ def stage_exec_barrier(out_exe: Path, stage: int, options: Options) -> int:
             {
                 "PCC_RUNTIME_CC": options.runtime_cc,
                 "PCC_RUNTIME_HIGH": options.runtime_high,
-                "PCC_OWNED_STDLIB_ONLY": "1",
                 "PCC_GC_REFCOUNT_PROVENANCE_PROBE": options.smoke_refcount_probe_mode,
             }
         )

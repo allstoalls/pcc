@@ -268,8 +268,7 @@ def _optimizer_parity(compiler, directory, native):
 
 def verify(compiler: Path, smoke_source: Path, native_stdout: bytes, environment: dict) -> int:
     directory = smoke_source.parent
-    host = dict(environment, PYTHONPATH=str(ROOT), PCC_NO_AUTO_PCC1="1",
-                PCC_OWNED_STDLIB_ONLY="1")
+    host = dict(environment, PYTHONPATH=str(ROOT), PCC_NO_AUTO_PCC1="1")
     native = native_environment(host, directory)
     try:
         _cli(compiler, host, native)

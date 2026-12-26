@@ -134,8 +134,7 @@ def test_provider_closure_admits_target_constants_only(
     sources = [str(source)]
     modules = ["consumer"]
     seen = {"consumer": str(source)}
-    monkeypatch.setattr(closure, "_locate_stdlib_module_source", lambda name: None)
-    monkeypatch.setattr(closure, "_stdlib_module_compiles", lambda path, name: True)
+    monkeypatch.setattr(closure, "_locate_native_stdlib_module_source", lambda name: None)
     if expansion == "required":
         closure._expand_required_native_builtin_providers(sources, modules, seen)
     else:

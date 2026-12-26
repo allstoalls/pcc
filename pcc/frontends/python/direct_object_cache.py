@@ -62,7 +62,7 @@ _UNKEYED = frozenset((
 # Settings that the frontend reads and the backend does not. They can change the
 # kernel, which is in the key of an object here. A cache that is asked before
 # code generation (module_object_cache) has to keep them in its key.
-_CARRIED_BY_KERNEL = frozenset(("PCC_SELF_LINK", "PCC_OWNED_STDLIB_ONLY"))
+_CARRIED_BY_KERNEL = frozenset(("PCC_SELF_LINK",))
 
 
 def _keyed_settings(carried=frozenset()) -> list:

@@ -2,10 +2,8 @@
 """Discover the configured Stage1 source graph through the production pipeline.
 
 The CLI stops before closed-world export collection, Stage1 module codegen,
-native emission or linking. Production discovery includes provider-admission
-trial codegen; each admission is recorded. A source graph is not a Stage1 build
-or closed-world qualification. --lexical-only refuses trial codegen and reports
-blocked admission instead of returning a partial-success graph.
+native emission or linking. It records each standard library
+admission after the compiler has checked its origin.
 
 Example:
     python scripts/probe_stage1_closure.py --json /tmp/stage1-sources.json
@@ -21,37 +19,21 @@ from pathlib import Path
 import sys
 
 
-class DiscoveryRequiresCodegen(RuntimeError):
-    """Production needs provider trial codegen to finish admission."""
-
-
 @contextmanager
-def _record_provider_admission(records, *, lexical_only):
+def _record_provider_admission(records):
     from pcc.frontends.python import pipeline_dependency_closure as closure
 
-    previous = closure._stdlib_module_compiles
+    previous = closure._require_owned_provider
 
     def observe_admission(source, module):
-        trial_codegen = closure._provider_requires_trial_codegen(source, module)
-        record = {"module": module, **_source_identity(source),
-                  "trial_codegen": trial_codegen, "status": "ERROR"}
-        records.append(record)
-        if lexical_only and trial_codegen:
-            record["status"] = "BLOCKED"
-            raise DiscoveryRequiresCodegen(
-                "source discovery requires trial codegen for provider "
-                + module + ": " + source
-                + "; lexical-only probe stopped before codegen"
-            )
-        admitted = previous(source, module)
-        record["status"] = "ADMITTED" if admitted else "REJECTED"
-        return admitted
+        previous(source, module)
+        records.append({"module": module, **_source_identity(source)})
 
-    closure._stdlib_module_compiles = observe_admission
+    closure._require_owned_provider = observe_admission
     try:
         yield
     finally:
-        closure._stdlib_module_compiles = previous
+        closure._require_owned_provider = previous
 
 
 def _discover_stage1_closure(
@@ -59,7 +41,6 @@ def _discover_stage1_closure(
     *,
     ir_scaffold_mode: str | None = None,
     recursive_stdlib: bool = False,
-    lexical_only: bool = False,
 ):
     """Reuse both production discovery boundaries for an executable entry."""
     from pcc.frontends.python import pipeline
@@ -73,7 +54,7 @@ def _discover_stage1_closure(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
     ).strip().lower() in ("1", "true", "yes", "on")
     admissions = []
-    with _record_provider_admission(admissions, lexical_only=lexical_only):
+    with _record_provider_admission(admissions):
         sources, modules, effective_recursive_stdlib = (
             pipeline._prepare_single_source_compile_closure(
                 entry_src,
@@ -106,7 +87,6 @@ def _discover_stage1_closure(
         "emit_llvm_only": False,
         "python_library": False,
         "direct_indexed_assembly": direct_indexed_assembly,
-        "provider_admission_mode": "lexical_only" if lexical_only else "production",
     }
     return sources, modules, options, admissions
 
@@ -148,13 +128,12 @@ def _closure_receipt(sources, modules, options, admissions):
         "PYTHONUSERBASE",
     )
     return {
-        "schema": "pcc.stage1-source-discovery.v1",
+        "schema": "pcc.stage1-source-discovery.v2",
         "status": "OK",
         "scope": "source_discovery",
         "stage1_qualified": False,
         "options": options,
         "provider_admissions": admissions,
-        "provider_trial_codegen_count": sum(record["trial_codegen"] for record in admissions),
         "module_count": len(nodes),
         "nodes": nodes,
         "ordered_nodes_sha256": hashlib.sha256(canonical.encode()).hexdigest(),
@@ -181,10 +160,6 @@ def main(argv=None) -> int:
     parser.add_argument("--entry", type=Path, default=root / "pcc" / "__main__.py")
     parser.add_argument("--ir-scaffold", choices=("off", "auto", "on"))
     parser.add_argument("--recursive-stdlib", action="store_true")
-    parser.add_argument(
-        "--lexical-only", action="store_true",
-        help="fail if normal provider admission requires trial codegen",
-    )
     parser.add_argument("--json", type=Path, help="write a source-hashed discovery receipt")
     args = parser.parse_args(argv)
     if os.environ.get("PCC_PROBE_CLOSURE"):
@@ -197,16 +172,14 @@ def main(argv=None) -> int:
             str(args.entry),
             ir_scaffold_mode=args.ir_scaffold,
             recursive_stdlib=args.recursive_stdlib,
-            lexical_only=args.lexical_only,
         )
         receipt = _closure_receipt(sources, modules, options, admissions)
     except Exception as error:
         receipt = {
-            "schema": "pcc.stage1-source-discovery.v1",
+            "schema": "pcc.stage1-source-discovery.v2",
             "status": "ERROR",
             "scope": "source_discovery",
             "stage1_qualified": False,
-            "provider_admission_mode": "lexical_only" if args.lexical_only else "production",
             "entry_source": str(args.entry.resolve()),
             "error": type(error).__name__ + ": " + str(error),
         }
@@ -220,7 +193,7 @@ def main(argv=None) -> int:
     print(f"production source closure: {len(modules)} modules", flush=True)
     print("entry: " + options["entry_source"], flush=True)
     print("options: " + json.dumps(options, sort_keys=True), flush=True)
-    print(f"provider-admission trial codegen checks: {receipt['provider_trial_codegen_count']}", flush=True)
+    print(f"provider admissions: {len(admissions)}", flush=True)
     print("Discovery only; closed-world exports and native Stage1 are unqualified.", flush=True)
     return 0
 

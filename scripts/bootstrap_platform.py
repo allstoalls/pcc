@@ -516,7 +516,6 @@ def _stage_environment(gc_backend, jobs=1, rss_limit=17179869184):
         # An explicit route turns off the default selection, which includes this.
         "PCC_DIRECT_INLINE_ERROR_EDGE_CAPTURE": "1",
         # pcc0 discovers the closure pcc1 discovers, so pcc1 reproduces itself.
-        "PCC_OWNED_STDLIB_ONLY": "1",
     })
     return environment
 

@@ -2,7 +2,7 @@
 
 ## Project intent
 
-PCC exists to give Python a native, auditable execution path that can reproduce its own compiler.
+PCC aims to replace CPython for running Python programs and packages, including its own compiler.
 The self backend must run real programs and packages without libpython or hidden fallbacks. Preserve ordinary
 Python semantics and object identity. Opt-in value layouts and performance improvements must preserve those
 guarantees. If a benchmark, test or bootstrap would pass only by weakening one, stop and raise the tradeoff.
@@ -82,6 +82,11 @@ An explicit adapter can pass its contract while ordinary use and performance rem
   installation, including runtime construction, linking, archiving, signing and cache checks. Its default is
   the self backend. C is first-class. No external LLVM, C toolchain, host Python or third-party fallback,
   including via subprocesses or bundled tools. [Compiler contract](docs/compiler-contract.md)
+- Standard library resolution is identical in pcc0 and pcc1. Resolve application and explicitly
+  installed packages on their own paths. Never borrow CPython sources or ask another interpreter to
+  find providers. A missing module must raise the Python exception at the import site. Fix the
+  missing capability in PCC. Do not add options to relax correctness or enable required behavior.
+  Remove obsolete switches and their propagation from builds, tests and caches.
 - `pcc`, `python -m pcc` and `pcc1` share public command semantics. Script and `-m` execution compile and run
   native code. Public `import pcc` APIs must execute their capabilities. Preserve Python/C semantics,
   including arbitrary-precision Python integers, identity, exceptions, finalizers, weakrefs and resurrection.

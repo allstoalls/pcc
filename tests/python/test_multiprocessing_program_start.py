@@ -128,12 +128,11 @@ def test_owned_startup_hook_requires_both_retained_source_paths(tmp_path):
 
 @pytest.mark.parametrize("triple", ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
                                     "x86_64-w64-windows-gnu"))
-def test_real_lexical_closure_links_separate_owned_hook(tmp_path, monkeypatch, triple):
+def test_real_lexical_closure_links_separate_owned_hook(tmp_path, triple):
     from pcc.frontends.python.codegen.module_lifecycle_lowering import owned_program_start_calls
     from pcc.frontends.python.pipeline_dependency_closure import _prepare_multi_source_compile_closure
     from pcc.frontends.python.provider_platform import select_provider_platform, restore_provider_platform
 
-    monkeypatch.setenv("PCC_OWNED_STDLIB_ONLY", "1")
     source = tmp_path / "program.py"
     source.write_text("import runpy\nimport sys\ndef dormant():\n    import _multiprocessing\n    return _multiprocessing\nprint(sys.argv)\n")
     old = select_provider_platform(triple)

@@ -44,11 +44,10 @@ def test_settings_of_the_frontend_are_left_to_the_kernel_here_only(monkeypatch):
     """The kernel in the key of an object shows what they did. A cache that is
     asked before code generation has no kernel yet and keeps them."""
     monkeypatch.setenv("PCC_SELF_LINK", "cc")
-    monkeypatch.setenv("PCC_OWNED_STDLIB_ONLY", "1")
     asked_first = direct_object_cache._keyed_settings()
-    assert "PCC_SELF_LINK=cc" in asked_first and "PCC_OWNED_STDLIB_ONLY=1" in asked_first
+    assert "PCC_SELF_LINK=cc" in asked_first
     here = direct_object_cache._keyed_settings(direct_object_cache._CARRIED_BY_KERNEL)
-    assert sorted(set(asked_first) - set(here)) == ["PCC_OWNED_STDLIB_ONLY=1", "PCC_SELF_LINK=cc"]
+    assert sorted(set(asked_first) - set(here)) == ["PCC_SELF_LINK=cc"]
 
 
 def test_cache_limits_link_caches_and_test_switches_stay_out_of_the_key(monkeypatch):

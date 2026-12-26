@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import zlib
 from typing import Optional
@@ -891,15 +890,10 @@ def _collect_multi_source_relative_closure(
     Explicit modules also retain function-local references to their direct
     siblings, and a plain script's own modules retain them to one another.
     Other discovered modules retain their original lazy absolute-import
-    boundary. Ambient stdlib and third-party lookup remains the separate
-    provider-admission path.
-
-    When ``recursive_stdlib=True`` (Issue 11.B.1), also pulls in any
-    pure-Python stdlib module that's transitively imported by the seed
-    set, allowing them to be compiled natively rather than routed
-    through ``py_cpy_import``. Modules whose source can't be located,
-    aren't ``.py`` files (C extensions / built-ins), or fail pcc's
-    parser silently fall back to the dynamic path."""
+    boundary. With recursive_stdlib, the second walk adds reachable PCC
+    standard library providers. Unresolved imports stay in the program so
+    they raise at the original execution point.
+    """
     ordered_srcs: list[str] = []
     ordered_mods: list[str] = []
     for p in src_paths:
@@ -1080,133 +1074,6 @@ def _filter_ir_scaffold_closure(
     return out_srcs, out_mods
 
 
-_HOST_FIND_SPEC_ORIGIN_CACHE: dict = {}
-# Everything that can change what the probe interpreter resolves.
-_HOST_FIND_SPEC_ENV_KEYS = (
-    "PYTHONPATH",
-    "PYTHONHOME",
-    "PYTHONSAFEPATH",
-    "PYTHONNOUSERSITE",
-    "PYTHONUSERBASE",
-)
-
-
-def _owned_stdlib_discovery_only() -> bool:
-    """Whether discovery admits only pcc-owned stdlib providers.
-
-    Native pcc always does: an unavailable provider must not be discovered
-    by another Python.  Host pcc does when ``PCC_OWNED_STDLIB_ONLY=1``; the
-    self-host chain sets it so pcc0 and pcc1 compile the same closure.
-    """
-    return (
-        sys.implementation.name == "pcc"
-        or os.environ.get("PCC_OWNED_STDLIB_ONLY", "") == "1"
-    )
-
-
-def _host_find_spec_origin(mod_name: str) -> str:
-    if _owned_stdlib_discovery_only():
-        # Native discovery uses owned providers and configured source roots.
-        return ""
-    py_cmd = str(os.environ.get("PCC_HOST_PYTHON", "") or sys.executable).strip()
-    # A Stage1 closure walk asked the same 32 names 2,125 times (`pcc` alone
-    # 1,366 times), each a new interpreter: 49 s of serial coordinator time.
-    key_parts = [py_cmd, os.getcwd()]
-    for env_key in _HOST_FIND_SPEC_ENV_KEYS:
-        key_parts.append(str(os.environ.get(env_key, "") or ""))
-    key_parts.append(mod_name)
-    cache_key = "\0".join(key_parts)
-    cached = _HOST_FIND_SPEC_ORIGIN_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    parent = mod_name.rpartition(".")[0]
-    if parent and parent != "os":
-        # No module is below one that is a file, so ``warnings.warn`` needs no
-        # interpreter. (os puts os.path into sys.modules.)
-        parent_origin = _host_find_spec_origin(parent)
-        if parent_origin.endswith(".py") and os.path.basename(parent_origin) != "__init__.py":
-            _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = ""
-            return ""
-    if sys.implementation.name == "cpython" and os.name == "posix":
-        from pcc.frontends.python import host_interpreter
-
-        try:
-            origin = host_interpreter.module_origin(py_cmd, mod_name).strip()
-        except (OSError, ValueError):
-            # Not cached: a transient spawn failure is retried as before.
-            return ""
-        _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = origin
-        return origin
-    probe = (
-        "import importlib.util,sys\n"
-        "try:\n"
-        "    spec=importlib.util.find_spec(sys.argv[1])\n"
-        "except (ModuleNotFoundError, ValueError):\n"  # ValueError: __main__
-        "    spec=None\n"
-        "origin='' if spec is None or spec.origin is None else spec.origin\n"
-        "print(origin)"
-    )
-    try:
-        out = subprocess.check_output([py_cmd, "-c", probe, mod_name], text=True)
-    except Exception:
-        return ""
-    origin = out.strip()
-    _HOST_FIND_SPEC_ORIGIN_CACHE[cache_key] = origin
-    return origin
-
-
-_HOST_STDLIB_ROOTS_CACHE: Optional[list[str]] = None
-_HOST_SITE_ROOTS_CACHE: Optional[list[str]] = None
-
-
-def _host_sysconfig_roots(keys: list[str]) -> list[str]:
-    if _owned_stdlib_discovery_only():
-        return []
-    py_cmd = str(os.environ.get("PCC_HOST_PYTHON", "") or sys.executable).strip()
-    if sys.implementation.name == "cpython" and os.name == "posix":
-        from pcc.frontends.python import host_interpreter
-
-        found: list[str] = []
-        try:
-            for path in host_interpreter.library_roots(py_cmd, keys):
-                _append_unique_path(found, path)
-        except (OSError, ValueError):
-            return []
-        return found
-    probe = (
-        "import os,sys,sysconfig\n"
-        "paths=sysconfig.get_paths()\n"
-        "for key in sys.argv[1:]:\n"
-        "    value=paths.get(key,'') or ''\n"
-        "    if value:\n"
-        "        print(os.path.realpath(os.path.abspath(value)))"
-    )
-    try:
-        out = subprocess.check_output([py_cmd, "-c", probe] + list(keys), text=True)
-    except Exception:
-        return []
-    roots: list[str] = []
-    for raw in out.splitlines():
-        value = str(raw or "").strip()
-        if value:
-            _append_unique_path(roots, value)
-    return roots
-
-
-def _host_stdlib_roots() -> list[str]:
-    global _HOST_STDLIB_ROOTS_CACHE
-    if _HOST_STDLIB_ROOTS_CACHE is None:
-        _HOST_STDLIB_ROOTS_CACHE = _host_sysconfig_roots(["stdlib", "platstdlib"])
-    return list(_HOST_STDLIB_ROOTS_CACHE)
-
-
-def _host_site_roots() -> list[str]:
-    global _HOST_SITE_ROOTS_CACHE
-    if _HOST_SITE_ROOTS_CACHE is None:
-        _HOST_SITE_ROOTS_CACHE = _host_sysconfig_roots(["purelib", "platlib"])
-    return list(_HOST_SITE_ROOTS_CACHE)
-
-
 def _append_unique_path(paths: list[str], path: Optional[str]) -> None:
     if path is None:
         return
@@ -1236,16 +1103,6 @@ def _path_is_under_any(path: str, roots: list[str]) -> bool:
         if _path_is_under(path, root):
             return True
     return False
-
-
-def _host_origin_is_stdlib_py(origin: str) -> bool:
-    if origin == "" or origin == "built-in":
-        return False
-    if not origin.endswith(".py"):
-        return False
-    if _path_is_under_any(origin, _host_site_roots()):
-        return False
-    return _path_is_under_any(origin, _host_stdlib_roots())
 
 
 def _append_pcc_package_dir_candidate(paths: list[str], path: Optional[str]) -> None:
@@ -1555,64 +1412,6 @@ def _native_stdlib_parent_package_sources(mod_name: str) -> list[tuple[str, str]
     return out
 
 
-def _locate_stdlib_module_source(mod_name: str) -> Optional[str]:
-    """Resolve ``mod_name`` to a ``.py`` source path for the recursive
-    stdlib walker (Issue 11.C.1).
-
-    Search order:
-    1. ``pcc/stdlib/<name>.py`` — first-class pcc-native stdlib
-       ports used by normal CPython spellings such as ``import string``.
-    2. ``pcc/ir/support/<name>.py`` — legacy port registry kept for older
-       struct/_float_bits tests.
-    3. CPython's stdlib via an external ``python3`` find-spec probe.
-
-    Returns ``None`` for built-ins, C extensions, or modules that
-    can't be located.
-    """
-    pcc_port = _locate_native_stdlib_module_source(mod_name)
-    if pcc_port is not None:
-        return pcc_port
-    if not _module_lookup.look("may be in the host library", mod_name, _host_library_may_have):
-        return None
-    try:
-        origin = _host_find_spec_origin(mod_name)
-    except Exception:
-        return None
-    if not _host_origin_is_stdlib_py(origin):
-        return None
-    return origin
-
-
-def _host_library_may_have(mod_name: str) -> bool:
-    """Whether the host's Python must be asked for a module of its library.
-
-    Most names that are asked for are functions and classes, as in
-    ``from json import dumps``, and no file of the library has such a name.
-    """
-    if mod_name == "os.path" or _owned_stdlib_discovery_only():
-        return True
-    roots = _module_lookup.look("host library directories", "", _host_library_directories)
-    if not roots:
-        return True
-    relative = mod_name.replace(".", os.sep)
-    for root in roots:
-        path = os.path.join(root, relative)
-        if os.path.isfile(path + ".py") or os.path.isfile(os.path.join(path, "__init__.py")):
-            return True
-    return False
-
-
-def _host_library_directories(_name: str) -> list[str]:
-    """The directories that hold the host's library, or [] when it is also
-    searched from a directory inside it, where a name can stand for another
-    file."""
-    roots = _host_stdlib_roots()
-    for path in [os.getcwd()] + os.environ.get("PYTHONPATH", "").split(os.pathsep):
-        if _path_is_under_any(path, roots):
-            return []
-    return roots
-
-
 def _native_stdlib_root_for_path(path: str) -> Optional[str]:
     return _module_lookup.look("provider root", path, _find_native_stdlib_root_for_path)
 
@@ -1795,7 +1594,7 @@ def _classify_python_import(
             "builtin_native_dispatch",
             source="builtin_native_dispatch",
         )
-    located = _locate_stdlib_module_source(mod_name)
+    located = _locate_native_stdlib_module_source(mod_name)
     if located is not None and _native_stdlib_root_for_path(located) is not None:
         return _record_import_classification(
             mod_name,
@@ -2595,7 +2394,7 @@ def _expand_native_extension_module_object_ports(
             top = module_name.split(".", 1)[0]
             if module_name in seen or top not in _NATIVE_BUILTIN_IMPORTS:
                 continue
-            provider = _locate_stdlib_module_source(module_name)
+            provider = _locate_native_stdlib_module_source(module_name)
             if provider is None or _native_stdlib_root_for_path(provider) is None:
                 continue
             provider = str(os.path.abspath(provider))
@@ -2614,8 +2413,7 @@ def _stdlib_absolute_imports_in(
     Function bodies are normally excluded because eagerly pulling every lazy
     import turns a small package into the transitive closure of optional
     helpers (for example pydoc -> http.server -> email).  Callers may request
-    them for the narrower pcc-owned-provider scan; host stdlib expansion still
-    uses the default module-initialization boundary.
+    them for the narrower scan of PCC providers.
     """
     from pcc.frontends.python.py_ast import ClassDef as _ClassDef
     from pcc.frontends.python.py_ast import ExceptHandler as _ExceptHandler
@@ -2705,38 +2503,13 @@ def _stdlib_absolute_imports_in(
     return out
 
 
-def _provider_requires_trial_codegen(src_path: str, mod_name: str) -> bool:
-    """Trial-compile host providers only, never mandatory PCC components.
-
-    Recursive discovery can reach the same component as shallow discovery
-    through a provider (e.g. sys imports pcc.driver.python_target). The
-    production compile must report any error in that component directly.
-    """
+def _require_owned_provider(src_path: str, mod_name: str) -> None:
+    """Both discovery walks must admit only providers belonging to PCC."""
     if _native_stdlib_root_for_path(src_path) is not None:
-        return False
+        return
     component = _locate_pcc_owned_component_source(mod_name)
-    return component is None or os.path.abspath(component) != os.path.abspath(src_path)
-
-
-def _stdlib_module_compiles(src_path: str, mod_name: str) -> bool:
-    """Fail-soft recursive-stdlib codegen probe."""
-    if not _provider_requires_trial_codegen(src_path, mod_name):
-        return True
-    from pcc.frontends.python.type_infer import infer_module
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen
-    from pcc.frontends.python.py_lift import parse_and_lift
-
-    try:
-        with open(src_path, "r", encoding="utf-8") as f:
-            text = f.read()
-        ast_mod = parse_and_lift(text, src_path, mod_name)
-        typed = infer_module(ast_mod)
-        cg = L1CodeGen(typed)
-        cg._module_source_path = os.path.abspath(src_path)
-        cg.generate(typed)
-        return True
-    except Exception:
-        return False
+    if component is None or os.path.abspath(component) != os.path.abspath(src_path):
+        raise PyPipelineError("unowned standard library provider for " + mod_name + ": " + src_path)
 
 
 def _application_can_import(paths, source_path) -> bool:
@@ -3246,7 +3019,7 @@ def _own_import_system_modules(module_name, source, import_names, seen):
             top = name.split(".", 1)[0]
             if (top not in seen and top != "pcc" and top not in _NATIVE_BUILTIN_IMPORTS
                     and top not in _COMPILE_TIME_ONLY_IMPORT_MODULES
-                    and _locate_stdlib_module_source(top) is None
+                    and _locate_native_stdlib_module_source(top) is None
                     and _resolve_pcc_native_extension_path(name) is None):
                 found.extend(_pipeline_import_links.linked_path_modules(source))
                 break
@@ -3282,28 +3055,21 @@ def _expand_recursive_stdlib(
     ordered_mods: list[str],
     seen: dict[str, str],
 ) -> None:
-    """Issue 11.B.1: pull pure-Python stdlib modules transitively into
-    the native compile set. In-place: appends to ordered_srcs /
-    ordered_mods.
+    """Append reachable PCC providers to the compile set in discovery order.
 
-    Walks the seed sources, looks up each absolute non-relative,
-    non-whitelisted import via ``importlib.util.find_spec``. A module
-    is added to the closure only if pcc can BOTH parse AND codegen
-    it (Issue 11.B.2 — fail-soft). Modules that parse but fail
-    codegen are excluded; importing one raises ModuleNotFoundError where
-    the import runs.
+    Compile admitted sources normally so errors reach the caller. An absent
+    module must raise ModuleNotFoundError at the import site, including inside
+    a try block or a function whose body might never run.
     """
     queue = []
     for mod_name in ordered_mods:
         queue.append(mod_name)
-    failures: list[str] = []
+
 
     def admit_provider(module_name: str, source_path: str) -> None:
-        if module_name in seen or module_name in failures:
+        if module_name in seen:
             return
-        if not _stdlib_module_compiles(source_path, module_name):
-            failures.append(module_name)
-            return
+        _require_owned_provider(source_path, module_name)
         source_path = str(os.path.abspath(source_path))
         seen[module_name] = source_path
         ordered_srcs.append(source_path)
@@ -3386,7 +3152,6 @@ def _expand_recursive_stdlib(
                 continue
             if (
                 import_name in seen
-                or import_name in failures
                 or import_name in _TEST_FACADE_IMPORT_MODULES
                 or (
                     top in _COMPILE_TIME_ONLY_IMPORT_MODULES
@@ -3408,14 +3173,11 @@ def _expand_recursive_stdlib(
             # bootstrap closure.
             if top == "pcc" and not import_name.startswith("pcc.ir.support."):
                 continue
-            target_src = _locate_stdlib_module_source(import_name)
+            target_src = _locate_native_stdlib_module_source(import_name)
             if target_src is None:
                 continue
-            if _native_stdlib_root_for_path(target_src) is not None:
-                for parent_mod, parent_src in _native_stdlib_parent_package_sources(
-                    import_name
-                ):
-                    admit_provider(parent_mod, parent_src)
+            for parent_mod, parent_src in _native_stdlib_parent_package_sources(import_name):
+                admit_provider(parent_mod, parent_src)
             admit_provider(import_name, target_src)
 
 
@@ -3438,6 +3200,7 @@ def _expand_required_native_builtin_providers(
     def admit(name: str, path: str) -> None:
         if name in seen:
             return
+        _require_owned_provider(path, name)
         path = str(os.path.abspath(path))
         seen[name] = path
         ordered_srcs.append(path)
@@ -3501,11 +3264,8 @@ def _expand_required_native_builtin_providers(
                 continue
             provider = component
             if provider is None:
-                provider = _locate_stdlib_module_source(provider_name)
-                if (
-                    provider is None
-                    or _native_stdlib_root_for_path(provider) is None
-                ):
+                provider = _locate_native_stdlib_module_source(provider_name)
+                if provider is None:
                     continue
                 if provider_name == "sys":
                     # An explicit module list can itself contain providers

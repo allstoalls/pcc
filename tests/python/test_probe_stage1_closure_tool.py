@@ -106,8 +106,9 @@ def test_owned_provider_roots_and_recursive_admission_match_production(
         stream.write("import subprocess\n")
     monkeypatch.setattr(closure, "_pcc_package_dir_candidates", lambda: [str(provider_root)])
     production = _production_nodes(package_entry, monkeypatch)
-    sources, modules, options, _admissions = tool._discover_stage1_closure(str(package_entry))
+    sources, modules, options, admissions = tool._discover_stage1_closure(str(package_entry))
     assert set(zip(modules, sources)) == production
+    assert {"module": "provider_tail", **tool._source_identity(stdlib / "provider_tail.py")} in admissions
     assert {"subprocess", "provider_tail"} <= set(modules)
     assert options["recursive_stdlib_requested"] is False
     assert options["recursive_stdlib_effective"] is True
@@ -141,64 +142,48 @@ def test_direct_indexed_single_entry_uses_multi_admission(monkeypatch, tmp_path)
     assert options["direct_indexed_assembly"] is True
 
 
-def test_host_provider_trial_codegen_fails_closed_and_restores_admission(
-    package_entry, monkeypatch, tmp_path,
+@pytest.mark.parametrize("recursive", [False, True])
+def test_production_rejects_foreign_provider_and_restores_admission(
+    package_entry, monkeypatch, tmp_path, recursive,
 ):
     from pcc.frontends.python import pipeline_dependency_closure as closure
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
 
-    # A file beside discovery_package is a local application module. Keep
-    # the simulated host stdlib outside that import root so the provider
-    # really reaches the production trial-codegen boundary.
     host = tmp_path / "host-stdlib" / "host_provider.py"
     host.parent.mkdir()
-    assert closure._provider_requires_trial_codegen(str(host), "pcc.driver.python_target")
     host.write_text("VALUE = 42\n", encoding="utf-8")
+    original = closure._require_owned_provider
+    with pytest.raises(closure.PyPipelineError, match="pcc.driver.python_target"):
+        original(str(host), "pcc.driver.python_target")
     with package_entry.open("a", encoding="utf-8") as stream:
         stream.write("import host_provider\n")
+    lookup = closure._locate_native_stdlib_module_source
     monkeypatch.setattr(
-        closure, "_locate_stdlib_module_source",
-        lambda module: str(host) if module == "host_provider" else None,
+        closure, "_locate_native_stdlib_module_source",
+        lambda module: str(host) if module == "host_provider" else lookup(module),
     )
 
     def no_codegen(*args, **kwargs):
         pytest.fail("discovery invoked trial codegen")
 
-    monkeypatch.setattr(closure, "_stdlib_module_compiles", no_codegen)
-    with pytest.raises(tool.DiscoveryRequiresCodegen, match="host_provider"):
-        tool._discover_stage1_closure(
-            str(package_entry), recursive_stdlib=True, lexical_only=True,
-        )
-    assert closure._stdlib_module_compiles is no_codegen
-    error_receipt = tmp_path / "lexical-error.json"
+    monkeypatch.setattr(L1CodeGen, "generate", no_codegen)
+    expand = (closure._expand_recursive_stdlib if recursive
+              else closure._expand_required_native_builtin_providers)
+    with pytest.raises(closure.PyPipelineError, match="host_provider"):
+        expand([str(package_entry)], ["example"], {"example": str(package_entry)})
+    with pytest.raises(closure.PyPipelineError, match="host_provider"):
+        tool._discover_stage1_closure(str(package_entry), recursive_stdlib=recursive)
+    assert closure._require_owned_provider is original
+    error_receipt = tmp_path / "admission-error.json"
     assert tool.main([
-        "--entry", str(package_entry), "--recursive-stdlib", "--lexical-only",
-        "--json", str(error_receipt),
+        "--entry", str(package_entry), "--recursive-stdlib", "--json", str(error_receipt),
     ]) == 1
     blocked = json.loads(error_receipt.read_text())
     assert blocked["status"] == "ERROR"
-    assert blocked["provider_admission_mode"] == "lexical_only"
+    assert "unowned standard library provider for host_provider" in blocked["error"]
     assert str(host) in blocked["error"]
     assert "nodes" not in blocked and "module_count" not in blocked
-    assert closure._stdlib_module_compiles is no_codegen
-
-    attempts = []
-
-    def reject_provider(source, module):
-        attempts.append((source, module))
-        return False
-
-    monkeypatch.setattr(closure, "_stdlib_module_compiles", reject_provider)
-    _sources, modules, options, admissions = tool._discover_stage1_closure(
-        str(package_entry), recursive_stdlib=True,
-    )
-    assert attempts == [(str(host), "host_provider")]
-    assert "host_provider" not in modules
-    assert options["provider_admission_mode"] == "production"
-    assert admissions == [{
-        "module": "host_provider", **tool._source_identity(host),
-        "trial_codegen": True, "status": "REJECTED",
-    }]
-    assert closure._stdlib_module_compiles is reject_provider
+    assert closure._require_owned_provider is original
 
 
 def test_main_only_discovers_and_hashes_the_production_nodes(
@@ -216,7 +201,8 @@ def test_main_only_discovers_and_hashes_the_production_nodes(
     assert tool.main(["--entry", str(package_entry), "--json", str(receipt_path)]) == 0
     receipt = json.loads(receipt_path.read_text())
     assert receipt["scope"] == "source_discovery"
-    assert receipt["provider_trial_codegen_count"] == 0
+    assert receipt["schema"] == "pcc.stage1-source-discovery.v2"
+    assert all(row in receipt["nodes"] for row in receipt["provider_admissions"])
     assert {"sys", "pcc.driver.python_target"} <= {node["module"] for node in receipt["nodes"]}
     assert receipt["stage1_qualified"] is False
     assert set((node["module"], node["path"]) for node in receipt["nodes"]) == production

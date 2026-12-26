@@ -117,7 +117,7 @@ def compile_run_assert_no_libpython(
     app = tmp_path / "app"
     env = dict(
         os.environ, PCC_PACKAGE_SITE=compile_site,
-        PCC_NO_AUTO_PCC1="1", PCC_OWNED_STDLIB_ONLY="1",
+        PCC_NO_AUTO_PCC1="1",
     )
     if compiler == "pcc0":
         command = [sys.executable, "-m", "pcc"]

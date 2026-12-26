@@ -49,13 +49,12 @@ print(copyreg.clear_extension_cache())
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_copyreg_matches_cpython(
-    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd, monkeypatch,
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     reference = subprocess.run(
         [sys.executable, "-I", "-c", SOURCE], capture_output=True, text=True, check=True, timeout=10,
     )
     assert not reference.stderr
-    monkeypatch.setenv("PCC_OWNED_STDLIB_ONLY", "1")
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(
         SOURCE, reference.stdout, tmp_path, python_program_compiler, mode,

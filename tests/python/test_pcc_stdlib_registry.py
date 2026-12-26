@@ -1,11 +1,4 @@
-"""Issue 11.C.1: pcc-Python stdlib port registry.
-
-When the recursive walker locates a stdlib module, it should
-prefer ``pcc/stdlib/<name>.py`` over CPython's source. This lets
-us provide pcc-Python ports of modules whose CPython source has
-features pcc can't compile (e.g. ``struct`` with C-accelerated
-internals, ``collections.OrderedDict`` with unsupported decorators).
-"""
+"""The standard library registry resolves only PCC providers."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,7 +29,7 @@ def test_pcc_stdlib_dir_exists():
 
 def test_locator_prefers_pcc_stdlib_when_present():
     """Normal CPython spelling should resolve to pcc/stdlib ports
-    before probing the host CPython installation."""
+    without probing the host CPython installation."""
     from pcc.frontends.python.pipeline import _locate_stdlib_module_source
 
     located = _locate_stdlib_module_source("string")
@@ -79,82 +72,31 @@ def test_locator_finds_py_stdlib_from_stage_binary_ancestor(tmp_path, monkeypatc
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(tmp_path / "missing_runtime"))
     monkeypatch.setattr(sys, "argv", [str(pcc1), "--backend", "self"])
 
-    located = pipeline._locate_stdlib_module_source("string")
+    located = pipeline._locate_native_stdlib_module_source("string")
     assert located == str(py_stdlib / "string.py")
     assert pipeline._native_stdlib_root_for_path(located) == str(py_stdlib)
 
 
-def test_pcc_owned_stdlib_provider_bypasses_fail_soft_probe(monkeypatch):
-    from pcc.frontends.python import pipeline_dependency_closure as pipeline
-
-    monkeypatch.setattr(
-        pipeline,
-        "_native_stdlib_root_for_path",
-        lambda _path: "/fake/pcc/stdlib",
-    )
-
-    assert pipeline._stdlib_module_compiles("/missing/provider.py", "provider")
-
-
-def test_locator_accepts_host_stdlib_provider(monkeypatch, tmp_path):
-    from pcc.frontends.python import pipeline_dependency_closure as pipeline
-
-    stdlib = tmp_path / "python" / "lib"
-    stdlib.mkdir(parents=True)
-    provider = stdlib / "hostmod.py"
-    provider.write_text("VALUE = 1\n", encoding="utf-8")
-
-    monkeypatch.setattr(pipeline, "_pcc_package_dir_candidates", lambda: [])
-    monkeypatch.setattr(
-        pipeline,
-        "_host_find_spec_origin",
-        lambda _mod_name: str(provider),
-    )
-    monkeypatch.setattr(pipeline, "_host_stdlib_roots", lambda: [str(stdlib)])
-    monkeypatch.setattr(pipeline, "_host_site_roots", lambda: [])
-
-    assert pipeline._locate_stdlib_module_source("hostmod") == str(provider)
-
-
-def test_native_discovery_never_spawns_host_python_probes(monkeypatch):
-    from types import SimpleNamespace
+def test_provider_check_accepts_owned_source_without_trial_codegen():
     from pcc.frontends.python import pipeline_dependency_closure as closure
 
-    attempts = []
-
-    def refused_probe(*args, **kwargs):
-        attempts.append(args)
-        raise OSError("host Python unavailable")
-
-    monkeypatch.setattr(closure, "sys", SimpleNamespace(
-        implementation=SimpleNamespace(name="pcc"),
-    ))
-    monkeypatch.setattr(closure.subprocess, "check_output", refused_probe)
-    assert closure._host_find_spec_origin("missing_provider") == ""
-    assert closure._host_sysconfig_roots(["stdlib", "platstdlib"]) == []
-    assert attempts == []
+    provider = closure._locate_native_stdlib_module_source("string")
+    assert provider
+    closure._require_owned_provider(provider, "string")
+    component = closure._locate_pcc_owned_component_source("pcc.driver.python_target")
+    assert component
+    closure._require_owned_provider(component, "pcc.driver.python_target")
 
 
-def test_locator_rejects_host_site_packages_provider(monkeypatch, tmp_path):
-    from pcc.frontends.python import pipeline_dependency_closure as pipeline
+@pytest.mark.parametrize("folder", ["stdlib", "stdlib/site-packages"])
+def test_provider_check_rejects_foreign_sources(tmp_path, folder):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
 
-    stdlib = tmp_path / "python" / "lib"
-    site = stdlib / "site-packages"
-    site.mkdir(parents=True)
-    provider = site / "ThirdParty" / "__init__.py"
-    provider.parent.mkdir()
-    provider.write_text("VALUE = 1\n", encoding="utf-8")
-
-    monkeypatch.setattr(pipeline, "_pcc_package_dir_candidates", lambda: [])
-    monkeypatch.setattr(
-        pipeline,
-        "_host_find_spec_origin",
-        lambda _mod_name: str(provider),
-    )
-    monkeypatch.setattr(pipeline, "_host_stdlib_roots", lambda: [str(stdlib)])
-    monkeypatch.setattr(pipeline, "_host_site_roots", lambda: [str(site)])
-
-    assert pipeline._locate_stdlib_module_source("ThirdParty") is None
+    provider = tmp_path / folder / "hostmod.py"
+    provider.parent.mkdir(parents=True)
+    provider.write_text("VALUE = 42", encoding="utf-8")
+    with pytest.raises(closure.PyPipelineError, match="hostmod"):
+        closure._require_owned_provider(str(provider), "hostmod")
 
 
 def test_host_subprocess_source_root_uses_repo_parent(monkeypatch, tmp_path):
@@ -181,72 +123,45 @@ def test_import_classifier_keeps_cpython_spelling_with_native_provider():
     assert _classify_python_import("turtledemo") == "cpython_fallback"
 
 
-def test_locator_prefers_pcc_port_when_present(tmp_path):
-    """When `pcc/stdlib/X.py` exists, the recursive-stdlib locator
-    returns its path instead of CPython's `X.py`."""
+@pytest.fixture
+def probe_port(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_dependency_closure as closure
+
+    package = tmp_path / "tree" / "pcc"
+    directory = package / "stdlib"
+    directory.mkdir(parents=True)
+    (directory / "__init__.py").write_text("")
+    probe = directory / "_pcc_test_port.py"
+    probe.write_text("def hello() -> int:\n    return 42\n", encoding="utf-8")
+    monkeypatch.setattr(closure, "_pcc_package_dir_candidates", lambda: [str(package)])
+    return probe
+
+
+def test_locator_finds_registered_port(probe_port):
     from pcc.frontends.python.pipeline import _locate_stdlib_module_source
 
-    # Drop a probe port file
-    probe_name = "_pcc_test_probe_module"
-    probe = _STDLIB_DIR / f"{probe_name}.py"
-    probe.write_text("# pcc-stdlib probe port\n", encoding="utf-8")
-    try:
-        located = _locate_stdlib_module_source(probe_name)
-        assert located is not None, "probe should resolve"
-        assert str(_STDLIB_DIR) in located, (
-            f"located via pcc/stdlib/, got: {located}"
-        )
-    finally:
-        probe.unlink()
+    assert _locate_stdlib_module_source(probe_port.stem) == str(probe_port)
 
 
-def test_locator_falls_back_to_cpython(tmp_path):
-    """When `pcc/stdlib/X.py` is absent, falls back to CPython's
-    source path."""
+def test_missing_port_cannot_use_cpython_source(probe_port):
     from pcc.frontends.python.pipeline import _locate_stdlib_module_source
 
-    assert not (_STDLIB_DIR / "turtledemo").exists()
-    located = _locate_stdlib_module_source("turtledemo")
-    assert located is not None
-    # turtledemo has no pcc/stdlib port, so should resolve to CPython's
-    assert "pcc/stdlib/turtledemo" not in located.replace("\\", "/")
+    assert _locate_stdlib_module_source("turtledemo") is None
 
 
-def test_pcc_port_with_recursive_compile(tmp_path):
-    """End-to-end: a port placed in pcc/stdlib/ gets pulled into
-    the native closure when user code imports the CPython module name.
+def test_pcc_port_with_recursive_compile(tmp_path, probe_port):
+    """A normal import keeps its public spelling in the native closure."""
+    from pcc.frontends.python.pipeline import _collect_multi_source_relative_closure
 
-    The public spelling remains ``import X``; ``pcc/stdlib/X.py`` is
-    the implementation location, not a user-facing ``std.X`` namespace.
-    """
-    from pcc.frontends.python.pipeline import (
-        _collect_multi_source_relative_closure,
+    name = probe_port.stem
+    entry = tmp_path / "u.py"
+    entry.write_text(
+        f"import {name}\ndef f() -> int:\n    return {name}.hello()\n", encoding="utf-8"
     )
-
-    probe_name = "_pcc_test_port"
-    probe = _STDLIB_DIR / f"{probe_name}.py"
-    probe.write_text(
-        "def hello() -> int:\n    return 42\n"
-    , encoding="utf-8")
-    try:
-        u = tmp_path / "u.py"
-        u.write_text(
-            f"import {probe_name}\n"
-            f"def f() -> int:\n    return {probe_name}.hello()\n"
-        , encoding="utf-8")
-        srcs, mods = _collect_multi_source_relative_closure(
-            [str(u)], ["u"], recursive_stdlib=True,
-        )
-        assert probe_name in mods, (
-            f"{probe_name} should be pulled from pcc/stdlib/, "
-            f"got mods={mods}"
-        )
-        assert f"std.{probe_name}" not in mods
-        assert f"pcc.ir.support.{probe_name}" not in mods
-        # Verify the source path used is the pcc/stdlib one
-        idx = mods.index(probe_name)
-        assert str(_STDLIB_DIR) in srcs[idx], (
-            f"used wrong source for {probe_name}: {srcs[idx]}"
-        )
-    finally:
-        probe.unlink()
+    sources, modules = _collect_multi_source_relative_closure(
+        [str(entry)], ["u"], recursive_stdlib=True,
+    )
+    assert name in modules
+    assert f"std.{name}" not in modules
+    assert f"pcc.ir.support.{name}" not in modules
+    assert sources[modules.index(name)] == str(probe_port)
