@@ -368,6 +368,7 @@ class _Lifter:
         # through them (marker_binding).
         self.marker_scopes: list = []
         self.type_checking_guards: list = []
+        self.runtime_classes: dict = {}
         self.raw_module = False
         # What the imports bind of typing and dataclasses, the module's own
         # classes, and the scope depth of each dataclass body being lifted.
@@ -418,7 +419,7 @@ class _Lifter:
         for name in owner.expression_bindings:
             _bind_marker_name(bindings, name, "")
         if isinstance(owner, pp._Module):
-            self.type_checking_guards = _mark_static_typing_declarations(owner, bindings)
+            self.type_checking_guards = _mark_static_typing_declarations(owner, bindings, self.runtime_classes)
             self.raw_module = "__pcc_freestanding__" in bindings or "__pcc_runtime_port__" in bindings
         # The names it declares global; None for the module, whose own are.
         global_names = None if isinstance(owner, pp._Module) else set()
@@ -852,6 +853,8 @@ class _Lifter:
         return tuple(out)
 
     def _s_ClassDef(self, s: pp._ClassDef) -> pa.ClassDef:
+        if self.runtime_classes:
+            s = self.runtime_classes.get(id(s), s)
         if s.type_params:
             raise LiftError(
                 "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: generic class annotation scopes are not implemented"
@@ -2124,7 +2127,69 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                 declared.append((name, isinstance(s, pp._Global)))
 
 
-def _mark_static_typing_declarations(module, bindings: dict) -> list:
+def _typing_guard_owner(test, bindings, imported) -> str:
+    name = ""
+    if isinstance(test, pp._Name) and bindings.get(_node_ident(test)) == _TYPE_CHECKING:
+        name = _node_ident(test)
+    elif (isinstance(test, pp._Attr) and _node_attr_name(test) == "TYPE_CHECKING"
+          and isinstance(test.obj, pp._Name)
+          and bindings.get(_node_ident(test.obj)) == _TYPING_PACKAGE):
+        name = _node_ident(test.obj)
+    return name if name in imported else ""
+
+
+def _runtime_class_suite(cls, bindings, imported, runtime_classes) -> None:
+    """Select a proven guard before class statements turn into functions.
+
+    The helper function has no binding for a compile-time typing import.
+    Keeping the live suite here also gives its methods and fields the same
+    declarations in both the full and signature-only lifts.
+    """
+    candidates = []
+    for stmt in cls.body:
+        if isinstance(stmt, pp._If):
+            name = _typing_guard_owner(stmt.cond, bindings, imported)
+            if name:
+                candidates.append((name, stmt))
+        elif isinstance(stmt, (pp._Assign, pp._AugAssign)):
+            target = stmt.target
+            if (isinstance(target, pp._Attr) and isinstance(target.obj, pp._Name)
+                    and _node_attr_name(target) == "TYPE_CHECKING"):
+                imported.pop(_node_ident(target.obj), None)
+    if not candidates:
+        return
+    # A metaclass can supply its own bindings through __prepare__.
+    for base in cls.bases:
+        if isinstance(base, (tuple, pp._Assign, pp._Starred)):
+            return
+    local = {}
+    declared = []
+    scope_bindings(cls.body, local, declared)
+    if declared:
+        return
+    selected = set()
+    for name, stmt in candidates:
+        if name not in local and name not in cls.expression_bindings:
+            selected.add(id(stmt))
+    if not selected:
+        return
+    body = []
+    for stmt in cls.body:
+        if id(stmt) in selected:
+            body.extend(stmt.else_body)
+        else:
+            body.append(stmt)
+    if body and body[0] is not cls.body[0] and isinstance(body[0], pp._Expr) and isinstance(body[0].expr, pp._Str):
+        # A string following a guard or in its else is not a docstring.
+        body.insert(0, pp._Pass(cls.line))
+    # Never mutate the parser's tree. Later readers can share it.
+    runtime_classes[id(cls)] = pp._ClassDef(
+        cls.name, cls.bases, body, cls.decorators, cls.line, cls.type_params,
+        cls.start_line, cls.col, cls.end_line, cls.end_col, cls.expression_bindings,
+    )
+
+
+def _mark_static_typing_declarations(module, bindings: dict, runtime_classes) -> list:
     """Keep static typing names out of both local and exported layouts.
 
     Require a direct import before the guard or factory call. Another live
@@ -2177,16 +2242,17 @@ def _mark_static_typing_declarations(module, bindings: dict) -> list:
                             and factories.get(_node_ident(func.obj)) == "module")):
                     parameters.add(_node_ident(target))
                     continue
+        elif isinstance(stmt, pp._Del):
+            for target in stmt.targets:
+                if isinstance(target, pp._Name):
+                    imported.pop(_node_ident(target), None)
+                elif (isinstance(target, pp._Attr) and isinstance(target.obj, pp._Name)
+                      and _node_attr_name(target) == "TYPE_CHECKING"):
+                    imported.pop(_node_ident(target.obj), None)
+        elif isinstance(stmt, pp._ClassDef) and imported:
+            _runtime_class_suite(stmt, bindings, imported, runtime_classes)
         elif isinstance(stmt, pp._If):
-            test = stmt.cond
-            owner = ""
-            if isinstance(test, pp._Name) and bindings.get(_node_ident(test)) == _TYPE_CHECKING:
-                owner = _node_ident(test)
-            elif (isinstance(test, pp._Attr) and _node_attr_name(test) == "TYPE_CHECKING"
-                  and isinstance(test.obj, pp._Name)
-                  and bindings.get(_node_ident(test.obj)) == _TYPING_PACKAGE):
-                owner = _node_ident(test.obj)
-            if owner and owner in imported:
+            if _typing_guard_owner(stmt.cond, bindings, imported):
                 guards.append(stmt)
                 scope_bindings(stmt.body, guarded, [])
                 live.extend(stmt.else_body)

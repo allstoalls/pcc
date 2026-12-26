@@ -752,26 +752,32 @@
         "library.typing-type-checking",
         "library.typing-generics"
       ],
-      "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. Direct TypeVar, ParamSpec and TypeVarTuple declarations keep their runtime objects and supply no nominal field type to importers. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
+      "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. Stable direct guards in top-level class bodies select their runtime suite before class statement lowering and signature export. A class-local binding or explicit metaclass prevents that selection. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. Direct TypeVar, ParamSpec and TypeVarTuple declarations keep their runtime objects and supply no nominal field type to importers. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
+            "path": "pcc/frontends/python/class_body_statements.py",
+            "sha256": "82b710e22f7699277da5288c833a474849e008fd5abe32ee063ed6c1f8270f30"
+          },
+          {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "7ace42ceb25098d5719d67b96d695c5f2f8e07770a76a9840aaad39b071a95f8"
+            "sha256": "4927fe86765d1d77a04a19df485ff2102ef90a5f85077414423c9664cc651042"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "9d492fe0a0d820eec77867e9d2d1fa854886776b5b50cad3ed9798087bb1f063"
+            "sha256": "f5582592f6adc9a5c6e03cce5bf92bcd8058fdf7bb1296495103692abfe256fc"
           }
         ],
-        "source_revision": "sha256:e3aac4e84c5f4fa9fe4acc718f5d71902890d0847fce912d9f376505bc76c0bb"
+        "source_revision": "sha256:1e5452fee635af02ea56bebf7e91918a208612916318b6a7191ca575563333aa"
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_type_checking_only_annotations.py",
         "tests/python/test_pipeline_import_scan.py::test_discovery_masks_strings_comments_and_type_checking_suites",
-        "tests/python/test_type_parameter_field_exports.py"
+        "tests/python/test_type_parameter_field_exports.py",
+        "tests/python/test_class_type_checking_guard.py",
+        "tests/python/test_namedtuple_class_fields.py::test_a_type_checking_block_declares_no_field"
       ],
       "diagnostics": [],
       "evidence": []

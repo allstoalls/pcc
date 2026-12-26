@@ -310,6 +310,13 @@ def test_a_field_that_only_the_running_program_knows_is_refused(head, block):
 def test_a_type_checking_block_declares_no_field():
     source = "from typing import NamedTuple, TYPE_CHECKING\nclass C(NamedTuple):\n    y: int\n    if TYPE_CHECKING:\n        x: int\n"
     statement = parse_and_lift(source, "results.py", "results").body[-1]
+    assert isinstance(statement, pa.Assign) and statement.targets[0].ident == "C"
+    assert isinstance(statement.value, pa.Call)
+    assert [field.value for field in statement.value.args[1].elems] == ["y"]
+
+    # A real method still needs a class namespace. The same field rule applies.
+    statement = parse_and_lift(source + "    def read(self): return self.y\n", "results.py", "results").body[-1]
+    assert isinstance(statement, pa.ClassDef)
     assert [field.value for field in statement.keywords[1][1].elems] == ["y"]
 
 

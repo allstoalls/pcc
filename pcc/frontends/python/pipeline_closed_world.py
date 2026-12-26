@@ -1541,6 +1541,8 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
             continue
         if raw_type is not _PPClassDef:
             continue
+        if lifter.runtime_classes:
+            raw_stmt = lifter.runtime_classes.get(id(raw_stmt), raw_stmt)
 
         class_body = []
         decorators = []

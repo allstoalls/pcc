@@ -1019,8 +1019,9 @@ def refuse_conditional_fields(body):
     for statement in body:
         blocks = []
         if isinstance(statement, If):
-            if not _asks_type_checking(statement.cond):
-                blocks.append(statement.body)
+            # Proven typing guards were resolved by the lifter. A name
+            # ending in TYPE_CHECKING can also belong to application code.
+            blocks.append(statement.body)
             blocks.append(statement.else_body)
         elif isinstance(statement, (While, For)):
             blocks = [statement.body, statement.else_body]
@@ -1035,12 +1036,6 @@ def refuse_conditional_fields(body):
                 if isinstance(inner, Assign) and inner.annotation is not None:
                     _unsupported(inner, "annotates a field that the class has only when it runs")
             refuse_conditional_fields(block)
-
-
-def _asks_type_checking(condition) -> bool:
-    if isinstance(condition, Attr):
-        return condition.name == "TYPE_CHECKING"
-    return isinstance(condition, Name) and condition.ident == "TYPE_CHECKING"
 
 
 def class_scope_reads(statements) -> tuple:
