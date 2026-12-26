@@ -681,6 +681,10 @@ def _deque_index(index):
     return index.__index__()
 
 
+# So few items are moved one place faster than half of them to the other list.
+_FEW = 32
+
+
 class deque:
     """A list that grows and shrinks at both ends in constant time on average.
 
@@ -750,9 +754,13 @@ class deque:
 
     def _take_last(self):
         if not self._back:
-            if not self._front:
+            size = len(self._front)
+            if not size:
                 raise IndexError("pop from an empty deque")
-            half = len(self._front) // 2
+            if size <= _FEW:
+                self._changes += 1
+                return self._front.pop(0)
+            half = size // 2
             self._back = self._front[:len(self._front) - half][::-1]
             self._front = self._front[len(self._front) - half:]
         self._changes += 1
@@ -760,9 +768,13 @@ class deque:
 
     def _take_first(self):
         if not self._front:
-            if not self._back:
+            size = len(self._back)
+            if not size:
                 raise IndexError("pop from an empty deque")
-            half = len(self._back) - len(self._back) // 2
+            if size <= _FEW:
+                self._changes += 1
+                return self._back.pop(0)
+            half = size - size // 2
             self._front = self._back[:half][::-1]
             self._back = self._back[half:]
         self._changes += 1

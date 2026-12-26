@@ -31,6 +31,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_N_MRO_OFFSET,
     PYDICTOBJECT_ENTRIES_OFFSET,
     PYDICTOBJECT_ENTRIES_USED_OFFSET,
+    PYDICTOBJECT_ITEM_COUNT_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -1100,6 +1101,12 @@ def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int
             args = load_ptr(args_slot, 0)
         if ptr_is_null(kwargs_slot) == 0:
             kwargs = load_ptr(kwargs_slot, 0)
+            if (ptr_is_null(kwargs) == 0 and is_tagged_int(kwargs) == 0
+                    and load_i32(kwargs, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT
+                    and load_i64(kwargs, PYDICTOBJECT_ITEM_COUNT_OFFSET) == 0):
+                # ``f(*args, **{})`` passes no keyword.
+                kwargs = null()
+                kwargs_slot = null()
         shape: int = _direct_call_shape(load_ptr(callable_slot, 0), args, kwargs)
         if shape != 0:
             direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1, null(), 0)

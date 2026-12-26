@@ -144,7 +144,9 @@ class Context:
     def run(self, callable, /, *args, **kwargs):
         previous = self._enter()
         try:
-            return callable(*args, **kwargs)
+            if kwargs:
+                return callable(*args, **kwargs)
+            return callable(*args)
         finally:
             self._leave(previous)
 
