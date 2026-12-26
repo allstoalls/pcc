@@ -85,9 +85,10 @@ console.log(Object.getOwnPropertyNames(B.prototype), Object.keys(B.prototype))
     ("function f() { return arguments.length }", "arguments", 23),
     ("class A { constructor() { return { a: 1 } } }", "constructor-result", 27),
 ])
-def test_what_cannot_be_compiled_is_an_error_at_its_position(source, slug, column):
+@pytest.mark.parametrize("target", TARGETS)
+def test_what_cannot_be_compiled_is_an_error_at_its_position(source, slug, column, target):
     with pytest.raises(SourceError) as caught:
-        compile_source(source, "a.ts", HOST)
+        compile_source(source, "a.ts", target)
     assert caught.value.code == "typescript.unsupported." + slug
     assert caught.value.position.column == column
 
@@ -107,13 +108,14 @@ FILES = {
     ("import * as b from './b.ts'; b.f()", "typescript.unsupported.namespace-object", 30),
     ("import { x } from 'other'; x", "typescript.unsupported.import", 10),
 ])
-def test_an_import_that_cannot_be_compiled(source, code, column):
+@pytest.mark.parametrize("target", TARGETS)
+def test_an_import_that_cannot_be_compiled(source, code, column, target):
     def load(name, filename):
         return (FILES[name], name) if name in FILES else None
 
-    compile_source("import { three } from './stars.ts'; import { type T } from 'other'; let a: T = three", "a.ts", HOST, load)
+    compile_source("import { three } from './stars.ts'; import { type T } from 'other'; let a: T = three", "a.ts", target, load)
     with pytest.raises(SourceError) as caught:
-        compile_source(source, "a.ts", HOST, load)
+        compile_source(source, "a.ts", target, load)
     assert (caught.value.code, caught.value.position.column) == (code, column)
 
 

@@ -11,6 +11,8 @@ from pcc.frontends.source_tree import SourceError
 from tests.functional.execution import HOST, UNAVAILABLE, execute
 
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+# Compile diagnostics even where the native execution fixture is unavailable.
+TARGETS = ("x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu")
 LIBRARIES = "".join(f":- use_module(library({name})).\n" for name in (
     "lists", "between", "pairs", "dcgs", "iso_ext", "error"))
 
@@ -456,9 +458,10 @@ def test_programs_that_stop(tmp_path, program, status, output, errors):
     (":- dynamic(p/0). p :- q, open(f, read, _).", "streams", 26),
     ("lists:p.", "qualified-clause", 6),
 ])
-def test_what_is_not_supported_is_refused(program, code, column):
+@pytest.mark.parametrize("target", TARGETS)
+def test_what_is_not_supported_is_refused(program, code, column, target):
     with pytest.raises(SourceError) as caught:
-        compile_source(program, "test.pl", HOST)
+        compile_source(program, "test.pl", target)
     assert (caught.value.code, caught.value.position.column) == ("prolog.unsupported." + code, column)
 
 
@@ -466,12 +469,13 @@ def test_what_is_not_supported_is_refused(program, code, column):
     "atom(x).", "p(1). q. p(2).", "p(1). :- dynamic(p/1).", "[p].", "3 :- true.",
     ":- use_module(library(lists), [none/3]).", ":- dynamic(append).",
 ])
-def test_wrong_programs_are_refused(program):
+@pytest.mark.parametrize("target", TARGETS)
+def test_wrong_programs_are_refused(program, target):
     with pytest.raises(SourceError):
-        compile_source(program, "test.pl", HOST)
+        compile_source(program, "test.pl", target)
 
 
-@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu"])
+@pytest.mark.parametrize("target", TARGETS)
 def test_predicates_with_many_arguments_compile_for_every_target(target):
     text = CLAUSES + ":- use_module(library(lists)).\n:- many(A, B, c, d, e, f, g, h, i, j), write(A-B)."
     assert "@run(" in str(compile_source(text, "test.pl", target))
