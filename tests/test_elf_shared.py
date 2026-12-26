@@ -240,6 +240,33 @@ def test_published_names_are_the_runtime_modules_c_functions():
         assert set(names) == {name for name in defined if not name.startswith(private)} - internal
 
 
+@BOTH
+def test_pic_complex_imports_follow_the_target_runtime(target):
+    functions = ("ccos", "ccosh", "conj", "csin", "csinh", "ctan", "ctanh")
+    types = [("float", "f")]
+    if target == X86:
+        types.append(("long double", "l"))
+    names = []
+    declarations = ["#include <complex.h>"]
+    for scalar, suffix in types:
+        for base in functions:
+            name = base + suffix
+            names.append(name)
+            declarations.append(f"{scalar} complex (*call_{name})({scalar} complex) = {name};")
+    obj = _object("\n".join(declarations) + "\n", target)
+    exports = exports_for_libraries({"dlopen"}, obj.machine)
+    image = _Image(link_shared_library([obj], host_import_symbols=exports))
+    assert sorted(n for n, row in image.symbols.items() if n and not row[3]) == sorted(names)
+    assert all(image.find(name) for name in names)
+
+
+def test_arm64_does_not_publish_x87_complex_functions():
+    # A foreign object can name an import even if complex.h omits the prototype.
+    obj = _object("extern void ctanl(void); void (*entry)(void) = ctanl;\n", ARM)
+    with pytest.raises(elf.ElfError, match="undefined shared-library symbols: ctanl"):
+        link_shared_library([obj], host_import_symbols=c_library_names(elf.EM_AARCH64))
+
+
 def test_only_a_program_that_opens_libraries_publishes_the_c_library():
     assert exports_for_libraries({"malloc", "dlerror"}, elf.EM_X86_64) == ()
     assert exports_for_libraries({"dlopen"}, elf.EM_AARCH64) == c_library_names(elf.EM_AARCH64)

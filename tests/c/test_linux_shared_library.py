@@ -176,6 +176,19 @@ def test_a_static_program_opens_uses_and_closes_a_library(library, run):
     ]
 
 
+def test_library_calls_the_programs_complex_functions(build, run):
+    library = build("complex_math", r"""
+#include <complex.h>
+#include <stdio.h>
+__attribute__((constructor)) static void evaluate(void) {
+    float complex a = conjf(CMPLXF(2.0f, 3.0f));
+    float complex b = ccosf(CMPLXF(0.0f, 0.0f));
+    printf("%d %d %d %d\n", (int)crealf(a), (int)cimagf(a), (int)crealf(b), (int)cimagf(b));
+}
+""")
+    assert run("open", library, environment={"PATH": "/nonexistent"}) == ["2 -3 1 0", "end"]
+
+
 def test_a_name_is_searched_for_in_the_chosen_directories(library, work, run):
     path = {"LD_LIBRARY_PATH": f"/nowhere::{library.parent}:{work}"}
     assert run("open", library.name, library, "libc.so.6", environment=path) == ["start", "end", "stop"]

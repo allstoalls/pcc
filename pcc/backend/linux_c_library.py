@@ -16,8 +16,9 @@ _NAMES = """
     __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __strcpy_chk __vsnprintf_chk _exit
     abort abs accept access acos acosf acosh acoshf alarm aligned_alloc arc4random_buf asin asinf
     asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol atoll bind bsearch bzero
-    calloc cbrt ccos ccosh ceil ceilf chmod cimag cimagf clock close conj connect copysign cos cosf
-    cosh creal crealf csin csinh ctan ctanh difftime dlclose dlerror dlopen dlsym erf erfc exit exp
+    calloc cbrt ccos ccosf ccosh ccoshf ceil ceilf chmod cimag cimagf clock close conj conjf connect
+    copysign cos cosf cosh creal crealf csin csinf csinh csinhf ctan ctanf ctanh ctanhf difftime
+    dlclose dlerror dlopen dlsym erf erfc exit exp
     exp2 explicit_bzero expm1 fabs fabsf fchmod fchown fclose fcntl fdopen ferror fflush fgetc fgets
     fileno floor fmod fmodf fopen fork fprintf fputc fputs fread free frexp fseek fstat fsync ftell
     ftruncate fwrite getc getcwd getenv geteuid getpagesize getpeername getpid getrlimit getrusage
@@ -40,8 +41,9 @@ _NAMES = """
     waitpid wcwidth write
 """.split()
 _X86_64_NAMES = """
-    acoshl acosl asinl atan2l atanl cimagl copysignf copysignl creall feclearexcept feraiseexcept
-    fetestexcept floorf floorl fmodl log2l logl modfl rintl sqrtf sqrtl
+    acoshl acosl asinl atan2l atanl ccoshl ccosl cimagl conjl copysignf copysignl creall csinhl csinl
+    ctanhl ctanl feclearexcept feraiseexcept fetestexcept floorf floorl fmodl log2l logl modfl rintl
+    sqrtf sqrtl
 """.split()
 
 
