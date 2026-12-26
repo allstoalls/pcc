@@ -1442,7 +1442,7 @@ def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):
 
     out = []
     # Annotations in the body see the function's bindings, as in the full lift.
-    lifter.enter_marker_scope(raw_func)
+    ret_ty = lifter.enter_marker_scope(raw_func)
     for raw_stmt in raw_func.body:
         raw_type = type(raw_stmt)
         if raw_type is _PPExpr and type(raw_stmt.expr) is _PPStr and not out:
@@ -1451,10 +1451,10 @@ def _closed_world_shallow_func_body(lifter, raw_func, include_assigns: bool):
         if include_assigns and raw_type is _PPAssign:
             out.append(lifter.lift_stmt(raw_stmt))
     lifter.exit_marker_scope()
-    return tuple(out)
+    return tuple(out), ret_ty
 
 
-def _closed_world_shallow_func(lifter, raw_func, body):
+def _closed_world_shallow_func(lifter, raw_func, body_and_return):
     from pcc.frontends.python import py_ast as _pa
 
     args_list = []
@@ -1463,8 +1463,7 @@ def _closed_world_shallow_func(lifter, raw_func, body):
     deco_list = []
     for dec in raw_func.decorators or ():
         deco_list.append(lifter.lift_expr(dec))
-    returns = raw_func.returns
-    ret_ty = lifter._lift_annotation(returns) if returns is not None else None
+    body, ret_ty = body_and_return
     return _pa.FuncDef(
         lifter._span(raw_func.line),
         str(raw_func.name),
@@ -1474,7 +1473,7 @@ def _closed_world_shallow_func(lifter, raw_func, body):
         tuple(deco_list),
         False,
         bool(raw_func.is_async),
-        returns is not None,
+        raw_func.returns is not None,
     )
 
 

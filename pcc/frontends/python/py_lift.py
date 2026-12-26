@@ -368,6 +368,7 @@ class _Lifter:
         # through them (marker_binding).
         self.marker_scopes: list = []
         self.type_checking_guards: list = []
+        self.raw_module = False
         # What the imports bind of typing and dataclasses, the module's own
         # classes, and the scope depth of each dataclass body being lifted.
         self.dataclass_imports = DataclassImports()
@@ -393,20 +394,32 @@ class _Lifter:
         # Yields lifted so far in the current lambda or function body.
         self.yields = 0
 
-    def enter_marker_scope(self, owner) -> None:
-        """Resolve annotations against all bindings of a raw module, function or class."""
+    def enter_marker_scope(self, owner):
+        """Enter a raw scope and return the function's effective result type.
+
+        Resolve the annotation in the enclosing scope. In the same walk as
+        the local bindings, collect the results of this function alone.
+        Signature-only export discovery must make the same ABI decision.
+        """
         is_class = isinstance(owner, pp._ClassDef)
         bindings: dict = {}
         declared: list = []
+        ret_ty = None
+        results = None
         if isinstance(owner, pp._FuncDef):
+            if owner.returns is not None:
+                ret_ty = self._lift_annotation(owner.returns)
+                if not self.raw_module and isinstance(ret_ty, (pa.NoneType, pa.ClassType)):
+                    results = []
             for param in owner.params:
                 if param[1]:
                     _bind_marker_name(bindings, param[1], "")
-        scope_bindings(owner.body, bindings, declared)
+        scope_bindings(owner.body, bindings, declared, results)
         for name in owner.expression_bindings:
             _bind_marker_name(bindings, name, "")
         if isinstance(owner, pp._Module):
             self.type_checking_guards = _mark_type_checking_declarations(owner, bindings)
+            self.raw_module = "__pcc_freestanding__" in bindings or "__pcc_runtime_port__" in bindings
         # The names it declares global; None for the module, whose own are.
         global_names = None if isinstance(owner, pp._Module) else set()
         for name, is_global in declared:
@@ -414,7 +427,11 @@ class _Lifter:
                 bindings.pop(name)
             if is_global and global_names is not None:
                 global_names.add(name)
+        if results and _needs_boxed_result(ret_ty, results, bindings):
+            if not _has_native_result_marker(owner, ret_ty, self):
+                ret_ty = _DYN
         self.marker_scopes.append((is_class, bindings, global_names))
+        return ret_ty
 
     def exit_marker_scope(self) -> None:
         self.marker_scopes.pop()
@@ -724,9 +741,8 @@ class _Lifter:
         for d in s.decorators or ():
             deco_list.append(self.lift_expr(d))
         decos = tuple(deco_list)
-        ret_ty = self._lift_annotation(s.returns) if s.returns is not None else None
         self.function_depth += 1
-        self.enter_marker_scope(s)
+        ret_ty = self.enter_marker_scope(s)
         enclosing_walruses = self.generator_walruses
         self.generator_walruses = []
         body = self._lift_stmt_list(s.body)
@@ -1963,12 +1979,57 @@ def _names_dataclass(decorators) -> bool:
     return False
 
 
-def scope_bindings(statements, bindings: dict, declared: list) -> None:
+_CONTAINER_BINDING = "container display"
+_EXTERN_BINDING = "pcc.extern"
+
+
+def _has_native_result_marker(owner, ret_ty, lifter) -> bool:
+    """Keep the explicit ABI of a pointer or a foreign export.
+
+    Check the annotation and decorators in the enclosing scope. Importing
+    an extern for another function does not change an ordinary Python def.
+    """
+    if isinstance(ret_ty, pa.ClassType):
+        root = (ret_ty.module or ret_ty.name).split(".", 1)[0]
+        if lifter.marker_binding(root) in (_EXTERN_BINDING, _PCC_PACKAGE_BINDING):
+            return True
+    for decorator in owner.decorators or ():
+        if isinstance(decorator, pp._Call):
+            callee = decorator.func
+            while isinstance(callee, pp._Attr):
+                callee = callee.obj
+            if isinstance(callee, pp._Name):
+                if lifter.marker_binding(_node_ident(callee)) in (_EXTERN_BINDING, _PCC_PACKAGE_BINDING):
+                    return True
+    return False
+
+
+def _container_display(expr) -> bool:
+    return isinstance(expr, (pp._List, pp._Tuple, pp._Set, pp._Dict))
+
+
+def _needs_boxed_result(ret_ty, results, bindings) -> bool:
+    """A Python hint cannot turn a returned object into void or a class.
+
+    Only a bare return or a literal None proves no result value. A class
+    hint cannot establish a layout for a container display, including one
+    returned through a local whose bindings all have that shape.
+    """
+    for expr in results:
+        if isinstance(ret_ty, pa.NoneType) or _container_display(expr):
+            return True
+        if isinstance(expr, pp._Name) and bindings.get(_node_ident(expr)) == _CONTAINER_BINDING:
+            return True
+    return False
+
+
+def scope_bindings(statements, bindings: dict, declared: list, results=None) -> None:
     """Add the names that ``statements`` bind in their own scope.
 
     Nested function and class bodies are separate scopes and are not read.
     ``global`` and ``nonlocal`` names go to ``declared``, each with whether
-    it is global.
+    it is global. Where the result layout matters, collect non-None return
+    expressions in the same scope without walking a second time.
     """
     for s in statements:
         if isinstance(s, pp._Assign):
@@ -1978,9 +2039,15 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
                         and value.func.ident == ALIAS and isinstance(s.target, pp._Name)):
                     _bind_marker_name(bindings, _node_ident(s.target), _TYPE_ALIAS_BINDING)
                     continue
-                _bind_marker_target(s.target, bindings)
+                if results is not None and isinstance(s.target, pp._Name) and _container_display(value):
+                    _bind_marker_name(bindings, _node_ident(s.target), _CONTAINER_BINDING)
+                else:
+                    _bind_marker_target(s.target, bindings)
                 if isinstance(value, pp._Assign) and value.annotation is None:
                     _bind_marker_chain(value.target, bindings)
+        elif results is not None and isinstance(s, pp._Return):
+            if s.value is not None and not isinstance(s.value, pp._None):
+                results.append(s.value)
         elif isinstance(s, pp._AugAssign):
             _bind_marker_target(s.target, bindings)
         elif isinstance(s, pp._FuncDef) or isinstance(s, pp._ClassDef):
@@ -1991,6 +2058,8 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
             for module, alias in s.names:
                 if alias:
                     value = _PCC_PACKAGE_BINDING if module == "pcc" else ""
+                    if module == "pcc.extern":
+                        value = _EXTERN_BINDING
                     if module == "typing":
                         value = _TYPING_PACKAGE
                     if module == "abc":
@@ -2011,6 +2080,8 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
                 value = ""
                 if not s.level and s.module == "pcc" and name in _MACHINE_LANE_NAMES:
                     value = name
+                elif not s.level and (s.module == "pcc.extern" or (s.module == "pcc" and name == "extern")):
+                    value = _EXTERN_BINDING
                 elif not s.level and s.module == "typing" and name == "TYPE_CHECKING":
                     value = _TYPE_CHECKING
                 elif not s.level and s.module in _TYPING_MODULES:
@@ -2020,24 +2091,24 @@ def scope_bindings(statements, bindings: dict, declared: list) -> None:
                 _bind_marker_name(bindings, alias if alias else name, value)
         elif isinstance(s, pp._For):
             _bind_marker_target(s.target, bindings)
-            scope_bindings(s.body, bindings, declared)
-            scope_bindings(s.else_body, bindings, declared)
+            scope_bindings(s.body, bindings, declared, results)
+            scope_bindings(s.else_body, bindings, declared, results)
         elif isinstance(s, pp._While) or isinstance(s, pp._If):
-            scope_bindings(s.body, bindings, declared)
-            scope_bindings(s.else_body, bindings, declared)
+            scope_bindings(s.body, bindings, declared, results)
+            scope_bindings(s.else_body, bindings, declared, results)
         elif isinstance(s, pp._Try):
-            scope_bindings(s.body, bindings, declared)
+            scope_bindings(s.body, bindings, declared, results)
             for _exc_type, name, body in s.handlers:
                 if name:
                     _bind_marker_name(bindings, name, "")
-                scope_bindings(body, bindings, declared)
-            scope_bindings(s.else_body, bindings, declared)
-            scope_bindings(s.finally_body, bindings, declared)
+                scope_bindings(body, bindings, declared, results)
+            scope_bindings(s.else_body, bindings, declared, results)
+            scope_bindings(s.finally_body, bindings, declared, results)
         elif isinstance(s, pp._With):
             for _context, target in s.items:
                 if target is not None:
                     _bind_marker_target(target, bindings)
-            scope_bindings(s.body, bindings, declared)
+            scope_bindings(s.body, bindings, declared, results)
         elif isinstance(s, pp._Global) or isinstance(s, pp._Nonlocal):
             for name in s.names:
                 declared.append((name, isinstance(s, pp._Global)))

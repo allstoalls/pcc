@@ -58,6 +58,11 @@
       "url": "https://docs.python.org/3.15/library/dataclasses.html#dataclasses.dataclass"
     },
     {
+      "id": "simple.return",
+      "title": "The return statement",
+      "url": "https://docs.python.org/3.15/reference/simple_stmts.html#the-return-statement"
+    },
+    {
       "id": "library.typing-type-checking",
       "title": "typing.TYPE_CHECKING",
       "url": "https://docs.python.org/3.15/library/typing.html#typing.TYPE_CHECKING"
@@ -680,6 +685,36 @@
       "evidence": []
     },
     {
+      "id": "python.functions.boxed-result-hints",
+      "title": "Python values returned across inconsistent object hints",
+      "chapter_ids": [
+        "simple.return"
+      ],
+      "scope": "For ordinary Python functions and methods, an explicit value other than literal None keeps a boxed return even under a None hint. A container display returned directly or through a local bound only by such displays does not acquire a nominal class layout from a hint. Full lifting and export-only lifting agree. Bare returns and literal None keep the existing void convention. Foreign pointer declarations, explicit exports and runtime ports retain their own ABI.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "25ce268d8a2580cd2cab3803d710a19aed1425fe74fc104a9dff5c2d2982d6d6"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "e26999e425c36a74b5c5ee0076f03b920eb3e4499cccedb8aaca70db6e1303b4"
+          }
+        ],
+        "source_revision": "sha256:8068896c764935c7f930cee2444ec0e6d3344b72d0fa6c7547c3f826adcad2bf"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_boxed_result_hints.py",
+        "tests/python/test_cross_module_none_return_abi.py",
+        "tests/python/test_cross_module_valueclass_abi.py"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.typing.static-declarations",
       "title": "Declarations used only by static type checkers",
       "chapter_ids": [
@@ -692,14 +727,14 @@
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "5d913642cbc6ebdeef3a00856875906cbc173bbf0b55a2e4fe7be48cb56fcbd3"
+            "sha256": "25ce268d8a2580cd2cab3803d710a19aed1425fe74fc104a9dff5c2d2982d6d6"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "dd046761b57fc5f87951f65e959ac6e31e25218f764cd544d495933d2c3950b0"
+            "sha256": "e26999e425c36a74b5c5ee0076f03b920eb3e4499cccedb8aaca70db6e1303b4"
           }
         ],
-        "source_revision": "sha256:4d951e63bcffb52f578fa98318c7b3085874cc55f4a023dc0552f13353c770bc"
+        "source_revision": "sha256:8068896c764935c7f930cee2444ec0e6d3344b72d0fa6c7547c3f826adcad2bf"
       },
       "acceptance": [],
       "tests": [
