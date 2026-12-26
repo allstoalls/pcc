@@ -198,6 +198,21 @@ def _method_code(host, info, ast_fd):
         host, ast_fd, function_qualname(host, ast_fd, info), function_captures(host, ast_fd, info.name))
 
 
+def _method_formals(ast_fd, offset: int):
+    """Match the values returned by _resolve_call_kwargs to their ABI slots.
+
+    A bare * separates parameters but has no value. Keep named *args and
+    **kwargs. Only drop the receiver when the caller supplies it separately.
+    """
+    if ast_fd is None:
+        return ()
+    args = ast_fd.args[offset:] if offset else ast_fd.args
+    for arg in args:
+        if arg.name == "":
+            return tuple(value for value in args if value.name != "")
+    return args
+
+
 def _method_emit_ast_args(
     host,
     method_fn,
@@ -456,8 +471,9 @@ class MethodCallLoweringMixin:
                 method_fn, None, info, method_name, arg_exprs, kwargs, static=True
             )
         ast_fd = self.class_lowering._find_method_def(info.name, method_name)
+        declared = _method_formals(ast_fd, 0)
         if self.class_lowering.has_definition_defaults(info, method_name) and (
-            kwargs or ast_fd is None or len(arg_exprs) < len([arg for arg in ast_fd.args if arg.name != ""])
+            kwargs or ast_fd is None or len(arg_exprs) < len(declared)
         ):
             return self.class_lowering.emit_definition_default_method_call(
                 method_fn, None, info, method_name, arg_exprs, kwargs, static=True
@@ -482,7 +498,6 @@ class MethodCallLoweringMixin:
                 f"staticmethod {info.name}.{method_name} with kwargs "
                 "needs a FuncDef to resolve parameter names"
             )
-        declared = ast_fd.args if ast_fd else ()
         label = f"staticmethod {info.name}.{method_name}"
         args_ir, _, arg_provenance = _method_emit_ast_args(
             self,
@@ -684,7 +699,7 @@ class MethodCallLoweringMixin:
         # Skip the receiver (``self`` / ``cls``) and the bare ``*``
         # kw-only separator when zipping against ``arg_exprs`` (which
         # ``_resolve_call_kwargs`` has already filtered).
-        declared = [a for a in ast_fd.args[1:] if a.name != ""] if ast_fd else []
+        declared = _method_formals(ast_fd, 1)
         if ast_fd is not None and ast_fd.is_async:
             values: list[tuple[ir.Value, Type]] = [
                 (self_val, DynType(name="dyn")),
@@ -695,7 +710,7 @@ class MethodCallLoweringMixin:
                 tuple(values),
                 name=f"{info.name}.{method_name}.async.args",
             )
-            original_args = tuple(a for a in ast_fd.args if a.name != "")
+            original_args = _method_formals(ast_fd, 0)
             adapter = self._emit_native_func_adapter(
                 f"{info.name}_{method_name}_async",
                 method_fn,
@@ -826,7 +841,7 @@ class MethodCallLoweringMixin:
             arg_exprs = tuple(
                 self._resolve_call_kwargs(arg_exprs, kwargs, ast_fd.args, skip_self=skip == 1)
             )
-            declared = tuple(a for a in ast_fd.args[skip:] if a.name != "")
+            declared = _method_formals(ast_fd, skip)
         elif kwargs:
             raise NotImplementedError(
                 f"method {info.name}.{method_name} with kwargs needs a "
@@ -978,14 +993,14 @@ class MethodCallLoweringMixin:
             )
         args_ir: list[ir.Value] = [self_val]
         ast_fd = self.class_lowering._find_method_def(info.name, method_name)
-        declared = [a for a in ast_fd.args[1:] if a.name != ""] if ast_fd else []
+        declared = _method_formals(ast_fd, 1)
         if ast_fd is not None and ast_fd.is_async:
             values = ((self_val, DynType(name="dyn")),) + arg_values
             args_tuple = self._emit_object_tuple_from_values(
                 values,
                 name=f"{info.name}.{method_name}.async.args",
             )
-            original_args = tuple(a for a in ast_fd.args if a.name != "")
+            original_args = _method_formals(ast_fd, 0)
             adapter = self._emit_native_func_adapter(
                 f"{info.name}_{method_name}_async",
                 method_fn,

@@ -2898,6 +2898,32 @@
       "evidence": []
     },
     {
+      "id": "python.calls.keyword-only-methods",
+      "title": "Keyword-only method parameters in direct calls",
+      "chapter_ids": [
+        "expressions.calls"
+      ],
+      "scope": "Use the declared parameter type and name for each emitted slot in static, bound and explicit receiver calls. A bare star has no slot. Named variadic parameters retain theirs. Preserve Python argument order and binding errors for calls requiring the runtime binder.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3afd4921fbc4d7bcc57eb35eb03dccf57279a46efadd32b9ec84ba3ee9648808",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/method_call_lowering.py",
+            "sha256": "c89edc30fa2b88101186991ee17291e42929d2ebef689c30e3e24d9361d1e63e"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_keyword_only_method_slots.py::test_method_formals_retain_only_runtime_slots",
+        "tests/python/test_keyword_only_method_slots.py::test_keyword_only_scalars_reach_typed_call_slots",
+        "tests/python/test_keyword_only_method_slots.py::test_keyword_only_methods_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.calls.new-owner",
       "title": "Own an object.__new__ result used as a receiver",
       "chapter_ids": [
