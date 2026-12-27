@@ -207,7 +207,15 @@ def test_entry_cache_admission_distinguishes_owned_hooks_from_same_named_shadows
     for index, content in ((0, b"owned entry"), (3, b"unrelated import")):
         artifact = work / "object.pco"
         artifact.write_bytes(content)
-        Path(cache.inputs_path(str(work), index)).write_text(cache._SCHEMA + "\nprogram\tyes\tapp")
+        report = Path(cache.inputs_path(str(work), index))
+        wire = (cache._SCHEMA + "\nprogram\tyes\tapp").encode("utf-8")
+        # The worker writes a byte protocol, not a platform text file.
+        # On Windows write_text would translate LF to CRLF; the consumer
+        # correctly rejects that altered schema line.
+        report.write_bytes(wire.replace(b"\n", b"\r\n"))
+        owned.store(index, str(work), str(artifact), False, False, 12)
+        assert program(sources).read(index) is None
+        report.write_bytes(wire)
         owned.store(index, str(work), str(artifact), False, False, 12)
         assert program(sources).read(index)[3] == content
 
