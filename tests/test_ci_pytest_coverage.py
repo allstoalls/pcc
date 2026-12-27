@@ -548,13 +548,13 @@ def _stage1_record(platform, *, expired=False):
 
 def _prerequisite_job(platform, conclusion="skipped"):
     return dict(id=1000 + coverage.PLATFORMS.index(platform), name=_PREREQUISITE_PRODUCERS[platform],
-                run_id=4321, run_attempt=3, status="completed", conclusion="failure",
+                run_id=4321, run_attempt=3, head_sha=COMMIT, status="completed", conclusion="failure",
                 steps=[dict(name="Preserve the existing native Stage1 bundle", status="completed",
                             conclusion=conclusion)])
 
 
 def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs, *, corrupt=None,
-                                direct_jobs=None, after_terminal=None, identity=None):
+                                direct_jobs=None, after_terminal=None, identity=None, event_head=None):
     import io
     from urllib.parse import parse_qs, urlparse
     import urllib.request
@@ -565,6 +565,7 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
     for key, value in identity.items():
         monkeypatch.setenv("GITHUB_" + key.upper(), value)
     monkeypatch.setenv("GITHUB_API_URL", "https://api.github.com")
+    monkeypatch.setenv("EVENT_HEAD_SHA", identity["sha"] if event_head is None else event_head)
     monkeypatch.setenv("GH_TOKEN", "test-token")
     monkeypatch.setenv("PLANNED_JOBS", json.dumps(planned))
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
@@ -651,8 +652,9 @@ def test_stage1_prerequisite_every_missing_shard_is_explicit_unrun(tmp_path, mon
     assert all(part["status"] == "UNRUN_PREREQUISITE" for part in receipt["partitions"])
     assert all(row["upload_conclusion"] == "skipped" and row["status"] == "ABSENT"
                for row in receipt["artifacts"].values())
-    assert calls[-2:] == [("jobs", 1), ("jobs", 2)]
-    assert len(calls) == 6
+    assert calls[4:6] == [("jobs", 1), ("jobs", 2)]
+    assert len(calls) == 10
+    assert all(row["artifact_ids_after_terminal"] == [] for row in receipt["artifacts"].values())
 
 
 def test_stage1_prerequisite_existing_bundle_ignores_later_producer_failure(tmp_path, monkeypatch):
@@ -717,7 +719,8 @@ def test_stage1_prerequisite_unknown_artifact_never_suppresses_matrix(tmp_path, 
 
 
 @pytest.mark.parametrize("case", ["upload_success", "upload_failed", "ambiguous", "wrong_attempt",
-                                 "incomplete_steps", "partial_jobs", "network_jobs", "duplicate_job_id"])
+                                 "incomplete_steps", "partial_jobs", "network_jobs", "duplicate_job_id",
+                                 "missing_attempt", "wrong_head", "missing_head", "bool_run_id", "bool_attempt"])
 def test_stage1_prerequisite_missing_metadata_needs_proven_skipped_upload(tmp_path, monkeypatch, case):
     planned, _ = planned_jobs(tmp_path, "both")
     p = "macos-arm64"
@@ -730,6 +733,16 @@ def test_stage1_prerequisite_missing_metadata_needs_proven_skipped_upload(tmp_pa
         jobs.append(dict(jobs[0], id=700))
     elif case == "wrong_attempt":
         jobs[0]["run_attempt"] = 2
+    elif case == "missing_attempt":
+        del jobs[0]["run_attempt"]
+    elif case == "wrong_head":
+        jobs[0]["head_sha"] = "not-the-event-head"
+    elif case == "missing_head":
+        del jobs[0]["head_sha"]
+    elif case == "bool_run_id":
+        jobs[0]["run_id"] = True
+    elif case == "bool_attempt":
+        jobs[0]["run_attempt"] = True
     elif case == "incomplete_steps":
         jobs[0]["steps"] = None
     elif case == "network_jobs":
@@ -746,6 +759,36 @@ def test_stage1_prerequisite_missing_metadata_needs_proven_skipped_upload(tmp_pa
         tmp_path, monkeypatch, planned, artifacts, jobs, corrupt=corrupt)
     assert dispatched == planned and receipt["status"] == "UNRESOLVED"
     assert receipt["artifacts"][p]["status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize("reported_head", [COMMIT, "pr-head-sha", "wrong-head"])
+@pytest.mark.parametrize("availability", ["absent", "present", "expired", "network"])
+def test_stage1_skipped_upload_rechecks_exact_name_and_event_heads(
+        tmp_path, monkeypatch, reported_head, availability):
+    planned, _ = planned_jobs(tmp_path, "both")
+    platform = "macos-arm64"
+    name = _stage1_name(platform)
+    artifacts = {_stage1_name(p): [_stage1_record(p)] for p in coverage.PLATFORMS}
+    artifacts[name] = []
+    after = {"absent": [], "present": [_stage1_record(platform)],
+             "expired": [_stage1_record(platform, expired=True)],
+             "network": OSError("second inventory unavailable")}[availability]
+    row = _prerequisite_job(platform)
+    row["head_sha"] = reported_head
+    dispatched, receipt, calls = _run_prerequisite_inventory(
+        tmp_path, monkeypatch, planned, artifacts, [row], after_terminal={name: after},
+        event_head="pr-head-sha")
+    if reported_head == "wrong-head":
+        expected = "UNKNOWN"
+        assert calls.count((name, 1)) == 1
+    else:
+        expected = {"absent": "ABSENT", "present": "PRESENT",
+                    "expired": "EXPIRED", "network": "UNKNOWN"}[availability]
+        assert calls.count((name, 1)) == 2
+    assert receipt["artifacts"][platform]["status"] == expected
+    assert dispatched == [item for item in planned if
+                          expected not in ("ABSENT", "EXPIRED") or item["platform"] != platform]
+    assert receipt["status"] == ("READY" if expected == "PRESENT" else "UNRESOLVED")
 
 
 def _never_dispatched_job(platform, *, identity=None, job_id=None):
@@ -799,7 +842,8 @@ def test_stage1_prerequisite_historical_50_never_dispatched_mac_avoids_37_doomed
     parts = [part for part in receipt["partitions"] if part["platform"] == "macos-arm64"]
     assert sum(len(part["jobs"]) for part in parts) == 37
     assert all(part["status"] == "UNRUN_CANCELLED_PRODUCER_NO_ARTIFACT" for part in parts)
-    assert calls[-2:] == [("job-detail", mac["id"]), (blocked["name"], 1)]
+    detail_index = calls.index(("job-detail", mac["id"]))
+    assert calls[detail_index:detail_index + 2] == [("job-detail", mac["id"]), (blocked["name"], 1)]
 
 
 @pytest.mark.parametrize("fault", [

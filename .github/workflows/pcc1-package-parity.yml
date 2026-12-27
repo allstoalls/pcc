@@ -2615,6 +2615,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLANNED_JOBS: ${{ needs.ci-plan.outputs.jobs }}
+          # On pull_request the REST job may report the source head rather
+          # than the checked-out synthetic merge SHA. Both are event-bound.
+          EVENT_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           import collections, json, os
           from pathlib import Path
@@ -2624,6 +2627,7 @@ jobs:
           identity = {"repository": os.environ["GITHUB_REPOSITORY"], "sha": os.environ["GITHUB_SHA"],
                       "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
           run_id, attempt = int(identity["run_id"]), int(identity["run_attempt"])
+          job_heads = {identity["sha"], os.environ["EVENT_HEAD_SHA"]}
           repo_api = os.environ["GITHUB_API_URL"] + "/repos/" + identity["repository"]
           base = repo_api + "/actions/runs/" + str(run_id)
           planned = json.loads(os.environ["PLANNED_JOBS"])
@@ -2767,12 +2771,23 @@ jobs:
                           continue
                       steps = [step for step in steps if
                                step.get("name") == "Preserve the existing native Stage1 bundle"]
-                      if (row.get("run_id") == run_id and row.get("run_attempt", attempt) == attempt
+                      if (type(row.get("run_id")) is int and row["run_id"] == run_id
+                              and type(row.get("run_attempt")) is int and row["run_attempt"] == attempt
+                              and type(row.get("head_sha")) is str and row["head_sha"] in job_heads
                               and row.get("status") == "completed" and len(steps) == 1
                               and steps[0].get("status") == "completed"):
                           evidence["upload_conclusion"] = steps[0].get("conclusion")
                           if steps[0].get("conclusion") == "skipped":
-                              evidence["status"] = "ABSENT"
+                              # The artifact list was sampled before the job
+                              # inventory. Reconcile its exact name again
+                              # after the terminal upload-step evidence.
+                              try:
+                                  rows = census("/artifacts", "artifacts", {"name": evidence["name"]})
+                                  if not named_artifact(evidence["name"], evidence, rows,
+                                                        ids_key="artifact_ids_after_terminal"):
+                                      evidence["status"] = "ABSENT"
+                              except (OSError, ValueError, KeyError, TypeError) as error:
+                                  evidence["error"] = type(error).__name__
                       if evidence["status"] == "UNKNOWN":
                           evidence["error"] = "no proof that this attempt skipped Stage1 upload"
 
