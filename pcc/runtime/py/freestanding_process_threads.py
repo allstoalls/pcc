@@ -29,3 +29,7 @@ from pcc.unsafe import define_global_i32
 __pcc_freestanding__ = True
 
 define_global_i32("pcc_sole_thread", 0)
+# 1 when a count needs no lock, no probe, no log and no check: what every short
+# way of one thread asks first (pcc_gc_counts_alone), in one word. It is 0 before
+# pcc_sole_thread leaves 1 (freestanding_runtime_debug.publish_counts_alone).
+define_global_i32("pcc_counts_alone", 0)

@@ -2360,8 +2360,9 @@ def py_incref(o) -> None:
 @c_abi_export("pcc_gc_counts_alone")
 def pcc_gc_counts_alone() -> int:
     """Whether the process has one thread, and its counts need no probe, no
-    log and no check: what a lookup without locks asks first."""
-    return load_i32(global_addr("pcc_sole_thread"), 0) == 1 and _gc0_owner_fast_path() != 0
+    log and no check: what a lookup without locks asks first. The word is
+    1 or 0 (freestanding_runtime_debug.py)."""
+    return load_i32(global_addr("pcc_counts_alone"), 0)
 
 
 @c_abi_export("pcc_gc_retain_alone")

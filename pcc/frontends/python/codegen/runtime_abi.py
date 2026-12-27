@@ -2491,6 +2491,7 @@ def _cross_object_signatures_part_10():
     "pcc_gc_backend0_is_unreachable": (("c_ptr",), "c_int64"),
     "pcc_gc_backend0_mark_reachable": (("c_ptr",), "c_void"),
     "pcc_gc_backend0_clear_referents": (("c_ptr",), "c_void"),
+    "pcc_publish_counts_alone": ((), "c_void"),
     "pcc_gc_config_ensure": ((), "c_int64"),
     }
 

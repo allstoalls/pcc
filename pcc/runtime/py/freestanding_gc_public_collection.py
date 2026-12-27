@@ -28,6 +28,7 @@ define_thread_local_i32("pcc_gc_cms_worker_current", 0)
 
 
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
+pcc_publish_counts_alone = extern("pcc_publish_counts_alone", (), c_void)
 pcc_platform_write = extern(
     "pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64
 )
@@ -141,6 +142,7 @@ def pcc_gc_config_ensure() -> i64:
     if refcount_probe == 0:
         refcount_atomic = 1
     store_i32(global_addr("pcc_gc_refcount_atomic"), 0, refcount_atomic)
+    pcc_publish_counts_alone()
     store_i32(global_addr("pcc_gc_pins_inert"), 0, refcount_atomic)
     leases_inert: i64 = 0
     if refcount_probe == 0:

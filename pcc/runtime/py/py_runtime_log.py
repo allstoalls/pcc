@@ -37,6 +37,7 @@ from pcc.unsafe import (
 
 strlen = extern("strlen", (c_ptr,), c_int64)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
+pcc_publish_counts_alone = extern("pcc_publish_counts_alone", (), c_void)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
@@ -171,6 +172,7 @@ def _init_once() -> None:
                 global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, 1, "release"
             )
         _publish_store_root_plain()
+        pcc_publish_counts_alone()
         atomic_store_i32(state, 0, 2, "release")
         return
     while atomic_load_i32(state, 0, "acquire") != 2:

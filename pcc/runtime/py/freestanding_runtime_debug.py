@@ -63,6 +63,7 @@ def _enabled() -> int:
     # environment query is also safe if an embedding host enters concurrently.
     store_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0, value)
     _publish_store_root_plain()
+    publish_counts_alone()
     return value
 
 
@@ -90,6 +91,24 @@ def _publish_store_root_plain() -> None:
             again = 1
         if again == plain:
             stable = 1
+
+
+@c_abi_export("pcc_publish_counts_alone")
+def publish_counts_alone() -> None:
+    """Bring ``pcc_counts_alone`` up to date after one of the things that it
+    stands for has got its value.
+
+    The collector, the log and the debug check read their settings once, each
+    at its first use, and call this then; until all three have, the word is 0.
+    A thread is started after the word went back to 0, and then it stays 0. So
+    1 is written while nothing else can run. pcc/proof/counts_word.py."""
+    alone = 0
+    if (load_i32(global_addr("pcc_sole_thread"), 0) == 1
+            and load_i32(global_addr("pcc_gc_refcount_atomic"), 0) != 0
+            and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0
+            and load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) == 0):
+        alone = 1
+    store_i32(global_addr("pcc_counts_alone"), 0, alone)
 
 
 @c_abi_export("pcc_debug_fatal_py")

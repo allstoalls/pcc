@@ -18,7 +18,7 @@ RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCE = "py_obj.py"
 CONSTANTS = "py_abi_constants.py"
 GATE = "pcc_gc_counts_alone() == 0"
-ALONE_BODY = "return load_i32(global_addr('pcc_sole_thread'), 0) == 1 and _gc0_owner_fast_path() != 0"
+ALONE_BODY = "return load_i32(global_addr('pcc_counts_alone'), 0)"
 GATE_BODY = (
     "return load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0"
     " and load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0"

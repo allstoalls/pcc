@@ -29,6 +29,7 @@ RAW_FUNCTION_IMPORTS = {
     "pcc_py_gc_minor_graph_lock",
     "pcc_py_gc_minor_graph_unlock",
     "pcc_threads_enabled",
+    "pcc_publish_counts_alone",
 }
 RAW_GLOBAL_IMPORTS = {
     "pcc_allocator_double_free_audit",
