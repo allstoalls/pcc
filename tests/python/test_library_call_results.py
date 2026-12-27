@@ -96,7 +96,10 @@ PROGRAMS = {
     "reduce": REDUCE,
     "power": POWER,
 }
-for _name in ("operator_module", "itertools", "generator_expression", "file_classes", "text_conversion",
+# The old itertools_program.py was moved in full into
+# fixtures/native/library_itertools.py (now a larger differential witness).
+# test_native_library_ports owns that canonical program; do not schedule it twice.
+for _name in ("operator_module", "generator_expression", "file_classes", "text_conversion",
               "dict_view_comparison", "locals", "container_mixins", "number_tower", "number_registration",
               "method_value", "code_type", "builtins_module", "secrets", "abc_module",
               "inspect_signature", "functools_partial", "zip_writing", "exit_stack", "percent_number", "handled_in_exit",
