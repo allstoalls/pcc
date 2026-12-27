@@ -90,13 +90,8 @@ def test_each_call_that_names_an_attribute_has_its_own_bytes():
     text = assembly(build)
     assert text.count("py_obj_getattr_at") == 3 and text.count("py_obj_setattr_at") == 1
     # A name that the program computes can be another each time.
-    assert len(re.findall(r"call\s+py_obj_getattr\b(?!_at)", text)) == 1
-    lines = text.splitlines()
-    places = []
-    for at, line in enumerate(lines):
-        if ".pysites.0[rip]" in line:
-            offset = re.fullmatch(r"\s*lea (\w+), \[\1 \+ (\d+)\]", lines[at + 1])
-            places.append(int(offset.group(2)) if offset else 0)
+    assert len(re.findall(r"(?:call|jmp)\s+py_obj_getattr\b(?!_at)", text)) == 1
+    places = [int(offset or 0) for offset in re.findall(r"\.pysites\.0\[rip(?: \+ (\d+))?\]", text)]
     assert sorted(places) == [0, 48, 96, 144] and ir.CALL_SITE_BYTES == 48
 
 

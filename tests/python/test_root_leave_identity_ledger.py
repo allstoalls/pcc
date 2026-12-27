@@ -575,6 +575,7 @@ def generation_reset_model(mutation=None):
             "builtin_function_names": empty_module_builtin_bindings,
             "declare_runtime": lambda module: {"pcc_gc_load_ptr": "load_ptr", "pcc_gc_store_root": "store_root",
                                                "pcc_gc_store_return_root": "store_return_root"},
+            "fit_runtime_calls": lambda runtime, triple: None,
             "marshal": SimpleNamespace(reset_boxed_i64_constants=lambda: None),
         },
         constant_factories=("frozenset",),
