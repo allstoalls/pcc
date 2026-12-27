@@ -372,3 +372,45 @@ def test_super_calls_bind_defaults_and_keywords_like_the_parent(
         """
     )
     _run_on_five_collectors(tmp_path, "super_defaults", source, _cpython_output(source))
+
+
+def test_super_calls_parent_functions_with_captures(tmp_path, monkeypatch, pcc_runtime_archive):
+    """The class that a function made has its captures in the function object, also below staticmethod and classmethod."""
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    source = textwrap.dedent(
+        """
+        def outer(n):
+            class P:
+                @staticmethod
+                def scaled(x):
+                    return x * n
+
+                @classmethod
+                def named(cls, x):
+                    return cls.__name__, x + n
+
+                def plain(self, x):
+                    return type(self).__name__, x - n
+
+            class C(P):
+                def run(self, x):
+                    return super().scaled(x), super().named(x), super().plain(x)
+
+                @classmethod
+                def of_class(cls, x):
+                    return super().scaled(x), super().named(x), super().plain(cls(), x)
+
+            class D(C):
+                def run(self, x):
+                    return super().run(x), super(C, self).named(x)
+
+            return D
+
+
+        D = outer(3)
+        print(D().run(5), D.of_class(7))
+        D.__mro__[2].scaled = lambda self, x: ("bound", x)
+        print(D().run(5))
+        """
+    )
+    _run_on_five_collectors(tmp_path, "super_captures", source, _cpython_output(source))

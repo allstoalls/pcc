@@ -4234,6 +4234,21 @@ def _super_c_getattr(start, from_cls, receiver, name):
 _FUNC_ENTRY_OFFSET: int = 56
 
 
+def _namespace_holds(cls, name, function) -> int:
+    """Whether the namespace of ``cls`` has ``function`` itself under ``name``,
+    not a descriptor that has it."""
+    attrs = py_class_attrs_dict(cls, 0)
+    key = pcc_cached_name_key(name)
+    if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
+        return 0
+    held = py_dict_get(attrs, key)
+    if ptr_is_null(held) != 0:
+        return 0
+    same: int = ptr_eq(held, function)
+    py_decref(held)
+    return same
+
+
 def _super_own_function(from_cls, receiver, name, code, out_self):
     """BORROW the plain function that the first class after ``from_cls`` in the
     receiver's MRO has under ``name``, or NULL when py_super_getattr must
@@ -4250,10 +4265,12 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
     n_mro: int = load_i32(start_cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(start_cls, PYCLASSOBJECT_MRO_OFFSET)
     method = null()
+    owner = null()
     j: int = start + 1
     while ptr_is_null(method) != 0 and j < n_mro:
         m = pcc_gc_load_ptr(start_cls, ptr_add(mro, j * C_POINTER_SIZE))
         if ptr_is_null(m) == 0:
+            owner = m
             method = _own_method(m, name)
             # type.__new__ gives the method table only the plain functions of
             # its namespace.
@@ -4266,6 +4283,9 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
     if not _ptr_can_have_header(method) or load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return null()
     if ptr_eq(receiver, start_cls) != 0 or _function_binds_instance(method) == 0:
+        return null()
+    if _namespace_holds(owner, name, method) == 0:
+        # The function of a staticmethod or classmethod that has captures.
         return null()
     if ptr_is_null(code) == 0 and ptr_eq(load_ptr(method, _FUNC_ENTRY_OFFSET), code) != 0:
         return code
