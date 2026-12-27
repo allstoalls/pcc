@@ -50,7 +50,12 @@ def _plan(raw):
     assert len(probes)==46
     for name in literal(text,'c99_complex_funcs'):
         for suffix in ('','f','l'):n=name+suffix;function(n,'#include <complex.h>',False,'HAVE_'+n.upper())
-    for name in literal(text,'c99_macros'):function(name,'#include <math.h>')
+    assert "cc.has_header_symbol('Python.h', macro, dependencies: py_dep)" in text
+    for name in literal(text, 'c99_macros'):
+        function(name, '#include <math.h>')
+        # A successful check triggers another compile in NumPy's build.
+        # Neither HAVE_DECL_* nor NPY_HAVE_DECL_* occurs in this template.
+        probes[-1]['macro_symbol'] = symbol('Python.h', name)
     for name in literal(text,'optional_file_funcs'):
         if name!='fallocate':probes.append(dict(kind='header-symbol',name='HAVE_'+name.upper(),source=symbol('Python.h','HAVE_'+name.upper()),mandatory=False))
         function(name,'#include "feature_detection_stdio.h"',False,'HAVE_'+name.upper())
@@ -67,7 +72,22 @@ def _plan(raw):
     start=text.index("longdouble_format = meson.get_compiler('c').run(");end=text.index("''').stdout()",start);source=text[text.index("'''",start)+3:end]
     assert hashlib.sha256(source.encode()).hexdigest()=='584bd910805e07445f35966eda00d91d74cf3a71dc67433acb9a22aa6ecac182';probes.append(dict(kind='run',name='longdouble',source=source,mandatory=True))
     fields=set(re.findall(r'^#mesondefine ([A-Za-z0-9_]+)$',raw('numpy/_core/config.h.in').decode(),re.M));assert len(probes)==134
+    for probe in probes:
+        if 'macro_symbol' in probe:
+            assert all(prefix + probe['name'].upper() not in fields
+                       for prefix in ('HAVE_DECL_', 'NPY_HAVE_DECL_'))
     return probes,fields
+
+
+def macro_header(probe):
+    return dict(kind='header-symbol', name=probe['name'], mandatory=False, source=probe['macro_symbol'])
+
+
+def fallback_witness(probe):
+    """Only a stock macro recheck can succeed without a function address."""
+    if 'macro_symbol' in probe:
+        return dict(probe, kind='builtin')
+    return probe
 
 def _cpu_plan(raw):
     stock=raw('meson_cpu/meson.build').decode()

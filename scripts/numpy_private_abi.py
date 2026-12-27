@@ -111,7 +111,9 @@ def _compile(path, code, probe, includes, compiler, archive, driver):
 def _negative(probe, error):
     """A failed build is not evidence that an optional capability is absent."""
     name = probe["name"]
-    if probe["kind"] in ("header-symbol", "function"):
+    if probe["kind"] == "header-symbol":
+        return error == f"Error: use of undeclared identifier '{name}'"
+    if probe["kind"] == "function":
         return error in (
             f"Error: use of undeclared identifier '{name}'",
             f'Error: owned preprocessor: #error "__builtin_{name} not found"',
@@ -144,10 +146,7 @@ def _attempt(path, code, probe, includes, driver, state):
         raise ValueError(f"invalid NumPy probe object: {path}")
     # A stock C99 macro recheck asks __has_builtin rather than taking
     # a function's address. SEMANTICS executes those operations separately.
-    witness = probe
-    if (probe["kind"] == "function" and path.name.endswith("-fallback")
-            and not probe["mandatory"] and not probe["define"]):
-        witness = dict(probe, kind="builtin")
+    witness = stock.fallback_witness(probe) if path.name.endswith("-fallback") else probe
     macho.check_object(witness, payload)
     if probe["kind"] in ("function", "run", "builtin"):
         keys.update(("command", "image"))
@@ -175,6 +174,19 @@ def _probes(build, work, includes, driver, proof, *, rows=None, compiler=None, a
     checked = set()
     values = {}
     passed = {}
+
+    def attempt(key, probe, variant):
+        path = work / key
+        checked.add(key)
+        code = _code(probe, values, variant)
+        if generation:
+            rows[key] = _compile(path, code, probe, includes, compiler, archive, driver)
+            with (work / "rows.jsonl").open("a") as stream:
+                print(json.dumps([key, rows[key]], sort_keys=True), file=stream)
+        if key not in rows:
+            raise ValueError(f"missing NumPy probe: {probe['name']} {key}")
+        return _attempt(path, code, probe, includes, driver, rows[key])
+
     for index, probe in enumerate([*proof["probes"], SEMANTICS]):
         kind, name = probe["kind"], probe["name"]
         if name in ("ftello", "fseeko") and passed.get(probe["define"]):
@@ -182,22 +194,14 @@ def _probes(build, work, includes, driver, proof, *, rows=None, compiler=None, a
         for variant in ("source", "fallback"):
             if variant not in probe:
                 break
-            key = f"{index:03d}-{variant}"
-            path = work / key
-            checked.add(key)
-            code = _code(probe, values, variant)
-            if generation:
-                rows[key] = _compile(path, code, probe, includes, compiler, archive, driver)
-                with (work / "rows.jsonl").open("a") as stream:
-                    print(json.dumps([key, rows[key]], sort_keys=True), file=stream)
-            if key not in rows:
-                raise ValueError(f"missing NumPy probe: {name} {key}")
-            if _attempt(path, code, probe, includes, driver, rows[key]):
+            if attempt(f"{index:03d}-{variant}", probe, variant):
                 ok = True
                 break
             ok = False
         if not ok and (probe["mandatory"] or kind == "builtin"):
             raise ValueError(f"required NumPy configuration probe failed: {name}")
+        if ok and "macro_symbol" in probe:
+            attempt(f"{index:03d}-header", stock.macro_header(probe), "source")
         passed[name] = ok
         define = probe.get("define")
         if name == "longdouble":

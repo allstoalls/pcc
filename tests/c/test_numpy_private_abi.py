@@ -39,6 +39,15 @@ def test_original_options_template_and_conditional_locale_include(tmp_path):
     proof = private.plan(build)
     assert len(proof["probes"]) == 134
     assert sum(p["mandatory"] for p in proof["probes"]) == 47
+    macros = [p for p in proof["probes"] if "macro_symbol" in p]
+    assert [p["name"] for p in macros] == ["isfinite", "isinf", "isnan", "signbit"]
+    for probe in macros:
+        header = private.stock.macro_header(probe)
+        assert "#include <Python.h>" in header["source"]
+        assert f"#ifndef {probe['name']}" in header["source"]
+        assert private.stock.fallback_witness(probe)["kind"] == "builtin"
+    ordinary = proof["probes"][0]
+    assert private.stock.fallback_witness(ordinary) == ordinary
     locale, = [p for p in proof["probes"] if p["name"] == "strtold_l"]
     for variant in ("source", "fallback"):
         assert b"xlocale.h" not in private._code(locale, {}, variant)
@@ -98,7 +107,15 @@ def test_unavailable_header_requires_the_exact_compiler_diagnostic(tmp_path, fau
             private._attempt(*args)
 
 
-@pytest.mark.parametrize("fault", ["missing", "extra", "duplicate", "fallback"])
+def _success_rows(proof):
+    rows = {f"{i:03d}-source": {} for i in range(len(proof["probes"]) + 1)}
+    for index, probe in enumerate(proof["probes"]):
+        if "macro_symbol" in probe:
+            rows[f"{index:03d}-header"] = {}
+    return rows
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "duplicate", "fallback", "header"])
 def test_probe_inventory_must_match_the_requested_checks(tmp_path, monkeypatch, fault):
     build = original_inputs(tmp_path.resolve())
     proof = private.plan(build)
@@ -107,12 +124,15 @@ def test_probe_inventory_must_match_the_requested_checks(tmp_path, monkeypatch, 
         with pytest.raises(ValueError, match="duplicate"):
             private._read_rows(tmp_path)
         return
-    rows = {f"{i:03d}-source": {} for i in range(135)}
+    rows = _success_rows(proof)
     if fault == "missing":
         del rows["115-source"]
+    elif fault == "header":
+        del rows["100-header"]
     else:
         rows["000-fallback" if fault == "fallback" else "old"] = {}
-    monkeypatch.setattr(private, "_attempt", lambda *args: True)
+    monkeypatch.setattr(private, "_attempt", lambda path, code, probe, *args:
+                        probe["name"] not in ("HAVE_FTELLO", "HAVE_FSEEKO"))
     with pytest.raises(ValueError, match="missing|inventory"):
         private._probes(build, tmp_path, [], ["pcc1"], proof, rows=rows)
 
@@ -120,7 +140,7 @@ def test_probe_inventory_must_match_the_requested_checks(tmp_path, monkeypatch, 
 def test_queries_and_semantic_witness_cover_distinct_cases(tmp_path, monkeypatch):
     build = original_inputs(tmp_path.resolve())
     proof = private.plan(build)
-    rows = {f"{i:03d}-source": {} for i in range(135)}
+    rows = _success_rows(proof)
     probed = set()
 
     def observe(path, code, probe, includes, driver, state):
@@ -136,6 +156,49 @@ def test_queries_and_semantic_witness_cover_distinct_cases(tmp_path, monkeypatch
     monkeypatch.setattr(private, "_attempt", lambda path, *args: path.name != "134-source")
     with pytest.raises(ValueError, match="builtin-operations"):
         private._probes(build, tmp_path, [], ["pcc1"], proof, rows=rows)
+
+
+def test_a_failed_macro_does_not_request_a_header_probe(tmp_path, monkeypatch):
+    build = original_inputs(tmp_path.resolve())
+    proof = private.plan(build)
+    rows = _success_rows(proof)
+    rows["100-fallback"] = {}
+    seen = []
+
+    def observe(path, code, probe, *args):
+        seen.append(path.name)
+        return probe["name"] not in ("isfinite", "HAVE_FTELLO", "HAVE_FSEEKO")
+
+    monkeypatch.setattr(private, "_attempt", observe)
+    with pytest.raises(ValueError, match="inventory"):
+        private._probes(build, tmp_path, [], ["pcc1"], proof, rows=rows)
+    del rows["100-header"]
+    private._probes(build, tmp_path, [], ["pcc1"], proof, rows=rows)
+    assert "100-header" not in seen and "101-header" in seen
+
+
+def test_linux_macro_recheck_links_without_inventing_external_addresses(tmp_path):
+    from pcc.backend.elf_x86_64 import emit_relocatable, parse_relocatable
+    from pcc.backend.x86_64_asm_driver import assemble_file
+    from scripts import numpy_source_private_config as linux
+
+    proof = private.plan(original_inputs(tmp_path.resolve()))
+    start = parse_relocatable(emit_relocatable(assemble_file(
+        ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n"
+        "call main\nmov edi,eax\nmov eax,60\nsyscall\n"
+    )))
+    for probe in proof["probes"]:
+        if "macro_symbol" not in probe:
+            continue
+        source = probe["fallback"]
+        member = tmp_path / probe["name"]
+        row = linux._compile_probe(source, member, private.stock.fallback_witness(probe),
+                                   [], b"!<arch>\n", start)
+        assert row["ok"] and not row["external_relocation"] and "image_sha256" in row, row
+        assert linux._verified_result(row, source, tmp_path, member.name) is not None
+        address = linux._compile_probe(source, tmp_path / (probe["name"] + "-address"),
+                                       probe, [], b"!<arch>\n", start)
+        assert not address["ok"] and "no exact external relocation" in address["error"]
 
 
 @pytest.mark.parametrize("imports", [[], ["_cblas_ddot"], ["_gelsd_wrong"], ["_dgelsd$NEWLAPACK"]])
@@ -164,6 +227,11 @@ def test_original_checks_and_separate_meson_render(tmp_path, pcc_runtime_archive
     includes = [_materialize_pcc_capi_include(folder, execute=True), _pcc_runtime_include_dir()]
     result = private.generate(build, folder, includes, compiler, pcc_runtime_archive, cpu)
     assert result["probes"] == 134
+    rows = private._read_rows(folder / "private-config")
+    assert {name for name in rows if name.endswith("-header")} == {
+        f"{index}-header" for index in range(100, 104)
+    }
+    assert all(rows[f"{index}-fallback"]["status"] == "object" for index in range(100, 104))
     assert result["compiler_sha256"] == (digest(compiler) if compiler else None)
     assert not (build / private.OUTPUT).exists()
     output = folder / "generated" / private.OUTPUT

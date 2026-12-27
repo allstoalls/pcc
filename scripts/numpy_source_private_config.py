@@ -18,7 +18,7 @@ import sys
 import time
 from unittest.mock import patch
 
-from scripts.numpy_private_config_plan import plan
+from scripts.numpy_private_config_plan import fallback_witness, macro_header, plan
 from scripts.numpy_source_config import host_supported, render_command
 
 PRIVATE_TEMPLATE = "numpy/_core/config.h.in"
@@ -139,14 +139,18 @@ def worker(source, manifest, out, archive, includes):
     rows = []
     for index, probe in enumerate(proof['probes']):
         path = out / _name(index, probe)
-        row = {key: value for key, value in probe.items() if key not in ('source', 'fallback')}
+        row = {key: value for key, value in probe.items() if key not in ('source', 'fallback', 'macro_symbol')}
         if probe['kind'] == 'run':
             row['first'] = _run_longdouble(probe['source'], path, Path(admitted['archive']), includes)
         else:
             row['first'] = _compile_probe(probe['source'], path, probe, includes, archive_bytes, start)
             if not row['first']['ok'] and 'fallback' in probe:
                 row['fallback'] = _compile_probe(probe['fallback'], path.with_name(path.name + '-fallback'),
-                                                  probe, includes, archive_bytes, start)
+                                                  fallback_witness(probe), includes, archive_bytes, start)
+            if 'macro_symbol' in probe and (row['first']['ok'] or row.get('fallback', {}).get('ok')):
+                header = macro_header(probe)
+                row['header'] = _compile_probe(header['source'], path.with_name(path.name + '-header'),
+                                               header, includes, archive_bytes, start)
         rows.append(row)
         # Keep partial raw evidence even on a mandatory failure, but never
         # emit a qualification receipt until all rows reached a terminal state.
@@ -190,8 +194,8 @@ def validated_values(proof, rows, work, runtime_include):
         raise ValueError("incomplete stock private config proof")
     values, facts = {}, []
     for index, (row, probe) in enumerate(zip(rows, proof['probes'])):
-        if {k: v for k, v in row.items() if k not in ('first', 'fallback')} != {
-                k: v for k, v in probe.items() if k not in ('source', 'fallback')}:
+        if {k: v for k, v in row.items() if k not in ('first', 'fallback', 'header')} != {
+                k: v for k, v in probe.items() if k not in ('source', 'fallback', 'macro_symbol')}:
             raise ValueError("stock probe row differs from plan")
         first = row['first']
         obj = _verified_result(first, probe['source'], work, _name(index, probe))
@@ -207,6 +211,14 @@ def validated_values(proof, rows, work, runtime_include):
         if probe['mandatory'] and not ok:
             raise ValueError("mandatory stock private config proof failed")
         fact = {"name": probe['name'], "kind": probe['kind'], "raw_pass": ok, "define": probe.get('define')}
+        if ('header' in row) != (ok and 'macro_symbol' in probe):
+            raise ValueError("stock macro header inventory differs")
+        if 'header' in row:
+            header = row['header']
+            header_obj = _verified_result(header, probe['macro_symbol'], work, _name(index, probe) + '-header')
+            if header['ok'] != (header_obj is not None):
+                raise ValueError("stock macro header result lacks matching object evidence")
+            fact['python_header_declared'] = header['ok']
         classification = 'stock-probe-failed' if not ok else 'unqualified-raw-acceptance-without-semantic-witness'
         if ok and probe['kind'] == 'run':
             if (successful.get('returncode'), successful.get('stdout'), successful.get('stderr')) != (
@@ -214,6 +226,10 @@ def validated_values(proof, rows, work, runtime_include):
                 raise ValueError("unqualified stock longdouble result")
             fact['define'] = 'HAVE_LDOUBLE_INTEL_EXTENDED_16_BYTES_LE'
             classification = 'qualified-exact-stock-runtime'
+        elif ok and 'macro_symbol' in probe and successful is not first:
+            if obj is None or 'image_sha256' not in successful:
+                raise ValueError("stock macro query lacks linked executable")
+            classification = 'stock-macro-query'
         elif ok and probe['kind'] == 'function':
             if obj is None or not _has_external_relocation(obj, probe['name']) or 'image_sha256' not in successful:
                 raise ValueError("stock function proof lacks exact linked external relocation")
