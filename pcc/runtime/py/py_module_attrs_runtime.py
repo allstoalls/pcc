@@ -47,6 +47,7 @@ from pcc.unsafe import (
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
@@ -249,6 +250,21 @@ def py_sys_modules_find(module_name):
         if not ptr_is_null(load_ptr(slots, _SM_KEY * C_POINTER_SIZE)):
             store_ptr(slots, _SM_OUTPUT * C_POINTER_SIZE, py_dict_get(load_ptr(slots, _SM_CACHE * C_POINTER_SIZE), load_ptr(slots, _SM_KEY * C_POINTER_SIZE)))
     return _sys_modules_finish(slots)
+
+
+@c_abi_export("pcc_sys_modules_value_alone")
+def pcc_sys_modules_value_alone(name, length: int, h: int, result_slot) -> int:
+    """py_sys_modules_import_cached for the only thread, with the name's
+    length and hash known: 1 with the NEW module, and otherwise nothing done."""
+    modules = global_load_ptr("pcc_sys_modules_cache")
+    if ptr_is_null(modules):
+        return 0
+    if pcc_dict_name_value_alone(modules, name, length, h, result_slot) <= 0:
+        return 0
+    if ptr_eq(load_ptr(result_slot, 0), global_load_ptr("py_None")):
+        # None is not counted: it stays where it is.
+        return 0
+    return 1
 
 
 @c_abi_export("py_sys_modules_import_cached")

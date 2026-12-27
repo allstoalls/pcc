@@ -68,6 +68,10 @@ class _Memory:
             "free": self.free, "memcpy": self.memcpy,
             "cstr": self.cstr, "strlen": lambda p: len(self.text(p)),
             "strncmp": lambda a, b, n: int(self.text(a)[:n] != self.text(b)[:n]),
+            "_memcmp": lambda a, b, n: int(self.text(a)[:n] != self.text(b)[:n]),
+            "pcc_name_hash": lambda text, length: hash(self.text(text)[:length]),
+            # Another thread may run: every import takes the whole way.
+            "pcc_gc_counts_alone": lambda: 0,
             "ptr_add": self.add, "load_i8": self.byte,
             "store_i8": self.setbyte, "load_i32": self.read,
             "store_i32": self.write, "load_ptr": self.read,

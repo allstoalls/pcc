@@ -1240,6 +1240,7 @@ a proof that nothing depended on it:
 | [`released_as_taken`, `left_as_left`, `no_other`](../../pcc/proof/lone_transaction.py) | A process with one thread leaves the container locks alone: until the end of a transaction every thread is the one that runs it, and the unlock finds the answer that the lock found. What the holder may do, no new thread and no code of the program, is the rule that the lock states, and is not checked at each caller |
 | [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
 | [`same_answer`](../../pcc/proof/class_check.py) | A yes or no of `isinstance` from what it knows of the class is the answer of all its questions, for ten sorts of classes and of objects |
+| [`same_import`](../../pcc/proof/import_known.py) | An import of a module whose code has run, answered from its first question, gives the entry of `sys.modules` that the whole import gives |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 

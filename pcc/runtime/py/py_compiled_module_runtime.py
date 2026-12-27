@@ -93,6 +93,10 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
+_memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+pcc_name_hash = extern("pcc_name_hash", (c_ptr, c_int64), c_int64)
+pcc_sys_modules_value_alone = extern("pcc_sys_modules_value_alone", (c_ptr, c_int64, c_int64, c_ptr), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
@@ -139,6 +143,10 @@ _AGAIN_RELOAD = 1
 _AGAIN_FRESH = 2
 _AGAIN_FILE = 3
 _INIT_FILE = 64
+# The length of the name and the hash that a str with it has.
+_INIT_LENGTH = 72
+_INIT_HASH = 80
+_INIT_SIZE = 88
 _WAITER_ID = 0
 _WAITER_MODULE = 8
 _WAITER_NEXT = 16
@@ -198,28 +206,29 @@ def pcc_runtime_module_class():
     return cls
 
 
-def _cstr_hash_bucket(text) -> int:
-    """djb2 over a NUL-terminated name, masked to 512 buckets.
+def _name_bucket(name, length: int) -> int:
+    """One of 512 buckets, from the end of the name: modules of one package
+    share the start, and an import asks this each time.
 
     512 keeps the pcc closure's ~500 modules at roughly one node per bucket.
+    The lookup compares the names, so any choice finds the same node.
     """
-    value: int = 5381
-    index: int = 0
-    byte: int = load_i8(text, 0)
-    while byte != 0:
-        value = ((value * 33) + byte) & 4294967295
+    value: int = length
+    index: int = length - 8 if length > 8 else 0
+    while index < length:
+        value = ((value * 33) + load_i8(name, index)) & 4294967295
         index = index + 1
-        byte = load_i8(text, index)
     return value & 511
 
 
 def _lookup_init_node(name):
     index = global_load_ptr("pcc_compiled_module_inits_index")
-    if ptr_is_null(index):
+    if ptr_is_null(index) or ptr_is_null(name):
         return null()
-    node = load_ptr(ptr_add(index, _cstr_hash_bucket(name) * 8), 0)
+    length: int = strlen(name)
+    node = load_ptr(ptr_add(index, _name_bucket(name, length) * 8), 0)
     while not ptr_is_null(node):
-        if _cstr_equal(load_ptr(node, 0), name):
+        if load_i64(node, _INIT_LENGTH) == length and _memcmp(load_ptr(node, 0), name, length) == 0:
             return node
         node = load_ptr(node, 32)
     return null()
@@ -252,7 +261,8 @@ def py_compiled_module_register_init(name, init_fn) -> int:
         global_store_ptr("pcc_compiled_import_changed", changed)
         global_store_ptr("pcc_compiled_module_inits_index", index)
 
-    node = malloc(72)
+    length: int = strlen(name)
+    node = malloc(_INIT_SIZE)
     if ptr_is_null(node):
         return -1
     name_copy = _duplicate_cstr(name)
@@ -267,9 +277,11 @@ def py_compiled_module_register_init(name, init_fn) -> int:
     store_i64(node, _INIT_COMPLETE, 0)
     store_i64(node, _INIT_AGAIN, 0)
     store_ptr(node, _INIT_FILE, null())
+    store_i64(node, _INIT_LENGTH, length)
+    store_i64(node, _INIT_HASH, pcc_name_hash(name_copy, length))
     store_ptr(node, 24, global_load_ptr("pcc_compiled_module_inits"))
     global_store_ptr("pcc_compiled_module_inits", node)
-    bucket_slot = ptr_add(index, _cstr_hash_bucket(name_copy) * 8)
+    bucket_slot = ptr_add(index, _name_bucket(name_copy, length) * 8)
     store_ptr(node, 32, load_ptr(bucket_slot, 0))
     store_ptr(bucket_slot, 0, node)
     return 0
@@ -905,11 +917,18 @@ def _is_support_module(name) -> bool:
 def py_compiled_module_import_by_name(name):
     """What the statement ``import name`` gives: NEW, or NULL, without an
     exception when nothing finds the module."""
+    node = _lookup_init_node(name)
+    if (not ptr_is_null(node) and atomic_load_i64(node, _INIT_COMPLETE, "acquire") != 0
+            and pcc_gc_counts_alone() != 0 and (py_import_system_started() == 0 or _is_support_module(name))):
+        # The module has run: its entry of sys.modules is what the import
+        # gives below, unless a program removed it.
+        module_slot = stack_alloc(C_POINTER_SIZE)
+        if pcc_sys_modules_value_alone(name, load_i64(node, _INIT_LENGTH), load_i64(node, _INIT_HASH), module_slot) != 0:
+            return load_ptr(module_slot, 0)
     if _is_support_module(name):
         return py_linked_module_import(name)
     if py_import_system_started() == 0:
-        if _compiled_module_has_init(name):
-            node = _lookup_init_node(name)
+        if not ptr_is_null(node):
             if load_i32(node, _INIT_COMPONENT) == 0 and atomic_load_i64(node, _INIT_COMPLETE, "acquire") == 0:
                 # A parent, as importlib, may start the import system, which
                 # then imports the module.

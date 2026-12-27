@@ -99,6 +99,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_py_gc_minor_graph_lock = extern(
     "pcc_py_gc_minor_graph_lock", (), c_void
 )
@@ -1524,19 +1525,24 @@ def _dict_get_default_gc0_locked(d, key, kind: int, default_slot, result_slot) -
     return status
 
 
+@c_abi_export("pcc_name_hash")
+def pcc_name_hash(text, length: int) -> int:
+    """The hash of the str with these bytes."""
+    h: int = -3750763034362895579
+    i: int = 0
+    while i < length:
+        h = (h ^ (load_i8(text, i) & 255)) * 1099511628211
+        i = i + 1
+    return -2 if h == -1 else h
+
+
 @c_abi_export("pcc_dict_get_name_bytes")
 def pcc_dict_get_name_bytes(d, text, length: int, result_slot) -> int:
     """Exact byte lookup. Negative means caller must construct its original
     owned key and use the full rooted path; no callback runs here."""
     if not _ptr_is_dict(d) or ptr_is_null(text) != 0 or length < 0:
         return -1
-    h: int = -3750763034362895579
-    i: int = 0
-    while i < length:
-        h = (h ^ (load_i8(text, i) & 255)) * 1099511628211
-        i = i + 1
-    if h == -1:
-        h = -2
+    h: int = pcc_name_hash(text, length)
     insert_slot = stack_alloc(8)
     status: int = -1
     _dict_read_lock(d)
@@ -1556,12 +1562,18 @@ def pcc_dict_get_name_bytes(d, text, length: int, result_slot) -> int:
 @c_abi_export("pcc_dict_name_value_alone")
 def pcc_dict_name_value_alone(d, text, length: int, h: int, result_slot) -> int:
     """pcc_dict_get_name_bytes for a caller that knows the hash ``h`` of the
-    name and that no other thread runs (pcc_gc_counts_alone): nothing changes
-    the table between the probe and the count, so it takes no lock."""
+    name and that no other thread runs (pcc_gc_counts_alone)."""
     if not _ptr_is_dict(d):
         return -1
+    return _dict_value_alone(d, text, 3, h, length, result_slot)
+
+
+def _dict_value_alone(d, key, kind: int, h: int, length: int, result_slot) -> int:
+    """_dict_get_gc0_locked, or pcc_dict_get_name_bytes, for the only thread:
+    nothing changes the table between the probe and the count, so it takes no
+    lock, and an object that this thread cannot count goes to those."""
     insert_slot = stack_alloc(8)
-    ix: int = _dict_probe_fast0(d, text, 3, h, insert_slot, length)
+    ix: int = _dict_probe_fast0(d, key, kind, h, insert_slot, length)
     if ix < 0:
         return 0 if ix == -1 and load_i64(insert_slot, 0) >= 0 else -1
     value = load_ptr(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
@@ -1753,7 +1765,11 @@ def py_dict_get(d, key):
     if kind != 0:
         result_slot = stack_alloc(8)
         store_ptr(result_slot, 0, null())
-        status: int = _dict_get_gc0_locked(d, key, kind, result_slot)
+        status: int = -1
+        if pcc_gc_counts_alone() != 0:
+            status = _dict_value_alone(d, key, kind, _dict_fast0_hash(key, kind), 0, result_slot)
+        if status < 0:
+            status = _dict_get_gc0_locked(d, key, kind, result_slot)
         if status > 0:
             return load_ptr(result_slot, 0)
         if status == 0:
