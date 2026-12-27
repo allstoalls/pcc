@@ -37,6 +37,7 @@ _unpin = extern("pcc_gc_unpin", (c_obj,), c_void)
 _view_of_memory = extern("py_memoryview_over_memory", (c_obj, c_rawptr, c_int64, c_int64), c_obj)
 _view_of_items = extern(
     "py_memoryview_over_items", (c_obj, c_rawptr, c_rawptr, c_int64, c_int64, c_int64, c_rawptr), c_obj)
+_foreign_code_may_run = extern("pcc_process_foreign", (), c_void)
 
 RTLD_LOCAL = 4 if _sys.platform == "darwin" else 0
 RTLD_GLOBAL = 8 if _sys.platform == "darwin" else 256
@@ -56,6 +57,10 @@ _MAX_REGISTER_STRUCT = 32 if _ARM else 16
 _FFI_ABI = 1 if _ARM else 2
 _WORD = 0xFFFFFFFFFFFFFFFF
 _UNSET = object()
+
+if _DARWIN:
+    # A program can call any function of any library from here on.
+    _foreign_code_may_run()
 
 _libc = _open_library((b"/usr/lib/libSystem.B.dylib\0",), (b"libc.so.6\0", b"libc.so\0"))
 _errno_function = _library_function(_libc, b"__error\0" if _DARWIN else b"__errno_location\0")

@@ -125,27 +125,33 @@ def translate(root=RUNTIME, published=PUBLISHED):
     foreign = loads_no_other_library(trees[LOADER]) and published_names(published) & SPAWNERS == {START[1]}
     # Each authorized site accounts for one occurrence. Counting every
     # matching store in a file would permit another function to reset the
-    # word to 1 after a thread has started.
+    # word to 1 after a thread has started. A program on macOS says it in
+    # another way (extract_darwin_threads.py): its entry writes 1 over 0
+    # alone, and here the word is never 0.
+    entered = f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    pcc_publish_counts_alone()"
+    owner = [plain(item) for item in without_text(trees[OWNER].body)] if OWNER in trees else []
     required = {
-        ENTRY[0]: says(1),
-        START[0]: says(-1),
-        OWNER: f"define_global_i32('{WORD}', 0)",
+        ENTRY[0]: [says(1)],
+        START[0]: [says(-1)],
+        OWNER: [f"define_global_i32('{WORD}', 0)", READS, says(1), says(-1)],
     }
-    others = uses == 1 and required.keys() <= trees.keys()
+    others = (
+        uses == 1 and required.keys() <= trees.keys() and [plain(item) for item in body((OWNER, "pcc_process_alone"))] == [entered]
+        and owner.count(f"define_global_i32('{WORD}', 0)") == 1
+    )
     for name, tree in trees.items():
         mentions = sum(isinstance(node, ast.Constant) and node.value == WORD for node in ast.walk(tree))
+        calls = [plain(node) for node in ast.walk(tree) if isinstance(node, ast.Call)]
         if name in required:
-            matches = sum(isinstance(node, ast.Call) and plain(node) == required[name] for node in ast.walk(tree))
-            others = others and mentions == 1 and matches == 1
+            others = others and mentions == len(required[name]) and all(calls.count(site) == 1 for site in required[name])
         else:
-            reads = sum(isinstance(node, ast.Call) and plain(node) == READS for node in ast.walk(tree))
-            others = others and mentions == reads
+            others = others and mentions == calls.count(READS) + calls.count(says(-1))
     parts = [HEADER]
     for title, text, value in (
         ("entry_says_one_before_all", "The process entry writes 1 before any code but the thread pointer's.", first),
         ("start_says_more_first", "The one place that starts a thread has written -1.", start),
         ("foreign_code_starts_them_there", "A loaded library has no function that starts a thread but that place's.", foreign),
-        ("nobody_else_writes", "The runtime only reads the word elsewhere.", others),
+        ("nobody_else_writes", "The runtime writes no 1 over another value elsewhere.", others),
     ):
         parts.append(f'\n\ndef {title}() -> Bool:\n    """{text}"""\n    return {value}\n')
     return "".join(parts)

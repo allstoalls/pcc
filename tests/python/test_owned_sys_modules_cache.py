@@ -319,6 +319,7 @@ class ExtensionMemory(CacheMemory):
             dynamic_library_close=lambda handle: self.closed.append(handle),
             dynamic_library_symbol=lambda _handle, _symbol: lambda: self.definition,
             dlerror=lambda: None, call_ptr0=lambda fn: fn(),
+            target_sys_platform=lambda: self.cstr("darwin"), store_i32=self.write,
             pcc_capi_is_moduledef=lambda value: int(value is self.definition),
             pcc_capi_module_from_def=lambda _definition, _name, _path: self.new_module(),
             pcc_capi_module_run_exec_slots=self.run_exec,
@@ -360,6 +361,8 @@ class ExtensionMemory(CacheMemory):
         return self.cas_mutex(slot, offset, expected, value, *orders)
 
     def open_library(self, path):
+        # The extension's code can start threads that the runtime never sees.
+        assert self.globals.get("pcc_sole_thread") == -1 and self.globals.get("pcc_counts_alone") == 0
         self.loads += 1
         return self.malloc(8)
 

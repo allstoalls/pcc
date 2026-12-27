@@ -19,6 +19,7 @@ from pcc.driver.paths import CPYTHON_CORE_BUILTIN_MODULES
 from pcc.frontends.python.py_ast import Call, ExprStmt, Name, Stmt
 from pcc.frontends.python.codegen.code_descriptors import main_module_runs_by_name
 from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_yield
+from pcc.frontends.python.codegen.process_threads import emit_foreign_access, emit_process_alone
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.native_os import (
     NATIVE_OS_OWNED_CALLABLES,
@@ -434,6 +435,7 @@ class ModuleLifecycleLoweringMixin:
 
         self.builder.position_at_end(body_bb)
         self.builder.store(ir.Constant(_I32, 1), guard)
+        emit_foreign_access(self)
         self._emit_static_literal_init_call()
         self._emit_module_root_enters()
         self.builder.branch(run_bb)
@@ -704,6 +706,8 @@ class ModuleLifecycleLoweringMixin:
         # The explicit host-cc oracle does not synthesize the owned table.
         # Without publication the mapped frame entries keep registering their
         # slots; requiring this symbol would make that valid route fail link.
+        if not self.emit_cpy_main_exitcode:
+            emit_process_alone(self)
         self._emit_thread_safepoint()
 
         self.builder.call(
@@ -761,6 +765,7 @@ class ModuleLifecycleLoweringMixin:
         storage_name = self._pooled_cstr_ptr(self.ast_module.name or "__main__", ".pcc.main.module.name")
         user_body = [] if by_name else list(body)
         if not by_name:
+            emit_foreign_access(self)
             self._emit_static_literal_init_call()
             self._emit_module_root_enters()
             self.builder.call(self.runtime["py_main_module_publish"], [storage_name])

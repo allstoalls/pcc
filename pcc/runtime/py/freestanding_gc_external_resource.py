@@ -330,6 +330,8 @@ def pcc_freestanding_gc_external_metal_buffer_release(
     runtime_library_path = load_ptr(opaque_context, 0)
     if ptr_is_null(runtime_library_path) != 0:
         return -1
+    store_i32(global_addr("pcc_counts_alone"), 0, 0)
+    store_i32(global_addr("pcc_sole_thread"), 0, -1)
     handle = dynamic_library_open(runtime_library_path, "darwin")
     if ptr_is_null(handle) != 0:
         return -8

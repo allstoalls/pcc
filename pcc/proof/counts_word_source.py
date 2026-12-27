@@ -20,10 +20,15 @@ def settings_are_published() -> Bool:
 
 
 def off_before_a_thread() -> Bool:
-    """The word is 0 before the place that starts a thread says so."""
+    """The word is 0 before any place says that another thread may come."""
+    return True
+
+
+def one_is_said() -> Bool:
+    """The process has one thread at its entry, or its main says so and publishes the word."""
     return True
 
 
 def nobody_else_writes() -> Bool:
-    """Only these places write the word, and pcc_gc_counts_alone gives it."""
+    """Every other write of the word is a 0, and pcc_gc_counts_alone gives it."""
     return True

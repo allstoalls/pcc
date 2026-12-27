@@ -7,7 +7,9 @@ stands for are written where the moves of ``counts_word.py`` say. A test
 repeats this.
 
 This translator is trusted. It knows a write by the name of the word in a
-store. Between the store of a setting and the call that publishes it nothing
+store, and a place that lets another thread in by the store of -1 to
+``pcc_sole_thread`` (``extract_sole_thread.py``, ``extract_darwin_threads.py``).
+Between the store of a setting and the call that publishes it nothing
 may stand but the other word that is published from the same settings.
 """
 from __future__ import annotations
@@ -16,7 +18,7 @@ import ast
 import os
 import sys
 
-from pcc.proof.extract_sole_thread import RUNTIME, says, without_text
+from pcc.proof.extract_sole_thread import RUNTIME, WORD as THREADS, says, without_text
 
 WORD = "pcc_counts_alone"
 READ = f"load_i32(global_addr('{WORD}'), 0)"
@@ -28,7 +30,12 @@ PARTS = {
     "load_i32(global_addr('pcc_debug_runtime_enabled_cache'), 0) == 0": "unchecked",
 }
 PUBLISH = ("freestanding_runtime_debug.py", "publish_counts_alone")
-START = ("freestanding_linux_threads.py", "pthread_create")
+#: Where a thread is started, on Linux and on macOS.
+STARTS = (("freestanding_linux_threads.py", "pthread_create"), ("freestanding_darwin_posix.py", "pcc_os_thread_create"))
+#: Where 1 is written: at the entry of a Linux process, and by the main of a Python program on macOS.
+ENTRY = "freestanding_c_linux_start.py"
+ALONE = ("freestanding_process_threads.py", "pcc_process_alone")
+OFF = f"store_i32(global_addr('{WORD}'), 0, 0)"
 ASK = ("py_obj.py", "pcc_gc_counts_alone")
 OTHER_WORD = "_publish_store_root_plain()"
 #: The one place that gives each setting its value: its file, its function, the last store, and what follows it.
@@ -60,7 +67,7 @@ def trees_of(root):
         if name.endswith(".py"):
             with open(os.path.join(root, name), encoding="utf-8") as handle:
                 text = handle.read()
-            if any(word in text for word in (WORD, *SETTINGS)):
+            if any(word in text for word in (WORD, THREADS, *SETTINGS)):
                 trees[name] = ast.parse(text, name)
     return trees
 
@@ -135,14 +142,27 @@ def set_then_published(trees, word):
 
 
 def off_before_a_thread(trees):
-    lines = body_of(trees, START)
-    return says(-1) in lines and lines[lines.index(says(-1)) - 1] == f"store_i32(global_addr('{WORD}'), 0, 0)"
+    """Whether the word is 0 before every store that says that another thread may come, and each start has one."""
+    places = [(block, index) for tree in trees.values() for block in blocks(tree) for index, line in enumerate(block) if line == says(-1)]
+    stores = sum(ast.unparse(node) == says(-1) for tree in trees.values() for node in ast.walk(tree) if isinstance(node, ast.Call))
+    return (
+        len(places) == stores and all(index > 0 and block[index - 1] == OFF for block, index in places)
+        and all(says(-1) in body_of(trees, start) for start in STARTS)
+    )
+
+
+def one_is_said(trees):
+    """Whether 1 is written where nothing has run, or the word is published at once."""
+    places = [(name, block[index + 1:]) for name, tree in trees.items() for block in blocks(tree) for index, line in enumerate(block) if line == says(1)]
+    return sorted(name for name, _ in places) == sorted((ENTRY, ALONE[0])) and all(
+        name == ENTRY or then == ["pcc_publish_counts_alone()"] for name, then in places)
 
 
 def nobody_else(trees):
-    return written(trees, WORD) == sorted([
-        ("freestanding_process_threads.py", f"define_global_i32('{WORD}', 0)"), (START[0], f"store_i32(global_addr('{WORD}'), 0, 0)"),
-        (PUBLISH[0], f"store_i32(global_addr('{WORD}'), 0, alone)"),
+    """Whether the word gets another value than 0 from ``publish_counts_alone`` alone."""
+    rest = [place for place in written(trees, WORD) if place[1] != OFF]
+    return rest == sorted([
+        ("freestanding_process_threads.py", f"define_global_i32('{WORD}', 0)"), (PUBLISH[0], f"store_i32(global_addr('{WORD}'), 0, alone)"),
     ]) and body_of(trees, ASK) == [f"return {READ}"]
 
 
@@ -151,8 +171,9 @@ def translate(root=RUNTIME):
     parts = [HEADER.format(value_of(trees))]
     for title, text, value in (
         ("settings_are_published", "Each setting is stored once, and published before anything else runs.", all(set_then_published(trees, word) for word in SETTINGS)),
-        ("off_before_a_thread", "The word is 0 before the place that starts a thread says so.", off_before_a_thread(trees)),
-        ("nobody_else_writes", "Only these places write the word, and pcc_gc_counts_alone gives it.", nobody_else(trees)),
+        ("off_before_a_thread", "The word is 0 before any place says that another thread may come.", off_before_a_thread(trees)),
+        ("one_is_said", "The process has one thread at its entry, or its main says so and publishes the word.", one_is_said(trees)),
+        ("nobody_else_writes", "Every other write of the word is a 0, and pcc_gc_counts_alone gives it.", nobody_else(trees)),
     ):
         parts.append(f'\n\ndef {title}() -> Bool:\n    """{text}"""\n    return {value}\n')
     return "".join(parts)

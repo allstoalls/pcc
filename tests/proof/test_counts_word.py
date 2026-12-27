@@ -39,7 +39,7 @@ def test_the_translation_is_that_of_the_source():
 
 #: The theorem as it is to be read, so a weaker one fails here.
 CLAIMS = '''
-from pcc.proof.counts_word import Check, Collector, Entry, Hush, Log, Move, More, Off, all_four, begun, run, word_means
+from pcc.proof.counts_word import Alone, Check, Collector, Entry, Hush, Log, Move, More, Off, all_four, begun, run, word_means
 from pcc.proof.prelude import And, Both, Eq, Refl
 
 
@@ -50,11 +50,17 @@ def the_word(moves: list[Move], one: Eq[run(begun(), moves).word, True]) -> Eq[a
 def it_is_said() -> And[
     Eq[run(begun(), [Entry(), Hush(), Check(True), Log(True), Collector(True)]).word, True],
     And[
-        Eq[run(begun(), [Entry(), Hush(), Check(True), Log(True), Collector(True), Off(), More(), Check(True)]).word, False],
-        Eq[run(begun(), [Entry(), Hush(), Check(True), Collector(True), Log(False)]).word, False],
+        And[
+            Eq[run(begun(), [Entry(), Hush(), Check(True), Log(True), Collector(True), Off(), More(), Check(True)]).word, False],
+            Eq[run(begun(), [Entry(), Hush(), Check(True), Collector(True), Log(False)]).word, False],
+        ],
+        And[
+            Eq[run(begun(), [Hush(), Check(True), Log(True), Collector(True), Alone()]).word, True],
+            Eq[run(begun(), [Hush(), Check(True), Log(True), Collector(True)]).word, False],
+        ],
     ],
 ]:
-    return Both(Refl(), Both(Refl(), Refl()))
+    return Both(Refl(), Both(Both(Refl(), Refl()), Both(Refl(), Refl())))
 '''
 
 
@@ -65,6 +71,13 @@ def test_the_theorem_says_that_all_four_hold():
 @pytest.mark.parametrize(("name", "old", "new"), [
     # A thread starts while the word is 1.
     ("freestanding_linux_threads.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n', ""),
+    ("freestanding_darwin_posix.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n', ""),
+    # Foreign code gets in while the word is 1, or for a moment after the other word has changed.
+    ("py_extension_loader_runtime.py", '        store_i32(global_addr("pcc_counts_alone"), 0, 0)\n', ""),
+    ("freestanding_process_threads.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n',
+     '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n'),
+    # Main says that there is one thread, and the word is not published.
+    ("freestanding_process_threads.py", "        pcc_publish_counts_alone()\n", ""),
     # A log that is on makes no difference to the word.
     (DEBUG, '            and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0\n            and load_i32(global_addr("pcc_debug',
      '            and load_i32(global_addr("pcc_debug'),

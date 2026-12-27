@@ -121,6 +121,10 @@ static int64_t threaded_releases = 0;
 #define PCC_EXPECTED_METAL_RELEASE_ERROR (-73)
 #endif
 
+/* The runtime archive has its own. */
+__attribute__((weak)) int32_t pcc_sole_thread = 1;
+__attribute__((weak)) int32_t pcc_counts_alone = 1;
+
 int64_t pcc_gc_backend(void) { return selected_backend; }
 void pcc_thread_safepoint(void) {
     __atomic_fetch_add(&safepoints, 1, __ATOMIC_RELAXED);
@@ -326,6 +330,8 @@ int main(int argc, char **argv) {
             != PCC_EXPECTED_METAL_RELEASE_ERROR
         ) return 95;
 #ifndef PCC_HARNESS_NO_STDIO
+        /* The driver may have started threads. */
+        if (pcc_sole_thread != -1 || pcc_counts_alone != 0) return 98;
         puts("metal-adapter:1");
 #endif
     }
@@ -481,7 +487,9 @@ def test_linux_external_resource_object_has_no_dynamic_loader_undefined(
         "free",
         "malloc",
         "memcpy",
+        "pcc_counts_alone",
         "pcc_gc_backend",
+        "pcc_sole_thread",
         "pcc_thread_safepoint",
         "strlen",
     }
@@ -515,7 +523,9 @@ def test_freestanding_external_resource_object_has_only_explicit_boundaries(
         "free",
         "malloc",
         "memcpy",
+        "pcc_counts_alone",
         "pcc_gc_backend",
+        "pcc_sole_thread",
         "pcc_thread_safepoint",
         "strlen",
     }

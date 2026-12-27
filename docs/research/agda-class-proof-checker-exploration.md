@@ -1257,6 +1257,7 @@ a proof that nothing depended on it:
 | [`step_as_before`, `subscript_as_before`](../../pcc/proof/lone_list.py) | The same for a step of a loop over a list and for `o[k]` |
 | [`same_as_scan`](../../pcc/proof/plain_contains.py) | `x in (…)` answered from identities and from equal texts and small integers is the answer of the whole scan |
 | [`undisturbed`](../../pcc/proof/sole_thread.py) | A process with one thread runs an atomic operation as a plain load and store, and no update is lost: the word that says so changes before a second thread exists, also for one that a loaded library starts |
+| [`undisturbed_on_macos`](../../pcc/proof/darwin_threads.py) | The same on macOS, where the main thread runs a few operations before `main` writes the word: what it read before does not matter, and the word changes in front of every place that starts a thread or runs foreign code which could have a function of pcc |
 | [`noted_as_found`](../../pcc/proof/dict_place.py) | The value of a noted entry that still has the key's object is what a lookup by the text of the key finds, also after the table was rebuilt |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |

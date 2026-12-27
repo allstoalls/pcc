@@ -15,6 +15,7 @@ from pcc.unsafe import (
     dynamic_library_open,
     dynamic_library_symbol,
     free,
+    global_addr,
     int_to_ptr,
     load_i8,
     load_i64,
@@ -24,6 +25,7 @@ from pcc.unsafe import (
     ptr_diff,
     ptr_is_null,
     stack_alloc,
+    store_i32,
     store_i64,
     store_ptr,
 )
@@ -40,6 +42,8 @@ def _load_symbol(library_path, symbol, out_handle, out_symbol) -> i64:
         return -2
     if ptr_is_null(out_handle) or ptr_is_null(out_symbol):
         return -10
+    store_i32(global_addr("pcc_counts_alone"), 0, 0)
+    store_i32(global_addr("pcc_sole_thread"), 0, -1)
     handle = dynamic_library_open(library_path)
     if ptr_is_null(handle):
         return -8

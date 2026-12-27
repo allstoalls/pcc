@@ -24,5 +24,5 @@ def foreign_code_starts_them_there() -> Bool:
 
 
 def nobody_else_writes() -> Bool:
-    """The runtime only reads the word elsewhere."""
+    """The runtime writes no 1 over another value elsewhere."""
     return True
