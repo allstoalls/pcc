@@ -160,45 +160,38 @@ at each level. Each executable linked only libSystem.
 
 ### Strict-native c10 census
 
-The four directories below hold the 90 C++ sources of c10's CPU core. On macOS
-arm64, host pcc0 at `2b03d66d1` emits objects for **18 of 90** with the
-configured headers above and `-std=c++20`, which PyTorch requires. pcc1 has not
-been run on this set. With `CFG`, `SRC`, `PCC` and `OUT` as above, run this from
-the PCC checkout.
+`c10/core`, `c10/mobile` and `c10/util` hold the 90 C++ sources of c10's CPU core. On macOS arm64, host pcc0
+at `16d90c47a` emits objects for **86 of 90** with the configured headers above and `-std=c++20`, which PyTorch
+requires. The other four include headers of submodules, which a source archive does not hold. Clang stops at
+the same four:
+
+| Sources | Missing header |
+| --- | --- |
+| `c10/util/env.cpp`, `c10/util/tempfile.cpp`, `c10/util/signal_handler.cpp` | `fmt/format.h` |
+| `c10/core/thread_pool.cpp` | `cpuinfo.h` |
+
+With `CFG`, `SRC` and `OUT` as above, run the [c10 script](../../scripts/pytorch_c10_tests.py) from the PCC
+checkout. It selects c10's branches for Clang, because c10 has none for another compiler than Clang, GCC and MSVC.
 
 ```sh
-(cd "$SRC" && find c10/core c10/mobile c10/util -maxdepth 2 -name '*.cpp') |
-    sort >"$OUT/units.txt"
-xargs -P 4 -I UNIT sh -c '
-    log="$OUT/$(echo "$1" | tr / _)"
-    if uv run python -m pcc --backend self --no-cache --target arm64-apple-darwin --cpp-arg=-std=c++20 \
-        "--cpp-arg=-I$CFG" "--cpp-arg=-I$PCC/pcc/frontends/cpp/include" \
-        "--cpp-arg=-I$SRC" --cpp-arg=-DC10_BUILD_MAIN_LIB \
-        "$SRC/$1" "--emit-obj=$log.o" >"$log.log" 2>&1
-    then echo "ok $1"; else echo "FAIL $1 $(grep -m 1 -i error "$log.log")"; fi
-' sh UNIT <"$OUT/units.txt"
+uv run python scripts/pytorch_c10_tests.py --source "$SRC" --config "$CFG" --out "$OUT/census" --no-stand-ins
 ```
 
-Export the four variables first. The eighteen are `AutogradState.cpp`,
-`GradMode.cpp`, `DeadlockDetection.cpp`, `Optional.cpp`, `ParallelGuard.cpp`,
-`SmallVector.cpp`, `Type_no_demangle.cpp`, `Unicode.cpp`, `UniqueVoidPtr.cpp`,
-`flags_use_gflags.cpp`, `numa.cpp`, `safe_conv.cpp`, `thread_name.cpp` and five
-`Float8_*.cpp`. They have not been linked or run. The other 72 stop first at:
+Earlier counts are 12 at `d36bb8f02` and 18 at `2b03d66d1`.
 
-| Sources | First missing piece |
-| ---: | --- |
-| 16 | `arm_neon.h` |
-| 10 | A constant initializer that needs loops, in `DispatchKey.h:570` |
-| 9 | Deduction guides, in `ArrayRef.h:174` |
-| 8 | `<map>` |
-| 5 | A class object as an argument of a member template, in `Stream.h:126` |
-| 2 | A template template parameter, in `TypeTraits.h:53` |
-| 2 | `fmt/format.h`, a submodule that this source tree does not contain |
-| 7 | One each: `<condition_variable>`, `<cxxabi.h>`, `<dlfcn.h>`, `<queue>`, `<regex>`, `<thread>`, `strerror_r` |
-| 13 | One each, in the language or an existing header |
+### c10's own tests
 
-At `d36bb8f02` twelve compiled. `<bit>`, `<ranges>`, `<chrono>`, the conversions from
-strings to numbers in `<string>` and `<iostream>` stopped 57 of the other 78.
+c10 has 56 test files. Each becomes a program with all 90 sources, which pcc compiles and links without
+another tool. On macOS arm64 at `16d90c47a`, all 56 programs from host pcc0 pass and print the same text as
+those from Clang: 913 tests pass and one is skipped.
+
+```sh
+uv run python scripts/pytorch_c10_tests.py --source "$SRC" --config "$CFG" --out "$OUT/tests" --reference clang++
+```
+
+GoogleTest, fmt and cpuinfo are submodules too. These runs use [small stand-ins](../../tests/cpp/fixtures/pytorch_c10)
+for the parts that c10 needs. The stand-in for cpuinfo gives no processor count, so c10 asks the C++ library.
+The packages themselves have not been compiled. pcc1 and Linux have not been run on c10's sources or tests.
 
 Neither compiler has completed a package build, import or upstream test run.
 CPU and accelerator results require separate evidence. Test tensor shapes,

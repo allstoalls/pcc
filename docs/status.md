@@ -114,8 +114,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    Preserve [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182),
    exception identity, Unicode properties for strings and ASCII predicates for bytes and bytearrays.
    **PyTorch has the same acceptance as NumPy.** pcc1 must build the unmodified 2.16.0 sources, link, import
-   `torch` and pass PyTorch's CPU tests. Host pcc0 compiles [12 of 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census)
-   at `d36bb8f02`. Next are `<bit>`, `<ranges>`, `<chrono>`, `<string>` number conversions and `<iostream>` (57 blocked).
+   `torch` and pass PyTorch's CPU tests. On macOS arm64, host pcc0 compiles
+   [86 of 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census). The others need submodules.
+   With stand-ins for these, all 56 of [c10's test programs](reports/pytorch-claim-policy.md#c10s-own-tests) pass.
+   Next are pcc1 and Linux on the same sources, the submodules themselves, and then ATen.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit

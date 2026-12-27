@@ -64,7 +64,8 @@ sets three levels. Each includes the ones before it.
 | Proofs | The checker accepts proofs about models of the collector. Host pcc compiles it to a native program that gives the same verdicts as on CPython. |
 | Performance | Annotated number loops run 2–3 times faster than on CPython. Dictionaries, closures, text and objects run about 1.5–3.5 times slower. See the [measurements](#performance). |
 | C | Single files, multi-file programs and Makefile projects compile. The tests build SQLite, zlib and PCRE. |
-| C++, Go, Rust and Java | Small single-file programs compile on macOS arm64. |
+| C++ | On macOS arm64, pcc0 builds PyTorch's c10 library and its 56 test programs, and [all of them pass](docs/reports/pytorch-claim-policy.md#c10s-own-tests). GoogleTest, fmt and cpuinfo are replaced by small stand-ins. The [language guide](docs/cpp-frontend.md) lists what is missing. |
+| Go, Rust and Java | Small single-file programs compile on macOS arm64. |
 
 [Current status](docs/status.md) lists the open blockers, and the
 [CI runs](https://github.com/allstoalls/pcc/actions/workflows/pcc1-package-parity.yml)
@@ -253,7 +254,7 @@ These are the target packages and the results so far on macOS arm64.
 |---|---|---|---|
 | pproxy 1.9.5 | Pure-Python service | Not tested | Not tested |
 | NumPy 2.4.4 | Arrays, dtypes, linear algebra and serialization | Import, addition and `polyfit` with its own core | Same checks with its own core |
-| PyTorch 2.16.0 | CPU tensors, views, autograd and serialization | [12 of the 90 c10 core sources](docs/reports/pytorch-claim-policy.md#strict-native-c10-census) compile; two pass a [gradient-mode probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) | Same probe passes |
+| PyTorch 2.16.0 | CPU tensors, views, autograd and serialization | [86 of the 90 c10 core sources](docs/reports/pytorch-claim-policy.md#strict-native-c10-census) compile, the others need submodules; with stand-ins for these, [c10's 56 test programs](docs/reports/pytorch-claim-policy.md#c10s-own-tests) pass on macOS arm64 | Two c10 sources pass a [gradient-mode probe](docs/reports/pytorch-claim-policy.md#strict-native-gradient-mode-probe) |
 | simplejson 4.1.1 | Native extension | Not tested | Not tested |
 
 Both compilers used the same configured NumPy sources on macOS arm64.

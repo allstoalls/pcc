@@ -8559,6 +8559,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_pytorch_c10_script.py::test_the_script_builds_and_runs_the_tests_of_a_tree",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_qualified_member_access.py::test_programs_run_natively_with_owned_compile_assemble_and_link[members-of-base-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
