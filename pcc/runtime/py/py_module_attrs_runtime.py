@@ -871,21 +871,29 @@ def py_module_attr_get_site_indexed(site, module_name, attr_name):
     CPython. A racing first read stores the same two words. The only thread
     of a process also notes where the dict has the key and looks there first.
     """
+    if pcc_gc_counts_alone() != 0:
+        place: int = load_i64(site, _SITE_PLACE * C_POINTER_SIZE)
+        if place > 0:
+            # The other two words are there before a place is.
+            value = pcc_dict_value_at_place(
+                load_ptr(site, _SITE_ATTRS * C_POINTER_SIZE), load_ptr(site, _SITE_KEY * C_POINTER_SIZE), place - 1,
+            )
+            if not ptr_is_null(value):
+                return value
+    return _module_attr_of_site(site, module_name, attr_name)
+
+
+def _module_attr_of_site(site, module_name, attr_name):
     attrs_bits: int = atomic_load_i64(site, _SITE_ATTRS * C_POINTER_SIZE, "acquire")
     if attrs_bits != 0:
         attrs = int_to_ptr(attrs_bits)
         key = load_ptr(site, _SITE_KEY * C_POINTER_SIZE)
-        if pcc_gc_counts_alone() == 0:
-            return py_dict_get(attrs, key)
-        place: int = load_i64(site, _SITE_PLACE * C_POINTER_SIZE)
-        if place > 0:
-            value = pcc_dict_value_at_place(attrs, key, place - 1)
-            if not ptr_is_null(value):
-                return value
         value = py_dict_get(attrs, key)
-        if place >= 0 and not ptr_is_null(value):
-            place = pcc_dict_place_of_name(attrs, key)
-            store_i64(site, _SITE_PLACE * C_POINTER_SIZE, -1 if place < 0 else place + 1)
+        if pcc_gc_counts_alone() != 0 and not ptr_is_null(value):
+            place: int = load_i64(site, _SITE_PLACE * C_POINTER_SIZE)
+            if place >= 0:
+                place = pcc_dict_place_of_name(attrs, key)
+                store_i64(site, _SITE_PLACE * C_POINTER_SIZE, -1 if place < 0 else place + 1)
         return value
     return _resolve_module_attr_site(site, module_name, attr_name)
 

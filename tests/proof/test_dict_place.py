@@ -81,13 +81,14 @@ RETURN = "    return value\n"
     # A place past the last entry.
     (DICTS, "    if place < 0 or place >= load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET):", "    if place < 0:"),
     # A second thread can change the table.
-    (MODULES, "        if pcc_gc_counts_alone() == 0:\n            return py_dict_get(attrs, key)\n        place: int", "        place: int"),
+    (MODULES, "    if pcc_gc_counts_alone() != 0:\n        place: int", "    if True:\n        place: int"),
+    (MODULES, "        if pcc_gc_counts_alone() != 0 and not ptr_is_null(value):\n            place", "        if not ptr_is_null(value):\n            place"),
     (MODULES, "_SITE_PLACE = 2", "_SITE_PLACE = 1"),
     (MODULES, "_SITE_ATTRS = 0", "_SITE_ATTRS = False"),
     (MODULES, "_SITE_KEY = 1", "_SITE_KEY = 1\n_SITE_KEY = 2"),
     (MODULES, "_SITE_PLACE = 2", "_SITE_PLACE = 2\ndef reset():\n    global _SITE_PLACE\n    _SITE_PLACE = 0"),
     (MODULES, "store_ptr(site, _SITE_KEY", "store_ptr(site, _SITE_PLACE"),
-    (MODULES, "load_ptr(site, _SITE_KEY * C_POINTER_SIZE))", "load_ptr(site, _SITE_PLACE * C_POINTER_SIZE))"),
+    (MODULES, "load_ptr(site, _SITE_KEY * C_POINTER_SIZE), place - 1", "load_ptr(site, _SITE_PLACE * C_POINTER_SIZE), place - 1"),
     (MODULES, 'extern("pcc_gc_counts_alone",', 'extern("py_err_occurred",'),
     (MODULES, "def py_module_attr_get_site_indexed(site, module_name, attr_name):",
      "def py_module_attr_get_site_indexed(site, attr_name, module_name):"),
