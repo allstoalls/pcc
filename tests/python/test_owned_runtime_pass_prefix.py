@@ -55,22 +55,31 @@ def test_frontend_prefix_evidence_respects_runtime_mode(tmp_path, monkeypatch, m
     assert os.environ["PCC_PYTHON_IR_PASSES"] == "caller-custom"
 
 
-@pytest.mark.parametrize("bypass", ["skip", "unsafe-module"])
-def test_frontend_bypasses_supply_no_prefix_evidence(tmp_path, monkeypatch, bypass):
-    source = tmp_path / "pcc" / "frontends" / "python" / "codegen" / "probe.py"
+@pytest.mark.parametrize("relative, skip, expected", [
+    ("package/probe.py", "package.", ""),
+    ("pcc/frontends/python/codegen/probe.py", None, PREFIX),
+    ("pcc/frontends/python/codegen/probe.py", "pcc.frontends.python.codegen.", ""),
+    ("pcc/ir/ir.py", None, PREFIX),
+    ("pcc/ir/ir.py", "pcc.ir", ""),
+])
+def test_frontend_prefix_follows_package_selection(tmp_path, monkeypatch, relative, skip, expected):
+    source = tmp_path / relative
     source.parent.mkdir(parents=True)
+    shutil.copyfile(_probe_source(tmp_path), source)
     parent = source.parent
     while parent != tmp_path:
         (parent / "__init__.py").write_text("")
         parent = parent.parent
-    if bypass == "skip":
-        monkeypatch.setenv("PCC_PYTHON_IR_PASS_SKIP_MODULE_PREFIXES", "package.")
-        source = tmp_path / "package" / "probe.py"
-        source.parent.mkdir()
-        (source.parent / "__init__.py").write_text("")
-    monkeypatch.setattr(pipeline, "compile_python", lambda *args, **kwargs: None)
-    assert owned._compile_runtime_module("probe", str(source), str(tmp_path / "probe.ll"),
-                                          "arm64-apple-darwin") == ""
+    if skip:
+        monkeypatch.setenv("PCC_PYTHON_IR_PASS_SKIP_MODULE_PREFIXES", skip)
+    ir = tmp_path / "probe.ll"
+    evidence = owned._compile_runtime_module(source.stem, str(source), str(ir), "x86_64-unknown-linux-gnu")
+    assert evidence == expected
+    text = ir.read_text()
+    assert ("alloca " in text) == bool(skip)
+    selected = owned._runtime_passes_after_frontend(PASSES, evidence, text)
+    assert selected == (PASSES if skip else TAIL)
+    _assert_same_ir_and_object_bytes(tmp_path, text, selected)
 
 
 @pytest.mark.parametrize("fail", [False, True])
