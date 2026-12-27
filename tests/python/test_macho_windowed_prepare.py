@@ -306,9 +306,9 @@ def test_symbol_phase_retirement_admits_and_emits_identical_image(tmp_path, monk
     original_renames = host.link._local_symbol_renames
     original_merge = host.link._merge_input_symbols
 
-    def renames(symbol_tables):
+    def renames(symbol_tables, admit_collision=None):
         rename_calls.append(tuple(len(symbols) for symbols in symbol_tables))
-        return original_renames(symbol_tables)
+        return original_renames(symbol_tables, admit_collision=admit_collision)
 
     def merge(*args):
         # Both eager and windowed placement use the same membership table.

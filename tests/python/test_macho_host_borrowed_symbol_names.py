@@ -11,7 +11,8 @@ from pcc.backend.ar_writer import write_archive
 from tests.python.test_macho_windowed_prepare import _budget
 
 
-def _borrowed_name_inputs(tmp_path, count=8, references=512, *, weak_groups=0, duplicate_strong=False):
+def _borrowed_name_inputs(tmp_path, count=8, references=512, *, weak_groups=0, duplicate_strong=False, unique_locals=0, local_suffix="",
+                          external_local_collision=False):
     names = tuple("_external_symbol_" + str(i) for i in range(references))
     archives = ("_archive_a", "_archive_b")
     weak_only = tuple(f"_weak_only_{i}" for i in range(weak_groups))
@@ -24,14 +25,16 @@ def _borrowed_name_inputs(tmp_path, count=8, references=512, *, weak_groups=0, d
         if index == 0:
             # Occupy the first possible generated local rename spelling.
             defined += ["_shared_local$link1", *names]
-        defined += coalesced
+        locals_ = tuple(f"_unit_local_{index}_{i}{local_suffix}" for i in range(unique_locals))
+        defined += [*coalesced, *locals_]
         refs = ("_shared_local",) + (archives if index == 0 else names) + coalesced
         strong = strong_last if index == count - 1 or (duplicate_strong and index == 0) else ()
         sections = [
             obj.Section(
                 "__text", "__TEXT", data=b"\xc0\x03\x5f\xd6" * len(defined),
                 align_log2=2, flags=obj.TEXT_SECTION_FLAGS,
-                symbols=tuple(obj.TextSymbol(name, i * 4, external=name != "_shared_local",
+                symbols=tuple(obj.TextSymbol(name, i * 4, external=name not in locals_ and (name != "_shared_local"
+                                                 or (external_local_collision and index == count - 1)),
                                              weak_definition=name in coalesced and name not in strong)
                               for i, name in enumerate(defined)),
             ),
@@ -106,7 +109,7 @@ def _observe_descriptor(descriptor, ledger):
     )
 
 
-def _reference_placement_amounts(census, budget):
+def _reference_placement_amounts(census, budget, *, exact_local_collisions=True):
     """Independent source census of the old/new name term and scratch overlap."""
     from pcc.backend import macho_host_prepare as host
 
@@ -159,7 +162,20 @@ def _reference_placement_amounts(census, budget):
     removed = (ledger.mapping(len(external_defs))
                + (shard_count - 1) * ledger.mapping(0)
                + 2 * ledger.sequence(shard_count) + shard_count * 128)
+    # New names cannot collide with any original name by construction.
+    # Use independently copied original spellings to count the locals that
+    # collide with an external or an earlier local, including archive rows.
+    used = {row[4] for row in external}
+    collision_sizes = []
+    for row, size in zip(locals_, local_names):
+        if row[4] in used:
+            collision_sizes.append(size)
+        used.add(row[4])
+    rename_saving = (ledger.mapping(local_count) - ledger.mapping(len(collision_sizes))
+                     + sum(local_names) - sum(collision_sizes))
     ordered_amount = sharded_amount - removed + ledger.mapping(distinct + 1) + 4096
+    if exact_local_collisions:
+        ordered_amount -= rename_saving
     return old_amount, sharded_amount, ordered_amount
 
 
@@ -417,3 +433,92 @@ def test_local_collision_name_bound_covers_wide_unicode(name):
     bound = host._collision_rename_name_bytes(name, len(suffix), ledger)
     assert bound >= ledger.rounded(sys.getsizeof(name + suffix))
     assert bound >= ledger.rounded(sys.getsizeof("") + len(name) + 64)
+
+
+@pytest.mark.parametrize("external_collision", (False, True))
+def test_distinct_local_names_need_no_new_spelling_or_map_entry(tmp_path, monkeypatch, external_collision):
+    """Many genuine local definitions, only a handful of actual collision owners."""
+    import hashlib
+    from pcc.backend import macho_host_prepare as host
+
+    paths, archive = _borrowed_name_inputs(tmp_path, count=6, references=16, unique_locals=512,
+                                         local_suffix="x" * 2048, external_local_collision=external_collision)
+    census, placement, actual_collisions = [], [], []
+    original_read = host._read_descriptor
+    original_archive = host._archive_descriptor
+    original_keep = host._Ledger.keep
+    original_renames = macho_link._local_symbol_renames
+    original_census = host._local_collision_census
+
+    def read(path, ledger):
+        descriptor = original_read(path, ledger)
+        census.append(_observe_descriptor(descriptor, ledger))
+        return descriptor
+
+    def read_archive(raw, index, ledger):
+        descriptor = original_archive(raw, index, ledger)
+        census.append(_observe_descriptor(descriptor, ledger))
+        return descriptor
+
+    def keep(ledger, amount, *, label="Mach-O retained preparation owners"):
+        if label == "Mach-O detached merge metadata":
+            placement.append((ledger.retained, amount))
+        return original_keep(ledger, amount, label=label)
+
+    def renames(tables, admit_collision=None):
+        result = original_renames(tables, admit_collision=admit_collision)
+        actual_collisions.append((sum(map(len, result)), "_shared_local" in result[0]))
+        return result
+
+    def build(limit):
+        budget = _budget(limit)
+        census.clear()
+        placement.clear()
+        actual_collisions.clear()
+        with monkeypatch.context() as m:
+            m.setattr(host, "_read_descriptor", read)
+            m.setattr(host, "_archive_descriptor", read_archive)
+            m.setattr(host._Ledger, "keep", keep)
+            m.setattr(macho_link, "_local_symbol_renames", renames)
+            view = host.prepare_executable_from_paths(paths, archives=(archive,), compact_budget=budget)
+        image = macho_exec.link_prepared_executable(view, compact_budget=budget)
+        _, _, old = _reference_placement_amounts(census, budget, exact_local_collisions=False)
+        _, _, new = _reference_placement_amounts(census, budget)
+        retained, admitted = placement[0]
+        assert admitted == new and actual_collisions == [(7, external_collision)]
+        return image, retained + old, retained + new
+
+    baseline, old_peak, new_peak = build(128_000_000)
+    print(f"actual PCO/archive collision owners=7 old_peak={old_peak} new_peak={new_peak} "
+          f"image_sha256={hashlib.sha256(baseline).hexdigest()}")
+    assert old_peak - new_peak > 2_000_000
+    tight, _, _ = build(old_peak - 1)
+    assert tight == baseline
+    eager_budget = _budget(128_000_000)
+    eager = macho_exec.prepare_executable_object(
+        [native.decode_packed_native_object(Path(path).read_bytes()) for path in paths],
+        archives=(archive,), _consume_inputs=True, _source_view=True, compact_budget=eager_budget,
+    )
+    assert macho_exec.link_prepared_executable(eager, compact_budget=eager_budget) == baseline
+
+    # Independent owner checks: reject a falsified collision census before
+    # the unaffordable candidate is allocated (the callback must run first).
+    def undercount(*args):
+        count, name_bytes = original_census(*args)
+        return count - 1, name_bytes
+
+    def undercount_bytes(*args):
+        count, name_bytes = original_census(*args)
+        return count, name_bytes - 1
+
+    def overcount(*args):
+        count, name_bytes = original_census(*args)
+        return count + 1, name_bytes
+
+    for incorrect in (undercount, undercount_bytes, overcount):
+        with monkeypatch.context() as m:
+            m.setattr(host, "_local_collision_census", incorrect)
+            with pytest.raises(macho_link.LinkError, match="local collision census changed"):
+                host.prepare_executable_from_paths(paths, archives=(archive,), compact_budget=_budget(128_000_000))
+    with pytest.raises(macho_link.LinkError, match="Mach-O detached merge metadata"):
+        build(new_peak - 1)

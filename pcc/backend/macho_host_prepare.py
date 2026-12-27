@@ -1448,6 +1448,38 @@ def _collision_rename_name_bytes(name, suffix_chars, ledger):
     return ledger.rounded(sys.getsizeof(name) + max(64, 4 * suffix_chars))
 
 
+def _local_collision_census(descriptors, external_count, local_count, suffix_chars, ledger):
+    """Count real collision owners before constructing any renamed spelling.
+
+    A generated candidate cannot equal an original spelling: the shared
+    rename routine reserves every original spelling first. Consequently a
+    local collides exactly when an external already uses its spelling or an
+    earlier local used the original spelling. The single temporary set owns
+    no names (these exact descriptors retain them), and retires before the
+    ordinary rename/placement sets are allocated.
+    """
+    ledger.check(ledger.budget._set_bytes(external_count + local_count) + 4096,
+                 label="Mach-O local collision census")
+    used = set()
+    for item in descriptors:
+        for symbol in item.symbols:
+            if link._symbol_type(symbol) & spec.N_EXT:
+                used.add(link._symbol_name(symbol))
+    count = name_bytes = 0
+    for item in descriptors:
+        for symbol in item.symbols:
+            sym_type = link._symbol_type(symbol)
+            if sym_type & spec.N_EXT or sym_type & spec.N_TYPE != spec.N_SECT:
+                continue
+            name = link._symbol_name(symbol)
+            if name in used:
+                count += 1
+                name_bytes += _collision_rename_name_bytes(name, suffix_chars, ledger)
+            else:
+                used.add(name)
+    return count, name_bytes
+
+
 def _ordered_provenance_admitted(exact_owners, distinct_definitions, occurrences):
     # Only the validated, detached symbol representations share the archive
     # census predicate and ownership. Keep the old collector/account for an
@@ -1548,7 +1580,7 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         symbol_metadata = ledger.sequence(symbol_count) + symbol_count * 256
         external_count = external_definitions_count = local_count = max_input_locals = 0
         weak_count = strong_count = 0
-        largest_rename_name = 0
+        largest_rename_name = local_name_bytes = 0
         exact_provenance_owners = True
         # _local_symbol_renames starts with all original spellings reserved.
         # used_names is always a subset of reserved_names, and each retained
@@ -1584,11 +1616,11 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                         external_definitions_count += 1
                 elif sym_type & spec.N_TYPE == spec.N_SECT:
                     input_locals += 1
-                    # Each local occurrence can own a distinct new spelling,
-                    # even if its placement is later discarded. Do not use
-                    # a distinct-name census or the existing-name credit here.
+                    # Preserve the all-occurrence fallback and bound every
+                    # candidate scratch string, even for a local that will
+                    # not need a new spelling on the exact host route.
                     renamed = _collision_rename_name_bytes(name, suffix_chars, ledger)
-                    symbol_metadata += renamed
+                    local_name_bytes += renamed
                     largest_rename_name = max(largest_rename_name, renamed)
                 if sym_type & spec.N_TYPE == spec.N_UNDF:
                     if link._symbol_is_weak_reference(symbol):
@@ -1619,7 +1651,17 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             shard_count = ShardedSymbolDefinitions._SHARD_COUNT
             symbol_metadata += (shard_count - 1) * ledger.mapping(0)
             symbol_metadata += 2 * ledger.sequence(shard_count) + shard_count * 128
-        symbol_metadata += ledger.mapping(local_count)
+        # Keep the original worst-case accounting for unproved representations.
+        # On the exact ordered path only actual collisions own new names and
+        # non-empty map entries. No placement or per-occurrence cost changes.
+        collision_count, collision_name_bytes = local_count, local_name_bytes
+        if ordered_provenance and local_count:
+            collision_count, collision_name_bytes = _local_collision_census(
+                descriptors, external_count, local_count, suffix_chars, ledger,
+            )
+            if collision_count > local_count or collision_name_bytes > local_name_bytes:
+                raise link.LinkError("Mach-O local collision census exceeds input")
+        symbol_metadata += collision_name_bytes + ledger.mapping(collision_count)
         # Independent empty per-input rename maps remain charged.
         symbol_metadata += max(0, len(descriptors) - 1) * ledger.mapping(0)
         # Rename scratch retires before the placement reference sets exist.
@@ -1664,6 +1706,7 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
                 + f" descriptors={len(descriptors)} symbols={symbol_count}"
                 + f" external_definitions={external_definitions_count}"
                 + f" distinct_definitions={distinct_definitions} local_definitions={local_count}"
+                + f" local_collisions={collision_count} collision_name_bytes={collision_name_bytes}"
                 + f" rename_sets={rename_sets} placement_sets={placement_sets}"
                 + f" sections={section_count} stack_functions={function_count} regions={region_count}"
                 + f" ordered_provenance={ordered_provenance}"
@@ -1701,7 +1744,23 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
         # rather than just discounting their reservation. Symbol names/types
         # were already visited, and the ordinary placement validation remains.
         if local_count:
-            local_renames = link._local_symbol_renames([item.symbols for item in descriptors])
+            if ordered_provenance:
+                remaining_count, remaining_name_bytes = collision_count, collision_name_bytes
+
+                def admit_collision(name):
+                    nonlocal remaining_count, remaining_name_bytes
+                    remaining_count -= 1
+                    remaining_name_bytes -= _collision_rename_name_bytes(name, suffix_chars, ledger)
+                    if remaining_count < 0 or remaining_name_bytes < 0:
+                        raise link.LinkError("Mach-O local collision census changed")
+
+                local_renames = link._local_symbol_renames(
+                    [item.symbols for item in descriptors], admit_collision=admit_collision,
+                )
+                if remaining_count or remaining_name_bytes:
+                    raise link.LinkError("Mach-O local collision census changed")
+            else:
+                local_renames = link._local_symbol_renames([item.symbols for item in descriptors])
         else:
             local_renames = [{} for _item in descriptors]
         defined, referenced = set(), set()

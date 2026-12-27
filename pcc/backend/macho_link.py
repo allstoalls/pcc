@@ -546,7 +546,7 @@ def _relocation_symbol_name(
     return name
 
 
-def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
+def _local_symbol_renames(symbol_tables, admit_collision=None) -> list[dict[str, str]]:
     """Give colliding locals output-only names without changing externs.
 
     Mach-O relocations carry a symbol-table index, so a local symbol and an
@@ -594,6 +594,10 @@ def _local_symbol_renames(symbol_tables) -> list[dict[str, str]]:
                 used_names.add(name)
                 continue
 
+            # Host preparation may admit the exact collision owner before
+            # any candidate string or mapping entry is constructed.
+            if admit_collision is not None:
+                admit_collision(name)
             suffix = f"$link{input_index}"
             candidate = name + suffix
             collision = 1
