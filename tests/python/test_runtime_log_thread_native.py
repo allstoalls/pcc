@@ -385,8 +385,7 @@ def test_native_thread_lifecycle_logging_five_gc(python_program_compiler, reques
                 if mode == '2':
                     assert (result.returncode, result.stdout, result.stderr) == (0, 'NO_PARK_OK\n', '')
                 else:
-                    assert result.returncode == -signal.SIGABRT
-                    assert 'TRIPWIRE_MISSED' not in result.stdout
+                    _assert_tripwire_abort(result, windows=os.name == 'nt')
         receipt['state'] = 'PASS'
     finally:
         captured = capfd.readouterr()
@@ -395,6 +394,30 @@ def test_native_thread_lifecycle_logging_five_gc(python_program_compiler, reques
         receipt['source_stable'] = _source_identity(compiler_root, runtime_root) == before
         receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
         assert receipt['source_stable']
+
+
+def _assert_tripwire_abort(result, *, windows):
+    # Our Windows process owner terminates with 128 + the runtime's
+    # platform abort signal number (6); Windows does not report POSIX
+    # negative signal statuses. Keep the exact POSIX check elsewhere.
+    expected = 134 if windows else -signal.SIGABRT
+    assert result.returncode == expected, (result.returncode, result.stdout, result.stderr)
+    assert 'TRIPWIRE_MISSED' not in result.stdout
+
+
+@pytest.mark.parametrize('windows,expected', [(False, -signal.SIGABRT), (True, 134)])
+def test_tripwire_status_requires_exact_platform_abort(windows, expected):
+    from subprocess import CompletedProcess
+
+    def result(code, output=''):
+        return CompletedProcess(['probe'], code, output, '')
+
+    _assert_tripwire_abort(result(expected), windows=windows)
+    for wrong in (0, 1, 124, -signal.SIGABRT if windows else 134):
+        with pytest.raises(AssertionError):
+            _assert_tripwire_abort(result(wrong), windows=windows)
+    with pytest.raises(AssertionError):
+        _assert_tripwire_abort(result(expected, 'TRIPWIRE_MISSED'), windows=windows)
 
 
 def _sample_transitions():
