@@ -15,6 +15,18 @@ import math as _math
 import sys
 from operator import index as _index
 
+from pcc.extern import c_obj, extern
+
+_message_type_name = extern("py_obj_type_name", (c_obj,), c_obj)
+
+
+def _type_name(value):
+    """The name of a value's type in an error message, which has the module
+    in it for a type written in C: "numpy.int8"."""
+    if sys.implementation.name == "pcc":
+        return _message_type_name(value)
+    return type(value).__name__
+
 def _cmp(x, y):
     return 0 if x == y else 1 if x > y else -1
 
@@ -620,7 +632,7 @@ def _check_tzinfo_arg(tz):
     if tz is not None and not isinstance(tz, tzinfo):
         raise TypeError(
             "tzinfo argument must be None or of a tzinfo subclass, "
-            f"not {type(tz).__name__!r}"
+            f"not type {_type_name(tz)!r}"
         )
 
 def _divide_and_round(a, b):
@@ -678,7 +690,7 @@ class timedelta:
         ):
             if not isinstance(value, (int, float)):
                 raise TypeError(
-                    f"unsupported type for timedelta {name} component: {type(value).__name__}"
+                    f"unsupported type for timedelta {name} component: {_type_name(value)}"
                 )
 
         # Sum the exact number of microseconds, like the C implementation:

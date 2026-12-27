@@ -17,8 +17,11 @@ these keywords in the opposite order.
 The constant `datetime.__slots__ = time.__slots__` is expanded to the identical
 literal tuple because the native frontend currently requires literal slots.
 `_format_time` selects identical fixed f-string formats in explicit branches,
-so ISO formatting does not require dynamic `str.format` lowering. Non-string
-`timespec` values are rejected with `TypeError`, as by CPython's public API.
+so ISO formatting does not require dynamic `str.format` lowering. In a pcc
+program the errors for a `timedelta` component and a `tzinfo` argument name the
+type as the C module does, with the module of a type written in C
+(`numpy.int8`). Non-string `timespec` values are rejected with `TypeError`, as
+by CPython's public API.
 
 Host differential tests qualify the APIs needed by general TOML, including
 constructor validation, immutable public properties, timedelta normalization,
