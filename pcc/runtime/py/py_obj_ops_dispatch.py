@@ -2461,7 +2461,7 @@ def _library_c_type(cls, name):
     found = stack_alloc(C_POINTER_SIZE)
     store_ptr(found, 0, null())
     same: int = 0
-    if pcc_dict_get_name_bytes(attrs, cstr("__module__"), 10, found) == 1:
+    if _namespace_entry(attrs, cstr("__module__"), found) != 0:
         value = load_ptr(found, 0)
         if is_tagged_int(value) == 0 and load_i32(value, 8) == PY_TYPE_STR and strcmp(py_str_utf8(value), module) == 0:
             same = 1
@@ -2474,11 +2474,26 @@ def _library_c_type(cls, name):
     return name
 
 
+def _namespace_entry(attrs, name, found) -> int:
+    """Put a NEW reference to entry ``name`` of a class namespace into the
+    empty word ``found``. 0 when there is none."""
+    status: int = pcc_dict_get_name_bytes(attrs, name, strlen(name), found)
+    if status >= 0:
+        return status
+    # A diagnostic setting sends every reference the ordinary way.
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return 0
+    store_ptr(found, 0, py_dict_get(attrs, key))
+    py_decref(key)
+    return 0 if ptr_is_null(load_ptr(found, 0)) != 0 else 1
+
+
 def _defined_in_datetime(attrs, found) -> int:
     """Whether __repr__ of the class with the namespace ``attrs`` is compiled
     from datetime.py. ``found`` is an empty scratch word."""
     store_ptr(found, 0, null())
-    if pcc_dict_get_name_bytes(attrs, cstr("__repr__"), 8, found) != 1:
+    if _namespace_entry(attrs, cstr("__repr__"), found) == 0:
         return 1
     value = load_ptr(found, 0)
     definition = py_func_definition(value)
@@ -2494,6 +2509,7 @@ def _obj_type_name_cstr(o):
     by the class or a constant: ``type(o).__name__``, or a C type's tp_name.
 
     It allocates nothing, so callers holding borrowed operands can use it.
+    Only a diagnostic setting has it make the text of a key (_namespace_entry).
     """
     if ptr_is_null(o) != 0:
         return cstr("NoneType")
