@@ -11,107 +11,15 @@ general protocol starts over, as nothing observable has happened.
 
 from __future__ import annotations
 
-import ast
 import os
 from pathlib import Path
 import subprocess
 import sys
-import types
 
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 
-ROOT = Path(__file__).resolve().parents[2]
-COMPARE_SOURCE = ROOT / "pcc/runtime/py/py_obj_ops_compare.py"
-
-
-class Words:
-    def __init__(self, values):
-        self.words = {index * 8: value for index, value in enumerate(values)}
-
-    def load(self, base, offset):
-        return self.words[base + offset] if base == 0 else self.scratch[offset]
-
-    def store(self, base, offset, value):
-        if base == 0:
-            self.words[offset] = value
-        else:
-            self.scratch[offset] = value
-
-    def values(self, count):
-        return [self.words[index * 8] for index in range(count)]
-
-
-def _sorters(less):
-    namespace = {"C_POINTER_SIZE": 8, "_plain_less": less}
-    tree = ast.parse(COMPARE_SOURCE.read_text())
-    names = {"_sorted_plain_insertion", "_sorted_plain_merge", "_sorted_plain_reverse"}
-    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
-    assert {node.name for node in nodes} == names
-    code = compile(ast.Module(nodes, type_ignores=[]), str(COMPARE_SOURCE), "exec")
-    for const in code.co_consts:
-        if isinstance(const, types.CodeType):
-            namespace[const.co_name] = types.FunctionType(const, namespace)
-    return namespace
-
-
-def _run(algorithm, values, less):
-    words = Words(values)
-    words.scratch = {}
-    ns = _sorters(less)
-    ns.update(
-        load_ptr=words.load, store_ptr=words.store,
-        ptr_add=lambda base, offset: (base, offset),
-    )
-
-    def memmove(destination, source, size):
-        if isinstance(destination, tuple):
-            base, offset = destination
-            moved = [words.load(0, source[1] + index) for index in range(0, size, 8)]
-            for index, value in zip(range(0, size, 8), moved):
-                words.store(0, offset + index, value)
-        else:
-            for index in range(0, size, 8):
-                words.store(0, index, words.scratch[index])
-    ns["memmove"] = memmove
-    if algorithm == "insertion":
-        status = ns["_sorted_plain_insertion"](0, len(values))
-    else:
-        status = ns["_sorted_plain_merge"](0, 1, len(values))
-    return status, words.values(len(values))
-
-
-@pytest.mark.parametrize("algorithm", ["insertion", "merge"])
-def test_sorts_stably_by_key(algorithm):
-    values = [(key, tag) for tag, key in enumerate([5, 3, 5, 1, 3, 9, 1, 5, 0, 7, 3, 2, 8, 1, 6, 4, 9, 0, 2, 5])]
-    status, ordered = _run(algorithm, values, lambda left, right: 1 if left[0] < right[0] else 0)
-    assert status == 0
-    assert ordered == sorted(values, key=lambda pair: pair[0])
-
-
-@pytest.mark.parametrize("algorithm", ["insertion", "merge"])
-@pytest.mark.parametrize("refuse_after", [0, 1, 3, 7, 15])
-def test_a_refused_comparison_leaves_a_permutation(algorithm, refuse_after):
-    values = [(key, tag) for tag, key in enumerate([5, 3, 5, 1, 3, 9, 1, 5, 0, 7, 3, 2, 8, 1, 6, 4, 9, 0])]
-    calls = []
-
-    def less(left, right):
-        calls.append(1)
-        if len(calls) > refuse_after:
-            return -1
-        return 1 if left[0] < right[0] else 0
-    status, ordered = _run(algorithm, values, less)
-    assert status == -1
-    assert sorted(ordered) == sorted(values)
-
-
-def test_reverse_swaps_in_place():
-    words = Words([1, 2, 3, 4, 5])
-    ns = _sorters(None)
-    ns.update(load_ptr=words.load, store_ptr=words.store)
-    ns["_sorted_plain_reverse"](0, 5)
-    assert words.values(5) == [5, 4, 3, 2, 1]
 
 
 PROGRAM = r'''

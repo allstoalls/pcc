@@ -122,6 +122,7 @@ pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+pcc_list_sort_plain = extern("pcc_list_sort_plain", (c_ptr, c_int64), c_int64)
 py_obj_sorted_slots = extern(
     "py_obj_sorted_slots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
@@ -1604,6 +1605,9 @@ def _list_sort_apply(slots, tokens, reverse: int) -> int:
     """Sort the receiver slot in place by the optional key slot: 0, or -1
     with the exception set. Every operand stays in this frame's leased slots
     while keys and comparisons run arbitrary code."""
+    if (ptr_is_null(load_ptr(slots, _LIST_SORT_KEY * C_POINTER_SIZE)) != 0
+            and pcc_list_sort_plain(load_ptr(slots, _LIST_SORT_RECEIVER * C_POINTER_SIZE), reverse) != 0):
+        return 0
     # CPython exposes an empty receiver while keys and comparisons run; the
     # working copy owns every original item meanwhile.
     store_ptr(slots, _LIST_SORT_WORKING * C_POINTER_SIZE,
@@ -1644,6 +1648,8 @@ def py_list_sort_keyed(receiver, key, reverse: int) -> int:
     """``lst.sort(key=key, reverse=reverse)`` for compiled code, over this
     frame's leased slots like sorted(): 0, or -1 with the exception set. A
     NULL key sorts by the items themselves."""
+    if ptr_is_null(key) != 0 and pcc_list_sort_plain(receiver, 1 if reverse != 0 else 0) != 0:
+        return 0
     borrowed = stack_alloc(3 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, receiver)
     store_ptr(borrowed, C_POINTER_SIZE, key)

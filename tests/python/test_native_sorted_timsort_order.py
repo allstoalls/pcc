@@ -15,6 +15,7 @@ import functools
 import os
 from pathlib import Path
 import random
+import struct
 import subprocess
 import sys
 import types
@@ -23,10 +24,16 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_FLOAT,
+    PY_TYPE_INT,
     PY_TYPE_STR,
+    PY_TYPE_TUPLE,
+    PYFLOATOBJECT_VALUE_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
 )
 
 
@@ -153,6 +160,7 @@ def test_sort_order_matches_cpython_listsort_on_five_collectors(tmp_path, thread
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc/runtime/py/py_obj_ops_compare.py"
+WORDS = ROOT / "pcc/runtime/py/py_sort_words.py"
 
 
 class _Key:
@@ -168,13 +176,16 @@ class _Pointer:
 @functools.cache
 def _listsort_source():
     """The sort's functions compiled once, with its constants."""
-    tree = ast.parse(RUNTIME.read_text())
-    nodes = [node for node in tree.body
-             if (isinstance(node, ast.FunctionDef)
-                 and (node.name.startswith("_tim_") or node.name in (
-                     "_sorted_merge_indices", "_sort_by_words", "_pack_int_keys", "_str_prefix_word", "_str_key_prefixes")))
+    names = ("_sorted_merge_indices", "_order_by_words", "_key_words", "_str_word", "_strs_alike", "_float_word", "_first_order")
+    nodes = [node for node in ast.parse(RUNTIME.read_text()).body
+             if (isinstance(node, ast.FunctionDef) and (node.name.startswith("_tim_") or node.name in names))
              or (isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-                 and node.targets[0].id.startswith(("_TIM_", "_KEYED_", "_SORT_WORDS_")))]
+                 and node.targets[0].id.startswith(("_TIM_", "_KEYED_", "_WORD_")))]
+    nodes += [node for node in ast.parse(WORDS.read_text()).body
+              if isinstance(node, ast.FunctionDef) or isinstance(node, ast.Assign) and node.targets[0].id.startswith(("_FEW", "_BUCKET"))]
+    for node in nodes:
+        if isinstance(node, ast.FunctionDef):
+            node.decorator_list = []
     return nodes, compile(ast.Module(nodes, type_ignores=[]), str(RUNTIME), "exec")
 
 
@@ -184,17 +195,47 @@ def _listsort_port(keys):
     A key is an address into ``keys``: a load of the key array gives back the
     index, so the preparation of int and str keys runs over real values.
     """
+    return _sort_functions(keys)["_sorted_merge_indices"]
+
+
+def _sort_functions(keys):
     nodes, code = _listsort_source()
 
+    class Word(int):
+        """A machine word: its arithmetic wraps."""
+
+        def __add__(self, other):
+            return signed(int(self) + int(other))
+
+        def __sub__(self, other):
+            return signed(int(self) - int(other))
+
+        def __rsub__(self, other):
+            return signed(int(other) - int(self))
+
+        def __xor__(self, other):
+            return signed(int(self) ^ int(other))
+
     def signed(value):
-        return (value + (1 << 63)) % (1 << 64) - (1 << 63)
+        return Word((value + (1 << 63)) % (1 << 64) - (1 << 63))
 
     def load_i64(pointer, offset):
+        return Word(load_plain(pointer, offset))
+
+    def load_plain(pointer, offset):
         if isinstance(pointer, _Key):
+            if type(pointer.value) is tuple:
+                assert offset == PYTUPLEOBJECT_LEN_OFFSET
+                return len(pointer.value)
+            if type(pointer.value) is float:
+                assert offset == PYFLOATOBJECT_VALUE_OFFSET
+                return int.from_bytes(struct.pack("<d", pointer.value), "little", signed=True)
             data = pointer.value.encode()
             if offset == PYSTROBJECT_BYTE_LEN_OFFSET:
                 return len(data)
-            assert offset == PYSTROBJECT_DATA_OFFSET
+            assert offset >= PYSTROBJECT_DATA_OFFSET and offset % 8 == 0
+            data = data[offset - PYSTROBJECT_DATA_OFFSET:]
+            assert data
             # Whatever follows the str in memory.
             return int.from_bytes((data + b"\xee" * 8)[:8], "little", signed=True)
         start = pointer.offset + offset
@@ -207,21 +248,24 @@ def _listsort_port(keys):
         pointer.buffer[start:start + 8] = value.to_bytes(8, "little", signed=True)
 
     def load_ptr(pointer, offset):
-        if isinstance(pointer, dict):
-            return pointer[offset]
+        if isinstance(pointer, _Pointer):
+            return load_i64(pointer, offset)
+        if isinstance(pointer, _Key):
+            return _Key(pointer.value[(offset - PYTUPLEOBJECT_ITEMS_OFFSET) // 8])
         if pointer == "keys":
             assert offset % 8 == 0
             return _Key(keys[offset // 8])
         assert (pointer, offset) == ("list", PYLISTOBJECT_ITEMS_OFFSET)
         return "keys"
 
-    def order_of_strings(first, second):
-        a, b = first.value.encode(), second.value.encode()
-        return (a > b) - (a < b)
+    def plain_less(first, second):
+        return int(first.value < second.value)
 
-    def stack_alloc(size):
-        # The pair of pointers handed to the str comparison, or timsort's state.
-        return {} if size == 16 else _Pointer(bytearray(size))
+    def word_of(key):
+        return key if isinstance(key, int) else signed(key.value * 2 + 1)
+
+    def memset(pointer, value, size):
+        pointer.buffer[pointer.offset:pointer.offset + size] = bytes([value]) * size
 
     def memmove(destination, source, size):
         assert size >= 0
@@ -232,18 +276,18 @@ def _listsort_port(keys):
     namespace = {
         "load_i64": load_i64, "store_i64": store_i64, "memmove": memmove,
         "ptr_add": lambda pointer, offset: _Pointer(pointer.buffer, pointer.offset + offset),
-        "stack_alloc": stack_alloc, "load_ptr": load_ptr,
-        "store_ptr": lambda pointer, offset, value: pointer.__setitem__(offset, value),
+        "stack_alloc": lambda size: _Pointer(bytearray(size)), "load_ptr": load_ptr, "memset": memset,
+        "ptr_eq": lambda first, second: int(first is second),
         "malloc": lambda size: _Pointer(bytearray(size)), "free": lambda pointer: None, "null": lambda: None,
         "PYLISTOBJECT_ITEMS_OFFSET": PYLISTOBJECT_ITEMS_OFFSET,
         "PYSTROBJECT_BYTE_LEN_OFFSET": PYSTROBJECT_BYTE_LEN_OFFSET,
-        "PYSTROBJECT_DATA_OFFSET": PYSTROBJECT_DATA_OFFSET, "PY_TYPE_STR": PY_TYPE_STR,
+        "PYSTROBJECT_DATA_OFFSET": PYSTROBJECT_DATA_OFFSET, "PYFLOATOBJECT_VALUE_OFFSET": PYFLOATOBJECT_VALUE_OFFSET,
+        "PYTUPLEOBJECT_LEN_OFFSET": PYTUPLEOBJECT_LEN_OFFSET, "PYTUPLEOBJECT_ITEMS_OFFSET": PYTUPLEOBJECT_ITEMS_OFFSET,
+        "PY_TYPE_STR": PY_TYPE_STR, "PY_TYPE_INT": PY_TYPE_INT, "PY_TYPE_FLOAT": PY_TYPE_FLOAT, "PY_TYPE_TUPLE": PY_TYPE_TUPLE,
         "is_tagged_int": lambda key: int(type(key.value) is int and -(1 << 62) <= key.value < 1 << 62),
-        "untag_int": lambda key: key.value, "ptr_to_int": lambda key: key.value * 2 + 1,
-        "_type_of": lambda key: PY_TYPE_STR if type(key.value) is str else -1,
-        "_str_threeway": order_of_strings,
-        "logical_shift_left_i64": lambda value, count: signed(value << count),
-        "logical_shift_right_i64": lambda value, count: signed((value % (1 << 64)) >> count),
+        "ptr_to_int": word_of, "_type_of": lambda key: KINDS[type(key.value)], "_plain_less": plain_less,
+        "logical_shift_left_i64": lambda value, count: signed(int(value) << count),
+        "logical_shift_right_i64": lambda value, count: signed((int(value) % (1 << 64)) >> count),
         "_sorted_less": lambda slots, first, second: int(keys[first] < keys[second]),
         "ptr_is_null": lambda pointer: pointer is None,
     }
@@ -252,8 +296,11 @@ def _listsort_port(keys):
             namespace[const.co_name] = types.FunctionType(const, namespace)
     for node in nodes:
         if isinstance(node, ast.Assign):
-            namespace[node.targets[0].id] = node.value.value
-    return namespace["_sorted_merge_indices"]
+            namespace[node.targets[0].id] = eval(compile(ast.Expression(node.value), "constant", "eval"))
+    return namespace
+
+
+KINDS = {int: PY_TYPE_INT, str: PY_TYPE_STR, float: PY_TYPE_FLOAT, tuple: PY_TYPE_TUPLE}
 
 
 def _ported_permutation(keys, reverse, slots="slots", keyed=1):
@@ -288,17 +335,49 @@ def test_ported_listsort_matches_cpython_permutations():
                     assert _ported_permutation(keys, reverse) == expected, (size, trial, reverse)
 
 
-def test_int_and_str_keys_sort_through_words_as_cpython_does():
+def test_keys_sort_through_words_as_cpython_does():
     chooser = random.Random(16)
     letters = ["\0", "a", "b", "\x7f", "\u00e9", "\u4e2d", "\U0001f600"]
-    for size in (8, 9, 63, 64, 65, 130, 1000):
+    floats = [0.0, -0.0, 1.5, -1.5, 5e-324, -5e-324, 1.7e308, -1.7e308, float("inf"), float("-inf")]
+    for size in (1, 2, 8, 24, 25, 65, 130, 700):
         shapes = [[low + chooser.randrange(span) for _ in range(size)]
                   for span in (1, 6, 1 << 30, 1 << 62)
                   for low in (0, -(1 << 62), -(span // 2))]
-        shapes += [["".join(chooser.choices(letters, k=chooser.randrange(length))) for _ in range(size)]
-                   for length in (2, 9, 12)]
+        texts = [["".join(chooser.choices(letters, k=chooser.randrange(length))) for _ in range(size)] for length in (2, 9, 12)]
+        shapes += texts
         shapes.append(["common prefix %d" % chooser.randrange(size) for _ in range(size)])
+        shapes.append(["a common prefix" + "\0" * chooser.randrange(4) for _ in range(size)])
+        shapes.append([chooser.choice(floats) for _ in range(size)])
+        shapes.append([chooser.uniform(-1e3, 1e3) for _ in range(size)])
+        shapes.append([(first % 3, second) for first, second in zip(shapes[1], texts[1])])
+        shapes.append([(text, index % 4) for index, text in enumerate(texts[0])])
+        shapes.append([(number,) for number in shapes[-4]])
+        shapes.append([(1.5, first % 3, second % 5, text) for first, second, text in zip(shapes[0], shapes[4], texts[2])])
+        shapes.append(["same" * chooser.randrange(9) + chooser.choice(letters) for _ in range(size)])
+        shapes.append(["x" * chooser.randrange(300) for _ in range(size)])
         for keys in shapes:
             for reverse in (False, True):
                 expected = sorted(range(size), key=keys.__getitem__, reverse=reverse)
                 assert _ported_permutation(keys, reverse, "list", 0) == expected, (size, keys[:3], reverse)
+
+
+def test_small_ints_sort_in_place_and_others_stay():
+    chooser = random.Random(17)
+    for size in (1, 2, 3, 24, 25, 26, 100, 900, 1100):
+        shapes = [[low + chooser.randrange(span) for _ in range(size)]
+                  for span in (1, 6, 300, 1 << 30, 1 << 62) for low in (0, -(1 << 62), -(span // 2))]
+        shapes += [list(range(size)), list(range(size, 0, -1)), [5] * size, list(range(size)) + [3], [7] * size + [1],
+                   [index // 3 for index in range(size)], [-(index // 3) for index in range(size)],
+                   # Far apart groups of near values, which the first passes leave together.
+                   [(index % 3 << 58) + chooser.randrange(1 << 20) for index in range(size)]]
+        for values in shapes:
+            for reverse in (0, 1):
+                for changed in (None, 0, len(values) - 1):
+                    words = [value * 2 + 1 for value in values]
+                    if changed is not None:
+                        words[changed] -= 1
+                    items = _Pointer(bytearray(b"".join(word.to_bytes(8, "little", signed=True) for word in words)))
+                    spare = _Pointer(bytearray(8 * len(words)))
+                    done = _sort_functions(())["pcc_sort_tagged_items"](items, spare, len(words), reverse)
+                    found = [int.from_bytes(items.buffer[at:at + 8], "little", signed=True) for at in range(0, len(items.buffer), 8)]
+                    assert (done, found) == ((1, sorted(words, reverse=bool(reverse))) if changed is None else (0, words))
