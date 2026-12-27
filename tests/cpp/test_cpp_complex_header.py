@@ -312,14 +312,28 @@ static_assert(std::is_same_v<typename std::is_trivially_destructible<Incomplete[
 """
 
 
-def _known_system_incomplete_array_diagnostic(result):
+def _known_system_incomplete_array_diagnostic(result, *, full_template=False):
     if result.returncode == 0:
         return False
     errors = re.findall(rb"(?m)^.*?\berror: ([^\r\n]+)", result.stderr)
-    return len(errors) == 2 and set(errors) == {
-        b"incomplete type 'Incomplete' used in type trait expression",
-        b"no type named 'type' in 'std::is_trivially_destructible<Incomplete[]>'",
-    }
+    incomplete = b"incomplete type 'Incomplete' used in type trait expression"
+    missing_type = b"no type named 'type' in 'std::is_trivially_destructible<Incomplete[]>'"
+    if len(errors) == 2 and set(errors) == {incomplete, missing_type}:
+        return True
+    if not full_template or errors != [incomplete]:
+        return False
+    # Clang's command-line diagnostic recovery can stop at the first error
+    # when the same trait is instantiated through destruction<T,...>.
+    # Admit only the exact system-header error and its full instantiation
+    # chain, not a new source error or an arbitrary one-error failure.
+    return bool(re.search(
+        rb"(?m)^.*[/\\]include[/\\]c\+\+[/\\]14[/\\]type_traits:\d+:\d+: error: " +
+        re.escape(incomplete) + rb"$", result.stderr
+    )) and all(note in result.stderr for note in (
+        b"note: in instantiation of template class 'std::is_trivially_destructible<Incomplete[]>' requested here",
+        b"note: in instantiation of variable template specialization 'destruction<Incomplete[], false, false, false>' requested here",
+        b"note: forward declaration of 'Incomplete'",
+    ))
 
 
 def test_known_incomplete_array_oracle_diagnostic_is_narrow():
@@ -336,6 +350,34 @@ def test_known_incomplete_array_oracle_diagnostic_is_narrow():
     ):
         assert not _known_system_incomplete_array_diagnostic(
             SimpleNamespace(returncode=status, stderr=diagnostics))
+
+
+def test_full_incomplete_array_oracle_diagnostic_is_narrow():
+    from types import SimpleNamespace
+    # CI #60's actual single-error diagnostic chain in both dialects.
+    full = (
+        b"/usr/bin/../lib/gcc/x86_64-linux-gnu/14/../../../../include/c++/14/type_traits:1407:23: "
+        b"error: incomplete type 'Incomplete' used in type trait expression\n"
+        b"<stdin>:30:10: note: in instantiation of template class "
+        b"'std::is_trivially_destructible<Incomplete[]>' requested here\n"
+        b"<stdin>:48:28: note: in instantiation of variable template specialization "
+        b"'destruction<Incomplete[], false, false, false>' requested here\n"
+        b"<stdin>:3:8: note: forward declaration of 'Incomplete'\n"
+        b"1 error generated.\n"
+    )
+    result = SimpleNamespace(returncode=1, stderr=full)
+    assert not _known_system_incomplete_array_diagnostic(result)
+    assert _known_system_incomplete_array_diagnostic(result, full_template=True)
+    for status, diagnostics in (
+        (0, full),
+        (1, full.splitlines()[0]),
+        (1, full.replace(b"/include/c++/14/type_traits", b"/owned/type_traits")),
+        (1, full.replace(b"trivially_destructible<Incomplete[]>", b"destructible<Incomplete[]>")),
+        (1, full.replace(b"destruction<Incomplete[]", b"destruction<Other[]")),
+        (1, full + b"unit.cpp:60:1: error: unrelated compile failure\n"),
+    ):
+        assert not _known_system_incomplete_array_diagnostic(
+            SimpleNamespace(returncode=status, stderr=diagnostics), full_template=True)
 
 
 @pytest.mark.integration
@@ -363,7 +405,7 @@ def test_external_type_traits_destructibility(standard, record_property):
     if _known_system_incomplete_array_diagnostic(probe):
         full = syntax(DESTRUCTOR_TRAITS)
         # The full system source must fail for this same isolated reason.
-        assert _known_system_incomplete_array_diagnostic(full), full.stderr
+        assert _known_system_incomplete_array_diagnostic(full, full_template=True), full.stderr
         record_property("system_incomplete_unknown_bound", "known_system_oracle_diagnostic")
         print("system reference: incomplete unknown-bound array is a known oracle limitation")
     else:
