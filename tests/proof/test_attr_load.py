@@ -37,10 +37,10 @@ def test_the_translation_is_that_of_the_source():
 
 #: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
 CLAIMS = '''
-from pcc.proof.attr_load import begins, class_whole, decided, finds_the_name, no_zero, same_answer, same_class_answer, whole
+from pcc.proof.attr_load import begins, class_whole, decided, finds_the_name, no_zero, same_answer, same_class_answer, same_value_answer, value_whole, whole
 from pcc.proof.attr_load_source import (
     Absent, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, Own, OwnValue, SomethingElse, ValueOfClass,
-    from_class_record, from_record,
+    from_class_record, from_record, from_value_record,
 )
 from pcc.proof.lists import append, same
 from pcc.proof.prelude import And, Both, Eq, Refl
@@ -67,6 +67,21 @@ def class_answers(
     yes: Eq[decided(from_class_record(ready, found, absent, asked, missing, counted, default)), True],
 ) -> Eq[from_class_record(ready, found, absent, asked, missing, counted, default), class_whole(typed, unbound, absent, special, default)]:
     return same_class_answer(ready, found, absent, asked, missing, counted, default, typed, unbound, special, nothing, quiet, yes)
+
+
+def value_answers(
+    ready: Bool, missing: Bool, default: Bool, member: Bool, special: Bool,
+    quiet: Pi[Eq[missing, True], lambda _: And[Eq[member, False], Eq[special, False]]],
+    yes: Eq[decided(from_value_record(ready, missing, default)), True],
+) -> Eq[from_value_record(ready, missing, default), value_whole(member, special, default)]:
+    return same_value_answer(ready, missing, default, member, special, quiet, yes)
+
+
+def value_order() -> And[
+    And[Eq[value_whole(True, False, True), SomethingElse()], Eq[value_whole(False, False, True), Default()]],
+    Eq[from_value_record(True, True, True), Default()],
+]:
+    return Both(Both(Refl(), Refl()), Refl())
 
 
 def names(record: list[Nat], name: list[Nat], beyond: list[Nat], a: Eq[no_zero(record), True], b: Eq[no_zero(name), True]) -> Eq[
@@ -127,6 +142,9 @@ def test_the_theorems_say_that_both_lookups_agree():
     ("_attr_load_at", "        if found != 0:\n            return null()\n", ""),
     # A value of the program's own class can have a __get__.
     ("_attr_load_at", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),
+    ("_value_miss_alone", "name, null(), 4)", "name, null(), 0)"),
+    # A set and a frozenset, whose names differ, have one tag.
+    ("_value_key", "tag <= PY_TYPE_STR", "tag <= PY_TYPE_SET"),
     ("_class_read_alone", "(asked & 1) == 0 or ", ""),
     ("_class_read_alone", "(asked & 4) == 0 or ", ""),
     ("_attr_load_at", "pcc_gc_counts_alone() == 0 or ", ""),
@@ -155,6 +173,8 @@ def test_another_lookup_is_refused(tmp_path, function, old, new):
     ("_instance_getattr_uncached", "_attr_res_note_asked(cls, name, probe_epoch)", "_attr_res_note_asked(cls, name, _class_attr_cache_epoch())", "asked_is_noted_last"),
     ("_attr_res_note_asked", " and load_i32(entry, 8) == epoch", "", "asked_is_noted_last"),
     ("pcc_class_attr_res_note_store", "| 2)", "| 3)", "asked_is_noted_last"),
+    ("pcc_class_attr_res_note_missing", "store_i32(missed, 36, 4)", "store_i32(missed, 36, 5)", "asked_is_noted_last"),
+    ("_no_getattribute_store", "    table = global_load_ptr(", "    key = _value_key(cls)\n    table = global_load_ptr(", "value_misses_as_modelled"),
     ("_instance_getattr_default_body", "            return _instance_dict_attr(inst, cls, name)\n", "            return null()\n", "full_lookup_as_modelled"),
 ])
 def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, function, old, new, fact):

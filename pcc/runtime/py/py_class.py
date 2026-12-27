@@ -102,6 +102,7 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     define_global_i64,
+    define_global_i64_array,
     define_global_null_ptr_array,
     define_global_ptr_null,
     define_thread_local_i32,
@@ -1841,6 +1842,18 @@ _ATTR_RES_MODULE_ABSENT = 7
 _ATTR_RES_CLASS_READ = 8
 _CLASS_OBJECT_KEY = 24
 
+# What stands for the type of None, a bool, an int, a float or a str in a
+# record that says ABSENT: two words here for each of these types.
+define_global_i64_array("pcc_attr_value_keys", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+
+def _value_key(value):
+    """The address that stands for the type of such a value; NULL for any
+    other. Each object with one of these tags has just that type, no dict of
+    its own, and a type that a program cannot change."""
+    tag: int = PY_TYPE_INT if is_tagged_int(value) != 0 else load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    return ptr_add(global_addr("pcc_attr_value_keys"), tag * 16) if tag >= PY_TYPE_NONE and tag <= PY_TYPE_STR else null()
+
 
 def _attr_res_slot(table, cls, name):
     # Pooled C-string names are packed byte by byte ("kind\0width\0"), so
@@ -2019,8 +2032,19 @@ def pcc_class_attr_res_note_store(cls, name) -> None:
 def pcc_class_attr_res_note_missing(o, name) -> None:
     """A getattr with a default found nothing at all for `o.name` and gives
     the default. While the epoch lasts, so does the next one for a class
-    object, and for an instance whose own dict lacks the name."""
-    if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+    object, for an instance whose own dict lacks the name, and for None, a
+    bool, an int, a float or a str."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0:
+        return
+    key = _value_key(o)
+    if ptr_is_null(key) == 0:
+        # No lookup writes a record for these.
+        _attr_res_store(key, name, _ATTR_RES_ABSENT, 0, _class_attr_cache_epoch())
+        missed = _attr_res_find_any(key, name)
+        if ptr_is_null(missed) == 0:
+            store_i32(missed, 36, 4)
+        return
+    if is_tagged_int(o) != 0:
         return
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_CLASS:
@@ -2042,6 +2066,16 @@ def pcc_class_attr_res_note_class_read(cls, name) -> None:
     entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
     if ptr_is_null(entry) == 0:
         store_i32(entry, 36, load_i32(entry, 36) | 1)
+
+
+def _value_miss_alone(key, name, fallback):
+    """`_attr_load_at` with a default for a value of the type that `key`
+    stands for: the default, when a getattr with one has missed the name."""
+    entry = _attr_res_at(key, name, null(), 4)
+    if ptr_is_null(entry) != 0:
+        return null()
+    py_incref(fallback)
+    return fallback
 
 
 def _class_read_alone(cls, name, fallback, site):
@@ -2078,7 +2112,11 @@ def _attr_load_at(inst, name, out_self, fallback, site):
     function, and `inst` goes to `out_self`. With `fallback` also the default
     of a getattr that finds nothing. pcc/proof/attr_load.py.
     """
-    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or ptr_is_null(name) != 0:
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or ptr_is_null(name) != 0:
+        return null()
+    if ptr_is_null(fallback) == 0 and ptr_is_null(_value_key(inst)) == 0:
+        return _value_miss_alone(_value_key(inst), name, fallback)
+    if is_tagged_int(inst) != 0:
         return null()
     tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_CLASS:

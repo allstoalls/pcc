@@ -24,7 +24,11 @@ class Unsupported(Exception):
 
 
 LOAD = '''
-if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or (ptr_is_null(name) != 0):
+if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or ptr_is_null(name) != 0:
+    return null()
+if ptr_is_null(fallback) == 0 and ptr_is_null(_value_key(inst)) == 0:
+    return _value_miss_alone(_value_key(inst), name, fallback)
+if is_tagged_int(inst) != 0:
     return null()
 tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 if tag == PY_TYPE_CLASS:
@@ -67,6 +71,20 @@ store_ptr(out_self, 0, inst)
 return value
 '''
 WITHOUT_SITE = "return _attr_load_at(inst, name, out_self, fallback, null())"
+#: A value of a type that no program changes, with a default. Its type has an address of its own.
+VALUE_KEY = '''
+tag: int = PY_TYPE_INT if is_tagged_int(value) != 0 else load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+return ptr_add(global_addr("pcc_attr_value_keys"), tag * 16) if tag >= PY_TYPE_NONE and tag <= PY_TYPE_STR else null()
+'''
+VALUE_KEYS = "define_global_i64_array('pcc_attr_value_keys', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)"
+VALUE_TYPES = ("NONE", "BOOL", "INT", "FLOAT", "STR")
+VALUE_MISS = '''
+entry = _attr_res_at(key, name, null(), 4)
+if ptr_is_null(entry) != 0:
+    return null()
+py_incref(fallback)
+return fallback
+'''
 #: The same for a class object, whose record has another address for its key.
 CLASS_LOAD = '''
 entry = _attr_res_at(ptr_add(cls, _CLASS_OBJECT_KEY), name, site, 1 if ptr_is_null(fallback) != 0 else 0)
@@ -163,7 +181,16 @@ if ptr_is_null(entry) == 0 and load_i32(entry, 8) == epoch:
 '''
 #: What the two functions of a miss and of a class read note, each its own bit.
 NOTE_MISSING = '''
-if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0:
+    return
+key = _value_key(o)
+if ptr_is_null(key) == 0:
+    _attr_res_store(key, name, _ATTR_RES_ABSENT, 0, _class_attr_cache_epoch())
+    missed = _attr_res_find_any(key, name)
+    if ptr_is_null(missed) == 0:
+        store_i32(missed, 36, 4)
+    return
+if is_tagged_int(o) != 0:
     return
 tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 if tag == PY_TYPE_CLASS:
@@ -467,6 +494,18 @@ def class_reads(functions, readers, numbers):
     )
 
 
+def value_misses(module, functions, numbers):
+    """The key of such a value is that of its type and of nothing else, and the mark is in its record only after a miss."""
+    text = [ast.unparse(item) for item in module]
+    return (
+        text.count(VALUE_KEYS) == 1
+        and [numbers[f"PY_TYPE_{name}"] for name in VALUE_TYPES] == list(range(len(VALUE_TYPES)))
+        and {name for name, function in functions.items() if "pcc_attr_value_keys" in ast.unparse(function)} == {"_value_key"}
+        and callers(functions, "_value_key") == {"_attr_load_at", "pcc_class_attr_res_note_missing"}
+        and callers(functions, "_value_miss_alone") == {"_attr_load_at"}
+    )
+
+
 def module_of(root, name):
     with open(os.path.join(root, name), encoding="utf-8") as handle:
         return ast.parse(handle.read(), name).body
@@ -488,7 +527,10 @@ def translate(root=RUNTIME):
     module, reader = module_of(root, SOURCE), module_of(root, READER)
     functions, readers = functions_in(module), functions_in(reader)
     numbers = numbers_in(module_of(root, CONSTANTS), module)
-    for name, wanted in (("_attr_load_at", LOAD), ("pcc_class_attr_load_alone", WITHOUT_SITE), ("_class_read_alone", CLASS_LOAD), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT)):
+    for name, wanted in (
+        ("_attr_load_at", LOAD), ("pcc_class_attr_load_alone", WITHOUT_SITE), ("_class_read_alone", CLASS_LOAD),
+        ("_value_key", VALUE_KEY), ("_value_miss_alone", VALUE_MISS), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT),
+    ):
         if lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
     if (numbers["_ATTR_RES_ENTRY_SIZE"], numbers["_ATTR_RES_NAME_MAX"]) != (80, 39):
@@ -511,6 +553,7 @@ def translate(root=RUNTIME):
         "fresh": lines(functions["_attr_res_store"].body) == texts(STORE),
         "epoch": True,  # FIND compares it
         "classes": class_reads(functions, readers, numbers),
+        "values": value_misses(module, functions, numbers),
     }
     return MODEL.format(**facts)
 
@@ -668,6 +711,11 @@ def from_class_record(ready: Bool, found: Bool, absent: Bool, asked: Bool, missi
     return Undecided()
 
 
+def from_value_record(ready: Bool, missing: Bool, default: Bool) -> Answer:
+    """``_attr_load_at`` for None, a bool, an int, a float or a str. ``missing``: its type has a record of the name, which says so."""
+    return Default() if ready and default and missing else Undecided()
+
+
 def asked_is_noted_last() -> Bool:
     """A record says ``asked`` only after a lookup that asked the three questions and got nothing."""
     return {asked}
@@ -690,6 +738,11 @@ def full_lookup_as_modelled() -> Bool:
 def class_reads_as_modelled() -> Bool:
     """A record of a class read is what the whole read of ``class_whole`` in ``attr_load.py`` found."""
     return {classes}
+
+
+def value_misses_as_modelled() -> Bool:
+    """The record of the type of such a value is written where a getattr with a default gives it, and nowhere else."""
+    return {values}
 '''
 
 

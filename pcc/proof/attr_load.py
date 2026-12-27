@@ -1,6 +1,6 @@
 """A lookup of an attribute from the record of its class answers as the whole lookup.
 
-``_attr_load_alone`` answers ``inst.name`` from the record that an earlier
+``_attr_load_at`` answers ``inst.name`` from the record that an earlier
 lookup left for the class and the name. ``same_answer``: when it answers, the
 lookup that it stands for gives the same. That lookup asks for a builtin
 member, an exception member and ``__getattribute__`` first, and then does what
@@ -9,6 +9,8 @@ Their answers depend on the class and the name only and hold until the epoch
 changes, which retires the record. ``missing`` says the same of what a miss asks
 last, for a getattr with a default. ``same_class_answer``: a read of a class
 object from its own record gives what the whole read gives.
+``same_value_answer``: so does a getattr with a default of None, a bool, an int,
+a float or a str. What these types have never changes.
 
 ``attr_load_source.py`` has the new lookup, translated, and what the
 translator checks of the old one and of the record: ``as_modelled``.
@@ -23,7 +25,7 @@ from pcc.proof.arithmetic import band_right, nat_eq_of_eq, nat_eq_true
 from pcc.proof.attr_load_source import (
     Absent, Answer, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, OtherKind, Own, OwnValue,
     SomethingElse, Undecided, Unsure, ValueOfClass, asked_is_noted_last, class_reads_as_modelled, from_class_record, from_record,
-    full_lookup_as_modelled, new_records_are_not_asked, of_kind, of_own, old_records_are_not_found,
+    from_value_record, full_lookup_as_modelled, new_records_are_not_asked, of_kind, of_own, old_records_are_not_found, value_misses_as_modelled,
 )
 from pcc.proof.collector_refinement import look
 from pcc.proof.lists import append, length, same
@@ -76,6 +78,11 @@ def class_whole(typed: Bool, unbound: Bool, absent: Bool, special: Bool, default
     return SomethingElse() if typed else SomethingElse() if unbound else (
         (SomethingElse() if special else Default() if default else SomethingElse()) if absent else ValueOfClass()
     )
+
+
+def value_whole(member: Bool, special: Bool, default: Bool) -> Answer:
+    """The same of a value that is no instance: ``member``: its type has the name."""
+    return SomethingElse() if member else SomethingElse() if special else Default() if default else SomethingElse()
 
 
 def decided(answer: Answer) -> Bool:
@@ -227,12 +234,33 @@ def same_class_answer(
             return not_both(False, yes, Refl())
 
 
+def same_value_answer(
+    ready: Bool, missing: Bool, default: Bool, member: Bool, special: Bool,
+    quiet: Pi[Eq[missing, True], lambda _: And[Eq[member, False], Eq[special, False]]],
+    yes: Eq[decided(from_value_record(ready, missing, default)), True],
+) -> Eq[from_value_record(ready, missing, default), value_whole(member, special, default)]:
+    """The default, where a getattr with one has missed the name in a value of the same type."""
+    match ready, default, missing:
+        case (True, True, True):
+            match quiet(Refl()):
+                case Both(Refl(), Refl()):
+                    return Refl()
+        case (False, _, _):
+            return not_both(False, yes, Refl())
+        case (True, False, _):
+            return not_both(False, yes, Refl())
+        case (True, True, False):
+            return not_both(False, yes, Refl())
+
+
 def as_modelled() -> And[
     And[Eq[asked_is_noted_last(), True], Eq[new_records_are_not_asked(), True]],
-    And[Eq[old_records_are_not_found(), True], And[Eq[full_lookup_as_modelled(), True], Eq[class_reads_as_modelled(), True]]],
+    And[Eq[old_records_are_not_found(), True], And[
+        Eq[full_lookup_as_modelled(), True], And[Eq[class_reads_as_modelled(), True], Eq[value_misses_as_modelled(), True]],
+    ]],
 ]:
-    """The runtime does what ``whole``, ``class_whole``, ``nothing`` and ``quiet`` say."""
-    return Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl())))
+    """The runtime does what ``whole``, ``class_whole``, ``value_whole``, ``nothing`` and ``quiet`` say."""
+    return Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Both(Refl(), Refl()))))
 
 
 # -- the name ------------------------------------------------------------------

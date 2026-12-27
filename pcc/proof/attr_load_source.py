@@ -151,6 +151,11 @@ def from_class_record(ready: Bool, found: Bool, absent: Bool, asked: Bool, missi
     return Undecided()
 
 
+def from_value_record(ready: Bool, missing: Bool, default: Bool) -> Answer:
+    """``_attr_load_at`` for None, a bool, an int, a float or a str. ``missing``: its type has a record of the name, which says so."""
+    return Default() if ready and default and missing else Undecided()
+
+
 def asked_is_noted_last() -> Bool:
     """A record says ``asked`` only after a lookup that asked the three questions and got nothing."""
     return True
@@ -172,4 +177,9 @@ def full_lookup_as_modelled() -> Bool:
 
 def class_reads_as_modelled() -> Bool:
     """A record of a class read is what the whole read of ``class_whole`` in ``attr_load.py`` found."""
+    return True
+
+
+def value_misses_as_modelled() -> Bool:
+    """The record of the type of such a value is written where a getattr with a default gives it, and nowhere else."""
     return True
