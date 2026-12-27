@@ -32,7 +32,8 @@ def test_set_annotations_preserve_mutability_and_element_shape() -> None:
         "set_annotations.py",
         "set_annotations",
     )
-    mutable, immutable = (stmt.annotation for stmt in lifted.body)
+    # The module also makes its __annotations__.
+    mutable, immutable = (stmt.annotation for stmt in lifted.body if stmt.annotation is not None)
 
     assert isinstance(mutable, SetType)
     assert mutable.name == "set"
@@ -44,7 +45,7 @@ def test_set_annotations_preserve_mutability_and_element_shape() -> None:
     assert isinstance(immutable.elem.elems[1], StrType)
 
     inferred = infer_module(lifted)
-    assert [stmt.targets[0].ty.name for stmt in inferred.body] == [
+    assert [stmt.targets[0].ty.name for stmt in inferred.body if stmt.annotation is not None] == [
         "set",
         "frozenset",
     ]

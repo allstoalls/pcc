@@ -58,11 +58,11 @@ class DeallocationModel(FinalizerModel):
             '_instance_builtin_payload_slot', 'py_instance_dealloc',
         }, self.ns)
 
-    def callback(self, function, value):
+    def callback(self, function, value, managed):
         self.lifecycle.append('finalizer')
         # Finalization must see the same live weakref as a resurrecting user.
         assert self.weakref_live
-        super().callback(function, value)
+        super().callback(function, value, managed)
 
     def note_freeing(self, value):
         self.lifecycle.append('metadata')
