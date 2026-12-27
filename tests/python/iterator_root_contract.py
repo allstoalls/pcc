@@ -146,10 +146,19 @@ def _private_next_reads_owner_slot():
                    if isinstance(node, ast.Call)
                    and ast.unparse(node) == "pcc_gc_load_ptr(null(), owner_slot)")
     assert len(reads) >= 3
-    # First read is unconditional. Fallback after materialization and the
-    # exact-list item read after the length helper both use the live cell.
-    assert ast.unparse(function.body[2]) == "current = pcc_gc_load_ptr(null(), owner_slot)"
     texts = [ast.unparse(node) for node in function.body]
+    # The path of a process with one thread keeps nothing it read: it returns
+    # the item or leaves the rest to read the cell again.
+    assert texts[2].splitlines()[:4] == [
+        "if index >= 0:",
+        "    listed = pcc_list_item_alone(load_ptr(owner_slot, 0), index)",
+        "    if ptr_is_null(listed) == 0:",
+        "        store_i64(cursor, 0, index + 1)",
+    ]
+    assert texts[2].splitlines()[4:] == ["        return listed"]
+    # The next read is unconditional. Fallback after materialization and the
+    # exact-list item read after the length helper both use the live cell.
+    assert texts[3] == "current = pcc_gc_load_ptr(null(), owner_slot)"
     assert any("return py_obj_iter_next(pcc_gc_load_ptr(null(), owner_slot))" in text
                for text in texts)
     length = next(i for i, text in enumerate(texts) if "length: int = py_list_len(current)" == text)
