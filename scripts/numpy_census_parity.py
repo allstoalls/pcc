@@ -23,6 +23,7 @@ from scripts import numpy_build_info as info, numpy_compile_census as census, nu
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
 from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch, numpy_public_abi as abi
 from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
+from scripts import numpy_private_abi as private
 from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
@@ -47,7 +48,7 @@ def _header(folder, build, report, compiler, runtime, artifacts):
     cpu = report["cpu_renderer"]
     source = build.parents[2]
     expected = [platform_headers.CPU]
-    platform_headers.verify(build, folder / "generated", report.get("configured_headers"))
+    _require("configured_headers" not in report, "unexpected copied NumPy platform headers")
     proof = meson.plan(source, json.loads(meson.MANIFEST.read_bytes()))
     _require(cpu["source_sha256"] == proof["source_sha256"]
              and cpu["driver_sha256"] == meson.sha(meson.STOCK_RENDER.encode())
@@ -298,6 +299,10 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256):
     _verified(probe / "abi.o", public["object_sha256"], artifacts)
     _verified(probe / "consumer.o", public["consumer_object_sha256"], artifacts)
     _verified(directory / abi.OUTPUT, public["header_sha256"], artifacts)
+    configuration = private.evidence(build, folder, [capi, runtime], info._driver(folder, report),
+                                     report["cpu_renderer"])
+    _require(configuration == report.get("private_abi"), "NumPy private configuration evidence differs")
+    _verified(directory / private.OUTPUT, configuration["header_sha256"], artifacts)
     return objects, headers
 
 
@@ -375,10 +380,13 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         _require({p for p in compiled if p.is_relative_to(folder / "generated")} == expected,
                  "compiled NumPy source template inventory differs")
         links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
+        private.check_lapack(folder, report["links"])
         _build_information(folder, build.parents[2], report, artifacts)
         platform_headers.check_products(folder / "generated", report)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
-                          configured_headers=report["configured_headers"],
+                          private_abi={k: report["private_abi"][k] for k in (
+                              "inputs", "products_sha256", "values_sha256", "header_sha256",
+                          )},
                           public_abi={k: report["public_abi"][k] for k in (
                               "object_sha256", "consumer_object_sha256", "header_sha256", "endian_h",
                           )},
@@ -388,7 +396,7 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
     return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
                 public_abi_sha256=report["public_abi"]["header_sha256"],
-                configured_headers=report["configured_headers"],
+                private_abi_sha256=report["private_abi"]["header_sha256"],
                 source_templates=len(set(jobs.values())), template_destinations=len(jobs),
                 api_products=len(products), dispatch_headers=len(headers), cython_outputs=len(generated),
                 objects=len(objects), extensions=len(links))

@@ -287,6 +287,7 @@ def compile_unit(unit, objects, python_includes, target, compiler=None):
         "language": unit["language"], "group": unit["group"],
         "source_sha256": source_hash,
         "object_sha256": hashlib.sha256(product.read_bytes()).hexdigest() if built else None,
+        "returncode": code,
         "status": "failed" if not built else "implicit" if implicit else "object",
         "implicit": implicit,
         "error": "" if built else (errors[-1] if errors else f"pcc exited with {code}"),
@@ -521,13 +522,13 @@ def main(argv=None):
     generated = out / "generated"
     from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch
     from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
-    from scripts import numpy_public_abi as abi
+    from scripts import numpy_private_abi as private, numpy_public_abi as abi
 
     expand_templates = bool(options.link_runtime or (options.cython and not options.only))
     jobs = templates.destinations(build) if expand_templates else {}
     fresh = bool(options.link_runtime and options.cython)
     if fresh:
-        configured = platform_headers.stage(build, generated)
+        (generated / abi.OUTPUT).parent.mkdir(parents=True)
     else:
         regenerated = api.PRODUCTS if expand_templates else ()
         if options.link_runtime:
@@ -547,6 +548,7 @@ def main(argv=None):
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     if fresh:
         public = abi.generate(build, out, python_includes, compiler, renderer)
+        configuration = private.generate(build, out, python_includes, compiler, archive, renderer)
     units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
     if options.link_runtime:
@@ -643,9 +645,13 @@ def main(argv=None):
         if public != abi.evidence(build, out, renderer):
             raise ValueError("NumPy public ABI changed during compilation")
         report["public_abi"] = public
-        platform_headers.verify(build, generated, configured)
+        if all(link["status"] == "linked" for link in report["links"].values()):
+            private.check_lapack(out, report["links"])
+        from scripts.numpy_build_info import _driver
+        if configuration != private.evidence(build, out, python_includes, _driver(out, report), renderer):
+            raise ValueError("NumPy private configuration changed during compilation")
+        report["private_abi"] = configuration
         platform_headers.check_products(generated, report)
-        report["configured_headers"] = configured
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):

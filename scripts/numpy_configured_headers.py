@@ -2,47 +2,17 @@
 from pathlib import Path
 
 from scripts.numpy_meson_renderer import CPU_HEADER
+from scripts.numpy_private_abi import OUTPUT as PRIVATE_HEADER
 from scripts.numpy_public_abi import OUTPUT as PUBLIC_HEADER
-from scripts.numpy_source_frontier import digest
 
 # Each header and the directory containing the original quoted include.
 CORE = "numpy/_core/"
-CONFIGURED = (CORE + "config.h",)
 CPU = "meson_cpu/" + CPU_HEADER
 CONSUMERS = {
-    CONFIGURED[0]: CORE + "src/common",      # npy_config.h
+    PRIVATE_HEADER: CORE + "src/common",     # npy_config.h
     PUBLIC_HEADER: CORE + "include/numpy",   # numpyconfig.h
     CPU: CORE + "src/common",                # npy_cpu_dispatch.h
 }
-
-
-def _inputs(root):
-    result = {}
-    for name in CONFIGURED:
-        path = root / name
-        if (not path.is_file() or path.resolve() != path or path.stat().st_nlink != 1
-                or not path.stat().st_size):
-            raise ValueError(f"missing, shared or indirect NumPy platform header: {path}")
-        result[name] = digest(path)
-    return result
-
-
-def stage(build, generated):
-    """Copy the remaining private configuration into a fresh directory."""
-    inputs = _inputs(build)
-    generated.mkdir()
-    for name in inputs:
-        target = generated / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("xb") as stream:
-            stream.write((build / name).read_bytes())
-    verify(build, generated, inputs)
-    return inputs
-
-
-def verify(build, generated, inputs):
-    if _inputs(build) != inputs or _inputs(generated) != inputs:
-        raise ValueError("NumPy platform headers differ from the configured inputs")
 
 
 def check_consumers(source, generated, units, python_includes):
@@ -62,7 +32,7 @@ def check_consumers(source, generated, units, python_includes):
 
 
 def check_products(generated, report):
-    """Reject any file not accounted for by a source generator or a platform input."""
+    """Reject any file not accounted for by a source generator."""
     expected = {*CONSUMERS, *report["source_templates"]["destinations"]}
     for group in ("api_targets", "dispatch"):
         expected.update(CORE + name for name in report[group]["products"])

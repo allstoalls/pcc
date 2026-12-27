@@ -36,7 +36,19 @@ def _fixture(tmp_path, monkeypatch):
     dependencies = (generated + ": " + chr(92) + "\n  " + module + "\n").encode()
     _write(reference / (generated + ".dep"), dependencies)
     original_inputs(build)
-    configured = {name: _write(build / name, name.encode()) for name in parity.platform_headers.CONFIGURED}
+    _write(build / parity.private.OUTPUT, b"old configuration")
+    private_template = build.parents[2] / parity.private.PRIVATE_TEMPLATE
+    _write(private_template, b"#mesondefine HAVE_PROBE\n")
+
+    def private_evidence(directory, folder, includes, driver, cpu):
+        assert directory == build
+        parity.private.check_output(folder, b"#define HAVE_PROBE 1\n")
+        return dict(inputs=parity.digest(private_template), products_sha256="a" * 64,
+                    values_sha256="b" * 64, header_sha256=parity.digest(folder / "generated" / parity.private.OUTPUT),
+                    compiler_sha256=cpu["compiler_sha256"])
+
+    monkeypatch.setattr(parity.private, "evidence", private_evidence)
+    monkeypatch.setattr(parity.private, "check_lapack", lambda *_: None)
     # No previous CPU header or generated directory is needed to verify the two builds.
     _write(build / "compile_commands.json", json.dumps([
         dict(file=module, directory=str(build), output=generated, command=f"cython -M -3 {module} -o {generated}"),
@@ -72,8 +84,7 @@ def _fixture(tmp_path, monkeypatch):
         render = directory / "cpu-renderer"
         header_sha = _write(render / parity.meson.CPU_HEADER, b"header")
         _write(directory / "generated" / header, b"header")
-        for name in configured:
-            _write(directory / "generated" / name, name.encode())
+        _write(directory / "generated" / parity.private.OUTPUT, b"#define HAVE_PROBE 1\n")
         cpu = dict(owner=owner, compiler_sha256=compiler and compiler["sha256"],
                    runtime_sha256=runtime, headers=[header], header_sha256=header_sha,
                    mesonbuild_sha256=parity.meson.MESONBUILD_SHA256, source_sha256={},
@@ -162,7 +173,8 @@ def _fixture(tmp_path, monkeypatch):
         record = dict(compiler=compiler, dispatch=dispatch, configuration="scalar", target="arm64-apple-darwin",
                       defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
                       source_templates=src_record, api_targets=api_targets, cython=replay,
-                      configured_headers=configured, public_abi=parity.abi.evidence(build, directory, cpu),
+                      private_abi=private_evidence(build, directory, [], driver, cpu),
+                      public_abi=parity.abi.evidence(build, directory, cpu),
                       units=[row], links={target: link})
         values, expected = parity.info.configuration(directory, build.parents[2], record)
         record["build_info"] = dict(
@@ -180,7 +192,8 @@ def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypa
     assert result["source_templates"] == result["template_destinations"] == 1
     assert result["api_products"] == 6
     assert result["dispatch_headers"] == 1
-    assert set(result["configured_headers"]) == {"numpy/_core/config.h"}
+    assert "configured_headers" not in result
+    assert result["private_abi_sha256"] == parity.digest(args[-1] / "generated" / parity.private.OUTPUT)
     assert result["public_abi_sha256"] == parity.digest(args[-1] / "generated" / parity.abi.OUTPUT)
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
 
@@ -228,14 +241,15 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("src-rule", "template rules differ"), ("src-no-proof", "template rules differ"),
     ("src-copy", "reused output"), ("src-products", "template product inventory"),
     ("src-incomplete", "template renderer owner"), ("src-injected", "template renderer owner"),
-    ("platform-deleted", "platform headers"), ("platform-claim", "platform headers"),
-    ("platform-source", "platform headers"), ("platform-product", "public ABI inputs"),
+    ("platform-deleted", "private configuration evidence"), ("platform-claim", "platform headers"),
+    ("platform-source", "private configuration evidence"), ("platform-product", "public ABI inputs"),
+    ("private-owner", "private configuration evidence"), ("private-stale", "private configuration output"),
     ("abi-owner", "public ABI evidence"), ("abi-absent", "public ABI evidence"),
     ("abi-object", "public ABI inputs"), ("abi-values", "public ABI inputs"),
     ("abi-alias", "reused or indirect NumPy ABI"), ("abi-source", "public ABI inputs"),
     ("abi-command", "unexpected native compiler"), ("abi-consumer", "public ABI inputs"),
     ("abi-consumer-cmd", "unexpected native compiler"),
-    ("platform-alias", "platform header"), ("platform-shadow", "shadowed NumPy platform"),
+    ("platform-alias", "ABI product"), ("platform-shadow", "shadowed NumPy platform"),
     ("leaked", "generated inventory"), ("leaked-alias", "indirect NumPy product"),
     ("api-missing", "source inventory"), ("api-driver", "API generator or inputs"),
     ("api-compiler", "API generator or inputs"), ("api-product", "file differs"),
@@ -269,11 +283,15 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
     elif fault == "header":
         _write(native / "generated" / data["cpu_renderer"]["headers"][0], b"old")
     elif fault == "platform-deleted":
-        del data["configured_headers"]
+        del data["private_abi"]
     elif fault == "platform-claim":
-        data["configured_headers"]["numpy/extra.h"] = "f" * 64
+        data["configured_headers"] = {"numpy/extra.h": "f" * 64}
     elif fault == "platform-source":
-        _write(build / "numpy/_core/config.h", b"changed platform")
+        _write(build.parents[2] / parity.private.PRIVATE_TEMPLATE, b"changed template")
+    elif fault == "private-owner":
+        data["private_abi"]["compiler_sha256"] = None
+    elif fault == "private-stale":
+        _write(native / "generated" / parity.private.OUTPUT, b"old configuration")
     elif fault == "platform-product":
         _write(native / "generated/numpy/_core/_numpyconfig.h", b"changed ABI")
     elif fault == "abi-owner":
