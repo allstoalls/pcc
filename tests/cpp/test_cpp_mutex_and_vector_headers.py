@@ -24,6 +24,7 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 # and the platform's actual lock operations, not a startup constructor.
 GLOBAL_MUTEX_ORIGINAL = '#include <mutex>\nstd::mutex m;int f(){m.lock();return 0;}'
 GLOBAL_MUTEX = GLOBAL_MUTEX_ORIGINAL + r'''
+#include <cstdlib>
 #ifdef PCC_OWNED_CPP_MUTEX
 extern "C" {
 typedef void *pthread_t;
@@ -42,8 +43,8 @@ static void *probe(void *arg) {
 static int other_thread() {
     pthread_t t;
     int acquired = 0;
-    if (pthread_create(&t, nullptr, probe, &acquired)) return -1;
-    if (pthread_join(t, nullptr)) return -1;
+    if (pthread_create(&t, nullptr, probe, &acquired)) std::abort();
+    if (pthread_join(t, nullptr)) std::abort();
     return acquired;
 }
 int cpp_test_entry() {
@@ -56,6 +57,44 @@ int cpp_test_entry() {
     if (other_thread() != 1) return 5;
     return m.native_handle() != nullptr ? 42 : 6;
 }
+'''
+
+# A non-recursive mutex may only be tested for contention by another thread.
+LOCK_PROBES = r'''
+#include <cstdlib>
+#ifdef PCC_OWNED_CPP_MUTEX
+extern "C" {
+typedef void *pthread_t;
+typedef void *(*start_type)(void *);
+int pthread_create(pthread_t *, const void *, start_type, void *);
+int pthread_join(pthread_t, void **);
+}
+#else
+#include <pthread.h>
+#endif
+struct LockProbe { std::mutex *m; std::shared_mutex *s; int mode; int result; };
+static void *probe_lock(void *arg) {
+  LockProbe *p = (LockProbe *)arg;
+  if (p->mode == 0) {
+    p->result = p->m->try_lock();
+    if (p->result) p->m->unlock();
+  } else if (p->mode == 1) {
+    p->result = p->s->try_lock();
+    if (p->result) p->s->unlock();
+  } else {
+    std::shared_lock<std::shared_mutex> g(*p->s, std::try_to_lock);
+    p->result = g.owns_lock();
+  }
+  return nullptr;
+}
+static int probe(LockProbe *p) {
+  pthread_t t;
+  if (pthread_create(&t, nullptr, probe_lock, p)) std::abort();
+  if (pthread_join(t, nullptr)) std::abort();
+  return p->result;
+}
+static int mutex_free(std::mutex &m) { LockProbe p = {&m, nullptr, 0, -1}; return probe(&p); }
+static int shared_free(std::shared_mutex &m, int mode) { LockProbe p = {nullptr, &m, mode, -1}; return probe(&p); }
 '''
 
 PROGRAMS = (
@@ -100,37 +139,31 @@ int cpp_test_entry() { return others(ints(17)) % 1000003; }
 #include <mutex>
 #include <new>
 #include <shared_mutex>
-#ifdef __clang__  // The reference compiler has the system header.
-#include <pthread.h>
-#else
-extern "C" {
-typedef void *pthread_t;
-typedef void *(*start_type)(void *);
-int pthread_create(pthread_t *, const void *, start_type, void *);
-int pthread_join(pthread_t, void **);
-}
-#endif
+''' + LOCK_PROBES + r'''
 struct Shared { std::mutex *m; std::shared_mutex *s; long a, b; int bad; };
 extern "C" void *work(void *arg) {
   Shared *x = (Shared *)arg;
   for (int i = 0; i < 20000; ++i) {
     { std::mutex &m = *x->m; std::lock_guard<std::mutex> g(m); x->a += 1; x->b += 1; }
-    if (i % 4 == 0) { x->s->lock(); x->bad += x->a < 0; x->s->unlock(); }
+    if (i % 4 == 0) { int negative; { std::lock_guard<std::mutex> g(*x->m); negative = x->a < 0; }
+      x->s->lock(); x->bad += negative; x->s->unlock(); }
     else { x->s->lock_shared(); x->s->unlock_shared(); }
   }
   return nullptr;
 }
 int cpp_test_entry() {
   std::mutex m; std::shared_mutex *s = new (std::nothrow) std::shared_mutex();
+  if (!s) std::abort();
   Shared x = {&m, s, 0, 0, 0};
   pthread_t t[4];
-  for (int i = 0; i < 4; ++i) pthread_create(&t[i], nullptr, work, &x);
-  for (int i = 0; i < 4; ++i) pthread_join(t[i], nullptr);
+  for (int i = 0; i < 4; ++i) if (pthread_create(&t[i], nullptr, work, &x)) std::abort();
+  for (int i = 0; i < 4; ++i) if (pthread_join(t[i], nullptr)) std::abort();
   int r = x.a == 80000 && x.b == 80000 && !x.bad;
-  m.lock(); r = r * 2 + !m.try_lock(); m.unlock(); r = r * 2 + m.try_lock(); m.unlock();
-  s->lock_shared(); r = r * 2 + !s->try_lock(); r = r * 2 + s->try_lock_shared(); s->unlock_shared(); s->unlock_shared();
-  r = r * 2 + s->try_lock(); r = r * 2 + !s->try_lock_shared(); s->unlock();
-  { std::lock_guard<std::shared_mutex> g(*s); r = r * 2 + !s->try_lock_shared(); }
+  m.lock(); r = r * 2 + (mutex_free(m) == 0); m.unlock(); r = r * 2 + (mutex_free(m) == 1);
+  s->lock_shared(); r = r * 2 + (shared_free(*s, 1) == 0); r = r * 2 + (shared_free(*s, 2) == 1); s->unlock_shared();
+  bool held = s->try_lock(); r = r * 2 + held; if (!held) { delete s; return -1; }
+  r = r * 2 + (shared_free(*s, 2) == 0); s->unlock();
+  { std::lock_guard<std::shared_mutex> g(*s); r = r * 2 + (shared_free(*s, 2) == 0); }
   r = r * 2 + (m.native_handle() != nullptr);
   delete s;
   return r;
@@ -166,38 +199,61 @@ int cpp_test_entry() {
     return (int)(x.size() * 10 + y.size() + v.size() + x[1] + y[2] - 1);
 }
 '''),
-    ('lock-classes', 788265, r'''
+    # Fold the six specified component results: 1, 1006211, 43003, 15007, 11052, 32202.
+    ('lock-classes', 197131, r'''
 #include <mutex>
 #include <shared_mutex>
+#include <initializer_list>
+''' + LOCK_PROBES + r'''
 struct C { int n = 0; void add(int a) { n += a; } };
 static std::once_flag global;
 static int recursive() {
-  std::recursive_mutex m; m.lock(); m.lock(); bool again = m.try_lock(); m.unlock(); m.unlock(); m.unlock();
+  std::recursive_mutex m; m.lock(); m.lock(); bool again = m.try_lock(); if (again) m.unlock(); m.unlock(); m.unlock();
   std::lock_guard<std::recursive_mutex> a(m); std::lock_guard<std::recursive_mutex> b(m); return again;
 }
 static int unique() {
   std::mutex m; int r = 0;
-  { std::unique_lock<std::mutex> g(m); r = g.owns_lock() * 10 + m.try_lock(); g.unlock(); r = r * 10 + bool(g); g.lock();
+  { std::unique_lock<std::mutex> g(m); r = g.owns_lock() * 10 + mutex_free(m); g.unlock(); r = r * 10 + bool(g); g.lock();
     std::unique_lock<std::mutex> h(std::move(g)); r = r * 10 + g.owns_lock() + h.owns_lock() * 2 + (h.mutex() == &m) * 4; }
-  { std::unique_lock g(m, std::defer_lock); r = r * 10 + g.owns_lock() + g.try_lock() * 2;
-    std::unique_lock<std::mutex> n; n = std::move(g); n.swap(g); swap(n, g); r = r * 10 + n.owns_lock(); n.release()->unlock(); }
+  { std::unique_lock g(m, std::defer_lock); bool before = g.owns_lock(); bool acquired = g.try_lock(); r = r * 10 + before + acquired * 2;
+    std::unique_lock<std::mutex> n; n = std::move(g); n.swap(g); swap(n, g); r = r * 10 + n.owns_lock(); if (n.owns_lock()) n.release()->unlock(); }
   std::unique_lock k(m, std::try_to_lock); return r * 10 + k.owns_lock();
 }
 static int scoped() {
   std::mutex a, b; std::recursive_mutex c; int r = 0;
-  { std::scoped_lock one(a); r = a.try_lock(); }
-  { std::scoped_lock two(a, b); r = r * 10 + a.try_lock() + b.try_lock(); }
-  { std::scoped_lock three(a, b, c); r = r * 10 + a.try_lock() + b.try_lock() * 2 + 4; }
+  { std::scoped_lock one(a); r = mutex_free(a); }
+  { std::scoped_lock two(a, b); r = r * 10 + mutex_free(a) + mutex_free(b); }
+  { std::scoped_lock three(a, b, c); bool again = c.try_lock(); if (again) c.unlock();
+    r = r * 10 + mutex_free(a) + mutex_free(b) * 2 + again * 4; }
   { std::scoped_lock<> none; }
-  r = r * 10 + a.try_lock() + b.try_lock() * 2;
-  { std::scoped_lock held(std::adopt_lock, a, b); }
-  { a.lock(); std::lock_guard<std::mutex> held(a, std::adopt_lock); }
-  return r * 10 + a.try_lock() + b.try_lock() * 2;
+  r = r * 10 + mutex_free(a) + mutex_free(b) * 2;
+  std::lock(a, b);
+  { std::scoped_lock held(std::adopt_lock, a, b); r = r * 10 + mutex_free(a) + mutex_free(b) * 2; }
+  { a.lock(); std::lock_guard<std::mutex> held(a, std::adopt_lock); r = r * 10 + mutex_free(a); }
+  return r * 10 + mutex_free(a) + mutex_free(b) * 2;
+}
+struct SeveralProbe { std::mutex *a, *b, *c; int result; };
+static void *probe_several(void *arg) {
+  SeveralProbe *p = (SeveralProbe *)arg;
+  p->result = std::try_lock(*p->a, *p->b, *p->c);
+  if (p->result < 0) { p->a->unlock(); p->b->unlock(); p->c->unlock(); }
+  return nullptr;
 }
 static int several() {
-  std::mutex a, b, c; std::lock(a, b, c); int r = std::try_lock(a, b) + 5; c.unlock(); a.unlock();
-  r = r * 10 + std::try_lock(a, c, b); r = r * 10 + a.try_lock() + c.try_lock() * 2; b.unlock(); a.unlock(); c.unlock();
-  r = r * 10 + std::try_lock(a, b, c) + 1; return r;
+  std::mutex a, b, c; std::lock(a, b, c);
+  int r = mutex_free(a) + mutex_free(b) * 2 + mutex_free(c) * 4;
+  c.unlock(); b.unlock(); a.unlock();
+  b.lock();
+  SeveralProbe p = {&a, &b, &c, -2}; pthread_t t;
+  if (pthread_create(&t, nullptr, probe_several, &p)) std::abort();
+  if (pthread_join(t, nullptr)) std::abort();
+  r = r * 10 + p.result;  // Failure at b must release the previously acquired a.
+  r = r * 10 + mutex_free(a) + mutex_free(b) * 2 + mutex_free(c) * 4;
+  b.unlock();
+  int got = std::try_lock(a, b, c);
+  r = r * 10 + got + 1;
+  if (got < 0) { r = r * 10 + mutex_free(a) + mutex_free(b) * 2 + mutex_free(c) * 4; c.unlock(); b.unlock(); a.unlock(); }
+  return r * 10 + mutex_free(a) + mutex_free(b) * 2 + mutex_free(c) * 4;
 }
 static int once() {
   C c; std::once_flag f;
@@ -208,9 +264,15 @@ static int once() {
 }
 static int shared() {
   std::shared_mutex m; int r = 0;
-  { std::shared_lock<std::shared_mutex> a(m); std::shared_lock b(m, std::try_to_lock); r = a.owns_lock() + b.owns_lock() * 2 + m.try_lock() * 4;
-    std::unique_lock w(m, std::defer_lock); r = r * 10 + w.try_lock(); b.unlock(); a = std::move(b); r = r * 10 + a.owns_lock() + w.try_lock() * 2; }
-  std::lock_guard<std::shared_mutex> g(m); std::shared_lock s(m, std::defer_lock); return r * 10 + s.try_lock() + s.owns_lock();
+  { std::shared_lock<std::shared_mutex> a(m);
+    r = a.owns_lock() + shared_free(m, 2) * 2 + shared_free(m, 1) * 4;
+    std::shared_lock b(m, std::defer_lock);
+    b = std::move(a); r = r * 10 + a.owns_lock() + b.owns_lock() * 2;
+    b.unlock(); std::unique_lock w(m, std::defer_lock);
+    r = r * 10 + w.try_lock() * 2; }
+  { std::lock_guard<std::shared_mutex> g(m); r = r * 10 + shared_free(m, 2) + shared_free(m, 1) * 2; }
+  std::shared_lock s(m, std::defer_lock); bool acquired = s.try_lock(); r = r * 10 + acquired + s.owns_lock();
+  if (s.owns_lock()) s.unlock(); return r;
 }
 int cpp_test_entry() {
   unsigned h = 7; for (int part : {recursive(), unique(), scoped(), several(), once(), shared()}) h = h * 1009u + part; return h % 1000003u;
@@ -223,11 +285,11 @@ ADMITTED = (
     '#include <initializer_list>\n#include <vector>\nint f(std::initializer_list<int> x){std::vector<int> v(x);return v.size()+x.size();}',
     '#include <vector>\nint f(){std::vector<int> v;std::vector<int> w(v);return 0;}',
     '#include <vector>\nint f(){std::vector<int> v,w;w=v;return 0;}',
-    '#include <mutex>\nint f(){std::mutex m;m.lock();bool b=m.try_lock();m.unlock();return b;}',
+    '#include <mutex>\nint f(){std::mutex m;bool b=m.try_lock();if(b)m.unlock();return b;}',
     '#include <mutex>\nint f(std::mutex *p){std::lock_guard<std::mutex> g(*p);return 0;}',
     '#include <mutex>\n#include <shared_mutex>\nint f(){std::shared_mutex m;std::lock_guard<std::shared_mutex> g(m);return 0;}',
     '#include <mutex>\nint f(std::mutex &m){std::lock_guard<std::mutex> g(m);return 0;}',
-    '#include <shared_mutex>\nint f(){std::shared_mutex m;m.lock_shared();m.unlock_shared();return m.try_lock();}',
+    '#include <shared_mutex>\nint f(){std::shared_mutex m;m.lock_shared();m.unlock_shared();bool b=m.try_lock();if(b)m.unlock();return b;}',
     '#include <vector>\nint f(){std::vector<int> v;v.push_back(3);return v[0]+v.size();}',
     '#include <vector>\nint f(){std::vector<const char*> v(3);return v[0]==nullptr;}',
     '#include <vector>\nstruct P{int a;double b;};int f(){std::vector<P> v;P p={1,2};v.push_back(p);return v.back().a;}',
