@@ -265,7 +265,7 @@ pcc_class_attr_load_at = extern("pcc_class_attr_load_at", (c_ptr, c_ptr, c_ptr, 
 _no_getattribute_known = extern("pcc_class_no_getattribute_known", (c_ptr,), c_int64)
 _attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
 _str_member_call_direct = extern("pcc_str_member_call_direct", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
-_class_attr_exchange = extern("pcc_class_attr_exchange", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+_class_attr_exchange = extern("pcc_class_attr_exchange", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64), c_int64)
 _class_attr_drop_displaced = extern("pcc_class_attr_drop_displaced", (c_ptr,), c_void)
 _class_is_structseq = extern("pcc_class_is_structseq", (c_ptr,), c_bool)
 _instance_reserved_owner_slot = extern("pcc_class_instance_reserved_owner_slot", (c_ptr, c_ptr), c_ptr)
@@ -1695,7 +1695,7 @@ def _class_drop_plain_qualname(cls) -> None:
     py_decref(declared)
     if plain != 0:
         displaced = stack_alloc(C_POINTER_SIZE)
-        _class_attr_exchange(cls, cstr("__qualname__"), null(), displaced)
+        _class_attr_exchange(cls, cstr("__qualname__"), null(), displaced, 0)
         _class_attr_drop_displaced(load_ptr(displaced, 0))
 
 
@@ -1984,7 +1984,7 @@ def _class_take_cell(cls, name, displaced) -> int:
     if ptr_is_null(cell) != 0:
         return 0
     py_decref(cell)
-    return -1 if _class_attr_exchange(cls, name, null(), displaced) != 0 else 1
+    return -1 if _class_attr_exchange(cls, name, null(), displaced, 0) != 0 else 1
 
 
 def _class_fill_cell(cls) -> int:

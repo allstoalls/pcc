@@ -69,7 +69,8 @@ def test_class_lookup_matches_method_name_on_mro_walk() -> None:
     assert "stored_hash == name_hash" in py_source
     assert "_strs_eq(m_name, name) != 0" in py_source
     assert "pcc_gc_load_ptr(cls, ptr_add(mro, i * 8))" in py_source
-    assert "func = load_ptr(method_slot, 0)" in py_source
+    # It only reads: storing back what it read could enter a function that a writer took out.
+    assert "return load_ptr(methods, m_off + PYCLASSMETHOD_FUNC_OFFSET)" in py_source
     assert "must remain immutable" in normalized_header
     assert "must not race with lookup" in normalized_header
 

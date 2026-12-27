@@ -882,12 +882,7 @@ def _class_lookup_in_mro(cls, name):
                     if stored_hash == name_hash:
                         m_name = load_ptr(methods, m_off + PYCLASSMETHOD_NAME_OFFSET)
                         if _strs_eq(m_name, name) != 0:
-                            method_slot = ptr_add(
-                                methods, m_off + PYCLASSMETHOD_FUNC_OFFSET
-                            )
-                            func = load_ptr(method_slot, 0)
-                            store_ptr(method_slot, 0, func)
-                            return func
+                            return load_ptr(methods, m_off + PYCLASSMETHOD_FUNC_OFFSET)
                 j = j + 1
         i = i + 1
     return null()
@@ -2377,9 +2372,13 @@ def _attr_res_hold(entry):
 
 
 @c_abi_export("pcc_class_attr_exchange")
-def _class_attr_exchange(cls, name, value, displaced_out) -> int:
+def _class_attr_exchange(cls, name, value, displaced_out, follow: int) -> int:
     """Bind ``name`` in ``cls``'s own namespace, or delete it for a NULL
-    ``value``, and hand the displaced attribute to the caller.
+    ``value``, and hand the displaced attribute to the caller. With
+    ``follow`` an entry of the method table follows in the same transaction:
+    no reader of the table then finds the displaced attribute in it. The
+    answer is 0, 1 when ``value`` still needs an entry there
+    (_class_method_alias_sync), or -1 with nothing bound.
 
     Cached outcomes and the method table borrow class attributes, so the
     displaced one must outlive them: the caller releases it with
@@ -2406,6 +2405,8 @@ def _class_attr_exchange(cls, name, value, displaced_out) -> int:
         py_dict_set(attrs, key, value)
     else:
         status = py_dict_del(attrs, key)
+    if follow != 0 and status == 0:
+        status = _class_method_alias_follow_locked(cls, name, value)
     _bump_class_attr_cache_epoch()
     pcc_py_gc_minor_graph_unlock()
     py_decref(key)
@@ -4949,7 +4950,7 @@ def py_class_setattr_raw(cls, name, value) -> int:
     if _strs_eq(name, cstr("__del__")) != 0:
         _note_class_defines_del()
     displaced = stack_alloc(C_POINTER_SIZE)
-    stored: int = _class_attr_exchange(cls, name, value, displaced)
+    stored: int = _class_attr_exchange(cls, name, value, displaced, 0)
     _class_attr_drop_displaced(load_ptr(displaced, 0))
     return stored
 
@@ -4962,9 +4963,10 @@ def _class_attr_bind(cls, name, value) -> int:
     if _strs_eq(name, cstr("__del__")) != 0:
         _note_class_defines_del()
     displaced = stack_alloc(C_POINTER_SIZE)
-    stored: int = _class_attr_exchange(cls, name, value, displaced)
-    if stored == 0:
+    stored: int = _class_attr_exchange(cls, name, value, displaced, 1)
+    if stored > 0:
         _class_method_alias_sync(cls, name, value)
+        stored = 0
     _class_attr_drop_displaced(load_ptr(displaced, 0))
     return stored
 
@@ -4990,17 +4992,11 @@ def _class_method_alias_index(cls, name) -> int:
     return found
 
 
-@c_abi_export("pcc_class_method_alias_sync")
-def _class_method_alias_sync(cls, name, value) -> None:
-    """Make ``cls``'s method-table alias of ``name`` follow its namespace entry.
-
-    CPython's type lookup reads only the class ``__dict__``; pcc's method
-    tables are borrowed aliases its MRO walks read first (construction,
-    dunder dispatch, method calls). After ``Cls.name = value`` (``value`` a
-    function) the alias is that function; after deletion or a non-function
-    value there is none. A newly assigned function gains an alias under a
-    copied name, since table names must outlive the class.
-    """
+def _class_method_alias_follow_locked(cls, name, value) -> int:
+    """Make the entry of ``name`` in ``cls``'s method table follow ``value``,
+    which its namespace now has (NULL: nothing). 1 when ``value`` needs an
+    entry and there is none. The caller holds the graph lock, so that the
+    lookups under that lock find no half-moved entry."""
     function: int = 0
     if (ptr_is_null(value) == 0 and is_tagged_int(value) == 0 and _ptr_can_have_header(value)
             and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
@@ -5030,12 +5026,45 @@ def _class_method_alias_sync(cls, name, value) -> None:
             store_ptr(cls, PYCLASSOBJECT_DEL_METHOD_OFFSET, del_method)
             _class_note_borrowed_metadata_slot_store(cls, ptr_add(cls, PYCLASSOBJECT_DEL_METHOD_OFFSET), del_method)
         _bump_class_attr_cache_epoch()
-    elif function != 0:
-        size: int = strlen(name) + 1
-        stable = malloc(size)
-        if ptr_is_null(stable) == 0:
-            memcpy(stable, name, size)
-            py_class_add_method(cls, stable, value)
+        return 0
+    return function
+
+
+@c_abi_export("pcc_class_method_alias_sync")
+def _class_method_alias_sync(cls, name, value) -> None:
+    """Make ``cls``'s method-table alias of ``name`` follow its namespace
+    entry, which the caller made ``value``.
+
+    CPython's type lookup reads only the class ``__dict__``; pcc's method
+    tables are borrowed aliases its MRO walks read first (construction,
+    dunder dispatch, method calls). After ``Cls.name = value`` (``value`` a
+    function) the alias is that function; after deletion or a non-function
+    value there is none. A newly assigned function gains an alias under a
+    copied name, since table names must outlive the class.
+
+    Another thread can have written the name since, and then releases
+    ``value``. The table follows the namespace as it is now, so its entry
+    always is an attribute that the namespace keeps.
+    """
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return
+    pcc_py_gc_minor_graph_lock()
+    attrs = py_class_attrs_dict(cls, 0)
+    current = null()
+    if ptr_is_null(attrs) == 0:
+        current = py_dict_get(attrs, key)
+    if ptr_eq(current, value) != 0:
+        if _class_method_alias_follow_locked(cls, name, value) != 0:
+            size: int = strlen(name) + 1
+            stable = malloc(size)
+            if ptr_is_null(stable) == 0:
+                memcpy(stable, name, size)
+                py_class_add_method(cls, stable, value)
+    pcc_py_gc_minor_graph_unlock()
+    if ptr_is_null(current) == 0:
+        py_decref(current)
+    py_decref(key)
 
 
 @c_abi_export("py_class_bind_body_attr")
@@ -5190,12 +5219,9 @@ def py_class_delattr(cls, name) -> int:
         if ptr_is_null(name) != 0:
             return -1
     displaced = stack_alloc(C_POINTER_SIZE)
-    rc: int = _class_attr_exchange(cls, name, null(), displaced)
-    if rc == 0:
-        _class_method_alias_sync(cls, name, null())
-        _bump_class_attr_cache_epoch()
-        if _strs_eq(name, cstr("__abstractmethods__")) != 0:
-            _abc_set_abstract_flag(cls, 0)
+    rc: int = _class_attr_exchange(cls, name, null(), displaced, 1)
+    if rc == 0 and _strs_eq(name, cstr("__abstractmethods__")) != 0:
+        _abc_set_abstract_flag(cls, 0)
     _class_attr_drop_displaced(load_ptr(displaced, 0))
     return rc
 
@@ -5323,11 +5349,14 @@ def py_class_add_method(cls, name, func) -> None:
     name_hash: int = load_i32(signature, 0) & 0xFFFFFFFF
     name_length: int = load_i32(signature, 4)
     cls = cls
+    # The lookups under the graph lock read the table that realloc can move.
+    pcc_py_gc_minor_graph_lock()
     n_methods_i32: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
     new_n: int = n_methods_i32 + 1
     methods = load_ptr(cls, PYCLASSOBJECT_METHODS_OFFSET)
     new_methods = realloc(methods, new_n * PYCLASSMETHOD_SIZE)
     if ptr_is_null(new_methods) != 0:
+        pcc_py_gc_minor_graph_unlock()
         return
     method_off: int = n_methods_i32 * PYCLASSMETHOD_SIZE
     store_ptr(new_methods, method_off + PYCLASSMETHOD_NAME_OFFSET, name)
@@ -5368,6 +5397,7 @@ def py_class_add_method(cls, name, func) -> None:
     # field. Release-publish only after the whole method-table/GC metadata
     # transaction is complete, matching the C oracle.
     _bump_class_attr_cache_epoch()
+    pcc_py_gc_minor_graph_unlock()
 
 
 @c_abi_export("py_class_set_metaclass")
