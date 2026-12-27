@@ -1,53 +1,84 @@
-"""Code in the self-host closure must not decorate methods with @contextmanager.
+"""Context manager factories and methods of the compiler itself.
 
-pcc lowers ``with f():`` statically when ``f`` is a module-level
-``@contextmanager`` generator, but a decorated *method* is applied at class
-definition by calling ``contextlib.contextmanager``, and pcc's
-``pcc/stdlib/contextlib.py`` raises NotImplementedError there. A native pcc1
-therefore failed the first time it initialized such a class: two methods of
-CUnevaluatedTypeMixin made every Stage2 codegen worker fail as soon as one
-scaffold check imported the C code generator.
-
-The same two scopes are now explicit context classes in c_scope_context.py;
-their behavior is checked here against the C generator's real scope context.
+The owned contextlib is in the closure. Calling an imported factory must
+use its wrapper. Exposing its generator as a direct call instead breaks
+local object construction in the C++ frontend.
 """
 
 from __future__ import annotations
 
 import ast
-import os
-import sys
+import subprocess
 from collections import ChainMap
 from pathlib import Path
 
 import pytest
 
+from tests.python.owned_regression_support import explicit_owned_runtime  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _closure():
-    sys.path.insert(0, str(ROOT / "scripts"))
+def test_self_host_context_managers_export_the_decorated_binding(monkeypatch):
+    from pcc.frontends.python.method_decorators import HIDDEN_METHOD_PREFIX
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     from scripts.probe_stage1_closure import _tightened_closure
 
-    return _tightened_closure(str(ROOT / "pcc" / "__main__.py"))
-
-
-def test_no_method_in_the_self_host_closure_is_a_contextmanager():
-    srcs, mods = _closure()
+    srcs, mods = _tightened_closure(str(ROOT / "pcc" / "__main__.py"))
     assert "pcc.frontends.c.codegen.c_unevaluated_types" in mods
-    found = []
-    for src, mod in zip(srcs, mods):
-        tree = ast.parse(Path(src).read_text(encoding="utf-8"))
-        for cls in ast.walk(tree):
-            if not isinstance(cls, ast.ClassDef):
+    assert "contextlib" in mods
+    factories, methods, providers = [], [], {}
+    for src, mod in zip(srcs, mods, strict=True):
+        text = Path(src).read_text(encoding="utf-8")
+        if "contextmanager" not in text:
+            continue
+        tree = ast.parse(text)
+        for owner in ast.walk(tree):
+            if not isinstance(owner, (ast.ClassDef, ast.Module)):
                 continue
-            for item in cls.body:
+            for item in owner.body:
                 if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
-                for dec in item.decorator_list:
-                    if ast.unparse(dec) in ("contextmanager", "contextlib.contextmanager"):
-                        found.append(f"{mod}:{item.lineno} {cls.name}.{item.name}")
-    assert found == []
+                if any(ast.unparse(d) in ("contextmanager", "contextlib.contextmanager")
+                       for d in item.decorator_list):
+                    providers[mod] = src
+                    if isinstance(owner, ast.ClassDef):
+                        methods.append((mod, owner.name, item.name))
+                    else:
+                        factories.append((mod, item.name))
+    assert ("pcc.frontends.cpp.list_objects", "owned") in factories
+    assert ("pcc.frontends.cpp.outside_members", "OutsideDefinition", "names") in methods
+    _, exports, _ = build_closed_world_context(list(providers.values()), list(providers))
+    for mod, name in factories:
+        info = exports[mod][name]
+        assert info["semantic_decorator"] and info["needs_object"], (mod, name)
+    for mod, cls, name in methods:
+        # Only the hidden implementation may have a direct method entry.
+        direct = {method["name"] for method in exports[mod][cls]["methods"]}
+        assert name not in direct and HIDDEN_METHOD_PREFIX + name in direct, (mod, cls, name)
+
+
+@pytest.mark.integration
+def test_native_compiler_enters_imported_factories_for_object_lifetimes(
+    native_pcc1_compiler, explicit_owned_runtime, tmp_path,
+):
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    source = tmp_path / "lifetime.cpp"
+    source.write_text("""
+struct Item { int x; Item(int v): x(v) {} ~Item() {} };
+Item make(int n) { return Item(n); }
+int own(int n) { Item x = make(n); Item row[2] = {{n}, {n+1}}; return x.x + row[1].x; }
+""")
+    output = tmp_path / "lifetime.o"
+    result = subprocess.run(
+        [str(native_pcc1_compiler), "--target=" + host_target_triple(), "--backend=self", "--no-cache",
+         "--emit-obj", str(output), str(source)],
+        capture_output=True, text=True, timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.stat().st_size > 0
 
 
 class _Host:

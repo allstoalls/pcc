@@ -2239,6 +2239,41 @@
       "evidence": []
     },
     {
+      "id": "python.stdlib.imported-generator-context",
+      "title": "Import a generator context manager factory inside a function",
+      "chapter_ids": [
+        "stdlib.contextlib.contextmanager"
+      ],
+      "scope": "Cross-module calls use the binding returned by contextmanager, including from-imports inside functions, qualified decorators and aliases. Exercise default and keyword arguments, suppression, cleanup and an undecorated generator control. The compiled C++ frontend is a consumer.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "9cbf49e1abb865ead3bba71e505ef877f8f5cf62db1e574829b72185a9b3e508"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/native_modules.py",
+            "sha256": "c6591fbf0508536efd65c0b772ba63f5faefe259a81ce8aa637afe4ec63af079"
+          },
+          {
+            "path": "pcc/stdlib/contextlib.py",
+            "sha256": "2ae53ef39ffdc6843feff3670325031f6c3ed28fea2c90559c0e2a3105f469f1"
+          }
+        ],
+        "source_revision": "sha256:146ad0c5f4d39ca518f51984ce8c40a446ca137e1b3ed9e652b0fe87dd047d4f"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_contextmanager_imports.py::test_context_manager_exports_are_factories",
+        "tests/python/test_contextmanager_imports.py::test_local_import_calls_the_bound_factory",
+        "tests/python/test_selfhost_method_contextmanager.py::test_self_host_context_managers_export_the_decorated_binding",
+        "tests/python/test_selfhost_method_contextmanager.py::test_native_compiler_enters_imported_factories_for_object_lifetimes"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.builtins.locals-snapshot",
       "title": "Module namespaces and function local snapshots",
       "chapter_ids": [

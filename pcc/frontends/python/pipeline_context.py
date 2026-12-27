@@ -341,13 +341,12 @@ def build_closed_world_context(
         def has_semantic_native_decorator(stmt):
             """Whether the definition binds what a decorator returns.
 
-            Every decorator runs but those that the declaration lowers. A
-            context manager factory has an export rule of its own.
+            Only the declaration can exempt a decorator. In particular,
+            importing a context manager factory binds its wrapper, even
+            when a local with statement can lower a generator directly.
             """
             for decorator in _py_ast_field_value(stmt, "decorators", ()):
                 name = decorator_name(decorator)
-                if name in ("contextmanager", "contextlib.contextmanager"):
-                    continue
                 if not name or not lowered_at_declaration(name, ast_body):
                     return True
             return False
