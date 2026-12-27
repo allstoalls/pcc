@@ -4,11 +4,12 @@ from __future__ import annotations
 import ast
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
 import pytest
-from pcc.frontends.python import pipeline_dependency_closure as closure
+from pcc.frontends.python import module_lookup, pipeline_dependency_closure as closure
 
 
 def _same():
@@ -157,7 +158,7 @@ def _native_plan_source():
         "_append_pcc_package_dir_ancestors", "_pcc_package_dir_has_native_stdlib",
         "_pcc_package_dir_candidates_uncached", "_pcc_package_lexical_anchor",
         "_pcc_package_lexical_key", "_build_pcc_package_lexical_plan",
-        "_pcc_package_dir_candidates", "_pcc_package_dir_candidates_from_key",
+        "_pcc_package_dir_candidates", "_find_pcc_package_dir_candidates", "_pcc_package_dir_candidates_from_key",
     }
     body = []
     for node in ast.parse(source).body:
@@ -173,6 +174,7 @@ def _native_plan_source():
 import os
 import sys
 from typing import Optional
+import module_lookup as _module_lookup
 _PCC_DIR = os.environ.get("PCC_TEST_ROOT", "")
 _PIPELINE_DIR = _PCC_DIR
 _PY_RUNTIME_DIR = _PCC_DIR
@@ -219,6 +221,7 @@ def test_native_package_plan_cache_and_filesystem_recheck(tmp_path, threaded_pcc
     from pcc.frontends.python.pipeline import compile_python
     src = tmp_path / "lexical_plan.py"
     src.write_text(_native_plan_source(), encoding="utf-8")
+    shutil.copy(module_lookup.__file__, tmp_path / "module_lookup.py")
     out = tmp_path / ("lexical_plan.exe" if os.name == "nt" else "lexical_plan")
     compile_python(str(src), str(out), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))

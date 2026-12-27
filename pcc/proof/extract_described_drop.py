@@ -14,9 +14,10 @@ import hashlib
 from pathlib import Path
 import sys
 
-from pcc.proof import extract
+from pcc.proof import extract, extract_lone_death
 from pcc.proof.extract_described_copy import CopyFunction, CONSTANTS, ABI, KERNEL, OBJECTS, functions
 from pcc.proof.extract_root_transfer import expression, normalized, validate_bindings
+from pcc.proof.ways import without
 
 
 OUTSIDE = {
@@ -220,6 +221,8 @@ def translate(objects=OBJECTS, kernel=KERNEL, abi=ABI):
     originals = [kernels["pcc_refcount_decref"]] + [objs[name] for name in selected]
     fingerprints = [f"{n.name}: {hashlib.sha256(normalized(n).encode()).hexdigest()}"
                     for n in originals]
+    # The short way of the only thread is not for the tag of a described object.
+    objs["_py_decref_checked_tail"] = without(objs["_py_decref_checked_tail"], extract_lone_death.LAST)
     nodes = [
         typed(kernels["pcc_refcount_decref"], True, "int", 1),
         typed(objs["_refcount_provenance_probe_enabled"], False, "int", 0),

@@ -14,10 +14,11 @@ from pathlib import Path
 import re
 import sys
 
-from pcc.proof import extract
+from pcc.proof import extract, extract_lone_birth
 from pcc.proof.extract_counted import Counted, HEADER_FLAGS
 from pcc.proof.extract_root_transfer import normalized, expression, validate_bindings
 from pcc.proof.extract_described_copy import functions
+from pcc.proof.ways import without
 
 RUNTIME = Path(extract.RUNTIME)
 OBJECTS = RUNTIME / 'py_obj.py'
@@ -36,6 +37,7 @@ EXTERNS = {
     'pcc_debug_note_alloc_size':('(c_ptr,c_int64)','c_void'), 'pcc_allocator_alloc_object':('(c_int64,)','c_ptr'),
     'pcc_allocator_object_publish_fresh':('(c_ptr,)','c_int64'), 'pcc_gc_pointer_register':('(c_ptr,)','c_int64'),
     'pcc_gc_reclaim_retired_index_tables_if_alone':('()','c_void'),
+    'pcc_allocator_alloc_live_alone':('(c_int64,c_int64,c_int64)','c_ptr'),
 }
 
 
@@ -46,6 +48,12 @@ def statement(text):
 def require(ok, what):
     if not ok:
         raise ValueError('unsupported ordinary FUNC allocation: '+what)
+
+
+def long_way(node):
+    # What only the one thread of a process does first is what follows, in
+    # the same order: lone_birth.py.
+    return without(node,extract_lone_birth.SHORT)
 
 
 def declaration(tree,text):
@@ -104,14 +112,11 @@ def source_order(node):
     require(len(body)>=5 and normalized(body[0])==statement('if size < 16 or type_tag == PY_TYPE_DESCRIBED_LAYOUT: return null()')
             and normalized(body[1])==statement('pcc_thread_safepoint()')
             and normalized(body[2])==statement('pcc_gc_note_alloc(size)'),'pre-allocation gate')
-    alloc=[(i,s) for i,s in enumerate(body) if isinstance(s,ast.If) and normalized(s.test)==expression('ptr_is_null(obj) != 0')]
-    require(len(alloc)==1,'one allocation branch')
-    ai,branch=alloc[0]
-    require(not branch.orelse and len(branch.body)==3 and normalized(branch.body[0])==statement('from_allocator = 1')
-            and normalized(branch.body[1])==statement('obj = pcc_allocator_alloc_object(size)')
-            and isinstance(branch.body[2],ast.If) and normalized(branch.body[2].test)==expression('ptr_is_null(obj) == 0')
-            and not branch.body[2].orelse and len(branch.body[2].body)==1,'selected allocation/zero structure')
-    zero=branch.body[2].body[0]
+    alloc=[i for i,s in enumerate(body) if normalized(s)==statement('obj = pcc_allocator_alloc_object(size)')]
+    require(len(alloc)==1,'one allocation')
+    ai=alloc[0]
+    require(normalized(body[ai+1])==statement('if ptr_is_null(obj) != 0: return obj'),'selected allocation/zero structure')
+    zero=body[ai+2]
     require(isinstance(zero,ast.Expr) and isinstance(zero.value,ast.Call) and isinstance(zero.value.func,ast.Name)
             and zero.value.func.id=='memset' and len(zero.value.args)==3 and normalized(zero.value.args[0])==expression('obj'),'ordinary zero call')
     headers=[]
@@ -122,10 +127,8 @@ def source_order(node):
                    and normalized(s.value.args[1])==expression(name)]
         require(len(positions)==1,'ordinary header '+name)
         headers.append(positions[0])
-    pub=[(i,s) for i,s in enumerate(body) if isinstance(s,ast.If) and normalized(s.test)==expression('from_allocator != 0')]
-    require(len(pub)==1 and not pub[0][1].orelse and len(pub[0][1].body)==2
-            and normalized(pub[0][1].body[0])==statement('published = pcc_allocator_object_publish_fresh(obj)')
-            and normalized(pub[0][1].body[1])==statement('if published < 0: return null()'),'selected cell publication')
+    pub=[i for i,s in enumerate(body) if normalized(s)==statement('published: int = pcc_allocator_object_publish_fresh(obj)')]
+    require(len(pub)==1 and normalized(body[pub[0]+1])==statement('if published < 0: return null()'),'selected cell publication')
     # The selected actual payload effects are precisely one clear and
     # three header writes. In particular no later payload write can make
     # a post-publication state look like an initialized pre-publication one.
@@ -136,7 +139,7 @@ def source_order(node):
     require(normalized(body[-1])==statement('return obj'),'ordinary return')
     # A mutation moving a header before zero or after publication changes these
     # positions, even if another proof's final memory could be equivalent.
-    return (ai,1,2,*headers,pub[0][0],len(body)-1)
+    return (ai,ai+2,*headers,pub[0],len(body)-1)
 
 
 def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODEGEN_ABI,roster=ROSTER_SOURCE):
@@ -179,6 +182,7 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
         require([normalized(d) for d in af[name].decorator_list]==[expression(f'c_abi_export({name!r})')],'allocator boundary export '+name)
     require(sum(normalized(n)==expression('pcc_allocator_object_size_class(size)') for n in ast.walk(af['pcc_allocator_alloc_object']))==1,'actual selector call')
     require(sum(normalized(n)==expression('store_i64(user, GRANULE_REQUESTED_SIZE_OFFSET, size)') for n in ast.walk(af['pcc_allocator_alloc_object']))==1,'actual requested size write')
+    actual=long_way(actual)
     size,tag,flags=fixed_call(ctor,values);positions=source_order(actual)
     atomics=[n for n in ast.walk(actual) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='atomic_load_i32']
     require(len(atomics)==1 and normalized(atomics[0])==expression('atomic_load_i32(global_addr("pcc_gc_backend_frozen"),0,"acquire")'),'actual frozen acquire')
@@ -195,7 +199,8 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
 Logical fresh private allocation and successful physical cell publication
 are explicit Host/World premises. Actual adjacent safepoint and allocation
 note are one external pre-allocation gate; diagnostic/raw/fix/reclaim paths
-are unmodeled Fault. No concurrent publication, allocator or terminal proof.
+are unmodeled Fault. The way of the only thread, which comes first, is that of
+lone_birth.py. No concurrent publication, allocator or terminal proof.
 Full actual source AST fingerprints:
 '''+ '\n'.join(fingerprints)+'\n'+'\n'.join(f'{k} = {v}' for k,v in values.items())+'\n'+'\n'.join(f'Global({i}) is {n}.' for n,i in module.globals.items())+'''
 """
@@ -207,7 +212,7 @@ from pcc.proof.runtime import Int, Nat, nonneg
 
 '''
     numbers=[('func_requested_size',size),('func_type_tag',tag),('func_initial_flags',flags),('header_extent',values['PYOBJECTHEADER_SIZE'])]
-    numbers.extend(zip(('allocator_branch_position','allocate_inner_position','zero_inner_position','refcount_position','tag_position','flags_position','publish_position','return_position'),positions))
+    numbers.extend(zip(('allocate_position','zero_position','refcount_position','tag_position','flags_position','publish_position','return_position'),positions))
     header+='\n\n'.join(f'def {name}() -> Nat:\n    return {value}' for name,value in numbers)+'\n\n'
     header+='\n\n'.join(module.lines)
     header+='''\n\ndef ordinary_func_alloc(w: World, h: Host, m: Memory) -> Out[Ptr]:

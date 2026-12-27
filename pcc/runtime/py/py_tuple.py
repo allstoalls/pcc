@@ -45,6 +45,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_LIST,
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_SET,
+    PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_USER,
     PY_TYPE_WEAKREF,
@@ -190,6 +191,8 @@ def _tuple_item_can_participate_in_cycle(item, depth: int = 0) -> int:
         return 0
 
     tag: int = load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag <= PY_TYPE_STR:
+        return 0
     if tag >= PY_TYPE_USER:
         return 1
     if tag == PY_TYPE_LIST or tag == PY_TYPE_DICT or tag == PY_TYPE_SET or tag == PY_TYPE_FUNC:
@@ -238,9 +241,6 @@ def py_tuple_new(n: int):
             py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
         return null()
     store_i64(t, PYTUPLEOBJECT_LEN_OFFSET, n)             # len = n
-    if n > 0:
-        items_ptr = ptr_add(t, PYTUPLEOBJECT_ITEMS_OFFSET)
-        memset(items_ptr, 0, n * 8)
     return t
 
 
@@ -596,6 +596,10 @@ def py_tuple_set_item(tuple_ptr, i: int, item) -> None:
     if load_i32(global_addr("pcc_gc_config_initialized"), 0) != 0:
         backend = load_i32(global_addr("pcc_gc_backend_selected"), 0)
     if backend == 0:
+        if ptr_is_null(item) != 0 or is_tagged_int(item) != 0:
+            # Nothing to count, and nothing that a cycle could go through.
+            store_ptr(slot, 0, item)
+            return
         py_incref(item)
         store_ptr(slot, 0, item)
     else:

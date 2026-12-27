@@ -31,11 +31,13 @@ def finish(flags, tag=abi.PY_TYPE_LIST, weakrefs=True, leaf=0):
     obj = {abi.PYOBJECTHEADER_FLAGS_OFFSET: flags}
     tree = ast.parse(RUNTIME.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-             and node.name in ("_py_decref_finish", "_py_decref_finish_values")]
-    assert len(nodes) == 2
+             and node.name in ("_py_decref_finish", "_py_decref_finish_values", "_finish_dead")]
+    assert len(nodes) == 3
     namespace = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     namespace.update({
         "GC_FREE_WATCH_BYTES": 24,
+        # Any thread may run beside this one.
+        "pcc_gc_counts_alone": lambda: 0,
         "global_addr": lambda name: name,
         "load_i32": lambda base, offset: 0 if isinstance(base, str) else base[offset],
         "load_i64": lambda base, offset: base[offset],
@@ -76,11 +78,11 @@ def test_the_flag_is_read_at_death_not_from_the_prepared_snapshot():
     obj = {abi.PYOBJECTHEADER_FLAGS_OFFSET: abi.PY_FLAG_GC_TRACKED}
     tree = ast.parse(RUNTIME.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-             and node.name in ("_py_decref_finish", "_py_decref_finish_values")]
-    assert len(nodes) == 2
+             and node.name in ("_py_decref_finish", "_py_decref_finish_values", "_finish_dead")]
+    assert len(nodes) == 3
     namespace = {name: getattr(abi, name) for name in dir(abi) if name.isupper()}
     namespace.update({
-        "GC_FREE_WATCH_BYTES": 24, "global_addr": lambda name: name,
+        "GC_FREE_WATCH_BYTES": 24, "pcc_gc_counts_alone": lambda: 0, "global_addr": lambda name: name,
         "load_i32": lambda base, offset: 0 if isinstance(base, str) else base[offset],
         "load_i64": lambda base, offset: base[offset], "load_ptr": lambda base, offset: base[offset],
         "stack_alloc": lambda size: {}, "pcc_refcount_forget": lambda o: None,
@@ -125,6 +127,7 @@ def free_dead_instance(watched=0, plain=1, retired=1):
     node.decorator_list = []
     steps = []
     namespace = {
+        "pcc_gc_frees_unnoted": lambda: 0,
         "global_addr": lambda name: name,
         "load_i32": lambda name, offset: {"pcc_gc_free_watch_used": watched}[name],
         "_gc0_terminal_free_has_no_metadata": lambda o: plain,

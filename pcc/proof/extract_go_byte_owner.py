@@ -173,13 +173,10 @@ root_unregister(load_ptr(handle, H_REGISTRATION))
 free(handle)
 py_decref(obj)""")
     gc=functions(allocator)["pcc_gc_alloc"]
-    require_run(gc.body,text="""if ptr_is_null(obj) != 0:
-    from_allocator = 1
-    obj = pcc_allocator_alloc_object(size)
-    if ptr_is_null(obj) == 0:
-        memset(obj, 0, size)
-if ptr_is_null(obj):
-    return obj""")
+    require_run(gc.body,text="""obj = pcc_allocator_alloc_object(size)
+if ptr_is_null(obj) != 0:
+    return obj
+memset(obj, 0, size)""")
     entries=[("native_bytealg.emit_locked_make_no_zero",emit),
              *[("scalar_slice_group."+name,ms[name]) for name in
                ("lower_body","statement","retire","checked_index_address")],

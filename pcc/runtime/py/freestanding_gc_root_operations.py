@@ -724,6 +724,31 @@ def pcc_gc_init_admitted_ptr_locked(destination, source) -> i64:
     return 1
 
 
+@c_abi_export("pcc_gc_release_nonterminal_alone")
+def _release_nonterminal_alone(slots, count: i64) -> i64:
+    """What follows in pcc_gc_release_nonterminal_tail, for the only thread:
+    nobody else changes a count between its load and its store
+    (pcc/proof/lone_transaction.py), and no switch of the collector waits."""
+    remaining: i64 = count
+    last: i64 = count - 64 if count > 64 else 0
+    while remaining > last:
+        value = load_ptr(slots, (remaining - 1) * 8)
+        if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
+            tag: i64 = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+            if not ((tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+                    or tag == PY_TYPE_CPY_HANDLE
+                    or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)):
+                return remaining
+            flags: i64 = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET)
+            if (flags & PY_FLAG_IMMORTAL) == 0:
+                references: i64 = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)
+                if (flags & 524288) != 0 or references <= 1:
+                    return remaining
+                store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, references - 1)
+        remaining = remaining - 1
+    return remaining
+
+
 @c_abi_export("pcc_gc_release_nonterminal_tail")
 def pcc_gc_release_nonterminal_tail(slots, count: i64) -> i64:
     """Retire at most 64 trailing owned fields without running callbacks.
@@ -739,6 +764,8 @@ def pcc_gc_release_nonterminal_tail(slots, count: i64) -> i64:
         return count
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         return count
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+        return _release_nonterminal_alone(slots, count)
     # A mode-lease reservation only fences a collector switch. Once an
     # object exists the collector is fixed (pcc_gc_set_backend refuses every
     # other one) and GC0 never moves an object, so a destroyed owner's raw

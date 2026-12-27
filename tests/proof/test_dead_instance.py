@@ -98,6 +98,6 @@ def test_the_translator_refuses_a_step_that_it_does_not_know(runtime):
     path = runtime / extract_frees.BACKEND
     text = path.read_text("utf-8")
     start = text.index("def pcc_gc_free_dead_instance(")
-    path.write_text(text[:start] + text[start:].replace("    py_gc_untrack(o)\n", "    py_gc_untrack(o)\n    pcc_gc_collect()\n", 1), "utf-8")
+    path.write_text(text[:start] + text[start:].replace("    py_gc_untrack(o)\n    # Untracking", "    py_gc_untrack(o)\n    pcc_gc_collect()\n    # Untracking", 1), "utf-8")
     with pytest.raises(extract_frees.Unsupported, match="pcc_gc_collect"):
         extract_frees.translate(str(runtime))

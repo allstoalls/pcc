@@ -43,6 +43,11 @@ ACTS = {
 SKIPPED = {
     "ptr_is_null(o) != 0", "is_tagged_int(o) != 0", "load_i32(global_addr('pcc_gc_config_initialized'), 0) == 0",
 }
+#: What only the one thread of a process does. lone_death.py says that it is what follows.
+ALONE = {
+    "if pcc_gc_frees_unnoted() != 0:\n    py_gc_untrack(o)\n    return _free_alone(o)",
+    "if _free_alone(o) != 0:\n    return",
+}
 #: The start of the evidence for a free watch, which is one step.
 EVIDENCE = "watch = global_load_ptr('pcc_gc_free_watch')"
 
@@ -108,7 +113,7 @@ def function(root, name, wanted):
             return [
                 statement for statement in item.body
                 if not (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant))
-                and ast.unparse(statement) not in ("backend: int = 0", "lease_node = null()")
+                and ast.unparse(statement) not in ("backend: int = 0", "lease_node = null()", *ALONE)
             ]
     raise ValueError(f"{name} has no {wanted}")
 

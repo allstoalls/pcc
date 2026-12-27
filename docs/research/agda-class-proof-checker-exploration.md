@@ -645,6 +645,7 @@ are not found.
 | `numbers.py` | `gcd`, `power` | quotient and rest are the only ones; laws of divisors; `gcd` divides both numbers and every common divisor divides it |
 | `sorting.py` | `merge_sort`, `count` | the result is sorted and holds every number as often as before |
 | `induction.py` | recursion down a size or a relation without endless ways down | the step may use every smaller case |
+| `finite.py` | a question about each number up to a bound, for sources with a table of constants | the bound is a number |
 | `lists.py`, `strings.py`, `division.py` | what Python's own operations mean | their usual laws |
 
 `tests/proof/test_library.py` runs these programs in Python against the standard
@@ -1241,8 +1242,16 @@ a proof that nothing depended on it:
 | [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
 | [`same_answer`](../../pcc/proof/class_check.py) | A yes or no of `isinstance` from what it knows of the class is the answer of all its questions, for ten sorts of classes and of objects |
 | [`same_import`](../../pcc/proof/import_known.py) | An import of a module whose code has run, answered from its first question, gives the entry of `sys.modules` that the whole import gives |
+| [`last_as_before`, `dies_as_before`, `item_as_before`](../../pcc/proof/lone_death.py) | In a process with one thread the last reference to a str, int, float, tuple, list or dict ends it on the short way with the steps of the long one, in their order, or the short way has done nothing |
+| [`leaf_as_before`, `memory_as_before`, `instance_as_before`](../../pcc/proof/lone_death.py) | The same for the free of a dead object's cell, and for the note, untracking and free of an instance |
+| [`born_as_before`, `place_as_before`, `a_list`](../../pcc/proof/lone_birth.py) | The same for a new object of up to 128 bytes, for both layouts of a cell, from the list that the long way takes for its size |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
+
+[`ways.py`](../../pcc/proof/ways.py) translates a pair of a short and a long way.
+It goes through the functions of both and writes each as the list of what it
+does for each answer of its questions, so a theorem compares the lists. Its tables
+name the questions and the steps, and it refuses any other statement.
 
 `dealloc_ends_as_before` holds for any answers and any steps. It found that the
 one step read its questions before it untracked the object, which can wait, and

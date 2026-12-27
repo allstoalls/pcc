@@ -38,6 +38,8 @@ class RefcountModel:
             '_ptr_can_have_header': lambda p: self.event('provenance', self.managed),
             '_note_unmanaged_refcount_op': lambda operation: self.event('unmanaged', None),
             'pcc_capi_is_cext_type_tag': lambda tag: self.event('cext', 1),
+            # Any thread may run beside this one.
+            'pcc_gc_counts_alone': lambda: 0,
             'pcc_gc_object_is_known': lambda p: self.event('index', 0),
             'stack_alloc': lambda size: 'prepared',
             '_py_incref_prepare': lambda *a: self.event('prepare', None),

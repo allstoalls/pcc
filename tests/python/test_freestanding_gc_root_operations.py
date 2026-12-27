@@ -64,6 +64,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_object_is_known_stable",
     "pcc_gc_pin",
     "pcc_gc_reassert_pin",
+    "pcc_gc_release_nonterminal_alone",
     "pcc_gc_release_nonterminal_tail",
     "pcc_gc_resolve_borrowed_root_slot_unlocked",
     "pcc_gc_resolve_root_slot_mode",
@@ -112,6 +113,7 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_gc_pins_inert",
     "pcc_gc_refcount_atomic",
     "pcc_gc_refcount_provenance_probe",
+    "pcc_sole_thread",
     # The immortal empty tuple, like the singletons below, is never traced.
     "pcc_empty_tuple_storage",
     "py_ellipsis_storage",
@@ -181,11 +183,12 @@ def test_strict_gc3_known_object_gate_rejects_deallocating_header_state():
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_root_operations_object_has_exact_raw_closure(tmp_path: Path, emitter: str):
     obj = _compile_object(tmp_path, emitter)
-    # This control word belongs to the diagnostic runtime,
-    # not the GC global inventory. The exact object import check below
+    # These control words belong to the diagnostic runtime and to the thread
+    # kernel, not the GC global inventory. The exact object import check below
     # still rejects every unlisted dependency.
     control_globals = {
         "pcc_diagnostics_runtime_log_fast_state",
+        "pcc_sole_thread",
     }
     assert RAW_GLOBAL_IMPORTS - control_globals <= FREESTANDING_GC_RUNTIME_GLOBALS
     undefined_result = subprocess.run(

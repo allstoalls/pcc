@@ -31,8 +31,8 @@ def changed(tmp_path, source, old, new):
     (extract.FUNC, 'func', 'fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)', 'fn = pcc_gc_alloc(88, PY_TYPE_FUNC, 0)'),
     (extract.OBJECTS, 'objects', 'store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)\n    store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)',
      'store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 2)\n    store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)'),
-    (extract.OBJECTS, 'objects', '            memset(obj, 0, size)\n    if ptr_is_null(obj):',
-     '            memset(obj, 0, size - 8)\n    if ptr_is_null(obj):'),
+    (extract.OBJECTS, 'objects', '    memset(obj, 0, size)\n    store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)',
+     '    memset(obj, 0, size - 8)\n    store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)'),
     (extract.OBJECTS, 'objects', '    store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)\n    store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)',
      '    store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)\n    store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)'),
 ])

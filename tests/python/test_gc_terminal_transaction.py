@@ -28,6 +28,8 @@ class TerminalRuntime(Runtime):
             "pcc_gc_granule_is_object_start": lambda obj: (
                 1 if self.granules.get(obj) == "live" else -1),
             "pcc_gc_granule_object_retire": self.retire,
+            # Any thread may run beside this one.
+            "pcc_gc_counts_alone": lambda: 0,
             # A LIVE exact cell retires with its lifecycle CAS alone; the
             # transaction order checked here is the same retirement.
             "pcc_allocator_object_retire_live": self.retire_validated_live,

@@ -2733,6 +2733,47 @@ def pcc_allocator_object_retire_live(ptr) -> i64:
     return 0
 
 
+@c_abi_export("pcc_allocator_free_live_alone")
+def pcc_allocator_free_live_alone(ptr) -> i64:
+    """pcc_allocator_object_retire_live, and free where it answers 1, for the
+    only thread: 1, or 0 with nothing done.
+
+    The binding of an exact object cell is permanent, so the caches and the
+    descriptor say where its lifecycle word is. No other thread reads that
+    word or the poison between the load and the store
+    (pcc/proof/lone_transaction.py), so neither needs an atomic step. A cell
+    that is not LIVE, a poisoned one and a thread without a magazine are left
+    to the two functions.
+    """
+    object_bits: i64 = ptr_diff(ptr, null())
+    if (object_bits & 15) != 0 or object_bits == 0:
+        return 0
+    magazine = global_load_ptr("pcc_allocator_object_magazine")
+    if ptr_is_null(magazine) != 0:
+        return 0
+    object_slot: i64 = ((logical_shift_right_i64(object_bits, 4) ^ logical_shift_right_i64(object_bits, 12)) & 8191) * 8
+    state_offset: i64 = COMPACT_STATE_OFFSET
+    if load_i64(global_addr("pcc_allocator_exact_object_cache"), object_slot) != object_bits:
+        state_offset = GRANULE_STATE_OFFSET
+        if load_i64(global_addr("pcc_allocator_legacy_exact_object_cache"), object_slot & 2040) != object_bits:
+            span = _granule_exact_object_span(ptr)
+            if ptr_is_null(span) != 0:
+                return 0
+            if load_i64(span, SPAN_PREFIX_OFFSET) == OBJECT_PREFIX_COMPACT:
+                state_offset = COMPACT_STATE_OFFSET
+    if load_i64(ptr, state_offset) != GC_STATE_LIVE or load_i64(ptr, 8) == FREE_LIST_POISON:
+        return 0
+    store_i64(ptr, state_offset, GC_STATE_FREE)
+    usable: i64 = load_i64(ptr, GRANULE_USABLE_SIZE_OFFSET)
+    _magazine_account(magazine, 0 - load_i64(ptr, GRANULE_REQUESTED_SIZE_OFFSET), 0 - usable)
+    trace = load_ptr(magazine, MAGAZINE_TRACE)
+    if ptr_is_null(trace) == 0:
+        _trace_block(trace, ptr, -1)
+    store_i64(ptr, 8, FREE_LIST_POISON)
+    _object_magazine_put(magazine, ptr, usable)
+    return 1
+
+
 @c_abi_export("pcc_gc_granule_is_object_start")
 def pcc_gc_granule_is_object_start(ptr) -> i64:
     """Exact live structural objecthood; -1 = unknown/not currently live.
@@ -3615,6 +3656,60 @@ def pcc_allocator_alloc_object(size: i64) -> c_ptr:
         return user
     atomic_rmw_i64("add", global_addr("pcc_allocator_object_allocations"), 0, 1, "relaxed")
     return pcc_allocator_allocate_raw(size, 16)
+
+
+@c_abi_export("pcc_allocator_alloc_live_alone")
+def pcc_allocator_alloc_live_alone(size: i64, type_tag: i64, flags: i64) -> c_ptr:
+    """A small object for the only thread, LIVE with its header and zeros:
+    pcc_allocator_alloc_object, that header, and
+    pcc_allocator_object_publish_fresh. NULL, with nothing done, where the
+    thread's cache has no such cell. pcc/proof/lone_birth.py.
+
+    No other thread sees the cell between RESERVED and LIVE
+    (pcc/proof/lone_transaction.py), so only LIVE is written, with a plain store.
+    """
+    magazine = global_load_ptr("pcc_allocator_object_magazine")
+    if size > 128 or ptr_is_null(magazine) != 0 or ptr_is_null(load_ptr(magazine, MAGAZINE_TRACE)) == 0:
+        return null()
+    # 8 * _object_magazine_class(pcc_allocator_object_size_class(size))
+    place: i64 = 16
+    if size <= 48:
+        place = 88
+        if size <= 32:
+            place = 8
+            if size <= 16:
+                place = 0
+    elif size > 64:
+        place = 96
+        if size > 80:
+            place = 24
+    cell = load_ptr(magazine, OBJECT_MAGAZINE_HEADS + place)
+    if ptr_is_null(cell) != 0:
+        return null()
+    origin: i64 = load_i64(cell, GRANULE_MAPPING_SIZE_OFFSET)
+    if origin != COMPACT_OBJECT_MARKER and origin != -1:
+        return null()
+    store_ptr(magazine, OBJECT_MAGAZINE_HEADS + place, load_ptr(cell, 0))
+    store_i64(magazine, OBJECT_MAGAZINE_COUNTS + place, load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place) - 1)
+    store_i64(cell, GRANULE_REQUESTED_SIZE_OFFSET, size)
+    _magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))
+    store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1)
+    offset: i64 = 16
+    while offset < size:
+        store_i64(cell, offset, 0)
+        offset = offset + 8
+    store_i64(cell, 0, 1)
+    store_i32(cell, 8, type_tag)
+    store_i32(cell, 12, flags)
+    cell_bits: i64 = ptr_diff(cell, null())
+    cache_slot: i64 = ((logical_shift_right_i64(cell_bits, 4) ^ logical_shift_right_i64(cell_bits, 12)) & 8191) * 8
+    if origin == COMPACT_OBJECT_MARKER:
+        store_i64(cell, COMPACT_STATE_OFFSET, GC_STATE_LIVE)
+        store_i64(global_addr("pcc_allocator_exact_object_cache"), cache_slot, cell_bits)
+    else:
+        store_i64(cell, GRANULE_STATE_OFFSET, GC_STATE_LIVE)
+        store_i64(global_addr("pcc_allocator_legacy_exact_object_cache"), cache_slot & 2040, cell_bits)
+    return cell
 
 
 @c_abi_export("malloc")

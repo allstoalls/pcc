@@ -246,7 +246,7 @@ def test_direct_free_and_note_freeing_leave_lease_metadata_untouched():
     m=Model(0); slot=m.object(); m.acquire(slot)
     m.ns.update(_init_config=lambda:4,pcc_gc_pointer_is_managed=lambda p:1,
         _object_graph_lock=m.lock,_object_graph_unlock=m.unlock,
-        stack_alloc=lambda n:90000)
+        stack_alloc=lambda n:90000,_free_alone=lambda p:0)
     m.store("pcc_gc_config_initialized",0,1)
     _functions(RUNTIME / "py_gc_backend.py", {
         "pcc_gc_free_object_memory", "pcc_gc_note_object_freeing",

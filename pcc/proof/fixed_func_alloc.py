@@ -20,10 +20,10 @@ from pcc.proof.collector_counted_memory import Host
 from pcc.proof.collector_refinement import reads_ptr
 from pcc.proof.described_copy import reads_number
 from pcc.proof.fixed_func_alloc_source import (
-    allocate_inner_position, allocator_branch_position, flags_position, func_initial_flags,
+    allocate_position, flags_position, func_initial_flags,
     func_requested_size, func_type_tag, header_extent, ordinary_func_alloc,
     pcc_allocator_object_size_class, publish_position, refcount_position, return_position,
-    tag_position, zero_inner_position,
+    tag_position, zero_position,
 )
 from pcc.proof.fixed_owner_slots import func_expected_ownership, func_fixed_contract, func_release_contract, func_whole_contract, owned_fields
 from pcc.proof.fixed_owner_slots_source import func_whole
@@ -58,8 +58,8 @@ def actual_small_cell(w: World, h: Host, m: Memory) -> Eq[
 
 
 def initialized_before_publication() -> Eq[
-    allocate_inner_position() < zero_inner_position() and
-    allocator_branch_position() < refcount_position() and
+    allocate_position() < zero_position() and
+    zero_position() < refcount_position() and
     refcount_position() < tag_position() and tag_position() < flags_position() and
     flags_position() < publish_position() and publish_position() < return_position(), True
 ]:

@@ -187,6 +187,8 @@ def _terminal_caller(rt, caller, deallocate):
         "PY_TYPE_FLOAT": 3,
         "PY_FLAG_STR_INTERNED": 2097152,
         "PY_FLAG_STR_OFFSETS": 8388608,
+        # Any thread may run beside this one.
+        "pcc_gc_counts_alone": lambda: 0,
         # An armed watch makes both one-step frees decline.
         "pcc_gc_free_terminal_leaf": lambda o: 0,
         "pcc_gc_free_dead_instance": lambda o: 0,
@@ -200,7 +202,7 @@ def _terminal_caller(rt, caller, deallocate):
         "pcc_gc_free_object_memory": deallocate,
     })
     if caller == "decref":
-        _load("py_obj.py", ["_py_decref_finish", "_py_decref_finish_values"], ns)
+        _load("py_obj.py", ["_py_decref_finish", "_py_decref_finish_values", "_finish_dead"], ns)
         prepared = {0: obj, 8: PY_TYPE_INT, 16: 0, 24: 0, 32: 0, 40: 1, 48: 0}
         return obj, lambda: ns["_py_decref_finish"](prepared)
 

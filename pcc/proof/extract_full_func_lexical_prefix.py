@@ -13,7 +13,7 @@ from pcc.proof import extract_func_lexical_return as lexical
 LEXICAL_SOURCE = Path(lexical.__file__).with_name("func_lexical_return_source.py")
 FULL_SOURCE = Path(full_alloc.__file__).with_name("full_func_header_alloc_source.py")
 LEXICAL_SHA = "d04fc175931fc39daf0b99eb0a7d5871c0e5d29b95cc4bf1bfcfb8fc8ba340a0"
-FULL_SHA = "fe7d483c6f283bcc706b8e6a57397c37b10418aeedd6ed51002abc715554138f"
+FULL_SHA = "6d2393e7fff3771683f018752c8070981fdfb2b0134de7636653a136b00d6292"
 
 
 def require(ok, message):

@@ -183,6 +183,8 @@ pcc_allocator_object_publish_fresh = extern(
     "pcc_allocator_object_publish_fresh", (c_ptr,), c_int64
 )
 pcc_gc_free_terminal_leaf = extern("pcc_gc_free_terminal_leaf", (c_ptr,), c_int64)
+pcc_allocator_alloc_live_alone = extern("pcc_allocator_alloc_live_alone", (c_int64, c_int64, c_int64), c_ptr)
+pcc_dealloc_alone = extern("pcc_dealloc_alone", (c_ptr, c_int64), c_int64)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing",
     (c_ptr,),
@@ -413,6 +415,13 @@ def _gc_graph_leaf_tag(tag: int) -> int:
 def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     if size < 16 or type_tag == PY_TYPE_DESCRIBED_LAYOUT:
         return null()
+    if (pcc_gc_counts_alone() != 0 and load_i32(global_addr("pcc_gc_backend_frozen"), 0) != 0
+            and ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) != 0):
+        # Most objects of the only thread: nothing of what follows but the
+        # cell and its header. pcc/proof/lone_birth.py.
+        fresh = pcc_allocator_alloc_live_alone(size, type_tag, flags)
+        if ptr_is_null(fresh) == 0:
+            return fresh
     pcc_thread_safepoint()
     pcc_gc_note_alloc(size)
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
@@ -420,25 +429,19 @@ def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     # The first managed allocation fixes the collector before reading it.
     if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") == 0:
         pcc_gc_fix_backend()
-    obj = null()
-    stored_flags: int = flags
-    from_allocator: int = 0
+    # Zero-filled like calloc: fresh objects are GC-visible before their
+    # constructor fills the body; visitors must see NULL slots, not malloc
+    # garbage.  Objects draw from the allocator's OBJECT slab family
+    # (ARCH-P0 S1) so their granules are registered for exact structural
+    # provenance; raw allocations keep using plain malloc and never share
+    # these slabs.
+    obj = pcc_allocator_alloc_object(size)
     if ptr_is_null(obj) != 0:
-        from_allocator = 1
-        # Zero-filled like calloc: fresh objects are
-        # GC-visible before their constructor fills the body; visitors
-        # must see NULL slots, not malloc garbage.  Objects draw from the
-        # allocator's OBJECT slab family (ARCH-P0 S1) so their granules are
-        # registered for exact structural provenance; raw allocations keep
-        # using plain malloc and never share these slabs.
-        obj = pcc_allocator_alloc_object(size)
-        if ptr_is_null(obj) == 0:
-            memset(obj, 0, size)
-    if ptr_is_null(obj):
         return obj
+    memset(obj, 0, size)
     store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
     store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)
-    store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, stored_flags)
+    store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, flags)
     # The size note runs only with PCC_DEBUG_RUNTIME (cache 1) or before
     # its cache is filled (-1).
     if load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) != 0:
@@ -447,12 +450,10 @@ def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     # object.  Backend-0 objects and graph leaves intentionally stay here.
     # A cell the allocator just handed out publishes without the radix
     # validation pcc_gc_pointer_register gives an arbitrary pointer; a large
-    # raw mapping (0) and a zpage object keep that path.
-    published: int = 0
-    if from_allocator != 0:
-        published = pcc_allocator_object_publish_fresh(obj)
-        if published < 0:
-            return null()
+    # raw mapping (0) keeps that path.
+    published: int = pcc_allocator_object_publish_fresh(obj)
+    if published < 0:
+        return null()
     if published == 0:
         if pcc_gc_pointer_register(obj) < 0:
             return null()
@@ -2513,6 +2514,13 @@ def _py_decref_finish_values(o, tag_dbg: int, flags: int, backend: int, new_rc: 
         if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
             pcc_diagnostics_runtime_log_event_code(3, 2, new_rc, tag_dbg, o)
         return
+    if pcc_gc_counts_alone() != 0 and pcc_dealloc_alone(o, tag_dbg) != 0:
+        return
+    _finish_dead(o, tag_dbg, flags, backend)
+
+
+def _finish_dead(o, tag_dbg: int, flags: int, backend: int) -> None:
+    """The end of an object whose count has reached zero."""
     if tag_dbg == PY_TYPE_GEN and py_gen_finalize_from_dealloc(o) != 0:
         return
     delay_zpage_freeing_note: int = 0
@@ -2526,7 +2534,7 @@ def _py_decref_finish_values(o, tag_dbg: int, flags: int, backend: int, new_rc: 
     ):
         delay_instance_metadata = 1
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
-        pcc_diagnostics_runtime_log_event_code(3, 2, new_rc, tag_dbg, o)
+        pcc_diagnostics_runtime_log_event_code(3, 2, 0, tag_dbg, o)
     pcc_refcount_forget(o)
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         pcc_diagnostics_runtime_log_event_code(3, 3, 0, tag_dbg, o)
@@ -2608,6 +2616,21 @@ def py_decref(o) -> None:
 
 
 def _py_decref_checked_tail(o) -> None:
+    if pcc_gc_counts_alone() != 0 and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1:
+        # The last reference in a process with one thread: the questions
+        # below, and then the end of the object.
+        last_tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        last_flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
+        if (last_flags & PY_FLAG_IMMORTAL) == 0 and (
+            (last_tag >= PY_TYPE_NONE and last_tag < PY_TYPE_CONTINUATION)
+            or last_tag == PY_TYPE_CPY_HANDLE
+            or (last_tag >= PY_TYPE_USER and last_tag < PY_TYPE_CEXT_TAG_BASE)
+        ):
+            store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)
+            store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)
+            if pcc_dealloc_alone(o, last_tag) == 0:
+                _finish_dead(o, last_tag, last_flags, 0)
+            return
     # Terminal counts, tracing/moving collectors and diagnostic modes retain
     # their complete prepare/finish and finalization paths.
     # As in py_incref; a count that would reach zero keeps the full path, so

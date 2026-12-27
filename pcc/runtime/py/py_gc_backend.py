@@ -323,6 +323,8 @@ def _gc_tracks_objects() -> int:
 
 pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+pcc_allocator_free_live_alone = extern("pcc_allocator_free_live_alone", (c_ptr,), c_int64)
 pcc_gc_young_log_thread_exit = extern("pcc_gc_young_log_thread_exit", (), c_void)
 
 
@@ -724,6 +726,27 @@ def _gc0_terminal_free_has_no_metadata(o) -> int:
     # consumes its MinorBlock/live or OBJECT/malloc allocation origin.
 
 
+@c_abi_export("pcc_gc_frees_unnoted")
+def pcc_gc_frees_unnoted() -> int:
+    """Whether the death of an object leaves nothing to note, for the only
+    thread: no watch was ever armed, no switch is under way and no object has
+    an identity. pcc_gc_note_object_freeing asks this and whether the object
+    is dead."""
+    if pcc_gc_counts_alone() == 0 or load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
+        return 0
+    if atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0:
+        return 0
+    return 1 if load_i64(global_addr("pcc_gc_identity_head"), 0) == 0 else 0
+
+
+def _free_alone(o) -> int:
+    """pcc_gc_free_object_memory for the only thread and a dead object: 1, or
+    0 with nothing done. pcc/proof/lone_death.py."""
+    if pcc_gc_frees_unnoted() == 0 or load_i64(o, 0) != 0 or (load_i32(o, 12) & 524288) == 0:
+        return 0
+    return pcc_allocator_free_live_alone(o)
+
+
 @c_abi_export("pcc_gc_free_terminal_leaf")
 def pcc_gc_free_terminal_leaf(o) -> int:
     """Free a dead object without references of its own, in one step.
@@ -733,6 +756,8 @@ def pcc_gc_free_terminal_leaf(o) -> int:
     lifecycle CAS; 0, with nothing done, when the ordinary disposal must
     decide. A leaf releases nothing, so it needs no trashcan depth either.
     """
+    if _free_alone(o) != 0:
+        return 1
     if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
         return 0
     if _gc0_terminal_free_has_no_metadata(o) == 0:
@@ -752,6 +777,9 @@ def pcc_gc_free_dead_instance(o) -> int:
     recorded; 0 when they must decide, with ``o`` at most untracked, which
     untracking it again leaves alone. pcc/proof/dead_instance.py proves this.
     """
+    if pcc_gc_frees_unnoted() != 0:
+        py_gc_untrack(o)
+        return _free_alone(o)
     if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
         return 0
     if _gc0_terminal_free_has_no_metadata(o) == 0:
@@ -774,6 +802,8 @@ def pcc_gc_free_object_memory(o) -> None:
     if ptr_is_null(o) != 0:
         return
     if is_tagged_int(o) != 0:
+        return
+    if _free_alone(o) != 0:
         return
     if _gc0_terminal_free_has_no_metadata(o) != 0:
         # The predicate just proved what pcc_gc_note_object_freeing and

@@ -50,6 +50,8 @@ class Field:
             "py_incref": lambda value: self.events.append(("incref", value)),
             "_fields_lock_themselves": lambda: own_lock,
             "stack_alloc": lambda size: ("plan", size),
+            # Any thread may run beside this one.
+            "pcc_gc_retain_alone": lambda value: 0,
             "pcc_container_lock": lambda inst: self.events.append(("container lock", inst)),
             "pcc_container_unlock": lambda inst: self.events.append(("container unlock", inst)),
             "pcc_gc_retain_plan_prepare_locked": self.prepare,

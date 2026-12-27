@@ -25,7 +25,7 @@ CODEGEN_ABI = alloc.CODEGEN_ABI
 ROSTER_SOURCE = alloc.ROSTER_SOURCE
 PRIOR = Path(extract.__file__).with_name("fixed_func_alloc_source.py")
 HEADER_MAP_SOURCE = Path(extract_counted.__file__)
-PRIOR_SHA256 = "926b2fb9aa4e10376728e44d823605ccbcb500885b5d68c30b6deb95b5b17414"
+PRIOR_SHA256 = "1cca4f10c19b5e112df3e81985461c52d1a5e2cdba57d53ea309a7b7581a1e43"
 MASK_MAP = {"PY_FLAG_IMMORTAL":0,"PY_FLAG_GC_TRACKED":1,"PY_FLAG_GC_DEALLOCATING":2}
 MASK_FUNCTIONS = (("PY_FLAG_IMMORTAL","full_immortal_mask"), ("PY_FLAG_GC_TRACKED","full_tracked_mask"),
                   ("PY_FLAG_GC_DEALLOCATING","full_deallocating_mask"))
@@ -50,11 +50,10 @@ def exact_full_word_source(allocator,ctor,values):
     size,tag,flags=alloc.fixed_call(ctor,values)
     require((size,tag,flags)==(96,values["PY_TYPE_FUNC"],0),"actual ordinary literal flag argument")
     positions=alloc.source_order(allocator)
-    value_stores=[n for n in ast.walk(allocator) if isinstance(n,ast.Name) and n.id=="stored_flags" and
+    value_stores=[n for n in ast.walk(allocator) if isinstance(n,ast.Name) and n.id=="flags" and
                   isinstance(n.ctx,ast.Store)]
-    assignments=[s for s in allocator.body if normalized(s)==alloc.statement("stored_flags: int = flags")]
-    require(len(value_stores)==len(assignments)==1 and normalized(allocator.body[positions[5]])==
-            alloc.statement("store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, stored_flags)"),
+    require(not value_stores and normalized(allocator.body[positions[4]])==
+            alloc.statement("store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, flags)"),
             "actual initialized full flag dataflow/store")
     return positions
 
@@ -81,15 +80,15 @@ def translated_projection(previous,numeric,flag_offset):
     args=[a for a in numeric_node.args.args if a.arg=="flags"]
     require(len(args)==1 and normalized(args[0].annotation)==expression("Int"),"one actual numeric flag argument")
     args[0].annotation=ast.Name(id="Flags",ctx=ast.Load())
-    old_store=expression(f"store(m, obj, {flag_offset}, State(stored_flags))")
-    full_store=expression(f"store(m, obj, {flag_offset}, Count(stored_flags))")
+    old_store=expression(f"store(m, obj, {flag_offset}, State(flags))")
+    full_store=expression(f"store(m, obj, {flag_offset}, Count(flags))")
     expected=sum(isinstance(s,ast.Call) and normalized(s)==old_store for s in ast.walk(old))
     class Reproject(ast.NodeTransformer):
         replaced=0
         def visit_Call(self,node):
             if normalized(node)==full_store:
                 self.replaced+=1
-                return ast.parse(f"store(m, obj, {flag_offset}, State(stored_flags))",mode="eval").body
+                return ast.parse(f"store(m, obj, {flag_offset}, State(flags))",mode="eval").body
             return self.generic_visit(node)
     reproject=Reproject()
     require(expected>0,"actual prior projected header store")
@@ -106,7 +105,8 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
     values=alloc.constants(bt)
     real=alloc.functions(ot)["pcc_gc_alloc"]
     ctor=alloc.functions(ft)["_func_new"]
-    exact_full_word_source(real,ctor,values)
+    selected=alloc.long_way(real)
+    exact_full_word_source(selected,ctor,values)
     require(all(values[k]>0 and values[k]&(values[k]-1)==0 for k in expected_map),
             "actual semantic masks are positive single bits")
     source=Path(prior).read_bytes()
@@ -121,7 +121,6 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
     module=extract.Module();module.constants=values;module.header={k:values[k] for k in expected_map}
     for _,name in mapped: module.symbol(name)
     # Same actual adjacent preallocation source gate as the prior extractor.
-    selected=copy.deepcopy(real)
     selected.body=selected.body[:1]+ast.parse("ordinary_preallocation_gate(size)").body+selected.body[3:]
     selected.name=ALLOC_NAME
     OrdinaryFull(module,selected).write()

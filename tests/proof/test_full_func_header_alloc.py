@@ -23,9 +23,9 @@ def test_prior_projected_allocator_correspondence_and_symbols():
     old_doc=ast.get_docstring(ast.parse(prior)); new_doc=ast.get_docstring(ast.parse(full))
     assert [s for s in old_doc.splitlines() if s.startswith("Global(")]==[s for s in new_doc.splitlines() if s.startswith("Global(")]
     definition=next(n for n in ast.parse(full).body if isinstance(n,ast.FunctionDef) and n.name==extract.ALLOC_NAME)
-    # Exactly the two generated occurrences of the one selected source
-    # header write are represented numerically, not other source effects.
-    assert extract.translated_projection(prior,definition,12)==2
+    # Exactly the generated occurrence of the one selected source header
+    # write is represented numerically, not other source effects.
+    assert extract.translated_projection(prior,definition,12)==1
     assert [s for s in new_doc.splitlines() if s.startswith("Semantic object-header ")]==[
         "Semantic object-header b0: PY_FLAG_IMMORTAL = 1",
         "Semantic object-header b1: PY_FLAG_GC_TRACKED = 2",
@@ -43,7 +43,7 @@ def test_original_allocates_premises_preserved():
 
 
 @pytest.mark.parametrize("path,keyword,fn,old,new,pattern",[
-    (extract.OBJECTS,"objects","pcc_gc_alloc","stored_flags: int = flags","stored_flags: int = flags + 0", "actual initialized full flag dataflow/store"),
+    (extract.OBJECTS,"objects","pcc_gc_alloc","store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, flags)","store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, flags + 0)", "actual initialized full flag dataflow/store"),
     (extract.FUNC,"func","_func_new","fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)","fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0 + 0)", "FUNC size/type/flags"),
 ])
 def test_source_only_equivalent_syntax_identity(tmp_path,path,keyword,fn,old,new,pattern):

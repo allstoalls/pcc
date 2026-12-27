@@ -10,8 +10,10 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
     PYCPYHANDLEOBJECT_FOREIGN_REF_OFFSET, PYCPYHANDLEOBJECT_SIZE,
+    PY_FLAG_GC_TRACKED,
     PY_FLAG_STR_INTERNED,
     PY_FLAG_STR_OFFSETS,
+    PY_FLAG_WEAK_REFERENCED,
     PY_TYPE_BYTEARRAY, PYBYTEARRAYOBJECT_BLOCK_OFFSET,
 )
 from pcc.runtime.py.py_abi_constants import DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_INDICES_OFFSET, PYLISTOBJECT_CAPACITY_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYLISTOBJECT_LENGTH_OFFSET, PYLISTOBJECT_SIZE, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_REFCOUNT_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_CP_LEN_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_FLAG_IMMORTAL, PY_TYPE_CEXT_TAG_BASE, PY_TYPE_CONTINUATION, PY_TYPE_COROUTINE, PY_TYPE_CPY_HANDLE, PY_TYPE_CLASS, PY_TYPE_CLASSMETHOD, PY_TYPE_DICT, PY_TYPE_DESCRIBED_LAYOUT, PY_TYPE_EXC, PY_TYPE_FILE, PY_TYPE_FLOAT, PY_TYPE_FUNC, PY_TYPE_GEN, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_ITER, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_PROPERTY, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_STATICMETHOD, PY_TYPE_TASK, PY_TYPE_THREAD, PY_TYPE_THREAD_CONDITION, PY_TYPE_THREAD_EVENT, PY_TYPE_THREAD_LOCK, PY_TYPE_THREAD_RLOCK, PY_TYPE_THREAD_SEMAPHORE, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START, PY_TYPE_VALUEBOX, PY_TYPE_VIRTUAL_THREAD, PY_TYPE_VTHREAD_CHANNEL, PY_TYPE_WEAKREF
@@ -49,6 +51,10 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_forget_interned = extern("py_str_forget_interned", (c_ptr,), c_void)
 pcc_gc_release_nonterminal_tail = extern("pcc_gc_release_nonterminal_tail", (c_ptr, c_int64), c_int64)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
+pcc_gc_free_terminal_leaf = extern("pcc_gc_free_terminal_leaf", (c_ptr,), c_int64)
+pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
+pcc_gc_frees_unnoted = extern("pcc_gc_frees_unnoted", (), c_int64)
+py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_visit_object_slots = extern("pcc_gc_visit_object_slots", (c_ptr,c_ptr,c_ptr),c_int64)
 py_dealloc_func = extern("py_dealloc_func", (c_ptr,), c_void)
@@ -493,6 +499,42 @@ def pcc_dealloc_with_trash(o, tag: int) -> None:
     if depth_after == 1:
         _trash_drain()
     store_i32(depth_slot, 0, depth_after - 1)
+
+
+@c_abi_export("pcc_dealloc_alone")
+def pcc_dealloc_alone(o, tag: int) -> int:
+    """The end of a dead object for the only thread, as _py_decref_finish_values
+    has it for the types below, without the questions whose answers are known:
+    1, or 0 with nothing done. pcc/proof/lone_death.py proves that the same
+    happens in the same order.
+    """
+    flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & PY_FLAG_WEAK_REFERENCED) != 0:
+        return 0
+    if tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT:
+        if (flags & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)) != 0:
+            return 0
+        return 1 if pcc_gc_free_terminal_leaf(o) != 0 else 0
+    if tag != PY_TYPE_TUPLE and tag != PY_TYPE_LIST and tag != PY_TYPE_DICT:
+        return 0
+    depth_slot = global_addr("pcc_dealloc_depth")
+    depth: int = load_i32(depth_slot, 0)
+    if depth > 48 or pcc_gc_frees_unnoted() == 0 or pcc_gc_granule_is_object_start(o) != 1:
+        return 0
+    if (flags & PY_FLAG_GC_TRACKED) != 0:
+        py_gc_untrack(o)
+    store_i32(depth_slot, 0, depth + 1)
+    if tag == PY_TYPE_TUPLE:
+        py_dealloc_tuple(o)
+    elif tag == PY_TYPE_LIST:
+        py_dealloc_list(o)
+    else:
+        py_dealloc_dict(o)
+    depth_after: int = load_i32(depth_slot, 0)
+    if depth_after == 1:
+        _trash_drain()
+    store_i32(depth_slot, 0, depth_after - 1)
+    return 1
 
 
 @c_abi_export("py_dealloc_int")

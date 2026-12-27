@@ -3,9 +3,10 @@
 Logical fresh private allocation and successful physical cell publication
 are explicit Host/World premises. Actual adjacent safepoint and allocation
 note are one external pre-allocation gate; diagnostic/raw/fix/reclaim paths
-are unmodeled Fault. No concurrent publication, allocator or terminal proof.
+are unmodeled Fault. The way of the only thread, which comes first, is that of
+lone_birth.py. No concurrent publication, allocator or terminal proof.
 Full actual source AST fingerprints:
-pcc_gc_alloc: 8c3cff0c64264f53b8f11228b0bb19635582c0a4ba4a70e38f31cc395d4c7e29
+pcc_gc_alloc: 2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df
 _func_new: 08052225466118a28d18b7c63405580913101d7c6f9cafe525f15b8d2762314e
 pcc_allocator_object_size_class: 9bf37533e69847c28506d9991c12bb3c6af55db804454a128fc1f51f92e22a4c
 pcc_allocator_alloc_object: 7807d2a9d15f442e4b22fed311dfebe36e3ebfe6c8947d6f1237464846e50cfd
@@ -58,36 +59,33 @@ def func_initial_flags() -> Nat:
 def header_extent() -> Nat:
     return 16
 
-def allocator_branch_position() -> Nat:
-    return 8
+def allocate_position() -> Nat:
+    return 5
 
-def allocate_inner_position() -> Nat:
-    return 1
-
-def zero_inner_position() -> Nat:
-    return 2
+def zero_position() -> Nat:
+    return 7
 
 def refcount_position() -> Nat:
-    return 10
+    return 8
 
 def tag_position() -> Nat:
-    return 11
+    return 9
 
 def flags_position() -> Nat:
-    return 12
+    return 10
 
 def publish_position() -> Nat:
-    return 15
+    return 12
 
 def return_position() -> Nat:
-    return 19
+    return 17
 
 def pcc_allocator_object_size_class(w: World, h: Host, m: Memory, size: Int) -> Out[Int]:
     return (Done(m, nonneg(16)) if (size <= nonneg(16)) else (Done(m, nonneg(32)) if (size <= nonneg(32)) else (Done(m, nonneg(48)) if (size <= nonneg(48)) else (Done(m, nonneg(64)) if (size <= nonneg(64)) else (Done(m, nonneg(80)) if (size <= nonneg(80)) else (Done(m, nonneg(128)) if (size <= nonneg(128)) else (Done(m, nonneg(256)) if (size <= nonneg(256)) else (Done(m, nonneg(512)) if (size <= nonneg(512)) else (Done(m, nonneg(1024)) if (size <= nonneg(1024)) else (Done(m, nonneg(2048)) if (size <= nonneg(2048)) else (Done(m, nonneg(4096)) if (size <= nonneg(4096)) else (Done(m, nonneg(8192)) if (size <= nonneg(8192)) else (Done(m, nonneg(16384)) if (size <= nonneg(16384)) else Done(m, nonneg(0)))))))))))))))
 
 
 def pcc_gc_alloc(w: World, h: Host, m: Memory, size: Int, type_tag: Int, flags: Flags) -> Out[Ptr]:
-    return (Done(m, Null()) if ((size < nonneg(16)) or (type_tag == nonneg(35))) else bind(gate(h, m), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t1: bind((Fault() if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(17), 0), lambda m: lambda t2: bind((Fault() if (t2 == nonneg(0)) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, Null()), lambda m: lambda obj: bind(Done(m, flags), lambda m: lambda stored_flags: bind(Done(m, nonneg(0)), lambda m: lambda from_allocator: (bind(Done(m, nonneg(1)), lambda m: lambda from_allocator: bind(malloc(w, m, size), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda obj: bind((bind(zero(m, obj, size), lambda m: lambda _: Done(m, Tt())) if (not is_null(obj)) else Done(m, Tt())), lambda m: lambda _: (Done(m, obj) if is_null(obj) else bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, State(stored_flags)), lambda m: lambda _: bind(load_number(m, Global(18), 0), lambda m: lambda t4: bind((Fault() if (not (t4 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, nonneg(0)), lambda m: lambda published: (bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(19), 0), lambda m: lambda t5: bind((Fault() if (not is_null(t5)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t6: bind((Fault() if (not (t6 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))) if (not (from_allocator == nonneg(0))) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(19), 0), lambda m: lambda t7: bind((Fault() if (not is_null(t7)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t8: bind((Fault() if (not (t8 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))))))))))))) if is_null(obj) else (Done(m, obj) if is_null(obj) else bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, State(stored_flags)), lambda m: lambda _: bind(load_number(m, Global(18), 0), lambda m: lambda t9: bind((Fault() if (not (t9 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, nonneg(0)), lambda m: lambda published: (bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(19), 0), lambda m: lambda t10: bind((Fault() if (not is_null(t10)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t11: bind((Fault() if (not (t11 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))) if (not (from_allocator == nonneg(0))) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(19), 0), lambda m: lambda t12: bind((Fault() if (not is_null(t12)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t13: bind((Fault() if (not (t13 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj))))))))))))))))))))))))
+    return (Done(m, Null()) if ((size < nonneg(16)) or (type_tag == nonneg(35))) else bind(gate(h, m), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t1: bind((Fault() if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(17), 0), lambda m: lambda t2: bind((Fault() if (t2 == nonneg(0)) else Done(m, Tt())), lambda m: lambda _: bind(malloc(w, m, size), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda obj: (Done(m, obj) if is_null(obj) else bind(zero(m, obj, size), lambda m: lambda _: bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, State(flags)), lambda m: lambda _: bind(load_number(m, Global(18), 0), lambda m: lambda t4: bind((Fault() if (not (t4 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(19), 0), lambda m: lambda t5: bind((Fault() if (not is_null(t5)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t6: bind((Fault() if (not (t6 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))))))))))))))))))
 
 
 def ordinary_func_alloc(w: World, h: Host, m: Memory) -> Out[Ptr]:
