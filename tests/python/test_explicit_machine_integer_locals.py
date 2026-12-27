@@ -92,3 +92,20 @@ def test_machine_integer_augassign_and_locals_native_all_gc(
         + LOCAL_CHECKS + NATIVE_CHECKS,
         "MACHINE_ARITHMETIC_BOUNDARIES_OK",
     )
+
+
+COUNTING = """def count(limit: int) -> int:
+    index: int = 0
+    total: int = 0
+    while index < limit:
+        total += index * 2
+        index += 1
+    return total
+"""
+
+
+@pytest.mark.parametrize("prologue, boxes", [("__pcc_runtime_port__ = True\n", False), ("", True)])
+def test_an_int_of_a_runtime_port_is_counted_in_place_as_a_machine_integer(tmp_path, monkeypatch, prologue, boxes):
+    """``x += y`` there is the ``x = x + y`` it means. The int of an ordinary module can be of any size."""
+    body = _function(_pipeline_ir(tmp_path, monkeypatch, prologue + COUNTING), "count")
+    assert (re.search(r"\bcall ptr[^\n]*@py_int_", body) is not None) == boxes

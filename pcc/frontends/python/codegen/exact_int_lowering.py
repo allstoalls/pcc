@@ -175,8 +175,11 @@ def _collect_local_binding_types(stmts, out, hidden=frozenset()) -> None:
             continue
 
 
-def _collect_exact_int_assignment_candidates(stmts, out, box_iteration_ints: bool = True) -> None:
+def _collect_exact_int_assignment_candidates(
+    stmts, out, box_iteration_ints: bool = True, machine_ints: bool = False,
+) -> None:
     """Collect simple int-local writes without entering nested functions.
+    With ``machine_ints``, ``x += y`` is taken for the ``x = x + y`` it means.
 
     The result stays in source order so entry-slot allocation is deterministic
     across pcc0/pcc1/pcc2.  Control-flow joins are representation joins, not
@@ -210,7 +213,12 @@ def _collect_exact_int_assignment_candidates(stmts, out, box_iteration_ints: boo
                 # Once a name is written this way, use one object projection
                 # on every control-flow edge rather than trying to prove a
                 # range from the RHS alone.
-                out.append((stmt.target.ident, stmt.value, True))
+                value_expr = stmt.value
+                if machine_ints:
+                    value_expr = BinOp(
+                        span=stmt.span, ty=stmt.target.ty, op=stmt.op.rstrip("="), lhs=stmt.target, rhs=stmt.value,
+                    )
+                out.append((stmt.target.ident, value_expr, not machine_ints))
         elif isinstance(stmt, For) and box_iteration_ints:
             # Sequence elements already have the Python object projection.
             # A loop's inferred ``int`` target is no range proof: preserve
@@ -232,16 +240,16 @@ def _collect_exact_int_assignment_candidates(stmts, out, box_iteration_ints: boo
                         out.append((target.ident, stmt.iter, True))
 
         if isinstance(stmt, (If, While, For)):
-            _collect_exact_int_assignment_candidates(stmt.body, out, box_iteration_ints)
-            _collect_exact_int_assignment_candidates(stmt.else_body, out, box_iteration_ints)
+            _collect_exact_int_assignment_candidates(stmt.body, out, box_iteration_ints, machine_ints)
+            _collect_exact_int_assignment_candidates(stmt.else_body, out, box_iteration_ints, machine_ints)
         elif isinstance(stmt, Try):
-            _collect_exact_int_assignment_candidates(stmt.body, out, box_iteration_ints)
+            _collect_exact_int_assignment_candidates(stmt.body, out, box_iteration_ints, machine_ints)
             for handler in stmt.handlers:
-                _collect_exact_int_assignment_candidates(handler.body, out, box_iteration_ints)
-            _collect_exact_int_assignment_candidates(stmt.else_body, out, box_iteration_ints)
-            _collect_exact_int_assignment_candidates(stmt.finally_body, out, box_iteration_ints)
+                _collect_exact_int_assignment_candidates(handler.body, out, box_iteration_ints, machine_ints)
+            _collect_exact_int_assignment_candidates(stmt.else_body, out, box_iteration_ints, machine_ints)
+            _collect_exact_int_assignment_candidates(stmt.finally_body, out, box_iteration_ints, machine_ints)
         elif isinstance(stmt, With):
-            _collect_exact_int_assignment_candidates(stmt.body, out, box_iteration_ints)
+            _collect_exact_int_assignment_candidates(stmt.body, out, box_iteration_ints, machine_ints)
         elif isinstance(stmt, FuncDef):
             # A nested function owns a distinct local/representation analysis.
             continue
@@ -403,6 +411,8 @@ def forced_exact_int_local_names(
     _collect_exact_int_assignment_candidates(
         fd.body, candidates,
         fd.name not in host._bounded_int_abi_function_names,
+        # An int local of a runtime port is a machine integer.
+        not box_int_abi and getattr(host, "_runtime_port_module", False),
     )
     boxed_int_parameters = set()
     if box_int_abi:

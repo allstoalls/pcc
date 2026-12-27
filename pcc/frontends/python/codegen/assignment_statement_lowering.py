@@ -2488,7 +2488,11 @@ class AssignmentStatementLoweringMixin:
                 # holds a Python object, and the result need not be an int.
                 _emit_rooted_name_augassign(self, stmt, op_bare, stmt.target.ty)
                 return
-            if exact_int or isinstance(stmt.target.ty, (StrType, BytesType, ByteArrayType)):
+            # A machine integer of a runtime port, which the slot of a C
+            # argument can hold in fewer bits.
+            machine_int = (isinstance(stmt.target.ty, IntType) and stmt.target.ty.name == "int"
+                           and self._runtime_port_module and not self._int_exprs_are_boxed())
+            if exact_int or machine_int or isinstance(stmt.target.ty, (StrType, BytesType, ByteArrayType)):
                 # Reuse the exact Assign path so lhs pinning, RHS error
                 # cleanup, owned-result replacement, root barriers, and the
                 # local owned flag stay identical to ``x = x <op> rhs``.
