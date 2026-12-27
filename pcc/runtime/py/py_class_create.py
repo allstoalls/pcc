@@ -3266,6 +3266,11 @@ def py_obj_call_loaded_method_owned_roots(method_slot, receiver_slot, sources, c
             if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
                 return i64(-1)
             return i64(0)
+        # A class that a module or another class names, as `module.Class(...)`.
+        if ptr_is_null(receiver) != 0 and _is_class_object(load_ptr(method_slot, 0)) != 0:
+            direct: int = py_class_call_borrowed_roots(load_ptr(method_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
     args = stack_alloc(2 * C_POINTER_SIZE)
     memset(args, 0, 2 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_value_roots_map"), args)
