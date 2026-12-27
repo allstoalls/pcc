@@ -11,6 +11,7 @@ from pcc.extern import (
     c_abi_variadic_export,
     c_ptr,
     c_int32,
+    c_int64,
     c_void,
     extern,
 )
@@ -71,6 +72,7 @@ __pcc_freestanding__ = True
 
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
+pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 
 # Registry nodes are separate from the public 64-byte owned FILE layout:
 # next@0, stream@8. The lock protects registry traversal and stream lifetime,
@@ -600,6 +602,30 @@ def fputc(character: i64, stream) -> i64:
     byte = stack_alloc(1)
     store_i8(byte, 0, character)
     return character & 255 if fwrite(byte, 1, 1, stream) == 1 else -1
+
+
+@c_abi_typed_export("perror", "void", ("ptr",))
+def perror(prefix) -> None:
+    # Snapshot errno before resolving its message (Darwin may enter libSystem).
+    saved: i64 = pcc_errno_get()
+    message = stack_alloc(256)
+    text = message
+    if pcc_errno_message_into(saved, message, 256) != 0:
+        text = cstr("Unknown error")
+    pcc_errno_set(saved)
+    stream = load_ptr(global_addr("stderr"), 0)
+    if load_i8(target_sys_platform(), 0) == 100:
+        stream = load_ptr(global_addr("__stderrp"), 0)
+    if not ptr_is_null(prefix) and load_i8(prefix, 0) != 0:
+        if fputs(prefix, stream) < 0:
+            return
+        if fputs(cstr(": "), stream) < 0:
+            return
+    if fputs(text, stream) < 0:
+        return
+    if fputc(10, stream) < 0:
+        return
+    pcc_errno_set(saved)
 
 
 @c_abi_typed_export("putc", "i32", ("i32", "ptr"))

@@ -216,6 +216,53 @@ def test_vsprintf_body_borrows_variadic_cursor_and_terminates_output():
     assert model.ended == 0
 
 
+@pytest.mark.parametrize("platform,global_name", [("linux", "stderr"), ("darwin", "__stderrp")])
+def test_perror_body_snapshots_errno_and_uses_platform_stderr(platform, global_name):
+    model = BodyModel()
+    out = []
+    stream = 1234
+    names = []
+    model.errno = 2
+
+    def message_into(code, buffer, capacity):
+        assert code == 2 and capacity == 256
+        model.errno = 9  # A provider is allowed to change ambient errno.
+        for offset, byte in enumerate(b"No such file or directory\0"):
+            model.store_byte(buffer, offset, byte)
+        return 0
+
+    def fputs(pointer, actual):
+        assert actual == stream and model.errno == 2
+        while model.memory[pointer]:
+            out.append(model.memory[pointer])
+            pointer += 1
+        return 0
+
+    def fputc(byte, actual):
+        assert actual == stream
+        out.append(byte)
+        return byte
+
+    model.ns.update(
+        pcc_errno_get=lambda: model.errno, pcc_errno_message_into=message_into,
+        target_sys_platform=lambda: model.bytes(platform.encode() + b"\0"),
+        global_addr=lambda name: names.append(name) or name,
+        load_ptr=lambda name, offset: stream, fputs=fputs, fputc=fputc,
+    )
+    for prefix in (model.bytes(b"open\0"), model.bytes(b"\0"), 0):
+        assert model.ns["perror"](prefix) is None
+        assert model.errno == 2
+    assert names[-1] == global_name
+    assert bytes(out) == (b"open: No such file or directory\n"
+                          b"No such file or directory\nNo such file or directory\n")
+    def fail(pointer, actual):
+        model.errno = 28
+        return -1
+    model.ns["fputs"] = fail
+    model.ns["perror"](0)
+    assert model.errno == 28
+
+
 def test_missing_exports_have_exact_emitted_c_abi(tmp_path):
     memory = runtime_ir(MEMORY_SOURCE, tmp_path / "memory.ll").read_text()
     stdio = runtime_ir(STDIO_SOURCE, tmp_path / "stdio.ll").read_text()
@@ -225,6 +272,7 @@ def test_missing_exports_have_exact_emitted_c_abi(tmp_path):
         "fgets": (stdio, "ptr", ["ptr", "i32", "ptr"]),
         "sprintf": (stdio, "i32", ["ptr", "ptr", "..."]),
         "vsprintf": (stdio, "i32", ["ptr", "ptr", "ptr"]),
+        "perror": (stdio, "void", ["ptr"]),
     }
     for symbol, (text, result, arguments) in signatures.items():
         match = re.search(r"^define\s+(?:external\s+)?" + result + r"\s+@\"?" + symbol + r"\"?\(([^\n]*)\)", text, re.M)
@@ -292,3 +340,39 @@ int main(int argc, char **argv) {
     link_c_harness(source, output, defines=())
     result = subprocess.run([str(output), str(tmp_path / "payload.bin")], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.integration
+def test_perror_owned_stderr_and_errno(tmp_path):
+    source = tmp_path / "perror.c"
+    output = tmp_path / "perror"
+    source.write_text(r"""
+#include <stdio.h>
+#include <errno.h>
+int main(void) {
+    errno = ENOENT;
+    perror("open");
+    if (errno != ENOENT) return 1;
+    perror("");
+    if (errno != ENOENT) return 2;
+    perror(NULL);
+    if (errno != ENOENT) return 3;
+    errno = 7777;
+    perror("unknown");
+    if (errno != 7777) return 4;
+    return 0;
+}
+""")
+    link_c_harness(source, output, defines=())
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    if __import__("sys").platform == "linux":
+        assert result.stderr == ("open: No such file or directory\n"
+                                 "No such file or directory\nNo such file or directory\n"
+                                 "unknown: Unknown error 7777\n")
+    else:
+        lines = result.stderr.splitlines()
+        assert len(lines) == 4
+        assert lines[0] == "open: " + lines[1] and lines[1] == lines[2]
+        assert lines[3].startswith("unknown: ") and "7777" in lines[3]
