@@ -133,6 +133,23 @@ CUSTOM_CASES = (
         """,
     ),
     LanguageCase(
+        "search_in_displays",
+        """
+        NAMES = ("x", "y")
+
+        def searched(value, *more):
+            return (value in {"a", "b"}, value not in {1, 2, 3}, value in {*NAMES, "z"}, value in ("a", None),
+                    value in [*more, "y"], value in {**{"a": 1}, "b": 2})
+
+        for value in ("a", "b", "x", "z", 1, 2.0, True, None, (1,), 2 ** 70):
+            print(searched(value), searched(value, "a", value))
+        try:
+            [] in {"a", "b"}
+        except TypeError as error:
+            print(type(error).__name__)
+        """,
+    ),
+    LanguageCase(
         "import_and_reflection",
         """
         import json

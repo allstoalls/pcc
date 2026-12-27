@@ -670,7 +670,11 @@ def exercise(value):
         alias.append(42)
     print(items is alias, items[0] + items[1])
 
+def searched(value):
+    return value in {"a", "b"}, value not in ("a", "c"), value in ["b", 1]
+
 exercise(2 ** 80)
+print(searched("b"), searched(1))
 """
 
 
