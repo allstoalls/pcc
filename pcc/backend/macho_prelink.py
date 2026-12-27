@@ -380,7 +380,7 @@ def _mark_uses(view, sections, symbol_count: int) -> bytes:
                 end: i64 = i64(base + len(rows))
                 stopped: i64 = _mark_native_row_symbols(
                     rows, i64(base), end, i64(ptr_to_int(flags)), i64(symbol_count),
-                    i64(branch), i64(got_page), i64(got_offset),
+                    i64(branch), i64(got_page), i64(got_offset), i64(0),
                 )
                 _require(stopped == end, "relocation outside the symbol table")
             result = _py_bytes_new(flags, symbol_count)

@@ -114,6 +114,7 @@ _VENEER_SIZE = 12  # adrp x16, page ; add x16, x16, pageoff ; br x16
 # the nearest island, so it must stay under the +-128 MiB branch reach
 # with room for the island tables themselves.
 _VENEER_ISLAND_SPAN = 96 * 1024 * 1024
+_BRANCH_REACH = 1 << 27
 _MIN_CHAINED_FIXUPS_VERSION = (12, 0)
 _COMPACT_RELOCATION = struct.Struct("<IIBBBB")
 _PROVEN_INPUT_LOAD_COMMANDS = frozenset({
@@ -1160,7 +1161,7 @@ def link_prepared_executable(
 
 def _mark_native_row_symbols(
     rows: bytes, cursor: i64, end: i64, flags: i64, symbol_count: i64,
-    branch: i64, got_page: i64, got_offset: i64,
+    branch: i64, got_page: i64, got_offset: i64, tallies: i64,
 ) -> i64:
     """Record how rows use each symbol: 1 referenced, 2 stub or GOT, 4 called.
 
@@ -1175,6 +1176,10 @@ def _mark_native_row_symbols(
             seen: i64 = cast(i64, load_i8(int_to_ptr(flags), index)) | 1
             if kind == branch:
                 seen |= 6
+                if tallies != 0:
+                    # One word per validated symbol index. nreloc is u32.
+                    old: i64 = cast(i64, load_i64(int_to_ptr(tallies), index * 8))
+                    store_i64(int_to_ptr(tallies), index * 8, old + 1)
             elif kind == got_page or kind == got_offset:
                 seen |= 2
             store_i8(int_to_ptr(flags), index, seen)
@@ -1190,7 +1195,8 @@ def _next_native_flag(flags: i64, index: i64, count: i64) -> i64:
     return count
 
 
-def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches) -> None:
+def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches,
+                          symbols=None, counts=None) -> None:
     """Scan complete compact rows directly without constructing row indices.
 
     Many rows name one symbol, so the scan only marks symbols; each marked
@@ -1202,7 +1208,12 @@ def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches
     flags = calloc(count + 1, 1)
     if ptr_is_null(flags):
         raise MemoryError("relocation symbol flags allocation failed")
+    tallies = null()
     try:
+        if counts is not None:
+            tallies = calloc(count + 1, 8)
+            if ptr_is_null(tallies):
+                raise MemoryError("branch count allocation failed")
         base: int = abi_constant("object.bytes.data_offset")
         end: i64 = i64(base + len(rows))
         flags_word: i64 = i64(ptr_to_int(flags))
@@ -1210,7 +1221,7 @@ def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches
         stopped: i64 = _mark_native_row_symbols(
             rows, i64(base), end, flags_word, total,
             i64(spec.ARM64_RELOC_BRANCH26), i64(spec.ARM64_RELOC_GOT_LOAD_PAGE21),
-            i64(spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12),
+            i64(spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12), i64(ptr_to_int(tallies)),
         )
         if stopped != end:
             raise LinkError("relocation names a symbol outside the merged object")
@@ -1224,8 +1235,12 @@ def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches
                     code.add(name)
             if seen & 4:
                 branches.add(name)
+                if counts is not None:
+                    counts[symbols[index]["n_sect"]] += load_i64(tallies, index * 8)
             index = _next_native_flag(flags_word, index + 1, total)
     finally:
+        if not ptr_is_null(tallies):
+            free(tallies)
         free(flags)
 
 
@@ -1381,19 +1396,131 @@ def _veneer_island_count(payload: int, table: int) -> int:
     return count
 
 
-def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
-                  *, frameworks: bool, exports: bool) -> _ImageLayout:
-    """Assign each output section its file offset and address."""
-    code_imports = len(stubs.data) > 0
-    veneer_island_count = len(veneer_islands)
-    # Load-command size is needed before addresses; compute it by counting.
-    sizeofcmds, ncmds = _command_space(
-        len(text_out) + (1 if code_imports else 0) + veneer_island_count,
-        1 if code_imports else 0, len(data_out), len(debug_out),
-        frameworks=frameworks, exports=exports,
-    )
+def _branch_matrix(sections):
+    """Count branch sites only for large, contiguous numbered code chunks.
 
-    cursor = spec.MACH_HEADER_64.size + sizeofcmds
+    Indexed by original section ordinal. A zero target denotes an import.
+    A zero source row is unused. Mach-O n_sect is one byte.
+    """
+    span = chunks = 0
+    if len(sections) > 255:
+        return []
+    for sec in sections:
+        if sec["segname_str"] != "__TEXT":
+            continue
+        name = "__text" if not chunks else "__text" + str(chunks)
+        if (sec["sectname_str"] != name or not sec["flags"] & spec.S_ATTR_PURE_INSTRUCTIONS
+                or not sec["size"] or sec["size"] % 4):
+            return []
+        chunks += 1
+        span += sec["size"]
+    if chunks < 3 or span < _BRANCH_REACH:
+        return []
+    width = len(sections) + 1
+    return [[0] * width for _ in range(width)]
+
+
+def _cross_chunk_branches(sections, matrix):
+    if not matrix:
+        return []
+    names = ["__stubs"] + [
+        s["sectname_str"] if s["segname_str"] == "__TEXT" else "" for s in sections
+    ]
+    edges = []
+    for source, row in enumerate(matrix):
+        for target, count in enumerate(row):
+            if count and source != target:
+                if not names[source] or not names[target]:
+                    return []
+                edges.append((names[source], names[target], count))
+    return edges
+
+
+def _branch_bounds(placed, edges, reach):
+    """Lower and upper bounds on sites needing an island.
+
+    Use the entire extent of both sections, including their end points.
+    BRANCH26 takes a signed aligned displacement in [-reach, reach).
+    The validated branch relocations have no address addend.
+    """
+    bounds = {s.sectname: (s.addr, s.addr + len(s.data)) for s in placed}
+    lower = upper = 0
+    for origin, target, count in edges:
+        start, end = bounds[origin]
+        first, last = bounds[target]
+        if end + reach <= first or last + reach < start:
+            lower += count
+        if start + reach <= last or first + reach < end:
+            upper += count
+    return lower, upper
+
+
+def _center_shared_chunk(code, edges):
+    incoming = {}
+    for _source, target, count in edges:
+        incoming[target] = incoming.get(target, 0) + count
+    # Keep the original __text anchor. Only numbered chunks can move.
+    weight = 0
+    shared = None
+    for chunk in code[1:]:
+        count = incoming.get(chunk.sectname, 0)
+        if count > weight:
+            weight = count
+            shared = chunk
+    if shared is None:
+        return code
+    others = [s for s in code if s is not shared]
+    remaining = sum(len(s.data) for s in others)
+    best = remaining
+    index = 0
+    prefix = 0
+    for i, chunk in enumerate(others):
+        prefix += len(chunk.data)
+        distance = abs(2 * prefix - remaining)
+        if distance < best:
+            best = distance
+            index = i + 1
+    if not index or code[index] is shared:
+        return code
+    return others[:index] + [shared] + others[index:]
+
+
+def _islands_cover(placed, reach):
+    """Every site must reach every slot in at least one nearby island."""
+    if not placed or placed[0].sectname != "__veneers":
+        return False
+    through = placed[0].addr
+    for section in placed:
+        if section.sectname == "__veneers":
+            # Until this island's last slot is in positive reach, rely
+            # on the preceding island. Its first slot sets the far edge.
+            last_slot = section.addr + len(section.data) - _VENEER_SIZE
+            if last_slot >= through + reach:
+                return False
+            through = section.addr + reach
+    return placed[-1].addr + len(placed[-1].data) <= through
+
+
+def _place_reachable_text(code, stubs, islands, start, edges):
+    original, end = _place_text(code, stubs, islands, start)
+    if not edges:
+        return original, end
+    minimum, _ = _branch_bounds(original, edges, _BRANCH_REACH)
+    if not minimum:
+        return original, end
+    candidate = _center_shared_chunk(code, edges)
+    if candidate is code:
+        return original, end
+    placed, stop = _place_text(candidate, stubs, islands, start)
+    _, maximum = _branch_bounds(placed, edges, _BRANCH_REACH)
+    if stop == end and maximum < minimum and _islands_cover(placed, _BRANCH_REACH):
+        return placed, stop
+    # The same output records hold file offsets and virtual addresses.
+    # Restore both if any uncertainty prevented selecting the new order.
+    return _place_text(code, stubs, islands, start)
+
+
+def _place_text(text_out, stubs, veneer_islands, cursor):
     # Island 0 leads __TEXT; the rest are inserted once the bytes since the
     # previous island reach the span, so no point is further than one span
     # from an island.
@@ -1402,7 +1529,7 @@ def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
     if _remaining_islands:
         text_sections.append(_remaining_islands.pop(0))
     _since_island = 0
-    for _out in list(text_out) + ([stubs] if code_imports else []):
+    for _out in list(text_out) + ([stubs] if len(stubs.data) else []):
         if _remaining_islands and _since_island >= _VENEER_ISLAND_SPAN:
             text_sections.append(_remaining_islands.pop(0))
             _since_island = 0
@@ -1414,6 +1541,25 @@ def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
         out.fileoff = cursor
         out.addr = TEXT_BASE + cursor
         cursor += len(out.data)
+    return text_sections, cursor
+
+
+def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
+                  *, frameworks: bool, exports: bool, branches=()) -> _ImageLayout:
+    """Assign each output section its file offset and address."""
+    code_imports = len(stubs.data) > 0
+    veneer_island_count = len(veneer_islands)
+    # Load-command size is needed before addresses; compute it by counting.
+    sizeofcmds, ncmds = _command_space(
+        len(text_out) + (1 if code_imports else 0) + veneer_island_count,
+        1 if code_imports else 0, len(data_out), len(debug_out),
+        frameworks=frameworks, exports=exports,
+    )
+
+    cursor = spec.MACH_HEADER_64.size + sizeofcmds
+    text_sections, cursor = _place_reachable_text(
+        text_out, stubs, veneer_islands, cursor, branches,
+    )
     text_filesize = _align(cursor, PAGE)
     # AArch64 b/bl reach is +-128 MiB.  A single thunk island can only serve
     # call sites within that of itself, so once __text passes the reach the
@@ -1422,7 +1568,7 @@ def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
     # -- before any of that work -- so a build that cannot fit says so up
     # front instead of after the whole codegen phase.
     _text_span = cursor - (spec.MACH_HEADER_64.size + sizeofcmds)
-    _reach = 1 << 27
+    _reach = _BRANCH_REACH
     _margin = _reach - _text_span
     if _text_span_report_wanted(os.environ.get("PCC_LINK_REPORT_TEXT_SPAN"), _margin):
         sys.stderr.write(
@@ -1828,8 +1974,9 @@ def _prepare_executable_image(
     branch_kind = spec.ARM64_RELOC_BRANCH26
     got_page = spec.ARM64_RELOC_GOT_LOAD_PAGE21
     got_offset = spec.ARM64_RELOC_GOT_LOAD_PAGEOFF12
-    for sec in sections:
-        # Reference classification is set-based and does not depend on address order.
+    branch_matrix = _branch_matrix(sections)
+    for ordinal, sec in enumerate(sections, start=1):
+        counts = branch_matrix[ordinal] if branch_matrix else None
         rows = relocations = row_window = row_error = None
         try:
             if source_view:
@@ -1853,7 +2000,7 @@ def _prepare_executable_image(
                     if _NATIVE_PATCH_WORDS and type(rows) is bytes:
                         _classify_native_rows(
                             rows, names_all, imports_set, relocated_imports,
-                            code_imports_set, branch_targets_set,
+                            code_imports_set, branch_targets_set, symbols, counts,
                         )
                         continue
                     relocations = range(count)
@@ -1889,6 +2036,8 @@ def _prepare_executable_image(
                     # exist, and sizing the island from the candidates avoids a
                     # second layout pass (an unused slot is 12 zero bytes).
                     branch_targets_set.add(nm)
+                    if counts is not None:
+                        counts[symbols[reloc_symbolnum]["n_sect"]] += 1
         except BaseException:
             import sys as execution_runtime
             if execution_runtime.implementation.name == "cpython":
@@ -1915,6 +2064,8 @@ def _prepare_executable_image(
                                 row_window.__exit__(*row_error)
                         finally:
                             row_window = row_error = None
+    cross_chunk = _cross_chunk_branches(sections, branch_matrix)
+    branch_matrix = counts = None
     branch_targets = sorted(branch_targets_set)
     veneer_index = {name: i for i, name in enumerate(branch_targets)}
     unreferenced_imports = sorted(set(imports) - relocated_imports)
@@ -2101,7 +2252,7 @@ def _prepare_executable_image(
 
     layout = _layout_image(
         text_out, data_out, debug_out, stubs, got, veneer_islands,
-        frameworks=bool(accelerate_symbols), exports=bool(export_symbols),
+        frameworks=bool(accelerate_symbols), exports=bool(export_symbols), branches=cross_chunk,
     )
     text_sections = layout.text_sections
     text_filesize = layout.text_filesize

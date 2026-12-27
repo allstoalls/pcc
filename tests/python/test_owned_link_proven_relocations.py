@@ -597,6 +597,10 @@ def main():
     branches = set()
     _classify_native_rows(rows, names, set(stubs), relocated, code, branches)
     print(sorted(relocated), sorted(code), sorted(branches))
+    symbols = [{"n_sect": i % 7} for i in range(len(names))]
+    counts = [0] * 7
+    _classify_native_rows(rows, names, set(stubs), relocated, code, branches, symbols, counts)
+    print(counts)
     try:
         _classify_native_rows(rows, names[:3], set(stubs), relocated, code, branches)
     except LinkError as error:
@@ -726,6 +730,8 @@ def test_native_text_patches_match_the_host_pass(tmp_path, pcc_runtime_archive, 
         " ".join((str(referenced),
                   str(sorted(name for name in referenced if used[name] & {2, 5, 6})),
                   str(sorted(name for name in used if 2 in used[name])))),
+        str([sum(1 for _, symbol, shape in packed if shape >> 24 == 2 and symbol % 7 == i)
+             for i in range(7)]),
         "relocation names a symbol outside the merged object",
         "True", str(sites), struct.pack("<4q", *fields).hex(),
         *["False"] * 6, "3 True", nlist.hex(), str(in_order),
