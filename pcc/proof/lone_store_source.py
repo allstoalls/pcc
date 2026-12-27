@@ -8,7 +8,8 @@ slot:
 
 ``same``: it has the value already; ``header``: the value is neither NULL nor an
 immediate; ``ordinary``: its type is one that is counted here; ``lasting``: it is
-immortal; ``dead``: its count is negative; ``old_header``, ``old_ordinary`` and
+immortal; ``dead``: its count is negative; ``owned``: the caller says that
+the slot owns what it had; ``old_header``, ``old_ordinary`` and
 ``old_lasting``: the same of what the slot had; ``others``: that has more than
 one reference.
 
@@ -105,6 +106,11 @@ def store_root_alone(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, de
 def clear_root(old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:
     """``pcc_gc_clear_root``."""
     return Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []))
+
+
+def clear_owned_root(owned: Bool, old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:
+    """``pcc_gc_clear_owned_root``."""
+    return Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []) if owned else [])
 
 
 def store_root(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bool, old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:

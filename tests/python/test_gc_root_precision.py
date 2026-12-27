@@ -409,11 +409,10 @@ def test_owned_object_roots_are_left_on_function_error_exit(tmp_path):
     body = _function_body(ir_text, "make_value")
     slot = _frame_root(body, "xs.addr")
     err_exit = body[body.index("err.exit:"):]
-    active = re.search(r"(%[\w.]+) = select i1 [^\n]*ptr " + re.escape(slot) + r", ptr %err\.empty\.owner", err_exit)
-    assert active is not None, err_exit
-    cleared = err_exit.index(f"@pcc_gc_store_root(ptr {active[1]}, ptr null)")
+    cleared = re.search(r"@pcc_gc_clear_owned_root\(ptr " + re.escape(slot) + r", i64 (%[\w.]+)\)", err_exit)
+    assert cleared is not None and f"{cleared[1]} = zext i1 " in err_exit, err_exit
     left = re.search(r"@pcc_gc_frame_leave\w*\(ptr " + re.escape(slot) + r"\)", err_exit)
-    assert left is not None and cleared < left.start() < err_exit.index("ret ptr null"), err_exit
+    assert left is not None and cleared.start() < left.start() < err_exit.index("ret ptr null"), err_exit
 
 
 def _assert_inner_concat_is_rooted_across_outer(body: str) -> None:

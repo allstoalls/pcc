@@ -54,6 +54,9 @@ def test_the_proof_checks_with_the_translation():
     (OBJ, "_let_go_alone", "    _py_decref_checked_tail(old)", "    return"),
     (OBJ, "pcc_gc_clear_root", "        _let_go_alone(old)\n", ""),
     (OBJ, "pcc_gc_clear_root", "    _pcc_gc_store_root_counted(slot, null())", "    store_ptr(slot, 0, null())"),
+    # A borrowed value would be let go of, or an owned one stay.
+    (OBJ, "pcc_gc_clear_owned_root", "    if owned != 0:\n        pcc_gc_clear_root(slot)", "    pcc_gc_clear_root(slot)"),
+    (OBJ, "pcc_gc_clear_owned_root", "if owned != 0:", "if owned == 0:"),
     # An immortal object would lose counts.
     (OBJ, "_let_go_alone", "        if (load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:\n            return\n", ""),
     # A type that py_incref looks at would only be counted, a dying object too.

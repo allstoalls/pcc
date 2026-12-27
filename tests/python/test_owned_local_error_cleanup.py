@@ -185,12 +185,11 @@ def test_owned_error_real_ir_releases_before_all_root_leaves(tmp_path, monkeypat
         entry=re.search(r"^err.exit:\n(.*?)(?=^[\w.]+:|\Z)",body,re.M|re.S)
         finish=re.search(r"^err.finish:\n(.*?)(?=^[\w.]+:|\Z)",body,re.M|re.S)
         assert entry is not None and finish is not None,(name,body)
-        assert ".err.active.slot" in entry.group(1),(name,entry.group(1))
-        assert "@pcc_gc_store_root" in entry.group(1),(name,entry.group(1))
+        assert "@pcc_gc_clear_owned_root" in entry.group(1),(name,entry.group(1))
         assert "@pcc_gc_frame_leave" not in entry.group(1)
         assert "br label %err.finish" in entry.group(1)
         assert "@pcc_gc_frame_leave" in finish.group(1)
-        assert "@pcc_gc_store_root" not in finish.group(1)
+        assert "@pcc_gc_store_root" not in finish.group(1) and "@pcc_gc_clear_owned_root" not in finish.group(1)
         assert "strict.nolib.stub" not in body
 
 @pytest.fixture

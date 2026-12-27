@@ -21,7 +21,7 @@ from .self_backend_value_arena import CompilerInt4
 # argument that is not plainly of its parameter's type.
 _COLD_CALLS = (
     "pcc_gc_safepoint", "pcc_thread_safepoint", "pcc_thread_safepoint_gate", "pcc_platform_abort", "py_current_exception",
-    "py_param_annotation_check",
+    "py_param_annotation_check", "pcc_gc_clear_owned_root",
 )
 _COLD_CALL_PREFIXES = ("py_raise", "py_exc_append_", "py_exc_new", "py_cleanup_")
 
@@ -43,7 +43,8 @@ def _calls_the_unlikely(kernel, block) -> bool:
 # What a function calls to let go of what it holds and to name the place that an
 # error passed, and to raise one.
 _ENDING_CALLS = (
-    "py_recursion_leave", "py_decref", "pcc_gc_clear_root", "pcc_gc_release", "pcc_gc_release_known",
+    "py_recursion_leave", "py_decref", "pcc_gc_clear_root", "pcc_gc_clear_owned_root", "pcc_gc_release",
+    "pcc_gc_release_known",
     "py_current_exception", "py_tls_exc_swap_slot", "py_err_occurred", "py_clear_exception", "py_raise",
     "py_exc_append_current_frame", "py_exc_append_frame_carets",
 )

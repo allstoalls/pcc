@@ -335,6 +335,13 @@ RUNTIME_ABI_ARROWS: dict[str, RuntimeArrow] = {
         (RuntimeEffect.WRITE_BARRIER, RuntimeEffect.RELEASE),
         "Store NULL into a root slot, as pcc_gc_store_root does.",
     ),
+    "pcc_gc_clear_owned_root": _arrow(
+        "pcc_gc_clear_owned_root",
+        (RuntimeResource.ROOT_SLOT,),
+        (RuntimeResource.ROOT_SLOT,),
+        (RuntimeEffect.WRITE_BARRIER, RuntimeEffect.RELEASE),
+        "Store NULL into a root slot whose flag says that it owns its object.",
+    ),
     "pcc_gc_store_root_known": _arrow(
         "pcc_gc_store_root_known",
         (RuntimeResource.ROOT_SLOT,),

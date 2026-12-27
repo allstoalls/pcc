@@ -1047,6 +1047,14 @@ def pcc_gc_clear_root(slot) -> None:
     _pcc_gc_store_root_counted(slot, null())
 
 
+@c_abi_export("pcc_gc_clear_owned_root")
+def pcc_gc_clear_owned_root(slot, owned: int) -> None:
+    """``pcc_gc_clear_root(slot)`` if ``owned`` is not 0: what the way out of a
+    function after an error does with each name, which may have a borrowed value."""
+    if owned != 0:
+        pcc_gc_clear_root(slot)
+
+
 def _pcc_gc_store_root_counted(slot, value) -> None:
     if _gc0_owner_fast_path() != 0:
         # The new and old owners take their atomic fast paths here; any other

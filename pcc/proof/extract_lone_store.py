@@ -82,6 +82,15 @@ def cleared(functions):
                 quiet=("old = load_ptr(slot, 0)", *reads), into=(LET_GO,))
 
 
+def cleared_if_owned(functions):
+    """``pcc_gc_clear_owned_root``, which clears the root only where the name owns its value."""
+    asks, happens, reads = let_go("old")
+    return Ways(functions, {
+        "owned != 0": "owned", **{f"pcc_gc_clear_root: {question}": answer for question, answer in {
+            "ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True}.items()}, **asks,
+    }, {"store_ptr(slot, 0, null())": "Store()", **happens}, quiet=("old = load_ptr(slot, 0)", *reads), into=("pcc_gc_clear_root", LET_GO))
+
+
 #: The short ways of ``py_decref`` and ``py_incref``.
 SHORT_DROP = """
 if pcc_gc_counts_alone() != 0:
@@ -277,6 +286,7 @@ def translate(root=RUNTIME):
         add(short(objects, function), function, {"None": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` up to where the long way begins.", SLOT_QUESTIONS)
         if title == "store_root":
             add(cleared(objects), "pcc_gc_clear_root", {"None": "True"}, "clear_root", "``pcc_gc_clear_root``.", SLOT_QUESTIONS)
+            add(cleared_if_owned(objects), "pcc_gc_clear_owned_root", {"None": "True"}, "clear_owned_root", "``pcc_gc_clear_owned_root``.", ("owned", *SLOT_QUESTIONS))
             objects = {**objects, function: ended_with(objects[function], objects["_pcc_gc_store_root_counted"])}
         add(whole(objects, function, statement, old, counted), function, {"None": "True"}, title, f"``{function}`` from there.", SLOT_QUESTIONS)
     for title, function, (alone, long) in (("drop", "py_decref", drops(objects)), ("count", "py_incref", counts(objects))):
@@ -304,7 +314,8 @@ slot:
 
 ``same``: it has the value already; ``header``: the value is neither NULL nor an
 immediate; ``ordinary``: its type is one that is counted here; ``lasting``: it is
-immortal; ``dead``: its count is negative; ``old_header``, ``old_ordinary`` and
+immortal; ``dead``: its count is negative; ``owned``: the caller says that
+the slot owns what it had; ``old_header``, ``old_ordinary`` and
 ``old_lasting``: the same of what the slot had; ``others``: that has more than
 one reference.
 

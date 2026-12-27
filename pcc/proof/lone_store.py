@@ -20,7 +20,7 @@ process has one thread while it runs one is ``sole_thread.py``.
 from __future__ import annotations
 
 from pcc.proof.lone_store_source import (
-    Event, Mark, Note, assign, assign_alone, clear_root, count, count_alone, drop, drop_alone, note, set_named, set_named_alone, store_field, store_field_alone, store_root, store_root_alone,
+    Event, Mark, Note, assign, assign_alone, clear_owned_root, clear_root, count, count_alone, drop, drop_alone, note, set_named, set_named_alone, store_field, store_field_alone, store_root, store_root_alone,
 )
 from pcc.proof.orders import not_both
 from pcc.proof.prelude import And, Both, Eq, Refl
@@ -106,6 +106,18 @@ def cleared_as_before(ordinary: Bool, lasting: Bool, dead: Bool, old_header: Boo
         case (True, True, False, True):
             return Refl()
         case (True, True, False, False):
+            return Refl()
+
+
+def cleared_if_owned(owned: Bool, old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> Eq[
+    clear_owned_root(owned, old_header, old_ordinary, old_lasting, others),
+    clear_root(old_header, old_ordinary, old_lasting, others) if owned else Both(True, []),
+]:
+    """``pcc_gc_clear_owned_root`` clears the root, or does nothing to a borrowed value."""
+    match owned:
+        case True:
+            return Refl()
+        case False:
             return Refl()
 
 

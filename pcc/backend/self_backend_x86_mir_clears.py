@@ -2,24 +2,28 @@ from __future__ import annotations
 
 """Clearing several words of a frame at once.
 
-A function starts with its roots empty and empties again what an error leaves
-behind, one word after another. Two words that lie side by side take one store
-of a vector register, in under a third of the bytes. The functions selected here
-hold nothing in a vector register, so ``xmm0`` is free in all of them, and no
-stop reads one.
+A function starts with its roots and flags empty and empties again what an
+error leaves behind, one word after another. What lies side by side takes one
+store of a vector register, in under a third of the bytes. The functions
+selected here hold nothing in a vector register, so ``xmm0`` is free in all of
+them, and no stop reads one.
 """
 
-_BEFORE = "  mov QWORD PTR [rbp - "
+from .self_backend_value_arena import CompilerInt2
+
+_WIDTHS = (("QWORD PTR [rbp - ", 8), ("BYTE PTR [rbp - ", 1), ("DWORD PTR [rbp - ", 4))
 _AFTER = "], 0"
-_WORD = 8
 
 
-def _cleared_word(line: str) -> int:
-    """How far below the frame pointer the word is that ``line`` clears, or 0."""
-    if not line.startswith(_BEFORE) or not line.endswith(_AFTER):
-        return 0
-    digits = line[len(_BEFORE):len(line) - len(_AFTER)]
-    return int(digits) if digits.isdecimal() else 0
+def _cleared_bytes(line: str) -> CompilerInt2:
+    """How far below the frame pointer the bytes begin that ``line`` clears, and how many; or no bytes."""
+    if line.startswith("  mov ") and line.endswith(_AFTER):
+        for before, width in _WIDTHS:
+            if line.startswith(before, 6):
+                digits = line[6 + len(before):len(line) - len(_AFTER)]
+                if digits.isdecimal():
+                    return CompilerInt2(int(digits), width)
+    return CompilerInt2(0, 0)
 
 
 def _clears_register(line: str) -> bool:
@@ -39,53 +43,68 @@ def cleared_at_once(lines: list[str]) -> list[str]:
     count = len(lines)
     while index < count:
         line = lines[index]
-        place = _cleared_word(line)
-        if place == 0:
+        cleared: CompilerInt2 = _cleared_bytes(line)
+        if cleared.second == 0:
             out.append(line)
             index += 1
             continue
-        places = [place]
+        places = [cleared.first]
+        ends = {cleared.first: cleared.first - cleared.second}
         registers: list[str] = []
         end = index + 1
         while end < count:
-            place = _cleared_word(lines[end])
-            if place != 0:
-                places.append(place)
+            cleared = _cleared_bytes(lines[end])
+            if cleared.second != 0:
+                rest = cleared.first - cleared.second
+                if cleared.first not in ends:
+                    places.append(cleared.first)
+                    ends[cleared.first] = rest
+                elif rest < ends[cleared.first]:
+                    ends[cleared.first] = rest
             elif _clears_register(lines[end]):
                 registers.append(lines[end])
             else:
                 break
             end += 1
         out.extend(registers)
-        if len(places) == 1:
+        if end - index - len(registers) == 1:
             out.append(line)
         else:
-            out.extend(_stores(places))
+            _store_zeros(out, places, ends)
         index = end
     return out
 
 
-def _stores(places: list[int]) -> list[str]:
-    """The stores that clear the words at ``places``, from the lowest address."""
+def _store_zeros(out: list[str], places: list[int], ends: dict[int, int]) -> None:
+    """Clear the bytes from each of ``places`` up to its end, from the lowest address."""
     places.sort(reverse=True)
-    stores: list[str] = ["  xorps xmm0, xmm0"]
+    stores: list[str] = []
+    vector = False
     index = 0
     count = len(places)
     while index < count:
         place = places[index]
-        following = index + 1
-        while following < count and places[following] == places[following - 1] - _WORD:
-            following += 1
-        words = following - index
-        if words == 1:
-            stores.append(f"  movlps QWORD PTR [rbp - {place}], xmm0")
-        else:
-            while words > 1:
-                stores.append(f"  movups XMMWORD PTR [rbp - {place}], xmm0")
-                place -= 2 * _WORD
-                words -= 2
-            if words == 1:
-                # The last word together with the one before it, once more.
-                stores.append(f"  movups XMMWORD PTR [rbp - {place + _WORD}], xmm0")
-        index = following
-    return stores
+        end = ends[place]
+        index += 1
+        while index < count and places[index] >= end:
+            if ends[places[index]] < end:
+                end = ends[places[index]]
+            index += 1
+        size = place - end
+        if size < 4:
+            while place > end:
+                stores.append(f"  mov BYTE PTR [rbp - {place}], 0")
+                place -= 1
+            continue
+        vector = True
+        width = 16 if size >= 16 else 8 if size >= 8 else 4
+        store = "movups XMMWORD" if width == 16 else "movlps QWORD" if width == 8 else "movss DWORD"
+        while place - end >= width:
+            stores.append(f"  {store} PTR [rbp - {place}], xmm0")
+            place -= width
+        if place > end:
+            # What is left, together with some before it once more.
+            stores.append(f"  {store} PTR [rbp - {end + width}], xmm0")
+    if vector:
+        out.append("  xorps xmm0, xmm0")
+    out.extend(stores)

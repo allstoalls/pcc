@@ -70,6 +70,7 @@ def _runtime_signatures_part_0():
     "pcc_gc_store_ptr": (_VOID, [_PYOBJ, _PTR, _PYOBJ], False),
     "pcc_gc_store_root": (_VOID, [_PTR, _PYOBJ], False),
     "pcc_gc_clear_root": (_VOID, [_PTR], False),
+    "pcc_gc_clear_owned_root": (_VOID, [_PTR, _I64], False),
     "pcc_gc_note_write_barrier": (_VOID, [_PYOBJ, _PYOBJ], False),
     "pcc_gc_note_slot_write_barrier": (_VOID, [_PYOBJ, _PTR, _PYOBJ], False),
     "pcc_gc_scheduler_root_register_handle": (_PTR, [_PTR], False),

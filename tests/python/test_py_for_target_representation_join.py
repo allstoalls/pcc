@@ -49,25 +49,18 @@ def _function_body(ir_text: str, suffix: str) -> str:
 
 def _assert_owned_error_slot_clear(body: str, name: str) -> None:
     # Both constant ownership and a live flag/phi may guard the real slot.
-    # A false-only clear of the dummy slot is not evidence of local cleanup.
+    # A clear that is never made is not evidence of local cleanup.
     error = re.search(r"^err.exit:\n(.*?)(?=^[A-Za-z0-9_.]+:|\Z)", body, re.M | re.S)
     finish = re.search(r"^err.finish:\n(.*?)(?=^[A-Za-z0-9_.]+:|\Z)", body, re.M | re.S)
     assert error is not None and finish is not None, body
     cleanup = error.group(1)
-    root_clear = re.search(r"@pcc_gc_store_root\(ptr (%" + re.escape(name) + r"[\w.]*), ptr null\)", cleanup)
+    root_clear = re.search(
+        r"@pcc_gc_(?:store_root\(ptr (%NAME[\w.]*), ptr null\)|clear_owned_root\(ptr (%NAME[\w.]*), i64 (?:1|%NAME[\w.]*)\))"
+        .replace("NAME", re.escape(name)), cleanup,
+    )
     assert root_clear is not None, cleanup
-    selected = root_clear.group(1)
-    if ".err.active.slot" in selected:
-        # The ownership flag selects the local's own slot; otherwise an empty
-        # owner slot is cleared.
-        assert re.search(
-            re.escape(selected) + r" = select i1 (?:true|%" + re.escape(name)
-            + r"[\w.]*), ptr %" + re.escape(name) + r"(?:\.addr|\.err\.slot)[\w.]*, ptr %(?:"
-            + re.escape(name) + r"\.err\.empty|err\.empty\.owner)[\w.]*",
-            cleanup,
-        ), cleanup
-    else:
-        assert ".addr" in selected or ".err.slot" in selected, cleanup
+    cleared = root_clear.group(1) or root_clear.group(2)
+    assert ".addr" in cleared or ".err.slot" in cleared, cleanup
     assert "@pcc_gc_frame_leave" not in cleanup
     assert "br label %err.finish" in cleanup
     assert "@pcc_gc_frame_leave" in finish.group(1)

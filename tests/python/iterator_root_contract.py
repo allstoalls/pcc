@@ -69,25 +69,11 @@ def _owner_frame_ledger(roots, identity):
 def _retirement_paths(roots, identity, *, allow_guarded=False):
     calls = []
     for block, index, ins in roots.rows:
-        if not roots.called(ins, "pcc_gc_store_root") or roots.args(ins)[1] != "null":
-            continue
-        destination = roots.args(ins)[0]
-        if _same(roots, destination, identity):
-            calls.append((block, index))
-            continue
-        if allow_guarded:
-            # Error cleanup uses a flag-selected root or an initialized NULL
-            # sentinel. Such a call must still address this exact owner.
-            select = roots.definitions.get(destination)
-            if select is None or select.kind != "select":
-                continue
-            if not _same(roots, select.data[3], identity):
-                continue
-            empty = roots.slot(select.data[4])
-            assert empty != identity
-            assert any(prev.kind == "store" and prev.data[0].is_ptr and prev.data[1] == "null"
-                       and roots.slot(prev.data[3]) == empty and prev_block.name == "entry"
-                       for prev_block, _, prev in roots.rows)
+        cleared = roots.called(ins, "pcc_gc_store_root") and roots.args(ins)[1] == "null"
+        # Error cleanup passes the flag that says whether the slot owns its
+        # value. Such a call must still address this exact owner.
+        guarded = allow_guarded and roots.called(ins, "pcc_gc_clear_owned_root")
+        if (cleared or guarded) and _same(roots, roots.args(ins)[0], identity):
             calls.append((block, index))
     assert len(calls) >= 2, "normal and error retirement must clear the owned cell"
     returns = _owner_frame_ledger(roots, identity)

@@ -1469,33 +1469,24 @@ class OwnershipLoweringMixin:
             return
         # An owned local can be discovered after err.exit already exists.
         # Patch its release into the entry block, whose branch precedes the
-        # finish block containing every root leave. A false flag selects an
-        # always-empty scratch slot: borrowed/unbound values are untouched.
+        # finish block containing every root leave. Where the flag is false, a
+        # borrowed or unbound value is untouched.
         owned = self._fn_err_exit_owned_slots.get(fn.name, [])
         index = 0
         while index < len(owned):
             entry = owned[index]
             if entry[1] is alloca and not entry[3]:
                 flag = entry[2]
-                empty = self._alloca_in_entry(
-                    _CSTR, name=self._fresh("err.empty.owner"), init_null=True,
-                )
                 saved_block = self.builder._block
                 self.builder.position_before(err_bb._instrs[-1])
                 is_owned = self.builder.load(flag, name=self._fresh(name + ".err.owned"))
                 slot_ptr = self._as_gc_ptr(alloca, name=self._fresh(name + ".err.slot"))
-                empty_ptr = self._as_gc_ptr(empty, name=self._fresh(name + ".err.empty"))
-                active_slot = self.builder.select(
-                    is_owned, slot_ptr, empty_ptr,
-                    name=self._fresh(name + ".err.active.slot"),
-                )
-                self.builder.store(ir.Constant(_I1, 0), flag)
-                # store_root consumes exactly the slot's owned reference. It
+                # The call consumes exactly the slot's owned reference. It
                 # clears the traced slot before any terminal callback, and
                 # no copied managed pointer crosses a collection here.
                 self.builder.call(
-                    self.runtime["pcc_gc_store_root"],
-                    [active_slot, ir.Constant(_CSTR, None)],
+                    self.runtime["pcc_gc_clear_owned_root"],
+                    [slot_ptr, self.builder.zext(is_owned, _I64, name=self._fresh(name + ".err.release"))],
                 )
                 owned[index] = (entry[0], entry[1], flag, True)
                 self.builder.position_at_end(saved_block)

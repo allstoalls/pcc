@@ -13,15 +13,17 @@ from pcc.backend.x86_64_encode import encode_instruction
 from tests.python.test_x86_inline_error_edges import _direct_module, _function_body
 
 CLEAR = "  mov QWORD PTR [rbp - %d], 0"
+STORES = (("  mov QWORD PTR [rbp - ", 8), ("  mov DWORD PTR [rbp - ", 4), ("  mov BYTE PTR [rbp - ", 1),
+          ("  movss DWORD PTR [rbp - ", 4), ("  movlps QWORD PTR [rbp - ", 8), ("  movups XMMWORD PTR [rbp - ", 16))
 OTHERS = ("  call f", ".L1:", "  mov QWORD PTR [rbp - 8], 1", "  mov QWORD PTR [rsp + 8], 0", "  xor ebx, eax",
-          "  mov DWORD PTR [rbp - 24], 0", "  mov QWORD PTR [rbp - 24], rax")
+          "  mov BYTE PTR [rbp - 24], 1", "  mov QWORD PTR [rbp - 24], rax")
 
 REGISTERS = ("  mov ebx, 0", "  xor r12d, r12d")
 
 
 def _written(line):
     """The bytes below the frame pointer that a store of zero writes, or None."""
-    for text, width in (("  mov QWORD PTR [rbp - ", 8), ("  movlps QWORD PTR [rbp - ", 8), ("  movups XMMWORD PTR [rbp - ", 16)):
+    for text, width in STORES:
         if line.startswith(text) and line.endswith(("], 0", "], xmm0")):
             place = int(line[len(text):line.index("]")])
             return set(range(place - width, place))
@@ -42,12 +44,18 @@ def _effects(lines):
     return effects
 
 
+def _some_clear(choose):
+    """A clear of a word, a half or a byte; the bytes are close together, as flags are."""
+    text, width = choose.choice(STORES[:3])
+    return text + str(width * choose.randint(1, 20 if width > 1 else 40)) + "], 0"
+
+
 def test_the_same_words_are_cleared_between_the_same_lines():
     choose = random.Random(20261227)
     shorter = 0
     for _ in range(400):
         lines = [
-            CLEAR % (8 * choose.randint(1, 20)) if choose.random() < 0.8 else choose.choice(OTHERS + REGISTERS * 4)
+            _some_clear(choose) if choose.random() < 0.8 else choose.choice(OTHERS + REGISTERS * 4)
             for _ in range(choose.randint(0, 30))
         ]
         kept = list(lines)
@@ -56,7 +64,10 @@ def test_the_same_words_are_cleared_between_the_same_lines():
         for index, line in enumerate(found):
             if line.endswith("xmm0") and "PTR" in line:
                 # The register is zero from the start of the run on.
-                assert found[index - 1].endswith("xmm0"), found
+                before = index
+                while found[before] != "  xorps xmm0, xmm0":
+                    assert _written(found[before]), found
+                    before -= 1
         shorter += len(found) < len(lines)
     assert shorter > 100
 
@@ -68,7 +79,11 @@ def test_a_run_takes_fewer_bytes():
     for places in ([8, 16], [160, 168], [8, 24], [8, 16, 24], [40, 32, 24, 16, 8], [200, 208, 216, 240]):
         lines = [CLEAR % place for place in places]
         assert size(cleared_at_once(lines)) < size(lines), places
-    assert cleared_at_once([CLEAR % 8]) == [CLEAR % 8]
+    for flags in (4, 5, 7, 8, 11, 16, 30):
+        lines = ["  mov BYTE PTR [rbp - %d], 0" % place for place in range(9, 9 + flags)]
+        assert size(cleared_at_once(lines)) < size(lines), flags
+    for alone in (CLEAR % 8, "  mov BYTE PTR [rbp - 8], 0"):
+        assert cleared_at_once([alone]) == [alone]
 
 
 SOURCE = """
