@@ -1562,23 +1562,12 @@ def _record_fused_use(
     return value_id
 
 
-def _finalize_structured_seed(
+def _pruned_targets(
     function: _ir.Function,
     builder: DirectIndexedFunctionBuilder,
     terminator_indexes: list[int],
-) -> IndexedFunctionSeed:
-    seed: IndexedFunctionSeed = builder.seed
-    trace = str(
-        os.environ.get("PCC_DEBUG_DIRECT_INDEXED_FINALIZE", "") or ""
-    ).strip().lower() in ("1", "true", "yes", "on")
-    trace_block = str(
-        os.environ.get("PCC_DEBUG_DIRECT_INDEXED_FINALIZE_BLOCK", "") or ""
-    )
-    if trace:
-        sys.stderr.write(
-            "pcc direct finalize start function=" + str(function.name) + "\n"
-        )
-    block_names = [str(block.name) for block in function.blocks]
+) -> list[str]:
+    """The target, by block, that a branch with a known condition does not take."""
     pruned_target_names: list[str] = []
     for block_id, block in enumerate(function.blocks):
         terminator_index = terminator_indexes[block_id]
@@ -1598,11 +1587,19 @@ def _finalize_structured_seed(
             if span.first >= 0 and span.first != term.fourth:
                 pruned_target = builder.target_names[span.first]
         pruned_target_names.append(pruned_target)
-    name_to_old = {}
-    for block_id, block_name in enumerate(block_names):
-        name_to_old[block_name] = block_id
+    return pruned_target_names
+
+
+def _reachable_blocks(
+    function: _ir.Function,
+    builder: DirectIndexedFunctionBuilder,
+    block_names: list[str],
+    name_to_old: dict[str, int],
+    terminator_indexes: list[int],
+    edges: list | None,
+) -> list[int]:
+    """The blocks that the entry reaches, in order; their successors go to ``edges``."""
     reachable = [False] * len(block_names)
-    edges = [None] * len(block_names) if function.module._direct_indexed_passes else None
     pending = [0]
     while pending:
         block_id = pending.pop()
@@ -1640,6 +1637,41 @@ def _finalize_structured_seed(
             if not reachable[error_old]:
                 pending.append(error_old)
             edge_id = builder.error_edge_next.get_unchecked(edge_id)
+    return [block_id for block_id, is_reachable in enumerate(reachable) if is_reachable]
+
+
+def _finalize_structured_seed(
+    function: _ir.Function,
+    builder: DirectIndexedFunctionBuilder,
+    terminator_indexes: list[int],
+) -> IndexedFunctionSeed:
+    seed: IndexedFunctionSeed = builder.seed
+    trace = str(
+        os.environ.get("PCC_DEBUG_DIRECT_INDEXED_FINALIZE", "") or ""
+    ).strip().lower() in ("1", "true", "yes", "on")
+    trace_block = str(
+        os.environ.get("PCC_DEBUG_DIRECT_INDEXED_FINALIZE_BLOCK", "") or ""
+    )
+    if trace:
+        sys.stderr.write(
+            "pcc direct finalize start function=" + str(function.name) + "\n"
+        )
+    block_names = [str(block.name) for block in function.blocks]
+    name_to_old = {}
+    for block_id, block_name in enumerate(block_names):
+        name_to_old[block_name] = block_id
+    passes = function.module._direct_indexed_passes
+    edges = [None] * len(block_names) if passes else None
+    pruned_target_names = _pruned_targets(function, builder, terminator_indexes)
+    reachable_old_ids = _reachable_blocks(function, builder, block_names, name_to_old, terminator_indexes, edges)
+    if "mem2reg" in passes:
+        from .optimization.indexed_flags import settle_flags
+
+        started = time.monotonic()
+        if settle_flags(function, builder, reachable_old_ids, terminator_indexes, name_to_old, edges):
+            pruned_target_names = _pruned_targets(function, builder, terminator_indexes)
+            reachable_old_ids = _reachable_blocks(function, builder, block_names, name_to_old, terminator_indexes, edges)
+        function.module._direct_indexed_pass_seconds += time.monotonic() - started
     if trace:
         sys.stderr.write(
             "pcc direct finalize reachable function="
@@ -1648,11 +1680,8 @@ def _finalize_structured_seed(
             + str(len(block_names))
             + "\n"
         )
-    reachable_old_ids = []
-    for block_id, is_reachable in enumerate(reachable):
-        if is_reachable:
-            reachable_old_ids.append(block_id)
-            seed.register_block(block_names[block_id])
+    for block_id in reachable_old_ids:
+        seed.register_block(block_names[block_id])
     old_to_new = [-1] * len(block_names)
     for new_id, old_id in enumerate(reachable_old_ids):
         old_to_new[old_id] = new_id

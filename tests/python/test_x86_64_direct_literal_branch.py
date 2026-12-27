@@ -17,14 +17,17 @@ def _literal_branch(monkeypatch, triple, cond):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     module = ir.Module(name="constant-branch")
     module.triple = triple
-    module._direct_indexed_passes = ("mem2reg",)
+    module._direct_indexed_passes = ("mem2reg", "sroa")
     i32 = ir.IntType(32)
     fn = ir.Function(module, ir.FunctionType(i32, []), name="main")
     entry = fn.append_basic_block("entry")
     other = fn.append_basic_block("other")
     join = fn.append_basic_block("join")
     b = ir.IRBuilder(entry)
-    flag = b.alloca(ir.IntType(1), name="flag")
+    # A flag of its own is settled, and its branch with it
+    # (indexed_flags.py). One in a record becomes a literal here.
+    flags = b.alloca(ir.LiteralStructType([ir.IntType(1), ir.IntType(1)]), name="flags")
+    flag = b.gep(flags, [ir.Constant(i32, 0), ir.Constant(i32, 1)], name="flag")
     b.store(ir.Constant(ir.IntType(1), cond), flag)
     b.cbranch(b.load(flag, name="condition"), join, other)
     b.position_at_end(other)
