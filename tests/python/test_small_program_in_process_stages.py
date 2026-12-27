@@ -119,6 +119,8 @@ def test_one_module_needs_no_child_and_keeps_its_image(tmp_path):
     # The image's code-signing identifier follows the output name.
     ordinary_image = program.read_bytes()
     program.unlink()
+    # What the first build kept would answer for the stages of the second.
+    env["PCC_MODULE_OBJECT_CACHE_DIR"] = "0"
     built = subprocess.run(
         [sys.executable, "-c", DRIVER, str(source), str(program), str(tmp_path / "absent")],
         capture_output=True, text=True, timeout=420, env=env,
