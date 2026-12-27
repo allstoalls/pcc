@@ -50,6 +50,33 @@ def test_managed_module_is_not_in_default_runtime_inventory():
     assert {"pcc_rt_managed_alloc", "pcc_rt_managed_collect", "pcc_rt_managed_ref_store"} <= names
 
 
+def _transitive_direct_callees(bodies, entry):
+    """Follow emitted direct calls, including owned outlined slow helpers."""
+    visited, callees, pending = set(), set(), [entry]
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        for target in re.findall(r"^\s*(?:%[\w.$]+ = )?(?:tail |musttail |notail )?call [^\n@]*@([\w.$]+)\(",
+                                 bodies[name], re.M):
+            callees.add(target)
+            if target in bodies:
+                pending.append(target)
+    return callees
+
+
+def test_managed_direct_call_closure_does_not_credit_unreachable_helpers():
+    bodies = {
+        "entry": "  %r = call i32 () @entry.slow.0()",
+        "entry.slow.0": "  call void () @actual()",
+        "unrelated": "  call void () @not_owner()",
+    }
+    assert _transitive_direct_callees(bodies, "entry") == {"entry.slow.0", "actual"}
+    bodies["entry"] = "  ret i32 0"
+    assert _transitive_direct_callees(bodies, "entry") == set()
+
+
 def test_managed_optional_object_has_exact_abi_and_no_boxed_adapter_arithmetic(tmp_path, monkeypatch):
     from pcc.runtime.shared_managed_build import managed_runtime_objects
 
@@ -78,10 +105,9 @@ def test_managed_optional_object_has_exact_abi_and_no_boxed_adapter_arithmetic(t
             assert "@py_int_" not in body, name
             assert "@py_obj_" not in body, name
             assert "@_pcc_py_module_top_" not in body, name
-    assert "@pcc_gc_alloc(" in bodies["pcc_rt_managed_alloc"]
-    assert "@py_gc_track(" in bodies["pcc_rt_managed_alloc"]
-    assert "@pcc_gc_store_ptr(" in bodies["pcc_rt_managed_ref_store"]
-    assert "@py_gc_collect(" in bodies["pcc_rt_managed_collect"]
+    assert {"pcc_gc_alloc", "py_gc_track"} <= _transitive_direct_callees(bodies, "pcc_rt_managed_alloc")
+    assert "pcc_gc_store_ptr" in _transitive_direct_callees(bodies, "pcc_rt_managed_ref_store")
+    assert "py_gc_collect" in _transitive_direct_callees(bodies, "pcc_rt_managed_collect")
 
 
 @pytest.mark.integration
@@ -373,6 +399,9 @@ def _run_managed_fixture(tmp_path, monkeypatch, fixture_name, *, extra_object=No
         def forbidden(*args, **kwargs):
             raise AssertionError("managed compile/link attempted external ownership")
         patch.setattr(subprocess, "Popen", forbidden)
+        admission_error = os.environ.get("PCC_CI_SHARED_MANAGED_INPUT_ERROR")
+        if admission_error:
+            pytest.fail("shared managed companion admission failed: " + admission_error)
         selected = os.environ.get("PCC_SHARED_MANAGED_OBJECT")
         if selected is None:
             objects = managed_runtime_objects(str(ROOT / "pcc/runtime"), str(tmp_path / "optional"), TARGET, enabled=True)
@@ -446,3 +475,17 @@ def test_go_actual_bounded_byte_source_matches_independent_go(tmp_path, monkeypa
         compiler=os.environ["PCC_GO_REFERENCE"], cache=os.environ["PCC_GO_REFERENCE_CACHE"])
     assert (reference.parent / source[0]).read_bytes() == source[1].encode()
     assert run(reference) == Execution(0, observed, b"")
+
+
+def test_marker_companion_failure_is_not_provisioned_or_gated_out(tmp_path, monkeypatch):
+    # Test the worker boundary with inert archive identity; no native claim.
+    from tests import owned_runtime_c_fixture
+    from pcc.runtime import shared_managed_build
+
+    monkeypatch.setattr(owned_runtime_c_fixture, "admitted_runtime", lambda: tmp_path / "archive")
+    monkeypatch.setattr(shared_managed_build, "managed_runtime_objects",
+                        lambda *a, **kw: pytest.fail("unexpected provisioning"))
+    monkeypatch.setenv("PCC_CI_SHARED_MANAGED_INPUT_ERROR", "ValueError: wrong run attempt")
+    with pytest.raises(pytest.fail.Exception, match="shared managed companion admission failed: ValueError: wrong run attempt"):
+        _run_managed_fixture(tmp_path, monkeypatch, "managed_graph.c")
+    assert not (tmp_path / "optional").exists()

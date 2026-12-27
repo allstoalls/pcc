@@ -559,6 +559,39 @@ def execute_pressure_owner(directory):
         save(directory / "receipt.json", receipt)
 
 
+SHARED_MANAGED_TEST = "tests/runtime_shared/test_managed_owned.py"
+
+
+def shared_managed_owner(root, platform, marker, partition, shard):
+    if platform != "linux-x86_64" or marker != "integration" or partition != "remainder":
+        return False
+    from scripts.ci_pytest_shards import shard_files
+
+    require((Path(root) / SHARED_MANAGED_TEST).is_file(), "missing shared managed test owner")
+    return SHARED_MANAGED_TEST in shard_files(root, shard, marker)
+
+
+def admit_shared_managed(directory, source, lease, bundle_path, runtime):
+    """Reuse the producer's bound companion without provisioning in a shard."""
+    from scripts import ci_validation_java_managed as managed
+
+    native = {"owner": "same_workflow_stage1_producer", "source": source,
+              "lease": lease, "manifest_sha256": digest(bundle_path / "manifest.json"),
+              "runtime": str(runtime)}
+    updates = {}
+    try:
+        if directory is None:
+            raise ValueError("missing explicit shared managed input")
+        state = managed.admit(ROOT, directory, native)
+        updates["PCC_SHARED_MANAGED_OBJECT"] = str(Path(state["directory"]) / managed.OBJECT)
+        return state, native, updates
+    except Exception as error:
+        # Keep the actual owning nodes selected. Their fixture fails with the
+        # concrete admission error instead of rebuilding or silently skipping.
+        updates["PCC_CI_SHARED_MANAGED_INPUT_ERROR"] = type(error).__name__ + ": " + str(error)
+        return None, native, updates
+
+
 def run(args):
     from scripts.ci_worker_size_prior_gate import environment
     from scripts.bootstrap_platform import source_identity, build_configuration
@@ -589,9 +622,16 @@ def run(args):
                 and not os.environ.get("PCC_TEST_COMPILER_HASH_INPUTS"),
                 "refuse inherited pressure configuration for the ordinary Stage1 runtime")
         require(args.platform == host_platform(), "runner platform differs from matrix")
+        require(not any(name in os.environ for name in (
+            "PCC_SHARED_MANAGED_OBJECT", "PCC_CI_SHARED_MANAGED_INPUT_ERROR")),
+            "refuse inherited shared managed input overrides")
+        needs_managed = shared_managed_owner(ROOT, args.platform, args.marker, partition, shard)
+        managed_directory = getattr(args, "shared_managed_input", None)
+        require(needs_managed or managed_directory is None, "unexpected shared managed input for marker lane")
         source = source_identity()
+        lease = workflow_lease()
         admit = admit_in_place if partition == "bootstrap" else import_bundle
-        manifest = admit(ROOT, args.bundle, source["commit"], args.platform, workflow_lease())
+        manifest = admit(ROOT, args.bundle, source["commit"], args.platform, lease)
         require(source["source_sha256"] == manifest["source"]["source_sha256"], "checkout source digest differs")
         if partition != "bootstrap":
             require(args.research_source is not None and digest(args.research_source / FROZEN_SOURCE) == FROZEN_SHA256,
@@ -630,6 +670,14 @@ def run(args):
             env.update(PCC_RESEARCH_SOURCE=str(args.research_source.resolve()), PCC_RESEARCH_BASELINE_SOURCE=str(ROOT))
         os.environ.update(env)
         _verified_test_runtime_archive(runtime, threads=True)
+        managed_state = None
+        if needs_managed:
+            managed_state, managed_native, updates = admit_shared_managed(
+                managed_directory, source, lease, args.bundle, runtime)
+            env.update(updates)
+            os.environ.update(updates)
+            receipt["shared_managed_input"] = managed_state if managed_state is not None else {
+                "status": "FAILED", "error": updates["PCC_CI_SHARED_MANAGED_INPUT_ERROR"]}
         shared_path = manifest["paths"].get("shared_receipt")
         if shared_path is not None:
             shared = json.loads((ROOT / shared_path).read_text())
@@ -694,6 +742,10 @@ def run(args):
         # (ci_pytest_coverage.py) then requires each of them to pass elsewhere.
         require(receipt["status"] == "PASS" or shard and receipt["status"] == "PASS_WITH_GAPS",
                 "strict selection has missing, gated, skipped or xfailed cases")
+        if managed_state is not None:
+            from scripts import ci_validation_java_managed as managed
+            require(managed.admit(ROOT, managed_state["directory"], managed_native) == managed_state,
+                    "admitted shared managed input changed during tests")
         require(source_identity() == source, "source changed during tests")
         require(digest(args.bundle / "manifest.json") == env["PCC_CI_STAGE1_MANIFEST_SHA256"],
                 "admission manifest changed during tests")
@@ -718,6 +770,7 @@ def main(argv=None):
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--platform", choices=tuple(PLATFORMS), required=True)
     parser.add_argument("--research-source", type=Path)
+    parser.add_argument("--shared-managed-input", type=Path)
     parser.add_argument("--partition", choices=PARTITIONS, default="all")
     parser.add_argument("--shard", help="run job I of N of a marker group, as I/N")
     parser.add_argument("--in-place", action="store_true")

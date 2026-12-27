@@ -1938,7 +1938,7 @@ jobs:
 
       - name: Produce the separately bound Java GC0 ABI object
         id: java_managed_product
-        if: ${{ !cancelled() && matrix.platform == 'linux-x86_64' && steps.stage1_bundle.outcome == 'success' && contains(fromJSON(needs.validation-plan.outputs.matrix_native).include.*.domain, 'shared') }}
+        if: ${{ !cancelled() && matrix.platform == 'linux-x86_64' && steps.stage1_bundle.outcome == 'success' && (contains(fromJSON(needs.validation-plan.outputs.matrix_native).include.*.domain, 'shared') || (needs.validation-plan.outputs.legacy == 'true' && inputs.pytest_selection != 'not integration' && !inputs.full_chain)) }}
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/java-managed-producer"
@@ -2434,6 +2434,26 @@ jobs:
       - name: Install the project and its frozen test dependencies
         run: uv sync --frozen --dev
 
+      # Use the same file ownership calculation as pytest collection. A
+      # missing companion fails its owning tests, not unrelated shards.
+      - name: Identify the shared managed marker owner
+        id: shared_managed_owner
+        if: ${{ matrix.platform == 'linux-x86_64' && matrix.marker == 'integration' && matrix.partition == 'remainder' }}
+        env:
+          MARKER_SHARD: ${{ matrix.shard }}
+        run: |
+          uv run --frozen --no-sync python -c 'import os; from scripts.ci_pytest_markers import ROOT, shared_managed_owner; print("needed=" + str(shared_managed_owner(ROOT, "linux-x86_64", "integration", "remainder", os.environ["MARKER_SHARD"])).lower())' >> "$GITHUB_OUTPUT"
+
+      - name: Download this attempt's shared managed companion
+        if: ${{ steps.shared_managed_owner.outputs.needed == 'true' }}
+        # Only transfer recovery: an invalid/missing artifact is reported by
+        # its actual fixture. Execution itself remains a strict CI failure.
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/pytest-marker-managed-input
+
       - name: Select the same Clang 19 template reference on Linux
         if: ${{ runner.os == 'Linux' && matrix.partition != 'pressure' }}
         run: |
@@ -2473,7 +2493,7 @@ jobs:
           PCC_BUILD_BACKEND: self
           PCC_RUNTIME_CC: pcc
           PCC_RUNTIME_HIGH: py
-        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker "${{ matrix.marker }}" --partition ${{ matrix.partition }} ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }} --platform ${{ matrix.platform }} --bundle build/pytest-marker-input --research-source build/pytest-marker-baseline --out "build/pytest-markers/${{ matrix.marker }}"
+        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker "${{ matrix.marker }}" --partition ${{ matrix.partition }} ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }} --platform ${{ matrix.platform }} --bundle build/pytest-marker-input --research-source build/pytest-marker-baseline ${{ steps.shared_managed_owner.outputs.needed == 'true' && '--shared-managed-input build/pytest-marker-managed-input' || '' }} --out "build/pytest-markers/${{ matrix.marker }}"
 
       - name: Preserve executed node reports, gaps and failures
         if: always()

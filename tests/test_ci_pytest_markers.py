@@ -81,7 +81,8 @@ def _stage1_handoff_contract(job, *, mac):
     if not mac:
         java = step('Produce the separately bound Java GC0 ABI object',
                     "matrix.platform == 'linux-x86_64' && steps.stage1_bundle.outcome == 'success' && "
-                    "contains(fromJSON(needs.validation-plan.outputs.matrix_native).include.*.domain, 'shared')",
+                    "(contains(fromJSON(needs.validation-plan.outputs.matrix_native).include.*.domain, 'shared') || "
+                    "(needs.validation-plan.outputs.legacy == 'true' && inputs.pytest_selection != 'not integration' && !inputs.full_chain))",
                     identity='java_managed_product')
         java_upload = step('Preserve the optional Java GC0 object and its binding',
                            "steps.java_managed_product.outcome == 'success'")
@@ -1205,3 +1206,66 @@ def test_windows_fixture_retention_refuses_reparse_ancestor_before_copy(tmp_path
     with pytest.raises(ValueError, match="reparse"):
         owner._copy_receipts(source, target, "marker")
     assert not target.exists()
+
+
+def test_shared_managed_marker_handoff_is_scoped_and_same_attempt():
+    workflow = (gate.ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
+    job = _workflow_job(workflow, "pytest-markers")
+    owner = _workflow_step(job, "Identify the shared managed marker owner")
+    step = _workflow_step(job, "Download this attempt's shared managed companion")
+    condition = "matrix.platform == 'linux-x86_64' && matrix.marker == 'integration' && matrix.partition == 'remainder'"
+    assert "if: ${{ " + condition + " }}" in owner
+    assert 'shared_managed_owner(ROOT, "linux-x86_64", "integration", "remainder", os.environ["MARKER_SHARD"])' in owner
+    assert "if: ${{ steps.shared_managed_owner.outputs.needed == 'true' }}" in step
+    assert "continue-on-error: true" in step  # transport only, not execution
+    assert "name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}" in step
+    assert "path: build/pytest-marker-managed-input" in step
+    execution = _workflow_step(job, "Execute the complete marker selection with default six workers")
+    assert "steps.shared_managed_owner.outputs.needed == 'true' && '--shared-managed-input build/pytest-marker-managed-input'" in execution
+    assert "continue-on-error" not in execution
+    from scripts.ci_pytest_shards import shard_names, shard_files
+    selected = [shard for shard in shard_names("integration") if
+                gate.shared_managed_owner(gate.ROOT, "linux-x86_64", "integration", "remainder", shard)]
+    assert len(selected) == 1
+    assert gate.SHARED_MANAGED_TEST in shard_files(gate.ROOT, selected[0], "integration")
+    for platform, marker, partition in (
+        ("linux-aarch64", "integration", "remainder"),
+        ("linux-x86_64", "not integration", "all"),
+        ("linux-x86_64", "integration", "pressure"),
+        ("linux-x86_64", "integration", "bootstrap"),
+    ):
+        assert not gate.shared_managed_owner(gate.ROOT, platform, marker, partition, "")
+
+
+def test_shared_managed_marker_admission_uses_existing_stage1_identity(tmp_path, monkeypatch):
+    from scripts import ci_validation_java_managed as managed
+
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    (bundle / "manifest.json").write_text("inert manifest fixture")
+    source = {"commit": "a" * 40, "clean_commit": True, "source_sha256": "b" * 64}
+    lease = {"sha": source["commit"], "run_attempt": 1}
+    runtime = tmp_path / "archive"
+    selected = tmp_path / "managed"
+    # This checks wiring, not an actual native artifact or hosted lease.
+    state = {"directory": str(selected), "manifest_sha256": "c" * 64, "binding": {}}
+    called = []
+    def admit(root, directory, native):
+        assert directory == selected and root == gate.ROOT
+        assert native == {"owner": "same_workflow_stage1_producer", "source": source,
+                          "lease": lease, "manifest_sha256": gate.digest(bundle / "manifest.json"),
+                          "runtime": str(runtime)}
+        called.append(directory)
+        return state
+    monkeypatch.setattr(managed, "admit", admit)
+    monkeypatch.setattr(managed, "prepare_object", lambda *a: pytest.fail("marker worker provisioned"))
+    observed, native, updates = gate.admit_shared_managed(selected, source, lease, bundle, runtime)
+    assert observed == state and called == [selected]
+    assert updates == {"PCC_SHARED_MANAGED_OBJECT": str(selected / managed.OBJECT)}
+    observed, _, updates = gate.admit_shared_managed(None, source, lease, bundle, runtime)
+    assert observed is None and "PCC_SHARED_MANAGED_OBJECT" not in updates
+    assert "missing explicit shared managed input" in updates["PCC_CI_SHARED_MANAGED_INPUT_ERROR"]
+    monkeypatch.setattr(managed, "admit", lambda *a: (_ for _ in ()).throw(ValueError("wrong run attempt")))
+    observed, _, updates = gate.admit_shared_managed(selected, source, lease, bundle, runtime)
+    assert observed is None and "PCC_SHARED_MANAGED_OBJECT" not in updates
+    assert updates["PCC_CI_SHARED_MANAGED_INPUT_ERROR"] == "ValueError: wrong run attempt"
