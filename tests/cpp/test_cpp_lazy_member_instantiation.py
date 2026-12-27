@@ -91,6 +91,52 @@ template <class T> struct V { struct In { typename T::type q; }; In f() { return
   } static In s(); };
 int cpp_test_entry() { V<int> v; v.p = nullptr; return v.g() + sizeof(v); }
 '''),
+    ('member-call-initializers', 22, r'''
+template <class T> struct S { S() {} explicit S(int) {} int n = 2; T *p = make(); T *make() { T *r = new T[2]();
+  r[0] = n; return r; } };
+int cpp_test_entry() { S<int> s; S<int> t(1); int v = s.p[0] * 10 + t.p[0]; delete[] s.p; delete[] t.p; return v; }
+'''),
+    ('member-call-forms', 341250, r'''
+#include <initializer_list>
+template <class T> struct V { T v; V(T a) : v(a) {} T get() const { return v; } static T twice(T a) { return a * 2;
+  } operator T() const { return v; } };
+template <class T> struct S {
+  T a = first(); T b = this->second(3); T c = S::third(); T d{fourth()}; T e[2] = {first(), fourth()};
+    V<T> f = fifth(); T g = V<T>::twice(4); T h = V<T>(5).get() + V<T>(1).get(); T i = tmpl(6);
+    T (*j)() = &S::third;
+  T first() { return 1; } T second(T x) const { return x + a; } static T third() { return 7; } T fourth();
+    V<T> fifth() { return V<T>(9); } template <class U> U tmpl(U u) { return u + 1; }
+};
+template <class T> T S<T>::fourth() { return 8; }
+template <class T> struct D : S<T> { T k = this->first() + this->fourth(); D() {} };
+int cpp_test_entry() { D<int> d; S<int> s{}; long t = 0;
+  for (int x : {d.a, d.b, d.c, d.d, d.e[0], d.e[1], d.f.v, d.g, d.h, d.i, d.j(), d.k, s.b, s.i}) t = (t * 11 + x) % 1000003; return t; }
+'''),
+    ('unused-initializer', 9, r'''
+template <class T> struct S { T n = bad(); T bad() { return T::missing; } S(int a) : n(a) {} };
+template <class T> struct A { T n = bad(); T bad() { return T::missing; } };
+int cpp_test_entry() { S<int> s(4); A<int> a{5}; return s.n + a.n; }
+'''),
+    ('default-arguments', 907, r'''
+template <class T> struct S { T n; S(T a = make()) : n(a) {} static T make() { return 6; } T get(T b = other()) {
+  return n + b; } static T other(); };
+template <class T> T S<T>::other() { return 3; }
+int cpp_test_entry() { S<int> s; return s.get() * 100 + s.get(1); }
+'''),
+    ('inherited-and-private', 913, r'''
+template <class T> struct Base { protected: T make() { return 4; } };
+  template <class T> struct S : private Base<T> { using Base<T>::make; S() = default; explicit S(T b) : m(b) {}
+  T sum() { return n + m; } private: T n = make(); T m = this->make() + 1; };
+int cpp_test_entry() { S<int> a; S<int> b(9); return a.sum() * 100 + b.sum(); }
+'''),
+    ('aggregates', 689565, r'''
+template <class T> struct A { T n = make(); T m = this->twice(4); static T make() { return 6; } T twice(T a) {
+  return a * 2; } };
+template <class T> struct B { T n = make(); static T make() { return 5; } };
+int f(B<int> b) { return b.n; } static B<int> g; static B<int> h = {};
+int cpp_test_entry() { A<int> a; A<int> b{}; A<int> c{1}; B<int> d = {}; B<int> e[2] = {{1}};
+  return ((((a.n * 10 + b.m) * 10 + c.m + c.n) * 10 + d.n) * 10 + e[1].n) * 10 + f({}) + g.n + h.n; }
+'''),
 )
 INVALID = (
     'struct R{R(int);};template<class T>struct V{int m(T t=T()){return 1;}};int f(){V<R> v;return v.m();}',

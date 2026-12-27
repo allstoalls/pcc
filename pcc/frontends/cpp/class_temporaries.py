@@ -157,6 +157,8 @@ def _extended_value(parser, expression, referent, coord):
             or not is_class_type(dtype) or not (dtype is referent or derived_to_base(dtype, referent))
             or not (available(parser, dtype) or empty_value(dtype))):
         return None
+    if getattr(expression, "holds_temporaries", False):
+        unsupported(coord, "a reference to an object whose std::initializer_list member has temporaries is not implemented")
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     held = Expression(c_ast.ID(name, coord), dtype, True, discarded_known=True)
     held.materialized = True

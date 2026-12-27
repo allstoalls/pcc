@@ -25,7 +25,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.deduced_results import bind_member
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.types import is_enum_type
+from pcc.frontends.cpp.types import is_enum_type, unqualified
 
 
 def unsupported(coord, message):
@@ -408,8 +408,27 @@ class Instantiation:
             await_definitions(definition)
 
     def request_all(self, parser):
+        """Bind all members, which checks them. A unit emits those that it uses."""
         for member in self.members:
             member.request(parser, member.pending.coord)
+
+    def instantiate_explicitly(self, parser):
+        """[temp.explicit]/10: emit the members that are defined here, also those of the member classes."""
+        self.request_all(parser)
+        parser.explicit_instantiations.update(member.pending.symbol for member in self.members)
+        self._define_static_members(self.dtype)
+
+    def _define_static_members(self, dtype):
+        from pcc.frontends.cpp.classes import is_class_type, require_complete
+        for symbol in tuple(dtype.definition.scope.names.values()):
+            member = unqualified(symbol.dtype)
+            if symbol.kind == "value" and symbol.template_definition is not None:
+                symbol.template_definition()
+            elif (symbol.kind == "type" and is_class_type(member) and getattr(member, "enclosing_class", None) is dtype
+                    and member.instantiation is self):
+                if member.definition is not None or getattr(member, "layout_state", None) == "failed":
+                    require_complete(member, member.coord)
+                    self._define_static_members(member)
 
 
 class DeferredMember:

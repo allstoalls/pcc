@@ -160,7 +160,11 @@ def constant_object(parser, symbol, dtype, coord=None):
     an evaluation of the constructor otherwise.
     """
     from pcc.frontends.cpp.constant_objects import evaluated
+    from pcc.frontends.cpp.list_objects import static_object
     coord = symbol.coord if coord is None else coord
+    listed, initializer = static_object(parser, symbol, dtype, constant=True)
+    if listed:
+        return initializer
     cursor = parser.cursor
     start, halved = cursor.position, cursor.halved
     try:

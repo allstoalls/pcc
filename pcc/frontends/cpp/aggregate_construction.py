@@ -76,7 +76,8 @@ def _constructed_member(member):
     from pcc.frontends.cpp.anonymous_unions import default_variant
     if default_variant(member) is not member:
         return _constructed_member(default_variant(member))
-    if bound_anew(member) or getattr(member, "default_initializer_receivers", ()):
+    if (bound_anew(member) or getattr(member, "default_initializer_receivers", ())
+            or getattr(member, "default_initializer_requests", ())):
         return True
     dtype = unqualified(member.dtype)
     if array_type(dtype):
@@ -107,8 +108,11 @@ def class_value(parser, owner, initializer, coord):
     name = parser._fresh_projection_name("__pcc_cpp_temporary_")
     address = Expression(c_ast.UnaryOp("&", c_ast.ID(name, coord), coord), PointerType(owner))
     construction = prvalue(parser, owner, initializer, coord).node.emit_into(parser, address, coord)
-    return value(c_ast.StmtExpr(c_ast.Compound([
+    result = value(c_ast.StmtExpr(c_ast.Compound([
         parser._decl(name, owner, coord), construction, c_ast.ID(name, coord)], coord), coord), owner, coord)
+    from pcc.frontends.cpp.list_objects import holds_temporaries
+    result.holds_temporaries = holds_temporaries(owner)
+    return result
 
 
 def initialize_local(parser, symbol, initializer=None):
@@ -188,8 +192,15 @@ def class_member(parser, dtype, field, clauses, without, coord):
     from pcc.frontends.cpp.class_values import converted_value, listed, same_class_value, trivially_copied
     from pcc.frontends.cpp.empty_values import empty_value
     from pcc.frontends.cpp.parser import Expression
+    from pcc.frontends.cpp.braced_lists import list_element
+    from pcc.frontends.cpp import list_objects
     address = c_ast.UnaryOp("&", field, coord)
     clause = None if without else clauses.peek()
+    if parser.list_owner is not None and not dtype.definition.aggregate:
+        if list_element(dtype) is not None and isinstance(clause, ListInitializer) and clause.clauses:
+            return list_objects.member(parser, dtype, field, clauses.take(), coord)
+        with list_objects.owned(parser, by_declaration=False):
+            return class_member(parser, dtype, field, clauses, without, coord)
     if without or isinstance(clause, ListInitializer):
         initializer = ListInitializer([], coord) if without else clauses.take()
         value = listed(parser, dtype, initializer, coord, copy_initialization=True)

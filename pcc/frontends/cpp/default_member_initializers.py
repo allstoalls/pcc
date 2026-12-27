@@ -7,6 +7,8 @@ No implicit constructor symbol, inline ownership or exception machinery is added
 A scalar member takes `= value` or a braced list, and an array a braced list.
 The tree of a scalar is copied into each constructor. One that makes
 class temporaries, and that of a class member, is bound for each constructor.
+The bodies of a class template's members that the tree calls are requested by
+the constructors that use it ([temp.inst]/3).
 """
 from copy import deepcopy
 
@@ -66,7 +68,7 @@ def bind(parser, definition):
     if not any(getattr(member, 'default_initializer_tokens', None) is not None for member in definition.members):
         return
     previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
-                getattr(parser, 'default_initializer_receivers', None))
+                getattr(parser, 'default_initializer_receivers', None), parser.default_initializer_requests)
     context = Symbol('<default-member-initializer>', 'function', owner.coord, dtype='void')
     context.class_owner = owner
     context.method_static = context.method_const = False
@@ -80,7 +82,7 @@ def bind(parser, definition):
                 continue
             member = default_variant(member)
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', member.coord),))
-            parser.default_initializer_receivers = []
+            parser.default_initializer_receivers, parser.default_initializer_requests = [], []
             if is_class_type(member.dtype) or constructed_array(member.dtype) or (
                     array_type(member.dtype) and [token.value for token in tokens if token.value != '='] != ['{', '}']):
                 _check_anew(parser, member)
@@ -93,7 +95,7 @@ def bind(parser, definition):
                 _check_anew(parser, member)
     finally:
         (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
-         parser.default_initializer_receivers) = previous
+         parser.default_initializer_receivers, parser.default_initializer_requests) = previous
 
 
 def _bind_shared(parser, member):
@@ -126,6 +128,7 @@ def _bind_shared(parser, member):
         member.default_initializer_fact = converted_fact(
             parser._constant_fact(expression), member.dtype, parser.types, member.coord)
     member.default_initializer_receivers = tuple(parser.default_initializer_receivers)
+    member.default_initializer_requests = tuple(parser.default_initializer_requests)
 
 
 def array_list(parser, member, this):
@@ -254,7 +257,8 @@ def omitted(member, coord):
     if is_unnamed(member):
         variant = default_variant(member)
         return c_ast.InitList([c_ast.NamedInitializer([c_ast.ID(variant.c_name, coord)], omitted(variant, coord))], coord)
-    if is_class_type(member.dtype) or bound_anew(member) or member.default_initializer_receivers:
+    if (is_class_type(member.dtype) or bound_anew(member) or member.default_initializer_receivers
+            or member.default_initializer_requests):
         unsupported(coord)
     if array_type(member.dtype):
         return c_ast.InitList([c_ast.Constant('int', '0', coord)], coord)
@@ -270,6 +274,9 @@ def value(parser, member, this):
     """The C value of a member that has no class type; `this` is the pointer to its object."""
     if bound_anew(member):
         return _bound_anew(parser, member, this)
+    from pcc.frontends.cpp.class_template_members import request_body
+    for function, coord in member.default_initializer_requests:
+        request_body(parser, function, coord)
     return _clone(member, member.default_initializer_node, c_ast.ID(this.c_name, member.coord))
 
 

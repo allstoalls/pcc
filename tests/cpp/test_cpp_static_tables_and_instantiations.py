@@ -204,3 +204,60 @@ def test_math_functions_and_builtins_run_with_owned_headers(tmp_path, monkeypatc
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_math_value(tmp_path):
     assert run_reference_cpp(units(MATH), tmp_path) == 59569
+
+
+BOX = '''
+struct Shape { virtual int sides() { return 0; } virtual ~Shape() {} };
+template <class T> struct Box : Shape {
+  Box(T a); Box(const Box &); ~Box() override;
+  T get() const; static T twice(T a); int sides() override; explicit operator bool() const;
+  struct Lid { T turned(T a); struct Hinge { static T pins(); }; };
+  static T count; T value;
+};
+'''
+MEMBERS = '''
+template <class T> Box<T>::Box(T a) : value(a) { ++count; }
+template <class T> Box<T>::Box(const Box &other) : value(other.value + 1) { ++count; }
+template <class T> Box<T>::~Box() { --count; }
+template <class T> T Box<T>::get() const { return value; }
+template <class T> T Box<T>::twice(T a) { return a * 2; }
+template <class T> int Box<T>::sides() { return 4; }
+template <class T> Box<T>::operator bool() const { return value > 3; }
+template <class T> T Box<T>::count = 0;
+template struct Box<int>;
+template class Box<long>;
+'''
+BOX_UNITS = (('members.cpp', BOX + MEMBERS), ('user.cpp', BOX + '''
+template <class T> int use(T a) {
+  Box<T> box(a), copy(box); Shape *shape = &copy;
+  return (int)(copy.get() * 100 + Box<T>::twice(a) * 10 + shape->sides() + (box ? 1 : 0) + Box<T>::count);
+}
+int cpp_test_entry() { int n = use(3); n = n * 10 + use(5L); return n * 10 + (int)Box<int>::count; }
+'''))
+
+
+def test_explicit_class_instantiation_defines_the_members_without_a_use():
+    from tests.cpp.owned_execution import generate_owned_cpp_unit
+    for triple in ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'):
+        source = BOX.replace('T turned(T a);', 'T turned(T a) { return a; }').replace(
+            'static T pins();', 'static T pins() { return 2; }') + MEMBERS
+        unit = CppParser(target_triple=triple).parse(source, 'members.cpp')
+        text = str(generate_owned_cpp_unit(unit, source, 'members.cpp', triple).module)
+        defined = {line.split('@')[1].split('(')[0].strip('"') for line in text.splitlines()
+                   if line.startswith('define ')}
+        assert {'_ZN3BoxIiEC1Ei', '_ZN3BoxIiEC1ERKS0_', '_ZN3BoxIiED1Ev', '_ZNK3BoxIiE3getEv', '_ZN3BoxIiE5twiceEi',
+                '_ZN3BoxIiE5sidesEv', '_ZNK3BoxIiEcvbEv', '_ZN3BoxIiE3Lid6turnedEi', '_ZN3BoxIiE3Lid5Hinge4pinsEv',
+                '_ZN3BoxIlEC1El', '_ZNK3BoxIlE3getEv'} <= defined
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_other_units_link_with_an_explicit_class_instantiation(tmp_path, monkeypatch):
+    assert run_owned_cpp(BOX_UNITS, tmp_path, monkeypatch) == 53670
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_links_the_same_instantiation(tmp_path):
+    assert run_reference_cpp(BOX_UNITS, tmp_path) == 53670

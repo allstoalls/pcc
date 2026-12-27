@@ -56,7 +56,10 @@ def initialize_local(parser, symbol, expression, coord):
     # An object under construction is not const yet ([class.ctor]/5).
     address = Expression(c_ast.UnaryOp('&', c_ast.ID(symbol.c_name, coord), coord),
                          PointerType(unqualified(symbol.dtype)))
-    construction = construct(parser, expression, symbol.dtype, address, coord)
+    from pcc.frontends.cpp.aggregate_construction import AggregatePrvalue
+    from pcc.frontends.cpp.list_objects import owned
+    with owned(parser, by_declaration=isinstance(expression.node, AggregatePrvalue)):
+        construction = construct(parser, expression, symbol.dtype, address, coord)
     symbol.initialization_complete = True
     symbol.jump_entry = 'initialized'
     return [parser._decl(symbol.c_name, symbol.dtype, coord), end_statement(parser, construction, coord)]

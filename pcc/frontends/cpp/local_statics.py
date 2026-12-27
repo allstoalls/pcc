@@ -91,6 +91,10 @@ def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=F
         dtype = qualify_const(dtype)
     if not for_init and parser.scope.kind == 'block':
         separate_declarators(parser, start)
+    from pcc.frontends.cpp.list_objects import block_static
+    listed = block_static(parser, owner, dtype, keyword, for_init=for_init, constexpr=constexpr, thread=thread)
+    if listed is not None:
+        return listed
     position, names = parser.cursor.position, dict(parser.scope.names)
     required = claim(parser) is not None
     try:

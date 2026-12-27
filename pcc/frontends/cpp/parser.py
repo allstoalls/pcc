@@ -290,6 +290,9 @@ class CppParser:
         self.uses_member_pointers = False
         # Storage that the open block declares for class temporaries.
         self.temporary_storage = None
+        self.default_initializer_requests = None
+        # The lifetime frames of the object that owns the lists of its members, and of the static object being declared.
+        self.list_owner = self.static_frame = None
         from pcc.frontends.cpp.lifetimes import AutomaticLifetimes
         self.lifetimes = AutomaticLifetimes()
         self.assignment_index = 0
@@ -1759,8 +1762,7 @@ class CppParser:
         # A friend declaration of a class (friend_functions.py).
         befriending = self.scope.kind == "friend" or declaration_scope is not None and declaration_scope.kind == "friend"
         external_scope = (member_definition is None and self.scope.kind in ("namespace", "friend")
-                          and not self.scope.internal_linkage and not template_parameters
-                          and self.language_linkage in (None, "C++"))
+                          and not self.scope.internal_linkage and not template_parameters)
         # Collect declaration specifiers before deciding linkage. The order
         # of static, inline and the type specifiers does not change its kind.
         namespace_declaration = (member_definition is None and self.scope.kind in ("namespace", "friend"))
@@ -2381,7 +2383,7 @@ class CppParser:
                 symbol.explicit_inline = True
             elif name.value == "main" and not function_scope.namespace_path():
                 raise CppDiagnostic("cpp.invalid-main-linkage", "main cannot be inline", name.coord)
-            elif not (external_scope and namespace_owner is None and storage is None and definition):
+            elif not (external_scope and namespace_owner is None and (storage is None or storage.value == "extern")):
                 raise CppDiagnostic("cpp.unsupported.inline-declarations",
                                     "an external inline function requires a definition in its own namespace",
                                     name.coord)
@@ -3082,6 +3084,9 @@ class CppParser:
                 self._peek().value in (";", ",") or self._peek().value == "{" and following == "}"):
             raise CppDiagnostic("cpp.deleted-function",
                                 "the class of a lambda-expression has no default constructor", symbol.coord)
+        from pcc.frontends.cpp import list_objects
+        if list_objects.ahead(self, dtype):
+            return list_objects.declare_local(self, symbol)
         aggregate_list = definition.aggregate and (
             self._peek().value == "{"
             or self._peek().value == "="

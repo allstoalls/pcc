@@ -306,7 +306,12 @@ def request_table_bodies(parser, definition):
 
 def request_body(parser, symbol, coord, *, table_use=False):
     context = getattr(symbol, 'class_template_instance', None)
-    if context is None or (parser.unevaluated_depth and not table_use):
+    if parser.unevaluated_depth and not table_use:
+        return
+    if context is None:
+        if parser.default_initializer_requests is not None:
+            # The class is not complete yet, so its functions have no bodies to ask for.
+            parser.default_initializer_requests.append((symbol, coord))
         return
     if parser.constant_manifest and symbol.constant_body is not None:
         # The call is evaluated, and nothing emits it.

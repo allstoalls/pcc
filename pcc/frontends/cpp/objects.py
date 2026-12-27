@@ -464,6 +464,11 @@ def construct_static(parser, symbol, dtype):
     """The C initializer of a class object or array, or None for one that code constructs before main."""
     from pcc.frontends.cpp.dynamic_initialization import define_object
     from pcc.frontends.cpp.inline_variables import constant_construction
+    from pcc.frontends.cpp.list_objects import static_object
+    listed, initializer = (False, None) if array_type(dtype) else static_object(parser, symbol, dtype)
+    if listed:
+        parser._end_init_declarator()
+        return initializer
     initializer = None if array_type(dtype) else constant_construction(parser, dtype, symbol.coord)
     return define_object(parser, symbol, dtype) if initializer is None else initializer
 

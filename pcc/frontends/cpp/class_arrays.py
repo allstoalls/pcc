@@ -286,6 +286,7 @@ def initialize_local(parser, symbol, deducing):
     from pcc.frontends.cpp.arrays import deduce_list_bound, require_complete_array
     from pcc.frontends.cpp.class_temporaries import end_statement
     from pcc.frontends.cpp.initializers import parse_initializer_list
+    from pcc.frontends.cpp.list_objects import owned
     coord, initializer = symbol.coord, None
     equals = parser._accept("=")
     if parser._peek().value == "{":
@@ -297,8 +298,9 @@ def initialize_local(parser, symbol, deducing):
                             parser._peek().coord)
     require_complete_array(symbol.dtype, coord)
     parser._end_init_declarator()
-    statements = initialize(parser, symbol.dtype, c_ast.ID(symbol.c_name, coord),
-                            "default" if initializer is None else "list", initializer, coord)
+    with owned(parser):
+        statements = initialize(parser, symbol.dtype, c_ast.ID(symbol.c_name, coord),
+                                "default" if initializer is None else "list", initializer, coord)
     symbol.initialization_complete = True
     symbol.jump_entry = "initialized"
     return [parser._decl(symbol.c_name, symbol.dtype, coord),

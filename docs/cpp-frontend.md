@@ -187,13 +187,15 @@ instantiations are weak definitions. So is a member that is defined after its cl
 and says `inline` in the class, at the definition or at both
 ([tests](../tests/cpp/test_cpp_inline_members_after_class.py)). A unit emits only those that it calls or
 whose address it needs, so a header adds no reference to what its unused inline
-functions call. An explicit instantiation is always emitted. `extern template int f<int>(int);`
+functions call. An explicit instantiation is always emitted. That of a class emits the member functions,
+static data members and member classes that the unit defines. `extern template int f<int>(int);`
 is accepted, and a unit still defines the specializations that it uses. A branch of an
 `if` statement that a constant condition never takes is checked, but it is not
 emitted unless a label leads into it. A call in a dead operand of `?:`, `&&` or
 `||` still needs a definition. The
 [tests](../tests/cpp/test_cpp_shared_definitions.py) link two units and compare
-the emitted functions. Windows has no shared definitions yet.
+the emitted functions. `extern "C" inline` works like other inline functions
+([tests](../tests/cpp/test_cpp_inline_functions_across_units.py)). Windows has no shared definitions yet.
 
 On x86-64 Linux, `long double` has the x87 format as a value, an argument, a result
 and an overload ([scalars](../tests/c/test_owned_x87_scalar_abi.py),
@@ -951,6 +953,10 @@ decides what the list makes. Overload resolution ranks lists by
 [over.ics.list], and constructors that take a `std::initializer_list` come
 before the others ([over.match.list]), also when they are templates that deduce the element. The array of such a list belongs to the
 enclosing block, or to the full-expression if its elements have destructors.
+A declared object of type `std::initializer_list` keeps its elements as long as it lives itself, and so
+does a declared aggregate with such a member (`list_objects.py`, [tests](../tests/cpp/test_cpp_declared_lists.py)).
+This holds in a block, for the list of a range-based `for`, and with static storage. A reference to a
+braced list, a `thread_local` list and a constant expression that reads the elements are diagnosed.
 Aggregates with a destructor, and list arguments that leave out the braces of a
 subaggregate, are diagnosed ([list tests](../tests/cpp/test_cpp_braced_lists.py)).
 A parameter `const T (&)[N]` or `T (&&)[N]` takes a list too, and a template
@@ -1224,8 +1230,9 @@ that cannot start. `condition_variable_any`, `jthread` and `<future>` are not pr
 the C library on macOS arm64 and 64-bit Linux, and so do `<fcntl.h>`, `<unistd.h>`, `<pthread.h>`, `<sched.h>`,
 `<sys/mman.h>`, `<sys/stat.h>`, `<sys/wait.h>`, `<sys/syscall.h>` and `<execinfo.h>`
 ([tests](../tests/cpp/test_cpp_posix_headers.py)). Each has a selection: there is
-no `struct flock` or attribute of a thread. `<cxxabi.h>` declares `abi::__cxa_demangle` alone, which pcc does
-not define: a program that calls it has to link with a library that does.
+no `struct flock` or attribute of a thread. `<cxxabi.h>` has `abi::__cxa_demangle` alone, which it defines
+itself ([tests](../tests/cpp/test_cpp_demangled_names.py)). A name with a floating literal or with a closure that
+has its own template parameters gets the status -2.
 
 `<random>` has `random_device`, `seed_seq`, the linear congruential and Mersenne twister engines and the
 uniform, Bernoulli, normal and exponential distributions ([tests](../tests/cpp/test_cpp_random_header.py)). The engines
@@ -1353,6 +1360,7 @@ arrays and for class members. It is checked when the class is
 complete, and evaluated only by a constructor or an aggregate's list that does not
 initialize the member. One of class type, or one that makes class temporaries, is
 bound for each of them ([tests](../tests/cpp/test_cpp_default_member_initializer_classes.py)).
+In a class template it instantiates the member functions that it calls when a constructor uses it.
 An object of a class without a user-provided constructor whose members
 need it is initialized by its implicit default constructor. A static object with
 such an aggregate's list is diagnosed. A `static const` member of integral

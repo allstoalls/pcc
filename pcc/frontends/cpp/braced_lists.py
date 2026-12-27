@@ -9,9 +9,11 @@ A std::initializer_list<E> refers to an array of its elements. The array has
 the storage of a temporary: it belongs to the enclosing block, or to the
 full-expression if its elements have destructors.
 
-Explicit gaps: lists of such elements that outlive their full-expression,
-aggregates whose subaggregates have no braces of their own as arguments,
-arrays by reference, and templates that bind their body once.
+A declared object of the type keeps its elements as long as it lives itself
+(list_objects.py).
+
+Explicit gaps: aggregates whose subaggregates have no braces of their own as
+arguments, arrays by reference, and templates that bind their body once.
 """
 from pcc.frontends.cpp.array_references import argument_types
 from pcc.frontends.c.ast import c_ast
@@ -314,10 +316,10 @@ def initialized(parser, initializer, dtype, coord):
     clauses = initializer.clauses
     if array_type(dtype):
         return _array(parser, dtype, clauses, coord)
-    if element is not None and not _copies(clauses, dtype):
+    if element is not None and not copies(clauses, dtype):
         return value(_backed(parser, dtype, element, clauses, coord), dtype, coord)
     if is_class_type(dtype):
-        if _copies(clauses, dtype):
+        if copies(clauses, dtype):
             return clauses[0]
         _complete(dtype, coord)
         return listed(parser, dtype, initializer, coord, copy_initialization=True)
@@ -378,7 +380,7 @@ def scalar_element(parser, dtype, *, copied=False):
                                                    allow_scoped=True))
 
 
-def _copies(clauses, dtype):
+def copies(clauses, dtype):
     """Whether the one clause is an object of this class or of a derived one."""
     from pcc.frontends.cpp.inheritance import derived_to_base
     return (len(clauses) == 1 and not isinstance(clauses[0], ListInitializer) and is_class_type(clauses[0].dtype)
@@ -420,11 +422,16 @@ def _elements(parser, stored, clauses, coord):
     if storage is None:
         unsupported(coord, "a list here has no block that owns its elements")
     storage.append(parser._decl(name, ArrayType(stored, len(clauses)), coord))
-    stores = []
+    return stores(parser, name, stored, clauses, coord), name
+
+
+def stores(parser, name, stored, clauses, coord):
+    """The assignments that give the elements of the array `name` their C values."""
+    statements = []
     for index, clause in enumerate(clauses):
         target = c_ast.ArrayRef(c_ast.ID(name, coord), c_ast.Constant("int", str(index), coord), coord)
-        stores.append(c_ast.Assignment("=", target, _element(parser, clause, stored, coord), coord))
-    return stores, name
+        statements.append(c_ast.Assignment("=", target, _element(parser, clause, stored, coord), coord))
+    return statements
 
 
 def _object(parser, dtype, statements, first, count, coord):
@@ -451,22 +458,12 @@ def _element(parser, clause, dtype, coord):
 
 def _constructed(parser, dtype, name, clauses, coord):
     """The statement that constructs an array of temporaries, which the full-expression destroys."""
-    from pcc.frontends.cpp.class_result_guards import pending_node
-    from pcc.frontends.cpp.class_result_lifetimes import construct
-    from pcc.frontends.cpp.class_result_prvalues import converted
+    from pcc.frontends.cpp.class_arrays import initialize
     from pcc.frontends.cpp.class_temporaries import own
-    from pcc.frontends.cpp.parser import Expression
-    statements = []
-    for index, clause in enumerate(clauses):
-        place = c_ast.ArrayRef(c_ast.ID(name, coord), c_ast.Constant("int", str(index), coord), coord)
-        address = Expression(c_ast.UnaryOp("&", place, coord), PointerType(dtype))
-        if isinstance(clause, ListInitializer):
-            clause = initialized(parser, clause, dtype, coord)
-        if not pending_node(clause.node) or unqualified(clause.dtype) is not dtype:
-            clause = converted(parser, dtype, [parser._decay_array(clause)], coord, copy_initialization=True)
-        statements.append(construct(parser, clause, dtype, address, coord))
-    construction = c_ast.Compound(statements, coord)
-    own(parser, construction, Symbol("<temporary>", "value", coord, dtype=ArrayType(dtype, len(clauses)), c_name=name))
+    array = ArrayType(dtype, len(clauses))
+    construction = c_ast.Compound(initialize(parser, array, c_ast.ID(name, coord), "list",
+                                             ListInitializer(clauses, coord), coord), coord)
+    own(parser, construction, Symbol("<temporary>", "value", coord, dtype=array, c_name=name))
     return construction
 
 

@@ -17,6 +17,7 @@ SHARED = r'''
 extern int calls;
 int step(int value);
 inline int twice(int value) { return step(value) + step(value); }
+extern "C" inline int count_units() { static int count; return ++count; }
 struct Counter {
     int total;
     inline int add(int value) { total += twice(value); return total; }
@@ -26,12 +27,12 @@ UNITS = (
     ('first.cpp', SHARED + r'''
 typedef int (*Function)(int);
 Function first_address() { return twice; }
-int first(int value) { Counter c = {1}; return c.add(value) * 3 + twice(value); }
+int first(int value) { count_units(); Counter c = {1}; return c.add(value) * 3 + twice(value); }
 '''),
     ('second.cpp', SHARED + r'''
 typedef int (*Function)(int);
 Function second_address() { return twice; }
-int second(int value) { Counter c = {2}; return c.add(value) * 5 + twice(value); }
+int second(int value) { count_units(); Counter c = {2}; return c.add(value) * 5 + twice(value); }
 '''),
     ('main.cpp', SHARED + r'''
 typedef int (*Function)(int);
@@ -45,7 +46,7 @@ int cpp_test_entry() {
     int same = first_address() == second_address() && first_address() == (Function)twice;
     int result = first(3);
     result = result * 100 + second(4);
-    return same ? result * 100 + calls : -1;
+    return same && count_units() == 3 ? result * 100 + calls : -1;
 }
 '''),
 )

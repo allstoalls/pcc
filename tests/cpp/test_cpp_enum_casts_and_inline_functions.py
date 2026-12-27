@@ -52,6 +52,10 @@ ADMITTED = (
     'inline int f();int g(){return f();}inline int f(){return 1;}',
     'inline int f();int f(){return 1;}int g(){return f();}',
     'namespace N{inline int f();}int g(){return 1;}',
+    'extern "C" inline int f(){return 1;}int g(){return f();}',
+    'extern "C"{inline int f(){return 1;}static inline int h(){return 2;}}int g(){return f()+h();}',
+    'extern inline int f(){return 1;}int g(){return f();}',
+    'extern "C" int f();int g(){return f();}extern "C" inline int f(){return 1;}',
     'static int f();inline int f(){return 1;}int g(){return f();}',
     'enum E{A};int f(int *p){return (E)(long)p;}',
     'enum E:int;int f(){return (E)3;}',
@@ -81,7 +85,6 @@ INVALID = (
     ('enum E{A};E e;void f(){e=(E)1;e|=A;}', 'cpp.invalid-conversion'),
 )
 GAPS = (
-    ('extern "C" inline int f(){return 1;}int g(){return f();}', 'cpp.unsupported.inline-declarations'),
     ('alignas(8) int x;', 'cpp.unsupported.syntax'),
 )
 

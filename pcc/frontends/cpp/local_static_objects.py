@@ -70,12 +70,13 @@ def declare(parser, owner, dtype, name, for_init, constinit=False, thread=False)
     parser.function_projection_names.update((storage, guard))
     parser.storage_name = name.value, storage
     parser.lifetimes.enter()
+    enclosing_frame, parser.static_frame = parser.static_frame, parser.lifetimes.frames[-1]
     try:
         items = parser._init_declarator(dtype, for_init)
         parser.lifetimes.take_marks()  # The object outlives an exception that leaves the block later.
         cleanup = [entry.stmt for entry in parser.lifetimes.current_cleanup(coord)]
     finally:
-        parser.storage_name = None
+        parser.storage_name, parser.static_frame = None, enclosing_frame
         parser.lifetimes.leave()
     if parser.cursor.tokens[parser.cursor.position - 1].value != ";":
         code = "cpp.unsupported.for-declaration-list" if for_init else "cpp.unsupported.init-declarator-list"

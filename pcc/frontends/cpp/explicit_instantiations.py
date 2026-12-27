@@ -122,10 +122,7 @@ def _instantiate_class(parser, keyword):
         raise CppDiagnostic("cpp.redefinition", "duplicate explicit instantiation of '" + dtype.name + "'",
                             keyword.coord)
     parser.explicit_class_instantiations.add(dtype)
-    dtype.instantiation.request_all(parser)
-    for symbol in dtype.definition.scope.names.values():
-        if symbol.kind == "value" and symbol.template_definition is not None:
-            symbol.template_definition()
+    dtype.instantiation.instantiate_explicitly(parser)
     return None
 
 

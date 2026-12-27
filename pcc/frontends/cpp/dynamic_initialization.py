@@ -126,6 +126,7 @@ def define_object(parser, symbol, dtype):
     enclosing = parser.scope, parser.full_expression, parser.temporary_storage
     parser.scope, parser.full_expression, parser.temporary_storage = Scope(parser.scope), FullExpression(), []
     parser.lifetimes.enter()
+    enclosing_frame, parser.static_frame = parser.static_frame, parser.lifetimes.frames[-1]
     try:
         items = construct(parser, symbol)
         parser.lifetimes.take_marks()
@@ -133,6 +134,7 @@ def define_object(parser, symbol, dtype):
         storage = parser.temporary_storage
     finally:
         parser.lifetimes.leave()
+        parser.static_frame = enclosing_frame
         parser.scope, parser.full_expression, parser.temporary_storage = enclosing
     symbol.initialization_complete = True
     statements, dtype = [], symbol.dtype

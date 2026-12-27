@@ -43,6 +43,7 @@ extern "C" int twice_(int *p) { return *p * 2; }
 )
 ADMITTED = (
     'int main(){int f(int);return f(0);}int f(int x){return x;}',
+    'extern "C"{inline int g(){void abort(void);return 0;}}int main(){return g();}',
     'int main(){extern int f(int);return f(0);}int f(int x){return x;}',
     'extern "C" int g(){int h(int*);int x=0;return h(&x);}extern "C" int h(int*p){return *p;}int main(){return g();}',
     'int f(long){return 1;}int main(){int f(int);return f(0L);}int f(int x){return x;}',
@@ -77,7 +78,6 @@ INVALID = (
     ('extern "C" int f(int);int main(){long f(int);return 0;}', 'cpp.return-type-overload'),
 )
 GAPS = (
-    ('extern "C"{inline int g(){void abort(void);return 0;}}int main(){return g();}', 'cpp.unsupported.inline-declarations'),
     ('int main(){int f(int),g;return 0;}', 'cpp.unsupported.syntax'),
     ('int main(){typedef int T;T f(T);return f(0);}int f(int x){return x;}', 'cpp.unsupported.block-function-declarations'),
     ('struct S{typedef int T;int m(){T f(int);return f(0);}};int f(int x){return x;}int main(){S s;return s.m();}', 'cpp.unsupported.block-function-declarations'),
