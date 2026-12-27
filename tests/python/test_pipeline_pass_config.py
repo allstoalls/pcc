@@ -57,16 +57,13 @@ def test_bootstrap_integer_text_uses_canonical_python_semantics():
     assert pipeline_pass_config.seconds_debug_text(-21.125) == "-21.125s"
 
 
-def test_unsafe_codegen_modules_remain_skipped():
-    assert pipeline_pass_config.python_ir_pass_should_skip_module(
-        "pcc.frontends.python.codegen.literal_lowering"
-    )
-    assert pipeline_pass_config.python_ir_pass_should_skip_module(
-        "pcc.ir.ir"
-    )
-    assert not pipeline_pass_config.python_ir_pass_should_skip_module(
-        "application.main"
-    )
+def test_only_the_modules_that_the_environment_names_are_skipped(monkeypatch):
+    """The compiler's own modules get the passes that a program gets."""
+    names = ("pcc.frontends.python.codegen.literal_lowering", "pcc.ir.ir", "application.main")
+    monkeypatch.delenv(pipeline_pass_config.PYTHON_IR_PASS_SKIP_MODULE_PREFIXES_ENV, raising=False)
+    assert not any(pipeline_pass_config.python_ir_pass_should_skip_module(name) for name in names)
+    monkeypatch.setenv(pipeline_pass_config.PYTHON_IR_PASS_SKIP_MODULE_PREFIXES_ENV, "pcc.ir, application.main")
+    assert [pipeline_pass_config.python_ir_pass_should_skip_module(name) for name in names] == [False, True, True]
 
 
 @pytest.mark.parametrize("cpus,outer,expected", [

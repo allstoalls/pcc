@@ -26,13 +26,6 @@ PYTHON_IR_PASS_DEFAULT_TIER_SCHEMA = "pcc.python-ir-default-tier.v1"
 PYTHON_IR_PASS_DEFAULT_TIER = ("mem2reg", "sroa")
 PYTHON_IR_PASS_DEFAULT_TIER_MAX_PASSES = 6
 PYTHON_IR_PASS_FAST_PRESET = PYTHON_IR_PASS_DEFAULT_TIER
-PYTHON_IR_PASS_UNSAFE_MODULES = frozenset(
-    {
-        "pcc.frontends.python.codegen.string_globals_lowering",
-        "pcc.ir.ir",
-    }
-)
-PYTHON_IR_PASS_UNSAFE_MODULE_PREFIXES = ("pcc.frontends.python.codegen",)
 PYTHON_IR_PASS_PRESETS = {
     "quick": ("mem2reg", "sroa", "sccp", "dce"),
     "fast": PYTHON_IR_PASS_FAST_PRESET,
@@ -318,11 +311,6 @@ def python_ir_pass_skip_prefixes() -> tuple[str, ...]:
 
 def python_ir_pass_should_skip_module(module_name: str) -> bool:
     name = str(module_name)
-    if name in PYTHON_IR_PASS_UNSAFE_MODULES:
-        return True
-    for prefix in PYTHON_IR_PASS_UNSAFE_MODULE_PREFIXES:
-        if name == prefix or name.startswith(prefix):
-            return True
     for prefix in python_ir_pass_skip_prefixes():
         if name == prefix or name.startswith(prefix):
             return True
