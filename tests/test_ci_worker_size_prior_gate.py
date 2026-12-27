@@ -2129,8 +2129,9 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
     assert "name: bootstrap-${{ matrix.platform }}" in other
     assert "name: bootstrap-macos-arm64" in mac
     def require_fail_closed_error_policy(workflow):
-        # Only aggregate evidence downloads may fail before reconciliation.
-        # Test execution and the final coverage verdict must still fail closed.
+        # Only aggregate evidence downloads and the one source-owned shared
+        # managed companion transport may fail before authoritative admission.
+        # The owning tests, execution and final coverage verdict must fail closed.
         assert "max-parallel:" not in workflow
         owners = {
             "source-platform-coverage": (
@@ -2167,6 +2168,52 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
                     downloads.add(name)
             assert downloads == allowed
             assert steps.count(verdict) == 1
+        # The shared-managed artifact is an input to exactly one shard, not
+        # a validation verdict. Its missing/invalid receipt is deliberately
+        # handed to the owning fixture so unrelated tests in that shard still
+        # execute. Admit only this exact transport exception; never the job
+        # or its execution, and require the same source/run-attempt handoff.
+        marker = workflow_job(workflow, "pytest-markers")
+        steps = re.split(r"(?m)^      - (?:name: )?", marker)
+        def named(name):
+            found = [step for step in steps[1:] if step.splitlines()[0] == name]
+            assert len(found) == 1
+            return found[0]
+        owner = named("Identify the shared managed marker owner")
+        assert "        id: shared_managed_owner\n" in owner
+        assert ("        if: ${{ matrix.platform == 'linux-x86_64' && matrix.marker == 'integration'"
+                " && matrix.partition == 'remainder' }}\n") in owner
+        assert ('shared_managed_owner(ROOT, "linux-x86_64", "integration", "remainder",'
+                ' os.environ["MARKER_SHARD"])') in owner
+        download = named("Download this attempt's shared managed companion")
+        assert [line for line in download.splitlines() if line.strip()
+                and not line.lstrip().startswith("#")] == [
+            "Download this attempt's shared managed companion",
+            "        if: ${{ steps.shared_managed_owner.outputs.needed == 'true' }}",
+            "        continue-on-error: true",
+            "        uses: actions/download-artifact@v7",
+            "        with:",
+            "          name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}",
+            "          path: build/pytest-marker-managed-input",
+        ]
+        execution = named("Execute the complete marker selection with default six workers")
+        assert "        if:" not in execution and "continue-on-error:" not in execution
+        commands = [line for line in execution.splitlines() if line.startswith("        run: ")]
+        assert commands == [
+            '        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py'
+            ' --marker "${{ matrix.marker }}" --partition ${{ matrix.partition }}'
+            " ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }}"
+            ' --platform ${{ matrix.platform }} --bundle build/pytest-marker-input'
+            ' --research-source build/pytest-marker-baseline'
+            " ${{ steps.shared_managed_owner.outputs.needed == 'true' &&"
+            " '--shared-managed-input build/pytest-marker-managed-input' || '' }}"
+            ' --out "build/pytest-markers/${{ matrix.marker }}"'
+        ]
+        assert marker.index(owner) < marker.index(download) < marker.index(execution)
+        # Exempt only the verified, source-owned transfer step from the
+        # global ban. Any second occurrence in the marker job still fails.
+        assert workflow.count(download) == 1
+        workflow = workflow.replace(download, "")
         assert "continue-on-error:" not in workflow
 
     require_fail_closed_error_policy(text)
@@ -2181,6 +2228,20 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
                      "        run: python scripts/not_the_coverage_gate.py "),
         text.replace('--out "$RUNNER_TEMP/source-coverage.json"\n',
                      '--out "$RUNNER_TEMP/source-coverage.json" || true\n'),
+        text.replace("\n  pytest-markers:\n", "\n  pytest-markers:\n    continue-on-error: true\n"),
+        text.replace("      - name: Execute the complete marker selection with default six workers\n",
+                     "      - name: Execute the complete marker selection with default six workers\n"
+                     "        continue-on-error: true\n"),
+        text.replace("      - name: Execute the complete marker selection with default six workers\n",
+                     "      - name: Execute the complete marker selection with default six workers\n"
+                     "        if: false\n"),
+        text.replace("name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}",
+                     "name: java-managed-gc0-linux-x86_64-${{ github.sha }}-1"),
+        text.replace("if: ${{ steps.shared_managed_owner.outputs.needed == 'true' }}",
+                     "if: always()"),
+        text.replace("'--shared-managed-input build/pytest-marker-managed-input'", "''"),
+        text.replace('--out "build/pytest-markers/${{ matrix.marker }}"\n',
+                     '--out "build/pytest-markers/${{ matrix.marker }}" || true\n'),
     ):
         with pytest.raises(AssertionError):
             require_fail_closed_error_policy(invalid)
