@@ -85,6 +85,7 @@ def sequence_arguments(parser, arguments, parameters, *, result_type=None):
     """
     from pcc.frontends.cpp.class_parameters import passed
     from pcc.frontends.cpp.constructors import convert_constructor_argument
+    from pcc.frontends.cpp.empty_values import omitted
     from pcc.frontends.cpp.references import materialize_arguments
     declarations, values = [], []
     for expression, dtype in zip(arguments, parameters):
@@ -92,7 +93,8 @@ def sequence_arguments(parser, arguments, parameters, *, result_type=None):
         bound, (expression,) = materialize_arguments(parser, [expression], [dtype], coord, result_type=result_type)
         declarations.extend(bound)
         if expression is None:
-            continue  # An empty class, which the C function has no parameter for.
+            values += omitted(dtype, coord)
+            continue
         if expression.parameter_object:
             values.append(passed(expression, coord))
             continue

@@ -186,6 +186,8 @@ class Scope:
     """
     # Whether the unit is C++20, for the global scope.
     cpp20 = False
+    # Whether the calling convention passes an empty class as a byte (empty_values.py), for the global scope.
+    empty_byte = False
     # The function whose parameters and body this scope holds.
     function_symbol = None
     # Each FriendName of this scope with the class that has the friend.

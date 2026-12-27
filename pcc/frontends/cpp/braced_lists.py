@@ -146,8 +146,10 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
         return None
     if dtype.definition.aggregate:
         return USER_CONVERSION if _aggregate_accepts(dtype, clauses, types, initializer.coord) else None
-    if not clauses and any(not candidate.parameters for candidate in dtype.definition.constructors.overloads):
-        return USER_CONVERSION
+    constructors = dtype.definition.constructors.overloads
+    if not clauses and (not constructors or dtype.definition.standard_aggregate
+                        or any(not candidate.parameters for candidate in constructors)):
+        return USER_CONVERSION  # Without a declared constructor, the implicit one.
     try:
         arguments = [_decayed(clause) for clause in arguments_of(initializer)]
         select(dtype, dtype.definition.constructors, arguments, types, initializer.coord)

@@ -222,6 +222,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_array_argument_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link[arguments-of-derived-classes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_array_argument_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link[array-equality]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -3557,6 +3564,13 @@
       "nodeid": "tests/cpp/test_cpp_empty_class_values.py::test_objects_link_with_the_reference_compiler_in_both_directions",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": ["clang++"]}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_empty_class_values.py::test_programs_run_natively_when_each_empty_class_takes_a_byte",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
     },
     {
       "domain": "cpp",

@@ -233,9 +233,11 @@ class CppParser:
         self.cpp20 = False
 
     def parse(self, text, filename=""):
+        from pcc.backend.self_backend_target_match import is_aarch64_linux_triple
         from pcc.frontends.cpp.driver import CPP20_MARK
         self.scope = Scope()
         self.cpp20 = self.scope.cpp20 = text.startswith(CPP20_MARK)
+        self.scope.empty_byte = is_aarch64_linux_triple(self.types.target_triple)
         self.has_class_result_plans = False
         # The class temporaries of the statement being read, and the statements
         # that construct a temporary no full-expression owns yet.
@@ -1220,10 +1222,10 @@ class CppParser:
         dtype = unqualified(dtype)
         if isinstance(dtype, FunctionType):
             from pcc.frontends.cpp.class_result_abi import function_type as result_in_memory, in_memory
-            from pcc.frontends.cpp.empty_values import empty_value
+            from pcc.frontends.cpp.empty_values import empty_value, takes_byte
             parameters = [c_ast.Decl(None, [], [], [], CppParser._scalar_type(
-                None, PointerType(unqualified(p)) if in_memory(p, coord) else p, coord), None, None, coord)
-                          for p in dtype.parameters if not empty_value(p)]
+                None, PointerType(unqualified(p)) if in_memory(p, coord) else "char" if empty_value(p) else p,
+                coord), None, None, coord) for p in dtype.parameters if not empty_value(p) or takes_byte(p)]
             if in_memory(dtype.result, coord):
                 return result_in_memory(parameters, CppParser._scalar_type(name, dtype.result, coord), dtype.result, coord)
             if not parameters:

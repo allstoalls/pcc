@@ -82,6 +82,34 @@ int cpp_test_entry() { static constexpr auto names = std::to_array<std::string_v
 #include <array>
 struct P { int a; bool operator==(const P &o) const { return a == o.a; } }; int cpp_test_entry() { std::array<P, 2> x{{{1}, {2}}}, y = x; bool same = x == y; y[1].a = 3; return same * 10 + (x != y); }
 '''),
+    ('arguments-of-derived-classes', 1853532196, r'''
+''' + RECORDER + r'''
+struct T { int t = 4; };
+struct D : T { int x; };
+struct E {};
+struct F : E {};
+struct G : T { ~G() { printf("~G %d\n", t); } };
+int one(D d) { return d.t * 10 + d.x; }
+int two(int a, E, F, int b) { return a - b; }
+int three(const D &d) { return d.t + d.x; }
+int four(D &&d) { d.x += 3; return d.x; }
+int pick(F) { return 1; }
+int pick(int *) { return 2; }
+int five(const G &g) { return g.t; }
+struct H { D d; int m(D v, int k) const { return v.t + v.x + k; } H(D v) : d(v) {} };
+struct P : private T { int y; int get() const { return t + y; } };
+struct V { virtual int v() { return 6; } int w = 1; };
+int six(P p, V &&v) { return p.get() * 10 + v.v() + v.w; }
+int cpp_test_entry() {
+  printf("%d\n", six({}, {}));
+  printf("%d %d %d %d\n", one({}), two(9, {}, {}, 2), three({}), four({}));
+  printf("%d\n", five({}));
+  H h({});
+  printf("%d %d\n", h.d.t, h.m({}, 5));
+  printf("%d\n", pick(F{}));
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'int f(int (&&)[2]); int g() { int a[2] = {1, 2}; return f(a); }',

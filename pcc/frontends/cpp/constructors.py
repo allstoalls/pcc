@@ -734,8 +734,11 @@ def constructor_call(parser, dtype, arguments, address, coord, *,
         else:
             from pcc.frontends.cpp.empty_values import leave_out
             preparation, arguments = leave_out(parser, arguments, selected.parameters, coord)
-        converted = [convert_constructor_argument(parser, arg, target, coord)
-                     for arg, target in zip(arguments, selected.parameters) if arg is not None]
+        from pcc.frontends.cpp.empty_values import omitted
+        converted = []
+        for argument, target in zip(arguments, selected.parameters):
+            converted += (omitted(target, coord) if argument is None else
+                          [convert_constructor_argument(parser, argument, target, coord)])
     from pcc.frontends.cpp.default_constructors import value_initialization_prefix
     zeroing, address = value_initialization_prefix(parser, selected, address, coord, initialization_kind)
     preparation.extend(zeroing)

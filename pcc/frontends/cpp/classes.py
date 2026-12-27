@@ -189,6 +189,7 @@ class ClassDefinition:
         self.scope = Scope(parent, kind="class", name=dtype.name)
         self.scope.class_type = dtype
         self.cpp20 = self.scope.global_scope().cpp20
+        self.empty_byte = self.scope.global_scope().empty_byte
         self.class_key = class_key
         self.access = "private" if class_key == "class" else "public"
         self.members = []

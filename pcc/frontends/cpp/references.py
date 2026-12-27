@@ -370,15 +370,18 @@ def convert_call_arguments(parser, arguments, parameters, coord):
                     parser, argument, target):
                 raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                     'class arguments require an explicit reference parameter', coord)
-    return [convert_call_argument(parser, argument, dtype, coord)
-            for argument, dtype in zip(arguments, parameters) if argument is not None]
+    from pcc.frontends.cpp.empty_values import omitted
+    result = []
+    for argument, dtype in zip(arguments, parameters):
+        result += omitted(dtype, coord) if argument is None else [convert_call_argument(parser, argument, dtype, coord)]
+    return result
 
 
 def materialize_arguments(parser, arguments, parameters, coord, *, result_type=None):
     """[dcl.init.ref]/5.2: a temporary object for each argument of a `const T &`
     or `T &&` parameter that cannot bind directly. Returns their declarations and the arguments.
-    An argument that the C function has no parameter for becomes None, and its
-    evaluation joins the declarations.
+    An argument of an empty class, whose value is not passed, becomes None, and
+    its evaluation joins the declarations.
 
     A temporary whose address can be returned needs storage outside the
     nested call. Keep initialization at its evaluation point, including

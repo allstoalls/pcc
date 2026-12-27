@@ -1,22 +1,24 @@
 """Values of empty classes, executed, compared and linked with a reference compiler.
 
 N4659 [expr.type.conv], [expr.call]/4, [over.best.ics]/6, [over.ics.rank]/4.4;
-the empty-class rules of the arm64 Darwin and x86-64 System V calling
+the empty-class rules of the arm64 Darwin, x86-64 System V and AArch64 Linux calling
 conventions. NumPy dispatches on tags such as `npy::int_tag{}`. GAPS are valid
 C++17 that stays diagnosed; INVALID must be rejected by both compilers.
 """
 import itertools
+import re
 import subprocess
 
 import pytest
 
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.sema import Scope
 from tests.cpp.darwin_execution import (
     REFERENCE, REFERENCE_MAIN, REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, reference_rejects, run_owned_cpp,
     run_reference_cpp,
 )
-from tests.cpp.owned_execution import compile_host_cpp
+from tests.cpp.owned_execution import compile_host_cpp, unit_ir
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 SHARED = '''
@@ -244,11 +246,43 @@ def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     assert rejected is not valid, output
 
 
-@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
-def test_targets_that_pass_a_byte_stay_diagnosed(target):
+def test_windows_passes_a_byte_which_stays_diagnosed():
     with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple=target).parse('struct E{};int f(int a,E){return a;}')
+        CppParser(target_triple='x86_64-pc-windows-msvc').parse('struct E{};int f(int a,E){return a;}')
     assert error.value.code == 'cpp.unsupported.class-value-abi'
+
+
+# The parameter types that Clang gives these functions and calls for AArch64 Linux.
+BYTES = '''struct Tag {}; struct Derived : Tag {}; struct C { C(Tag, int); int m(Tag, long) const; virtual int v(Tag); int n; };
+int many(int a, Tag, int b, Derived, int c) { return a + b + c; }
+Tag give(Tag t, int) { return t; }
+double floats(Tag, double x, Derived, float y) { return x + y; }
+C::C(Tag, int k) : n(k) {}
+int calls(C &c, int (*f)(Tag, int)) { C d(Tag(), 1), e{Tag{}, 2}; return f({}, 3) + many(1, {}, 2, {}, 3) + c.m({}, 9) + c.v({}); }
+'''
+SIGNATURES = {'_Z4manyi3Tagi7Derivedi': 'i32 i8 i32 i8 i32', '_Z4give3Tagi': 'i8 i32', '_Z6floats3Tagd7Derivedf': 'i8 double i8 float',
+              '_ZN1CC1E3Tagi': 'ptr i8 i32', '_ZNK1C1mE3Tagl': 'ptr i8 i64', '_Z5callsR1CPFi3TagiE': 'ptr ptr'}
+
+
+def test_a_c_function_takes_a_byte_for_an_empty_class_on_aarch64_linux():
+    ir = unit_ir(BYTES, 'aarch64-unknown-linux-gnu')
+    found = {name: ' '.join(part.split()[0] for part in parameters.split(','))
+             for name, parameters in re.findall(r'^(?:define|declare) .*?@"?(_Z\w+)"?\((.*?)\)', ir, re.M)}
+    assert {name: found.get(name) for name in SIGNATURES} == SIGNATURES
+    calls = re.findall(r'call \S+ \((.*?)\) (@"?_Z\w+|%)', ir.partition('@"_Z5callsR1CPFi3TagiE"')[2] or ir)
+    assert {(types, name.strip('@"')) for types, name in calls} >= {
+        ('i8, i32', '%'), ('ptr, i8', '%'), ('i32, i8, i32, i8, i32', '_Z4manyi3Tagi7Derivedi'), ('ptr, i8, i64', '_ZNK1C1mE3Tagl')}
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_programs_run_natively_when_each_empty_class_takes_a_byte(tmp_path, monkeypatch):
+    """The rule of AArch64 Linux, on this host."""
+    monkeypatch.setattr(Scope, 'empty_byte', property(lambda scope: True, lambda scope, value: None))
+    for name, expected, source in PROGRAMS:
+        (tmp_path / name).mkdir()
+        assert run_owned_cpp(units(source), tmp_path / name, monkeypatch) == expected, name
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')

@@ -3,8 +3,9 @@
 N4659 [expr.type.conv], [expr.call]/4, [over.best.ics]/6. A trivial copy of an
 empty class copies nothing. Its arguments occupy no register and no stack in
 the arm64 Darwin and x86-64 System V calling conventions, so the C function has
-no parameter for them. A named parameter is an object of the function body.
-Windows and AArch64 Linux pass one byte, which is not implemented.
+no parameter for them. On AArch64 Linux they are bytes without a value, and the C
+function has a `char` for each. A named parameter is an object of the function body.
+Windows also passes a byte, which is not implemented.
 
 The C object of such a class is one byte of padding. A base class subobject can
 share that byte with a member, so no value of an empty class is ever stored
@@ -66,16 +67,25 @@ def assigns_nothing(dtype):
          for step in [owner, *base_chain(owner)]])
 
 
+def takes_byte(dtype):
+    """Whether the C function has a parameter without a value for this empty class."""
+    return unqualified(dtype).definition.empty_byte
+
+
+def omitted(dtype, coord):
+    """The C arguments for an empty class, whose value is not passed."""
+    return [c_ast.Constant("int", "0", coord)] if takes_byte(dtype) else []
+
+
 def left_out(parser, dtype, coord):
-    """Whether a parameter of this type is absent from the C function."""
-    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
+    """Whether the C function gets no value for a parameter of this type."""
+    from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
     from pcc.frontends.cpp.classes import ClassType, complete_if_defined
     owner = unqualified(dtype)
     if not isinstance(owner, ClassType):
         return False
     complete_if_defined(owner, coord)
-    triple = parser.types.target_triple
-    return empty_value(owner) and (is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple))
+    return empty_value(owner) and not is_x86_64_windows_triple(parser.types.target_triple)
 
 
 def returned(parser, dtype, retained=False):
@@ -121,7 +131,11 @@ def split_parameters(parser, declarations, symbols, dtypes):
             passed.append(address_declaration(parser, declaration, symbol, dtype))
         elif not left_out(parser, dtype, declaration.coord):
             passed.append(declaration)
-        elif symbol is not None:
+        else:
+            if takes_byte(dtype):
+                passed.append(parser._decl(parser._fresh_projection_name("__pcc_cpp_empty_"), "char", declaration.coord))
+            if symbol is None:
+                continue
             objects.append(parser._decl(symbol.c_name, dtype, declaration.coord,
                                         c_ast.InitList([c_ast.Constant("int", "0", declaration.coord)],
                                                        declaration.coord)))
@@ -130,7 +144,8 @@ def split_parameters(parser, declarations, symbols, dtypes):
 
 def passed_parameters(parser, parameters, coord):
     """The positions of the parameters that the C function has."""
-    return tuple(index for index, dtype in enumerate(parameters) if not left_out(parser, dtype, coord))
+    return tuple(index for index, dtype in enumerate(parameters)
+                 if not left_out(parser, dtype, coord) or takes_byte(dtype))
 
 
 def leave_out(parser, arguments, parameters, coord):

@@ -914,8 +914,8 @@ An empty class whose copies and destructor are implicit can be a tag: `T{}`,
 `S<1>{}` and by-value parameters work, also when the class has constructors
 (`empty_values.py`). On
 macOS arm64 and x86-64 Linux such an argument occupies no register and no stack,
-so the C function has no parameter for it. AArch64 Linux and Windows pass a
-byte, which stays diagnosed.
+so the C function has no parameter for it. On AArch64 Linux it takes the place of a
+byte without a value. Windows also passes a byte, which stays diagnosed.
 Assignment evaluates its operands and copies nothing. Functions return an empty class by value and a local object can be
 copied from one. A derived class converts to its base
 in a by-value or `const Base&` parameter, and the nearest base wins.
