@@ -284,6 +284,22 @@ def pcc_platform_env_init(envp) -> i64:
     return result
 
 
+@c_abi_export("pcc_platform_env_lookup_locked")
+def _env_lookup_locked(name, name_len: i64):
+    """Borrow a table value while the caller owns the environment lock."""
+    count = atomic_load_i64(
+        global_addr("pcc_platform_env_count"), 0, "relaxed"
+    )
+    entries = global_load_ptr("pcc_platform_env_entries")
+    index: i64 = 0
+    while index < count:
+        entry = load_ptr(entries, index * 8)
+        if _env_entry_matches(entry, name, name_len) != 0:
+            return ptr_add(entry, name_len + 1)
+        index = index + 1
+    return null()
+
+
 @c_abi_export("pcc_platform_getenv")
 def pcc_platform_getenv(name):
     name_len = _env_valid_name_len(name)
@@ -293,20 +309,31 @@ def pcc_platform_getenv(name):
     if _env_ensure() != 0:
         _env_lock_release()
         return null()
-    count = atomic_load_i64(
-        global_addr("pcc_platform_env_count"), 0, "relaxed"
-    )
-    entries = global_load_ptr("pcc_platform_env_entries")
-    index: i64 = 0
-    while index < count:
-        entry = load_ptr(entries, index * 8)
-        if _env_entry_matches(entry, name, name_len) != 0:
-            result = ptr_add(entry, name_len + 1)
-            _env_lock_release()
-            return result
-        index = index + 1
+    result = _env_lookup_locked(name, name_len)
     _env_lock_release()
-    return null()
+    return result
+
+
+@c_abi_export("pcc_platform_getenv_copy")
+def pcc_platform_getenv_copy(name, output) -> i64:
+    """Owned value across calls, NULL for absence, -1 on failure."""
+    store_ptr(output, 0, null())
+    name_len = _env_valid_name_len(name)
+    if name_len < 0:
+        return -1
+    _env_lock_acquire()
+    if _env_ensure() != 0:
+        _env_lock_release()
+        return -1
+    value = _env_lookup_locked(name, name_len)
+    if not ptr_is_null(value):
+        owned = _env_copy_entry(value)
+        if ptr_is_null(owned):
+            _env_lock_release()
+            return -1
+        store_ptr(output, 0, owned)
+    _env_lock_release()
+    return 0
 
 
 @c_abi_export("pcc_platform_setenv")

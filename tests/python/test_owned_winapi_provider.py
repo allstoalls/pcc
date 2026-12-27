@@ -148,9 +148,11 @@ def test_windows_environment_owner_finds_case_insensitive_empty_entries():
     source = ROOT / "pcc/runtime/py/freestanding_platform_env.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
-                 and node.name in ("_env_entry_matches", "pcc_platform_getenv")]
+                 and node.name in ("_env_entry_matches", "_env_lookup_locked",
+                                   "pcc_platform_getenv", "pcc_platform_getenv_copy")]
     assert [node.name for node in functions] == [
-        "_env_entry_matches", "pcc_platform_getenv"]
+        "_env_entry_matches", "_env_lookup_locked", "pcc_platform_getenv",
+        "pcc_platform_getenv_copy"]
     for node in functions:
         node.decorator_list = []
     entries = []
@@ -169,6 +171,7 @@ def test_windows_environment_owner_finds_case_insensitive_empty_entries():
         "global_addr": lambda name: name,
         "global_load_ptr": lambda name: entries,
         "load_ptr": lambda table, offset: table[offset // 8],
+        "store_ptr": lambda out, offset, value: out.__setitem__(offset, value),
         "ptr_add": lambda p, offset: p[offset:],
     }
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(source), "exec"),
@@ -183,6 +186,23 @@ def test_windows_environment_owner_finds_case_insensitive_empty_entries():
     entries[-1] = KEY.upper().encode("ascii") + b"=0\0"
     assert getenv(name) == b"0\0"
     assert events == ["acquire", "release"] * 3
+
+    def copy(value):
+        assert events[-1] == "acquire"
+        return bytearray(value)
+
+    get_copy = namespace["pcc_platform_getenv_copy"]
+    namespace["_env_copy_entry"] = copy
+    output = [None]
+    assert get_copy(name, output) == 0
+    entries.clear()
+    assert output[0] == b"0\0"
+    assert get_copy(name, output) == 0 and output[0] is None
+    entries.append(KEY.lower().encode("ascii") + b"=\0")
+    assert get_copy(name, output) == 0 and output[0] == b"\0"
+    namespace["_env_copy_entry"] = lambda value: None
+    assert get_copy(name, output) == -1 and output[0] is None
+    assert events == ["acquire", "release"] * 7
 
 
 def test_winapi_windows_ir_uses_owned_process_abi_only_when_called(tmp_path):

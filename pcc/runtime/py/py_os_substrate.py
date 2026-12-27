@@ -65,9 +65,14 @@ py_sys_stream_call = extern("py_sys_stream_call", (c_int64, c_ptr, c_ptr), c_ptr
 py_file_readline = extern("py_file_readline", (c_ptr, c_int64), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_strip = extern("py_str_strip", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_contains = extern("py_list_contains", (c_ptr, c_ptr), c_int64)
+py_os_path_abspath = extern("py_os_path_abspath", (c_ptr,), c_ptr)
+py_os_path_expanduser = extern("py_os_path_expanduser", (c_ptr,), c_ptr)
+pcc_platform_getenv_copy = extern("pcc_platform_getenv_copy", (c_ptr, c_ptr), c_int64)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 pcc_runtime_now_us = extern("pcc_platform_wall_time_us", (), c_int64)
@@ -123,6 +128,7 @@ pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
@@ -563,9 +569,74 @@ def py_sys_argv_set(value) -> None:
                      cstr("argv"), value)
 
 
-@c_abi_export("py_sys_path_new")
-def py_sys_path_new():
-    """The list a program starts with: the folder of its script."""
+_SITE_RAW = 0
+_SITE_TRIMMED = 1
+_SITE_EXPANDED = 2
+_SITE_RESULT = 3
+_SITE_COUNT = 4
+define_global_i32("pcc_package_site_frame_map", _SITE_COUNT)
+
+
+def _package_site_entry(start, length: int):
+    """Normalize a nonempty component with the runtime's path operations."""
+    slots = stack_alloc(_SITE_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _SITE_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_package_site_frame_map"), slots)
+    raw = py_str_new(start, length)
+    store_ptr(slots, _SITE_RAW * C_POINTER_SIZE, raw)
+    if not ptr_is_null(raw):
+        trimmed = py_str_strip(raw)
+        store_ptr(slots, _SITE_TRIMMED * C_POINTER_SIZE, trimmed)
+        if not ptr_is_null(trimmed) and py_str_byte_len(trimmed) > 0:
+            expanded = py_os_path_expanduser(trimmed)
+            store_ptr(slots, _SITE_EXPANDED * C_POINTER_SIZE, expanded)
+            if not ptr_is_null(expanded):
+                store_ptr(slots, _SITE_RESULT * C_POINTER_SIZE, py_os_path_abspath(expanded))
+    index: int = _SITE_EXPANDED
+    while index >= _SITE_RAW:
+        pcc_gc_store_root(ptr_add(slots, index * C_POINTER_SIZE), null())
+        index -= 1
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(ptr_add(slots, _SITE_RESULT * C_POINTER_SIZE))
+
+
+@c_abi_export("py_package_site_snapshot")
+def py_package_site_snapshot():
+    """Copy before allocating Python objects or letting another thread run."""
+    output = stack_alloc(C_POINTER_SIZE)
+    if pcc_platform_getenv_copy(cstr("PCC_PACKAGE_SITE"), output) != 0:
+        py_raise_owned(py_exc_new(19, cstr("could not copy PCC_PACKAGE_SITE")))
+        return null()
+    return load_ptr(output, 0)
+
+
+@c_abi_export("py_package_site_next")
+def py_package_site_next(cursor):
+    """Advance a borrowed PCC_PACKAGE_SITE cursor. Return a NEW str or NULL.
+
+    Use the target path separator, including drive letters on Windows. Empty
+    fields never add the working directory. Both native extension discovery
+    and the initial metadata search path read these same explicit roots.
+    """
+    separator: int = 59 if load_i8(target_sys_platform(), 0) == 119 else 58
+    start = load_ptr(cursor, 0)
+    while not ptr_is_null(start) and load_i8(start, 0) != 0:
+        length: int = 0
+        while load_i8(start, length) != 0 and load_i8(start, length) != separator:
+            length += 1
+        after = ptr_add(start, length)
+        if load_i8(after, 0) != 0:
+            after = ptr_add(after, 1)
+        store_ptr(cursor, 0, after)
+        if length > 0:
+            site = _package_site_entry(start, length)
+            if not ptr_is_null(site) or py_err_occurred():
+                return site
+        start = after
+    return null()
+
+
+def _sys_path_first():
     path0 = null()
     mode: int = py_program_mode()
     if mode == 3 or mode == 4:
@@ -590,10 +661,45 @@ def py_sys_path_new():
         path0 = py_os_getcwd_str()
     if ptr_is_null(path0):
         path0 = py_str_new(null(), 0)
+    return path0
+
+
+_PATH_LIST = 0
+_PATH_ENTRY = 1
+_PATH_COUNT = 2
+define_global_i32("pcc_sys_path_frame_map", _PATH_COUNT)
+
+
+@c_abi_export("py_sys_path_new")
+def py_sys_path_new():
+    """Script directory followed by explicit PCC sites, in search order."""
+    slots = stack_alloc(_PATH_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _PATH_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_sys_path_frame_map"), slots)
+    result = ptr_add(slots, _PATH_LIST * C_POINTER_SIZE)
+    entry = ptr_add(slots, _PATH_ENTRY * C_POINTER_SIZE)
     lst = py_list_new(0)
-    py_list_append(lst, path0)
-    py_decref(path0)
-    return lst
+    store_ptr(result, 0, lst)
+    if not ptr_is_null(lst):
+        cursor = stack_alloc(C_POINTER_SIZE)
+        raw = py_package_site_snapshot()
+        store_ptr(cursor, 0, raw)
+        item = null()
+        if not py_err_occurred():
+            item = _sys_path_first()
+        while not ptr_is_null(item):
+            store_ptr(entry, 0, item)
+            if not py_err_occurred() and py_list_contains(lst, item) == 0:
+                py_list_append(lst, item)
+            pcc_gc_store_root(entry, null())
+            if ptr_is_null(raw) or py_err_occurred():
+                break
+            item = py_package_site_next(cursor)
+        free(raw)
+        if py_err_occurred():
+            pcc_gc_store_root(result, null())
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(result)
 
 
 @c_abi_export("py_os_access")

@@ -80,8 +80,13 @@ The environment is selected by these rules:
 Run installation and compilation in the same environment. `uv run` or an
 activated Python virtual environment can change `VIRTUAL_ENV`, so it can
 select a different pcc package site. Local-directory installation and registry
-installation must obey this equally. `PCC_PACKAGE_SITE` is an explicit extra
-source-search override for development, not a separate package manager.
+installation must obey this equally. `PCC_PACKAGE_SITE` supplies extra source
+directories for development. At execution the native program reads this
+variable for its initial `sys.path` and for native extension discovery. Use
+the platform path separator. Empty entries are ignored and the script
+directory comes first. For `importlib.metadata` keep the corresponding
+`.dist-info` directories on the running program's path. The compiler does
+not bake that environment variable into the executable.
 
 The default native environment is identified by pcc's ABI and target platform,
 without a Python version in the directory name. For example,

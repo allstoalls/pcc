@@ -71,6 +71,10 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
+py_package_site_snapshot = extern("py_package_site_snapshot", (), c_ptr)
+py_package_site_next = extern("py_package_site_next", (c_ptr,), c_ptr)
+py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 pcc_platform_write = extern("pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64)
 dlerror = extern("dlerror", (), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -706,19 +710,17 @@ def _extension_path(module_name):
     if ptr_is_null(relative):
         return null()
     found = null()
-    start = pcc_platform_getenv(cstr("PCC_PACKAGE_SITE"))
-    if ptr_is_null(start):
-        start = cstr("")
-    while ptr_is_null(found) and load_i8(start, 0) != 0:
-        site_len: int = 0
-        while load_i8(start, site_len) != 0 and load_i8(start, site_len) != 58:
-            site_len = site_len + 1
-        if site_len > 0:
-            found = _path_in_site(start, site_len, relative)
-        start = ptr_add(start, site_len)
-        if load_i8(start, 0) != 0:
-            start = ptr_add(start, 1)
-    if ptr_is_null(found):
+    cursor = stack_alloc(C_POINTER_SIZE)
+    raw = py_package_site_snapshot()
+    store_ptr(cursor, 0, raw)
+    while not ptr_is_null(raw) and ptr_is_null(found):
+        site = py_package_site_next(cursor)
+        if ptr_is_null(site):
+            break
+        found = _path_in_site(py_str_utf8(site), py_str_byte_len(site), relative)
+        py_decref(site)
+    free(raw)
+    if ptr_is_null(found) and not py_err_occurred():
         found = _path_beside_extensions(relative)
     free(relative)
     return found
@@ -735,6 +737,8 @@ def py_native_extension_path(module_name):
         return py_str_new(_linked_path(), strlen(_linked_path()))
     path = _extension_path(module_name)
     if ptr_is_null(path):
+        if py_err_occurred():
+            return null()
         known = global_load_ptr("py_None")
         py_incref(known)
         return known
