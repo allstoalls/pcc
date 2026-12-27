@@ -4,7 +4,7 @@ Combines the source-bound grow writes, cyclic probe, and reserve's physical
 count, then inducts over the entire physical roster. It derives prefix
 capacity and distinctness from the old-table extent and pairwise live-key
 uniqueness, and derives the destination bound from the actual cyclic probe.
-Masked homes and actual selected vacancies remain explicit premises; the caller's old-table invariant and concurrent lifetime
+Masked homes and deterministic destination-projection equality remain explicit premises; the caller's old-table invariant and concurrent lifetime
 are not yet discharged.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ from pcc.proof.arithmetic import band_left, band_right, not_true, nat_eq_true, n
 from pcc.proof.collector_refinement import differ, true_is_false
 from pcc.proof.loops import known
 from pcc.proof.lists import append
-from pcc.proof.prelude import Eq, Refl, Inl, Inr, And, Both, Nothing, cong, trans, sym
+from pcc.proof.prelude import Eq, Refl, Inl, Inr, And, Both, Nothing, cong, trans, sym, absurd
 from pcc.proof.runtime import Fn, Pi, Nat, Bool, linear, rewrite
 
 
@@ -205,15 +205,34 @@ def selected_destination_inside(rows: list[Nat],keys: Fn[Nat,Nat],destination: F
     return trans(sym(projected),bound)
 
 
+def vacancy_index(result: Probe) -> Nat:
+    match result:
+        case Vacancy(index):
+            return index
+        case _:
+            return 0
+
+
+def empty_probe_is_vacancy(result: Probe,read: Fn[Nat,Nat],
+        empty: Eq[vacancy_is_empty(result,read),True]) -> Eq[result,Vacancy(vacancy_index(result))]:
+    match result:
+        case Vacancy(index):
+            return Refl()
+        case Hit(index):
+            return absurd(true_is_false(False,empty,Refl()))
+        case Exhausted():
+            return absurd(true_is_false(False,empty,Refl()))
+
+
 def physical_prefix_count(n: Nat,limit: Nat,keys: Fn[Nat,Nat],destination: Fn[Nat,Nat],
         bits: Nat,home: Fn[Nat,Nat],extent: Eq[n<=limit,True],capacity: Eq[limit<=power_two(bits),True],
         homes: Pi[Nat,lambda i:Fn[Eq[i<limit,True],Eq[home(i)<power_two(bits),True]]],
         distinct: Pi[Nat,lambda i:Fn[Eq[i<limit,True],Fn[Eq[live(keys(i)),True],
             Pi[Nat,lambda j:Fn[Eq[j<i,True],Fn[Eq[live(keys(j)),True],Eq[keys(j)==keys(i),False]]]]]]],
         selected: Pi[Nat,lambda i:Fn[Eq[i<limit,True],Fn[Eq[live(keys(i)),True],
-            Eq[probe(roster_from(bits,home(i),0,power_two(bits)),
+            Eq[vacancy_index(probe(roster_from(bits,home(i),0,power_two(bits)),
                 lambda q:actual_words(physical_rows(i),keys,keys,destination,lambda _:0,q),
-                keys(i),Nothing()),Vacancy(destination(i))]]]]) -> Eq[
+                keys(i),Nothing())),destination(i)]]]]) -> Eq[
         occupancy(lambda q:actual_words(physical_rows(n),keys,keys,destination,lambda _:0,q),
             power_two(bits)),actual_count(physical_rows(n),keys,0)]:
     """Induct over the actual physical old-table roster, not an assumed list of live rows."""
@@ -236,11 +255,18 @@ def physical_prefix_count(n: Nat,limit: Nat,keys: Fn[Nat,Nat],destination: Fn[Na
                     # The probe requires the opposite spelling of the same inequality.
                     nonzero_reversed = differ(0,keys(i),lambda e:true_is_false(keys(i)==0,
                         nat_eq_of_eq(keys(i),0,sym(e)),nonzero))
-                    vacancy=selected(i)(bound)(copy)
+                    different=physical_prior_distinct(i,keys,keys(i),distinct(i)(bound)(copy))
+                    read: Fn[Nat,Nat] = lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q)
+                    nonfull: Eq[occupancy(read,power_two(bits))<power_two(bits),True] = linear(prior,room)
+                    empty=prefix_probe_finds_unused_slot(rows,keys,destination,bits,home(i),keys(i),
+                        homes(i)(bound),nonfull,different,nonzero_reversed)
+                    result=probe(roster_from(bits,home(i),0,power_two(bits)),read,keys(i),Nothing())
+                    vacancy=trans(empty_probe_is_vacancy(result,read,empty),
+                        cong(lambda slot:Vacancy(slot),selected(i)(bound)(copy)))
                     location=selected_destination_inside(rows,keys,destination,bits,home(i),keys(i),
                         destination(i),homes(i)(bound),vacancy)
                     match extend_live_prefix(rows,i,keys,destination,bits,home(i),homes(i)(bound),
-                        room,prior,copy,physical_prior_distinct(i,keys,keys(i),distinct(i)(bound)(copy)),nonzero_reversed,
+                        room,prior,copy,different,nonzero_reversed,
                         location,vacancy):
                         case Both(_,count):
                             return count
