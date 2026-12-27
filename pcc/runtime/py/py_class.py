@@ -4354,7 +4354,9 @@ def _container_new(tag: int, args: c_ptr) -> c_ptr:
     return result
 
 
+@c_abi_export("pcc_class_is_builtin_exception")
 def _is_builtin_exception_class(cls) -> int:
+    """Whether ``cls`` is one of the interpreter's exception classes."""
     index: int = 0
     while index < 65:
         if ptr_eq(load_ptr(global_addr("py_exc_classes"), index * C_POINTER_SIZE), cls) != 0:

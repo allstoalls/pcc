@@ -377,7 +377,7 @@ py_dict_view_kind = extern("py_dict_view_kind", (c_ptr,), c_int64)
 py_dict_view_len = extern("py_dict_view_len", (c_ptr,), c_int64)
 py_dict_view_new = extern("py_dict_view_new", (c_ptr, c_int64), c_ptr)
 py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
-py_user_bool_dispatch = extern("py_user_bool_dispatch", (c_ptr, c_ptr), c_int64)
+py_user_truth = extern("py_user_truth", (c_ptr,), c_int64)
 py_user_getitem_dispatch = extern("py_user_getitem_dispatch", (c_ptr, c_ptr), c_ptr)
 py_user_setitem_dispatch = extern(
     "py_user_setitem_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
@@ -1059,23 +1059,7 @@ def py_obj_truthy(o) -> int:
     # A class's truth is its metaclass's __bool__/__len__: the special lookup
     # on a class object resolves its metaclass, as CPython's type slots do.
     if _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
-        handled = malloc(8)
-        if ptr_is_null(handled) == 0:
-            store_i64(handled, 0, 0)
-            user_bool: int = py_user_bool_dispatch(o, handled)
-            if load_i64(handled, 0) != 0:
-                free(handled)
-                if user_bool != 0:
-                    return 1
-                return 0
-            store_i64(handled, 0, 0)
-            user_len: int = py_user_len_dispatch(o, handled)
-            if load_i64(handled, 0) != 0:
-                free(handled)
-                if user_len != 0:
-                    return 1
-                return 0
-            free(handled)
+        return py_user_truth(o)
     return 1
 
 

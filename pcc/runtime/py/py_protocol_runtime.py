@@ -99,6 +99,8 @@ py_instances_compare_function = extern(
     "py_instances_compare_function", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
 py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
+py_instance_truth_function = extern("py_instance_truth_function", (c_ptr, c_ptr), c_ptr)
+py_instance_len_part = extern("py_instance_len_part", (c_ptr,), c_ptr)
 py_instance_protocol_call = extern(
     "py_instance_protocol_call", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -148,6 +150,7 @@ pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
@@ -724,6 +727,10 @@ def py_user_len_dispatch(obj, handled) -> int:
     if load_i64(selected, 0) != 0:
         _write_handled(handled, 1)
         return py_user_len_result(direct)
+    part = py_instance_len_part(obj)
+    if ptr_is_null(part) == 0:
+        _write_handled(handled, 1)
+        return py_obj_len(part)
     py_user_special_dispatch(obj, cstr("__len__"), null(), null(), 0, 1, scalar, selected)
     _write_handled(handled, load_i64(selected, 0))
     if load_i64(selected, 0) != 0:
@@ -739,6 +746,36 @@ def py_user_len_dispatch(obj, handled) -> int:
 @c_abi_export("py_user_abs_dispatch")
 def py_user_abs_dispatch(obj):
     return py_user_special_dispatch(obj, cstr("__abs__"), null(), null(), 0, 0, null(), null())
+
+
+@c_abi_export("py_user_truth")
+def py_user_truth(obj) -> int:
+    """The truth of an instance, or of a class by its metaclass: ``__bool__``,
+    else ``__len__``, else 1. 0 with an exception when one of them fails."""
+    answer = stack_alloc(8)
+    result = py_instance_truth_function(obj, answer)
+    decided: int = load_i64(answer, 0)
+    if decided == 3:
+        return 1
+    if decided == 5:
+        return 0
+    truth: int = 0
+    if decided == 2:
+        truth = py_user_len_result(result)
+    elif decided == 1:
+        scalar = stack_alloc(8)
+        store_i64(scalar, 0, 0)
+        _named_direct_result(obj, result, 3, scalar, answer)
+        truth = load_i64(scalar, 0)
+    elif decided == 4:
+        py_raise_type_named_error(cstr("'"), obj, cstr("' cannot be interpreted as a boolean"))
+    else:
+        truth = py_user_bool_dispatch(obj, answer)
+        if load_i64(answer, 0) == 0:
+            truth = py_user_len_dispatch(obj, answer)
+            if load_i64(answer, 0) == 0:
+                return 1
+    return 1 if truth != 0 else 0
 
 
 @c_abi_export("py_user_bool_dispatch")
@@ -3034,14 +3071,15 @@ def _named_drop(slots, tokens, index: int) -> None:
     pcc_gc_store_root(slot, null())
 
 
-def _named_truth_or_hash(result, conversion: int) -> int:
-    """The scalar of conversions 2, 3 and 4 for the caller's ``result``."""
+def _named_truth_or_hash(receiver, result, conversion: int) -> int:
+    """The scalar of conversions 2, 3 and 4 for the caller's ``result``, which
+    a method of ``receiver`` gave."""
     if conversion == 2:
         return py_obj_truthy(result)
     tag: int = _type_of(result)
     if conversion == 3:
         if tag != PY_TYPE_BOOL:
-            py_raise_owned(py_exc_new(3, cstr("__bool__ should return bool")))
+            py_raise_conversion_result_error(receiver, cstr(".__bool__() must return a bool, not "), result)
             return 0
         return ptr_eq(result, global_load_ptr("py_True"))
     if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
@@ -3075,7 +3113,7 @@ def _named_convert(slots, conversion: int, scalar) -> int:
             py_raise_owned(py_exc_new(2, cstr("__len__() should return >= 0")))
             return -1
     elif conversion == 2 or conversion == 3 or conversion == 4:
-        value = _named_truth_or_hash(load_ptr(result_slot, 0), conversion)
+        value = _named_truth_or_hash(load_ptr(slots, _NAMED_RECEIVER * C_POINTER_SIZE), load_ptr(result_slot, 0), conversion)
     elif conversion == 6:
         if ptr_is_null(py_str_payload(load_ptr(result_slot, 0))) != 0:
             py_raise_owned(py_exc_new(3, cstr("string special method returned non-string")))
@@ -3231,7 +3269,7 @@ def _named_dispatch(obj, arg0, arg1, name, rname, nargs: int, mode: int, convers
     return pcc_gc_take_slot(result_slot)
 
 
-def _named_direct_result(result, conversion: int, scalar, handled):
+def _named_direct_result(receiver, result, conversion: int, scalar, handled):
     """What py_user_special_dispatch answers for the new ``result`` of a
     selected method, or for its exception when that is NULL."""
     if ptr_is_null(result) != 0 or conversion == 0:
@@ -3241,7 +3279,7 @@ def _named_direct_result(result, conversion: int, scalar, handled):
             return result
         _write_handled(handled, 0)
     elif conversion != 5:
-        value: int = _named_truth_or_hash(result, conversion)
+        value: int = _named_truth_or_hash(receiver, result, conversion)
         if ptr_is_null(scalar) == 0 and py_err_occurred() == 0:
             store_i64(scalar, 0, value)
     py_decref(result)
@@ -3272,7 +3310,7 @@ def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int,
                 _write_handled(handled, 0)
                 return null()
             _write_handled(handled, 1)
-            return _named_direct_result(result, conversion, scalar, handled)
+            return _named_direct_result(obj, result, conversion, scalar, handled)
     return _named_dispatch(obj, arg0, arg1, name, null(), nargs, 0, conversion, scalar, handled)
 
 

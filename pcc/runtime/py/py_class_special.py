@@ -278,6 +278,7 @@ _is_c_object = extern("pcc_class_is_c_object", (c_ptr,), c_int64)
 _object_namespace = extern("pcc_class_object_namespace", (), c_ptr)
 _names_contain = extern("pcc_class_names_contain", (c_ptr, c_ptr), c_int64)
 _builtin_base_names = extern("pcc_class_builtin_base_names", (c_ptr,), c_ptr)
+_is_builtin_exception_class = extern("pcc_class_is_builtin_exception", (c_ptr,), c_int64)
 _builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
 _builtin_namespace_slot = extern("pcc_class_builtin_namespace_slot", (c_int64,), c_ptr)
 _container_namespace_index = extern("pcc_class_container_namespace_index", (c_ptr,), c_int64)
@@ -810,6 +811,37 @@ def _class_has_plain_bases(cls) -> int:
     return 1
 
 
+def _class_shows_its_truth(cls) -> int:
+    """Whether the lookups of ``__bool__`` and ``__len__`` find all that an
+    instance of ``cls`` has: the bases are program classes, object, builtin
+    exceptions, and builtin containers, which have no ``__bool__``. 2 with
+    such a container, which always has a ``__len__``, else 1."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_IMMORTAL | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return 0
+    if ptr_eq(cls, global_load_ptr("pcc_slice_cls")) != 0 or py_iter_adapter_class_kind(cls) >= 0:
+        return 0
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    shows: int = 1
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(owner) != 0:
+            return 0
+        if ptr_eq(owner, global_load_ptr("py_object_root_cache")) == 0:
+            tag: int = py_builtin_type_class_tag(owner)
+            if (tag == PY_TYPE_STR or tag == PY_TYPE_BYTES or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT
+                    or tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG):
+                shows = 2
+            elif tag != -2:
+                return 0
+            elif (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+                if _is_builtin_exception_class(owner) == 0:
+                    return 0
+        index = index + 1
+    return shows
+
+
 def _plain_class_init_lookup(cls):
     """The borrowed ``__init__`` of a plain class, or NULL.
 
@@ -1280,10 +1312,17 @@ _SPECIAL_HASH = 17
 _SPECIAL_GET = 18
 _SPECIAL_SET = 19
 _SPECIAL_DELETE = 20
+# What decides the truth of an instance: __bool__, or __len__ where there is none.
+_SPECIAL_TRUTH = 21
 _SPECIAL_NUMBERS = 4096  # less than any address
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
+_SELECTS_NONE = 4  # for _SPECIAL_TRUTH alone: __bool__ is None
+# In the last word of a record of __len__ or the truth: the member is the one
+# of the builtin base, so the value that the instance keeps has the answer.
+_BUILTIN_PART = 5
+_FROZENSET_CLASS_TAG = -6  # py_builtin_type_class_tag of frozenset
 
 
 @c_abi_export("py_class_special_thread_exit")
@@ -1335,6 +1374,8 @@ def _special_method_name(which: int):
         return cstr("__set__")
     if which == _SPECIAL_DELETE:
         return cstr("__delete__")
+    if which == _SPECIAL_TRUTH:
+        return cstr("__bool__")
     if which >= _SPECIAL_NUMBERS:
         return int_to_ptr(which)
     return cstr("__eq__")
@@ -1354,6 +1395,38 @@ def _special_method_entry(table, cls, which: int):
         )
     index = index & (_SPECIAL_METHOD_ENTRIES - 1)
     return ptr_add(table, index * _SPECIAL_METHOD_ENTRY_SIZE)
+
+
+def _builtin_part_answers_locked(cls, name, slot) -> int:
+    """Whether ``slot``, which the lookup of ``name`` found for ``cls``, is
+    the member of the builtin base whose value or items an instance keeps.
+    A class before that base replaces the member, and one after it can only
+    add a member that the base does not have."""
+    if ptr_is_null(slot) != 0:
+        return 0
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    record = stack_alloc(2 * C_POINTER_SIZE)
+    index: int = 0
+    while index < count:
+        tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
+        if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
+                or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == _FROZENSET_CLASS_TAG):
+            if ptr_eq(_special_lookup_locked(cls, name, record, index), slot) == 0:
+                return 0
+            return 0 if ptr_eq(_special_lookup_locked(cls, name, record, index + 1), slot) != 0 else 1
+        index = index + 1
+    return 0
+
+
+def _instance_builtin_part(o, cls):
+    """The int, str, dict, ... (borrowed) that an instance of a builtin's
+    subclass keeps; NULL for another instance, and before the first use."""
+    slot = _instance_builtin_payload_slot(o, cls)
+    if ptr_is_null(slot) != 0:
+        return null()
+    return pcc_gc_load_ptr(o, slot)
 
 
 @c_abi_export("pcc_class_special_selection")
@@ -1377,6 +1450,15 @@ def _class_special_selection(cls, which: int):
     pcc_py_gc_minor_graph_lock()
     slot = _special_lookup_locked(cls, _special_method_name(which), record)
     kind: int = load_i64(record, 0)
+    counts: int = 0
+    if which == _SPECIAL_TRUTH and kind == 0:
+        counts = 1
+        slot = _special_lookup_locked(cls, cstr("__len__"), record)
+        kind = load_i64(record, 0)
+    builtin: int = 0
+    if which == _SPECIAL_TRUTH or which == _SPECIAL_LEN:
+        name = _special_method_name(which) if counts == 0 else cstr("__len__")
+        builtin = _builtin_part_answers_locked(cls, name, slot)
     if kind == 0:
         selection = _SELECTS_NOTHING
     elif (kind == 1 or kind == 2) and ptr_is_null(slot) == 0:
@@ -1387,9 +1469,20 @@ def _class_special_selection(cls, which: int):
                     if _function_binds_instance(candidate) != 0:
                         selection = _SELECTS_FUNCTION
                         function = candidate
+                elif which == _SPECIAL_TRUTH and counts == 0 and ptr_eq(candidate, global_load_ptr("py_None")) != 0:
+                    selection = _SELECTS_NONE
     pcc_py_gc_minor_graph_unlock()
     plain: int = 0
-    if which >= _SPECIAL_NUMBERS and _class_has_plain_bases(cls) != 0:
+    if builtin != 0:
+        selection = _SELECTS_OTHER
+        plain = _BUILTIN_PART
+    elif which == _SPECIAL_TRUTH:
+        shows: int = _class_shows_its_truth(cls) if counts != 0 else 0
+        if counts == 0:
+            plain = 1
+        elif shows == 1 or (shows == 2 and selection == _SELECTS_FUNCTION):
+            plain = 2
+    elif which >= _SPECIAL_NUMBERS and _class_has_plain_bases(cls) != 0:
         plain = 1
     if ptr_is_null(table) != 0:
         table = malloc(_SPECIAL_METHOD_ENTRIES * _SPECIAL_METHOD_ENTRY_SIZE)
@@ -1654,6 +1747,57 @@ def py_instance_special_function(o, which: int, handled):
     if load_i32(entry, 12) != _SELECTS_FUNCTION:
         return null()
     return _call_selected_function(entry, o, null(), 0, handled)
+
+
+@c_abi_export("py_instance_len_part")
+def py_instance_len_part(o):
+    """The str, list, dict, ... (borrowed) with the length of ``o``, when its
+    class leaves ``__len__`` to that builtin base. NULL when the named
+    protocol must decide. An immediate view, as py_tuple_payload."""
+    if py_err_occurred() != 0 or not _special_native_instance(o):
+        return null()
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, _SPECIAL_LEN)
+    if ptr_is_null(entry) != 0 or load_i64(entry, 32) != _BUILTIN_PART:
+        return null()
+    return _instance_builtin_part(o, cls)
+
+
+@c_abi_export("py_instance_truth_function")
+def py_instance_truth_function(o, answer):
+    """The method that decides ``bool(o)`` for a native instance, called: its
+    own result, or NULL with an exception. ``answer`` is 1 for ``__bool__``
+    and 2 for ``__len__`` of a class without ``__bool__``. With nothing
+    called it is 3 for a class with neither, whose objects are true, 3 or 5
+    for a true or false value of the builtin base that decides, 4 when
+    ``__bool__`` is None, and 0 when the named protocol must decide."""
+    store_i64(answer, 0, 0)
+    if py_err_occurred() != 0 or not _special_native_instance(o):
+        return null()
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, _SPECIAL_TRUTH)
+    if ptr_is_null(entry) != 0:
+        return null()
+    decides: int = load_i64(entry, 32)
+    selection: int = load_i32(entry, 12)
+    if decides == _BUILTIN_PART:
+        part = _instance_builtin_part(o, cls)
+        if ptr_is_null(part) == 0:
+            store_i64(answer, 0, 3 if py_obj_truthy(part) != 0 else 5)
+        return null()
+    if decides == 0 or selection == _SELECTS_OTHER:
+        return null()
+    if selection != _SELECTS_FUNCTION:
+        store_i64(answer, 0, 3 if selection == _SELECTS_NOTHING else 4)
+        return null()
+    result = _call_selected_function(entry, o, null(), 0, answer)
+    if load_i64(answer, 0) != 0:
+        store_i64(answer, 0, decides)
+    return result
 
 
 def _protocol_vector_call(function, receiver, arg0, arg1, nargs: int, handled):
