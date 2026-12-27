@@ -84,6 +84,7 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
             ("pcc_gc_frame_leave_local", VOID, [PTR]),
             ("pcc_gc_frame_leave_lifo_local", VOID, [PTR]),
             ("pcc_gc_store_root", VOID, [PTR, PTR]),
+            ("pcc_gc_clear_owned_root", VOID, [PTR, I64]),
             ("py_gen_frame_get", PTR, [PTR, I64]),
             ("py_gen_frame_take", PTR, [PTR, I64]),
             ("py_gen_frame_take_group", I64, [PTR, I64, I64, PTR]),
@@ -215,7 +216,7 @@ def test_error_path_keeps_every_owned_release_before_group_leaves(error_first):
         host.add_error_exit()
     error = host._fn_err_exit_blocks["resume"]
     finish = host._fn_err_exit_finish_blocks["resume"]
-    assert call_count(body_text(error), "pcc_gc_store_root") == 17
+    assert call_count(body_text(error), "pcc_gc_clear_owned_root") == 17
     assert call_count(body_text(error), "pcc_gc_frame_leave_local") == 0
     assert call_count(body_text(finish), "pcc_gc_frame_leave_local") == 2
     entries = host._fn_err_exit_owned_slots["resume"]
@@ -224,7 +225,7 @@ def test_error_path_keeps_every_owned_release_before_group_leaves(error_first):
     # Repatching cannot drop a cell's release or duplicate a group leave.
     for name, slot in host._fn_gc_root_slot_registry["resume"]:
         host._patch_fn_err_exit_gc_root_leave(name, slot)
-    assert call_count(body_text(error), "pcc_gc_store_root") == 17
+    assert call_count(body_text(error), "pcc_gc_clear_owned_root") == 17
     assert call_count(body_text(finish), "pcc_gc_frame_leave_local") == 2
 
 
@@ -424,7 +425,7 @@ def test_reachable_error_and_early_exit_keep_late_chunk_ownership(error_first, b
     for block in (early_exit, host._fn_err_exit_finish_blocks["resume"], normal_exit):
         assert call_count(body_text(block), "pcc_gc_frame_leave_local") == expected
     error = host._fn_err_exit_blocks["resume"]
-    assert call_count(body_text(error), "pcc_gc_store_root") == before + after
+    assert call_count(body_text(error), "pcc_gc_clear_owned_root") == before + after
     assert call_count(body_text(error), "pcc_gc_frame_leave_local") == 0
     assert all(entry[3] for entry in host._fn_err_exit_owned_slots.get("resume", ()))
     _assert_precise_roots(text)
