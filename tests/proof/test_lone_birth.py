@@ -48,6 +48,10 @@ def test_the_proof_checks_with_the_translation():
     # 80 bytes would come from the list of 64.
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "elif size > 64:", "elif size > 80:"),
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "place = 88", "place = 16"),
+    # A different assignment target or an early return cannot select a magazine.
+    (ALLOCATOR, "pcc_allocator_alloc_live_alone", "place = 24", "size = 24"),
+    (ALLOCATOR, "pcc_allocator_alloc_live_alone", "place = 24", "return 24"),
+    (ALLOCATOR, "pcc_allocator_alloc_live_alone", "place = 88", "place = size = 88"),
     # The list would lose count, the counts of the heap too.
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place) - 1)", "load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place))"),
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "    _magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))\n", ""),

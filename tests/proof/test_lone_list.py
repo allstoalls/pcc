@@ -44,6 +44,15 @@ def test_the_proof_checks_with_the_translation():
 
 
 @pytest.mark.parametrize(("name", "function", "old", "new"), [
+    # Substitution must preserve every store and every evaluated expression.
+    (LISTS, "pcc_list_item_alone", "i = i + length", "i = length = i + length"),
+    (LISTS, "pcc_list_item_alone", "    if i < 0:", "    length = py_decref(lst)\n"
+     "    length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)\n    if i < 0:"),
+    (LISTS, "pcc_list_item_alone", "pcc_gc_hold_alone(item)", "pcc_gc_hold_alone(item, other=py_decref(lst))"),
+    (LISTS, "pcc_list_item_alone", "_is_list_alone(lst)", "_is_list_alone(lst, **effects())"),
+    (LISTS, "_native_body_py_list_append", "if appended > 0:\n            return",
+     "if appended > 0:\n            return py_decref(lst)"),
+    (OPERATIONS, "py_obj_getitem", 'cstr("list indices must be integers or slices, not ")', "py_decref(o)"),
     # The reader would have an item that it does not own.
     (OBJECTS, "pcc_gc_hold_alone", "    store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)\n", ""),
     (LISTS, "pcc_list_item_alone", " or pcc_gc_hold_alone(item) == 0", ""),

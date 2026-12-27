@@ -87,6 +87,8 @@ def joined(first, rest):
 
 def assigned(node):
     """The name that a statement assigns to."""
+    if isinstance(node, ast.Assign) and len(node.targets) != 1:
+        raise Unsupported(f"multiple assignment targets: {ast.unparse(node)}")
     target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
     return target.id if isinstance(target, ast.Name) else None
 
@@ -175,11 +177,15 @@ class Ways:
     ``stops`` one for a statement with all that follows it in its function, where an
     ``if`` is named by its first line; ``(answer, event)`` returns that constant there.
     A key ``function: text`` is for that function only. A name in ``follows`` stands
-    for what was last assigned to it, in the texts too. A loop is written round by round."""
+    for what was last assigned to it, in the texts too. Substituting a value can
+    duplicate or discard its evaluation. Only names, literals and the caller's
+    explicit, stable reads in ``substitutions`` may be substituted. A loop is written
+    round by round."""
 
-    def __init__(self, functions, asks, happens, quiet=(), into=(), stops=None, follows=()):
+    def __init__(self, functions, asks, happens, quiet=(), into=(), stops=None, follows=(), substitutions=()):
         self.functions, self.asks, self.happens, self.quiet, self.into = functions, asks, happens, set(quiet), set(into)
         self.stops, self.follows = stops or {}, set(follows)
+        self.substitutions = set(substitutions)
         self.used = set()
 
     # -- questions -------------------------------------------------------------
@@ -233,7 +239,11 @@ class Ways:
 
     def part(self, write, events):
         """What happens in a part of a way that comes back to it whatever it asks: one list, that is not repeated for each answer."""
-        text = write(State((), events.told, events.values, events.rounds), lambda _, e: e.written())
+        def finish(value, state):
+            self.require_value(value, "discarded result")
+            return state.written()
+
+        text = write(State((), events.told, events.values, events.rounds), finish)
         return events if text == "[]" else events.did(Part(text))
 
     def sets(self, node):
@@ -243,9 +253,21 @@ class Ways:
     def enters(self, node):
         return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in self.into
 
+    def require_value(self, node, here):
+        if isinstance(node, (ast.Constant, ast.Name)):
+            return
+        if node is None or ast.unparse(node) not in self.substitutions:
+            raise Unsupported(f"{here}: unmodelled substitution {ast.unparse(node) if node else None}")
+
     def enter(self, call, events, then):
         function = self.functions[call.func.id]
-        names = [argument.arg for argument in function.args.args]
+        params = function.args
+        if (call.keywords or params.kwonlyargs or params.vararg or params.kwarg
+                or params.defaults or params.posonlyargs or len(call.args) != len(params.args)):
+            raise Unsupported(f"{function.name}: expected plain positional arguments")
+        for argument in call.args:
+            self.require_value(argument, function.name)
+        names = [argument.arg for argument in params.args]
         body = put(statements(function), dict(zip(names, call.args, strict=True)))
         # Its names are its own: what they stand for ends with it.
         return self.block(body, function.name, events.where(()), lambda value, e: then(value, e.where(events.values)))
@@ -279,6 +301,7 @@ class Ways:
             return self.block(rest, here, events, give)
         followed = assigned(head)
         if followed in self.follows and not self.enters(head.value):
+            self.require_value(head.value, here)
             return self.block(rest, here, events.put(followed, head.value), give)
         if isinstance(head, ast.If) and comes_back(head.body) and comes_back(head.orelse) and not self.sets(head):
             return self.block(rest, here, self.part(lambda start, end: self.truth(
@@ -295,9 +318,8 @@ class Ways:
             )
         if isinstance(head, ast.Expr) and self.enters(head.value):
             return self.block(rest, here, self.part(lambda start, end: self.enter(head.value, start, end), events), give)
-        target = head.target if isinstance(head, ast.AnnAssign) else head.targets[0] if isinstance(head, ast.Assign) else None
-        if isinstance(target, ast.Name) and self.enters(head.value):
-            return self.enter(head.value, events, lambda value, e: self.block(put(rest, {target.id: value}), here, e, give))
+        if followed and self.enters(head.value):
+            return self.enter(head.value, events, lambda value, e: self.block(put(rest, {followed: value}), here, e, give))
         raise Unsupported(f"{here}: {text}")
 
     def write(self, name, results, body=None):

@@ -68,7 +68,7 @@ def item(functions):
     }, SHORT_UP, quiet=(
         "item = load_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), i * C_POINTER_SIZE)",
         f"item = load_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), (i + {LENGTH}) * C_POINTER_SIZE)", *SHORT_READS,
-    ), into=SHORT_HOLDS, follows=("i", "length"))
+    ), into=SHORT_HOLDS, follows=("i", "length"), substitutions=(LENGTH, f"i + {LENGTH}"))
     cell = ("ptr_is_null(cell)", "ptr_is_null(source)", "ptr_eq(cell, source)")
     long = Ways(functions, {
         **PLAIN, "load_i32(global_addr('pcc_gc_refcount_atomic'), 0)": True, FLAG.format("lst"): "leaving", **PLACES, "-1 < 0": True, "raising": "raising",
@@ -78,7 +78,7 @@ def item(functions):
         "source = ptr_add(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), i * C_POINTER_SIZE)",
         f"source = ptr_add(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), (i + {LENGTH}) * C_POINTER_SIZE)",
         "value = load_ptr(source, 0)", "store_ptr(cell, 0, value)", *LONG_READS,
-    ), into=LONG_HOLDS, follows=("i",))
+    ), into=LONG_HOLDS, follows=("i",), substitutions=(LENGTH, f"i + {LENGTH}"))
     return short, long
 
 
@@ -99,7 +99,7 @@ def append_item(functions):
         "locked = load_ptr(list_slot, 0)", "_list_lock(locked)", "_list_unlock(locked)", "lst = load_ptr(list_slot, 0)", f"length: int = {LENGTH}",
         "capacity: int = load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET)", "items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)",
         "value = load_ptr(item_slot, 0)", *LONG_READS,
-    ), into=LONG_HOLDS, stops={"full_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)": (0, "Grow()")})
+    ), into=LONG_HOLDS, substitutions=(place,), stops={"full_items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)": (0, "Grow()")})
     return short, long
 
 
@@ -179,7 +179,8 @@ def subscript(functions):
         "py_err_occurred()": False,
     }, {"_subscript_raise_missing(o, k)": "Raise()"}, quiet=("tag: int = _type_of(o)", "pcc_diagnostics_runtime_log_event_code(7, 1, tag, _type_of(k), o)"), into=(
         "py_obj_getitem", "py_sequence_index_i64", "py_int_value_i64",
-    ), stops={"if tag == PY_TYPE_TUPLE:": "Other()"})
+    ), substitutions=("cstr('list indices must be integers or slices, not ')", "cstr('')"),
+        stops={"if tag == PY_TYPE_TUPLE:": "Other()"})
     return short, long
 
 

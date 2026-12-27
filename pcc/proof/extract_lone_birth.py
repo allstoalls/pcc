@@ -13,7 +13,9 @@ from __future__ import annotations
 import ast
 import sys
 
-from pcc.proof.ways import RUNTIME, Unsupported, Ways, events, functions_of, laid, statements, written
+from pcc.proof.ways import (
+    RUNTIME, Unsupported, Ways, assigned, events, functions_of, laid, statements, written,
+)
 
 FILES = ("py_obj.py", "freestanding_allocator.py")
 LOG = "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0)"
@@ -101,21 +103,28 @@ def birth(functions):
     return short, whole
 
 
-def chosen(body, over, value=None):
+def chosen(body, over, value=None, *, destination=None):
     """The number that a chain of comparisons with ``over`` returns or assigns, as an expression of ``n``."""
     if not body:
         if value is None:
             raise Unsupported("no number")
         return value
     head, rest = body[0], body[1:]
-    if isinstance(head, (ast.Assign, ast.AnnAssign, ast.Return)) and isinstance(head.value, ast.Constant) and isinstance(head.value.value, int):
-        number = str(head.value.value)
-        return number if isinstance(head, ast.Return) else chosen(rest, over, number)
-    if isinstance(head, ast.If) and isinstance(head.test, ast.Compare) and ast.unparse(head.test.left) == over:
-        (operation,), (bound,) = head.test.ops, head.test.comparators
+    if (isinstance(head, ast.If) and isinstance(head.test, ast.Compare)
+            and ast.unparse(head.test.left) == over and len(head.test.ops) == 1):
+        operation, bound = head.test.ops[0], head.test.comparators[0]
         test = {ast.LtE: "n <= {}", ast.Gt: "not n <= {}", ast.Eq: "n == {}"}.get(type(operation))
-        if test and isinstance(bound, ast.Constant):
-            return f"({chosen(head.body + rest, over, value)} if {test.format(bound.value)} else {chosen(head.orelse + rest, over, value)})"
+        if test and isinstance(bound, ast.Constant) and type(bound.value) is int:
+            left = chosen(head.body + rest, over, value, destination=destination)
+            right = chosen(head.orelse + rest, over, value, destination=destination)
+            return f"({left} if {test.format(bound.value)} else {right})"
+    if (isinstance(head, (ast.Assign, ast.AnnAssign, ast.Return))
+            and isinstance(head.value, ast.Constant) and type(head.value.value) is int):
+        number = str(head.value.value)
+        if destination is None and isinstance(head, ast.Return):
+            return number
+        if destination is not None and assigned(head) == destination:
+            return chosen(rest, over, number, destination=destination)
     raise Unsupported(ast.unparse(head))
 
 
@@ -139,7 +148,8 @@ def translate(root=RUNTIME):
     for ways in (short, whole):
         ways.nothing_left()
     return text + number(
-        "place", "The list of the cache in ``pcc_allocator_alloc_live_alone``, as its offset, for a size.", chosen(place(functions), "size"),
+        "place", "The list of the cache in ``pcc_allocator_alloc_live_alone``, as its offset, for a size.",
+        chosen(place(functions), "size", destination="place"),
     ) + number(
         "size_class", "``pcc_allocator_object_size_class``.", chosen(statements(functions["pcc_allocator_object_size_class"]), "size"),
     ) + number(
