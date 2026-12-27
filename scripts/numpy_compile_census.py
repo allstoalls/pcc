@@ -25,9 +25,9 @@ Two choices make the numbers comparable between machines:
   follows C89 there and assumes ``int``, which loses a floating or pointer
   result, so such a unit is listed as ``implicit``.
 
-The build directory is one that Meson has configured on this machine and whose
-generated sources exist, such as pcc's package build leaves in the NumPy
-source tree. Its config.h holds what Meson learned from the platform compiler.
+The build directory supplies the Meson target graph and platform configuration.
+A Darwin link with Cython replay starts with just config.h and _numpyconfig.h.
+Partial probes still require the configured tree's generated files.
 """
 from __future__ import annotations
 
@@ -75,21 +75,28 @@ def copy_generated(build, destination, *, replay_cython=False, templates=(), reg
         "*.o", "*.so", "*.a", "*.d", "meson-logs", "meson-private", *products, *names))
 
 
-def use_scalar_configuration(source, generated, *, compiler=None, archive=None):
+def use_scalar_configuration(source, generated, *, compiler=None, archive=None, fresh=False):
     from scripts.numpy_meson_renderer import render_scalar_header
 
-    headers = sorted(generated.rglob(CPU_HEADER))
-    if not headers:
-        raise ValueError(f"the Meson build has no {CPU_HEADER}")
-    for header in headers:
-        if (not header.is_file() or header.is_symlink()
-                or not header.resolve().is_relative_to(generated.resolve())):
-            raise ValueError(f"invalid scalar CPU header destination: {header}")
+    if fresh:
+        from scripts.numpy_configured_headers import CPU
+
+        headers = [generated / CPU]
+        headers[0].parent.mkdir()
+    else:
+        headers = sorted(generated.rglob(CPU_HEADER))
+        if not headers:
+            raise ValueError(f"the Meson build has no {CPU_HEADER}")
+        for header in headers:
+            if (not header.is_file() or header.is_symlink()
+                    or not header.resolve().is_relative_to(generated.resolve())):
+                raise ValueError(f"invalid scalar CPU header destination: {header}")
     data, proof = render_scalar_header(
         source, generated.parent / "cpu-renderer", compiler=compiler, archive=archive,
     )
     for header in headers:
-        header.write_bytes(data)
+        with header.open("xb" if fresh else "wb") as stream:
+            stream.write(data)
     proof["headers"] = [header.relative_to(generated).as_posix() for header in headers]
     return proof
 
@@ -513,15 +520,19 @@ def main(argv=None):
     require_implicit_diagnostics(out / "probe", target, compiler)
     generated = out / "generated"
     from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch
-    from scripts import numpy_source_templates as templates
+    from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
 
     expand_templates = bool(options.link_runtime or (options.cython and not options.only))
     jobs = templates.destinations(build) if expand_templates else {}
-    regenerated = api.PRODUCTS if expand_templates else ()
-    if options.link_runtime:
-        regenerated += ("*.dispatch.h",)
-    copy_generated(build, generated, replay_cython=options.cython is not None,
-                   templates=jobs, regenerated=regenerated)
+    fresh = bool(options.link_runtime and options.cython)
+    if fresh:
+        configured = platform_headers.stage(build, generated)
+    else:
+        regenerated = api.PRODUCTS if expand_templates else ()
+        if options.link_runtime:
+            regenerated += ("*.dispatch.h",)
+        copy_generated(build, generated, replay_cython=options.cython is not None,
+                       templates=jobs, regenerated=regenerated)
     owned_headers = {}
     renderer = None
     if options.linux_config_runtime:
@@ -530,7 +541,7 @@ def main(argv=None):
         )
     else:
         renderer = use_scalar_configuration(
-            source, generated, compiler=compiler, archive=archive,
+            source, generated, compiler=compiler, archive=archive, fresh=fresh,
         )
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     units = [unit for unit in read_units(build, generated, options.define)
@@ -556,6 +567,8 @@ def main(argv=None):
         for unit in units:
             if unit["output"].endswith(".pyx.c.o"):
                 unit["defines"].append("-DPy_LIMITED_API=" + options.cython_limited_api)
+    if fresh:
+        platform_headers.check_consumers(source, generated, units, python_includes)
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
@@ -623,6 +636,10 @@ def main(argv=None):
             from scripts.numpy_build_info import render
 
             report["build_info"] = render(out, source, report)
+    if fresh:
+        platform_headers.verify(build, generated, configured)
+        platform_headers.check_products(generated, report)
+        report["configured_headers"] = configured
     (out / "census.json").write_text(json.dumps(report, indent=1) + "\n")
     print(f"{source.name}, {target}, " + (f"{compiler} with the headers of " if compiler else "pcc ") + report["revision"])
     for name, cell in sorted(report["summary"].items()):

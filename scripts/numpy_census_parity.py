@@ -22,7 +22,7 @@ from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_build_info as info, numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
 from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch
-from scripts import numpy_source_templates as templates
+from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
 from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
@@ -46,13 +46,14 @@ def _verified(path, expected, artifacts=None):
 def _header(folder, build, report, compiler, runtime, artifacts):
     cpu = report["cpu_renderer"]
     source = build.parents[2]
-    expected = sorted(p.relative_to(build).as_posix() for p in build.rglob(meson.CPU_HEADER))
+    expected = [platform_headers.CPU]
+    platform_headers.verify(build, folder / "generated", report.get("configured_headers"))
     proof = meson.plan(source, json.loads(meson.MANIFEST.read_bytes()))
     _require(cpu["source_sha256"] == proof["source_sha256"]
              and cpu["driver_sha256"] == meson.sha(meson.STOCK_RENDER.encode())
              and cpu["values_sha256"] == meson.sha(json.dumps(proof["cpu_values"], sort_keys=True).encode()),
              "Meson renderer inputs differ")
-    _require(expected and cpu["headers"] == expected, "CPU header inventory differs")
+    _require(cpu["headers"] == expected, "CPU header inventory differs")
     _require(cpu["owner"] == ("pcc1" if compiler else "pcc0")
              and cpu["compiler_sha256"] == compiler and cpu["runtime_sha256"] == runtime,
              "wrong CPU renderer owner or runtime")
@@ -288,6 +289,7 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256):
                                   unit["includes"], defines)
         objects[name] = row["source_sha256"], row["object_sha256"]
     _require(used == set(generated), "uncompiled Cython output")
+    platform_headers.check_consumers(build.parents[2], directory, expected, [capi, runtime])
     return objects, headers
 
 
@@ -366,12 +368,15 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
                  "compiled NumPy source template inventory differs")
         links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
         _build_information(folder, build.parents[2], report, artifacts)
+        platform_headers.check_products(folder / "generated", report)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
+                          configured_headers=report["configured_headers"],
                           limited_api=replay["limited_api"], cython=replay["sha256"],
                           api=products, dispatch=headers, objects=objects, extensions=links))
     for key in sides[0]:
         _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
     return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
+                configured_headers=report["configured_headers"],
                 source_templates=len(set(jobs.values())), template_destinations=len(jobs),
                 api_products=len(products), dispatch_headers=len(headers), cython_outputs=len(generated),
                 objects=len(objects), extensions=len(links))

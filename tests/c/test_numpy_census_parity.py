@@ -34,10 +34,11 @@ def _fixture(tmp_path, monkeypatch):
     _write(reference / module)
     dependencies = (generated + ": " + chr(92) + "\n  " + module + "\n").encode()
     _write(reference / (generated + ".dep"), dependencies)
-    _write(build / header, b"original")
+    configured = {name: _write(build / name, name.encode()) for name in parity.platform_headers.CONFIGURED}
+    # No previous CPU header or generated directory is needed to verify the two builds.
     _write(build / "compile_commands.json", json.dumps([
         dict(file=module, directory=str(build), output=generated, command=f"cython -M -3 {module} -o {generated}"),
-        dict(file=generated, output=output, command=f"cc -c {generated} -o {output}"),
+        dict(file=generated, output=output, command=f"cc -Inumpy/_core -Imeson_cpu -c {generated} -o {output}"),
     ]).encode())
     _write(build / "meson-info/intro-targets.json", json.dumps([
         dict(type="shared module", name="_sample.test", target_sources=[], filename=[str(build / target)])
@@ -69,6 +70,8 @@ def _fixture(tmp_path, monkeypatch):
         render = directory / "cpu-renderer"
         header_sha = _write(render / parity.meson.CPU_HEADER, b"header")
         _write(directory / "generated" / header, b"header")
+        for name in configured:
+            _write(directory / "generated" / name, name.encode())
         cpu = dict(owner=owner, compiler_sha256=compiler and compiler["sha256"],
                    runtime_sha256=runtime, headers=[header], header_sha256=header_sha,
                    mesonbuild_sha256=parity.meson.MESONBUILD_SHA256, source_sha256={},
@@ -96,6 +99,8 @@ def _fixture(tmp_path, monkeypatch):
         argv = [*driver, "--target=arm64-apple-darwin", "--backend=self", "--no-cache", "--emit-obj",
                 str(product), f"--cpp-arg=-I{directory / 'pcc-capi-include'}",
                 f"--cpp-arg=-I{parity._pcc_runtime_include_dir()}",
+                f"--cpp-arg=-I{directory / 'generated/numpy/_core'}",
+                f"--cpp-arg=-I{directory / 'generated/meson_cpu'}",
                 "--cpp-arg=-DPy_LIMITED_API=0x030e0000", row["source"]]
         _write(product.with_name(product.name + ".log"), shlex.join(argv).encode())
         link = dict(owner="native pcc" if compiler else "host pcc", matches_host_link=bool(compiler),
@@ -140,7 +145,7 @@ def _fixture(tmp_path, monkeypatch):
         record = dict(compiler=compiler, dispatch=dispatch, configuration="scalar", target="arm64-apple-darwin",
                       defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
                       source_templates=src_record, api_targets=api_targets, cython=replay,
-                      units=[row], links={target: link})
+                      configured_headers=configured, units=[row], links={target: link})
         values, expected = parity.info.configuration(directory, build.parents[2], record)
         record["build_info"] = dict(
             template_sha256=parity.info.TEMPLATE_SHA256, renderer_sha256=cpu["renderer_sha256"],
@@ -157,6 +162,7 @@ def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypa
     assert result["source_templates"] == result["template_destinations"] == 1
     assert result["api_products"] == 6
     assert result["dispatch_headers"] == 1
+    assert set(result["configured_headers"]) == {"numpy/_core/config.h", "numpy/_core/_numpyconfig.h"}
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
 
 
@@ -202,6 +208,10 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("src-rule", "template rules differ"), ("src-no-proof", "template rules differ"),
     ("src-copy", "reused output"), ("src-products", "template product inventory"),
     ("src-incomplete", "template renderer owner"), ("src-injected", "template renderer owner"),
+    ("platform-deleted", "platform headers"), ("platform-claim", "platform headers"),
+    ("platform-source", "platform headers"), ("platform-product", "platform headers"),
+    ("platform-alias", "platform header"), ("platform-shadow", "shadowed NumPy platform"),
+    ("leaked", "generated inventory"), ("leaked-alias", "indirect NumPy product"),
     ("api-missing", "source inventory"), ("api-driver", "API generator or inputs"),
     ("api-compiler", "API generator or inputs"), ("api-product", "file differs"),
     ("api-copy", "reused API product"), ("api-table", "product inventory"),
@@ -233,6 +243,24 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         data["cpu_renderer"]["headers"] = []
     elif fault == "header":
         _write(native / "generated" / data["cpu_renderer"]["headers"][0], b"old")
+    elif fault == "platform-deleted":
+        del data["configured_headers"]
+    elif fault == "platform-claim":
+        data["configured_headers"]["numpy/extra.h"] = "f" * 64
+    elif fault == "platform-source":
+        _write(build / "numpy/_core/config.h", b"changed platform")
+    elif fault == "platform-product":
+        _write(native / "generated/numpy/_core/_numpyconfig.h", b"changed ABI")
+    elif fault == "platform-alias":
+        path = native / "generated/numpy/_core/config.h"
+        path.unlink()
+        path.hardlink_to(build / "numpy/_core/config.h")
+    elif fault == "platform-shadow":
+        _write(build.parents[2] / "numpy/_core/include/numpy/_numpyconfig.h")
+    elif fault == "leaked":
+        _write(native / "generated/numpy/private/old.py")
+    elif fault == "leaked-alias":
+        (native / "generated/link").symlink_to(build, target_is_directory=True)
     elif fault == "deps":
         data["cython"]["outputs"][0]["dependencies"] = {}
     elif fault == "depfile":

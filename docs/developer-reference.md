@@ -470,8 +470,9 @@ path. It has been checked with the C frontend on macOS arm64.
 
 [`numpy_compile_census.py`](../scripts/numpy_compile_census.py) counts the
 NumPy C and C++ compile steps for which host pcc writes an object for the
-machine it runs on. It needs a NumPy source tree that Meson has configured there, with its
-generated sources built, and a new output directory:
+machine it runs on. It needs a NumPy source tree that Meson has configured
+there and a new output directory. The default object check reads previously
+generated files from that build.
 
 ```bash
 uv run python scripts/numpy_compile_census.py --build-dir projects/numpy-2.4.4/build/pcc-package/meson-build --out /tmp/numpy-census
@@ -517,8 +518,17 @@ the object paths, sources and name macros for all 22 selected variants
 against the configured build. The [independent test](../tests/c/test_numpy_meson_dispatch.py)
 checks all 24 headers, including three targets with no implementation in
 this configuration. The ASIMD and ASIMDHP names select symbols. They
-do not assert that PCC emitted vector instructions. The platform headers
-and target plan still require a configured Meson directory.
+do not assert that PCC emitted vector instructions.
+
+With both `--link-runtime` and `--cython` the Darwin census
+[starts in an empty directory](../scripts/numpy_configured_headers.py).
+Only `numpy/_core/config.h` and `numpy/_core/_numpyconfig.h` come from
+the platform configuration. The CPU header is created at its declared
+path even when the configured build has no previous copy. The
+[comparison](../scripts/numpy_census_parity.py) checks the two input
+hashes, include order and full generated file inventory. Meson's target
+and compiler metadata still supply the build plan. The compiler
+capabilities behind the two platform headers need independent PCC probes.
 
 After all Darwin arm64 links succeed, the same Meson renderer writes
 [`numpy/__config__.py`](../scripts/numpy_build_info.py) from NumPy's
