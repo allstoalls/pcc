@@ -8,8 +8,9 @@ This module owns only the raw backend-0 collection state machine.
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.runtime.py.py_abi_constants import (
-    PY_FLAG_GC_DEALLOCATING, PY_FLAG_GC_TRACKED, PY_TYPE_DICT, PY_TYPE_DESCRIBED_LAYOUT, PY_TYPE_LIST,
-    PY_TYPE_SET, PY_TYPE_TUPLE,
+    PY_FLAG_GC_DEALLOCATING, PY_FLAG_GC_TRACKED, PY_TYPE_CEXT_TAG_BASE, PY_TYPE_DESCRIBED_LAYOUT,
+    PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START,
+    PY_TYPE_VALUEBOX,
 )
 from pcc.unsafe import (
     atomic_load_i32,
@@ -775,6 +776,19 @@ def _collect(pairs, candidate_count: i64) -> i64:
                 # their owning slots cleared. Publish terminal ownership as
                 # the ordinary last decrement does. The free owner still
                 # checks exact provenance, identity and free-watch state.
+                flags = flags | PY_FLAG_GC_DEALLOCATING
+            elif (
+                finalized == 0 and weak_callbacks == 0
+                and (tag == PY_TYPE_INSTANCE or (
+                    tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE and tag != PY_TYPE_VALUEBOX
+                ))
+                and (flags == 0 or flags == load_i32(global_addr("pcc_gc_tracking_young_bit"), 0))
+                and load_i32(global_addr("pcc_class_del_defined_count"), 0) == 0
+            ):
+                # The world stayed stopped for this whole batch. Only a
+                # generation bit can remain and __del__ dispatch will
+                # return without calling Python. py_instance_dealloc
+                # still releases the class and checks the free guards.
                 flags = flags | PY_FLAG_GC_DEALLOCATING
             store_i32(obj, 12, flags)
             store_i64(obj, 0, 0)

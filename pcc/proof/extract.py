@@ -82,15 +82,26 @@ LOOPS_OF = ("freestanding_gc_backend0_collector.py", "_collect", (
     ("collect_drain(collected: i64, unreachable) -> None", "i = 0", 2, None),
     ("collect_release(survivor_count: i64, survivors) -> None", "i = 0", 2, None),
 ))
+#: The header decision is checked separately in collector_instance.py.
+INSTANCE_GATE = (
+    "finalized == 0 and weak_callbacks == 0 and (tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START "
+    "and tag < PY_TYPE_CEXT_TAG_BASE and (tag != PY_TYPE_VALUEBOX))) "
+    "and (flags == 0 or flags == load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)) "
+    "and (load_i32(global_addr('pcc_class_del_defined_count'), 0) == 0)"
+)
 #: Statements of these loops that the translation leaves out: the tracking and
 #: deallocation bits in the object's own header, which no loop reads, and a poll
 #: for a stop after the world runs again.
-LEFT_OUT = (
+TERMINAL_HEADER = (
     "flags: i64 = load_i32(obj, 12) & ~PY_FLAG_GC_TRACKED",
     "tag: i64 = load_i32(obj, 8)",
     "if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or (tag == PY_TYPE_SET) or (tag == PY_TYPE_DESCRIBED_LAYOUT):"
-    "\n    flags = flags | PY_FLAG_GC_DEALLOCATING",
+    "\n    flags = flags | PY_FLAG_GC_DEALLOCATING"
+    f"\nelif {INSTANCE_GATE}:\n    flags = flags | PY_FLAG_GC_DEALLOCATING",
     "store_i32(obj, 12, flags)",
+)
+LEFT_OUT = (
+    *TERMINAL_HEADER,
     "if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:\n    pcc_thread_safepoint()",
 )
 #: Calls that change no word of the model: weak references, the lengths and hash
@@ -251,10 +262,25 @@ class Omit(ast.NodeTransformer):
         self.seen = set()
 
     def generic_visit(self, node):
-        if isinstance(node, ast.stmt) and ast.unparse(node) in LEFT_OUT:
-            self.seen.add(ast.unparse(node))
+        if isinstance(node, ast.stmt) and (text := ast.unparse(node)) in LEFT_OUT:
+            if text in self.seen:
+                raise Unsupported(node, "repeated omitted statement")
+            self.seen.add(text)
             return None
         return super().generic_visit(node)
+
+
+def check_header(loop):
+    """The header belongs to the object just unlinked, before its first free note."""
+    prefix = (
+        "obj = load_ptr(node, 0)", "pcc_gc_default_unlink_tracked_node(node)", "py_gc_index_remove(obj)",
+        *TERMINAL_HEADER, "store_i64(obj, 0, 0)",
+    )
+    if not isinstance(loop, ast.While) or len(loop.body) < 2:
+        raise Unsupported(loop, "missing disposal loop")
+    decision = loop.body[1]
+    if not isinstance(decision, ast.If) or tuple(map(ast.unparse, decision.body[:len(prefix)])) != prefix:
+        raise Unsupported(loop, "misplaced terminal header")
 
 
 def cut(function, loops):
@@ -275,6 +301,8 @@ def cut(function, loops):
         start = taken[-1].end_lineno
         (one,) = ast.parse(f"def {header}: pass").body
         parameters = [argument.arg for argument in one.args.args]
+        if one.name == "collect_free":
+            check_header(taken[-1])
         kept = [omit.visit(statement) for statement in taken]
         if live(kept) & names != set(parameters):
             raise Unsupported(item, f"{one.name} reads {sorted(live(kept) & names)}")

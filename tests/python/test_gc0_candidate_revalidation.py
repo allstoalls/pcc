@@ -235,6 +235,22 @@ int main(void) {
     const char *fields[1] = { "self" };
     PyClassObject *cls = py_class_new("CandidateResurrection", 0, 0, fields, 1);
     if (cls == 0) return fail(18);
+    /* No class has a finalizer yet. An ordinary dead instance must retire
+     * its slab cell and give back exactly one class reference. The same
+     * class gains a finalizer below, so the decision cannot be cached. */
+    int64_t owners = ((PyObjectHeader *)cls)->refcount;
+    for (int round = 0; round < 16; ++round) {
+        PyObject *plain = py_instance_new(cls);
+        if (!plain || pcc_gc_granule_is_object_start(plain) != 1) return fail(49);
+        py_instance_set_field((PyInstanceObject *)plain, 0, plain);
+        if (((PyObjectHeader *)cls)->refcount != owners + 1) return fail(50);
+        Candidate cycle = record(plain);
+        uintptr_t address = (uintptr_t)plain;
+        py_decref(plain);
+        if (pcc_gc_backend0_collect_candidates(&cycle, 1) != 1) return fail(51);
+        if (pcc_gc_granule_is_object_start((void *)address) == 1) return fail(52);
+        if (((PyObjectHeader *)cls)->refcount != owners || !clean_context()) return fail(53);
+    }
     py_class_add_method(cls, "__del__", (PyObject *)(uintptr_t)finalize);
     PyObject *instance = py_instance_new(cls);
     if (instance == 0) return fail(19);
