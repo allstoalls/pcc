@@ -42,7 +42,7 @@ def test_text_hash_matches_the_request_encoding(tmp_path, text, monkeypatch):
     import sys
 
     script = str(tmp_path / "program.py")
-    for name in ("PCC_PYTHON_IR_PASSES", "PCC_PY_DEBUG_INFO", "PCC_SELF_LINK"):
+    for name in ("PCC_PYTHON_IR_PASSES", "PCC_PY_DEBUG_INFO", "PCC_SELF_LINK", "PCC_GPU_BACKEND"):
         monkeypatch.delenv(name, raising=False)
     request = (shared._PY_RUN_CACHE_VERSION, script, "False", "on", "self", sys.platform, text, "", "")
     actual = shared.run_cache_identity(script, (), "", "", False, "on", "self", module_name=text)
@@ -61,7 +61,7 @@ def test_bytes_hash_matches_the_request_encoding(tmp_path, data, monkeypatch):
     script = str(tmp_path / "program.py")
     path = tmp_path / "object.o"
     args = (script, (), "", "", False, "on", "self")
-    for name in ("PCC_PYTHON_IR_PASSES", "PCC_PY_DEBUG_INFO", "PCC_SELF_LINK"):
+    for name in ("PCC_PYTHON_IR_PASSES", "PCC_PY_DEBUG_INFO", "PCC_SELF_LINK", "PCC_GPU_BACKEND"):
         monkeypatch.delenv(name, raising=False)
     path.write_bytes(data)
     key = shared.run_cache_identity(*args, link_args=(str(path),))

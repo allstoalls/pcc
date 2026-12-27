@@ -994,6 +994,19 @@ def _execute_python_path(
     from pcc.frontends.python.pipeline import PyPipelineError, compile_python
     from pcc.diagnostics.compile_observability import ObservabilityOptions, ObservedCompileError, observed_compile
 
+    if emit_llvm is None and output_path is None:
+        # A script cache hit never enters compile_python. Resolve its
+        # optional modes before checking for a built image and pass those
+        # same values through to compilation on a miss.
+        from pcc.frontends.python.pipeline_modes import resolve_ir_scaffold_mode, resolve_native_backend
+
+        try:
+            ir_scaffold = resolve_ir_scaffold_mode(ir_scaffold)
+            backend = resolve_native_backend(backend)
+        except PyPipelineError as exc:
+            _write_text("Error: " + str(exc), err=True)
+            return 1
+
     object_inputs, forwarded_link_args = _python_link_input_groups(backend, link_args)
 
     def _observed_compile(

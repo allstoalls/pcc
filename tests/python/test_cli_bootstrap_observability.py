@@ -661,6 +661,42 @@ def test_full_driver_retains_logical_script_arguments(tmp_path, monkeypatch, rou
     assert ran == [["--pcc-internal-python-argv0-v1", "script", str(source), *args]] * 2
 
 
+@pytest.mark.parametrize("route", ["full", "execute"])
+def test_default_script_modes_are_resolved_before_cache_lookup(tmp_path, monkeypatch, capsys, route):
+    from pcc.driver import cli_core
+    from pcc.frontends.python import pipeline
+
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(tmp_path / "cache"))
+    for name in ("PCC_DISABLE_PY_RUN_CACHE", "PCC_PYTHON_INCLUDE_MODULES", "PCC_IR_SCAFFOLD", "PCC_BACKEND"):
+        monkeypatch.delenv(name, raising=False)
+    source = tmp_path / "app.py"
+    source.write_text("def main(): return 42\nprint(main())\n")
+    built = []
+    images = []
+
+    def build(src, out, **options):
+        built.append((options["ir_scaffold_mode"], options["backend"]))
+        Path(out).write_text("built")
+
+    def run():
+        if route == "full":
+            return cli_core.cli_main(["--no-cache", str(source)])
+        return cli_core.execute_cli(path=str(source))
+
+    monkeypatch.setattr(pipeline, "compile_python", build)
+    monkeypatch.setattr(cli_core, "_become_program", lambda argv: images.append(argv[0]) or 0)
+    assert run() == 0 and built == [("on", "self")]
+    monkeypatch.setenv("PCC_IR_SCAFFOLD", "auto")
+    assert run() == 0 and images[0] == images[1]
+    monkeypatch.setenv("PCC_IR_SCAFFOLD", "off")
+    assert run() == 0 and images[0] != images[2]
+    assert built == [("on", "self"), ("off", "self")]
+    monkeypatch.setenv("PCC_IR_SCAFFOLD", "invalid")
+    assert run() != 0 and "invalid" in capsys.readouterr().err
+    assert len(images) == 3 and len(built) == 2
+
+
 @pytest.mark.parametrize("flag", ["--emit-obj", "--emit-asm", "--emit-shared"])
 @pytest.mark.parametrize("route", ["command", "execute"])
 def test_unsupported_emission_never_executes_the_script(tmp_path, monkeypatch, capsys, flag, route):

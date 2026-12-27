@@ -131,7 +131,8 @@ def test_cache_hits_recheck_a_changed_installed_extension_abi(native_cli, tmp_pa
     script.write_text("from sample_cache_package import answer\ndef main():\n    print(answer())\nmain()\n")
     env["PCC_PACKAGE_SITE"] = str(site)
     assert _run(native_cli, [str(script)]) == "42\n"
-    image, = cache.rglob("entry")
+    image, = [path for path in cache.rglob("*") if path.is_file()]
+    assert image.name == script.stem
     identity = image.stat()
     added = package / "unused.cpython-315-darwin.so"
     added.write_bytes(b"incompatible extension label")

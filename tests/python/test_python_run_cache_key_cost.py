@@ -154,6 +154,7 @@ def test_search_root_order_participates_even_for_identical_files(tmp_path, monke
 
 @pytest.mark.parametrize("name,value", [
     ("PCC_PYTHON_IR_PASSES", "dce"),
+    ("PCC_GPU_BACKEND", "metal"),
     ("PCC_PY_DEBUG_INFO", "1"),
     ("PCC_SELF_LINK", "cc"),
 ])

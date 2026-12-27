@@ -11,7 +11,7 @@ import sys
 from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v52"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v53"
 
 
 def _is_object_link_input(argument):
@@ -105,6 +105,8 @@ def run_cache_identity(
     """Hash the full request and the ordered, deduplicated input closure."""
     import hashlib
 
+    if gpu_backend is None:
+        gpu_backend = os.environ.get("PCC_GPU_BACKEND", "")
     # argv strings cannot contain a NUL. Encode the entire text once, including
     # non-ASCII module and linker names. A second per-character loop is costly
     # for native scripts and dropped all but the low byte of a character.
