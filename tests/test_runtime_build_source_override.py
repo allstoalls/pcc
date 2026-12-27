@@ -63,7 +63,32 @@ def test_default_runtime_key_preserves_v4_serialization(runtime_sources, monkeyp
     def fixed_path(path, *args, **kwargs):
         return "/frozen/pcc" if path == frozen else realpath(path, *args, **kwargs)
     monkeypatch.setattr(cache.os.path, "realpath", fixed_path)
-    assert cache._pcc_runtime_source_key(frozen) == "7a7329e45c09cd208ce0c982"
+    # v4 sorted Path objects before serializing their logical POSIX names.
+    # Windows Path ordering is case-insensitive, so include/ sorts before
+    # Makefile, unlike POSIX. Both historical hashes are intentional; do
+    # not invalidate existing local caches by changing the production sort.
+    expected = "35cde34f4eb2747d1fde381e" if os.name == "nt" else "7a7329e45c09cd208ce0c982"
+    assert cache._pcc_runtime_source_key(frozen) == expected
+
+
+@pytest.mark.parametrize("flavour, expected", [
+    ("posix", "7a7329e45c09cd208ce0c982"),
+    ("windows", "35cde34f4eb2747d1fde381e"),
+])
+def test_v4_serialization_pins_both_path_orderings(flavour, expected):
+    import hashlib
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    path_type = PureWindowsPath if flavour == "windows" else PurePosixPath
+    digest = hashlib.sha256(b"fixture-python/frozen/pcc")
+    for name in cache._PCC_PY_ARCHIVE_ENV_KEYS:
+        digest.update(name.encode("utf-8"))
+    # Reproduce the two historical pathname orderings without changing the
+    # current host's filesystem or launcher path.
+    for name in sorted(_SOURCE_FILES, key=path_type):
+        digest.update(name.encode("utf-8"))
+        digest.update(_SOURCE_FILES[name].encode("utf-8"))
+    assert digest.hexdigest()[:24] == expected
 
 
 def test_real_launcher_path_remains_in_the_runtime_key(runtime_sources):
