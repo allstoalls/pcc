@@ -294,6 +294,8 @@ pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
 pcc_capi_held_value = extern("pcc_capi_held_value", (c_ptr, c_int64), c_ptr)
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
+pcc_dict_place_of_name = extern("pcc_dict_place_of_name", (c_ptr, c_ptr), c_int64)
+pcc_dict_value_at_place = extern("pcc_dict_value_at_place", (c_ptr, c_ptr, c_int64), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
@@ -1808,6 +1810,10 @@ _ATTR_RES_ENTRIES = 16384
 _ATTR_RES_ENTRY_SIZE = 80
 _ATTR_RES_NAME_MAX = 39
 _ATTR_RES_HEAD_SIZE = 40
+# A place of a program has the head of a record, and then the key of a name in
+# the dict of an instance. Which entry has it is above the lowest bits of the
+# word that says what was asked: see _own_place_note.
+_SITE_OWN_KEY = 40
 _ATTR_RES_FIELD = 1
 _ATTR_RES_METHOD = 2
 
@@ -2141,6 +2147,8 @@ def _attr_load_at(inst, name, out_self, fallback, site):
         value_slot = stack_alloc(C_POINTER_SIZE)
         found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 32), load_i64(entry, 24), value_slot)
         if found > 0:
+            if ptr_is_null(site) == 0:
+                _own_place_note(own, name, site)
             return load_ptr(value_slot, 0)
         if found != 0:
             return null()
@@ -2160,6 +2168,35 @@ def _attr_load_at(inst, name, out_self, fallback, site):
         return null()
     store_ptr(out_self, 0, inst)
     return value
+
+
+def _own_place_note(own, name, site) -> None:
+    """The dict `own` of an instance has the name of the place `site`: notes the
+    entry, if its key is the one str that stands for this name in the whole
+    program and so outlives the dict. The word at +36 has what was asked in
+    its lowest three bits, how often an entry was noted in the next three,
+    and one more than its number in the rest. Objects of one class can have
+    their names in different entries, so a place stops noting after a while."""
+    word: int = load_i32(site, 36)
+    if (word & 56) == 56:
+        return
+    key = pcc_cached_name_key(name)
+    place: int = -1 if ptr_is_null(key) != 0 else pcc_dict_place_of_name(own, key)
+    if place < 0 or place >= 33554431:
+        store_i32(site, 36, (word & 7) | 56)
+        return
+    store_ptr(site, _SITE_OWN_KEY, key)
+    store_i32(site, 36, (word & 7) | ((word & 56) + 8) | ((place + 1) << 6))
+
+
+def _own_value_at_place(o, site):
+    """What the entry that the place `site` noted has for its name in the dict
+    of `o`, an instance of its class; NULL when it has another key or there is
+    no dict. pcc/proof/dict_place.py: a lookup finds the same."""
+    own = _instance_dict_of(o, load_ptr(site, 0))
+    if ptr_is_null(own) != 0 or load_i32(own, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
+        return null()
+    return pcc_dict_value_at_place(own, load_ptr(site, _SITE_OWN_KEY), (load_i32(site, 36) >> 6) - 1)
 
 
 @c_abi_export("pcc_class_has_native_entry_alone")
@@ -2224,25 +2261,34 @@ def _site_knows(o, site) -> int:
 @c_abi_export("py_obj_getattr_at")
 def py_obj_getattr_at(o, name, site):
     """py_obj_getattr where a compiled program names the attribute. A field of
-    the class that the site knows takes no lookup: the first lines of
-    _attr_load_at. pcc/proof/attr_site.py."""
-    if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_FIELD:
-        field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
-        if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
-            return field
+    the class that the site knows, and a name of the instance's own dict in the
+    entry that it noted, take no lookup. pcc/proof/attr_site.py."""
+    if _site_knows(o, site) != 0:
+        if load_i32(site, 12) == _ATTR_RES_FIELD:
+            field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
+            if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
+                return field
+        elif load_i32(site, 36) >= 64:
+            value = _own_value_at_place(o, site)
+            if ptr_is_null(value) == 0:
+                return value
     return pcc_obj_getattr_by_record(o, name, site)
 
 
 @c_abi_export("py_obj_load_method_at")
 def py_obj_load_method_at(o, name, out_self, site):
     """py_obj_load_method at a site: a method of a class whose instance has no
-    dict of its own."""
-    if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD:
-        if ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+    dict of its own, or what that dict has."""
+    if _site_knows(o, site) != 0:
+        if load_i32(site, 12) == _ATTR_RES_METHOD and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
             method = load_ptr(site, 16)
             if pcc_gc_retain_alone(method) != 0:
                 store_ptr(out_self, 0, o)
                 return method
+        elif load_i32(site, 36) >= 64:
+            value = _own_value_at_place(o, site)
+            if ptr_is_null(value) == 0:
+                return value
     return pcc_obj_load_method_by_record(o, name, out_self, site)
 
 
@@ -7400,6 +7446,11 @@ def py_instance_setattr(inst, name, value) -> int:
         return -1
     if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0 and py_annotations_name(name) != 0:
         return py_annotations_store(dyn, name, value, 0)
+    # The one str that stands for the name, as a site expects (_own_place_note).
+    key = pcc_cached_name_key(name)
+    if ptr_is_null(key) == 0:
+        py_dict_set(dyn, key, value)
+        return 0
     key = py_str_new(name, strlen(name))
     py_dict_set(dyn, key, value)
     py_decref(key)

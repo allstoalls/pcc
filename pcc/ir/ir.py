@@ -1385,7 +1385,7 @@ DIRECT_ANSWER_TAKE_SLOT = 6
 # many zero bytes of the module that no other call has. There the callee can
 # keep what it found out, as the call always asks with the same constant.
 # Text capture keeps the plain call here too.
-CALL_SITE_BYTES = 40
+CALL_SITE_BYTES = 48
 _CALL_SITES_PER_GLOBAL = 64
 
 # A call of a function with a ``null_twin`` whose second argument is NULL calls

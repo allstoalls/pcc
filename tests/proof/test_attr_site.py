@@ -53,12 +53,12 @@ def test_the_translation_is_that_of_the_source():
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIMS = '''
 from pcc.proof.attr_load import decided
-from pcc.proof.attr_load_source import Field, FieldValue, Function, Kind, Lacks, Method, Own, from_record
+from pcc.proof.attr_load_source import Absent, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, from_record
 from pcc.proof.attr_site import (
     At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, epoch_of, field_answers, method_answers, of_found, of_table,
-    run, site_answers,
+    own_answers, run, site_answers,
 )
-from pcc.proof.attr_site_source import a_call_has_its_own_bytes, field_at, method_at, nobody_else_writes, the_head_has_what_a_lookup_reads
+from pcc.proof.attr_site_source import a_call_has_its_own_bytes, asks_own, field_at, method_at, nobody_else_writes, own_at, the_head_has_what_a_lookup_reads
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool, Fn, Nat
 
@@ -82,12 +82,22 @@ def a_method(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bool, ye
     return method_answers(known, kind, bound, bare, counted, yes)
 
 
+def a_name_of_the_dict(
+    known: Bool, kind: Kind, noted: Bool, there: Bool, bound: Bool, counted: Bool, called: Bool, missing: Bool,
+    asks: Eq[asks_own(kind, called) if noted else True, True], yes: Eq[decided(own_at(known, noted, there)), True],
+) -> Eq[own_at(known, noted, there), from_record(True, True, True, kind, bound, counted, Has(), called, missing, False)]:
+    return own_answers(known, kind, noted, there, bound, counted, called, missing, asks, yes)
+
+
 def the_runtime() -> And[Eq[a_call_has_its_own_bytes(), True], And[Eq[the_head_has_what_a_lookup_reads(), True], Eq[nobody_else_writes(), True]]]:
     return as_modelled()
 
 
 def they_answer() -> And[
-    And[Eq[field_at(True, Field(), True, True), FieldValue()], Eq[method_at(True, Method(), True, True), Function()]],
+    And[
+        And[Eq[field_at(True, Field(), True, True), FieldValue()], Eq[method_at(True, Method(), True, True), Function()]],
+        And[Eq[own_at(True, True, True), OwnValue()], Eq[asks_own(Absent(), False), True]],
+    ],
     And[
         # The place keeps the record of the last class that the table had one for, until a class changes.
         Eq[answer(run(At(1, Zeroes()), [Call(5, Record(7)), Call(6, Nothing())]), 5, Nothing()), Record(7)],
@@ -97,7 +107,7 @@ def they_answer() -> And[
         ],
     ],
 ]:
-    return Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl())))
+    return Both(Both(Both(Refl(), Refl()), Both(Refl(), Refl())), Both(Refl(), Both(Refl(), Refl())))
 '''
 
 
@@ -116,12 +126,20 @@ def test_the_theorems_say_that_a_place_has_a_record_of_now():
     # A word at the same offset of an object that is no instance.
     ("_site_knows", "tag >= PY_TYPE_CEXT_TAG_BASE", "tag < 0"),
     # The record of a method where a field is read, and a value without a reference of its own.
-    ("py_obj_getattr_at", " and load_i32(site, 12) == _ATTR_RES_FIELD", ""),
+    ("py_obj_getattr_at", "load_i32(site, 12) == _ATTR_RES_FIELD", "load_i32(site, 12) != _ATTR_RES_METHOD"),
     ("py_obj_getattr_at", "pcc_gc_retain_alone(field) != 0", "tag != 0"),
     # The instance's own function of the name comes first.
     ("py_obj_load_method_at", "ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", "ptr_is_null(o) == 0"),
     ("py_obj_method_has_native_entry_at", "\n                and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", ""),
     ("py_obj_method_has_native_entry_at", " and ptr_is_null(load_ptr(method, 80)) != 0", ""),
+    # An entry that no place noted, one with a key that another str can have the address of,
+    # one of another dict, and an object with a dict that is no dict.
+    ("py_obj_getattr_at", "elif load_i32(site, 36) >= 64:", "else:"),
+    ("_own_value_at_place", "load_ptr(site, _SITE_OWN_KEY)", "load_ptr(site, 24)"),
+    ("_own_value_at_place", "_instance_dict_of(o, load_ptr(site, 0))", "load_ptr(o, 24)"),
+    ("_own_value_at_place", " or load_i32(own, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT", ""),
+    ("py_obj_load_method_at", "elif load_i32(site, 36) >= 64:", "elif load_i32(site, 36) >= 8:"),
+    ("_attr_res_note_asked", "    if pcc_gc_counts_alone() == 0:\n        return\n", "    _own_place_note(cls, name, cls)\n"),
     # A dict has the fields of the instance.
     ("py_obj_setattr_at", " and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", ""),
 ])

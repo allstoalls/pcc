@@ -52,6 +52,8 @@ if ptr_is_null(own) == 0:
     value_slot = stack_alloc(C_POINTER_SIZE)
     found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 32), load_i64(entry, 24), value_slot)
     if found > 0:
+        if ptr_is_null(site) == 0:
+            _own_place_note(own, name, site)
         return load_ptr(value_slot, 0)
     if found != 0:
         return null()
@@ -69,6 +71,19 @@ if kind != _ATTR_RES_METHOD or pcc_gc_retain_alone(value) == 0:
     return null()
 store_ptr(out_self, 0, inst)
 return value
+'''
+#: What a place of a program notes of a name in the instance's own dict (attr_site.py). It leaves what the record says.
+OWN_NOTE = '''
+word: int = load_i32(site, 36)
+if word & 56 == 56:
+    return
+key = pcc_cached_name_key(name)
+place: int = -1 if ptr_is_null(key) != 0 else pcc_dict_place_of_name(own, key)
+if place < 0 or place >= 33554431:
+    store_i32(site, 36, word & 7 | 56)
+    return
+store_ptr(site, _SITE_OWN_KEY, key)
+store_i32(site, 36, word & 7 | (word & 56) + 8 | place + 1 << 6)
 '''
 WITHOUT_SITE = "return _attr_load_at(inst, name, out_self, fallback, null())"
 #: A value of a type that no program changes, with a default. Its type has an address of its own.
@@ -528,7 +543,7 @@ def translate(root=RUNTIME):
     functions, readers = functions_in(module), functions_in(reader)
     numbers = numbers_in(module_of(root, CONSTANTS), module)
     for name, wanted in (
-        ("_attr_load_at", LOAD), ("pcc_class_attr_load_alone", WITHOUT_SITE), ("_class_read_alone", CLASS_LOAD),
+        ("_attr_load_at", LOAD), ("_own_place_note", OWN_NOTE), ("pcc_class_attr_load_alone", WITHOUT_SITE), ("_class_read_alone", CLASS_LOAD),
         ("_value_key", VALUE_KEY), ("_value_miss_alone", VALUE_MISS), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT),
     ):
         if lines(functions[name].body) != texts(wanted):
@@ -539,6 +554,7 @@ def translate(root=RUNTIME):
         "asked": lines(functions["_attr_res_note_asked"].body) == texts(NOTE)
         and writes(functions, 36) == {
             "_attr_res_note_asked", "_attr_res_store", "pcc_class_attr_res_note_store", "pcc_class_attr_res_note_missing", "pcc_class_attr_res_note_class_read",
+            "_own_place_note",
         }
         and lines(functions["pcc_class_attr_res_note_missing"].body) == texts(NOTE_MISSING)
         and lines(functions["pcc_class_attr_res_note_class_read"].body) == texts(NOTE_CLASS)

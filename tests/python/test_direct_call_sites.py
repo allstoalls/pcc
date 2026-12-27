@@ -97,7 +97,7 @@ def test_each_call_that_names_an_attribute_has_its_own_bytes():
         if ".pysites.0[rip]" in line:
             offset = re.fullmatch(r"\s*lea (\w+), \[\1 \+ (\d+)\]", lines[at + 1])
             places.append(int(offset.group(2)) if offset else 0)
-    assert sorted(places) == [0, 40, 80, 120] and ir.CALL_SITE_BYTES == 40
+    assert sorted(places) == [0, 48, 96, 144] and ir.CALL_SITE_BYTES == 48
 
 
 @pytest.mark.parametrize("triple, value, calls", [

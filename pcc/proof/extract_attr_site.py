@@ -14,7 +14,7 @@ import ast
 import os
 import sys
 
-from pcc.proof.extract_attr_load import CONSTANTS, READER, RUNTIME, SOURCE, functions_in, lines, module_of, numbers_in, texts
+from pcc.proof.extract_attr_load import CONSTANTS, READER, RUNTIME, SOURCE, callers, functions_in, lines, module_of, numbers_in, texts
 from pcc.proof.ways import Unsupported, Ways, functions_of, written
 
 MAKER = "py_class_create.py"
@@ -51,20 +51,35 @@ if ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)) == 0:
     return 0
 return 1 if load_i32(site, 8) == _class_attr_cache_epoch() else 0
 ''',
+    "_own_value_at_place": '''
+own = _instance_dict_of(o, load_ptr(site, 0))
+if ptr_is_null(own) != 0 or load_i32(own, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
+    return null()
+return pcc_dict_value_at_place(own, load_ptr(site, _SITE_OWN_KEY), (load_i32(site, 36) >> 6) - 1)
+''',
     "py_obj_getattr_at": '''
-if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_FIELD:
-    field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
-    if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
-        return field
+if _site_knows(o, site) != 0:
+    if load_i32(site, 12) == _ATTR_RES_FIELD:
+        field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
+        if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
+            return field
+    elif load_i32(site, 36) >= 64:
+        value = _own_value_at_place(o, site)
+        if ptr_is_null(value) == 0:
+            return value
 return pcc_obj_getattr_by_record(o, name, site)
 ''',
     "py_obj_load_method_at": '''
-if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD:
-    if ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+if _site_knows(o, site) != 0:
+    if load_i32(site, 12) == _ATTR_RES_METHOD and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
         method = load_ptr(site, 16)
         if pcc_gc_retain_alone(method) != 0:
             store_ptr(out_self, 0, o)
             return method
+    elif load_i32(site, 36) >= 64:
+        value = _own_value_at_place(o, site)
+        if ptr_is_null(value) == 0:
+            return value
 return pcc_obj_load_method_by_record(o, name, out_self, site)
 ''',
 }
@@ -110,7 +125,7 @@ def one_name_and_one_use(package):
         and sum("_is_constant_operand(" in text for text in asked) == 2
         and ast.literal_eval(keepers) == ("py_obj_getattr", "py_obj_load_method", "py_obj_setattr", "py_obj_method_has_native_entry")
         and "for name in _SITE_KEEPERS:\n        funcs[name].site_twin = funcs[name + '_at']" in "\n".join(ast.unparse(item) for item in names)
-        and numbers_in(compiler)["CALL_SITE_BYTES"] == numbers_in(module_of(RUNTIME, SOURCE))["_ATTR_RES_HEAD_SIZE"]
+        and numbers_in(compiler)["CALL_SITE_BYTES"] == numbers_in(module_of(RUNTIME, SOURCE))["_SITE_OWN_KEY"] + 8
     )
 
 
@@ -121,11 +136,11 @@ def head_is_read(functions, numbers):
         node.args[1].value for name in here for node in ast.walk(functions[name])
         if isinstance(node, ast.Call) and ast.unparse(node.func) in ("load_i32", "load_i64", "load_ptr") and ast.unparse(node.args[0]) in ("entry", "record")
     }
-    return size == 40 and max(offsets) < size and f"ptr_add(entry, {size})" in ast.unparse(functions["_attr_res_store"])
+    return size == 40 == numbers["_SITE_OWN_KEY"] and max(offsets) < size and f"ptr_add(entry, {size})" in ast.unparse(functions["_attr_res_store"])
 
 
 def nobody_else(root, functions):
-    """Only _attr_res_at writes into a place, each entry for no place is the same function, and no function asks at the place of another."""
+    """Only _attr_res_at writes a record into a place, and _own_place_note, where a dict had the name, what attr_load.py has the text of. Each entry for no place is the same function, and no function asks at the place of another."""
     for name, (home, takes) in ENTRIES.items():
         if lines(functions_of(root, home)[name].body) != [f"return pcc_{name[3:]}_by_record({takes}, null())"]:
             return False
@@ -133,7 +148,7 @@ def nobody_else(root, functions):
         name for name, function in functions.items() for node in ast.walk(function)
         if isinstance(node, ast.Call) and node.args and ast.unparse(node.args[0]) == "site" and ast.unparse(node.func).startswith(("store_", "atomic_", "mem"))
     }
-    return stores == {"_attr_res_at"}
+    return stores == {"_attr_res_at", "_own_place_note"} and callers(functions, "_own_place_note") == {"_attr_load_at"}
 
 
 def translate(root=RUNTIME, package=PACKAGE):
@@ -172,7 +187,7 @@ instance has no dict. The questions of an entry are those of ``lone_field_source
 """
 from __future__ import annotations
 
-from pcc.proof.attr_load_source import Answer, Field, FieldValue, Function, Kind, Method, Undecided
+from pcc.proof.attr_load_source import Answer, Field, FieldValue, Function, Kind, Method, OtherKind, OwnValue, Undecided
 from pcc.proof.lone_field_source import Event
 from pcc.proof.lone_store_source import Event as Stored, Put
 from pcc.proof.prelude import And, Both
@@ -193,6 +208,25 @@ def field_at(known: Bool, kind: Kind, bound: Bool, counted: Bool) -> Answer:
             case _:
                 return Undecided()
     return Undecided()
+
+
+def asks_own(kind: Kind, called: Bool) -> Bool:
+    """``_attr_load_at``: whether a record of this kind lets the instance's own dict answer. A place notes an entry only there."""
+    match kind:
+        case Field():
+            return False
+        case Method():
+            return called
+        case OtherKind():
+            return False
+        case _:
+            return True
+
+
+def own_at(known: Bool, noted: Bool, there: Bool) -> Answer:
+    """``py_obj_getattr_at`` and ``py_obj_load_method_at`` with ``_own_value_at_place``, where neither a field nor a method
+    answers. ``there``: the noted entry of the instance's dict has the name, and its value could be counted."""
+    return (OwnValue() if there else Undecided()) if known and noted else Undecided()
 
 
 def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:
@@ -216,7 +250,8 @@ def the_head_has_what_a_lookup_reads() -> Bool:
 
 
 def nobody_else_writes() -> Bool:
-    """The bytes of a place are written only with the head of a record that the table has for this class and name."""
+    """The bytes of a place are written only with the head of a record that the table has for this class and name, and with
+    the entry in which the dict of an instance of that class had the name."""
     return {only}
 '''
 

@@ -10,7 +10,9 @@ a record that was found holds for it.
 
 ``field_answers``, ``method_answers``, ``entry_answers`` and ``store_answers``: the
 entries of the runtime that a program calls there read or store a field, take a
-method or compare its code themselves. They then do what the lookup from the
+method or compare its code themselves. ``own_answers``: they also take a name of
+the instance's own dict from the entry that had it the last time, if it still
+does. ``dict_place.py``: a lookup in the dict then finds the same value. They then do what the lookup from the
 record does. ``attr_site_source.py`` has them, translated, and what the
 translator checks of the rest: ``as_modelled``.
 """
@@ -20,9 +22,9 @@ from dataclasses import dataclass
 
 from pcc.proof.arithmetic import band_left, band_right, nat_eq_true
 from pcc.proof.attr_load import decided
-from pcc.proof.attr_load_source import Field, Kind, Lacks, Method, Own, from_record
+from pcc.proof.attr_load_source import Absent, ClassValue, Field, Has, Kind, Lacks, Method, ModuleAbsent, OtherKind, Own, from_record
 from pcc.proof.attr_site_source import (
-    a_call_has_its_own_bytes, entry_at, field_at, kept, method_at, nobody_else_writes, store_at, the_head_has_what_a_lookup_reads,
+    a_call_has_its_own_bytes, asks_own, entry_at, field_at, kept, method_at, nobody_else_writes, own_at, store_at, the_head_has_what_a_lookup_reads,
 )
 from pcc.proof.lone_field_source import Event, entry_alone
 from pcc.proof.lone_store_source import Event as Stored, set_named_alone
@@ -296,6 +298,44 @@ def method_answers(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bo
         case (True, _):
             return not_both(False, yes, Refl())
         case (False, _):
+            return not_both(False, yes, Refl())
+
+
+def own_of_kind(
+    kind: Kind, bound: Bool, counted: Bool, called: Bool, missing: Bool, asks: Eq[asks_own(kind, called), True],
+) -> Eq[own_at(True, True, True), from_record(True, True, True, kind, bound, counted, Has(), called, missing, False)]:
+    match kind:
+        case Field():
+            return not_both(False, asks, Refl())
+        case Method():
+            match called:
+                case True:
+                    return Refl()
+                case False:
+                    return not_both(False, asks, Refl())
+        case Absent():
+            return Refl()
+        case ModuleAbsent():
+            return Refl()
+        case ClassValue(_):
+            return Refl()
+        case OtherKind():
+            return not_both(False, asks, Refl())
+
+
+def own_answers(
+    known: Bool, kind: Kind, noted: Bool, there: Bool, bound: Bool, counted: Bool, called: Bool, missing: Bool,
+    asks: Eq[asks_own(kind, called) if noted else True, True], yes: Eq[decided(own_at(known, noted, there)), True],
+) -> Eq[own_at(known, noted, there), from_record(True, True, True, kind, bound, counted, Has(), called, missing, False)]:
+    """A name of the instance's own dict, for an attribute that is read and for one that is called."""
+    match known, noted, there:
+        case (True, True, True):
+            return own_of_kind(kind, bound, counted, called, missing, asks)
+        case (False, _, _):
+            return not_both(False, yes, Refl())
+        case (True, False, _):
+            return not_both(False, yes, Refl())
+        case (True, True, False):
             return not_both(False, yes, Refl())
 
 

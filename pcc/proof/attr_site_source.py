@@ -8,7 +8,7 @@ instance has no dict. The questions of an entry are those of ``lone_field_source
 """
 from __future__ import annotations
 
-from pcc.proof.attr_load_source import Answer, Field, FieldValue, Function, Kind, Method, Undecided
+from pcc.proof.attr_load_source import Answer, Field, FieldValue, Function, Kind, Method, OtherKind, OwnValue, Undecided
 from pcc.proof.lone_field_source import Event
 from pcc.proof.lone_store_source import Event as Stored, Put
 from pcc.proof.prelude import And, Both
@@ -29,6 +29,25 @@ def field_at(known: Bool, kind: Kind, bound: Bool, counted: Bool) -> Answer:
             case _:
                 return Undecided()
     return Undecided()
+
+
+def asks_own(kind: Kind, called: Bool) -> Bool:
+    """``_attr_load_at``: whether a record of this kind lets the instance's own dict answer. A place notes an entry only there."""
+    match kind:
+        case Field():
+            return False
+        case Method():
+            return called
+        case OtherKind():
+            return False
+        case _:
+            return True
+
+
+def own_at(known: Bool, noted: Bool, there: Bool) -> Answer:
+    """``py_obj_getattr_at`` and ``py_obj_load_method_at`` with ``_own_value_at_place``, where neither a field nor a method
+    answers. ``there``: the noted entry of the instance's dict has the name, and its value could be counted."""
+    return (OwnValue() if there else Undecided()) if known and noted else Undecided()
 
 
 def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:
@@ -52,7 +71,8 @@ def the_head_has_what_a_lookup_reads() -> Bool:
 
 
 def nobody_else_writes() -> Bool:
-    """The bytes of a place are written only with the head of a record that the table has for this class and name."""
+    """The bytes of a place are written only with the head of a record that the table has for this class and name, and with
+    the entry in which the dict of an instance of that class had the name."""
     return True
 
 
