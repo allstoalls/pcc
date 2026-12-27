@@ -205,7 +205,7 @@ def pip_dry_run_plan(args: list[str]) -> dict[str, object]:
     index_urls = list(parsed["index_urls"])  # type: ignore[arg-type]
     abi = str(parsed["abi"])
     packages = list(parsed["packages"])  # type: ignore[arg-type]
-    if find_links or index_urls:
+    if find_links or index_urls or parsed["no_index"]:
         packages = resolve_local_install_order(
             packages,
             cache_dir=parsed["cache_dir"],  # type: ignore[arg-type]
@@ -327,7 +327,7 @@ def pip_install_plan(args: list[str]) -> dict[str, object]:
             "report_path": parsed["report_path"],
             "error": failed_acquisitions[0].get("error"),
         }
-    if find_links or install_specs != packages:
+    if find_links or install_specs != packages or parsed["no_index"]:
         install_specs = resolve_local_install_order(
             install_specs,
             cache_dir=cache,

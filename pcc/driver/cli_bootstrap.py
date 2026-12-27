@@ -12,7 +12,9 @@ from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_
 from pcc.package.metadata_paths import (
     archive_metadata_texts, distribution_requirements, package_metadata_paths,
 )
-from pcc.package.wheel_payload import install_wheel_payload, installed_payloads_live
+from pcc.package.wheel_payload import (
+    cached_install_source, install_wheel_payload, installed_payloads_live, store_wheel,
+)
 from pcc.package.configure_header import main as _configure_header_main
 
 from pcc.frontends.python.pipeline import compile_python as _compile_python
@@ -7597,10 +7599,10 @@ def _native_resolve_install_source_result(
     linked = _native_find_links_artifact_result(spec, find_links, abi)
     if linked[0] is not None:
         return linked
-    if cache_dir is not None and cache_dir != "":
-        direct = os.path.join(cache_dir, spec)
-        if os.path.exists(direct):
-            return [os.path.abspath(direct), "cache"]
+    direct = cached_install_source(cache_dir or _pcc_default_package_cache(), spec, abi,
+                                   _native_owned_file_sha256)
+    if direct is not None:
+        return [os.path.abspath(direct), "cache"]
     path = _native_package_path(spec, None)
     if path is not None:
         return [path, "projects"]
@@ -9104,29 +9106,13 @@ def _native_install_manifest_json(
             and build_ok
         )
         if install_ok:
-            # Re-record the payload into the cache only when the resolved
-            # source lives OUTSIDE the cache root. A cache-resolved source
-            # (spec name install, e.g. ``install demo_pkg`` after a direct
-            # install cached ``cache_root/demo_pkg``) must not be re-copied:
-            # ``copy_payload`` computes its destination from the payload
-            # BASENAME while ``cache_record`` uses the PEP-503 normalized
-            # name (``demo_pkg`` -> ``demo-pkg``), so the old
-            # ``source != cache_record`` guard let the copy run with
-            # dest == source and the ``rm -rf dest`` step deleted the
-            # cache entry before ``cp`` could read it.
-            source_in_cache_root = False
             if install_source is not None:
-                source_parent = os.path.dirname(os.path.abspath(install_source))
-                if source_parent == os.path.abspath(cache_root):
-                    source_in_cache_root = True
-            if (
-                install_source is not None
-                and not source_in_cache_root
-                and os.path.abspath(install_source) != cache_record
-            ):
-                _native_install_importable_payload(
-                    install_source, os.path.abspath(cache_root), name
-                )
+                original = os.path.abspath(install_source)
+                if os.path.isfile(original) and original.lower().endswith(".whl"):
+                    store_wheel(original, cache_root, artifact_sha256, _native_owned_file_sha256)
+                elif os.path.dirname(original) != os.path.abspath(cache_root) and original != cache_record:
+                    # A cache-resolved directory can be its own destination.
+                    _native_install_importable_payload(original, os.path.abspath(cache_root), name)
             os.makedirs(cache_record, exist_ok=True)
         manifest_path = os.path.join(install_root, "pcc-package.json")
         manifest = "{"

@@ -100,6 +100,43 @@ def test_wheels_use_owned_files_without_losing_metadata(wheels, tmp_path, monkey
         _check_site(site)
 
 
+@pytest.mark.parametrize("owner", ["host", "bootstrap"])
+def test_cached_wheel_remains_an_archive_and_keeps_dependencies(wheels, tmp_path, monkeypatch, owner):
+    from pcc.package.pip_shim import pip_install_plan
+
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail(f"unexpected child {a}"))
+
+    def install_here(site, links):
+        args = ["install", "site-demo", "--target", str(site), "--cache-dir", str(cache),
+                "--no-index", "--json", *links]
+        if owner == "host":
+            return pip_install_plan(args)
+        output = []
+        monkeypatch.setattr(cli, "_write_text", output.append)
+        rc = cli._run_native_pip_shim_from_pcc1(args)
+        assert rc == 0, output
+        return json.loads(output[0])
+
+    assert install_here(tmp_path / "first", ["--find-links", str(wheels)])["ok"]
+    wheels.rename(tmp_path / "moved")
+    site = tmp_path / "other"
+    second = install_here(site, [])
+    assert second["ok"], second
+    assert second["install_specs"] == ["site-leaf", "site-middle", "site-demo"]
+    for item in second["installs"]:
+        artifact = Path(item["source_path"])
+        assert artifact.is_relative_to(cache)
+        assert artifact.suffix == ".whl"
+        assert artifact.read_bytes() == (tmp_path / "moved" / artifact.name).read_bytes()
+    _check_site(site)
+    Path(second["installs"][-1]["source_path"]).write_bytes(b"modified archive")
+    if owner == "host":
+        assert install._resolve_spec("site-demo", cache) is None
+    else:
+        assert cli._native_resolve_install_source("site-demo", str(cache)) is None
+
+
 def test_distribution_description_is_not_a_dependency_list():
     from pcc.package.metadata_paths import distribution_requirements
 
@@ -151,10 +188,11 @@ def test_offline_wheels_install_then_import_with_no_tools(wheels, tmp_path, nati
                PCC_HOST_PCC=str(empty / "pcc"), PCC_HOST_PYTHON=str(empty / "python"))
     compiler = Path(native_pcc1_compiler).resolve()
 
-    def run(spec, code):
+    def run(spec, code, target=site, use_links=True):
+        links = ["--find-links", str(wheels)] if use_links else []
         process = subprocess.run(
-            [str(compiler), "-m", "pip", "install", spec, "--no-index", "--find-links", str(wheels),
-             "--target", str(site), "--cache-dir", str(cache), "--json"],
+            [str(compiler), "-m", "pip", "install", spec, "--no-index", *links,
+             "--target", str(target), "--cache-dir", str(cache), "--json"],
             cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120,
         )
         assert process.returncode == code, (process.stdout[-1600:], process.stderr[-1600:])
@@ -186,3 +224,9 @@ main()
     broken.write_bytes(b"incomplete")
     failed = run(str(broken), 2)
     assert not failed["ok"] and "BadZipFile" in str(failed)
+    wheels.rename(tmp_path / "moved")
+    restored = tmp_path / "restored"
+    replay = run("site-demo", 0, restored, use_links=False)
+    assert replay["install_specs"] == ["site-leaf", "site-middle", "site-demo"]
+    assert all(item["resolved_from"] == "cache" for item in replay["installs"])
+    _check_site(restored)

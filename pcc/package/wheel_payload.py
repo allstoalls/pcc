@@ -1,9 +1,6 @@
 """Shared PEP 427 import layout for local installs in both compilers."""
 
 import os
-import shutil
-import tempfile
-import zipfile
 
 
 def _site_member(member: str) -> str:
@@ -23,6 +20,9 @@ def _site_member(member: str) -> str:
 
 def _stage_wheel(source: str, stage: str) -> list[str]:
     """Fully read the members, including CRC checks, before publication."""
+    import shutil
+    import zipfile
+
     members = []
     seen = set()
     with zipfile.ZipFile(source) as archive:
@@ -50,6 +50,8 @@ def install_wheel_payload(source: str, site: str, name: str):
     Shared namespace directories can hold files from several distributions.
     The receipt needs its own directory even for a single-file module.
     """
+    import tempfile
+
     os.makedirs(site, exist_ok=True)
     paths = []
     directories = set()
@@ -111,3 +113,59 @@ def installed_payloads_live(manifest, name: str, digest: str, abi: str) -> bool:
         if path.endswith(".dist-info") and not os.path.isfile(os.path.join(path, "METADATA")):
             return False
     return True
+
+
+def store_wheel(source: str, cache: str, digest: str, checksum) -> None:
+    """Keep the archive so later installs can resolve its full file list."""
+    import shutil
+    import tempfile
+
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise ValueError("missing wheel digest")
+    folder = os.path.join(cache, ".pcc-wheels", digest)
+    os.makedirs(folder, exist_ok=True)
+    dest = os.path.join(folder, os.path.basename(source))
+    if os.path.isfile(dest) and checksum(dest) == digest:
+        return
+    with tempfile.TemporaryDirectory(prefix=".write-", dir=folder) as stage:
+        copy = os.path.join(stage, "archive")
+        with open(source, "rb") as reader:
+            with open(copy, "xb") as writer:
+                shutil.copyfileobj(reader, writer)
+        if checksum(copy) != digest:
+            raise ValueError("wheel changed while populating package cache")
+        os.replace(copy, dest)
+
+
+def cached_install_source(cache: str, spec: str, abi: str, checksum):
+    """A wheel receipt names a wheel. Its folder is not a source project."""
+    import json
+
+    key = spec.lower().replace("_", "-")
+    for spelling in (spec, key, key.replace("-", "_")):
+        direct = os.path.join(cache, spelling)
+        receipt = os.path.join(direct, "pcc-package.json")
+        if not os.path.isfile(receipt):
+            continue
+        try:
+            with open(receipt, "r", encoding="utf-8") as stream:
+                record = json.loads(stream.read())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(record, dict):
+            return None
+        source = str(record.get("source_path") or "")
+        if not source.lower().endswith(".whl"):
+            continue
+        digest = str(record.get("artifact_sha256") or "")
+        if (record.get("wheel_layout") != "site" or record.get("abi_mode") != abi
+                or record.get("install_success") is not True
+                or str(record.get("name")).lower().replace("_", "-") != key
+                or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)):
+            return None
+        path = os.path.join(cache, ".pcc-wheels", digest, os.path.basename(source))
+        if os.path.isfile(path) and checksum(path) == digest:
+            return path
+        return None
+    direct = os.path.join(cache, spec)
+    return direct if os.path.exists(direct) else None

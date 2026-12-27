@@ -28,7 +28,9 @@ from pcc.package.environment import default_package_cache, default_package_site
 from pcc.package.metadata_paths import (
     archive_metadata_texts, distribution_requirements, package_metadata_paths,
 )
-from pcc.package.wheel_payload import install_wheel_payload, installed_payloads_live
+from pcc.package.wheel_payload import (
+    cached_install_source, install_wheel_payload, installed_payloads_live, store_wheel,
+)
 
 from pcc.stdlib import _pcc_url
 from .inspect import inspect_package
@@ -416,9 +418,9 @@ def _resolve_spec_with_origin(
     if linked is not None:
         return linked, origin
     if cache_dir is not None and cache_dir.exists():
-        direct = cache_dir / spec
-        if direct.exists():
-            return direct.resolve(), "cache"
+        direct = cached_install_source(str(cache_dir), spec, abi, _cached_digest)
+        if direct is not None:
+            return Path(direct).resolve(), "cache"
         for suffix in (".whl", ".tar.gz", ".tgz", ".zip"):
             matches = sorted(cache_dir.glob(spec + "-*" + suffix))
             if matches:
@@ -993,6 +995,10 @@ def _artifact_sha256(source: Path) -> str | None:
     return digest.hexdigest()
 
 
+def _cached_digest(path: str) -> str | None:
+    return _artifact_sha256(Path(path))
+
+
 def _installed_manifests(site: Path) -> Iterable[dict]:
     if not site.is_dir():
         return
@@ -1275,6 +1281,8 @@ def _install_prepared_package(
             source_is_cache_record = source.resolve() == cache_record.resolve()
         except FileNotFoundError:
             source_is_cache_record = False
+        if source.is_file() and source.name.lower().endswith(".whl"):
+            store_wheel(str(source), str(cache), artifact_sha256 or "", _cached_digest)
         if not source_is_cache_record:
             _populate_cache_payload(cache_record, installed_payloads)
         else:
