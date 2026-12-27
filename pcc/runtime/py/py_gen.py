@@ -62,6 +62,9 @@ py_raise    = extern("py_raise",    (c_ptr,),         c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_coroutine_run = extern("py_coroutine_run", (c_ptr,), c_ptr)
 py_coroutine_send = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_await_step = extern("py_await_step", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_recursion_enter = extern("py_recursion_enter", (c_ptr, c_ptr), c_int64)
+py_recursion_leave = extern("py_recursion_leave", (c_ptr, c_int64), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
@@ -172,6 +175,13 @@ def py_gen_frame_move(frame, index: int, slot, owned: int) -> None:
             # The cell already named this object with its own reference:
             # the slot's reference is the surplus one.
             pcc_gc_release_known(value)
+        return
+    if (owned == 0 and ptr_is_null(value) != 0 and ptr_is_null(frame) == 0
+            and load_i32(frame, 8) == PY_TYPE_GEN
+            and (load_i32(frame, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) != 0
+            and index >= 0 and index < load_i64(frame, PYINLINEGENOBJECT_LENGTH_OFFSET)
+            and ptr_is_null(load_ptr(frame, PYINLINEGENOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)) != 0):
+        # An operand without a value, and its cell is empty already.
         return
     py_gen_frame_set(frame, index, value)
     if owned != 0:
@@ -661,20 +671,15 @@ def py_gen_finalize_from_dealloc(gen) -> int:
     return 0
 
 
+def _refuse_non_gen():
+    py_raise_owned(py_exc_new(3, null()))
+    return null()
+
+
 def _checked_gen(gen):
-    if ptr_is_null(gen):
-        exc = py_exc_new(3, null())
-        py_raise_owned(exc)
-        return null()
-    if is_tagged_int(gen):
-        exc = py_exc_new(3, null())
-        py_raise_owned(exc)
-        return null()
-    if load_i32(gen, 8) != PY_TYPE_GEN:
-        exc = py_exc_new(3, null())
-        py_raise_owned(exc)
-        return null()
-    return gen
+    if ptr_is_null(gen) == 0 and is_tagged_int(gen) == 0 and load_i32(gen, 8) == PY_TYPE_GEN:
+        return gen
+    return _refuse_non_gen()
 
 
 @c_abi_export("py_gen_set_may_park")
@@ -705,8 +710,11 @@ def py_gen_is_continuation(gen) -> int:
 
 
 def _set_send_value(gen, value) -> None:
+    none = global_load_ptr("py_None")
     if ptr_is_null(value):
-        value = global_load_ptr("py_None")
+        value = none
+    if ptr_eq(value, none) != 0 and ptr_eq(load_ptr(gen, 48), none) != 0:
+        return
     pcc_gc_store_ptr(gen, ptr_add(gen, 48), value)
 
 
@@ -718,8 +726,8 @@ def py_gen_state(gen) -> int:
     state: int = load_i64(gen, 32)
     # A suspended coroutine may temporarily own raw throw arguments in its
     # traced send slot. Dispatch still targets the same positive resume index.
-    # Above it are the bit of _gen_waits and the two numbers of
-    # py_gen_delegate and py_gen_line.
+    # Above it are the bit of _gen_waits, the two numbers of
+    # py_gen_delegate and py_gen_line, and the bit of _gen_resume.
     return (-state if state < 0 else state) & 0x1FFFFF
 
 
@@ -727,7 +735,7 @@ def py_gen_state(gen) -> int:
 def py_gen_line(gen) -> int:
     """The line at which a generator is suspended, or 0."""
     state: int = load_i64(gen, 32)
-    return (-state if state < 0 else state) >> 42
+    return ((-state if state < 0 else state) >> 42) & 0xFFFFF
 
 
 @c_abi_export("py_gen_delegate")
@@ -1024,17 +1032,7 @@ def py_gen_next(gen):
         return null()
     if _gen_enter(gen) == 0:
         return null()
-    resume = load_ptr(gen, 16)
-    frame = pcc_gc_load_ptr(gen, ptr_add(gen, 24))
-    if (load_i32(gen, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) != 0:
-        frame = gen
-    if ptr_is_null(resume):
-        _gen_leave(gen)
-        exc = py_exc_new(8, null())
-        py_raise_owned(exc)
-        return null()
-    _set_send_value(gen, global_load_ptr("py_None"))
-    result = call_ptr2(resume, gen, frame)
+    result = _gen_resume(gen, null())
     if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
         _gen_refuse_wait(gen)
         return null()
@@ -1088,13 +1086,48 @@ def _gen_run(gen):
     return call_ptr2(resume, gen, frame)
 
 
+def _gen_resume(gen, value):
+    """Resume ``gen``, which this caller has claimed, and send it ``value``.
+
+    Bit 62 of the state word says that the body is suspended in a ``yield
+    from`` outside of every handler. Resumed there, it would only take its
+    cells back, step the iterator and save the cells again. While the iterator
+    yields it is stepped from here, under a frame record that shows the body
+    where it is suspended. The iterator's end and its error are for the body:
+    it continues at the state after its suspension, with the exception set.
+
+    The iterator stays in its cell: only a running body changes the cells, and
+    the running bit keeps everyone else from running it.
+    """
+    state: int = load_i64(gen, 32)
+    if (state >> 62) != 1:
+        _set_send_value(gen, value)
+        return _gen_run(gen)
+    record = stack_alloc(32)
+    store_ptr(record, 24, gen)
+    entered: int = py_recursion_enter(record, load_ptr(gen, PYGENOBJECT_CODE_OFFSET))
+    if entered == 0:
+        return null()
+    store_i64(record, 0, (state >> 42) & 0xFFFFF)
+    cell: int = ((state >> 22) & 0xFFFFF) - 1
+    iterator = load_ptr(gen, PYINLINEGENOBJECT_ITEMS_OFFSET + cell * C_POINTER_SIZE)
+    if ptr_is_null(value) != 0 and is_tagged_int(iterator) == 0 and load_i32(iterator, 8) == PY_TYPE_GEN:
+        result = py_gen_next(iterator)
+    else:
+        result = py_await_step(iterator, value, null())
+    py_recursion_leave(record, entered)
+    if ptr_is_null(result) != 0:
+        store_i64(gen, 32, (state & 0x3FFFFFFFFFFFFFFF) + 1)
+        return _gen_run(gen)
+    return result
+
+
 def _gen_send_claimed(gen, value):
     if load_i64(gen, 32) == 0 and not ptr_is_null(value):
         if ptr_eq(value, global_load_ptr("py_None")) == 0:
             py_raise_owned(py_exc_new(3, cstr("can't send non-None value to a just-started generator")))
             return null()
-    _set_send_value(gen, value)
-    return _gen_run(gen)
+    return _gen_resume(gen, value)
 
 
 def _gen_throw_claimed(gen, exc):
@@ -1439,6 +1472,9 @@ def py_gen_take_send(gen):
         return null()
     none = global_load_ptr("py_None")
     value = pcc_gc_load_ptr(gen, ptr_add(gen, 48))
+    if ptr_eq(value, none) != 0:
+        # Nothing was sent. None is immortal: no reference changes hands.
+        return none
     if ptr_is_null(value):
         value = none
     py_incref(value)

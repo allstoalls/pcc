@@ -1500,6 +1500,8 @@ PyObject *py_obj_next(PyObject *it);
 /* Consumer entry: NULL may be ordinary exhaustion without an exception.
  * StopIteration from a user/generator/wrapper path must still be consumed. */
 PyObject *py_obj_iter_next(PyObject *it);
+/* py_obj_iter_next for the iterator that a loop made of a range itself. */
+PyObject *py_range_iter_next(PyObject *iterator);
 /* py_obj_next, or py_obj_iter_next with quiet_exhaustion, with the waits of
    py_gen_step. */
 PyObject *py_obj_next_step(PyObject *it, int64_t quiet_exhaustion, int64_t *waits);
@@ -2638,6 +2640,8 @@ void    py_raise_rooted(void *borrowed_slots, void *owned_slot);
 /* No-park handled-state links; exception slots use the normal GC root ABI. */
 void py_handled_context_push(void *record, void *exception_slot);
 int64_t py_handled_context_pop(void *record);
+int64_t py_handled_context_enter(void *records, void *exception_slot);
+void py_handled_context_leave(void *records, int64_t innermost);
 void *py_handled_exception_slot(void);
 void *py_handled_context_head(void);
 void py_handled_context_set(void *value);

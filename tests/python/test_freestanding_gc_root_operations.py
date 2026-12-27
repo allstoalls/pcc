@@ -30,6 +30,7 @@ LEASE_SYMBOLS = {"pcc_gc_borrowed_lease_acquire", "pcc_gc_foreign_lease_acquire"
 HANDLED_SYMBOLS = {
     "py_handled_context_push", "py_handled_context_pop", "py_handled_context_swap",
     "py_handled_exception_slot", "py_handled_context_head",
+    "py_handled_context_enter", "py_handled_context_leave",
 }
 OWNED_DATA_SYMBOLS = {
     "pcc_gc_foreign_lease_active",
@@ -78,6 +79,8 @@ OWNED_SYMBOLS = {
     "pcc_gc_take_slot",
     "pcc_gc_try_init_ptr_locked",
     "pcc_gc_unpin",
+    "py_handled_context_enter",
+    "py_handled_context_leave",
     "py_handled_context_pop",
     "py_handled_context_head",
     "py_handled_context_push",

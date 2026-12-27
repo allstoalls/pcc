@@ -2054,11 +2054,14 @@ class ForLoopLoweringMixin:
         self.builder.position_at_end(end_bb)
         self._emit_release_owned_local_if_flagged(source_name, source_slot[0])
 
-    def _emit_for_obj_iterator(self, stmt: For, iter_val: ir.Value, may_wait: bool = False) -> None:
+    def _emit_for_obj_iterator(
+        self, stmt: For, iter_val: ir.Value, may_wait: bool = False, step_helper: str = "py_obj_iter_next",
+    ) -> None:
         """DynType for-loop through the native iterator protocol.
 
         ``may_wait`` says that the iterable can be a generator, which may
         wait below a step; a function that can be suspended waits with it.
+        ``step_helper`` steps the iterator of a generator's loop.
         """
         fn = self.current_function
         source_owned = self._owned_release_needed(iter_val, stmt.iter)
@@ -2204,7 +2207,7 @@ class ForLoopLoweringMixin:
                 finish_waiting_step(self, step, iter_slot, iterator_err)
             else:
                 item = self.builder.call(
-                    self.runtime["py_obj_iter_next"],
+                    self.runtime[step_helper],
                     [iterator_cur],
                     name=self._fresh("for.obj.item"),
                 )
@@ -2829,7 +2832,7 @@ class ForLoopLoweringMixin:
         # ::test_generator_range_loop_resumes.
         if is_range_call and len(self._generator_ctx_stack) > 0:
             range_obj = self._emit_range_object_call(stmt.iter)
-            return self._emit_for_obj_iterator(stmt, range_obj)
+            return self._emit_for_obj_iterator(stmt, range_obj, step_helper="py_range_iter_next")
         if not is_range_call:
             if (not self._generator_ctx_stack and isinstance(stmt.target, Name)
                     and self._valueclass_indexed_element_type(stmt.iter.ty) is not None

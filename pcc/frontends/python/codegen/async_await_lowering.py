@@ -3,7 +3,9 @@ including throw/send."""
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.codegen.generator_lowering import begin_waiting_step, finish_waiting_step, steps_can_wait
+from pcc.frontends.python.codegen.generator_lowering import (
+    begin_waiting_step, delegation_passes, finish_waiting_step, steps_can_wait,
+)
 
 _CSTR = ir.IntType(8).as_pointer()
 _I64 = ir.IntType(64)
@@ -59,6 +61,9 @@ def emit_resumable_delegation(host, expr, start):
         completed = fn.append_basic_block(host._fresh("await.completed"))
         failed = fn.append_basic_block(host._fresh("await.failed"))
         thrown = fn.append_basic_block(host._fresh("await.throw"))
+        passed = None
+        if start == "py_obj_iter" and delegation_passes(host):
+            passed = fn.append_basic_block(host._fresh("await.passed"))
         host.builder.branch(step)
         host.builder.position_at_end(step)
         if waits:
@@ -84,6 +89,7 @@ def emit_resumable_delegation(host, expr, start):
         host._emit_generator_yield_value(
             result, result_slot=step_value, resume_err_target=thrown,
             resume_args_target=thrown_args, delegate_slot=child, source_yield=True,
+            passed_target=passed,
         )
         sent = host._emit_generator_take_send()
         host._publish_slot_call_owned(send, sent, label="await sent value")
@@ -108,6 +114,13 @@ def emit_resumable_delegation(host, expr, start):
         host.builder.call(swap, [host._as_gc_ptr(error)])
         host._slot_call_note_published(error)
         host.builder.branch(step)
+
+        if passed is not None:
+            # The iterator ended or failed while this function was suspended.
+            host.builder.position_at_end(passed)
+            host.builder.call(swap, [host._as_gc_ptr(exception)])
+            host._slot_call_note_published(exception)
+            host.builder.branch(step_done)
 
         host.builder.position_at_end(stopped)
         # The TLS owner was captured at the producer boundary. Keep both the

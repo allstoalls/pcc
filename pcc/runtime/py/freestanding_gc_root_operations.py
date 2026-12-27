@@ -40,12 +40,14 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     global_store_ptr,
+    int_to_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
     load_ptr,
     logical_shift_right_i64,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
@@ -1074,6 +1076,37 @@ def py_handled_context_pop(record: c_ptr) -> i64:
     store_ptr(record, 0, null())
     store_ptr(record, 8, null())
     return 1
+
+
+@c_abi_export("py_handled_context_enter")
+def py_handled_context_enter(records: c_ptr, exception_slot: c_ptr) -> i64:
+    """Push the two records of a generator's activation: the boundary, which
+    has no slot, and the generator's own, ``exception_slot``.
+
+    The result is the address where this thread keeps its innermost record,
+    for py_handled_context_leave: a resume enters and leaves on one thread.
+    It is a number, as the body keeps it across its safepoints."""
+    innermost = global_addr("pcc_tls_handled_exception_context")
+    own = ptr_add(records, 16)
+    store_ptr(records, 0, load_ptr(innermost, 0))
+    store_ptr(records, 8, null())
+    store_ptr(own, 0, records)
+    store_ptr(own, 8, exception_slot)
+    store_ptr(innermost, 0, own)
+    return ptr_to_int(innermost)
+
+
+@c_abi_export("py_handled_context_leave")
+def py_handled_context_leave(records: c_ptr, address: i64) -> None:
+    innermost = int_to_ptr(address)
+    own = ptr_add(records, 16)
+    if ptr_eq(load_ptr(innermost, 0), own) == 0:
+        # As in py_handled_context_pop: the activation already left.
+        return
+    store_ptr(innermost, 0, load_ptr(records, 0))
+    store_ptr(records, 0, null())
+    store_ptr(own, 0, null())
+    store_ptr(own, 8, null())
 
 
 @c_abi_export("py_handled_exception_slot")

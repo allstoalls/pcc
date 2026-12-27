@@ -129,7 +129,7 @@ def test_generator_resume_boundaries_attribute_silent_null_results():
 
     for source, resume, guard in ((
             py_src,
-            "call_ptr2(resume, gen, frame)",
+            "result = _gen_resume(gen, null())",
             "generator resume returned NULL without StopIteration or an exception",
         ),):
         resume_pos = source.index(resume)

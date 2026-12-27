@@ -178,10 +178,11 @@ def test_generator_error_exit_detaches_its_handled_context():
     module = infer_module(parse_and_lift(source, "state.py", "state"))
     ir = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
     resume = ir.split("@user_state_stream__gen_resume(ptr %gen, ptr %frame) {", 1)[1].split("\n}", 1)[0]
-    records = re.findall(r"@py_handled_context_push\(ptr (%handled\.(?:base|boundary)\.[\w.]+),", resume)
-    assert len(records) == 2
+    entered = re.findall(r"(%handled\.innermost\.[\w.]+) = call i64 (?:\(ptr, ptr\) )?@py_handled_context_enter\(ptr (%[\w.]+),", resume)
+    assert len(entered) == 1
+    innermost, records = entered[0]
     error = resume.split("\nerr.exit:", 1)[1].split("\nerr.finish:", 1)[0]
-    assert re.findall(r"@py_handled_context_pop\(ptr (%[\w.]+)\)", error) == records[::-1]
+    assert re.findall(r"@py_handled_context_leave\(ptr (%[\w.]+), i64 (%[\w.]+)\)", error) == [(records, innermost)]
 
 
 @pytest.mark.integration

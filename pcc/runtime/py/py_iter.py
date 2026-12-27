@@ -2735,6 +2735,12 @@ def _range_next(o, quiet: i64):
     return at
 
 
+@c_abi_export("py_range_iter_next")
+def py_range_iter_next(iterator):
+    """py_obj_iter_next for the iterator that a loop made of a range itself."""
+    return _range_next(iterator, 1)
+
+
 def _range_int_operand(x) -> int:
     """1 when ``x`` is an int or bool: membership is arithmetic."""
     if is_tagged_int(x) != 0:

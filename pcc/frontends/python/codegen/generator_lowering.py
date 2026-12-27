@@ -351,12 +351,14 @@ def function_qualname(host, fd, class_info) -> str:
 # The state word of a suspended generator (py_gen_state, py_gen_step,
 # py_gen_delegate and py_gen_line): the state, whether a source generator waits
 # there instead of yielding, one more than the frame index of what it awaits or
-# yields from, and the line.
+# yields from, the line, and whether the runtime may step that iterator while
+# the function stays suspended (_gen_resume).
 _STATE_BITS = 21
 _WAITS = 1 << _STATE_BITS
 _DELEGATE_SHIFT = _STATE_BITS + 1
 _DELEGATE_BITS = 20
-_LINE_BITS = 21
+_LINE_BITS = 20
+_PASSES = 1 << (_DELEGATE_SHIFT + _DELEGATE_BITS + _LINE_BITS)
 
 
 def _state_word(host, state_id: int, delegate: int = -1, waits: bool = False) -> int:
@@ -380,6 +382,18 @@ def steps_can_wait(host) -> bool:
         return False
     return bool(getattr(host, "_vthread_may_park_func_names", None)
                 or getattr(host, "_vthread_may_park_method_keys", None))
+
+
+def delegation_passes(host) -> bool:
+    """Whether the runtime may step the iterator of the ``yield from`` being
+    lowered while the function stays suspended. The iterator then runs without
+    the handlers of the function, and nothing can wait."""
+    contexts = getattr(host, "_generator_ctx_stack", ())
+    return bool(
+        contexts and contexts[-1]["source_generator"] and _inline_generator_frames(host)
+        and not steps_can_wait(host)
+        and not any(entry[0] is host.current_function for entry in host._handled_exception_scopes)
+    )
 
 
 _GENERATOR_FREE_CALLS = frozenset(("range", "sorted", "list", "tuple", "set", "dict", "frozenset", "reversed"))
@@ -450,11 +464,11 @@ def _generator_captures(host, fd, class_info) -> tuple:
 
 def emit_generator_context_leaves(host, ctx) -> None:
     """Detach the two stack records installed by this resume activation."""
-    if "handled_owner" in ctx:
-        for record in (ctx["handled_owner"], ctx["handled_boundary"]):
-            host.builder.call(
-                host.runtime["py_handled_context_pop"], [host._as_gc_ptr(record)],
-            )
+    if "handled_records" in ctx:
+        host.builder.call(
+            host.runtime["py_handled_context_leave"],
+            [host._as_gc_ptr(ctx["handled_records"]), ctx["handled_innermost"]],
+        )
 
 
 def emit_generator_terminal_frame_clear(host) -> None:
@@ -3541,15 +3555,11 @@ class GeneratorLoweringMixin:
         operand_restore_bb = dispatch_bb
         dispatch_bb = fn.append_basic_block(name="gen.select")
         self.builder.position_at_end(dispatch_bb)
-        boundary = self._alloca_in_entry(ir.ArrayType(_CSTR, 2), name=self._fresh("handled.boundary"))
-        owner = self._alloca_in_entry(ir.ArrayType(_CSTR, 2), name=self._fresh("handled.base"))
-        self.builder.call(
-            self.runtime["py_handled_context_push"],
-            [self._as_gc_ptr(boundary), ir.Constant(_CSTR, None)],
-        )
-        self.builder.call(
-            self.runtime["py_handled_context_push"],
-            [self._as_gc_ptr(owner), self._as_gc_ptr(frame_slots[".handled.base"][1])],
+        records = self._alloca_in_entry(ir.ArrayType(_CSTR, 4), name=self._fresh("handled.records"))
+        innermost = self.builder.call(
+            self.runtime["py_handled_context_enter"],
+            [self._as_gc_ptr(records), self._as_gc_ptr(frame_slots[".handled.base"][1])],
+            name=self._fresh("handled.innermost"),
         )
         switch_inst = self.builder.switch(state, start_bb)
         self.builder.position_at_end(start_bb)
@@ -3564,8 +3574,8 @@ class GeneratorLoweringMixin:
                 "source_generator": not fd.is_async and funcdef_has_source_yield(fd),
                 "frame_root": frame_root,
                 "frame_slots": frame_slots,
-                "handled_owner": owner,
-                "handled_boundary": boundary,
+                "handled_records": records,
+                "handled_innermost": innermost,
                 "frame_slot_prefix_count": len(frame_slots),
                 "delegate_site_count": delegate_site_count,
                 "frame_names": frame_names,
@@ -3930,7 +3940,7 @@ class GeneratorLoweringMixin:
         self._emit_generator_frame_save_plan(ctx, self._generator_frame_save_plan(ctx))
 
     def _generator_store_park_exit(self, shared, state_word, result_slot, value) -> None:
-        self.builder.store(ir.Constant(_I64, state_word), shared["state"])
+        self.builder.store(state_word, shared["state"])
         first = "sole_owner" not in shared
         shared["sole_owner"] = None
         if result_slot is not None:
@@ -4120,12 +4130,17 @@ class GeneratorLoweringMixin:
         result_slot=None,
         delegate_slot=None,
         source_yield: bool = False,
+        passed_target: Optional[ir.Block] = None,
     ) -> None:
         """Suspend the function with ``value`` as the result of its resume.
 
         A ``source_yield`` gives the value to whoever iterates the generator.
         Any other suspension waits, which a source generator marks in its
         state so that its consumer can tell the two apart.
+
+        With a ``passed_target`` the runtime may step the iterator in
+        ``delegate_slot`` while the function stays suspended. The function
+        then continues there, with the exception that ended the iterator.
         """
         ctx = self._generator_ctx_stack[-1]
         delegate = -1
@@ -4149,9 +4164,19 @@ class GeneratorLoweringMixin:
         ).strip().lower() in ("1", "true", "yes", "on")
         state_id = ctx["next_state"]
         ctx["next_state"] = state_id + 1
-        state_word = _state_word(
+        word = _state_word(
             self, state_id, delegate, waits=ctx["source_generator"] and not source_yield,
         )
+        state_word = ir.Constant(_I64, word)
+        if passed_target is not None:
+            ctx["next_state"] = state_id + 2
+            # What py_handled_context_set gave this function is what the
+            # iterator has to see: then the function resumes to step it.
+            own = self.builder.load(ctx["frame_slots"][".handled.base"][1], name=self._fresh("gen.handled.own"))
+            state_word = self.builder.select(
+                self.builder.icmp_unsigned("==", own, self._emit_none_literal()),
+                ir.Constant(_I64, word | _PASSES), state_word, name=self._fresh("gen.passes.state"),
+            )
         cont_bb = self.current_function.append_basic_block(
             name=self._fresh(f"gen.resume.{state_id}"),
         )
@@ -4201,7 +4226,7 @@ class GeneratorLoweringMixin:
                 sys.stderr.write("pcc frontend generator yield cleanup done\n")
             self.builder.call(
                 self.runtime["py_gen_set_state"],
-                [self._generator_current_object(ctx), ir.Constant(_I64, state_word)],
+                [self._generator_current_object(ctx), state_word],
             )
             if worker_timing:
                 sys.stderr.write("pcc frontend generator yield add-case start\n")
@@ -4214,6 +4239,8 @@ class GeneratorLoweringMixin:
                 )
             self.builder.ret(value)
             self.builder.position_at_end(cont_bb)
+        if passed_target is not None:
+            self._emit_generator_add_case(state_id + 1, passed_target)
         if resume_args_target is not None:
             # Original throw arguments are ordinary managed values, never a
             # fake pending exception. Consume them before restoring handled
@@ -4231,7 +4258,6 @@ class GeneratorLoweringMixin:
             )
             self.builder.position_at_end(normal_resume)
         self._emit_resume_handled_exception_scopes()
-        self._emit_chain_pending_handled_exception()
         pending = self.builder.call(
             self.runtime["py_err_occurred"],
             [],
@@ -4251,7 +4277,12 @@ class GeneratorLoweringMixin:
             err_target = getattr(self, "_try_err_block", None)
             if err_target is None:
                 err_target = self._ensure_fn_err_exit()
-        self.builder.cbranch(has_pending, err_target, ok_bb)
+        # Only throw() and close() leave an exception for the resumed body.
+        thrown_bb = self.current_function.append_basic_block(name=self._fresh("gen.resume.thrown"))
+        self.builder.cbranch(has_pending, thrown_bb, ok_bb)
+        self.builder.position_at_end(thrown_bb)
+        self._emit_chain_pending_handled_exception()
+        self.builder.branch(err_target)
         self.builder.position_at_end(ok_bb)
 
     def _emit_generator_take_send(self) -> ir.Value:

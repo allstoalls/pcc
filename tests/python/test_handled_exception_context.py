@@ -112,6 +112,56 @@ def test_handled_context_thread_local_isolation():
     runtime["py_handled_context_pop"](main_record)
 
 
+def test_a_generator_enters_and_leaves_as_with_two_records():
+    """py_handled_context_enter and _leave leave the memory that two pushes and two pops do."""
+    INNERMOST, RECORDS, SLOT, OUTER, NESTED = 8, 64, 128, 256, 512
+
+    def run(calls):
+        memory = {INNERMOST: OUTER}
+        namespace = {
+            "c_ptr": int, "i64": int, "c_abi_export": lambda _name: lambda function: function,
+            "null": lambda: 0, "ptr_is_null": lambda value: value == 0, "ptr_eq": lambda lhs, rhs: lhs == rhs,
+            "ptr_add": lambda value, offset: value + offset, "ptr_to_int": int, "int_to_ptr": int,
+            "global_addr": lambda name: {"pcc_tls_handled_exception_context": INNERMOST}[name],
+            "global_load_ptr": lambda _name: memory[INNERMOST],
+            "global_store_ptr": lambda _name, value: memory.__setitem__(INNERMOST, value),
+            "load_ptr": lambda value, offset: memory[value + offset],
+            "store_ptr": lambda value, offset, item: memory.__setitem__(value + offset, item),
+        }
+        functions = [node for node in ast.parse(SOURCE.read_text()).body if isinstance(node, ast.FunctionDef)
+                     and node.name.startswith("py_handled_")]
+        exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), namespace)
+        seen = []
+        calls(namespace, memory, lambda: seen.append(dict(memory)))
+        return seen
+
+    def pairs(left):
+        def calls(runtime, memory, note):
+            runtime["py_handled_context_push"](RECORDS, 0)
+            runtime["py_handled_context_push"](RECORDS + 16, SLOT)
+            note()
+            if left:
+                memory[INNERMOST] = NESTED
+            runtime["py_handled_context_pop"](RECORDS + 16)
+            runtime["py_handled_context_pop"](RECORDS)
+            note()
+        return calls
+
+    def once(left):
+        def calls(runtime, memory, note):
+            address = runtime["py_handled_context_enter"](RECORDS, SLOT)
+            note()
+            if left:
+                memory[INNERMOST] = NESTED
+            runtime["py_handled_context_leave"](RECORDS, address)
+            note()
+        return calls
+
+    for left in (False, True):
+        assert run(once(left)) == run(pairs(left))
+    assert run(once(False))[-1][INNERMOST] == OUTER
+
+
 def _implicit_chainer(on_lock=None, *, backend=0):
     state = {"locked": False, "finishes": 0, "acquisitions": 0}
     def load(pointer):
