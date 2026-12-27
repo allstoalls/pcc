@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import importlib.util
 import random
-import shutil
 import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
 from pcc.diagnostics.dependency_verdict import probe_first_executable_dependency
+from tests.owned_c_execution import run_c_build
 
 import pytest
 
@@ -205,14 +205,21 @@ def test_port_large_n_expiry_is_sorted_by_deadline():
 
 
 # ======================================================================
-# C runtime structure vs oracle (compiled standalone with cc)
+# C runtime structure vs oracle (compiled with the platform runtime owner)
 # ======================================================================
 
 
-# Structured system-cc prerequisite: UNAVAILABLE emits an explicit verdict
-# with no runtime claim; when a compiler is present the C parity assertions
-# below stay hard (AUD-P2-DEPENDENCY-SYSTEM-CC-VERDICT).
-CC_VERDICT = probe_first_executable_dependency(("cc", "clang", "gcc"))
+def _timer_heap_harness_driver() -> str:
+    # Darwin uses the system C driver; Linux and Windows own their startup
+    # and C ABI in the archive. Linking that archive with a host CRT can
+    # introduce competing definitions (for example atexit on Windows).
+    # The shared test owner selects the real compiler and linker there.
+    if sys.platform == "darwin":
+        verdict = probe_first_executable_dependency(("cc", "clang", "gcc"))
+        if not verdict.available:
+            pytest.fail(verdict.skip_reason())
+        return verdict.resolved_path
+    return "cc"  # run_c_build uses its owned compiler, not this executable.
 
 
 def _oracle_dataset(n: int, ncancel: int, steps):
@@ -233,9 +240,7 @@ def _oracle_dataset(n: int, ncancel: int, steps):
 
 
 def test_c_abi_timer_heap_matches_oracle_dataset(tmp_path, pcc_runtime_archive):
-    if not CC_VERDICT.available:
-        pytest.fail(CC_VERDICT.skip_reason())
-    cc = CC_VERDICT.resolved_path
+    cc = _timer_heap_harness_driver()
 
     root = _repo_root()
     src_dir = root / "pcc" / "runtime" / "src"
@@ -299,7 +304,7 @@ def test_c_abi_timer_heap_matches_oracle_dataset(tmp_path, pcc_runtime_archive):
     )
 
     exe = tmp_path / "timer_heap_diff.out"
-    build = subprocess.run(
+    build = run_c_build(
         [
             cc,
             "-std=c11",
@@ -323,9 +328,7 @@ def test_c_abi_timer_heap_matches_oracle_dataset(tmp_path, pcc_runtime_archive):
 
 
 def test_c_abi_timer_heap_scripted_semantics(tmp_path, pcc_runtime_archive):
-    if not CC_VERDICT.available:
-        pytest.fail(CC_VERDICT.skip_reason())
-    cc = CC_VERDICT.resolved_path
+    cc = _timer_heap_harness_driver()
 
     root = _repo_root()
     src_dir = root / "pcc" / "runtime" / "src"
@@ -398,7 +401,7 @@ def test_c_abi_timer_heap_scripted_semantics(tmp_path, pcc_runtime_archive):
     """).lstrip())
 
     exe = tmp_path / "timer_heap_semantics.out"
-    build = subprocess.run(
+    build = run_c_build(
         [cc, "-std=c11", "-Wall", "-Wextra", f"-I{src_dir}",
          str(harness), str(pcc_runtime_archive), "-lm", "-o", str(exe)],
         capture_output=True, text=True, timeout=60,
