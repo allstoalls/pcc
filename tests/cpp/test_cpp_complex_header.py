@@ -297,10 +297,51 @@ MAYTHROW(const Throwing[2][3]);
 '''
 
 
+# An array of unknown bound is among the admitted inputs in
+# [meta.unary.prop], N4659 table 42. Clang 19 with libstdc++ 14 rejects the class-form
+# is_trivially_destructible<Incomplete[]> inside its own header, while GCC
+# and the PCC header accept it. Keep that requirement in PCC's full source,
+# and isolate only the known system-oracle limitation from the common cases.
+INCOMPLETE_ARRAY_TRAITS = r"""
+#include <type_traits>
+struct Incomplete;
+static_assert(!std::is_destructible<Incomplete[]>::value);
+static_assert(!std::is_trivially_destructible<Incomplete[]>::value);
+static_assert(!std::is_nothrow_destructible<Incomplete[]>::value);
+static_assert(std::is_same_v<typename std::is_trivially_destructible<Incomplete[]>::type,std::false_type>);
+"""
+
+
+def _known_system_incomplete_array_diagnostic(result):
+    if result.returncode == 0:
+        return False
+    errors = re.findall(rb"(?m)^.*?\berror: ([^\r\n]+)", result.stderr)
+    return len(errors) == 2 and set(errors) == {
+        b"incomplete type 'Incomplete' used in type trait expression",
+        b"no type named 'type' in 'std::is_trivially_destructible<Incomplete[]>'",
+    }
+
+
+def test_known_incomplete_array_oracle_diagnostic_is_narrow():
+    from types import SimpleNamespace
+    exact = (b"type_traits:1407:23: error: incomplete type 'Incomplete' used in type trait expression\n"
+             b"unit.cpp:35:64: error: no type named 'type' in 'std::is_trivially_destructible<Incomplete[]>'\n")
+    assert _known_system_incomplete_array_diagnostic(SimpleNamespace(returncode=1, stderr=exact))
+    for status, diagnostics in (
+        (0, exact),
+        (1, exact.splitlines()[0]),
+        (1, exact.replace(b"Incomplete[]", b"Other[]")),
+        (1, exact + b"unit.cpp:60:1: error: unrelated compile failure\n"),
+        (1, b"error: compiler not found\n"),
+    ):
+        assert not _known_system_incomplete_array_diagnostic(
+            SimpleNamespace(returncode=status, stderr=diagnostics))
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("standard", ("c++17", "c++20"))
-def test_external_type_traits_destructibility(standard):
+def test_external_type_traits_destructibility(standard, record_property):
     from pathlib import Path
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler, 'explicit C++ reference is required'
@@ -312,8 +353,26 @@ def test_external_type_traits_destructibility(standard):
                               input=source.encode(), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=15)
 
-    for label, settings in (('system', ()), ('owned', ('-nostdinc++', '-I' + str(owned_include)))):
-        _assert_external_syntax(syntax(DESTRUCTOR_TRAITS, settings), True, f'{label}/{standard}/destructibility')
+    # Retain every common independent assertion, and verify the complete
+    # original source against the owned header. Never reinterpret an
+    # unexpected independent compiler failure as acceptance.
+    assert DESTRUCTOR_TRAITS.count('NO(Incomplete[]);') == 1
+    common = DESTRUCTOR_TRAITS.replace('NO(Incomplete[]);', '')
+    _assert_external_syntax(syntax(common), True, f'system/{standard}/destructibility-common')
+    probe = syntax(INCOMPLETE_ARRAY_TRAITS)
+    if _known_system_incomplete_array_diagnostic(probe):
+        full = syntax(DESTRUCTOR_TRAITS)
+        # The full system source must fail for this same isolated reason.
+        assert _known_system_incomplete_array_diagnostic(full), full.stderr
+        record_property("system_incomplete_unknown_bound", "known_system_oracle_diagnostic")
+        print("system reference: incomplete unknown-bound array is a known oracle limitation")
+    else:
+        _assert_external_syntax(probe, True, f'system/{standard}/incomplete-array')
+        _assert_external_syntax(syntax(DESTRUCTOR_TRAITS), True, f'system/{standard}/destructibility')
+        record_property("system_incomplete_unknown_bound", "accepted")
+    owned_settings = ('-nostdinc++', '-I' + str(owned_include))
+    _assert_external_syntax(syntax(DESTRUCTOR_TRAITS, owned_settings), True, f'owned/{standard}/destructibility')
+    _assert_external_syntax(syntax(INCOMPLETE_ARRAY_TRAITS, owned_settings), True, f'owned/{standard}/incomplete-array')
 
     # Direct incomplete class is outside the standard trait precondition. The
     # legacy fallback deliberately diagnoses it instead of reporting false.
