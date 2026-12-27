@@ -202,6 +202,15 @@ only. A complete top-level `artifact_link` timer after all retirements
 supplies the link window and any process-wide allocation count. Never
 charge those allocations to an individual module.
 
+For a one-module compiler experiment on Darwin arm64, use
+`scripts.research.deferred_module_costs.trial_link_manifest`. Pass the original
+compiler directory, the Stage2 row, the runtime archive, the selected module
+name, an independently replayed baseline PCO with its PIDX, and the candidate
+PCO and digest. It returns the ordered linker input text. Write it outside
+the original directory and check it again after the owned link. Check source
+and ABI changes separately before linking, then run the emitted program.
+A diagnostic link does not qualify a bootstrap stage.
+
 With both directories, add `--replay-host-prior` for Darwin arm64 split
 builds using the v3 backend prior. Each host PIDX digest must match the
 corresponding native file. The reader reconstructs the kernel dimensions

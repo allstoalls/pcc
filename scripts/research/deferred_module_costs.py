@@ -170,6 +170,64 @@ def join_chain(root, output, coordinator, lines, admission, modules, hashes):
     return round((max(t[2] for t in tasks.values()) - cutoff) * 1000)
 
 
+def trial_link_manifest(root, stage, *, archive, module, replay, candidate, candidate_sha256):
+    """Return a single-module variant of an already checked Darwin Stage2 link.
+
+    Recheck the original inputs and an independent replay of the selected
+    worker before substituting one PCO. Call again after linking. The caller
+    checks source isolation, the module interface and actual execution.
+    """
+    root = Path(root).resolve(strict=True)
+    identity, evidence = stage["identity"], stage["evidence_sha256"]
+    rows = stage["chained_emission"]["modules"]
+    count = len(rows)
+    _check(identity["target"] == "arm64-apple-darwin" and identity["backend"] == "self"
+           and count == identity["multi_files"] > 0, "expected complete Darwin self build")
+    _check(stage["worker_window"]["attempts"] == {"retire": 2 * count}
+           and all(row["fallback_records"] == 0 and row["route"] == "indexed-sidecar"
+                   and row["backend_route"] == "indexed-deferred-sidecar" for row in rows),
+           "need one clean PIDX and PCO handoff per module")
+    _check(_digest(_file(root, "pcc1")) == evidence["worker_compiler"] == identity["image_sha256"]
+           == evidence["compiled_image"] == _digest(_file(root, "pcc2"))
+           and _digest(Path(archive)) == identity["runtime_sha256"], "compiler or runtime drift")
+    plan = _file(root, "pcc2.pcc-codegen-plan")
+    manifest = _file(root, "pcc2.pcc-codegen-plan.internal-inputs")
+    _check(_digest(plan) == evidence["codegen_plan"]
+           and _digest(manifest) == evidence["link_input_manifest"], "changed plan or link inputs")
+    header = plan.read_text().splitlines()
+    _check(len(header) >= 8 and header[:4] == [
+        "pcc.frontend-codegen-plan.v2", str(root / "pcc1"), str(root / "pcc2"), str(archive),
+    ] and header[5] == str(manifest) and header[7] == str(count), "plan identity mismatch")
+    folder = Path(header[6])
+    _check(folder.parent == root and folder.resolve() == folder
+           and re.fullmatch(r"pcc2\.pcc-pco\.[0-9]+", folder.name), "invalid object directory")
+    slots = {row["index"]: row for row in rows}
+    _check(set(slots) == set(range(count)) and all(type(i) is int for i in slots)
+           and len({row["module"] for row in rows}) == count, "ambiguous module inventory")
+    indices = [i for i, row in slots.items() if row["module"] == module]
+    _check(len(indices) == 1, "missing selected module")
+    selected = indices[0]
+    lines = manifest.read_text().splitlines()
+    paths = [folder / f"module_{i}.direct.pco" for i in range(count)]
+    _check(lines == ["pcc.macho-internal-inputs.v1", str(count), *("PCO\t" + str(p) for p in paths)],
+           "changed link order")
+    for i, path in enumerate(paths):
+        _check(not path.is_symlink() and _digest(path) == slots[i]["pco_sha256"],
+               f"changed object at index {i}")
+    original = paths[selected]
+    row = slots[selected]
+    _check(_digest(original.with_suffix(".pidx")) == row["pidx_sha256"]
+           and _digest(replay.with_suffix(".pidx")) == row["pidx_sha256"]
+           and _digest(replay) == row["pco_sha256"], "baseline worker did not reproduce the handoff")
+    _check(candidate.is_absolute() and candidate.resolve() == candidate
+           and not candidate.is_relative_to(root) and candidate.name == original.name
+           and not any(c in str(candidate) for c in "\r\n\t")
+           and candidate.stat().st_size > 0
+           and _digest(candidate) == candidate_sha256 != row["pco_sha256"], "invalid trial object")
+    lines[2 + selected] = "PCO\t" + str(candidate)
+    return "\n".join(lines) + "\n"
+
+
 def deferred_link(lines):
     """native_deferred._codegen links once after all chained workers retire."""
     link = []
