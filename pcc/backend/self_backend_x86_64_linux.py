@@ -1848,20 +1848,39 @@ def _emit_add_immediate_to_reg(reg: str, offset: int) -> list[str]:
     return [f"  lea {reg}, [{reg} - {-offset}]"]
 
 
-def _materialize_constant_gep(value: str, reg: str) -> list[str]:
+def _constant_gep_place(value: str) -> tuple[str, int]:
+    """The global and the byte of it that a constant GEP names."""
     if value.startswith("gep0:"):
-        return _materialize_global_symbol_address(value.split(":", 1)[1], reg)
+        return value.split(":", 1)[1], 0
     if value.startswith("gepconst:"):
         _tag, base, offset_text = value.split(":", 2)
-        lines = _materialize_global_symbol_address(base, reg)
-        lines.extend(_emit_add_immediate_to_reg(reg, int(offset_text)))
-        return lines
+        return base, int(offset_text)
     if value.startswith("getelementptr"):
-        base, offset = parse_constant_gep(value, type_context=_MODULE_SYMBOLS.type_context)
-        lines = _materialize_global_symbol_address(base, reg)
-        lines.extend(_emit_add_immediate_to_reg(reg, offset))
-        return lines
+        return parse_constant_gep(value, type_context=_MODULE_SYMBOLS.type_context)
     raise BackendUnavailable(f"x86_64 self backend expected constant GEP value, got {value!r}")
+
+
+# An instruction reaches 2 GiB from its end. This leaves room for the image.
+_NEAR_BYTES = 1 << 24
+
+
+def _constant_gep_operand(value: str) -> str:
+    """``symbol[rip + offset]``, or "" where the address takes more than that."""
+    base, offset = _constant_gep_place(value)
+    if _PIC_OBJECT or _tls_global(base) is not None or not -_NEAR_BYTES < offset < _NEAR_BYTES:
+        return ""
+    name = _asm_symbol(base[1:] if base.startswith("@") else base)
+    return f"{name}[rip {'+' if offset > 0 else '-'} {abs(offset)}]" if offset else f"{name}[rip]"
+
+
+def _materialize_constant_gep(value: str, reg: str) -> list[str]:
+    near = _constant_gep_operand(value)
+    if near:
+        return [f"  lea {reg}, {near}"]
+    base, offset = _constant_gep_place(value)
+    lines = _materialize_global_symbol_address(base, reg)
+    lines.extend(_emit_add_immediate_to_reg(reg, offset))
+    return lines
 
 
 def _is_constant_gep_value(value: str) -> bool:

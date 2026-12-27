@@ -185,6 +185,26 @@ def test_the_allocator_walks_as_the_proof_does(tmp_path, monkeypatch):
         _check_walk(mir)
 
 
+def test_every_block_is_placed_once_and_runs_on(tmp_path, monkeypatch):
+    orders = []
+    order_blocks = emit.ordered_blocks
+
+    def observed(kernel, blocks):
+        order = order_blocks(kernel, blocks)
+        orders.append((blocks, order))
+        return order
+
+    monkeypatch.setattr(emit, "ordered_blocks", observed)
+    _machine_functions(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu")
+    joined = kept = 0
+    for blocks, order in orders:
+        assert sorted(block.block_id for block in order) == list(range(len(blocks))) and order[0].block_id == 0
+        joined += sum(second.block_id in first.successors for first, second in zip(order, order[1:]))
+        kept += sum(second.block_id in first.successors for first, second in zip(blocks, blocks[1:]))
+    # Far fewer ways through a function need a jump than in source order.
+    assert joined > kept * 1.2, (joined, kept)
+
+
 def _random_machine_function(seed):
     """A run of blocks that defines values, reads earlier ones, and leaves at
     random places for blocks that read what the rest of the run may not."""

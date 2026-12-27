@@ -5,8 +5,9 @@ from __future__ import annotations
 A compiled Python function checks each fallible call, and what follows a
 failed check takes more room than the call. Between the other blocks that code
 keeps the ones that run apart, so that they fill the instruction cache with
-bytes nobody executes. The blocks that a normal run enters come first, in the
-order that they had, and the others after them.
+bytes nobody executes. The blocks that a normal run enters come first and the
+others after them. In both parts a block is followed by one that it goes on to,
+as long as one is left, so that most ways through need no jump.
 """
 
 from .self_backend_ir import (
@@ -15,9 +16,11 @@ from .self_backend_ir import (
 )
 from .self_backend_value_arena import CompilerInt4
 
-# What runs only when something failed, or when a thread has to stop.
+# What runs only when something failed, when a thread has to stop, or for an
+# argument that is not plainly of its parameter's type.
 _COLD_CALLS = (
     "pcc_gc_safepoint", "pcc_thread_safepoint", "pcc_thread_safepoint_gate", "pcc_platform_abort", "py_current_exception",
+    "py_param_annotation_check",
 )
 _COLD_CALL_PREFIXES = ("py_raise", "py_exc_append_", "py_exc_new", "py_cleanup_")
 
@@ -52,14 +55,38 @@ def ordered_blocks(kernel, blocks) -> list:
             if (not unlikely[block.block_id] and block.successors
                     and all(unlikely[successor] for successor in block.successors)):
                 unlikely[block.block_id] = changed = True
-    normal = [False] * count
-    pending = [0] if count else []
-    while pending:
-        block_id = pending.pop()
-        if normal[block_id]:
-            continue
-        normal[block_id] = True
-        for successor in blocks[block_id].successors:
-            if not unlikely[successor] and not normal[successor]:
-                pending.append(successor)
-    return [block for block in blocks if normal[block.block_id]] + [block for block in blocks if not normal[block.block_id]]
+    order: list = []
+    placed = [False] * count
+    if count:
+        _follow(blocks, 0, unlikely, placed, order)
+    for block in blocks:
+        if not placed[block.block_id]:
+            _follow(blocks, block.block_id, None, placed, order)
+    return order
+
+
+def _follow(blocks, first: int, unlikely, placed: list, order: list) -> None:
+    """Place ``first`` and all that it reaches, without the ``unlikely``."""
+    waiting = [first]
+    while waiting:
+        block_id = waiting.pop()
+        while not placed[block_id]:
+            placed[block_id] = True
+            block = blocks[block_id]
+            order.append(block)
+            following = -1
+            # The first in source order goes next, the others later: what was
+            # put off last is nearest.
+            for successor in block.successors:
+                if placed[successor] or unlikely is not None and unlikely[successor]:
+                    continue
+                if following < 0:
+                    following = successor
+                elif successor < following:
+                    waiting.append(following)
+                    following = successor
+                elif successor > following:
+                    waiting.append(successor)
+            if following < 0:
+                break
+            block_id = following

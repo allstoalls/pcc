@@ -75,7 +75,9 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
         if offset>=0:
             if retain_original:old_allocas.append((value_id,offset))
             alloca_layout=kernel.type_span(kernel.alloca_type_id(value_id))
-            keep(offset,alloca_layout.third,max(alloca_layout.fourth,8))
+            # A flag or another part of a word needs no word of its own.
+            size=alloca_layout.third
+            keep(offset,size,max(alloca_layout.fourth,8 if size>=8 else 1))
         slot_id=kernel.value_slot_id(value_id)
         if (slot_id>=0 and allocation.registers[value_id]<0
                 and value_id not in ephemeral):
@@ -95,14 +97,19 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
             previous=groups[-1]
             groups[-1]=(previous[0],max(high,previous[1]),max(alignment,previous[2]))
         else:groups.append((low,high,alignment))
+    # Parts of words come first, side by side: a frame with several flags has
+    # one word of them to clear, and more of the rest within a short reach.
     remaps=[];padding=[];cursor=0
-    for low,high,alignment in groups:
+    ordered=[group for group in groups if group[1]-group[0]<8 and group[2]<8]
+    if ordered:ordered.extend(group for group in groups if group[1]-group[0]>=8 or group[2]>=8)
+    for low,high,alignment in ordered or groups:
         width=high-low;residue=high%alignment
         new_high=_align_to(cursor+width-residue,alignment)+residue
         new_low=new_high-width
         if new_low>cursor:padding.append((cursor,new_low))
         remaps.append((low,high,high-new_high))
         cursor=new_high
+    remaps.sort()
     new_size=_align_to(cursor,16)
     if new_size>cursor:padding.append((cursor,new_size))
     layout=X86MIRFrame(func.frame_size,old_slots,old_allocas,remaps,padding,new_size,new_size!=func.frame_size)

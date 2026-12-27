@@ -68,6 +68,12 @@ _PYTHON_FREE_CALLEES = frozenset((
 ))
 
 
+# Runtime predicates that answer 0 and change nothing while an eight-byte word
+# of a global is 0: the callee, the global and the byte where the word starts.
+# pcc.proof.pending_exception shows it for each one.
+ZERO_WHILE_CLEAR = {"py_err_occurred": ("py_exc_pending_threads", 192)}
+
+
 def callee_may_run_python(callee: str) -> bool:
     """Whether a direct call of ``callee`` can run Python code."""
     if callee in _PYTHON_FREE_CALLEES:
@@ -116,6 +122,7 @@ def classify_call_flags(
 
 
 __all__ = [
+    "ZERO_WHILE_CLEAR",
     "CALL_FLAG_CONTINUATION",
     "CALL_FLAG_EXCEPTION_POLL",
     "CALL_FLAG_FRAME_ENTER",

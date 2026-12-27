@@ -239,17 +239,22 @@ def _parse_mem(text: str) -> _Mem | None:
     if raw.lower().startswith(("fs:", "gs:")):
         segment, displacement = raw.lower().split(":", 1)
         return _Mem(width, disp=int(displacement, 0), segment=segment)
-    if raw.endswith("[rip]"):
-        symbol = raw[:-5].strip()
+    symbol, rip, place = raw.partition("[rip")
+    if rip and place.endswith("]"):
+        # ``symbol[rip]`` or a byte of it, ``symbol[rip + 192]``.
+        symbol = symbol.strip()
+        offset = "".join(place[:-1].split())
+        if offset and offset[0] not in "+-":
+            raise X86EncodeError(f"unsupported RIP-relative operand {text!r}")
         relocation = R_X86_64_PC32
         for suffix, kind in (("@gotpcrel", R_X86_64_GOTPCREL), ("@gottpoff", R_X86_64_GOTTPOFF)):
             if symbol.lower().endswith(suffix):
                 symbol = symbol[:-len(suffix)]
                 relocation = kind
                 break
-        if not symbol:
+        if not symbol or offset and relocation != R_X86_64_PC32:
             raise X86EncodeError(f"missing RIP-relative symbol in {text!r}")
-        return _Mem(width, symbol=symbol, relocation=relocation)
+        return _Mem(width, symbol=symbol, relocation=relocation, disp=int(offset, 0) if offset else 0)
     if not (raw.startswith("[") and raw.endswith("]")):
         return None
     expression = raw[1:-1].strip()
@@ -521,6 +526,7 @@ class _RMEncoding:
     rex_b: int
     relocation_offset: int | None = None
     relocation_symbol: str | None = None
+    relocation_disp: int = 0
     relocation_type: int = R_X86_64_PC32
 
 
@@ -540,6 +546,7 @@ def _encode_rm(reg_field: int, operand) -> _RMEncoding:
             0,
             relocation_offset=1,
             relocation_symbol=operand.symbol,
+            relocation_disp=operand.disp,
             relocation_type=operand.relocation,
         )
     if operand.segment is not None:
@@ -618,7 +625,7 @@ def _modrm_instruction(
             pc + len(head) + encoded_rm.relocation_offset,
             encoded_rm.relocation_symbol,
             encoded_rm.relocation_type,
-            -4,
+            encoded_rm.relocation_disp - 4,
         ),)
     return EncodedInstruction(code, relocations)
 

@@ -1196,7 +1196,7 @@ entry:
     asm_text = _x86_selection_asm(ir_text)
 
     assert "lea r11, v[rip]" in asm_text
-    assert "lea r11, [r11 + 4]" in asm_text
+    assert "lea r11, v[rip + 4]" in asm_text
     assert "mov DWORD PTR [r11], r10d" in asm_text
     assert "mov r10d, DWORD PTR [r11]" in asm_text
 

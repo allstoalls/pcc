@@ -21,6 +21,7 @@ from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIA
 from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block, plan_aarch64_tail_calls, require_planned_tail_calls,
 )
+from .self_backend_call_flags import ZERO_WHILE_CLEAR
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
 from .self_backend_x86_mir_layout import ordered_blocks
 
@@ -37,7 +38,18 @@ _CONDITIONS = {"eq":"e","ne":"ne","slt":"l","sle":"le","sgt":"g","sge":"ge",
 _SCANNED_OPERATIONS = (
     PARSED_INSTRUCTION_KINDS.index("call"), PARSED_INSTRUCTION_KINDS.index("syscall6"),
 )
+_ICMP = PARSED_INSTRUCTION_KINDS.index("icmp")
 _SCANNED_REGISTERS = (3, 6, 7, 12, 13, 14, 15)
+
+
+_STORE = PARSED_INSTRUCTION_KINDS.index("store")
+_ZERO_BY_XOR = {f"  mov {names[_WIDTH_SLOTS[4]]}, 0": f"  xor {names[_WIDTH_SLOTS[4]]}, {names[_WIDTH_SLOTS[4]]}"
+                for names in _GP_NAMES}
+
+
+def _without_flags(lines: list[str]) -> list[str]:
+    """Clear registers by the shorter instruction, which writes the flags."""
+    return [_ZERO_BY_XOR.get(line, line) for line in lines]
 
 
 class Location:
@@ -106,7 +118,7 @@ def _immediate_ok(location: Location) -> bool:
 
 
 class Lowerer:
-    __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits",
+    __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
                "last_calls","calls_ahead",
                "_retire_register_owner","_retire_register_masks")
@@ -121,6 +133,10 @@ class Lowerer:
         self.flag_branches: dict[int, str] = {}
         # The same for an exit in the middle of a block, by its edge.
         self.flag_exits: dict[int, str] = {}
+        # A predicate that an exit asks, by its result and then by the edge:
+        # the word that has to be 0 for the answer 0, and the lines that ask.
+        self.polls: dict[int, tuple[str, list[str]]] = {}
+        self.exit_polls: dict[int, tuple[str, list[str]]] = {}
         self.suffix_positions=_instruction_suffixes(self.kernel,plan)
         self.compact_padding=compact_padding
         self.frame_layout=frame_layout
@@ -315,6 +331,10 @@ class Lowerer:
         size = {1:"BYTE PTR",2:"WORD PTR",4:"DWORD PTR",8:"QWORD PTR"}[width]
         if pointer.kind == "global" and x64._tls_global(str(pointer.payload)) is None:
             return f"{size} {x64._global_addr(str(pointer.payload))}"
+        if pointer.kind == "constant_gep":
+            near = x64._constant_gep_operand(str(pointer.payload))
+            if near:
+                return f"{size} {near}"
         if pointer.kind == "address":
             return f"{size} [rbp - {pointer.payload}]"
         register = pointer if pointer.kind == "reg" else _register(11, 8)
@@ -786,6 +806,7 @@ class Lowerer:
         # Outgoing ABI registers are now the authoritative machine inputs.
         # Never retire a value into a register containing another argument.
         lines.extend(self.retire(operation.inputs,live_after,outgoing_regs))
+        lines=_without_flags(lines)
         if tail:
             # The callee returns to this function's caller. The planner allows
             # it only without stack arguments or roots.
@@ -886,7 +907,11 @@ class Lowerer:
         if kind=="alloca":return []
         if kind=="call":
             tail=block_id in self.tail_blocks and position+1==len(self.mir.blocks[block_id].instructions)
-            return self.call(data,operation,None if tail else live_after,tail=tail)
+            lines=self.call(data,operation,None if tail else live_after,tail=tail)
+            word=self.polled_word(data,block_id,position)
+            if not word:return lines
+            self.polls[operation.result]=(word,lines)
+            return []
         if kind=="syscall6":return self.system_call(data,operation,live_after)
         if kind=="binop":lines=self.binop(data)
         elif kind=="icmp":
@@ -913,6 +938,10 @@ class Lowerer:
                 if leave is not None:self.flag_exits[leave.edge_id]=condition
                 else:self.flag_branches[block_id]=condition
             lines=self.compare(data,fused=fused,instruction_id=ins)
+            poll=self.polls.pop(operation.inputs[0],None) if operation.inputs else None
+            if poll is not None:
+                self.exit_polls[leave.edge_id]=(poll[0],poll[1]+lines)
+                lines=[]
             if fused:
                 # The result lives in FLAGS, not its nominal GPR color.
                 if live_after is not None:live_after &= ~(1<<operation.result)
@@ -932,7 +961,31 @@ class Lowerer:
         else:raise MIRUnsupported("machine operation "+kind)
         if position>self.last_calls[block_id] and not self._calls_follow(self.mir.blocks[block_id]):
             return lines
-        return lines+self.retire(operation.inputs,live_after)
+        retired=self.retire(operation.inputs,live_after)
+        # A test that an exit or the terminator reads, and a pair whose second
+        # part is still to be read, left their answer in the flags.
+        if kind not in ("icmp","cmpxchg","extractvalue"):retired=_without_flags(retired)
+        return lines+retired
+
+    def polled_word(self,data,block_id,position):
+        """The word whose 0 answers the predicate called at ``position``, if the
+        next instruction is an exit's test and nothing else reads the answer."""
+        _name,_type,callee,indirect,args,_fixed,_vararg,_alignments=data
+        if indirect or args or callee not in ZERO_WHILE_CLEAR:return ""
+        block=self.mir.blocks[block_id];result=block.instructions[position].result
+        index=next((index for index,leave in enumerate(block.exits) if leave.position==position+1),-1)
+        if index<0 or any(leave.position==position for leave in block.exits):return ""
+        test=block.instructions[position+1];leave=block.exits[index]
+        predicate,_test_name,_operand_type,_left,right=_interned_operands(
+            self.kernel.instruction_data_by_id(test.instruction_id,block_id,position+1))[:5]
+        later=self.allocation.exit_live[block_id][index]|self.allocation.block_body_live[leave.target]
+        if (test.kind!=_ICMP or test.inputs!=(result,) or predicate!="ne" or const_int_from_value(right)!=0
+                or later&(1<<result|1<<test.result) or result in self.pinned or test.result in self.pinned
+                or (block_id,position) in self.suffix_positions or (block_id,position+1) in self.suffix_positions):
+            return ""
+        symbol,offset=ZERO_WHILE_CLEAR[callee]
+        place=x64._constant_gep_operand(f"gepconst:{symbol}:{offset}")
+        return "QWORD PTR "+place if place else ""
 
     def leave(self,block_id,index,cold_lines):
         """The exit ``index`` of a block: fall through unless its condition holds.
@@ -956,20 +1009,28 @@ class Lowerer:
         if self.calls_ahead[leave.target]:moves.extend(self.retire(_bits(after&~entering),entering))
         if moves:
             stub=x64._block_label(self.func.name,name+".edge."+str(leave.edge_id))
-            cold_lines.extend(("",stub+":"));cold_lines.extend(moves);cold_lines.append("  jmp "+target)
+            cold_lines.extend(("",stub+":"));cold_lines.extend(_without_flags(moves));cold_lines.append("  jmp "+target)
             target=stub
         condition=self.flag_exits.get(leave.edge_id,"")
         lines=[]
-        if not condition:
+        poll=self.exit_polls.get(leave.edge_id)
+        if poll is not None:
+            # The word is nearly always 0, and the predicate then is not asked.
+            word,asked=poll
+            asks=x64._block_label(self.func.name,name+".asks."+str(leave.edge_id))
+            lines.extend((f"  cmp {word}, 0","  jne "+asks,asks+".no:"))
+            cold_lines.extend(("",asks+":"));cold_lines.extend(asked)
+            cold_lines.extend(("  j"+condition+" "+target,"  jmp "+asks+".no"))
+        elif condition:
+            lines.append("  j"+condition+" "+target)
+        else:
             value=self.locations[leave.condition]
             if value is None:raise MIRUnsupported("no place for an exit condition")
             if value.kind!="reg":
                 temporary=_register(10,1);lines.extend(self.copy(temporary,value));value=temporary
-            lines.append(f"  test {_text(value)}, {_text(value)}")
-            condition="ne"
-        lines.append("  j"+condition+" "+target)
+            lines.extend((f"  test {_text(value)}, {_text(value)}","  jne "+target))
         if leave.position<=self.last_calls[block_id] or self._calls_follow(block):
-            lines.extend(self.retire(_bits(entering&~after),after))
+            lines.extend(_without_flags(self.retire(_bits(entering&~after),after)))
         return lines
 
     def leave_by_edge(self,func,kernel,edge_id,cold_lines):
@@ -1068,10 +1129,11 @@ class Lowerer:
             else:
                 incoming=self.location(self.kernel.phi_incoming_value(incoming_ref),ty)
             assignments.append((dest,incoming))
+        # The branch to this edge has read the flags.
         lines=self.parallel(assignments)
-        if not self.calls_ahead[dst_id]:return lines
-        lines.extend(self.retire(self.mir.edge_uses.get((src_id,dst_id),()),self.allocation.block_body_live[dst_id]))
-        return lines
+        if self.calls_ahead[dst_id]:
+            lines.extend(self.retire(self.mir.edge_uses.get((src_id,dst_id),()),self.allocation.block_body_live[dst_id]))
+        return _without_flags(lines)
 
     def terminator(self,func,block_name,term):
         kind=term.kind;data=term.data
@@ -1158,6 +1220,7 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
         if block_entry is not None:lines.extend(block_entry)
         block_suffix=suffix.get(block_id)
         leaving=0
+        stored=-1
         for position,operation in enumerate(block.instructions):
             instruction_start=len(lines)
             # MIR owns the exact absolute instruction identity and kind;
@@ -1166,6 +1229,12 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
             lines.extend(lowerer.instruction(func,None,kernel,block_id,position,
                 operation.instruction_id,operation.kind,data,operation.volatile))
             suffix_start=len(lines)
+            if operation.kind==_STORE and not operation.volatile and stored==instruction_start and suffix_start==stored+1:
+                # Two stores of the same place, one right after the other.
+                place,separator,value=lines[stored].rpartition(", ")
+                if "[" not in value and lines[stored-1].startswith(place+separator):
+                    lines[stored-1]=lines.pop();suffix_start-=1
+            stored=suffix_start if operation.kind==_STORE and not operation.volatile else -1
             if block_suffix is not None and position in block_suffix:
                 lines.extend(block_suffix[position])
             _record_call_safepoint_at_return(lines,instruction_start,suffix_start)

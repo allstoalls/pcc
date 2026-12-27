@@ -208,3 +208,65 @@ entry:
 }
 """)
     assert not any("25116" in line or "6993130488659209257" in line for line in body)
+
+
+@BOTH
+def test_item_of_a_global_is_reached_from_the_instruction(target):
+    body = _body(target, """@items = external global [512 x i64]
+define i64 @third() {
+entry:
+  %value = load i64, ptr getelementptr inbounds ([512 x i64], ptr @items, i64 0, i64 2), align 8
+  store i64 9, ptr getelementptr inbounds ([512 x i64], ptr @items, i64 0, i64 300), align 8
+  ret i64 %value
+}
+""")
+    assert body == ["mov rax, QWORD PTR items[rip + 16]", "mov QWORD PTR items[rip + 2400], 9", "ret"]
+
+
+@BOTH
+def test_store_right_before_another_of_the_same_place_is_left_out(target):
+    def stores(first, second, between=""):
+        body = _body(target, f"""define void @set(ptr %object, i8 %value) {{
+entry:
+  store {first}
+{between}  store {second}
+  ret void
+}}
+""")
+        return [line for line in body if "[" in line]
+
+    base, low = ("rcx", "dl") if target == WINDOWS else ("rdi", "sil")
+    place = f"BYTE PTR [{base}]"
+    assert stores("i8 0, ptr %object", "i8 1, ptr %object") == [f"mov {place}, 1"]
+    assert stores("i8 0, ptr %object", "i8 %value, ptr %object") == [f"mov {place}, {low}"]
+    # Another width, another place, a volatile store or a read keeps both.
+    assert len(stores("i8 0, ptr %object", "i32 1, ptr %object, align 1")) == 2
+    assert len(stores("volatile i8 0, ptr %object", "i8 1, ptr %object")) == 2
+    assert len(stores("i8 0, ptr %object", "volatile i8 1, ptr %object")) == 2
+    assert len(stores("i8 0, ptr %object", "i8 1, ptr %object",
+                      "  %seen = load i8, ptr %object\n  store i8 %seen, ptr @counter\n")) == 4
+
+
+@BOTH
+def test_a_dead_pointer_is_cleared_without_touching_flags_that_are_read(target):
+    body = _body(target, """define i64 @lost(ptr %left, ptr %right) {
+entry:
+  %first = call i64 @other(i64 1)
+  %same = icmp eq ptr %left, %right
+  br i1 %same, label %yes, label %no
+yes:
+  %again = call i64 @other(i64 2)
+  ret i64 %again
+no:
+  %last = call i64 @other(i64 0)
+  ret i64 %last
+}
+""")
+    tests = [index for index, line in enumerate(body) if line.startswith("cmp ")]
+    assert len(tests) == 1
+    branch = next(index for index in range(tests[0], len(body)) if body[index].startswith("j"))
+    # Between the test and its branch the pointers are cleared by moves.
+    assert all(line.startswith("mov ") for line in body[tests[0] + 1:branch]), body
+    # The argument 0 of the last call takes the shorter form.
+    argument = "ecx" if target == WINDOWS else "edi"
+    assert f"xor {argument}, {argument}" in body, body

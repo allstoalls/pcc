@@ -101,7 +101,8 @@ def test_every_inline_edge_branches_after_its_check(tmp_path, monkeypatch, tripl
             assert body[index + 1].startswith("  mov DWORD PTR [rbp - "), body[index:index + 3]
             leaving = index + 2
             # The typed route also clears pointers that only the other way needs.
-            while typed == "1" and body[leaving].startswith("  mov ") and body[leaving].endswith(", 0"):
+            while typed == "1" and (body[leaving].startswith("  mov ") and body[leaving].endswith(", 0")
+                                    or body[leaving].startswith("  xor ")):
                 leaving += 1
             assert body[leaving].startswith("  jmp "), body[index:leaving + 1]
 
@@ -132,6 +133,32 @@ def test_the_run_without_errors_falls_through(tmp_path, monkeypatch):
     raising = [index for index, line in enumerate(body)
                if line.startswith("  call py_exc_") or ".edge." in line and line.endswith(":")]
     assert raising and min(raising) > returned, (returned, raising)
+
+
+@pytest.mark.parametrize("triple", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+def test_an_error_check_reads_one_word_and_calls_only_if_it_is_set(tmp_path, monkeypatch, triple):
+    from pcc.backend.self_backend_call_flags import ZERO_WHILE_CLEAR
+
+    symbol, offset = ZERO_WHILE_CLEAR["py_err_occurred"]
+    module = _direct_module(tmp_path, monkeypatch, triple)
+    asm = x86._emit_x86_64_module("", windows="windows" in triple, module=module)
+    checks = 0
+    for name in ("user_edges_f", "user_edges_g"):
+        body = [line for line in _function_body(asm, name) if line]
+        returned = body.index("  ret")
+        for index, line in enumerate(body):
+            if line != f"  cmp QWORD PTR {symbol}[rip + {offset}], 0":
+                continue
+            asks = body[index + 1].removeprefix("  jne ")
+            assert body[index + 2] == asks + ".no:"
+            stub = body.index(asks + ":")
+            assert stub > returned
+            assert "  call py_err_occurred" in body[stub + 1:stub + 4]
+            # Back to the check, or to where a jump right after it goes.
+            assert any(line.startswith("  jmp ") for line in body[stub + 1:stub + 8])
+            checks += 1
+        assert "  call py_err_occurred" not in body[:returned], body
+    assert checks
 
 
 def test_shared_emitter_refuses_edges_it_cannot_emit(tmp_path, monkeypatch):
