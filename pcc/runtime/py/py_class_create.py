@@ -212,6 +212,7 @@ py_func_try_vector_call_named_roots = extern(
     "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
 )
 py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_container_method_call_roots = extern("pcc_container_method_call_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_instance_call_borrowed_roots = extern(
     "py_instance_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
@@ -3211,6 +3212,10 @@ def py_obj_call_value_roots(callable_slot, sources, count: i64, result_slot) -> 
             direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
             if direct <= 0:
                 return i64(direct)
+        elif _is_function(load_ptr(callable_slot, 0)) != 0:
+            direct = int(pcc_container_method_call_roots(load_ptr(callable_slot, 0), sources, count, result_slot))
+            if direct <= 0:
+                return i64(direct)
         else:
             direct = py_instance_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
             if direct <= 0:
@@ -3345,6 +3350,10 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             return i64(0)
         if has_receiver == 0 and _is_class_object(load_ptr(callable_slot, 0)) != 0:
             direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
+        elif has_receiver == 0 and _is_function(load_ptr(callable_slot, 0)) != 0:
+            direct = int(pcc_container_method_call_roots(load_ptr(callable_slot, 0), sources, count, result_slot))
             if direct <= 0:
                 return i64(direct)
         elif has_receiver == 0:

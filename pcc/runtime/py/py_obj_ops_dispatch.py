@@ -10,6 +10,7 @@ second numeric copy of the public object ABI in its docstring.
 
 __pcc_runtime_port__ = True
 
+from pcc import i64
 from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
@@ -244,6 +245,7 @@ py_frozenset_new = extern("py_frozenset_new", (), c_ptr)
 py_frozenset_from_iterable = extern("py_frozenset_from_iterable", (c_ptr,), c_ptr)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_intersection = extern("py_set_intersection", (c_ptr, c_ptr), c_ptr)
+pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
 py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
 py_set_remove = extern("py_set_remove", (c_ptr, c_ptr), c_int64)
 py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
@@ -5027,6 +5029,7 @@ def _bound_list_finish(borrowed, slots, tokens, status: int):
     return pcc_gc_take_slot(result)
 
 
+@c_abi_export("pcc_list_append_bound_entry")
 def _py_list_append_bound_entry(captures, args):
     borrowed = stack_alloc(_BOUND_LIST_INPUT_COUNT * C_POINTER_SIZE)
     store_ptr(borrowed, _BOUND_LIST_INPUT0 * C_POINTER_SIZE, captures)
@@ -5037,7 +5040,11 @@ def _py_list_append_bound_entry(captures, args):
     if status == 0:
         nargs: int = py_tuple_len(load_ptr(slots, _BOUND_LIST_INPUT1 * C_POINTER_SIZE))
         if nargs != 1:
-            py_raise_owned(py_exc_new(3, cstr("list.append expected exactly 1 argument")))
+            message = stack_alloc(96)
+            at: int = _cstr_append(message, 0, cstr("list.append() takes exactly one argument ("))
+            at = _bound_method_decimal(message, at, nargs)
+            store_i8(message, _cstr_append(message, at, cstr(" given)")), 0)
+            py_raise_owned(py_exc_new(3, message))
             status = -1
     if status == 0:
         store_ptr(slots, _BOUND_LIST_VALUE * C_POINTER_SIZE,
@@ -5878,6 +5885,58 @@ def _py_bound_method_entry(captures, args):
     if status == 0:
         status = _bound_method_body(slots, tokens)
     return _bound_method_finish(borrowed, slots, tokens, status)
+
+
+@c_abi_export("pcc_container_method_call_roots")
+def pcc_container_method_call_roots(method, sources, count: i64, result_slot) -> i64:
+    """Call a bound method of a list, dict or set that a loop keeps in a name,
+    as ``append(x)``, with the roots of its arguments.
+
+    0 with the NEW result in the empty root ``result_slot``, or -1 with an
+    exception. 1 for any other callable, method or number of arguments, which
+    takes the entry above with a tuple of its arguments. The caller's roots
+    hold ``method``, and with it the container, and the arguments.
+    """
+    if ptr_is_null(method) != 0 or is_tagged_int(method) != 0 or count < 1:
+        return 1
+    if load_i32(method, 8) != PY_TYPE_FUNC:
+        return 1
+    entry = load_ptr(method, 56)
+    receiver = ptr_add(load_ptr(method, 64), PYTUPLEOBJECT_ITEMS_OFFSET)
+    if ptr_eq(entry, function_addr("pcc_list_append_bound_entry")) != 0:
+        if count != 1:
+            return 1
+        py_list_append(load_ptr(receiver, 0), load_ptr(load_ptr(sources, 0), 0))
+    elif ptr_eq(entry, function_addr("pcc_container_bound_method_entry")) == 0:
+        return 1
+    else:
+        # The operations of _bound_method_body.
+        operation: int = py_int_value_i64(load_ptr(receiver, C_POINTER_SIZE))
+        if operation == 41:
+            if count != 1:
+                return 1
+            py_set_add(load_ptr(receiver, 0), load_ptr(load_ptr(sources, 0), 0))
+        elif (operation == 1 or operation == 5) and count <= 2:
+            if count == 1:
+                absent = global_addr("py_None")
+            else:
+                absent = load_ptr(sources, C_POINTER_SIZE)
+            status: int = 0
+            if operation == 1:
+                status = py_dict_get_default_slots(receiver, load_ptr(sources, 0), absent, result_slot)
+            else:
+                status = py_dict_setdefault_slots(receiver, load_ptr(sources, 0), absent, result_slot)
+            if status != 0:
+                return -1
+            return i64(pcc_gc_publish_owned_root(result_slot))
+        else:
+            return 1
+    if py_err_occurred() != 0:
+        return -1
+    value = global_load_ptr("py_None")
+    py_incref(value)
+    store_ptr(result_slot, 0, value)
+    return i64(pcc_gc_publish_owned_root(result_slot))
 
 
 @c_abi_export("py_bound_dict_update_keywords")

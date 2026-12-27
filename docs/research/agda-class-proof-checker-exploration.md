@@ -1252,6 +1252,7 @@ a proof that nothing depended on it:
 | [`born_as_before`, `place_as_before`, `a_list`](../../pcc/proof/lone_birth.py) | The same for a new object of up to 128 bytes, for both layouts of a cell, from the list that the long way takes for its size |
 | [`field_as_before`, `root_as_before`, `assigned_as_before`](../../pcc/proof/lone_store.py) | The same for a store that lets a field or a root own a value, and for a store to a field of an instance |
 | [`named_as_before`, `marked`, `noted_after`](../../pcc/proof/lone_store.py) | A store by name that the record of the class answers finds the field that the whole lookup finds, and the record holds the mark for it only where nothing else answers for the name |
+| [`as_called`](../../pcc/proof/container_method.py) | A bound `append`, `add`, `get` or `setdefault` called with the roots of its arguments does what the function of the method does with a tuple of them |
 | [`field_as_before`, `entry_as_before`](../../pcc/proof/lone_field.py) | The same as `field_as_before` of a store for a field that is read, and for the question whether an object still has a method's code |
 | [`made_once`](../../pcc/proof/lone_field.py) | A builtin type that is in its place is given without the lock, and it was put there complete |
 | [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |
