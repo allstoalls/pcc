@@ -320,9 +320,6 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
         from pcc.frontends.cpp.exceptions import declare_nonthrowing
         declare_nonthrowing(parser, selected)
     if virtual_dispatch and getattr(selected, "method_virtual", False):
-        if selected.variadic:
-            from pcc.frontends.cpp.variadic_virtuals import check_slot
-            check_slot(parser, selected, coord)
         # [class.virtual]/16: a qualified name suppresses the virtual call.
         from pcc.frontends.cpp.virtual_functions import callee
         function = callee(selected, c_ast.ID(name, coord), coord)

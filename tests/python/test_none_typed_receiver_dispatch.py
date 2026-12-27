@@ -7,8 +7,7 @@ makes; a field the class only sets to None can still hold an object that a
 function elsewhere installed (``owner.state = Box()``). In a closed
 no-libpython build that call is the native slot method call: the method is
 looked up on the actual object, and an actual None raises AttributeError
-natively. It is neither a CPython fallback nor a strict stub. The C++
-frontend's parser has this shape (CppParser.variadic_virtual_obligations).
+natively. It is neither a CPython fallback nor a strict stub.
 """
 from __future__ import annotations
 

@@ -1439,6 +1439,9 @@ def member_access(parser, expression, operator, member):
         return pattern_member_access(parser, expression, operator, member)
     dtype = expression.dtype
     if operator == "->":
+        if array_type(dtype):  # [expr.ref]/2: the operand is a prvalue.
+            expression = parser._decay_array(expression)
+            dtype = expression.dtype
         pointer = unqualified(dtype)
         if not isinstance(pointer, PointerType):
             raise CppDiagnostic("cpp.invalid-member-access", "'->' requires a class pointer", member.coord)

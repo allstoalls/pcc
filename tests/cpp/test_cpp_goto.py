@@ -63,6 +63,33 @@ int cpp_test_entry() {
     return (int)(total % 1000003);
 }
 '''),
+    ('members-of-templates', 31817, '''
+struct K {
+    int b[2];
+    template <class T> T loop(T x, int n) { int i = 0; again: x += b[1]; if (++i < n) goto again; return x; }
+    template <class T> static int first(const T *p, int n, T want) {
+        for (int i = 0; i < n; ++i) { if (p[i] == want) { n = i; goto found; } }
+        return -1;
+    found:
+        return n;
+    }
+    template <class T> int past(T x);
+};
+template <class T> int K::past(T x) { if (x > 2) goto out; b[0] += 5; out: return b[0] + (int)x; }
+template <class U> struct Box {
+    U value;
+    int halves() { int n = 0; more: if (value > 1) { value = value / 2; ++n; goto more; } return n; }
+};
+int cpp_test_entry() {
+    K k{{1, 2}};
+    int v[] = {4, 5, 6}; char c[] = {'a', 'b'};
+    Box<int> whole{40}; Box<double> real{40.0};
+    int total = k.loop(1, 3) + (int)(k.loop(0.5, 4) * 10);
+    total = total * 7 + K::first(v, 3, 6) + K::first(c, 2, 'b') * 3 + K::first(v, 3, 9) * 5;
+    total = total * 7 + k.past(1) + k.past(3.5) * 3;
+    return total * 7 + whole.halves() + real.halves() * 3;
+}
+'''),
 )
 ADMITTED = (
     'struct S { ~S(); int a; }; int f(int n) { S s; again: if (n--) goto again; return n; }',

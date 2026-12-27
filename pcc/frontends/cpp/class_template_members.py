@@ -90,9 +90,9 @@ def check_pattern_virtual(owner, symbol, coord):
         raise CppDiagnostic('cpp.invalid-virtual', 'a static member function cannot be virtual', coord)
     if virtual is None and pure:
         raise CppDiagnostic('cpp.invalid-pure-specifier', 'a pure-specifier requires a virtual function', coord)
-    if symbol.variadic or symbol.name.startswith('operator'):
+    if symbol.name.startswith('operator'):
         from pcc.frontends.cpp.virtual_functions import _unsupported
-        _unsupported(coord, 'variadic or operator virtual functions require further table entries')
+        _unsupported(coord, 'virtual operator functions require further table entries')
     if dependent_signature(symbol):
         return  # Checked by each specialization's declaration.
     overridden = overridden_in(pattern_bases(owner), symbol)
@@ -327,6 +327,7 @@ def pattern_member_access(parser, expression, operator, token):
     from pcc.frontends.cpp.types import qualify_const
     dtype = unqualified(expression.dtype)
     if operator == '->':
+        dtype = unqualified(parser._decay_array(expression).dtype)
         if not isinstance(dtype, PointerType):
             raise CppDiagnostic('cpp.invalid-member-access', 'arrow requires a class pointer', token.coord)
         dtype = dtype.pointee

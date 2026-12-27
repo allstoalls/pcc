@@ -426,7 +426,9 @@ declares, and the mere declaration of an explicitly specialized member
 A member template of an ordinary class can be declared in the class, also with
 `noexcept` or a dependent type, and defined after it. `template <> int C::f<int>(int)`
 declares or defines one specialization, and `template int C::f(long);` instantiates one
-([tests](../tests/cpp/test_cpp_member_template_definitions.py)). The same for a member
+([tests](../tests/cpp/test_cpp_member_template_definitions.py)). If a typed Pattern has no rules for a
+form in its body, the tokens of the body give each specialization
+([tests](../tests/cpp/test_cpp_array_members.py)). The same for a member
 template of a class template's specialization, for constructors and inside the class is
 diagnosed. Templates can have static and `thread_local` locals, one object for each
 specialization. A public `~C() = default;` that destroys nothing leaves a class trivially
@@ -555,6 +557,10 @@ remain outside this subset.
 (`deleted_functions.py`). A deleted function takes part in overload resolution,
 and only a use of it is an error. A deleted function template can be a member or a
 constructor. Deleted virtual functions are diagnosed.
+
+A virtual function can end in an ellipsis, also a pure one and one of a class template
+([tests](../tests/cpp/test_cpp_variadic_virtuals.py)). An override of such a function of a second base
+class is diagnosed, because its table entry would have to pass the unknown arguments on.
 
 A block may declare a function, as in `int f(int);`
 (`block_functions.py`). The declaration names a function of the enclosing
@@ -750,10 +756,10 @@ class's pointer and Windows targets are diagnosed. `f<int>` is also a value for 
 
 ### Jumps
 
-`goto` and labels work in functions, member functions and free function
-templates. A jump past an initialization is an error. Jumps in member templates
-and members of class templates, and jumps out of the scope of an object with a
-destructor, are diagnosed as unsupported.
+`goto` and labels work in functions, member functions, function templates, member
+templates and members of class templates
+([tests](../tests/cpp/test_cpp_goto.py)). A jump past an initialization is an error.
+A jump out of the scope of an object with a destructor is diagnosed as unsupported.
 
 An `asm` statement in a function has the operands of GNU C (`asm_statements.py`,
 [tests](../tests/cpp/test_cpp_asm_statements.py)). The [C how-to](c-howto.md#7-gnu-extensions) lists
@@ -791,7 +797,9 @@ as the hidden first argument on x86-64 and in `x8` on AArch64.
 A temporary of such a class lives until its full-expression ends
 (`class_temporaries.py`). It is destroyed in reverse order, and only if the
 expression constructed it, which matters for `&&`, `||` and `?:`. A local reference
-keeps the temporary that it binds for its block. A constructor that is not
+keeps the temporary that it binds for its block. An array member of a temporary, as in
+`make().text`, is an xvalue that lives as long as the temporary
+([tests](../tests/cpp/test_cpp_array_members.py)). A constructor that is not
 `explicit` also converts an argument, an initializer, a returned value or an
 assigned value to its class ([over.match.copy]).
 

@@ -5,7 +5,7 @@ dependent receivers are looked up only after genuine type substitution.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import Pattern, TemplateArgument, argument_dependent, dependent
-from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, qualify_const, unqualified
+from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, array_type, qualify_const, unqualified
 
 
 def _lookup(expression, operator, token):
@@ -15,6 +15,9 @@ def _lookup(expression, operator, token):
         dtype = dtype.referent
     if operator == '->':
         pointer = unqualified(dtype)
+        if array_type(pointer):
+            raise CppDiagnostic('cpp.unsupported.array-templates',
+                                'a member of an array element is not implemented in a Pattern', token.coord)
         if dependent(pointer) and not isinstance(pointer, PointerType):
             return None, None
         if not isinstance(pointer, PointerType):

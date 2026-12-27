@@ -211,7 +211,7 @@ def _check_return(definition, symbol, overridden, coord):
                         "return type of overriding '" + symbol.name + "' differs from the overridden function", coord)
 
 
-def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord, *, parser=None):
+def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord):
     """Apply the declaration rules once the member's identity is known."""
     overridden = overridden_member(definition, symbol)
     if overridden is not None and getattr(symbol, "method_static", False):
@@ -233,11 +233,6 @@ def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord, 
     for other in _all_overridden(definition, symbol):
         _check_final(other, coord)
         _check_return(definition, symbol, other, coord)
-    if symbol.variadic:
-        if parser is None:
-            _unsupported(coord, "variadic virtual functions require variadic table entries")
-        from pcc.frontends.cpp.variadic_virtuals import declare
-        declare(parser, definition, symbol, pure, coord)
     if symbol.name.startswith("operator"):
         _unsupported(coord, "virtual operator functions require operator-call dispatch")
     symbol.method_virtual = True
@@ -334,8 +329,6 @@ def complete_class(parser, definition):
         _rename(function, name)
         field = c_ast.Decl(name, [], [], [], c_ast.PtrDecl([], function, coord), None, None, coord)
         fields.append(field)
-        if entry.overrider.variadic:
-            parser.variadic_virtual_obligations.slot(definition, index, entry, field)
     if destructor is not None and definition.dynamic and virtual_bases(definition.dtype):
         functions.append(complete_destructor(parser, definition, destructor))
     if getattr(destructor, "method_virtual", False) and not destructor.method_pure:

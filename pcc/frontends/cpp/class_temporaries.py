@@ -98,9 +98,9 @@ def after(parser, statement, result, coord):
     # A data member of a prvalue is an xvalue ([expr.ref]/4.2), which gives
     # its value here. A reference member and a function result can be lvalues.
     from pcc.frontends.cpp.references import xvalue
-    expiring = isinstance(result.node, c_ast.StructRef) and not array_type(result.dtype)
-    constructed = is_class_type(result.dtype) and not trivially_copied(result.dtype)
-    if not result.lvalue or expiring and not constructed:
+    expiring = isinstance(result.node, c_ast.StructRef)
+    in_place = array_type(result.dtype) or is_class_type(result.dtype) and not trivially_copied(result.dtype)
+    if not result.lvalue or expiring and not in_place:
         return Expression(c_ast.StmtExpr(c_ast.Compound([statement, result.node], coord), coord),
                           unqualified(result.dtype), null_pointer=False, constant_fact=fact)
     node = result.node

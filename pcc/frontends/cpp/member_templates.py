@@ -104,6 +104,35 @@ def bind_member_template_body(parser, symbol, result_type, parameter_scope, para
             setattr(parser, name, value)
 
 
+def bind_or_retain(parser, definition, symbol, result_type, parameter_scope, parameter_symbols, tokens):
+    """Whether the body becomes a typed Pattern. `tokens` form every specialization if a Pattern has no rules for it."""
+    depth, switches = parser.loop_depth, len(parser.switch_contexts)
+    try:
+        bind_member_template_body(parser, symbol, result_type, parameter_scope, parameter_symbols)
+    except CppDiagnostic as error:
+        if not error.code.startswith('cpp.unsupported.'):
+            raise
+        from pcc.frontends.cpp.retained_member_templates import retain_tokens
+        parser.loop_depth = depth
+        del parser.switch_contexts[switches:]
+        retain_tokens(parser, definition, symbol, parameter_symbols, tokens)
+        return False
+    return True
+
+
+def bind_outside_body(parser, definition, symbol, result_type, parameter_scope, parameter_symbols,
+                      template_parameters):
+    """Bind the body of a definition outside the class, which starts here."""
+    from pcc.frontends.cpp.inline_constructors import collect_body
+    start = parser.cursor.position
+    tokens = collect_body(parser)
+    end, parser.cursor.position = parser.cursor.position, start
+    symbol.definition_parameters = template_parameters
+    keep_tokens(definition, symbol, tokens)
+    bind_or_retain(parser, definition, symbol, result_type, parameter_scope, parameter_symbols, tokens)
+    parser.cursor.position = end
+
+
 def defer_member_template_body(parser, definition, symbol, result_type, parameter_scope, parameter_symbols):
     from pcc.frontends.cpp.inline_constructors import collect_body
     if symbol.defined:
@@ -164,14 +193,7 @@ def bind_member_templates(parser, definition):
                 continue
             keep_tokens(definition, symbol, tokens)
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', symbol.coord),))
-            try:
-                bind_member_template_body(parser, symbol, result, scope, parameters)
-            except CppDiagnostic as error:
-                if error.code != 'cpp.unsupported.class-values':
-                    raise
-                # A Pattern holds no class values. The tokens form every specialization.
-                from pcc.frontends.cpp.retained_member_templates import retain_tokens
-                retain_tokens(parser, definition, symbol, parameters, tokens)
+            if not bind_or_retain(parser, definition, symbol, result, scope, parameters, tokens):
                 continue
             if parser._peek().kind != 'EOF':
                 raise CppDiagnostic('cpp.unsupported.syntax', 'unexpected member template body tail', parser._peek().coord)

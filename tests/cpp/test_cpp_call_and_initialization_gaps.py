@@ -112,6 +112,7 @@ ADMITTED = (
     'struct S{int x;};struct T{S s;T(const S&o):s(o){}};int f(){S s;s.x=1;T t(s);return t.s.x;}',
     '#include <new>\nint f(){void*p=::operator new(4);::operator delete(p);return 0;}',
     '#include <stdio.h>\nint f(){FILE*s=fdopen(1,"w");return fileno(s);}',
+    '#include <cstdio>\nint f(FILE*s){return fseeko(s,off_t(1)<<40,SEEK_SET)==0&&ftello(s)>0&&fileno(s);}',
 )
 INVALID = (
     ('#include <new>\nstruct Q{};Q q;int main(){int*p=new(q)int();return 0;}', 'cpp.unsupported.class-values'),

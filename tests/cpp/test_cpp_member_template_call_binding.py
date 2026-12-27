@@ -26,10 +26,9 @@ def test_cold_parser_binds_and_replays_named_calls(source):
      'cpp.no-viable-overload'),
     ('struct S{template<class U>int h(U*);template<class T>int f(T x){return h(42);}};',
      'cpp.no-viable-overload'),
-    # This original local-object case stops at a separate retained capability
-    # boundary; it is not evidence for the access rejection in the next row.
-    ('class H{template<class U>U h(U x){return x;}};struct S{template<class T>int f(T x){H h;return h.h(42);}};',
-     'cpp.unsupported.class-templates'),
+    # A body with a local object is checked when a call instantiates it.
+    ('class H{template<class U>U h(U x){return x;}};struct S{template<class T>int f(T x){H h;return h.h(42);}};'
+     'int g(){S s;return s.f(1);}', 'cpp.member-access'),
     ('class H{template<class U>U h(U x){return x;}};struct S{template<class T>int f(H& object,T x){return object.h(42);}};',
      'cpp.member-access'),
 ])

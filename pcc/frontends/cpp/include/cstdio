@@ -76,6 +76,7 @@ int feof(FILE*);
 int ferror(FILE*);
 void perror(const char*);
 }
+#include "__pcc_stdio_posix.h"
 #define stdin stdin
 #define stdout stdout
 #define stderr stderr

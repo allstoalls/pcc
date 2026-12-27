@@ -20,6 +20,7 @@ commands use the normal six workers. Every invocation includes `-x`.
 | `test_cpp_tinyxml2_native_linux_windows_project_exact_outcome` | Supplied Linux/Windows native compiler actually compiles the directory through the public separate-TU route, produces an owned executable and executes the project | A new-source bootstrap fixed point or all upstream TinyXML2 tests |
 | `test_cpp_tinyxml2_upstream_tests_explicit_cpp17_reference_oracle` | Unmodified upstream `xmltest.cpp` and library build with the external reference, then the whole runner succeeds twice with its resources | Any PCC compiler capability or upstream CMake/install qualification |
 | `test_cpp_tinyxml2_upstream_tests_native_linux_windows_project` | Supplied native compiler builds the same upstream test runner through the owned project route and its own tests succeed twice | Other configurations/platforms, full C++17, or a bootstrap fixed point |
+| `test_upstream_test_program_passes_with_owned_compile_and_link` | On macOS arm64, host pcc's command line builds the unchanged upstream test runner, and all of its checks pass | Native pcc1, Linux or Windows |
 
 ```bash
 uv run pytest -x -vv --tb=short -m 'not integration' tests/cpp
@@ -52,13 +53,8 @@ tools and keeps compiler/runtime/artifact identities in a receipt. Header checks
 and sampled process observations have their stated scope; a static binary alone
 is not proof of the source ownership of every linked byte.
 
-**Both native project gates are currently unsatisfied.** Explicit-file host C++
-dispatch is not native whole-project support. At source revision `ee43d357`,
-`pcc/driver/project.py::_project_source_files` discovers only `.c` files;
-`pcc/frontends/cpp/driver.py::preprocess_cpp` intentionally does not substitute
-C compatibility headers for real C++ headers, and class/lifetime support is
-incomplete. TinyXML2 needs those capabilities before its own runner can execute.
-Fixture acquisition and ordinary harness tests do not resolve these blockers.
+**Neither native project gate has passed yet.** Host pcc builds TinyXML2 on macOS
+arm64, but no native pcc1 has been tried on it with the current frontend.
 The gates deliberately fail when a
 compiler/runtime/capability is missing; it has no skip, xfail, or success bucket
 for unsupported constructs. Selecting only host tests must be reported as a

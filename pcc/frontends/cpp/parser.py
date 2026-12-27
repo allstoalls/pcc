@@ -236,7 +236,6 @@ class CppParser:
         from pcc.frontends.cpp.driver import CPP20_MARK
         self.scope = Scope()
         self.cpp20 = self.scope.cpp20 = text.startswith(CPP20_MARK)
-        self.variadic_virtual_obligations = None
         self.has_class_result_plans = False
         # The class temporaries of the statement being read, and the statements
         # that construct a temporary no full-expression owns yet.
@@ -360,8 +359,6 @@ class CppParser:
         instances = self.instance_registry.drain(self._bind_entry)
         instances = [item for item in instances if item is not None] + self.closure_definitions
         declarations += self.variable_definitions
-        if self.variadic_virtual_obligations is not None:
-            self.variadic_virtual_obligations.finish()
         if self.dynamic_initializers or self.destroying_functions or self.thread_functions:
             from pcc.frontends.cpp.dynamic_initialization import functions as initializer_functions
             declarations += initializer_functions(self)
@@ -2354,7 +2351,7 @@ class CppParser:
                 raise CppDiagnostic("cpp.virtual-member-template", "a member function template cannot be virtual", name.coord)
             if member_definition is not None and not template_parameters:
                 from pcc.frontends.cpp.virtual_functions import declare_virtual
-                declare_virtual(member_owner, symbol, virtual_specifier, virt_specifiers, pure, name.coord, parser=self)
+                declare_virtual(member_owner, symbol, virtual_specifier, virt_specifiers, pure, name.coord)
         elif namespace_owner is not None:
             from pcc.frontends.cpp.namespace_functions import (
                 declare_function as declare_namespace_function,
@@ -2444,14 +2441,13 @@ class CppParser:
                     if param is None:
                         self._unsupported(name, "unnamed definition parameters")
             if member_owner is not None:
-                from pcc.frontends.cpp.member_templates import (
-                    bind_member_template_body, defer_member_template_body,
-                )
+                from pcc.frontends.cpp.member_templates import bind_outside_body, defer_member_template_body
                 if member_definition is not None:
                     defer_member_template_body(self, member_owner, symbol, result_type,
                                                parameter_scope, parameter_symbols)
                 else:
-                    bind_member_template_body(self, symbol, result_type, parameter_scope, parameter_symbols)
+                    bind_outside_body(self, member_owner, symbol, result_type, parameter_scope, parameter_symbols,
+                                      template_parameters)
                 return None
             previous_template, previous_return = self.template_function, self.return_type
             self.template_function, self.return_type = symbol, result_type
@@ -2677,10 +2673,7 @@ class CppParser:
             # Reaching the end of main is a C++ return of zero, not C's general
             # fallthrough behavior. Appending after a return is harmless AST.
             body.block_items.append(c_ast.Return(c_ast.Constant("int", "0", coord), coord))
-        function = c_ast.FuncDef(declaration, None, body, coord)
-        if self.variadic_virtual_obligations is not None and symbol.variadic:
-            self.variadic_virtual_obligations.bound(symbol, function)
-        return self.lowered.define(symbol, function)
+        return self.lowered.define(symbol, c_ast.FuncDef(declaration, None, body, coord))
 
     def _block(self, new_scope=True):
         start = self._expect("{")

@@ -95,7 +95,6 @@ INVALID = (
 # The implicit and defaulted default-constructor rows moved verbatim to
 # tests/cpp/test_cpp_implicit_polymorphic_constructors.py (now positive).
 DEFERRED = (
-    ('variadic-virtual-member', 'struct S{S(){} virtual int f(int,...);};'),
     ('virtual-operator-member', 'struct S{S(){} virtual S& operator=(const S&);};'),
 )
 

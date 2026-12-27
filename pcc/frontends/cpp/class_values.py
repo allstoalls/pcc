@@ -172,7 +172,7 @@ def through_temporary(parser, expression, coord, use):
     planned = isinstance(result.node, CallResultPlan)
     if not member_value and (planned or result.lvalue or may_refer_to_object(result.dtype)):
         storage = full_expression_storage(parser)
-        if storage is None or array_type(result.dtype) or result.assignment_result:
+        if storage is None or result.assignment_result:
             raise CppDiagnostic("cpp.unsupported.class-temporaries",
                                 "a result that can refer to a class temporary requires its full-expression lifetime",
                                 coord)
@@ -187,9 +187,14 @@ def through_temporary(parser, expression, coord, use):
         address = (node.expr if isinstance(node, c_ast.UnaryOp) and node.op == "*"
                    else c_ast.UnaryOp("&", node, coord))
         body = c_ast.StmtExpr(c_ast.Compound([store, address], coord), coord)
-        return Expression(c_ast.UnaryOp("*", body, coord), result.dtype, True,
-                          discarded_known=is_class_type(dtype), discarded_node=body if is_class_type(dtype) else None,
-                          constant_fact=fact)
+        referred = Expression(c_ast.UnaryOp("*", body, coord), result.dtype, True,
+                              discarded_known=is_class_type(dtype), discarded_node=body if is_class_type(dtype) else None,
+                              constant_fact=fact)
+        if isinstance(node, c_ast.StructRef):
+            # [expr.ref]/4.2: a member of a prvalue is an xvalue; here it is an array.
+            from pcc.frontends.cpp.references import xvalue
+            return xvalue(referred, coord)
+        return referred
     node = c_ast.StmtExpr(c_ast.Compound([declaration, result.node], coord), coord)
     return Expression(node, dtype, constant_fact=fact)
 

@@ -587,9 +587,10 @@ Python, C, C++, Go, Rust, Java
 - **More languages.** Python extensions are written in more than C, so pcc has
   its own C++, Rust, Go and Java frontends. See the
   [examples](docs/multilanguage-examples.md) and
-  [their status](docs/multilanguage-status.md). None of them builds its target
-  open-source project yet, and the Rust frontend still needs an external `rustc`
-  check for some programs.
+  [their status](docs/multilanguage-status.md). On macOS arm64, the C++ frontend
+  builds TinyXML2 and PyTorch's c10, and both pass their own tests. The other three
+  do not build their target projects yet, and the Rust frontend still needs an
+  external `rustc` check for some programs.
 - **Tools.** `--emit-llvm=PATH` writes the IR, `-g` adds line information and
   `--diagnostic-format=json` or `sarif` makes errors machine-readable. Commands
   to inspect binaries and generate C bindings are

@@ -173,9 +173,6 @@ GAPS = (
     ('class-through-ellipsis',
      'struct S{int n;};int v(int,...);int f(){S s{1};return v(1,s);}',
      'cpp.unsupported.class-value-abi'),
-    ('array-of-a-temporary',
-     'struct S{int data[2];};S mk();int f(){return mk().data[1];}',
-     'cpp.unsupported.class-temporaries'),
 )
 
 
