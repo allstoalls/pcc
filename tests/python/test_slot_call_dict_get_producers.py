@@ -72,7 +72,7 @@ class _GetMemory(DictMemory):
         for node in tree.body:
             if (isinstance(node, ast.Assign) and len(node.targets) == 1
                     and isinstance(node.targets[0], ast.Name)
-                    and node.targets[0].id.startswith('_DICT_SLOT_')):
+                    and node.targets[0].id.startswith(('_DICT_SLOT_', '_KEY_'))):
                 self.ns[node.targets[0].id] = ast.literal_eval(node.value)
         # The GC0 locked probe is not admitted here (runtime switches read 0),
         # so these cases run the rooted transaction it falls back to.

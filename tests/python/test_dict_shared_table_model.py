@@ -215,6 +215,26 @@ class Heap:
     def hash(self, o):
         return o >> 1 if o & 1 else self.objects[o][1]
 
+    def plain_hash(self, o, output):
+        """Not for an object, whose __hash__ is code of the program."""
+        if not o & 1 and self.load(o, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET) == abi.PY_TYPE_INSTANCE:
+            return 0
+        self.store(output, 0, self.hash(o))
+        return 1
+
+    def error_with(self, kind, value):
+        """An exception takes a reference, so its value is alive."""
+        if value and not value & 1:
+            assert self.refs(value) > 0, "an exception with a dead object"
+        return kind
+
+    def payload(self, o, offset):
+        assert offset == abi.PYFLOATOBJECT_VALUE_OFFSET
+        return self.objects[o][0]
+
+    def bytes_at(self, address):
+        return self.objects[address - abi.PYBYTESOBJECT_DATA_OFFSET][0]
+
     def equal(self, a, b):
         self.outside("an equality")
         self.load(a)
@@ -287,13 +307,13 @@ class Heap:
 
 @functools.cache
 def _dict_code():
-    """py_dict.py's functions and _DICT_ constants, without its imports."""
+    """py_dict.py's functions and constants, without its imports."""
     body = []
     for node in ast.parse(DICT_SOURCE.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.FunctionDef):
             node.decorator_list = []
             body.append(node)
-        elif isinstance(node, ast.Assign) and node.targets[0].id.startswith("_DICT_"):
+        elif isinstance(node, ast.Assign) and node.targets[0].id.startswith(("_DICT_", "_KEY_", "_PLAIN_KEY_")):
             body.append(node)
     return compile(ast.Module(body, type_ignores=[]), str(DICT_SOURCE), "exec")
 
@@ -309,7 +329,7 @@ def _load(heap):
         "ptr_add": lambda pointer, offset: pointer + offset,
         "ptr_eq": lambda a, b: int(a == b),
         "ptr_is_null": lambda pointer: int(pointer == 0),
-        "is_tagged_int": lambda o: o & 1,
+        "is_tagged_int": lambda o: o & 1, "untag_int": lambda o: o >> 1,
         "global_addr": lambda name: name,
         "cstr": lambda text: text,
         "stack_alloc": heap.alloc, "malloc": heap.malloc, "free": heap.free,
@@ -328,11 +348,12 @@ def _load(heap):
         "pcc_gc_store_ptr_plan_commit_locked": heap.plan_commit,
         "pcc_gc_store_ptr_plan_finish": heap.plan_finish,
         "py_incref": heap.retain, "py_decref": heap.decref,
-        "py_obj_hash": heap.hash, "py_str_hash": heap.hash,
+        "py_obj_hash": heap.hash, "py_str_hash": heap.hash, "py_obj_plain_hash": heap.plain_hash,
         "py_obj_eq": heap.equal, "py_str_eq": heap.str_equal,
         "py_err_occurred": lambda: int(heap.error is not None),
         "py_exc_new": lambda kind, message: kind,
-        "py_exc_new_with_value": lambda kind, value: kind,
+        "py_exc_new_with_value": heap.error_with,
+        "load_f64": heap.payload, "_memcmp": lambda a, b, size: int(heap.bytes_at(a) != heap.bytes_at(b)),
         "py_raise_owned": heap.raise_owned,
         "py_runtime_error_if_unset": lambda where, message: heap.raise_owned(message),
         "py_tuple_new": heap.tuple, "py_tuple_set_item": heap.tuple_set,
@@ -839,11 +860,24 @@ def test_an_ordinary_dict_is_changed_under_its_own_lock(container_mode):
 
 def test_a_plain_key_is_compared_without_user_code():
     heap = Heap()
-    compare = heap.ns["_dict_plain_key_eq_locked"]
+    compare = lambda left, right: heap.ns["_dict_plain_key_eq_locked"](left, right, 0)
     one, two = 1 * 2 + 1, 2 * 2 + 1
     text, same, other = heap.obj("a", 0), heap.obj("a", 0), heap.obj("b", 0)
     thing, nested = heap.obj("x", 0, abi.PY_TYPE_INSTANCE), heap.tuple_of((one,))
     pair = lambda *items: heap.tuple_of(items)
+    number = lambda value: heap.obj(value, 0, abi.PY_TYPE_FLOAT)
+
+    def raw(value):
+        o = heap.obj(value, 0, abi.PY_TYPE_BYTES)
+        heap.store(o, abi.PYBYTESOBJECT_BYTE_LEN_OFFSET, len(value))
+        return o
+
+    def nest(levels):
+        o = heap.tuple_of((one,))
+        for _ in range(levels):
+            o = heap.tuple_of((o,))
+        return o
+
     for left, right, expected in (
         (one, two, 0), (text, same, 1), (text, other, 0),
         (one, text, -1), (text, one, -1), (text, nested, -1), (thing, heap.obj("x", 0, abi.PY_TYPE_INSTANCE), -1),
@@ -851,7 +885,15 @@ def test_a_plain_key_is_compared_without_user_code():
         (pair(one, text), pair(two, same), 0), (pair(one, text), pair(one, other), 0),
         # Only py_obj_eq knows these: True equals 1, a tuple may hold objects.
         (pair(one), pair(thing), -1), (pair(thing), pair(text), -1), (pair(text), pair(thing), -1),
-        (pair(nested), pair(heap.tuple_of((one,))), -1), (pair(one), pair(one, one), -1),
+        (pair(nested), pair(heap.tuple_of((one,))), 1), (pair(nested), pair(heap.tuple_of((two,))), 0),
+        (pair(nested), pair(heap.tuple_of((thing,))), -1), (pair(one), pair(one, one), -1),
+        # Values, not objects: 0.0 equals -0.0, and a NaN no other object.
+        (number(1.5), number(1.5), 1), (number(1.5), number(2.5), 0), (number(0.0), number(-0.0), 1),
+        (number(float("nan")), number(float("nan")), 0), (one, number(1.0), -1), (number(1.0), text, -1),
+        (raw(b"ab"), raw(b"ab"), 1), (raw(b"ab"), raw(b"ac"), 0), (raw(b"ab"), raw(b"abc"), 0), (raw(b""), raw(b""), 1),
+        (raw(b"a"), text, -1), (pair(raw(b"a"), number(1.0)), pair(raw(b"a"), number(1.0)), 1),
+        # Tuples are followed for some levels only.
+        (nest(7), nest(7), 1), (nest(8), nest(8), -1),
         # The first difference decides, as in CPython.
         (pair(one, thing), pair(two, text), 0), (pair(thing, one), pair(text, two), -1),
     ):

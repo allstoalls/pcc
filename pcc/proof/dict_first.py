@@ -16,49 +16,57 @@ from __future__ import annotations
 
 from pcc.proof.collector_refinement import look
 from pcc.proof.dict_first_source import (
-    Entry, Found, Kind, Name, Nowhere, Number, Text, Where, key_is_there, probe, rounds, short_texts_are_two_words,
+    Entry, Found, Kind, Name, Nowhere, Number, Other, Text, Where, key_is_there, probe, rounds, short_texts_are_two_words,
 )
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Or, Refl
 from pcc.proof.runtime import Bool, Int, Nat, Type, linear, negsuc, nonneg
 
 
-def of_an_entry(kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool) -> And[Found, Where]:
+def of_an_entry(
+    kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool, alike: Bool, unsure: Bool,
+) -> And[Found, Where]:
     """The first round where the first place has a used entry with the hash of the key."""
-    return rounds(True, True, True, nonneg(0), True, True, kind, same, filled, tagged, text, long, empty, bytes)
+    return rounds(True, True, True, nonneg(0), True, True, kind, same, filled, tagged, text, long, empty, bytes, alike, unsure)
 
 
-def found_there(kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool) -> Type:
+def found_there(
+    kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool, alike: Bool, unsure: Bool,
+) -> Type:
     """Where the first look finds the key, the first round does."""
     return Eq[
         Both(Entry(), Nowhere()) if key_is_there(kind, same, filled, tagged, text, long, empty, bytes)
-        else of_an_entry(kind, same, filled, tagged, text, long, empty, bytes),
-        of_an_entry(kind, same, filled, tagged, text, long, empty, bytes),
+        else of_an_entry(kind, same, filled, tagged, text, long, empty, bytes, alike, unsure),
+        of_an_entry(kind, same, filled, tagged, text, long, empty, bytes, alike, unsure),
     ]
 
 
-def of_texts(long: Bool, empty: Bool, bytes: Bool) -> found_there(Text(), False, True, False, True, long, empty, bytes):
-    if long:
-        if empty:
-            return Refl()
-        if bytes:
-            return Refl()
-        return Refl()
-    return Refl()
-
-
-def of_bytes(same: Bool, long: Bool, empty: Bool, bytes: Bool) -> found_there(Name(), same, True, False, True, long, empty, bytes):
-    if long:
-        if empty:
-            return Refl()
-        if bytes:
-            return Refl()
-        return Refl()
-    return Refl()
-
-
-def of_a_key(kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool) -> found_there(
-    kind, same, filled, tagged, text, long, empty, bytes
+def of_texts(long: Bool, empty: Bool, bytes: Bool, alike: Bool, unsure: Bool) -> found_there(
+    Text(), False, True, False, True, long, empty, bytes, alike, unsure
 ):
+    if long:
+        if empty:
+            return Refl()
+        if bytes:
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def of_bytes(same: Bool, long: Bool, empty: Bool, bytes: Bool, alike: Bool, unsure: Bool) -> found_there(
+    Name(), same, True, False, True, long, empty, bytes, alike, unsure
+):
+    if long:
+        if empty:
+            return Refl()
+        if bytes:
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def of_a_key(
+    kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool, alike: Bool, unsure: Bool,
+) -> found_there(kind, same, filled, tagged, text, long, empty, bytes, alike, unsure):
     match kind:
         case Number():
             if same:
@@ -75,7 +83,7 @@ def of_a_key(kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, lon
                 if tagged:
                     return Refl()
                 if text:
-                    return of_texts(long, empty, bytes)
+                    return of_texts(long, empty, bytes, alike, unsure)
                 return Refl()
             return Refl()
         case Name():
@@ -83,7 +91,13 @@ def of_a_key(kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, lon
                 if tagged:
                     return Refl()
                 if text:
-                    return of_bytes(same, long, empty, bytes)
+                    return of_bytes(same, long, empty, bytes, alike, unsure)
+                return Refl()
+            return Refl()
+        case Other():
+            if same:
+                if filled:
+                    return Refl()
                 return Refl()
             return Refl()
 
@@ -91,9 +105,10 @@ def of_a_key(kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, lon
 def same_answer(
     room: Bool, indices: Bool, entries: Bool, ix: Int, used: Bool, hashed: Bool,
     kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool,
+    alike: Bool, unsure: Bool,
 ) -> Eq[
-    probe(room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes),
-    rounds(room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes),
+    probe(room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes, alike, unsure),
+    rounds(room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes, alike, unsure),
 ]:
     if room:
         if indices:
@@ -102,7 +117,7 @@ def same_answer(
                     case nonneg(_):
                         if used:
                             if hashed:
-                                return of_a_key(kind, same, filled, tagged, text, long, empty, bytes)
+                                return of_a_key(kind, same, filled, tagged, text, long, empty, bytes, alike, unsure)
                             return Refl()
                         return Refl()
                     case negsuc(_):

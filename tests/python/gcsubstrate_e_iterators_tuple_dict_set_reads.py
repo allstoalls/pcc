@@ -41,6 +41,9 @@ class _SharedSet(_BinaryMemory):
             atomic_load_i64=lambda ptr, offset, _order: self.read(ptr, offset),
             pcc_gc_try_init_ptr_locked=self.try_init,
             py_decref=self.decref, py_incref=self.incref, untag_int=int,
+            # The other keys are objects of the program: its code hashes and
+            # compares them.
+            py_obj_plain_hash=lambda item, output: 0, _plain_key_eq_locked=lambda a, b, depth: -1,
         )
         _load_functions(RUNTIME_DIR / "py" / "py_set.py",
                         ["py_set_add", "py_set_contains", "py_set_remove"], self.ns)
@@ -126,14 +129,24 @@ class _SharedSet(_BinaryMemory):
         self.check()
         self.at_finish.append(self.values(self.target))
 
+    @staticmethod
+    def held(value):
+        """Alive whatever becomes of the caller's reference: by a lease, or
+        by an owner of the operation's own."""
+        return value.leases > 0 or value.refs > 1
+
     def user_code(self, *operands):
         if any(isinstance(operand, _Object) for operand in operands):
-            assert self.target.leases > 0, "the set is not rooted"
+            assert self.held(self.target), "the set is not held"
             assert self.depth == 0 and not self.container_held
             self.check()
 
     def hash(self, obj):
         self.user_code(obj)
+        if isinstance(obj, _Object):
+            assert obj.alive and self.held(obj), "the key is not held"
+            self.collect("callback")
+            return hash(obj.value)
         return super().hash(obj)
 
     def equal(self, lhs, rhs):
@@ -178,8 +191,13 @@ def test_dict_get_contains_use_rooted_restartable_hash_equality_lookup():
     locked_at = py_probe.index("_dict_probe_lock(d, graph)", eq_at)
     assert retained_at < unlocked_at < eq_at < locked_at
     assert locked_at < py_probe.index("_dict_same_tables_locked(", locked_at)
+    # A hash that is code of the program runs with owners of the operands,
+    # before the operation starts.
     py_read = py_source.split("def _dict_rooted_op(", 1)[1].split("\n\n\n", 1)[0]
-    assert py_read.index("hash_val: int = py_obj_hash(key)") < py_read.index("_dict_probe_rooted(")
+    owned_at = py_read.index("py_incref(key)")
+    hashed_at = py_read.index("py_obj_hash(key)")
+    assert owned_at < hashed_at < py_read.index("_dict_rooted_attempts(") < py_read.index("py_decref(key)")
+    assert "_dict_probe_rooted(" in py_source.split("def _dict_rooted_attempts(", 1)[1].split("\n\n\n", 1)[0]
 
 
 def test_set_contains_uses_rooted_restartable_hash_equality_lookup():
@@ -207,7 +225,7 @@ def test_set_remove_commits_tombstone_and_size_before_decref_finish():
             assert shared.run("py_set_remove", key) == 0
             # Finish drops the removed key and can run its finalizer, which
             # must find the set without the key and unlocked.
-            assert shared.at_finish == [{_Collision(1)}]
+            assert shared.at_finish and all(seen == {_Collision(1)} for seen in shared.at_finish)
             size, fill = shared.target.fields[16], shared.target.fields[32]
             assert (size, fill) == (1, 2), "the slot keeps a tombstone"
 

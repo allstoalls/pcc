@@ -224,6 +224,8 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_plain_hash = extern("py_obj_plain_hash", (c_ptr, c_ptr), c_int64)
+py_obj_identity_hash = extern("py_obj_identity_hash", (c_ptr,), c_int64)
 py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
@@ -1314,13 +1316,17 @@ _SPECIAL_SET = 19
 _SPECIAL_DELETE = 20
 # What decides the truth of an instance: __bool__, or __len__ where there is none.
 _SPECIAL_TRUTH = 21
+# What decides the hash of an instance: __hash__, or the place of an object
+# whose class has neither __hash__ nor __eq__.
+_SPECIAL_HASHING = 22
 _SPECIAL_NUMBERS = 4096  # less than any address
 _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
 _SELECTS_NONE = 4  # for _SPECIAL_TRUTH alone: __bool__ is None
-# In the last word of a record of __len__ or the truth: the member is the one
-# of the builtin base, so the value that the instance keeps has the answer.
+# In the last word of a record of __len__, the truth or the hash: the member is
+# the one of the builtin base, so the value that the instance keeps has the
+# answer. A str has no entry for its hash.
 _BUILTIN_PART = 5
 _FROZENSET_CLASS_TAG = -6  # py_builtin_type_class_tag of frozenset
 
@@ -1366,7 +1372,7 @@ def _special_method_name(which: int):
         return cstr("__call__")
     if which == _SPECIAL_DEL:
         return cstr("__del__")
-    if which == _SPECIAL_HASH:
+    if which == _SPECIAL_HASH or which == _SPECIAL_HASHING:
         return cstr("__hash__")
     if which == _SPECIAL_GET:
         return cstr("__get__")
@@ -1455,8 +1461,15 @@ def _class_special_selection(cls, which: int):
         counts = 1
         slot = _special_lookup_locked(cls, cstr("__len__"), record)
         kind = load_i64(record, 0)
+    if which == _SPECIAL_HASHING and kind == 0:
+        _special_lookup_locked(cls, cstr("__eq__"), record)
+        if load_i64(record, 0) != 0:
+            # An __eq__ without a __hash__, which only an assignment to the
+            # class makes: no method, and not the place of the object either.
+            kind = 1
+            slot = null()
     builtin: int = 0
-    if which == _SPECIAL_TRUTH or which == _SPECIAL_LEN:
+    if which == _SPECIAL_TRUTH or which == _SPECIAL_LEN or which == _SPECIAL_HASHING:
         name = _special_method_name(which) if counts == 0 else cstr("__len__")
         builtin = _builtin_part_answers_locked(cls, name, slot)
     if kind == 0:
@@ -1482,6 +1495,10 @@ def _class_special_selection(cls, which: int):
             plain = 1
         elif shows == 1 or (shows == 2 and selection == _SELECTS_FUNCTION):
             plain = 2
+    elif which == _SPECIAL_HASHING:
+        if kind == 0:
+            shown: int = _class_shows_its_truth(cls)
+            plain = _BUILTIN_PART if shown == 2 else shown
     elif which >= _SPECIAL_NUMBERS and _class_has_plain_bases(cls) != 0:
         plain = 1
     if ptr_is_null(table) != 0:
@@ -1798,6 +1815,71 @@ def py_instance_truth_function(o, answer):
     if load_i64(answer, 0) != 0:
         store_i64(answer, 0, decides)
     return result
+
+
+@c_abi_export("py_instance_hash_function")
+def py_instance_hash_function(o, answer, value):
+    """The ``__hash__`` that decides ``hash(o)`` for a native instance,
+    called: its own result, or NULL with an exception, and 1 in ``answer``.
+    With nothing called ``answer`` is 3 when ``value`` has the hash, of the
+    object's place or of the value of its builtin base, and 0 when the named
+    protocol must decide."""
+    store_i64(answer, 0, 0)
+    if py_err_occurred() != 0 or not _special_native_instance(o):
+        return null()
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return null()
+    entry = _class_special_selection(cls, _SPECIAL_HASHING)
+    if ptr_is_null(entry) != 0:
+        return null()
+    selection: int = load_i32(entry, 12)
+    if selection == _SELECTS_FUNCTION:
+        return _call_selected_function(entry, o, null(), 0, answer)
+    if load_i64(entry, 32) == 1:
+        store_i64(value, 0, py_obj_identity_hash(o))
+        store_i64(answer, 0, 3)
+        return null()
+    part = _instance_hashed_part(o, cls, entry)
+    if ptr_is_null(part) == 0:
+        store_i64(value, 0, py_obj_hash(part))
+        store_i64(answer, 0, 3)
+    return null()
+
+
+def _instance_hashed_part(o, cls, entry):
+    """The value of the builtin base (borrowed) that has the hash of ``o``;
+    NULL where there is none. A list or dict has no hash, and the error
+    names the subclass."""
+    if load_i64(entry, 32) != _BUILTIN_PART:
+        return null()
+    part = _instance_builtin_part(o, cls)
+    if ptr_is_null(part) != 0 or is_tagged_int(part) != 0:
+        return part
+    tag: int = load_i32(part, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
+            or tag == PY_TYPE_BYTES):
+        return part
+    return null()
+
+
+@c_abi_export("py_instance_plain_hash")
+def py_instance_plain_hash(o, value) -> int:
+    """1 with ``hash(o)`` in ``value`` when no code of the program computes
+    it, else 0 with nothing done."""
+    if not _special_native_instance(o):
+        return 0
+    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0:
+        return 0
+    entry = _class_special_selection(cls, _SPECIAL_HASHING)
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) == _SELECTS_FUNCTION:
+        return 0
+    if load_i64(entry, 32) == 1:
+        store_i64(value, 0, py_obj_identity_hash(o))
+        return 1
+    part = _instance_hashed_part(o, cls, entry)
+    return 0 if ptr_is_null(part) != 0 else py_obj_plain_hash(part, value)
 
 
 def _protocol_vector_call(function, receiver, arg0, arg1, nargs: int, handled):

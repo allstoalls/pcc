@@ -778,6 +778,16 @@ def py_user_truth(obj) -> int:
     return 1 if truth != 0 else 0
 
 
+@c_abi_export("py_user_hash_result")
+def py_user_hash_result(obj, result) -> int:
+    """``hash(obj)`` from the new ``result`` of its ``__hash__``, or after its
+    exception when that is NULL."""
+    scalar = stack_alloc(8)
+    store_i64(scalar, 0, 0)
+    _named_direct_result(obj, result, 4, scalar, null())
+    return load_i64(scalar, 0)
+
+
 @c_abi_export("py_user_bool_dispatch")
 def py_user_bool_dispatch(obj, handled) -> int:
     """``type(obj).__bool__``. As in CPython, a lookup that raises

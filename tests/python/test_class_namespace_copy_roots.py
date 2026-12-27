@@ -105,7 +105,7 @@ class NamespaceMemory(DictMemory):
             module = ast.parse(path.read_text())
             self.maps.update(global_i32_declarations(module, self.ns))
             for node in module.body:
-                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id.startswith(('_CLASS_APPLY_', '_CLASS_OBJECTS_', '_DICT_MATERIALIZE_', '_CLASS_READ_', '_CLASS_WRITE_')) for t in node.targets):
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id.startswith(('_CLASS_APPLY_', '_CLASS_OBJECTS_', '_DICT_MATERIALIZE_', '_CLASS_READ_', '_CLASS_WRITE_', '_KEY_')) for t in node.targets):
                     body.append(node)
                 elif isinstance(node, ast.FunctionDef) and (node.name in names or node.name.startswith(prefixes)):
                     node.decorator_list = []

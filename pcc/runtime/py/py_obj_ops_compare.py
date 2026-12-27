@@ -125,6 +125,9 @@ py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_getitem       = extern("py_obj_getitem",       (c_ptr, c_ptr),              c_ptr)
 
 py_user_hash_dispatch = extern("py_user_hash_dispatch", (c_ptr, c_ptr),            c_int64)
+py_instance_hash_function = extern("py_instance_hash_function", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_instance_plain_hash = extern("py_instance_plain_hash", (c_ptr, c_ptr), c_int64)
+py_user_hash_result = extern("py_user_hash_result", (c_ptr, c_ptr), c_int64)
 py_user_contains_dispatch = extern("py_user_contains_dispatch", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -341,6 +344,8 @@ def _hash_i64(v: int) -> int:
     if v == -9223372036854775808:
         # |v| overflows i64; 2**63 mod P == 4.
         return -4
+    if v >= 0 and v < 2305843009213693951:
+        return v
     neg: int = 0
     mag: int = v
     if v < 0:
@@ -1011,6 +1016,117 @@ def _eq_value_asked(a, b) -> int:
 
 # ---- Hash -----------------------------------------------------------
 
+def _tuple_hash(o, stopped) -> int:
+    # With ``stopped``, which is 0 then, an item whose hash code of the
+    # program computes ends it instead, and ``stopped`` is 1.
+    # CPython's tuple_hash (xxHash lanes): XXPRIME_5 seed, each element
+    # hash * XXPRIME_2 added, rotated left 31 bits, times XXPRIME_1.
+    n: int = load_i64(o, PYTUPLEOBJECT_LEN_OFFSET)
+    h: int = 2870177450012600261
+    read_barrier_enabled: int = load_i32(
+        global_addr("pcc_gc_read_barrier_enabled"), 0
+    )
+    # A member hash may run user code and start relocation. Moving
+    # backends must recheck each slot; GC0 keeps its fixed plain-load loop.
+    item_hash = stack_alloc(8)
+    i: int = 0
+    while i < n:
+        slot = ptr_add(o, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8)
+        el = load_ptr(slot, 0)
+        if read_barrier_enabled != 0:
+            el = pcc_gc_load_ptr(o, slot)
+        el_hash: int = 0
+        handled: int = 0
+        if ptr_is_null(el) != 0:
+            handled = 1
+        else:
+            if is_tagged_int(el) != 0:
+                el_hash = _hash_i64(untag_int(el))
+                handled = 1
+            else:
+                el_tag: int = load_i32(el, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+                if el_tag == PY_TYPE_NONE:
+                    el_hash = 4238894112
+                    handled = 1
+                elif el_tag == PY_TYPE_BOOL:
+                    if ptr_eq(el, global_load_ptr("py_True")) != 0:
+                        el_hash = 1
+                    handled = 1
+                elif el_tag == PY_TYPE_INT:
+                    el_hash = _hash_bigint(el)
+                    handled = 1
+                elif el_tag == PY_TYPE_STR:
+                    cached: int = load_i64(el, PYSTROBJECT_HASH_OFFSET)
+                    if cached != -1:
+                        el_hash = cached
+                    else:
+                        bl: int = load_i64(el, PYSTROBJECT_BYTE_LEN_OFFSET)
+                        data_ptr = ptr_add(el, PYSTROBJECT_DATA_OFFSET)
+                        el_hash = _fnv1a(data_ptr, bl)
+                        store_i64(el, PYSTROBJECT_HASH_OFFSET, el_hash)
+                    handled = 1
+        if handled == 0 and ptr_is_null(stopped) == 0:
+            if py_obj_plain_hash(el, item_hash) == 0:
+                store_i64(stopped, 0, 1)
+                return 0
+            el_hash = load_i64(item_hash, 0)
+        elif handled == 0:
+            el_hash = py_obj_hash(el)
+            if py_err_occurred() != 0:
+                return -1
+        h = h + el_hash * -4417276706812531889
+        h = logical_shift_left_i64(h, 31) | logical_shift_right_i64(h, 33)
+        h = h * -7046029288634856825
+        i = i + 1
+    h = h + (n ^ (2870177450012600261 ^ 3527539))
+    if h == -1:
+        return 1546275796
+    return h
+
+
+@c_abi_export("py_obj_plain_hash")
+def py_obj_plain_hash(o, value) -> int:
+    """1 with ``hash(o)`` in ``value`` when no code of the program computes it
+    and it raises nothing, else 0 with nothing done. A container needs no
+    owner of its own and of the key then."""
+    tag: int = PY_TYPE_INT if is_tagged_int(o) != 0 else load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_TUPLE:
+        stopped = stack_alloc(8)
+        store_i64(stopped, 0, 0)
+        store_i64(value, 0, _tuple_hash(o, stopped))
+        return 1 - load_i64(stopped, 0)
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        return py_instance_plain_hash(o, value)
+    if (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_BYTES
+            or tag == PY_TYPE_BOOL or ptr_eq(o, global_load_ptr("py_None")) != 0):
+        store_i64(value, 0, py_obj_hash(o))
+        return 1
+    return 0
+
+
+def _instance_hash(o, tag: int) -> int:
+    """``hash(o)`` where ``tag`` is above the builtin types: an instance of a
+    class of the program, a slice, or an object of a C extension."""
+    answer = stack_alloc(8)
+    value = stack_alloc(8)
+    result = py_instance_hash_function(o, answer, value)
+    decided: int = load_i64(answer, 0)
+    if decided == 3:
+        return load_i64(value, 0)
+    if decided != 0:
+        return py_user_hash_result(o, result)
+    if _slice_instance(o) != 0:
+        return _slice_hash(o)
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        # A C extension type hashes through its tp_hash slot (or is
+        # unhashable); its tags lie above PY_TYPE_USER_CLASS_START.
+        cext_handled = stack_alloc(8)
+        cext_hash: int = pcc_capi_cext_object_hash(o, cext_handled)
+        if load_i64(cext_handled, 0) != 0:
+            return cext_hash
+    return py_user_hash_dispatch(o, null())
+
+
 @c_abi_export("py_obj_hash")
 def py_obj_hash(o) -> int:
     if ptr_is_null(o) != 0:
@@ -1018,8 +1134,10 @@ def py_obj_hash(o) -> int:
     if is_tagged_int(o) != 0:
         return _hash_i64(untag_int(o))
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if (tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START) and _slice_instance(o) != 0:
-        return _slice_hash(o)
+    if tag == PY_TYPE_TUPLE:
+        return _tuple_hash(o, null())
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        return _instance_hash(o, tag)
     if tag == PY_TYPE_NONE:                      # NONE
         if ptr_eq(o, global_load_ptr("py_None")) != 0:
             # CPython 3.12+: a constant, not the address.
@@ -1107,71 +1225,6 @@ def py_obj_hash(o) -> int:
         return -1
     if tag == PY_TYPE_MEMORYVIEW:
         return py_memoryview_hash(o)
-    if tag == PY_TYPE_TUPLE:                      # TUPLE
-        # CPython's tuple_hash (xxHash lanes): XXPRIME_5 seed, each element
-        # hash * XXPRIME_2 added, rotated left 31 bits, times XXPRIME_1.
-        n: int = load_i64(o, PYTUPLEOBJECT_LEN_OFFSET)
-        h: int = 2870177450012600261
-        read_barrier_enabled: int = load_i32(
-            global_addr("pcc_gc_read_barrier_enabled"), 0
-        )
-        # A member hash may run user code and start relocation. Moving
-        # backends must recheck each slot; GC0 keeps its fixed plain-load loop.
-        i: int = 0
-        while i < n:
-            slot = ptr_add(o, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8)
-            el = load_ptr(slot, 0)
-            if read_barrier_enabled != 0:
-                el = pcc_gc_load_ptr(o, slot)
-            el_hash: int = 0
-            handled: int = 0
-            if ptr_is_null(el) != 0:
-                handled = 1
-            else:
-                if is_tagged_int(el) != 0:
-                    el_hash = _hash_i64(untag_int(el))
-                    handled = 1
-                else:
-                    el_tag: int = load_i32(el, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-                    if el_tag == PY_TYPE_NONE:
-                        el_hash = 4238894112
-                        handled = 1
-                    elif el_tag == PY_TYPE_BOOL:
-                        if ptr_eq(el, global_load_ptr("py_True")) != 0:
-                            el_hash = 1
-                        handled = 1
-                    elif el_tag == PY_TYPE_INT:
-                        el_hash = _hash_bigint(el)
-                        handled = 1
-                    elif el_tag == PY_TYPE_STR:
-                        cached: int = load_i64(el, PYSTROBJECT_HASH_OFFSET)
-                        if cached != -1:
-                            el_hash = cached
-                        else:
-                            bl: int = load_i64(el, PYSTROBJECT_BYTE_LEN_OFFSET)
-                            data_ptr = ptr_add(el, PYSTROBJECT_DATA_OFFSET)
-                            el_hash = _fnv1a(data_ptr, bl)
-                            store_i64(el, PYSTROBJECT_HASH_OFFSET, el_hash)
-                        handled = 1
-            if handled == 0:
-                el_hash = py_obj_hash(el)
-                if py_err_occurred() != 0:
-                    return -1
-            h = h + el_hash * -4417276706812531889
-            h = logical_shift_left_i64(h, 31) | logical_shift_right_i64(h, 33)
-            h = h * -7046029288634856825
-            i = i + 1
-        h = h + (n ^ (2870177450012600261 ^ 3527539))
-        if h == -1:
-            return 1546275796
-        return h
-    if pcc_capi_is_cext_type_tag(tag) != 0:
-        # A C extension type hashes through its tp_hash slot (or is
-        # unhashable); its tags lie above PY_TYPE_USER_CLASS_START.
-        cext_handled = stack_alloc(8)
-        cext_hash: int = pcc_capi_cext_object_hash(o, cext_handled)
-        if load_i64(cext_handled, 0) != 0:
-            return cext_hash
     if tag == PY_TYPE_CLASS:
         if _class_has_methods(o, tag) != 0:
             selected = stack_alloc(8)
@@ -1179,8 +1232,6 @@ def py_obj_hash(o) -> int:
             if load_i64(selected, 0) != 0:
                 return class_hash
         return py_obj_identity_hash(o)
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
-        return py_user_hash_dispatch(o, null())
     if tag == PY_TYPE_WEAKREF:
         return py_weakref_hash(o)
     return py_obj_identity_hash(o)

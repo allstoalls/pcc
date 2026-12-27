@@ -39,6 +39,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYDICTOBJECT_INDICES_OFFSET,
     PYDICTOBJECT_ITEM_COUNT_OFFSET,
     PYDICTOBJECT_SIZE,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PYBYTESOBJECT_DATA_OFFSET,
+    PYFLOATOBJECT_VALUE_OFFSET,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -47,7 +50,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_LENGTH_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
+    PY_TYPE_BYTES,
     PY_TYPE_DICT,
+    PY_TYPE_FLOAT,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_LIST,
@@ -65,6 +70,7 @@ from pcc.unsafe import (
     atomic_load_i64,
     atomic_rmw_i32,
     is_tagged_int,
+    load_f64,
     load_i8,
     load_i32,
     ptr_add,
@@ -120,6 +126,7 @@ pcc_gc_store_ptr_plan_finish = extern(
     "pcc_gc_store_ptr_plan_finish", (c_ptr,), c_void
 )
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
+py_obj_plain_hash = extern("py_obj_plain_hash", (c_ptr, c_ptr), c_int64)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_str_hash = extern("py_str_hash", (c_ptr,), c_int64)
@@ -288,8 +295,15 @@ def _entry_value(d, entries, entry_off: int):
     return pcc_gc_load_ptr(d, slot)
 
 
+# The kind of a key that is neither, once its hash is known: only the hash of
+# such a key, and an equality that _dict_plain_key_eq_locked cannot tell, can
+# run code of the program.
+_KEY_HASHED = 4
+
+
 def _dict_fast0_key_kind(key) -> int:
-    # 1 = tagged small int, 2 = str, 0 = everything else (rooted path).
+    # 1 = tagged small int, 2 = str, 0 = everything else, whose hash
+    # py_obj_hash computes before the transaction (_KEY_HASHED).
     if is_tagged_int(key) != 0:
         return 1
     if load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
@@ -300,12 +314,15 @@ def _dict_fast0_key_kind(key) -> int:
 def _dict_fast0_hash(key, kind: int) -> int:
     # Neither hash can raise or run user code.
     if kind == 1:
-        return py_obj_hash(key)
+        # A small int is its own hash, but for the last few powers of two.
+        value: int = untag_int(key)
+        return value if value >= 0 and value < 2305843009213693951 else py_obj_hash(key)
     return py_str_hash(key)
 
 
 def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot, raw_length: int) -> int:
-    """Refcount-backend (GC0) probe for a str or tagged-int key.
+    """Refcount-backend (GC0) probe for a str or tagged-int key, or for any
+    other whose hash the caller has (_KEY_HASHED).
 
     Nothing here allocates, runs user code or collects, so no root, lock,
     reload or plan is needed: the rooted operation below spent ~10x the
@@ -341,7 +358,7 @@ def _dict_key_is_there(entry_key, key, kind: int, raw_length: int) -> int:
     if kind != 3:
         if ptr_eq(entry_key, key) != 0:
             return 1 if ptr_is_null(entry_key) == 0 else 0
-        if kind == 1:
+        if kind != 2:
             return 0
     if ptr_is_null(entry_key) != 0 or is_tagged_int(entry_key) != 0:
         return 0
@@ -392,7 +409,13 @@ def _dict_probe_rounds(d, key, kind: int, hash_val: int, insert_slot, raw_length
                 if kind != 3 and ptr_eq(entry_key, key) != 0:
                     return ix
                 entry_tagged: int = is_tagged_int(entry_key)
-                if kind == 1:
+                if kind == _KEY_HASHED:
+                    alike: int = _dict_plain_key_eq_locked(entry_key, key, 0)
+                    if alike > 0:
+                        return ix
+                    if alike < 0:
+                        return -3
+                elif kind == 1:
                     if entry_tagged == 0:
                         return -3
                     # Two distinct tagged ints sharing a hash (-1/-2) differ.
@@ -777,13 +800,18 @@ _DICT_PROBE_NEEDS_GRAPH = -3
 _DICT_PROBE_NO_TABLES = -4
 
 
-def _dict_plain_key_eq_locked(a, b) -> int:
+# How deep in a tuple _dict_plain_key_eq_locked follows other tuples.
+_PLAIN_KEY_DEPTH = 8
+
+
+@c_abi_export("pcc_plain_key_eq_locked")
+def _dict_plain_key_eq_locked(a, b, depth: int) -> int:
     """Compare two unequal pointers without running user code: 1 or 0, or -1
     when only py_obj_eq can tell.
 
-    It knows a str, a small int, and a tuple in which these and identical
-    objects decide. Such a tuple is the common key of the rooted operation;
-    comparing it in the transaction saves leaving and entering the lock.
+    It knows a str, a small int, a float, bytes, and a tuple in which these
+    and identical objects decide. These are the common keys; comparing them
+    in the transaction saves leaving and entering the lock.
     """
     if is_tagged_int(a) != 0 or is_tagged_int(b) != 0:
         return 0 if is_tagged_int(a) == is_tagged_int(b) else -1
@@ -792,7 +820,16 @@ def _dict_plain_key_eq_locked(a, b) -> int:
         return -1
     if tag == PY_TYPE_STR:
         return py_str_eq(a, b)
-    if tag != PY_TYPE_TUPLE:
+    if tag == PY_TYPE_FLOAT:
+        return 1 if load_f64(a, PYFLOATOBJECT_VALUE_OFFSET) == load_f64(b, PYFLOATOBJECT_VALUE_OFFSET) else 0
+    if tag == PY_TYPE_BYTES:
+        size: int = load_i64(a, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+        if load_i64(b, PYBYTESOBJECT_BYTE_LEN_OFFSET) != size:
+            return 0
+        if size == 0 or _memcmp(ptr_add(a, PYBYTESOBJECT_DATA_OFFSET), ptr_add(b, PYBYTESOBJECT_DATA_OFFSET), size) == 0:
+            return 1
+        return 0
+    if tag != PY_TYPE_TUPLE or depth == _PLAIN_KEY_DEPTH:
         return -1
     length: int = load_i64(a, PYTUPLEOBJECT_LEN_OFFSET)
     if load_i64(b, PYTUPLEOBJECT_LEN_OFFSET) != length:
@@ -805,14 +842,9 @@ def _dict_plain_key_eq_locked(a, b) -> int:
         if ptr_eq(left, right) == 0:
             if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
                 return -1
-            if is_tagged_int(left) != 0 or is_tagged_int(right) != 0:
-                return 0 if is_tagged_int(left) == is_tagged_int(right) else -1
-            if load_i32(left, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
-                return -1
-            if load_i32(right, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
-                return -1
-            if py_str_eq(left, right) == 0:
-                return 0
+            alike: int = _dict_plain_key_eq_locked(left, right, depth + 1)
+            if alike != 1:
+                return alike
         index = index + 1
     return 1
 
@@ -908,7 +940,7 @@ def _dict_probe_rooted(d, key, hash_val: int, found, result_slot, taken, graph: 
             if ptr_is_null(entry_key) == 0 and load_i64(entries, entry_off + DICTENTRY_HASH_OFFSET) == hash_val:
                 equal = 1
                 if ptr_eq(entry_key, key) == 0:
-                    equal = _dict_plain_key_eq_locked(entry_key, key)
+                    equal = _dict_plain_key_eq_locked(entry_key, key, 0)
                 if equal < 0:
                     store_ptr(candidate_slot, 0, null())
                     if _dict_retain_locked(
@@ -982,6 +1014,8 @@ _DICT_OP_GET = 0
 _DICT_OP_DELETE = 1
 _DICT_OP_SET = 2
 _DICT_OP_POP = 3
+# Added to a get, a delete or a pop: an absent key is a KeyError.
+_DICT_OP_MISSING = 4
 
 
 def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_context: int = 0):
@@ -991,11 +1025,83 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
     # when done, -2 when the class namespace is no longer the class's.
     if ptr_is_null(status_slot) == 0:
         store_i64(status_slot, 0, 0)
-    hash_val: int = py_obj_hash(key)
-    if py_err_occurred() != 0:
+    needed: int = mode & _DICT_OP_MISSING
+    mode = mode & 3
+    space = stack_alloc(2 * C_POINTER_SIZE)
+    known_hash = stack_alloc(8)
+    plain: int = py_obj_plain_hash(key, known_hash)
+    if plain != 0 and namespace_commit_context == 0:
+        if _dict_hashed_op(d, key, value, mode, status_slot, load_i64(known_hash, 0), space) != 0:
+            if needed != 0:
+                _dict_key_needed(key, load_ptr(space, 0), status_slot)
+            return load_ptr(space, 0)
+    # A hash or an equality that is code of the program can drop the caller's
+    # owners, where the operands are the values of global names.
+    py_incref(d)
+    py_incref(key)
+    py_incref(value)
+    result = null()
+    hash_val: int = load_i64(known_hash, 0) if plain != 0 else py_obj_hash(key)
+    if plain == 0 and py_err_occurred() != 0:
         py_hash_key_error(key, 1)
-        return null()
+    elif (plain == 0 and namespace_commit_context == 0
+            and _dict_hashed_op(d, key, value, mode, status_slot, hash_val, space) != 0):
+        result = load_ptr(space, 0)
+    else:
+        result = _dict_rooted_attempts(d, key, value, mode, status_slot, namespace_commit_context, hash_val)
+    if needed != 0 and py_err_occurred() == 0:
+        _dict_key_needed(key, result, status_slot)
+    py_decref(value)
+    py_decref(key)
+    py_decref(d)
+    return result
 
+
+def _dict_key_needed(key, result, status_slot) -> None:
+    """KeyError(key) after a get or a pop without ``result``, or a delete that
+    its status says found nothing."""
+    if ptr_is_null(result) == 0:
+        return
+    if ptr_is_null(status_slot) != 0 or load_i64(status_slot, 0) == 0:
+        py_raise_owned(py_exc_new_with_value(4, key))  # PY_EXC_KEYERROR
+
+
+def _dict_hashed_op(d, key, value, mode: int, status_slot, hash_val: int, space) -> int:
+    """_dict_rooted_op in one transaction for a key with a known hash: 1 with
+    the result in ``space``, which has two words, or 0 with nothing done
+    where code of the program must compare the key with one of the same hash."""
+    found: int = -1
+    store_ptr(space, 0, null())
+    if mode == _DICT_OP_SET:
+        if _dict_set_gc0_locked(d, key, value, _KEY_HASHED, null(), hash_val) == 0:
+            return 0
+        found = 1
+    elif mode == _DICT_OP_GET:
+        if pcc_gc_counts_alone() != 0:
+            found = _dict_value_alone(d, key, _KEY_HASHED, hash_val, 0, space)
+        if found < 0:
+            found = _dict_get_gc0_locked(d, key, _KEY_HASHED, space, hash_val)
+        return 1 if found >= 0 else 0
+    elif ptr_is_null(value) != 0:
+        found = _dict_take_gc0_locked(d, key, _KEY_HASHED, space, hash_val)
+        if found > 0:
+            taken_key = load_ptr(space, 0)
+            taken_value = load_ptr(space, C_POINTER_SIZE)
+            store_ptr(space, 0, null())
+            py_decref(taken_key)
+            if mode == _DICT_OP_POP:
+                store_ptr(space, 0, taken_value)
+            else:
+                py_decref(taken_value)
+        elif found == 0:
+            store_ptr(space, 0, null())
+    if found > 0 and ptr_is_null(status_slot) == 0:
+        store_i64(status_slot, 0, 1)
+    return 1 if found >= 0 else 0
+
+
+def _dict_rooted_attempts(d, key, value, mode: int, status_slot, namespace_commit_context: int, hash_val: int):
+    """_dict_rooted_op after the hash, where an equality may run user code."""
     dict_slot = stack_alloc(8)
     key_slot = stack_alloc(8)
     value_slot = stack_alloc(8)
@@ -1093,14 +1199,14 @@ def _dict_rooted_op(d, key, value, mode: int, status_slot, namespace_commit_cont
     return null()
 
 
-def _dict_take_gc0_locked(d, key, kind: int, taken) -> int:
-    """Remove a str or tagged-int key in one transaction.
+def _dict_take_gc0_locked(d, key, kind: int, taken, known_hash: int = 0) -> int:
+    """Remove a key in one transaction. ``known_hash`` is for _KEY_HASHED.
 
     Returns 1 with the entry's key and value moved to ``taken``
     (_dict_take_entry_locked), 0 when the key is absent, or -1 with the dict
     unchanged when the rooted operation must decide.
     """
-    hash_val: int = _dict_fast0_hash(key, kind)
+    hash_val: int = known_hash if kind == _KEY_HASHED else _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
     status: int = -1
     graph: int = _dict_set_needs_graph_lock(d)
@@ -1387,8 +1493,8 @@ def _dict_gc0_admitted_locked() -> int:
     return 1
 
 
-def _dict_set_gc0_locked(d, key, value, kind: int, kept) -> int:
-    """Threaded GC0 set for a str or tagged-int key in one transaction.
+def _dict_set_gc0_locked(d, key, value, kind: int, kept, known_hash: int = 0) -> int:
+    """Threaded GC0 set in one transaction. ``known_hash`` is for _KEY_HASHED.
 
     The probe runs no callback; the new value (and on insert the key) is
     retained under the lock, and a replaced value is released after it,
@@ -1403,7 +1509,7 @@ def _dict_set_gc0_locked(d, key, value, kind: int, kept) -> int:
     stays, and the empty owner ``kept`` takes the value the dict holds in
     the end. The caller owns ``value`` throughout.
     """
-    hash_val: int = _dict_fast0_hash(key, kind)
+    hash_val: int = known_hash if kind == _KEY_HASHED else _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
     sources = stack_alloc(2 * C_POINTER_SIZE)
     store_ptr(sources, 0, key)
@@ -1467,13 +1573,13 @@ def _dict_set_gc0_locked(d, key, value, kind: int, kept) -> int:
     return 0
 
 
-def _dict_get_gc0_locked(d, key, kind: int, result_slot) -> int:
-    """Threaded GC0 lookup of a str or tagged-int key in one transaction.
+def _dict_get_gc0_locked(d, key, kind: int, result_slot, known_hash: int = 0) -> int:
+    """Threaded GC0 lookup in one transaction. ``known_hash`` is for _KEY_HASHED.
 
     Returns 1 with the found value retained in result_slot, 0 when the key
     is absent, or -1 when the rooted operation must decide.
     """
-    hash_val: int = _dict_fast0_hash(key, kind)
+    hash_val: int = known_hash if kind == _KEY_HASHED else _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
     status: int = -1
     _dict_read_lock(d)
@@ -1493,16 +1599,16 @@ def _dict_get_gc0_locked(d, key, kind: int, result_slot) -> int:
     return status
 
 
-def _dict_get_default_gc0_locked(d, key, kind: int, default_slot, result_slot) -> int:
-    """Threaded GC0 ``d.get(key, default)`` for a str or tagged-int key in
-    one lookup transaction.
+def _dict_get_default_gc0_locked(d, key, kind: int, default_slot, result_slot, known_hash: int = 0) -> int:
+    """Threaded GC0 ``d.get(key, default)`` in one lookup transaction.
+    ``known_hash`` is for _KEY_HASHED.
 
     Retains the found value, or the default when the key is absent, into the
     caller's empty result owner and returns 1. Returns -1 with nothing
     published when the rooted operation must decide: an equality callback,
     an exhausted probe budget, a refused retain or an unadmitted state.
     """
-    hash_val: int = _dict_fast0_hash(key, kind)
+    hash_val: int = known_hash if kind == _KEY_HASHED else _dict_fast0_hash(key, kind)
     insert_slot = stack_alloc(8)
     status: int = -1
     _dict_read_lock(d)
@@ -1793,6 +1899,12 @@ def py_dict_get(d, key):
         return null()
     if ptr_is_null(key) != 0:
         return null()
+    return _dict_find(d, key, 0)
+
+
+def _dict_find(d, key, missing: int):
+    """The value of ``key`` (NEW), or NULL: with a KeyError when ``missing``
+    is _DICT_OP_MISSING, and without one when it is 0."""
     kind: int = _dict_fast0_key_kind(key)
     if kind != 0:
         result_slot = stack_alloc(8)
@@ -1805,8 +1917,10 @@ def py_dict_get(d, key):
         if status > 0:
             return load_ptr(result_slot, 0)
         if status == 0:
+            if missing != 0:
+                _dict_key_needed(key, null(), null())
             return null()
-    return _dict_rooted_op(d, key, null(), _DICT_OP_GET, null())
+    return _dict_rooted_op(d, key, null(), _DICT_OP_GET + missing, null())
 
 
 @c_abi_export("py_dict_get_default")
@@ -1825,16 +1939,13 @@ def py_dict_getitem(d, key):
     # d[key] subscript: like py_dict_get but raises KeyError (carrying the key)
     # when absent, so try/except can catch it. py_dict_get stays non-raising
     # for dict.get()/setdefault().
-    v = py_dict_get(d, key)
-    if ptr_is_null(v) == 0:
-        return v
-    if py_err_occurred() != 0:
+    if ptr_is_null(d) != 0 or ptr_is_null(key) != 0:
+        if py_err_occurred() == 0:
+            _dict_key_needed(key, null(), null())
         return null()
-    if ptr_is_null(d) == 0 and not _ptr_is_dict(d):
+    if not _ptr_is_dict(d):
         return py_obj_subscript(d, key)
-    exc = py_exc_new_with_value(4, key)  # PY_EXC_KEYERROR
-    py_raise_owned(exc)
-    return null()
+    return _dict_find(d, key, _DICT_OP_MISSING)
 
 
 @c_abi_export("py_dict_fromkeys")
@@ -1901,6 +2012,11 @@ def py_dict_take(d, key):
         return null()
     if ptr_is_null(key) != 0:
         return null()
+    return _dict_take_key(d, key, 0)
+
+
+def _dict_take_key(d, key, missing: int):
+    """py_dict_take, where ``missing`` is as in _dict_find."""
     kind: int = _dict_fast0_key_kind(key)
     if kind != 0:
         taken = stack_alloc(2 * C_POINTER_SIZE)
@@ -1909,8 +2025,10 @@ def py_dict_take(d, key):
             py_decref(load_ptr(taken, 0))
             return load_ptr(taken, C_POINTER_SIZE)
         if status == 0:
+            if missing != 0:
+                _dict_key_needed(key, null(), null())
             return null()
-    return _dict_rooted_op(d, key, null(), _DICT_OP_POP, null())
+    return _dict_rooted_op(d, key, null(), _DICT_OP_POP + missing, null())
 
 
 @c_abi_export("py_dict_discard")
@@ -1921,15 +2039,13 @@ def py_dict_discard(d, key, value) -> None:
 
 @c_abi_export("py_dict_pop")
 def py_dict_pop(d, key):
-    v = py_dict_take(d, key)
-    if ptr_is_null(v) == 0:
-        return v
+    if _ptr_is_dict(d) and ptr_is_null(key) == 0:
+        return _dict_take_key(d, key, _DICT_OP_MISSING)
     if py_err_occurred() != 0:
         return null()
     if _is_typed_receiver(d) != 0:
         return py_typed_method_call(d, cstr("pop"), 1, key, null())
-    exc = py_exc_new_with_value(4, key)  # PY_EXC_KEYERROR
-    py_raise_owned(exc)
+    _dict_key_needed(key, null(), null())
     return null()
 
 
@@ -1998,6 +2114,17 @@ def py_dict_del(d, key) -> int:
         return -1
     if ptr_is_null(key) != 0:
         return -1
+    return _dict_del_key(d, key, 0)
+
+
+@c_abi_export("py_dict_delitem")
+def py_dict_delitem(d, key) -> int:
+    """``del d[key]`` of a dict: 0, or -1 with the exception."""
+    return _dict_del_key(d, key, _DICT_OP_MISSING)
+
+
+def _dict_del_key(d, key, missing: int) -> int:
+    """0 when ``key`` was there, else -1, where ``missing`` is as in _dict_find."""
     kind: int = _dict_fast0_key_kind(key)
     if kind != 0:
         taken = stack_alloc(2 * C_POINTER_SIZE)
@@ -2007,10 +2134,12 @@ def py_dict_del(d, key) -> int:
             py_decref(load_ptr(taken, C_POINTER_SIZE))
             return 0
         if removed == 0:
+            if missing != 0:
+                _dict_key_needed(key, null(), null())
             return -1
     status = stack_alloc(8)
     store_i64(status, 0, 0)
-    _dict_rooted_op(d, key, null(), _DICT_OP_DELETE, status)
+    _dict_rooted_op(d, key, null(), _DICT_OP_DELETE + missing, status)
     if load_i64(status, 0) != 0:
         return 0
     return -1
@@ -2535,6 +2664,58 @@ def _dict_slot_set_bound(dict_slot, key_slot, value_slot, known_hash: int, hash_
     return status
 
 
+def _dict_hashed_slots_done(d, key, default_slot, result_slot, keep_existing: int, hash_val: int) -> int:
+    """Whether one transaction gave the value or the default to ``result_slot``."""
+    if keep_existing == _DICT_SLOT_GET_ONLY:
+        return 1 if _dict_get_default_gc0_locked(d, key, _KEY_HASHED, default_slot, result_slot, hash_val) > 0 else 0
+    return _dict_set_gc0_locked(d, key, load_ptr(default_slot, 0), _KEY_HASHED, result_slot, hash_val)
+
+
+def _dict_hashed_slots(dict_slot, key_slot, default_slot, result_slot, keep_existing: int) -> int:
+    """py_dict_get_default_slots, or py_dict_setdefault_slots, of an exact
+    dict for a key that is neither a str nor a small int.
+
+    The hash can run code of the program, which can give other values to the
+    variables that the slots are, so the operands get owners of their own
+    first. After the hash one transaction does the rest, unless code of the
+    program must compare two keys.
+    """
+    known_hash = stack_alloc(8)
+    if py_obj_plain_hash(load_ptr(key_slot, 0), known_hash) != 0:
+        if _dict_hashed_slots_done(
+                load_ptr(dict_slot, 0), load_ptr(key_slot, 0), default_slot, result_slot, keep_existing,
+                load_i64(known_hash, 0)) != 0:
+            return 0
+        return _dict_slot_set_bound(
+            dict_slot, key_slot, default_slot, 1, load_i64(known_hash, 0), keep_existing, result_slot)
+    if py_err_occurred() != 0:
+        return _dict_slot_set_bound(dict_slot, key_slot, default_slot, 0, 0, keep_existing, result_slot)
+    owned = stack_alloc(3 * C_POINTER_SIZE)
+    key = load_ptr(key_slot, 0)
+    d = load_ptr(dict_slot, 0)
+    default_value = load_ptr(default_slot, 0)
+    store_ptr(owned, 0, d)
+    store_ptr(owned, C_POINTER_SIZE, key)
+    store_ptr(owned, 2 * C_POINTER_SIZE, default_value)
+    py_incref(d)
+    py_incref(key)
+    py_incref(default_value)
+    status: int = 0
+    hash_val: int = py_obj_hash(key)
+    if py_err_occurred() != 0:
+        py_hash_key_error(key, 1)
+        status = -1
+    elif _dict_hashed_slots_done(
+            d, key, ptr_add(owned, 2 * C_POINTER_SIZE), result_slot, keep_existing, hash_val) == 0:
+        status = _dict_slot_set_bound(
+            owned, ptr_add(owned, C_POINTER_SIZE), ptr_add(owned, 2 * C_POINTER_SIZE),
+            1, hash_val, keep_existing, result_slot)
+    py_decref(default_value)
+    py_decref(key)
+    py_decref(d)
+    return status
+
+
 @c_abi_export("py_dict_get_default_slots")
 def py_dict_get_default_slots(dict_slot, key_slot, default_slot, result_slot) -> int:
     """Copy the found value/default into the caller's empty registered owner.
@@ -2566,6 +2747,8 @@ def py_dict_get_default_slots(dict_slot, key_slot, default_slot, result_slot) ->
             and load_i32(fast_dict, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT
         ):
             kind = _dict_fast0_key_kind(fast_key)
+            if kind == 0:
+                return _dict_hashed_slots(dict_slot, key_slot, default_slot, result_slot, _DICT_SLOT_GET_ONLY)
         if kind != 0 and load_i32(global_addr("pcc_gc_refcount_fast"), 0) == 0:
             if _dict_get_default_gc0_locked(fast_dict, fast_key, kind, default_slot, result_slot) > 0:
                 return 0
@@ -3102,7 +3285,9 @@ def py_dict_setdefault_slots(dict_slot, key_slot, default_slot, result_slot) -> 
         key = load_ptr(key_slot, 0)
         if _ptr_is_dict(d) and ptr_is_null(key) == 0:
             kind: int = _dict_fast0_key_kind(key)
-            if kind != 0 and _dict_set_gc0_locked(d, key, load_ptr(default_slot, 0), kind, result_slot) != 0:
+            if kind == 0:
+                return _dict_hashed_slots(dict_slot, key_slot, default_slot, result_slot, 1)
+            if _dict_set_gc0_locked(d, key, load_ptr(default_slot, 0), kind, result_slot) != 0:
                 return 0
     return _dict_slot_set_bound(dict_slot, key_slot, default_slot, 0, 0, 1, result_slot)
 

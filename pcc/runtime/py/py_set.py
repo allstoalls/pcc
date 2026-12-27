@@ -96,6 +96,8 @@ py_typed_method_run = extern(
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_hash          = extern("py_obj_hash",          (c_ptr,),                     c_int64)
+py_obj_plain_hash    = extern("py_obj_plain_hash",    (c_ptr, c_ptr),               c_int64)
+_plain_key_eq_locked = extern("pcc_plain_key_eq_locked", (c_ptr, c_ptr, c_int64),    c_int64)
 py_str_hash          = extern("py_str_hash",          (c_ptr,),                     c_int64)
 py_obj_eq            = extern("py_obj_eq",            (c_ptr, c_ptr),               c_int32)
 py_err_occurred      = extern("py_err_occurred",      (),                           c_int64)
@@ -110,6 +112,7 @@ py_exc_new           = extern("py_exc_new",           (c_int64, c_ptr),         
 py_raise             = extern("py_raise",             (c_ptr,),                     c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_gc_track          = extern("py_gc_track",          (c_ptr,),                     c_void)
 pcc_gc_store_ptr     = extern("pcc_gc_store_ptr",     (c_ptr, c_ptr, c_ptr),        c_void)
 pcc_gc_store_ptr_plan_init = extern(
@@ -343,11 +346,12 @@ def _set_plain_find(entries, capacity: int, key, hash_value: int) -> int:
             if ptr_eq(found, key) != 0:
                 return position
             if is_tagged_int(found) == 0 or is_tagged_int(key) == 0:
-                # Two different small ints are different keys. Other keys of
-                # one hash compare without a callback only as two strs.
-                if _set_scalar_key_kind(found) != 2 or _set_scalar_key_kind(key) != 2:
+                # Two different small ints are different keys. For other keys
+                # of one hash this may need a callback.
+                alike: int = _plain_key_eq_locked(found, key, 0)
+                if alike < 0:
                     return capacity
-                if py_str_eq(found, key) != 0:
+                if alike != 0:
                     return position
         perturb = _perturb_shift5(perturb)
         position = (position * 5 + perturb + 1) & mask
@@ -356,13 +360,13 @@ def _set_plain_find(entries, capacity: int, key, hash_value: int) -> int:
 
 
 def _set_scalar_gc0_locked(s, item, hash_value: int, mode: int) -> int:
-    """Contains (mode 0), remove (mode 1) or add (mode 2) of a tagged-int or
-    exact-str item in one transaction on ``s``'s table.
+    """Contains (mode 0), remove (mode 1) or add (mode 2) of an item with a
+    known hash in one transaction on ``s``'s table.
 
     Returns 1 when the item is present (remove: was, and is removed), 0 when
     it is absent or was inserted (add), and -1, with the set unchanged, when
-    the rooted operation must decide: an equal-hash entry of another type
-    needs py_obj_eq, the table is past its growth threshold, or the GC0
+    the rooted operation must decide: an equal-hash entry needs py_obj_eq
+    (_plain_key_eq_locked), the table is past its growth threshold, or the GC0
     retain does not apply. The insert retains the item inside the
     transaction; the insert that crosses the growth threshold grows the
     table after it, under the graph lock.
@@ -1030,6 +1034,18 @@ def py_set_remove(s, item) -> int:
     if _set_lookup_rooted(s, item, 1, 0, 0) != 0:
         return 0
     return -1
+
+
+@c_abi_export("py_set_remove_key")
+def py_set_remove_key(s, item) -> int:
+    """``set.remove``: 0, or -1 with the exception, for an absent item a
+    KeyError with it. The hash can drop the caller's owner of the item."""
+    py_incref(item)
+    removed: int = py_set_remove(s, item)
+    if removed < 0 and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new_with_value(4, item))  # PY_EXC_KEYERROR
+    py_decref(item)
+    return removed
 
 
 @c_abi_export("py_set_len")
@@ -2356,21 +2372,47 @@ def py_set_isdisjoint(a, b) -> int:
     return disjoint
 
 
+def _set_hashed_item(s, item, mode: int) -> int:
+    """_set_scalar_rooted, modes 0 to 2, for an item that is neither a str nor
+    a small int."""
+    known_hash = stack_alloc(8)
+    if mode != 2 and _ptr_is_set(item):
+        # A set has no hash, but it finds and removes a frozenset equal to it.
+        return _set_scalar_rooted(s, item, mode, py_frozenset_hash(item), 1)
+    if py_obj_plain_hash(item, known_hash) != 0:
+        return _set_scalar_rooted(s, item, mode, load_i64(known_hash, 0), 1)
+    # The hash is code of the program, which can drop the caller's owners.
+    py_incref(s)
+    py_incref(item)
+    answer: int = 0
+    hash_value: int = py_obj_hash(item)
+    if py_err_occurred() != 0:
+        py_hash_key_error(item, 0)
+    else:
+        answer = _set_scalar_rooted(s, item, mode, hash_value, 1)
+    py_decref(item)
+    py_decref(s)
+    return answer
+
+
 def _set_scalar_rooted(a, b, mode: int, hash_value: int, hash_known: int) -> int:
     # Raw C ABI inputs are borrowed. Register incoming slots before retaining
     # either operand: even a hash callback can collect or re-enter the receiver.
     # Modes 0..2 are contains/remove/add, 3..6 are the public legacy mutating
     # algebra ABI and mode 7 is clear (no source). One lookup authority also
     # owns all variadic/captured mutator paths.
-    # A contains, a remove or an add of a tagged int or an exact str is one
-    # transaction on the table: neither its hash nor its equality runs a
-    # callback, so no operand needs a root slot (_set_scalar_gc0_locked).
+    # With the hash known, a contains, a remove or an add is one transaction
+    # on the table, unless an equality must run a callback: no operand needs a
+    # root slot (_set_scalar_gc0_locked).
     if mode <= 2 and ptr_is_null(b) == 0 and _ptr_is_set(a):
-        kind: int = _set_scalar_key_kind(b)
-        if kind != 0:
-            if hash_known == 0:
+        if hash_known == 0:
+            kind: int = _set_scalar_key_kind(b)
+            if kind != 0:
                 hash_value = _set_scalar_hash(b, kind)
                 hash_known = 1
+            elif py_err_occurred() == 0:
+                return _set_hashed_item(a, b, mode)
+        if hash_known != 0:
             decided: int = _set_scalar_gc0_locked(a, b, hash_value, mode)
             if decided >= 0:
                 return decided

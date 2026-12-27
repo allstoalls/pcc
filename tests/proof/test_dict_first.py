@@ -42,11 +42,12 @@ from pcc.proof.runtime import Bool, Int, Nat
 def same(
     room: Bool, indices: Bool, entries: Bool, ix: Int, used: Bool, hashed: Bool,
     kind: Kind, equal: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool,
+    alike: Bool, unsure: Bool,
 ) -> Eq[
-    probe(room, indices, entries, ix, used, hashed, kind, equal, filled, tagged, text, long, empty, bytes),
-    rounds(room, indices, entries, ix, used, hashed, kind, equal, filled, tagged, text, long, empty, bytes),
+    probe(room, indices, entries, ix, used, hashed, kind, equal, filled, tagged, text, long, empty, bytes, alike, unsure),
+    rounds(room, indices, entries, ix, used, hashed, kind, equal, filled, tagged, text, long, empty, bytes, alike, unsure),
 ]:
-    return same_answer(room, indices, entries, ix, used, hashed, kind, equal, filled, tagged, text, long, empty, bytes)
+    return same_answer(room, indices, entries, ix, used, hashed, kind, equal, filled, tagged, text, long, empty, bytes, alike, unsure)
 
 
 def ends(size: Nat, i: Nat, inside: Eq[i < size, True], short: Eq[size < 8, True]) -> Or[
@@ -76,7 +77,7 @@ def test_the_proof_checks_with_the_translation():
     ("_dict_probe_fast0", "load_i64(entry, DICTENTRY_HASH_OFFSET) == hash_val", "capacity > 0"),
     # The place to insert at is unset when the key is there.
     ("_dict_probe_fast0", "store_i64(insert_slot, 0, -1)", "store_i64(insert_slot, 0, j)"),
-    # An integer finds a str with its hash only by asking.
+    # An integer finds a str with its hash only by asking, and so does an object of another type.
     ("_dict_key_is_there", "            return 0\n    if ptr_is_null(entry_key) != 0 or is_tagged_int(entry_key) != 0:",
      "            return 1\n    if ptr_is_null(entry_key) != 0 or is_tagged_int(entry_key) != 0:"),
     # Texts of other length or bytes.
@@ -94,7 +95,7 @@ def test_a_first_look_that_finds_another_key_does_not_check(tmp_path, function, 
 
 
 def test_an_unknown_condition_is_refused(tmp_path):
-    folder = runtime_with(tmp_path, "_dict_key_is_there", "if kind == 1:", "if kind == 2:")
+    folder = runtime_with(tmp_path, "_dict_key_is_there", "if kind != 2:", "if kind != 1:")
     with pytest.raises(extract_dict_first.Unsupported):
         extract_dict_first.translate(folder)
 

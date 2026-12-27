@@ -138,8 +138,13 @@ class Heap:
         if not value & 1:
             self.refs[value] -= 1
 
-    def str_eq(self, left, right):
+    def plain_key_eq(self, left, right, depth):
+        """py_dict.py's comparison without code of the program; its own test
+        is test_a_plain_key_is_compared_without_user_code."""
         assert self.locked(), "equality outside the set's transaction"
+        assert depth == 0
+        if left not in self.texts or right not in self.texts:
+            return -1
         return 1 if self.texts[left] == self.texts[right] else 0
 
     def lock(self):
@@ -201,7 +206,7 @@ def _functions(heap, names):
         "pcc_container_lock_pair": heap.table_lock_pair,
         "pcc_container_unlock_pair": heap.table_unlock_pair,
         "py_incref": heap.incref,
-        "py_str_eq": heap.str_eq,
+        "_plain_key_eq_locked": heap.plain_key_eq,
         "py_decref": heap.decref,
         "_maybe_grow": lambda s: heap.calls.append(("grow", s)),
     })

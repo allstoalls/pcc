@@ -734,6 +734,7 @@ def _runtime_signatures_part_17():
     "py_set_clear": (_VOID, [_PYOBJ], False),
     "py_set_contains": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_set_remove": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_set_remove_key": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_set_len": (_I64, [_PYOBJ], False),
     # ---- Generic object ops ---------------------------------------
     "py_obj_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),

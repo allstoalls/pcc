@@ -223,6 +223,7 @@ py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
+py_dict_delitem = extern("py_dict_delitem", (c_ptr, c_ptr), c_int64)
 py_dict_get_default_slots = extern("py_dict_get_default_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
@@ -3187,7 +3188,7 @@ def py_obj_delitem(o, k) -> int:
         py_decref(high)
         return removed
     if tag == PY_TYPE_DICT:
-        return py_dict_del(o, k)
+        return py_dict_delitem(o, k)
     if tag == PY_TYPE_MEMORYVIEW:
         return py_memoryview_setitem(o, k, null())
     if pcc_capi_is_cext_type_tag(tag) != 0:
@@ -3220,9 +3221,7 @@ def py_obj_assign_subscript(o, key, value) -> int:
 def py_obj_delete_subscript(o, key) -> int:
     status: int = py_obj_delitem(o, key)
     if status < 0 and py_err_occurred() == 0:
-        if _type_of(o) == PY_TYPE_DICT:
-            py_raise_owned(py_exc_new_with_value(4, key))
-        elif _has_sequence_slots(o) != 0 and (is_tagged_int(key) != 0 or _type_of(key) == PY_TYPE_INT
+        if _has_sequence_slots(o) != 0 and (is_tagged_int(key) != 0 or _type_of(key) == PY_TYPE_INT
                                              or _type_of(key) == PY_TYPE_BOOL):
             py_raise_type_named_error(cstr("'"), o, cstr("' object doesn't support item deletion"))
         else:

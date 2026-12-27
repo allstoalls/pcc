@@ -27,7 +27,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import types
 
 import pytest
 
@@ -94,7 +93,7 @@ class Heap:
 
     def probe(self, d, key, kind, hash_value, insert_slot, raw_length):
         assert raw_length == 0, "object-key probes must not pass raw byte lengths"
-        assert kind in (1, 2), "object-key transaction must not use raw-byte mode"
+        assert kind in (1, 2, 4), "object-key transaction must not use raw-byte mode"
         assert self.locked(), "probe outside the dict's transaction"
         self.store(insert_slot, 0, -1)
         if self.needs_eq:
@@ -186,12 +185,11 @@ def _functions(heap, names):
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id == "_DICT_CLASS_NAMESPACE_FLAG"):
-            namespace["_DICT_CLASS_NAMESPACE_FLAG"] = ast.literal_eval(node.value)
-    code = compile(ast.Module(nodes, type_ignores=[]), str(DICT_SOURCE), "exec")
-    for const in code.co_consts:
-        if isinstance(const, types.CodeType):
-            namespace[const.co_name] = types.FunctionType(const, namespace)
+                and node.targets[0].id in ("_DICT_CLASS_NAMESPACE_FLAG", "_KEY_HASHED")):
+            namespace[node.targets[0].id] = ast.literal_eval(node.value)
+    for node in nodes:
+        node.decorator_list = []
+    exec(compile(ast.Module(nodes, type_ignores=[]), str(DICT_SOURCE), "exec"), namespace)
     return namespace
 
 

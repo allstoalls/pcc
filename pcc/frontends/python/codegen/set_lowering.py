@@ -482,28 +482,10 @@ class SetLoweringMixin:
         if name == "add":
             self.builder.call(self.runtime["py_set_add"], [recv, item])
         else:
-            removed = self.builder.call(self.runtime["py_set_remove"], [recv, item],
-                                        name=self._fresh("set.remove"))
-            if name == "remove":
-                # Preserve a hash/equality failure. Only absence without a
-                # pending exception creates KeyError, carrying the actual key.
-                pending = self.builder.call(self.runtime["py_err_occurred"], [])
-                missing = self.builder.and_(
-                    self.builder.icmp_signed("<", removed, ir.Constant(_I64, 0)),
-                    self.builder.icmp_signed("==", pending, ir.Constant(_I64, 0)),
-                )
-                miss_bb = self.current_function.append_basic_block(self._fresh("set.remove.miss"))
-                end_bb = self.current_function.append_basic_block(self._fresh("set.remove.end"))
-                self.builder.cbranch(missing, miss_bb, end_bb)
-                self.builder.position_at_end(miss_bb)
-                key = self.builder.call(self.runtime["pcc_gc_load_ptr"],
-                    [ir.Constant(_CSTR, None), self._as_gc_ptr(item_root)])
-                exc = self.builder.call(self.runtime["py_exc_new_with_value"],
-                    [ir.Constant(_I64, 4), key], name=self._fresh("set.remove.exc"))
-                self.builder.call(self.runtime["py_raise"], [exc])
-                self._gc_release(exc)
-                self.builder.branch(end_bb)
-                self.builder.position_at_end(end_bb)
+            # Only a remove raises KeyError for an absent item.
+            removing = "py_set_remove_key" if name == "remove" else "py_set_remove"
+            self.builder.call(self.runtime[removing], [recv, item],
+                              name=self._fresh("set.remove"))
         # Reload through the rooted slots before releasing: a hash/equality
         # callback may collect, move objects or replace their original binding.
         self._release_rooted_pcc_lifetimes(

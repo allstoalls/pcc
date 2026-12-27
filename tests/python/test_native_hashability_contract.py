@@ -58,17 +58,24 @@ def test_hash_runtime_mirrors_reject_mutable_builtins_and_guard_callers():
         before, after = body.split("_set_scalar_hash(")
         assert "kind: int = _set_scalar_key_kind(" in before or "kind = _set_scalar_key_kind(" in before
         assert admitted in before.rsplit("_set_scalar_key_kind(", 1)[1] and after.split(")")[0].endswith(", kind")
-    for source, expected in ((dict_py.replace(fast0, ""), 2), (set_py.replace(scalar, ""), 3)):
+    # The other hashes run no code of the program and raise nothing.
+    plain = "def py_obj_plain_hash(" + compare_py.split("def py_obj_plain_hash(", 1)[1].split("\n\n\n", 1)[0]
+    assert not any("PY_TYPE_" + name in plain for name in ("LIST", "DICT", "SET", "BYTEARRAY"))
+    for source, expected in ((dict_py.replace(fast0, ""), 3), (set_py.replace(scalar, ""), 4)):
         sites = [match.start() for match in re.finditer(r"py_obj_hash\(", source)]
         assert len(sites) == expected
         for site in sites:
             following = "\n".join(source[site:].splitlines()[:6])
             assert "py_err_occurred()" in following, following
 
+    # d.get(key, default) gives no default after an error, and an operation
+    # that ran code of the program makes no KeyError of one.
     assert dict_py.count(
         "if ptr_is_null(v) == 0:\n        return v\n"
         "    if py_err_occurred() != 0:\n        return null()"
-    ) == 3
+    ) == 1
+    operation = dict_py.split("def _dict_rooted_op(", 1)[1].split("\n\n\n", 1)[0]
+    assert "if needed != 0 and py_err_occurred() == 0:\n        _dict_key_needed(" in operation.split("py_obj_hash(key)", 1)[1]
 
 
 def test_mutable_builtin_hash_failures_match_cpython_without_mutation(

@@ -42,6 +42,11 @@ ATOMS = {
     "kind != 3": "(not name(kind))",
     "kind == 3": "name(kind)",
     "kind == 1": "number(kind)",
+    "kind != 2": "(not string(kind))",
+    "kind == _KEY_HASHED": "other(kind)",
+    # _dict_plain_key_eq_locked: 1, 0, or -1 where only code of the program can tell.
+    "alike > 0": "alike",
+    "alike < 0": "unsure",
     "ptr_eq(entry_key, key) != 0": "same",
     "ptr_is_null(entry_key) == 0": "filled",
     "ptr_is_null(entry_key) != 0": "(not filled)",
@@ -75,7 +80,7 @@ NAMES = {
     "entry_key = load_ptr(entries, entry_off + DICTENTRY_KEY_OFFSET)", "entry_tagged: int = is_tagged_int(entry_key)",
     "text = key", "length: int = raw_length", "la: int = load_i64(a, PYSTROBJECT_BYTE_LEN_OFFSET)",
     "lb: int = load_i64(b, PYSTROBJECT_BYTE_LEN_OFFSET)", "da = ptr_add(a, PYSTROBJECT_DATA_OFFSET)", "db = ptr_add(b, PYSTROBJECT_DATA_OFFSET)",
-    "first_tombstone = j",
+    "first_tombstone = j", "alike: int = _dict_plain_key_eq_locked(entry_key, key, 0)",
 }
 #: The text of a str key where it is not given as bytes.
 OF_A_STR = "if kind != 3:\n    text = ptr_add(key, PYSTROBJECT_DATA_OFFSET)\n    length = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)"
@@ -198,9 +203,10 @@ EQUAL = "same: Bool, filled: Bool, long: Bool, empty: Bool, bytes: Bool"
 KEY = "kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool"
 PARAMETERS = (
     "room: Bool, indices: Bool, entries: Bool, ix: Int, used: Bool, hashed: Bool,"
-    " kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool"
+    " kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool,"
+    " alike: Bool, unsure: Bool"
 )
-ARGUMENTS = "room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes"
+ARGUMENTS = "room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes, alike, unsure"
 HEADER = '''"""How a dict looks for a key, translated from the runtime's source.
 
 Written by ``python -m pcc.proof.extract_dict_first``. Do not edit: change the
@@ -209,7 +215,8 @@ dict has its tables, ``ix`` is what the index has at the first place, ``used``
 and ``hashed`` that this is an entry and has the hash of the key. The entry's
 key is the ``same`` object, is ``filled`` (not NULL), ``tagged`` or a ``text``;
 ``long``, ``empty`` and ``bytes`` compare the two texts: equal length, length 0,
-equal bytes.
+equal bytes. For a key of another type the dict's own comparison finds the two
+``alike``, or is ``unsure``.
 """
 from __future__ import annotations
 
@@ -220,7 +227,7 @@ from pcc.proof.runtime import Bool, Data, Int, negsuc, nonneg
 
 
 class Kind(Data):
-    """What is looked for: ``kind`` 1, 2 and 3."""
+    """What is looked for: ``kind`` 1, 2, 3 and 4."""
 
 
 @dataclass(frozen=True)
@@ -236,6 +243,11 @@ class Text(Kind):
 @dataclass(frozen=True)
 class Name(Kind):
     """The bytes of a str that need not exist as an object."""
+
+
+@dataclass(frozen=True)
+class Other(Kind):
+    """An object of another type, whose hash the caller has."""
 
 
 class Found(Data):
@@ -292,6 +304,22 @@ def number(kind: Kind) -> Bool:
 def name(kind: Kind) -> Bool:
     match kind:
         case Name():
+            return True
+        case _:
+            return False
+
+
+def string(kind: Kind) -> Bool:
+    match kind:
+        case Text():
+            return True
+        case _:
+            return False
+
+
+def other(kind: Kind) -> Bool:
+    match kind:
+        case Other():
             return True
         case _:
             return False
