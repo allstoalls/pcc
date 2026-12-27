@@ -9,6 +9,7 @@ from tests.python.test_gc_primary_side_index_proof_native import SOURCE
 POOL_CHECK = r'''
 extern int64_t pcc_gc_materialize_one(PyObject *);
 extern int64_t pcc_gc_tracked_node_pool_cached_count(void);
+extern void pcc_gc_tracked_node_pool_drain(void);
 extern int64_t pcc_gc_tracked_shard_index(PyObject *);
 extern void *pcc_gc_tracked_shard_address(int64_t);
 extern void *py_gc_head;
@@ -21,11 +22,11 @@ static int check_pooled_duplicate(PyObject *obj, void *existing, void *side) {
     void *next = *(void **)((char *)existing + 32);
     int64_t tracked = py_gc_get_count(0);
     int64_t total = pcc_gc_tracked_node_pool_cached_count();
-    /* If the real pool is initially empty, a legitimate duplicate creates
-       and recycles a private node. Never manufacture or clear a pool. */
+    /* A duplicate with an empty pool creates and recycles a private node. */
     if (!total) {
         if (pcc_gc_materialize_one(obj) != 0) return 0;
         total = pcc_gc_tracked_node_pool_cached_count();
+        if (total != 1) return 0;
     }
     if (total <= 0 || total > 4096) return 0;
     int32_t counts[32];
@@ -72,12 +73,21 @@ static int check_pooled_duplicate(PyObject *obj, void *existing, void *side) {
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
-def test_real_duplicate_recycles_private_pooled_node(tmp_path, pcc_runtime_archive):
+@pytest.mark.parametrize("drain", [False, True], ids=["original", "empty"])
+def test_real_duplicate_recycles_private_pooled_node(tmp_path, pcc_runtime_archive, drain):
     entry = "static PyObject *entry("
     release = "\nrelease_view:"
     assert SOURCE.count(entry) == SOURCE.count(release) == 1
+    setup = """
+    /* Drain the private spare nodes, never the indexed live nodes. The
+       first duplicate must allocate and recycle, the second can borrow. */
+    pcc_gc_tracked_node_pool_drain();
+    if (pcc_gc_tracked_node_pool_cached_count() != 0) {
+        status = 23; goto release_view;
+    }
+""" if drain else ""
     program = SOURCE.replace(entry, POOL_CHECK + "\n" + entry).replace(
-        release, """
+        release, setup + """
     if (!check_pooled_duplicate(roots[1], first, first_side) ||
         !check_pooled_duplicate(roots[2], second, second_side)) {
         status = 24; goto release_view;

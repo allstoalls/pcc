@@ -1,17 +1,60 @@
 """Conservation of a selected pooled node through duplicate materialization."""
 from __future__ import annotations
 
-from pcc.proof.arithmetic import monus_back, nat_eq_refl
+from pcc.proof.arithmetic import monus_back, nat_eq_refl, nat_eq_true
 from pcc.proof.division import mod_less
 from pcc.proof.prelude import Eq, Refl, monus, trans
-from pcc.proof.runtime import Nat, linear, rewrite, nonneg
+from pcc.proof.runtime import Bool, Nat, impossible, linear, nonneg, rewrite
 from pcc.proof.tracked_pool_duplicate_source import (
-    duplicate_count, duplicate_head, duplicate_total, recycled_next, probe_shard,
+    duplicate_count, duplicate_head, duplicate_total, recycled_next, probe_shard, skip_scan,
 )
 from pcc.proof.materialized_node import sharded, side_after_shard
 from pcc.proof.memory import At, Done, Link, Memory, cell
 from pcc.proof.primary_side_index import duplicate_preserves_node
 from pcc.proof.primary_side_index_source import actual_side_insert
+
+
+def pooled(lengths: list[Nat]) -> Nat:
+    match lengths:
+        case []:
+            return 0
+        case [count, *rest]:
+            return count + pooled(rest)
+
+
+def has_donor(lengths: list[Nat]) -> Bool:
+    match lengths:
+        case []:
+            return False
+        case [count, *rest]:
+            return 0 < count or has_donor(rest)
+
+
+def empty_scan(lengths: list[Nat], zero: Eq[pooled(lengths), 0]) -> Eq[has_donor(lengths), False]:
+    match lengths:
+        case []:
+            return Refl()
+        case [count, *rest]:
+            head: Eq[count, 0] = linear(zero)
+            tail: Eq[pooled(rest), 0] = linear(zero)
+            return rewrite(head, empty_scan(rest, tail))
+
+
+def merged_skip_has_no_donor(lengths: list[Nat],
+        skip: Eq[skip_scan(True, pooled(lengths)), True]) -> Eq[has_donor(lengths), False]:
+    return empty_scan(lengths, nat_eq_true(pooled(lengths), 0, skip))
+
+
+def local_probe_preserved(total: Nat) -> Eq[skip_scan(False, total), False]:
+    return Refl()
+
+
+def occupied_scan_preserved(total: Nat, positive: Eq[0 < total, True]) -> Eq[skip_scan(True, total), False]:
+    match total:
+        case 0:
+            return impossible(positive)
+        case _:
+            return Refl()
 
 
 def bounded_probe(index: Nat,probe: Nat) -> Eq[probe_shard(index,probe)<32,True]:

@@ -16,6 +16,10 @@ def test_pool_projection_is_current():
 
 
 @pytest.mark.parametrize(("old", "new"), [
+    ("if merged != 0 and atomic_load_i32(", "if merged == 0 and atomic_load_i32("),
+    (') == 0:\n        return malloc(_NODE_BYTES)', ') <= 1:\n        return malloc(_NODE_BYTES)'),
+    ('"pcc_gc_tracked_node_pool_count"), 0, "acquire"', '"pcc_gc_tracked_node_pool_count"), 0, "relaxed"'),
+    ('return malloc(_NODE_BYTES)', 'return malloc(_NODE_BYTES + 1)'),
     ("(index + probe) & (_SHARD_COUNT - 1)", "index & (_SHARD_COUNT - 1)"),
     ("load_i32(shard, _SHARD_POOL_COUNT) - 1", "load_i32(shard, _SHARD_POOL_COUNT) + 1"),
     ("store_i32(node, _NODE_SHARD, shard)", "store_i32(node, _NODE_SHARD, 0)"),
@@ -42,6 +46,19 @@ def test_pool_kernel_and_independent_certificate(tmp_path):
                              text=True, timeout=90)
         assert run.returncode == 0, (run.stdout, run.stderr)
     assert certificate.stat().st_size > 0
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("Eq[has_donor(lengths), False]:\n    return empty_scan", "Eq[has_donor(lengths), True]:\n    return empty_scan"),
+    ("Eq[skip_scan(False, total), False]", "Eq[skip_scan(False, total), True]"),
+])
+def test_false_empty_pool_claim_rejected(old, new):
+    source = (PROOF / "tracked_pool_duplicate.py").read_text()
+    assert source.count(old) == 1
+    with pytest.raises(CheckError) as error:
+        Session()._check_source("<false pool shortcut>", "pcc.proof.tracked_pool_duplicate",
+                                source.replace(old, new))
+    assert error.value.path == "<false pool shortcut>"
 
 
 def test_false_donor_count_preservation_rejected():

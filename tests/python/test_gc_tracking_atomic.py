@@ -229,6 +229,41 @@ class TrackingState:
             assert self.events[0] == "lock" and self.events[-1] == "unlock"
 
 
+@pytest.mark.parametrize("allocation", [True, False])
+@pytest.mark.parametrize("owner", [True, False])
+def test_empty_pool_avoids_shard_reads_only_for_the_table_owner(owner, allocation):
+    state = TrackingState(0, "pin", owner=owner, allocation=allocation)
+    seen = []
+
+    def shard(index):
+        seen.append(index)
+        return state.shard_address(index)
+
+    state.namespace["_tracked_shard_address"] = shard
+    taken = state.namespace["_tracked_node_pool_take"](state.shard_index, int(owner))
+    assert taken is (state.node if allocation else None)
+    assert state.events == ["allocate"]
+    assert seen == ([] if owner else [state.shard_index])
+    assert state.globals["pcc_gc_tracked_node_pool_count"][0] == 0
+
+
+def test_merged_pool_finds_the_last_donor_before_allocating_again():
+    state = TrackingState(0, "pin", owner=True)
+    donor = (state.shard_index - 1) % state.layout["_SHARD_COUNT"]
+    state.node[state.layout["_NODE_SHARD"]] = donor
+    state.namespace["_tracked_node_recycle"](state.node)
+    take = state.namespace["_tracked_node_pool_take"]
+    assert state.globals["pcc_gc_tracked_node_pool_count"][0] == 1
+    assert take(state.shard_index, 1) is state.node
+    assert not state.events
+    assert state.globals["pcc_gc_tracked_node_pool_count"][0] == 0
+    assert state.shard_address(donor)[state.layout["_SHARD_POOL"]] is None
+    state.allocation = False
+    state.namespace["_tracked_shard_address"] = lambda index: pytest.fail("empty shard read")
+    assert take(state.shard_index, 1) is None
+    assert state.events == ["allocate"]
+
+
 @pytest.mark.parametrize("update", UPDATES)
 @pytest.mark.parametrize("inserted", [1, 0])
 @pytest.mark.parametrize("owner", [False, True])

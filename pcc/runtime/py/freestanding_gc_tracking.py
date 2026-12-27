@@ -296,6 +296,12 @@ def _tracked_node_pool_take(index: i64, merged: i64) -> c_ptr:
     shard lock, so it takes from the first non-empty pool from ``index``
     on instead of lock and unlock moving every pooled node between the
     shards and one merged list."""
+    # Holding every shard excludes an in-flight reservation or drain.
+    # A zero budget then rules out every donor in the merged scan.
+    if merged != 0 and atomic_load_i32(
+        global_addr("pcc_gc_tracked_node_pool_count"), 0, "acquire"
+    ) == 0:
+        return malloc(_NODE_BYTES)
     probe: i64 = 0
     while probe < _SHARD_COUNT:
         shard = _tracked_shard_address((index + probe) & (_SHARD_COUNT - 1))
