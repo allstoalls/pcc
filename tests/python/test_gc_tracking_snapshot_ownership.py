@@ -486,3 +486,54 @@ def test_failed_widening_preserves_outer_young_view_and_can_retry():
     assert set(rt.index) == {young, other, large}
     rt.ns['pcc_gc_tracked_dematerialize'](1)
     rt.leave()
+
+
+def test_failed_widening_preserves_multi_node_suffix_flags_and_log_state():
+    rt = SnapshotRuntime()
+    young = 131072
+    outer_objects = [rt.object(flags=64 | young), rt.object(flags=32 | young)]
+    prefix_objects = [rt.object(flags=128), rt.object(flags=256)]
+    missing = rt.object(large=True, flags=512)
+    all_objects = outer_objects + prefix_objects + [missing]
+    # This fixture models the already-established young view and a nonzero
+    # log-loss state. It injects a modeled index failure, not native OOM.
+    rt.global_set('pcc_gc_tracking_young_bit', young)
+    rt.global_set('pcc_gc_young_log_lost', 1)
+    rt.enter()
+    rt.global_set('pcc_gc_tracking_materialized', 1)
+    rt.global_set('pcc_gc_tracking_young_view', 1)
+    for obj in outer_objects:
+        assert rt.ns['_materialize_one'](obj) == 1
+    outer = rt.members()
+    head = rt.global_get('py_gc_head')
+    following = rt.load(head, 32)
+    assert following and rt.load(following, 32) == 0
+    flags = [rt.load(obj, 12) for obj in all_objects]
+    tracked = rt.global_get('py_gc_tracked_count')
+    attempts = []
+    original_insert = rt.ns['py_gc_index_insert']
+
+    def check_insert(obj, node):
+        attempts.append(obj)
+        return original_insert(obj, node)
+    rt.ns['py_gc_index_insert'] = check_insert
+    # Two overlapping entries, two successful prepends, then the failure.
+    rt.fail_insert = rt.insert_calls + 5
+    assert rt.ns['pcc_gc_tracked_materialize']() == -1
+    assert attempts == all_objects
+    assert rt.members() == outer
+    assert rt.global_get('py_gc_head') == head
+    assert rt.load(head, 24) == 0 and rt.load(head, 32) == following
+    assert rt.load(following, 24) == head and rt.load(following, 32) == 0
+    assert rt.global_get('pcc_gc_tracking_materialized') == 1
+    assert rt.global_get('pcc_gc_tracking_young_view') == 1
+    assert rt.global_get('pcc_gc_young_log_lost') == 1
+    assert [rt.load(obj, 12) for obj in all_objects] == flags
+    assert rt.global_get('py_gc_tracked_count') == tracked
+    rt.fail_insert = 0
+    assert rt.ns['pcc_gc_tracked_materialize']() == 3
+    assert all(rt.index[obj] == outer[obj] for obj in outer_objects)
+    assert set(rt.members()) == set(all_objects)
+    rt.ns['pcc_gc_tracked_dematerialize'](1)
+    rt.leave()
+    rt.drain_pool()
