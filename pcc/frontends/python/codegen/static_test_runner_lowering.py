@@ -5,6 +5,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.decorator_lowering import names_another_module
 from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
@@ -281,6 +282,7 @@ class StaticTestRunnerLoweringMixin:
             and func.name == "main"
             and isinstance(func.obj, Name)
             and func.obj.ident == "pytest"
+            and not names_another_module("pytest.main", self.ast_module.body)
         )
 
     def _pytest_discovered_funcdefs(self) -> tuple[FuncDef, ...]:

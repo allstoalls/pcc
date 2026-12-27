@@ -276,7 +276,7 @@ def _hoist_module_scope_names(body):
     return tuple(names), import_names, collect_scope_bindings(body)
 
 
-def _hoist_executable_decorators(fd, scope_names, module_names, import_names):
+def _hoist_executable_decorators(fd, scope_names, module_names, import_names, module_body):
     """The decorators a nested def applies where its definition executes.
 
     Python applies every decorator to the new function object when the def
@@ -296,7 +296,7 @@ def _hoist_executable_decorators(fd, scope_names, module_names, import_names):
             name_in(module_names, root) and not name_in(import_names, root)
         ):
             return False
-        return lowered_at_declaration(name)
+        return lowered_at_declaration(name, module_body)
 
     decorators = tuple(getattr(fd, "decorators", ()))
     index = 0
@@ -1744,7 +1744,7 @@ class _HoistLoweringPass:
                     # unblock solo-compile on the affected files.
                     binds_cell = function_binds_cell(st)
                     executable_decorators = _hoist_executable_decorators(
-                        st, scope_names, module_scope_names_base, module_import_names,
+                        st, scope_names, module_scope_names_base, module_import_names, ast_module.body,
                     )
                     needs_binding = (
                         binds_cell

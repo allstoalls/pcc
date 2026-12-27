@@ -348,7 +348,7 @@ def build_closed_world_context(
                 name = decorator_name(decorator)
                 if name in ("contextmanager", "contextlib.contextmanager"):
                     continue
-                if not name or not lowered_at_declaration(name):
+                if not name or not lowered_at_declaration(name, ast_body):
                     return True
             return False
 

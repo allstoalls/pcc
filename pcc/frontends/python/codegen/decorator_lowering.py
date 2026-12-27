@@ -50,20 +50,38 @@ C_ABI_EXPORT_DECORATORS = frozenset(
 )
 
 
-def lowered_at_declaration(name: str) -> bool:
+def names_another_module(name: str, body) -> bool:
+    """Whether the module ``body`` imports the no-op decorator ``name`` from
+    elsewhere, as ``import my_pytest as pytest`` does.
+
+    Such a name is an ordinary decorator, which runs.
+    """
+    root = name.split(".", 1)[0]
+    if root == name and name not in ("fixture", "parametrize"):
+        return False
+    origin = module_import_origins(body).get(root)
+    if origin is None:
+        return False
+    if root == name:
+        return origin[0] not in ("pytest", "pcc.test_runner")
+    return origin[0] != root or origin[1] != ""
+
+
+def lowered_at_declaration(name: str, body) -> bool:
     """Whether function declaration lowers an imported or builtin decorator.
 
-    ``name`` is its dotted spelling. These are the C-ABI exports, pcc's
-    continuation factory and transparent-call marker, and the names
-    _decorator_is_noop_whitelist compiles as no-ops. Hoisting applies every
-    other decorator of a nested def where the def executes.
+    ``name`` is its dotted spelling in a module with the statements ``body``.
+    These are the C-ABI exports, pcc's continuation factory and
+    transparent-call marker, and the names _decorator_is_noop_whitelist
+    compiles as no-ops. Hoisting applies every other decorator of a nested def
+    where the def executes.
     """
     return (
         name in C_ABI_EXPORT_DECORATORS
         or name.endswith("continuation_factory")
         or name.endswith("transparent_call")
-        or name in _NOOP_DECORATOR_QUALIFIED
-        or ("." not in name and name in _NOOP_DECORATOR_BARE)
+        or ((name in _NOOP_DECORATOR_QUALIFIED or name in _NOOP_DECORATOR_BARE)
+            and not names_another_module(name, body))
     )
 
 
@@ -216,9 +234,8 @@ class DecoratorLoweringMixin:
             return (not self._native_export_module_in_program("contextlib")
                     and "contextlib" not in getattr(self, "_sibling_module_inits", ())
                     and self._decorator_root_name(dec) not in self.functions)
-        if qn in _NOOP_DECORATOR_QUALIFIED:
-            return True
-        if "." not in qn and qn in _NOOP_DECORATOR_BARE and qn not in self.functions:
+        if (qn in _NOOP_DECORATOR_QUALIFIED or qn in _NOOP_DECORATOR_BARE and qn not in self.functions) and (
+                not names_another_module(qn, self.ast_module.body)):
             return True
         return self._decorator_returns_its_argument(dec)
 
