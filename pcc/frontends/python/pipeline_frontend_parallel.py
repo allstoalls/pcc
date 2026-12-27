@@ -731,6 +731,24 @@ def build_shared_exports(
     for source, name in zip(src_paths, module_names):
         if name != entry_module and library_source(str(source)):
             library_modules.add(name)
+    # The source texts already identify readers of replaced builtins.
+    # Use that meaning for the first lift and for its cache lookup. A
+    # different module can add or remove a writer without changing the reader.
+    readers = {}
+    if ast_dir:
+        try:
+            readers = add_readers(
+                {}, _own_sources(src_paths, module_names, library_modules), "gettext" in library_modules,
+            )
+        except (OSError, UnicodeError):
+            # Let the workers report source errors in their usual order.
+            readers = None
+        if readers:
+            write_replaced_definitions(ast_dir, readers)
+            if kept_exports is not None:
+                for index, name in enumerate(module_names):
+                    if name in readers:
+                        kept_exports.replace_definitions(index, readers[name])
     oversized_modules = set()
     for chunk in chunks[:oversized_chunk_count]:
         oversized_modules.update(chunk)
@@ -839,17 +857,25 @@ def build_shared_exports(
     # modules that have them are lifted again, with variables instead.
     replaced = {}
     if ast_dir:
-        replaced = add_readers(
-            _replaced_by_other_modules(program_results, library_modules),
-            _own_sources(src_paths, module_names, library_modules), "gettext" in library_modules)
+        replaced = _replaced_by_other_modules(program_results, library_modules)
+        if readers is None:
+            replaced = add_readers(
+                replaced, _own_sources(src_paths, module_names, library_modules), "gettext" in library_modules,
+            )
     if replaced:
-        write_replaced_definitions(ast_dir, replaced)
+        # A second lift needs both sets of names, including the builtin
+        # reads of other members of the same batch. Only newly discovered
+        # assignments require another worker.
+        combined = dict(readers or {})
+        for name, definitions in replaced.items():
+            combined[name] = list(definitions) + combined.get(name, [])
+        write_replaced_definitions(ast_dir, combined)
         again = []
         if kept_exports is not None:
             for index in sorted(result_by_module):
                 if module_names[index] not in replaced:
                     continue
-                kept_exports.replace_definitions(index, replaced[module_names[index]])
+                kept_exports.replace_definitions(index, combined[module_names[index]])
                 result_path = _restore_kept_export(kept_exports, export_dir, tmp, index)
                 if result_path:
                     result_by_module[index] = result_path
