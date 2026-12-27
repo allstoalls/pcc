@@ -79,6 +79,34 @@ def _body(text, name):
     return match[1]
 
 
+@pytest.mark.parametrize("target,model", (
+    ("x86_64-pc-windows-msvc", "__LLP64__"),
+    ("x86_64-unknown-linux-gnu", "__LP64__"),
+    ("aarch64-unknown-linux-gnu", "__LP64__"),
+    ("arm64-apple-darwin", "__LP64__"),
+))
+def test_original_c_testsuite_data_model_branch_uses_real_target(target, model):
+    from pathlib import Path
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from tests.c_testsuite_cases import case_config
+
+    case = Path(__file__).resolve().parents[2] / "projects/c-testsuite/00212.c"
+    source = case.read_text()
+    config = case_config(case, target_triple=target)
+    macro = "-D__LLP64__=1"
+    assert (macro in config.native_cflags) == (macro in config.cpp_args) == ("windows" in target)
+    projected = preprocess(source, cpp_args=config.cpp_args, target_triple=target)
+    assert '"KO ' + model + r'\n"' in projected
+    assert "KO no __*LP*__ defined." not in projected
+    assert '"Ok' in projected
+    evaluator = CEvaluator(target_triple=target, backend="self")
+    units = evaluator.compile_translation_units(
+        [TranslationUnit(case.name, str(case), source)], cpp_args=config.cpp_args,
+        use_system_cpp=False, use_compile_cache=False)
+    assert emit_owned_object(units[0][1], target)
+
+
 @pytest.mark.parametrize("target,long_size,wchar_size,format_name,ld_size,ld_align", TARGETS)
 def test_target_scalar_facts_agree_with_codegen_and_ssa(target, long_size, wchar_size, format_name, ld_size, ld_align):
     codegen = CCodeGenerator()

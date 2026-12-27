@@ -66,7 +66,7 @@ def _read_case_tags(case_path: Path) -> list[str]:
 C89_MAIN_WITHOUT_RETURN = frozenset(("00206.c", "00212.c"))
 
 
-def case_config(case_path: Path) -> CTestsuiteCaseConfig:
+def case_config(case_path: Path, *, target_triple: str | None = None) -> CTestsuiteCaseConfig:
     tags = set(_read_case_tags(case_path))
     native_cflags: list[str] = []
     cpp_args: list[str] = []
@@ -80,6 +80,18 @@ def case_config(case_path: Path) -> CTestsuiteCaseConfig:
     elif "c89" in tags:
         native_cflags.append("-std=c99" if case_path.name in C89_MAIN_WITHOUT_RETURN else "-std=c89")
         cpp_args.append("-std=c89")
+
+    if case_path.name == "00212.c":
+        # The original test checks actual widths inside named data-model
+        # branches. Clang/MSVC targets need not predefine __LLP64__; the
+        # unconfigured Windows reference itself selects the "no model" arm.
+        # Select the real LLP64 branch for this witness only, on both compilers.
+        if target_triple is None:
+            from pcc.frontends.python.pipeline_targets import host_target_triple
+            target_triple = host_target_triple()
+        if target_triple.startswith("x86_64-") and "windows" in target_triple:
+            native_cflags.append("-D__LLP64__=1")
+            cpp_args.append("-D__LLP64__=1")
 
     return CTestsuiteCaseConfig(
         native_cflags=tuple(native_cflags),
