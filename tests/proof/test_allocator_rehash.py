@@ -41,7 +41,7 @@ def test_changed_growth_rejected(tmp_path,old,new):
         extract.translate(changed)
 
 
-@pytest.mark.parametrize("proof_name", ["allocator_rehash.py", "allocator_rehash_induction.py"])
+@pytest.mark.parametrize("proof_name", ["allocator_rehash.py", "allocator_rehash_induction.py", "allocator_rehash_deterministic.py"])
 def test_rehash_kernel_and_independent_certificate(tmp_path,proof_name):
     cert=tmp_path/"rehash.cert"
     for args in (["-m","pcc.proof","export",str(cert),str(PROOF/proof_name)],
@@ -110,6 +110,40 @@ def test_false_physical_fold_claim_rejected(theorem,old,new):
     with pytest.raises(CheckError) as error:
         Session()._check_source("<false physical fold>", "pcc.proof.allocator_rehash_induction",changed)
     assert error.value.path=="<false physical fold>"
+
+
+def test_deterministic_physical_schedule_matches_ordered_probe():
+    from pcc.proof.allocator_rehash_deterministic import destinations
+    from pcc.proof.allocator_probe_roster_source import roster_from
+
+    keys = (0, 9, 1, 17, 0, 12)
+    home = lambda i: 7 if i in (1, 3) else 0
+    predicted = [0] * 8
+    expected = {}
+    for i, key in enumerate(keys):
+        if not source.live(key):
+            continue
+        result = probe(roster_from(3, home(i), 0, 8), predicted.__getitem__, key, Nothing())
+        assert isinstance(result, Vacancy)
+        assert 0 <= result.index < len(predicted)
+        assert predicted[result.index] == 0
+        predicted[result.index] = key
+        expected[i] = result.index
+    # 7 and 0 exercise wraparound; the retired and empty rows never write.
+    assert expected == {1: 7, 3: 0, 5: 1}
+    for i, slot in expected.items():
+        assert destinations(len(keys), keys.__getitem__, 3, home, i) == slot
+        assert destinations(i + 1, keys.__getitem__, 3, home, i) == slot
+
+
+def test_false_deterministic_occupancy_rejected():
+    text=(PROOF/"allocator_rehash_deterministic.py").read_text()
+    old="actual_count(physical_rows(n),keys,0)]:"
+    assert text.count(old)==1
+    with pytest.raises(CheckError) as error:
+        Session()._check_source("<false deterministic occupancy>", "pcc.proof.allocator_rehash_deterministic",
+            text.replace(old,old[:-2]+"+1]:"))
+    assert error.value.path=="<false deterministic occupancy>"
 
 
 @pytest.mark.parametrize("requested", [257,512,513])
