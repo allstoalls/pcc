@@ -187,8 +187,8 @@ class NameLoweringMixin:
         symbol = ".pcc.module.attr.site." + module_name + "." + attr_name
         cell = self.module.globals.get(symbol)
         if cell is None:
-            # Internal, without an initializer: two zero words.
-            cell = ir.GlobalVariable(self.module, ir.ArrayType(_I64, 2), name=symbol)
+            # Internal, without an initializer: three zero words.
+            cell = ir.GlobalVariable(self.module, ir.ArrayType(_I64, 3), name=symbol)
             cell.linkage = "internal"
         return self.builder.call(
             self.runtime["py_module_attr_get_site"],

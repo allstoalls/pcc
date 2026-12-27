@@ -9618,12 +9618,16 @@ def _isinstance_known(o, cls) -> int:
     count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
+    hooks: int = 0
     while index < count:
-        if ptr_eq(pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE)), cls) != 0:
+        owner = pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_eq(owner, cls) != 0:
             return 1
+        hooks = hooks | load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET)
         index = index + 1
-    # The object may claim another class.
-    return 0 if load_i32(global_addr("pcc_class_answers_class"), 0) == 0 else -1
+    # A class that answers for ``__class__`` (py_class.py, _ANSWERS_CLASS) may
+    # claim another one.
+    return 0 if (hooks & 128) == 0 else -1
 
 
 def _note_class_check(cls) -> None:

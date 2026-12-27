@@ -5,6 +5,11 @@ builtin type, or an object of a class. ``same_answer``: when it says yes or no,
 ``_instance_of_class``, which asks for each of the runtime's own classes in
 turn, says the same. Where it says neither, that function is asked.
 
+``_isinstance_known`` says no to an object only if no class in the MRO has the
+mark of one whose objects may claim another class. ``same_claim``: it has
+gathered what ``pcc_class_answers_dunder_class`` finds, which is the last
+question of the whole look.
+
 There are ten sorts of classes and ten of objects, and for each pair both
 answers are computed. ``class_check_source.py`` has the two functions as the
 runtime has them.
@@ -12,7 +17,8 @@ runtime has them.
 from __future__ import annotations
 
 from pcc.proof.class_check_source import (
-    Answer, Ask, BoolTag, DictTag, FloatTag, IntTag, ListTag, No, NoneTag, ObjectTag, SetTag, StrTag, Tag, TupleTag, Yes, known, ladder, noted,
+    Answer, Ask, BoolTag, DictTag, FloatTag, IntTag, ListTag, No, NoneTag, ObjectTag, SetTag, StrTag, Tag, TupleTag, Yes, answers, gathers, known,
+    ladder, noted,
 )
 from pcc.proof.prelude import Eq, Refl, Tt, Unit
 from pcc.proof.runtime import Bool, Type
@@ -72,3 +78,21 @@ def same_answer(of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, clai
             return Tt()
         case _:
             return Tt()
+
+
+def marked_stays(marks: list[Bool]) -> Eq[gathers(marks, True), True]:
+    match marks:
+        case []:
+            return Refl()
+        case [_, *rest]:
+            return marked_stays(rest)
+
+
+def same_claim(marks: list[Bool]) -> Eq[gathers(marks, False), answers(marks)]:
+    match marks:
+        case []:
+            return Refl()
+        case [mark, *rest]:
+            if mark:
+                return marked_stays(rest)
+            return same_claim(rest)

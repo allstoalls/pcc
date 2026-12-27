@@ -1241,6 +1241,7 @@ a proof that nothing depended on it:
 | [`released_as_taken`, `left_as_left`, `no_other`](../../pcc/proof/lone_transaction.py) | A process with one thread leaves the container locks alone: until the end of a transaction every thread is the one that runs it, and the unlock finds the answer that the lock found. What the holder may do, no new thread and no code of the program, is the rule that the lock states, and is not checked at each caller |
 | [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
 | [`same_answer`](../../pcc/proof/class_check.py) | A yes or no of `isinstance` from what it knows of the class is the answer of all its questions, for ten sorts of classes and of objects |
+| [`same_claim`](../../pcc/proof/class_check.py) | `isinstance` gathers from the classes in the MRO what the whole look asks last: whether an object may claim another class |
 | [`same_import`](../../pcc/proof/import_known.py) | An import of a module whose code has run, answered from its first question, gives the entry of `sys.modules` that the whole import gives |
 | [`last_as_before`, `dies_as_before`, `item_as_before`](../../pcc/proof/lone_death.py) | In a process with one thread the last reference to a str, int, float, tuple, list or dict ends it on the short way with the steps of the long one, in their order, or the short way has done nothing |
 | [`leaf_as_before`, `memory_as_before`, `instance_as_before`](../../pcc/proof/lone_death.py) | The same for the free of a dead object's cell, and for the note, untracking and free of an instance |
@@ -1250,6 +1251,7 @@ a proof that nothing depended on it:
 | [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |
 | [`step_as_before`, `subscript_as_before`](../../pcc/proof/lone_list.py) | The same for a step of a loop over a list and for `o[k]` |
 | [`undisturbed`](../../pcc/proof/sole_thread.py) | A process with one thread runs an atomic operation as a plain load and store, and no update is lost: the word that says so changes before a second thread exists, also for one that a loaded library starts |
+| [`noted_as_found`](../../pcc/proof/dict_place.py) | The value of a noted entry that still has the key's object is what a lookup by the text of the key finds, also after the table was rebuilt |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 

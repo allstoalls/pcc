@@ -3,8 +3,8 @@
 Written by ``python -m pcc.proof.extract_class_check``. Do not edit: change the
 runtime and write it again. ``exact`` says that the class is the object's own
 class, ``inside`` that it is in the MRO there, ``holds_str`` that the object
-holds a str, ``simple`` that the class has no metaclass, and ``claims`` that some
-class of the program lets its objects claim another class.
+holds a str, ``simple`` that the class has no metaclass, and ``claims`` that a
+class in the MRO lets its objects claim another class.
 """
 from __future__ import annotations
 
@@ -232,6 +232,24 @@ def of_object(tag: Tag, answer: Bool) -> Bool:
 def same_tag(tag: Tag, of: Tag) -> Bool:
     """The class is one of the values that no question before has named: None."""
     return number(tag) == number(of)
+
+
+def gathers(marks: list[Bool], hooks: Bool) -> Bool:
+    """The loop of ``_isinstance_known``: ``hooks`` after the classes with these marks."""
+    match marks:
+        case []:
+            return hooks
+        case [mark, *rest]:
+            return gathers(rest, hooks or mark)
+
+
+def answers(marks: list[Bool]) -> Bool:
+    """The loop of ``pcc_class_answers_dunder_class``: whether one of these classes has the mark."""
+    match marks:
+        case []:
+            return False
+        case [mark, *rest]:
+            return True if mark else answers(rest)
 
 
 def known(kind: Nat, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool) -> Answer:

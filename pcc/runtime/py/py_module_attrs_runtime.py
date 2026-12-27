@@ -48,6 +48,9 @@ py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
+pcc_dict_place_of_name = extern("pcc_dict_place_of_name", (c_ptr, c_ptr), c_int64)
+pcc_dict_value_at_place = extern("pcc_dict_value_at_place", (c_ptr, c_ptr, c_int64), c_ptr)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_entries_used = extern("py_dict_entries_used", (c_ptr,), c_int64)
@@ -805,6 +808,11 @@ def py_module_attr_store(module_name, attr_name, value) -> int:
     attrs = _module_ensure(module_name)
     if ptr_is_null(attrs):
         return -1
+    cached = _cached_name_key(attr_name)
+    if not ptr_is_null(cached):
+        # The object that read sites look for (pcc_dict_place_of_name).
+        py_dict_set(attrs, cached, value)
+        return 0
     key = py_str_new(attr_name, strlen(attr_name))
     if ptr_is_null(key):
         return -1
@@ -831,16 +839,19 @@ def py_module_attr_get(module_name, attr_name):
     return value
 
 
-# A read site's cell: the namespace dict, then the name's pinned key.
+# A read site's cell: the namespace dict, the name's pinned key, and where the
+# dict had that key: one more than the entry's number, 0 before the first
+# look, -1 when it has another str of that name.
 _SITE_ATTRS = 0
 _SITE_KEY = 1
+_SITE_PLACE = 2
 
 
 @c_abi_export("py_module_attr_get_site")
 def py_module_attr_get_site(site, module_name, attr_name):
     """py_module_attr_get, with the namespace and key resolved once per site.
 
-    ``site`` is a static two-word cell of the reading module, zero until the
+    ``site`` is a static three-word cell of the reading module, zero until the
     first read that finds both. Each lookup by name hashes the C string's
     bytes, probes the name table and compares the bytes, once for the module
     and once for the attribute: 6.9% of a native pcc1 worker compiling
@@ -848,11 +859,25 @@ def py_module_attr_get_site(site, module_name, attr_name):
     namespace dict is registered once and never replaced or removed, and a
     published name-cache key is never evicted. The value itself is still read
     from the namespace on every call, so rebinding and deletion behave as in
-    CPython. A racing first read stores the same two words.
+    CPython. A racing first read stores the same two words. The only thread
+    of a process also notes where the dict has the key and looks there first.
     """
     attrs_bits: int = atomic_load_i64(site, _SITE_ATTRS * C_POINTER_SIZE, "acquire")
     if attrs_bits != 0:
-        return py_dict_get(int_to_ptr(attrs_bits), load_ptr(site, _SITE_KEY * C_POINTER_SIZE))
+        attrs = int_to_ptr(attrs_bits)
+        key = load_ptr(site, _SITE_KEY * C_POINTER_SIZE)
+        if pcc_gc_counts_alone() == 0:
+            return py_dict_get(attrs, key)
+        place: int = load_i64(site, _SITE_PLACE * C_POINTER_SIZE)
+        if place > 0:
+            value = pcc_dict_value_at_place(attrs, key, place - 1)
+            if not ptr_is_null(value):
+                return value
+        value = py_dict_get(attrs, key)
+        if place >= 0 and not ptr_is_null(value):
+            place = pcc_dict_place_of_name(attrs, key)
+            store_i64(site, _SITE_PLACE * C_POINTER_SIZE, -1 if place < 0 else place + 1)
+        return value
     if ptr_is_null(attr_name):
         return null()
     attrs = _module_find(module_name)

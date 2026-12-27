@@ -39,17 +39,44 @@ KNOWN = {
     "tag == PY_TYPE_BOOL": "is_bool(tag)",
     "tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE)": "(not is_object(tag))",
     "ptr_eq(own, cls) != 0": "exact",
-    "load_i32(global_addr('pcc_class_answers_class'), 0) == 0": "(not claims)",
+    # Whether a class in the MRO has the mark: ``gathers``.
+    "hooks & 128 == 0": "(not claims)",
 }
 KNOWN_NAMES = {
     "kind: int = load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) >> 16 & 63", "tag: int = _type_of(o)",
     "own = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))", "count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)",
-    "mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)", "index: int = 0", "_note_class_check(cls)",
+    "mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)", "index: int = 0", "hooks: int = 0", "_note_class_check(cls)",
 }
-#: Both functions go through the MRO of the object's class in the same way.
-KNOWN_MRO = (
-    "while index < count:\n    if ptr_eq(pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE)), cls) != 0:\n        return 1\n    index = index + 1"
-)
+#: Both functions go through the MRO of the object's class in the same way. This one also gathers the marks of its classes.
+KNOWN_MRO = """
+while index < count:
+    owner = pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE))
+    if ptr_eq(owner, cls) != 0:
+        return 1
+    hooks = hooks | load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET)
+    index = index + 1
+""".strip()
+#: What the whole look asks last about an object of a class: whether a class in the MRO has the mark.
+CLASSES = "py_class.py"
+MARK = {"_ANSWERS_CLASS": 128}
+ANSWERS = """
+if load_i32(global_addr('pcc_class_answers_class'), 0) == 0 or ptr_is_null(cls) != 0:
+    return 0
+count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+index: int = 0
+while index < count:
+    owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+    if load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _ANSWERS_CLASS != 0:
+        return 1
+    index = index + 1
+return 0
+"""
+#: A class gets its mark before the word that says that some class has one.
+MARKED = [
+    "atomic_rmw_i32('or', cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _ANSWERS_CLASS, 'acq_rel')",
+    "store_i32(global_addr('pcc_class_answers_class'), 0, 1)",
+]
 NOTE = """
 tag: int = py_builtin_type_class_tag(cls)
 kind: int = _CHECK_ALL
@@ -268,6 +295,15 @@ def translate(root=RUNTIME):
     checks = numbers_in(body)
     if {name: checks[name] for name in CHECKS} != CHECKS:
         raise Unsupported("the numbers of a class")
+    classes = tree_of(root, CLASSES)
+    if {name: numbers_in(classes)[name] for name in MARK} != MARK:
+        raise Unsupported("the mark of a class")
+    wants(functions_of(classes)["_answers_dunder_class"], ANSWERS)
+    marks = [
+        [ast.unparse(line) for line in node.body[:2]] for node in ast.walk(functions_of(classes)["_note_class_store_hook"]) if isinstance(node, ast.If)
+    ]
+    if MARKED not in marks:
+        raise Unsupported("_note_class_store_hook")
     wants(here["_note_class_check"], NOTE)
     wants(here["_builtin_subclass_instance"], SUBCLASS)
     wants(functions_of(tree_of(root, MEMBERS))["py_isinstance"], IN_MRO)
@@ -320,8 +356,8 @@ HEADER = '''"""How the runtime answers isinstance, translated from its source.
 Written by ``python -m pcc.proof.extract_class_check``. Do not edit: change the
 runtime and write it again. ``exact`` says that the class is the object's own
 class, ``inside`` that it is in the MRO there, ``holds_str`` that the object
-holds a str, ``simple`` that the class has no metaclass, and ``claims`` that some
-class of the program lets its objects claim another class.
+holds a str, ``simple`` that the class has no metaclass, and ``claims`` that a
+class in the MRO lets its objects claim another class.
 """
 from __future__ import annotations
 
@@ -370,6 +406,24 @@ def of_object(tag: Tag, answer: Bool) -> Bool:
 def same_tag(tag: Tag, of: Tag) -> Bool:
     """The class is one of the values that no question before has named: None."""
     return number(tag) == number(of)
+
+
+def gathers(marks: list[Bool], hooks: Bool) -> Bool:
+    """The loop of ``_isinstance_known``: ``hooks`` after the classes with these marks."""
+    match marks:
+        case []:
+            return hooks
+        case [mark, *rest]:
+            return gathers(rest, hooks or mark)
+
+
+def answers(marks: list[Bool]) -> Bool:
+    """The loop of ``pcc_class_answers_dunder_class``: whether one of these classes has the mark."""
+    match marks:
+        case []:
+            return False
+        case [mark, *rest]:
+            return True if mark else answers(rest)
 '''
 
 

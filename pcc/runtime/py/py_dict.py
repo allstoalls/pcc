@@ -1583,6 +1583,38 @@ def _dict_value_alone(d, key, kind: int, h: int, length: int, result_slot) -> in
     return 1
 
 
+@c_abi_export("pcc_dict_place_of_name")
+def pcc_dict_place_of_name(d, key) -> int:
+    """The number of the entry of ``d`` whose key is the object ``key``, a
+    str, or -1 when there is none: an equal key can be another object. The
+    caller has asked pcc_gc_counts_alone."""
+    insert_slot = stack_alloc(8)
+    ix: int = _dict_probe_fast0(d, key, _dict_fast0_key_kind(key), py_str_hash(key), insert_slot, 0)
+    if ix < 0 or ptr_eq(load_ptr(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), ix * DICTENTRY_SIZE + DICTENTRY_KEY_OFFSET), key) == 0:
+        return -1
+    return ix
+
+
+@c_abi_export("pcc_dict_value_at_place")
+def pcc_dict_value_at_place(d, key, place: int):
+    """A new reference to the value of ``key`` in ``d`` when the entry with the
+    number ``place`` has it, else NULL, and the caller has to look for it.
+
+    An entry keeps its number until the table is rebuilt, and no two entries
+    have the same key. So the entry that has the object ``key`` now is the one
+    that a lookup finds, whatever happened since ``place`` was noted. The
+    caller has asked pcc_gc_counts_alone. pcc/proof/dict_place.py."""
+    if place < 0 or place >= load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET):
+        return null()
+    entry = ptr_add(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), place * DICTENTRY_SIZE)
+    if ptr_eq(load_ptr(entry, DICTENTRY_KEY_OFFSET), key) == 0:
+        return null()
+    value = load_ptr(entry, DICTENTRY_VALUE_OFFSET)
+    if ptr_is_null(value) != 0 or (is_tagged_int(value) == 0 and pcc_gc_retain_alone(value) == 0):
+        return null()
+    return value
+
+
 @c_abi_export("py_dict_from_static_pairs")
 def py_dict_from_static_pairs(pairs, count: int):
     """Build a dict from a static ``[k0, v0, k1, v1, ...]`` pointer array.

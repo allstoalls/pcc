@@ -967,6 +967,9 @@ def py_obj_as_int_object(obj, base: int):
 @c_abi_export("py_obj_as_int_object_args")
 def py_obj_as_int_object_args(obj, base_obj):
     """Boxed int arguments preserve omitted base and callback-safe receivers."""
+    if is_tagged_int(obj) != 0 and ptr_is_null(base_obj) != 0:
+        # It is its own int, and holds no reference that a root would keep.
+        return obj
     slots = stack_alloc(16)
     obj_handle = _int_open_root(slots, obj)
     base_handle = _int_open_root(ptr_add(slots, 8), base_obj)
