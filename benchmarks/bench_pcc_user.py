@@ -25,12 +25,15 @@ from scripts.verify_nolibpython import check_native_linkage
 
 def environment(directory: Path, source: Path, archive: Path, *, host: bool) -> dict[str, str]:
     directory.mkdir()
-    tmp = directory / "tmp"
-    tmp.mkdir()
+    (directory / "tmp").mkdir()
+    return _launch_environment(directory, source, archive, host=host)
+
+
+def _launch_environment(directory: Path, source: Path, archive: Path, *, host: bool) -> dict[str, str]:
     env = {
         "PATH": "/nonexistent",
         "HOME": str(directory),
-        "TMPDIR": str(tmp),
+        "TMPDIR": str(directory / "tmp"),
         "XDG_CACHE_HOME": str(directory / "cache"),
         "LANG": os.environ.get("LANG", "en_US.UTF-8"),
         "PCC_SOURCE_ROOT": str(source),
@@ -200,6 +203,17 @@ def profile_launches(program: Path, out: Path, *, program_sha256, answer_sha256,
     """
     from scripts import pcc_profile as profiler, pcc_optimization_trials as trials
 
+    def capture(directory):
+        return profiler._capture_launch(program, directory, _program_environment(directory), timeout)
+
+    report = _profile_image(program, out, program_sha256, answer_sha256, repeats, timeout, capture)
+    trials._save(out / "profile.json", report)
+    return report
+
+
+def _profile_image(program, out, program_sha256, answer_sha256, repeats, timeout, capture):
+    from scripts import pcc_profile as profiler, pcc_optimization_trials as trials
+
     if sys.platform != "darwin" or not program.is_absolute() or program.resolve() != program:
         raise ValueError("need an absolute macOS application image")
     if repeats < 1 or timeout <= 0 or trials.sha(program) != program_sha256:
@@ -216,7 +230,7 @@ def profile_launches(program: Path, out: Path, *, program_sha256, answer_sha256,
     for index in range(repeats):
         directory = out / str(index)
         directory.mkdir()
-        pid, answer, target = profiler._capture_launch(program, directory, _program_environment(directory), timeout)
+        pid, answer, target = capture(directory)
         if trials.digest(answer) != answer_sha256 or profiler._binary_identity(program) != identity:
             raise ValueError("sampled image or output changed")
         raw = target.read_text(errors="replace")
@@ -229,10 +243,8 @@ def profile_launches(program: Path, out: Path, *, program_sha256, answer_sha256,
                          application=sum(own.values()), sample_sha256=trials.sha(target)))
     if trials.sha(program) != program_sha256:
         raise ValueError("sampled application changed")
-    report = dict(program_sha256=program_sha256, answer_sha256=answer_sha256,
-                  launches=rows, self_samples=counts.most_common(), application=sum(counts.values()))
-    trials._save(out / "profile.json", report)
-    return report
+    return dict(program_sha256=program_sha256, answer_sha256=answer_sha256,
+                launches=rows, self_samples=counts.most_common(), application=sum(counts.values()))
 
 
 def _cached_program(directory: Path) -> tuple[Path, int, int, str]:
@@ -242,6 +254,56 @@ def _cached_program(directory: Path) -> tuple[Path, int, int, str]:
     path = files[0]
     state = path.stat()
     return path, state.st_ino, state.st_mtime_ns, ab.sha256_path(path)
+
+
+def profile_cached(compiler, root, archive, script, out, *, arm, repeats=9, timeout=45):
+    """Sample the compiler that launches an existing compare_cached script.
+
+    Use caller-supplied paths. A hit can exec a different image under the same
+    PID. Only attribute samples from the initial compiler. Never time this run.
+    """
+    from scripts import pcc_profile as profiler, pcc_optimization_trials as trials
+    from scripts.run_pcc_stage1_build import _require_immutable_source
+
+    if arm not in trials.ARMS or script.parent.name != "src" or script.resolve() != script:
+        raise ValueError("expected a measured arm and its absolute script path")
+    directory = script.parent.parent
+    home = directory / arm
+    measured = json.loads((directory / "report.json").read_bytes())
+    if measured["schema"] != "pcc.cached-script.v1":
+        raise ValueError("expected a cached script comparison")
+    build = measured["builds"][arm]
+    cached = _cached_program(home)
+    if cached[0].name == compiler.name or cached[3] != build["image"]:
+        raise ValueError("ambiguous or changed cached image")
+    check_native_linkage(cached[0])
+    env = _launch_environment(home, root, archive, host=False)
+
+    def verify_inputs():
+        _require_immutable_source(root, ab)
+        sources = {str(p.relative_to(root)): trials.sha(p) for p in ab.build_source_files(root)}
+        if (trials.digest(sources) != build["sources"] or trials.sha(archive) != build["archive"]
+                or trials.sha(script) != measured["source"]):
+            raise ValueError("cached comparison inputs changed")
+
+    def capture(folder):
+        result = profiler._capture_launch(
+            compiler, folder, env, timeout, arguments=(str(script),), cwd=directory,
+        )
+        if _cached_program(home) != cached:
+            raise ValueError("sampled command rebuilt or replaced the cached image")
+        return result
+
+    verify_inputs()
+    report = _profile_image(compiler, out, build["compiler"], measured["answer"], repeats, timeout, capture)
+    verify_inputs()
+    for launch in report["launches"]:
+        launch["compiler"] = launch.pop("application")
+    report.update(arm=arm, compiler_samples=report.pop("application"),
+                  compiler_sha256=report.pop("program_sha256"), image_sha256=cached[3],
+                  source_sha256=measured["source"])
+    trials._save(out / "profile.json", report)
+    return report
 
 
 def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=None):

@@ -294,10 +294,10 @@ def _process_load(text: str, pid: int, image: str, *, checked_launch=False) -> i
     return base
 
 
-def _capture_launch(binary: Path, directory: Path, env, timeout: int):
+def _capture_launch(binary: Path, directory: Path, env, timeout: int, *, arguments=(), cwd=None):
     """Install the observer before continuing our own stopped child. Never use this as a timer."""
     target = directory / "startup.sample"
-    with subprocess.Popen([str(binary)], cwd=directory, stdout=subprocess.PIPE,
+    with subprocess.Popen([str(binary), *arguments], cwd=cwd or directory, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, env=env, text=True) as child:
         try:
             os.kill(child.pid, signal.SIGSTOP)

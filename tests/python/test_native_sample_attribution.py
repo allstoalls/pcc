@@ -122,6 +122,88 @@ def test_profile_binds_launch_to_measured_program(tmp_path, monkeypatch, problem
         assert [row["outside"] for row in report["launches"]] == [344, 344]
 
 
+@pytest.mark.parametrize("problem", [
+    "", "compiler", "archive", "sources", "script", "image", "republished",
+    "same-name", "wrong-pid", "answer", "changed-source", "changed-archive",
+])
+def test_profile_replays_the_measured_script_without_rebuilding(tmp_path, monkeypatch, problem):
+    from benchmarks import bench_pcc_user as bench
+    from scripts import pcc_optimization_trials as trials
+
+    home = tmp_path.resolve()
+    compiler = home / "demo"
+    archive = home / "runtime.a"
+    root = home / "root"
+    job = home / "measurement"
+    cache = job / "trial"
+    image = cache / "scripts/hash" / ("demo" if problem == "same-name" else "work")
+    program = job / "src/work.py"
+    source = root / "entry.py"
+    for path in (program, image, source, compiler, archive):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"input/" + path.name.encode())
+    original_env = bench.environment(home / "reference", root, archive, host=False)
+    (cache / "tmp").mkdir()
+    answer = ("42\n", "")
+    identity = {
+        "compiler": trials.sha(compiler), "image": trials.sha(image),
+        "sources": trials.digest({"entry.py": trials.sha(source)}), "archive": trials.sha(archive),
+    }
+    measured = dict(schema="pcc.cached-script.v1", source=trials.sha(program),
+                    answer=trials.digest(answer), builds={"trial": identity})
+    if problem in identity:
+        identity[problem] = "0" * 64
+    if problem == "script":
+        program.write_text("print(43)")
+    trials._save(job / "report.json", measured)
+    monkeypatch.setattr(bench.sys, "platform", "darwin")
+    monkeypatch.setattr(bench, "check_native_linkage", lambda _: [])
+    monkeypatch.setattr(bench.ab, "build_source_files", lambda _: [source])
+    monkeypatch.setattr("scripts.run_pcc_stage1_build._require_immutable_source", lambda *_: None)
+    monkeypatch.setattr(profiler, "_text_vmaddr", lambda _: 0x1000)
+    monkeypatch.setattr(profiler, "_symbols", lambda _: SYMBOLS)
+    calls = []
+
+    def launch(path, directory, env, timeout, *, arguments, cwd):
+        calls.append(path)
+        assert path == compiler and arguments == (str(program),) and cwd == job
+        assert env == {k: v.replace(str(home / "reference"), str(cache)) for k, v in original_env.items()}
+        target = directory / "startup.sample"
+        target.write_text("Process: demo [41]\nLoad Address: 0x101000\n" + REPORT)
+        if problem == "republished":
+            fresh = home / "fresh"
+            fresh.write_bytes(image.read_bytes())
+            fresh.replace(image)
+        if problem == "changed-source":
+            source.write_text("pass")
+        if problem == "changed-archive":
+            archive.write_bytes(b"changed")
+        return (73 if problem == "wrong-pid" else 41,
+                ("43\n", "") if problem == "answer" else answer, target)
+
+    monkeypatch.setattr(profiler, "_capture_launch", launch)
+    out = home / "observed"
+
+    def sample():
+        return bench.profile_cached(
+            compiler, root, archive, program, out, arm="trial", repeats=2,
+        )
+
+    if problem:
+        with pytest.raises(ValueError):
+            sample()
+        if problem in identity or problem in ("script", "same-name"):
+            assert calls == []
+        assert not (out / "profile.json").exists()
+    else:
+        result = sample()
+        assert calls == [compiler, compiler]
+        assert result["compiler_samples"] == 496
+        assert result["image_sha256"] == trials.sha(image)
+        assert result["source_sha256"] == trials.sha(program)
+        assert dict(result["self_samples"]) == {"start": 24, "compute": 472}
+
+
 def _split_text_image(path):
     from pcc.backend import macho_obj as obj
 
