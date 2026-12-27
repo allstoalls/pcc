@@ -34,6 +34,8 @@ FIRST = {
     "py_instance_get_field": "alone = _field_alone(inst, idx)\nif ptr_is_null(alone) == 0:\n    return alone",
     ENTRY_BY_RECORD: "alone: int = pcc_class_has_native_entry_alone(obj, name, entry, site)\nif alone >= 0:\n    return alone",
 }
+#: What the read of a field does when the short way has no answer.
+READ, READ_ASKED = "_field_read", "return _field_read(inst, idx)"
 ENTRY = "ptr_eq(load_ptr(func, 56), entry)"
 BOUND = "ptr_is_null(load_ptr(func, 80))"
 
@@ -50,7 +52,9 @@ def field(functions):
         "is_tagged_int(field)": "small", "ptr_is_null(field)": "(not some)", "pcc_gc_retain_alone(field)": ("counted", "Up()"),
     }, {}, quiet=(TAG.format("inst"), CLASS.format("inst"), "field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE)"))
     name = "py_instance_get_field"
-    long = Ways({name: without_first(functions[name])}, {
+    if [ast.unparse(line) for line in statements(without_first(functions[name]))] != [READ_ASKED]:
+        raise Unsupported(f"{name} does more than to ask the two ways")
+    long = Ways(functions, {
         "load_i32(global_addr('pcc_gc_read_barrier_enabled'), 0)": False, "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)",
         "pcc_gc_granule_is_object_start(inst) != 1": False, **SORT, "ptr_is_null(cls)": False,
         "load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS": False, **PLACE,
@@ -139,7 +143,7 @@ def translate(root=RUNTIME):
     here = {**classes, ENTRY_BY_RECORD: functions_of(root, FILES[1])[ENTRY_BY_RECORD]}
     text, no = HEADER, {"0": "False", "null()": "False"}
     for (short, long), (name, first, yes), (title, function, about, answer) in (
-        (field(here), ("field_alone", "_field_alone", "field"), ("field", "py_instance_get_field", "The read of a field", "int_to_ptr(word)")),
+        (field(here), ("field_alone", "_field_alone", "field"), ("field", READ, "The read of a field", "int_to_ptr(word)")),
         (native_entry(here), ("entry_alone", "pcc_class_has_native_entry_alone", "1"),
          ("entry", ENTRY_BY_RECORD, "The question for the code of a method", "1")),
     ):

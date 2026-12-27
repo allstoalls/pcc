@@ -6036,6 +6036,11 @@ def py_instance_get_field(inst, idx: int):
     alone = _field_alone(inst, idx)
     if ptr_is_null(alone) == 0:
         return alone
+    # The rest is a function of its own: it has a frame.
+    return _field_read(inst, idx)
+
+
+def _field_read(inst, idx: int):
     # Every static `self.field` read lands here.  With the read barrier off,
     # pcc_gc_load_ptr is a plain load and pcc_gc_note_relocation_read the
     # identity, so this path makes the same checks -- provenance probe

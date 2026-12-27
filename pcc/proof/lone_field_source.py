@@ -92,7 +92,7 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
 
 
 def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
-    """The read of a field: ``py_instance_get_field`` from there."""
+    """The read of a field: ``_field_read`` from there."""
     return (
         (
             (

@@ -1,4 +1,4 @@
-"""Read how the runtime looks for a str or a small int in a tuple.
+"""Read how the runtime compares a str or a small int, and how it looks for one in a tuple.
 
 ``python -m pcc.proof.extract_plain_contains`` reads ``_tuple_has_plain``,
 ``py_obj_eq`` and what that asks, and the scan of a tuple in
@@ -10,6 +10,9 @@ two sorts of objects, with the questions about the tags answered by the sorts,
 and refuses a statement or a question that it does not know. A str has a place
 and a text: ``ptr_eq`` compares both, ``py_str_eq`` the texts. A small int has
 its number, which ``ptr_eq`` and ``py_int_cmp`` compare.
+
+``py_obj_eq_value`` compares two of either first and leaves the rest to
+``_eq_value_asked``: both are written, each for any two objects.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ while i < n:
     i = i + 1
 return 0
 """
-HEAD = '''"""How the runtime looks for a str or a small int in a tuple.
+HEAD = '''"""How the runtime compares a str or a small int, and how it looks for one in a tuple.
 
 Written by ``python -m pcc.proof.extract_plain_contains``. Do not edit: change
 the runtime and write it again.
@@ -221,7 +224,9 @@ class Reader:
                 return Asked(f"({one.part('text')} == {objects[1].part('text')})")
             case "py_int_cmp" if sorts == ["Small", "Small"]:
                 return Compared(f"({one.part('number')} == {objects[1].part('number')})")
-            case "_type_of" | "_class_has_methods" | "py_obj_eq_value":
+            case "_eq_value_asked" if "Rest" in sorts:
+                return Asked(next(each for each in objects if each.sort == "Rest").part("equal"))
+            case "_type_of" | "_class_has_methods" | "py_obj_eq_value" | "_eq_value_asked":
                 return self.inside(called, got, names)
         raise Unsupported(text)
 
@@ -238,6 +243,8 @@ class Reader:
             return past
         first, rest = body[0], body[1:]
         match first:
+            case ast.Return(value=ast.IfExp(test=test, body=then, orelse=other)):
+                return self.run([ast.If(test, [ast.Return(then)], [ast.Return(other)])], names, returned, past)
             case ast.Return(value=value):
                 return returned(self.value(value, names))
             case ast.AnnAssign(target=ast.Name(id=name), value=value) | ast.Assign(targets=[ast.Name(id=name)], value=value):
@@ -258,7 +265,10 @@ class Reader:
         """``py_obj_eq``."""
         if a.sort == "Rest":
             return a.part("equal")
-        said = self.inside("py_obj_eq", (a, b), {})
+        return self.said("py_obj_eq", a, b)
+
+    def said(self, function, a, b):
+        said = self.inside(function, (a, b), {})
         return ("True" if said == 1 else "False") if isinstance(said, int) else str(said)
 
     def look(self):
@@ -279,6 +289,21 @@ def answered(value):
     if value not in ANSWERS or isinstance(value, str):
         raise Unsupported(f"_tuple_has_plain returns {value}")
     return Asked(ANSWERS[value])
+
+
+def compared(reader, title, function):
+    """What this function says of any two objects."""
+    text = f'def {title}(a: Item, b: Item) -> Bool:\n    """``{function}``."""\n    match a:\n'
+    for sort in SORTS:
+        a, inner = Object(sort, "a"), []
+        for other in SORTS:
+            b = Object(other, "b")
+            # With another object both say what _eq_value_asked says of it.
+            inner.append((b, next((each.part("equal") for each in (a, b) if each.sort == "Rest" and function == "_eq_value_asked"), None)
+                          or reader.said(function, a, b)))
+        body = "".join(f"\n                case {b.pattern(said)}:\n                    return {said}" for b, said in inner)
+        text += f"        case {a.pattern(' '.join(said for _, said in inner))}:\n            match b:{body}\n"
+    return text
 
 
 def translate(root=RUNTIME):
@@ -328,6 +353,8 @@ def translate(root=RUNTIME):
             raise Unsupported("_tuple_has_plain looks for an object that is no str and no small int")
     return "\n\n".join([
         HEAD,
+        compared(reader, "value", "py_obj_eq_value"),
+        compared(reader, "asked", "_eq_value_asked"),
         'def equal(a: Item, b: Item) -> Bool:\n    """``py_obj_eq`` where ``b`` is a str or a small int."""\n    match a:\n' + "\n".join(equals) + "\n",
         'def scan(items: list[Item], item: Item) -> Bool:\n    """The scan that ``py_obj_contains`` makes with ``py_obj_eq``."""\n    match items:\n'
         "        case []:\n            return False\n        case [other, *rest]:\n            return True if equal(other, item) else scan(rest, item)\n",

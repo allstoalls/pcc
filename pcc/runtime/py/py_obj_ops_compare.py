@@ -770,6 +770,18 @@ def _bound_methods_equal(a, b) -> int:
 
 @c_abi_export("py_obj_eq_value")
 def py_obj_eq_value(a, b) -> int:
+    # Two strings, and two ints that are immediates, are most of the calls.
+    # pcc/proof/plain_contains.py: the rest says the same of them.
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
+        if is_tagged_int(a) == 0 and is_tagged_int(b) == 0:
+            if load_i32(a, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR and load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                return py_str_eq(a, b)
+        elif is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
+            return 1 if ptr_eq(a, b) != 0 else 0
+    return _eq_value_asked(a, b)
+
+
+def _eq_value_asked(a, b) -> int:
     if ptr_is_null(a) != 0:
         if ptr_is_null(b) != 0:
             return 1

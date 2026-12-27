@@ -1,4 +1,4 @@
-"""How the runtime looks for a str or a small int in a tuple.
+"""How the runtime compares a str or a small int, and how it looks for one in a tuple.
 
 Written by ``python -m pcc.proof.extract_plain_contains``. Do not edit: change
 the runtime and write it again.
@@ -55,13 +55,103 @@ class Ask(Answer):
     pass
 
 
+def value(a: Item, b: Item) -> Bool:
+    """``py_obj_eq_value``."""
+    match a:
+        case Text(_, a_text):
+            match b:
+                case Text(_, b_text):
+                    return (a_text == b_text)
+                case Small(_):
+                    return False
+                case Nothing():
+                    return False
+                case Rest(_, b_equal):
+                    return b_equal
+        case Small(a_number):
+            match b:
+                case Text(_, _):
+                    return False
+                case Small(b_number):
+                    return (True if (a_number == b_number) else False)
+                case Nothing():
+                    return False
+                case Rest(_, b_equal):
+                    return b_equal
+        case Nothing():
+            match b:
+                case Text(_, _):
+                    return False
+                case Small(_):
+                    return False
+                case Nothing():
+                    return True
+                case Rest(_, b_equal):
+                    return b_equal
+        case Rest(_, a_equal):
+            match b:
+                case Text(_, _):
+                    return a_equal
+                case Small(_):
+                    return a_equal
+                case Nothing():
+                    return a_equal
+                case Rest(_, _):
+                    return a_equal
+
+
+def asked(a: Item, b: Item) -> Bool:
+    """``_eq_value_asked``."""
+    match a:
+        case Text(a_place, a_text):
+            match b:
+                case Text(b_place, b_text):
+                    return (True if (a_place == b_place and a_text == b_text) else (True if (a_text == b_text) else False))
+                case Small(_):
+                    return False
+                case Nothing():
+                    return False
+                case Rest(_, b_equal):
+                    return b_equal
+        case Small(a_number):
+            match b:
+                case Text(_, _):
+                    return False
+                case Small(b_number):
+                    return (True if (a_number == b_number) else False)
+                case Nothing():
+                    return False
+                case Rest(_, b_equal):
+                    return b_equal
+        case Nothing():
+            match b:
+                case Text(_, _):
+                    return False
+                case Small(_):
+                    return False
+                case Nothing():
+                    return True
+                case Rest(_, b_equal):
+                    return b_equal
+        case Rest(_, a_equal):
+            match b:
+                case Text(_, _):
+                    return a_equal
+                case Small(_):
+                    return a_equal
+                case Nothing():
+                    return a_equal
+                case Rest(_, _):
+                    return a_equal
+
+
 def equal(a: Item, b: Item) -> Bool:
     """``py_obj_eq`` where ``b`` is a str or a small int."""
     match a:
         case Text(a_place, a_text):
             match b:
                 case Text(b_place, b_text):
-                    return (True if (a_place == b_place and a_text == b_text) else (True if (a_text == b_text) else False))
+                    return (True if (a_place == b_place and a_text == b_text) else (a_text == b_text))
                 case Small(_):
                     return False
                 case _:

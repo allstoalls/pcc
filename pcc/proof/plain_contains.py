@@ -1,4 +1,8 @@
-"""A str or a small int is found in a tuple as the scan with py_obj_eq finds it.
+"""A str or a small int equals what it did, and is found in a tuple as the scan with py_obj_eq finds it.
+
+``py_obj_eq_value`` compares two texts, and two small ints, before it asks what
+sorts of objects it has. ``equal_as_asked``: ``_eq_value_asked``, to which it
+leaves all others, says the same of them.
 
 ``_tuple_has_plain`` looks at the items without a reference to them and answers
 for a str, a small int and None. ``same_as_scan``: when it says yes or no, the
@@ -8,12 +12,12 @@ it says neither, and ``py_obj_contains`` makes that scan from the start.
 The items need no reference: a tuple does not change, its caller holds it, and
 neither function calls code of the program before it has its answer.
 
-``plain_contains_source.py`` has the two functions as the runtime has them.
+``plain_contains_source.py`` has these functions as the runtime has them.
 """
 from __future__ import annotations
 
 from pcc.proof.arithmetic import nat_eq_of_eq, nat_eq_true
-from pcc.proof.plain_contains_source import Answer, Ask, Item, No, Nothing, Rest, Small, Text, Yes, plain, scan
+from pcc.proof.plain_contains_source import Answer, Ask, Item, No, Nothing, Rest, Small, Text, Yes, asked, plain, scan, value
 from pcc.proof.prelude import Eq, Refl, Tt, Unit, cong
 from pcc.proof.runtime import Bool, Fn, Nat, Type
 
@@ -29,6 +33,60 @@ def right(said: Answer, whole: Bool) -> Type:
             return Unit
 
 
+def yes_or_no(placed: Bool, same: Bool) -> Eq[same, True if placed and same else (True if same else False)]:
+    if same:
+        if placed:
+            return Refl()
+        return Refl()
+    if placed:
+        return Refl()
+    return Refl()
+
+
+def equal_as_asked(a: Item, b: Item) -> Eq[value(a, b), asked(a, b)]:
+    match a:
+        case Text(a_place, a_text):
+            match b:
+                case Text(b_place, b_text):
+                    return yes_or_no(a_place == b_place, a_text == b_text)
+                case Small(_):
+                    return Refl()
+                case Nothing():
+                    return Refl()
+                case Rest(_, _):
+                    return Refl()
+        case Small(a_number):
+            match b:
+                case Text(_, _):
+                    return Refl()
+                case Small(b_number):
+                    return Refl()
+                case Nothing():
+                    return Refl()
+                case Rest(_, _):
+                    return Refl()
+        case Nothing():
+            match b:
+                case Text(_, _):
+                    return Refl()
+                case Small(_):
+                    return Refl()
+                case Nothing():
+                    return Refl()
+                case Rest(_, _):
+                    return Refl()
+        case Rest(_, _):
+            match b:
+                case Text(_, _):
+                    return Refl()
+                case Small(_):
+                    return Refl()
+                case Nothing():
+                    return Refl()
+                case Rest(_, _):
+                    return Refl()
+
+
 def same_size(a: Nat, b: Nat, size: Fn[Nat, Nat], same: Eq[a == b, True]) -> Eq[size(a) == size(b), True]:
     return nat_eq_of_eq(size(a), size(b), cong(size, nat_eq_true(a, b, same)))
 
@@ -41,7 +99,7 @@ def sized_yes(sized: Bool, more: Answer, yes: Eq[sized, True]) -> right(Yes() if
 
 def two_texts(
     placed: Bool, sized: Bool, same: Bool, more: Answer, whole: Bool, long: Fn[Eq[same, True], Eq[sized, True]], later: right(more, whole)
-) -> right(Yes() if placed and same else Yes() if sized and same else more, True if (True if placed and same else (True if same else False)) else whole):
+) -> right(Yes() if placed and same else Yes() if sized and same else more, True if (True if placed and same else same) else whole):
     """The lengths are compared before the texts, and equal texts have equal lengths."""
     if same:
         if placed:

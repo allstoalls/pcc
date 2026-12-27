@@ -36,9 +36,14 @@ def test_the_translation_is_that_of_the_source():
 
 #: The theorem as it is to be read, so a weaker one fails here.
 CLAIMS = '''
-from pcc.proof.plain_contains import right, same_as_scan
-from pcc.proof.plain_contains_source import Item, plain, scan
+from pcc.proof.plain_contains import equal_as_asked, right, same_as_scan
+from pcc.proof.plain_contains_source import Item, asked, plain, scan, value
+from pcc.proof.prelude import Eq
 from pcc.proof.runtime import Fn, Nat
+
+
+def equal(a: Item, b: Item) -> Eq[value(a, b), asked(a, b)]:
+    return equal_as_asked(a, b)
 
 
 def the_same(items: list[Item], item: Item, size: Fn[Nat, Nat]) -> right(plain(items, item, size), scan(items, item)):
@@ -60,6 +65,10 @@ def test_the_theorem_says_that_the_scan_answers_the_same():
     # The same object is the item.
     ("        if ptr_eq(other, item) != 0:\n            return 1\n        if is_tagged_int(other)",
      "        if ptr_eq(other, item) != 0:\n            return 0\n        if is_tagged_int(other)"),
+    # Two small ints of one parity, a str and an object of a class that inherits str.
+    ("            return 1 if ptr_eq(a, b) != 0 else 0\n", "            return 1\n"),
+    (" and load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:\n                return py_str_eq(a, b)\n",
+     ":\n                return py_str_eq(a, b)\n"),
     # Another equality of two strs.
     ("            if py_str_eq(a, b) != 0:\n                return 1\n            return 0\n", "            return 0\n"),
 ])
