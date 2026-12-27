@@ -682,9 +682,14 @@ _deque_push = extern("py_deque_push", (c_obj, c_obj, c_int64, c_int64), c_void)
 _deque_pop = extern("py_deque_pop", (c_obj, c_int64), c_obj)
 _deque_len = extern("py_deque_len", (c_obj,), c_int64)
 _deque_changes = extern("py_deque_changes", (c_obj,), c_int64)
+_deque_search_plain = extern(
+    "py_deque_search_plain", (c_obj, c_obj, c_int64, c_int64, c_int64, c_int64), c_int64,
+)
 _deque_item = extern("py_deque_item", (c_obj, c_obj, c_int64), c_obj)
 _deque_set = extern("py_deque_set", (c_obj, c_obj, c_obj), c_void)
 _deque_delete = extern("py_deque_delete", (c_obj, c_obj), c_void)
+_deque_delete_checked = extern("py_deque_delete_checked", (c_obj, c_obj, c_int64), c_void)
+_deque_bound_index = extern("py_obj_index", (c_obj,), c_obj)
 _deque_insert = extern("py_deque_insert", (c_obj, c_int64, c_obj, c_int64), c_void)
 _deque_rotate = extern("py_deque_rotate", (c_obj, c_int64), c_void)
 _deque_reverse = extern("py_deque_reverse", (c_obj,), c_void)
@@ -710,6 +715,49 @@ def _deque_walk(core, places, changes):
         yield _deque_item(core, index, changes)
     if changes != _deque_changes(core):
         raise RuntimeError("deque mutated during iteration")
+
+
+def _deque_bound(value):
+    if type(value) is int:
+        return value
+    if not hasattr(type(value), "__index__"):
+        raise TypeError("slice indices must be integers or have an __index__ method")
+    return _deque_bound_index(value)
+
+
+def _deque_search(core, value, start, stop, count_all, remove):
+    changes = _deque_changes(core)
+    size = _deque_len(core)
+    if start < 0:
+        start = max(start + size, 0)
+    if stop < 0:
+        stop += size
+    stop = min(stop, size)
+    if start >= stop:
+        return 0 if count_all else -1
+    result = _deque_search_plain(core, value, start, stop, changes, count_all)
+    if result == -2:
+        # Equality can replace a later item without moving the ends. Hold
+        # only the current item, with the list lock released, for that call.
+        result = 0 if count_all else -1
+        for place in range(start, stop):
+            item = _deque_item(core, place, changes)
+            same = item is value or bool(item == value)
+            del item
+            if same and not count_all:
+                result = place
+                break
+            if same:
+                result += 1
+            if changes != _deque_changes(core):
+                if remove:
+                    raise IndexError("deque mutated during iteration")
+                raise RuntimeError("deque mutated during iteration")
+    if remove and result >= 0:
+        # Check and delete together. The last comparison may itself have
+        # changed the length, even when it reported a match.
+        _deque_delete_checked(core, result, changes)
+    return result
 
 
 class deque:
@@ -799,61 +847,25 @@ class deque:
         return _deque_len(self._core)
 
     def __contains__(self, value) -> bool:
-        core = self._core
-        changes = _deque_changes(core)
-        for item in _deque_items(core):
-            if item is value or item == value:
-                return True
-            if changes != _deque_changes(core):
-                raise RuntimeError("deque mutated during iteration")
-        return False
+        return _deque_search(self._core, value, 0, _sys.maxsize, False, False) >= 0
 
     def count(self, value) -> int:
-        core = self._core
-        changes = _deque_changes(core)
-        found = 0
-        for item in _deque_items(core):
-            if item is value or item == value:
-                found += 1
-            if changes != _deque_changes(core):
-                raise RuntimeError("deque mutated during iteration")
-        return found
+        return _deque_search(self._core, value, 0, _sys.maxsize, True, False)
 
-    def index(self, value, start=0, stop=None) -> int:
-        core = self._core
-        changes = _deque_changes(core)
-        items = _deque_items(core)
-        size = len(items)
-        start = _whole_number(start)
-        stop = size if stop is None else _whole_number(stop)
-        if start < 0:
-            start = max(start + size, 0)
-        if stop < 0:
-            stop += size
-        for place in range(start, min(stop, size)):
-            item = items[place]
-            if item is value or item == value:
-                return place
-            if changes != _deque_changes(core):
-                raise RuntimeError("deque mutated during iteration")
+    def index(self, value, start=0, stop=_sys.maxsize) -> int:
+        start = _deque_bound(start)
+        stop = _deque_bound(stop)
+        place = _deque_search(self._core, value, start, stop, False, False)
+        if place >= 0:
+            return place
         raise ValueError("deque.index(x): x not in deque")
 
     def insert(self, index, value) -> None:
         _deque_insert(self._core, _whole_number(index), value, self._limit)
 
     def remove(self, value) -> None:
-        core = self._core
-        changes = _deque_changes(core)
-        place = 0
-        for item in _deque_items(core):
-            same = item is value or item == value
-            if changes != _deque_changes(core):
-                raise IndexError("deque mutated during iteration")
-            if same:
-                _deque_delete(core, place)
-                return
-            place += 1
-        raise ValueError("deque.remove(x): x not in deque")
+        if _deque_search(self._core, value, 0, _sys.maxsize, False, True) < 0:
+            raise ValueError("deque.remove(x): x not in deque")
 
     def reverse(self) -> None:
         _deque_reverse(self._core)

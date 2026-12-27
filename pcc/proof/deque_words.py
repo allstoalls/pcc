@@ -32,7 +32,7 @@ from pcc.proof.deque_words_source import (
     rotate_front_to, rotate_front_from, rotate_front_count, rotate_front_first, rotate_front_end,
     rotate_back_to, rotate_back_from, rotate_back_count, rotate_back_first, rotate_back_end, items_from,
     items_to, items_step, items_end, extend_front_first, extend_front_to, extend_front_step, extend_back_to, extend_back_count,
-    extend_back_end, replace_first, replace_end,
+    extend_back_end, replace_first, replace_end, search_from, search_step,
 )
 from pcc.proof.prelude import Eq, Refl, decided, monus
 from pcc.proof.runtime import Nat, linear, rewrite, suc
@@ -364,6 +364,20 @@ def copied_in_order(index: Nat) -> Eq[items_step(index), index + 1]:
 
 def copied_all(size: Nat) -> Eq[items_end(size), size]:
     return Refl()
+
+
+def search_reads_current_word(first: Nat, index: Nat) -> Eq[search_from(first, index), first + index]:
+    return linear()
+
+
+def search_within_range(first: Nat, index: Nat, stop: Nat, size: Nat,
+                        walking: Eq[index < stop, True], bounded: Eq[stop <= size, True]) -> Eq[
+    search_from(first, index) < first + size, True]:
+    return linear(walking, bounded)
+
+
+def search_advances_once(index: Nat) -> Eq[search_step(index), index + 1]:
+    return linear()
 
 
 def replaced(word: Nat, size: Nat) -> Eq[

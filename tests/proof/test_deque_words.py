@@ -42,6 +42,7 @@ TURN_BACK = '''                memmove(ptr_add(items, end * 8), ptr_add(items, f
                 store_ptr(items, 0, tag_int(first + moved))
 '''
 COPY = '                value = load_ptr(items, (first + index) * 8)\n'
+SEARCH = '        item = load_ptr(items, (first + index) * 8)\n'
 LEFT = '            store_ptr(items, (first - 1 - index) * 8, load_ptr(words, index * 8))\n'
 RIGHT = '''        memmove(ptr_add(items, end * 8), words, size * 8)
         store_i64(core, PYLISTOBJECT_LENGTH_OFFSET, end + size)
@@ -89,6 +90,9 @@ def test_the_theorems_check():
     (TURN_BACK, TURN_BACK.replace('tag_int(first + moved)', 'tag_int(first)')),
     (TURN_BACK, TURN_BACK.replace('ptr_add(items, end * 8)', 'ptr_add(items, (end - 1) * 8)')),
     (COPY, COPY.replace('first + index', 'first')),
+    (SEARCH, SEARCH.replace('first + index', 'index')),
+    ('        index = index + 1\n    pcc_list_unlock(core)\n    return answer\n',
+     '        index = index + 2\n    pcc_list_unlock(core)\n    return answer\n'),
     (LEFT, LEFT.replace('first - 1 - index', 'first - index')),
     (LEFT, LEFT.replace('(first - 1 - index)', '(first - 1)')),
     (RIGHT, RIGHT.replace('end * 8', '(end + 1) * 8')),
@@ -118,6 +122,9 @@ def test_a_wrong_word_has_no_proof(old, new):
     ('    store_i64(taken, PYLISTOBJECT_LENGTH_OFFSET, 0)\n', ''),
     ('    _release_words(items, first, end)\n', ''),
     # Branches.
+    ('if start < 0 or stop > size or changes !=', 'if start < 0 or stop > size + 1 or changes !='),
+    ('_raise(_INDEX_ERROR, cstr("deque mutated during iteration"))', 'return'),
+    ('same = py_str_eq(item, needle)', 'same = py_obj_eq(item, needle)'),
     ('    if place - first < end - place:\n', '    if place - first <= end - place:\n'),
     ('        if spare < size // 2:\n', '        if spare < 0:\n'),
     ('        if room >= more:\n', '        if room > more:\n'),

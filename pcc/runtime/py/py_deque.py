@@ -20,11 +20,14 @@ from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_CAPACITY_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_TYPE_STR,
 )
 from pcc.unsafe import (
     cstr,
     free,
     is_tagged_int,
+    load_i32,
     load_i64,
     load_ptr,
     malloc,
@@ -45,6 +48,7 @@ pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
 pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_retain_plan_prepare_locked = extern("pcc_gc_retain_plan_prepare_locked", (c_ptr, c_ptr), c_ptr)
 pcc_gc_retain_plan_finish = extern("pcc_gc_retain_plan_finish", (c_ptr,), c_void)
@@ -244,6 +248,46 @@ def py_deque_changes(core) -> int:
     return changes
 
 
+@c_abi_export("py_deque_search_plain")
+def py_deque_search_plain(core, needle, start: int, stop: int, changes: int, count_all: int) -> int:
+    """Search a stable range without copying or retaining the whole deque.
+
+    Return the first index (-1 for a miss) or a count. Return -2 before
+    any user comparison. The caller then reads one live item at a time.
+    All pointer reads stay inside this list transaction.
+    """
+    pcc_list_lock(core)
+    items = load_ptr(core, PYLISTOBJECT_ITEMS_OFFSET)
+    first: int = _first(items)
+    size: int = load_i64(core, PYLISTOBJECT_LENGTH_OFFSET) - first
+    if start < 0 or stop > size or changes != untag_int(load_ptr(items, 8)):
+        pcc_list_unlock(core)
+        return -2
+    answer: int = 0 if count_all != 0 else -1
+    index: int = start
+    while index < stop:
+        item = load_ptr(items, (first + index) * 8)
+        same: int = ptr_eq(item, needle)
+        if same == 0:
+            if is_tagged_int(item) == 0 and load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+                answer = -2
+                break
+            if is_tagged_int(needle) == 0:
+                if load_i32(needle, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+                    answer = -2
+                    break
+                if is_tagged_int(item) == 0:
+                    same = py_str_eq(item, needle)
+        if same != 0:
+            if count_all == 0:
+                answer = index
+                break
+            answer = answer + 1
+        index = index + 1
+    pcc_list_unlock(core)
+    return answer
+
+
 def _place(core, index) -> int:
     """The word of item ``index``, which counts from the end when it is
     negative; -1 when there is none. The caller holds the lock."""
@@ -311,8 +355,17 @@ def py_deque_set(core, index, value) -> None:
 
 @c_abi_export("py_deque_delete")
 def py_deque_delete(core, index) -> None:
+    py_deque_delete_checked(core, index, -1)
+
+
+@c_abi_export("py_deque_delete_checked")
+def py_deque_delete_checked(core, index, changes: int) -> None:
     pcc_list_lock(core)
     items = load_ptr(core, PYLISTOBJECT_ITEMS_OFFSET)
+    if changes >= 0 and changes != untag_int(load_ptr(items, 8)):
+        pcc_list_unlock(core)
+        _raise(_INDEX_ERROR, cstr("deque mutated during iteration"))
+        return
     place: int = _place(core, index)
     if place < 0:
         pcc_list_unlock(core)

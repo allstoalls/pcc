@@ -272,6 +272,47 @@ def changing():
     return out
 
 
+def live_search():
+    """An equality hook can replace an unvisited item without changing size."""
+    class Edit:
+        def __init__(self, owner, replacement, log):
+            self.owner = owner
+            self.replacement = replacement
+            self.log = log
+
+        def __eq__(self, value):
+            self.log.append(value)
+            self.owner[2] = self.replacement
+            return False
+
+    out = []
+    for before, after in ((10, 5), (5, 10)):
+        for search in (lambda d: 5 in d, lambda d: d.count(5), lambda d: d.index(5, 1, -1),
+                       lambda d: d.remove(5)):
+            log = []
+            d = deque([0])
+            d.extend([Edit(d, after, log), before, 7])
+            out.append((attempt(lambda: search(d)), log, len(d), d[2]))
+
+    class Bound:
+        def __init__(self, owner):
+            self.owner = owner
+
+        def __index__(self):
+            self.owner.append(5)
+            return 1
+
+    d = deque([5])
+    out.append(attempt(lambda: d.index(5, Bound(d))))
+    d = deque([5, 8, 'a', 5, 'aa', True])
+    d.appendleft(11)
+    d.popleft()
+    out.append((d.index(5, 1), d.index(''.join(['a', 'a'])), d.count(5), d.count(1)))
+    out.append((d.index(5, -2 ** 80), d.index(8, 0, 2 ** 80), attempt(lambda: d.index(5, 2 ** 80))))
+    out.append((attempt(lambda: d.index(5, None)), attempt(lambda: d.index(5, 0, None))))
+    return out
+
+
 def errors():
     d = deque([1, 2, 3], 5)
     calls = [lambda: deque().pop(), lambda: deque().popleft(), lambda: d[3], lambda: d[-4], lambda: d[2 ** 80],
@@ -327,7 +368,7 @@ for seed in range(6):
     print(walk(seed, None, 700), walk(seed + 50, 7, 500), walk(seed + 90, 1, 100))
 print(owners())
 print(cycles())
-for part in (ends, changing, errors, plain):
+for part in (ends, changing, live_search, errors, plain):
     for line in part():
         print(line)
 '''

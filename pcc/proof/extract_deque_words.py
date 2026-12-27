@@ -20,8 +20,10 @@ from pcc.proof.extract_keyword_words import digest, require
 SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_deque.py'
 NAMES = {'first', 'end', 'size', 'more', 'spare', 'start', 'moved', 'place', 'index', 'room'}
 OTHERS = ('_first', '_count_change', '_clear_room', '_release_words', 'py_deque_new', 'py_deque_len',
-          'py_deque_changes', '_place', '_no_place', 'py_deque_item', 'py_deque_set', 'py_deque_reverse', '_take_words')
-CHANGERS = ('_lock_with_room', 'py_deque_push', 'py_deque_pop', 'py_deque_delete', 'py_deque_insert',
+          'py_deque_changes', '_place', '_no_place', 'py_deque_item', 'py_deque_set', 'py_deque_reverse',
+          'py_deque_delete', '_take_words')
+CHANGERS = ('_lock_with_room', 'py_deque_push', 'py_deque_pop', 'py_deque_delete_checked', 'py_deque_insert',
+            'py_deque_search_plain',
             'py_deque_rotate', 'py_deque_items', 'py_deque_extend', 'py_deque_replace')
 
 
@@ -166,7 +168,9 @@ def project(text=None):
     found['pop_front'] = (taken(side, 'items', 'value'), first_after(side))
     side = branch(body, 'front != 0', True)
     found['pop_back'] = (taken(side, 'items', 'value'), end_after(side))
-    body = functions['py_deque_delete'].body
+    walk = loop(functions['py_deque_search_plain'].body)
+    found['search'] = (taken(walk, 'items', 'item'), assigned(walk, 'index'))
+    body = functions['py_deque_delete_checked'].body
     leaves = taken(body, 'items', 'leaving')
     side = branch(body, 'place - first < end - place')
     found['delete_near'] = (leaves, *moved(side, 'items', 'items'), first_after(side))
@@ -219,7 +223,9 @@ LOCKS = {
     '_no_place': '78e298514a77f30c5049424883560e09438ed5e9b763a244790caff5ba776f79',
     'py_deque_item': '84c044d4ce4fab03334cc87724d99ade3d27894349568fe7d87c03368e919468',
     'py_deque_set': 'f7163658c086d9307e8c563806bc40e6a79eb472be22b460ab685679a947d690',
-    'py_deque_delete': '0ba87a3de7a9ec2f558460fc156b4a47437e646736bc23115ce4b8eed13d9c47',
+    'py_deque_search_plain': 'a7b0a5aaae4855b8c3f32d3b6389ed51ebc87509d510c3332d8aee3634ec4865',
+    'py_deque_delete': '3a5cbbfaa12afc19c67a92bf6d956b4349a27ee45482811a797d470984e47963',
+    'py_deque_delete_checked': 'e25b272bc20eb5b5b4b4207d0cdb8456dfc1387b77f62bf5b7e25918a0f23d6e',
     'py_deque_insert': '8603e56b027241973cb435bdf31d46699dfbdd2c388cf1015cc1797feabd522f',
     'py_deque_rotate': '0955f39db87d497430ad4dd077b6f242d61b64219c26b704ba34bd441df68f67',
     'py_deque_reverse': '35967228e19d1518748c750111b4e48b4a3f4440cc8d1965b0dfc2cc5fe041e4',
@@ -246,6 +252,7 @@ def lines(found):
         'rotate_front': 'to from count first end',
         'rotate_back': 'to from count first end',
         'items': 'from to step end',
+        'search': 'from step',
         'extend_front': 'to from step first',
         'extend_back': 'to from count end',
         'replace': 'first end',

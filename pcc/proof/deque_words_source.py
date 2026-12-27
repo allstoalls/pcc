@@ -215,6 +215,14 @@ def items_end(size: Nat) -> Nat:
     return size
 
 
+def search_from(first: Nat, index: Nat) -> Nat:
+    return first + index
+
+
+def search_step(index: Nat) -> Nat:
+    return index + 1
+
+
 def extend_front_to(first: Nat, index: Nat) -> Nat:
     return monus(monus(first, 1), index)
 
