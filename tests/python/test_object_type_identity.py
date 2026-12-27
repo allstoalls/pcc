@@ -345,7 +345,7 @@ def test_builtin_object_check_is_true_but_still_evaluates_operand_once(classinfo
 @pytest.mark.parametrize("classinfo", ("object", "(object,)", "(str, object)"))
 def test_shadowed_object_classinfo_keeps_runtime_identity(classinfo):
     body = _function(_emit("def probe(value, object):\n    return isinstance(value, " + classinfo + ")\n"))
-    assert "@py_obj_isinstance(" in body
+    assert ("@py_obj_isinstance_any(" if "str" in classinfo else "@py_obj_isinstance(") in body
 
 
 @pytest.mark.parametrize("prefix, assignment, classinfo, runtime", (
@@ -360,7 +360,7 @@ def test_shadowed_object_classinfo_keeps_runtime_identity(classinfo):
 def test_object_aliases_and_bindings_preserve_identity(prefix, assignment, classinfo, runtime):
     body = _function(_emit(prefix + "def probe(value):\n" + assignment
                            + "    return isinstance(value, " + classinfo + ")\n"))
-    assert ("@py_obj_isinstance(" in body) is runtime
+    assert (re.search(r"@py_obj_isinstance(_any)?\(", body) is not None) is runtime
     if not runtime:
         assert "zext i1 1 to i32" in body
 
@@ -386,7 +386,7 @@ def test_builtin_module_object_operands_stay_native(expression, predicate):
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", body)
     if predicate == "issubclass" or "kind" in expression:
         assert "@py_builtin_type_for_tag(i64 -1)" in body
-        assert "@py_obj_" + predicate + "(" in body
+        assert ("@py_obj_isinstance_any(" if predicate == "isinstance" else "@py_obj_issubclass(") in body
 
 
 @pytest.mark.parametrize("predicate", ("isinstance", "issubclass"))

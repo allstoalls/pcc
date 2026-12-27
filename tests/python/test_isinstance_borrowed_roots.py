@@ -1,5 +1,6 @@
 """Stable isinstance operands reuse roots while keeping address protection."""
 import os
+import re
 import subprocess
 import sys
 
@@ -34,7 +35,7 @@ def test_builtin_tag_isinstance_reads_stable_parameter_once_without_owner(classi
 
 
 @pytest.mark.parametrize("source", [
-    "def probe(value, kind):\n    value = []\n    return isinstance(value, kind)\n",
+    "def probe(value, kind):\n    value = []\n    return isinstance(value, kind())\n",
     "def probe(value):\n    return isinstance(value.item, list)\n",
     "def probe(value, kind):\n    return isinstance([], kind)\n",
     "def probe(value):\n    def change():\n        nonlocal value\n        value = []\n    return isinstance(value, (list, change()))\n",
@@ -43,6 +44,14 @@ def test_nonstable_operands_keep_their_independent_owner(source):
     body = _function(_emit(source))
     assert "isinstance.operand" in body and ".tmp.root" in body
     assert "isinstance.operand.lease" not in body
+
+
+def test_a_name_as_classinfo_leaves_the_operand_in_its_slot():
+    """Nothing that reads the name, and nothing that the class runs, binds a local of this frame again."""
+    body = _function(_emit("def probe(value, kind):\n    value = []\n    return isinstance(value, kind)\n"))
+    assert "isinstance.operand" in body and ".tmp.root" not in body
+    operand, = re.findall(r"@py_obj_isinstance\(ptr (%[\w.$]+), ", body)
+    assert re.search(re.escape(operand) + r" = load ptr, ptr %value\.", body)
 
 
 PROGRAM = r'''import gc

@@ -23,6 +23,22 @@ MEMBERS = "py_class_members.py"
 STRINGS = "py_str_accessors.py"
 CONSTANTS = "py_abi_constants.py"
 
+#: What isinstance asks first, and that it asks all of it otherwise.
+ONCE = """
+if ptr_is_null(o) != 0:
+    return 0
+if ptr_is_null(cls) != 0:
+    return 0
+if is_tagged_int(cls) == 0 and load_i32(cls, 8) == PY_TYPE_CLASS:
+    return _isinstance_known(o, cls)
+return -1
+"""
+ASK = """
+known: int = _isinstance_at_once(o, cls)
+if known >= 0:
+    return known
+return _isinstance_asked(o, cls, hooks)
+"""
 #: The tags that an object may have here, with the constructor of ``Tag``, and the class that each value has.
 VALUES = ("NONE", "BOOL", "INT", "FLOAT", "STR", "LIST", "DICT", "TUPLE", "SET")
 #: What ``_isinstance_known`` asks. ``kind`` is a number, the others are questions about the two objects.
@@ -31,7 +47,7 @@ KNOWN = {
     "kind == 62": "(kind == 62)",
     "kind == 63": "(kind == 63)",
     "kind != 63": "(not (kind == 63))",
-    # The class has no metaclass; another one is asked by _obj_isinstance.
+    # The class has no metaclass; another one is asked by _isinstance_asked.
     "ptr_is_null(load_ptr(cls, PYCLASSOBJECT_METACLASS_OFFSET)) == 0": "(not simple)",
     "tag <= PY_TYPE_SET": "value(tag)",
     "tag + 1 == kind": "(number(tag) + 1 == kind)",
@@ -308,9 +324,10 @@ def translate(root=RUNTIME):
     wants(here["_builtin_subclass_instance"], SUBCLASS)
     wants(functions_of(tree_of(root, MEMBERS))["py_isinstance"], IN_MRO)
     wants(functions_of(tree_of(root, STRINGS))["py_str_check"], IS_STR)
-    check = text_of(here["_obj_isinstance"])
-    if AFTER not in check or "matched: int = _instance_of_class(o, cls)\n" + AFTER not in check:
-        raise Unsupported("_obj_isinstance")
+    wants(here["_isinstance_at_once"], ONCE)
+    wants(here["_obj_isinstance"], ASK)
+    if "matched: int = _instance_of_class(o, cls)\n" + AFTER not in text_of(here["_isinstance_asked"]):
+        raise Unsupported("_isinstance_asked")
     sync = {}
     exec(compile(ast.Module([here["_is_sync_tag"]], []), SOURCE, "exec"), dict(numbers), sync)
     objects = [numbers["PY_TYPE_INSTANCE"], numbers["PY_TYPE_USER_CLASS_START"], numbers["PY_TYPE_CEXT_TAG_BASE"] - 1]

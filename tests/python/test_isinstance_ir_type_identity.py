@@ -176,7 +176,7 @@ def test_classinfo_cache_creation_keeps_and_reloads_the_operand(tmp_path, classi
     text = _generate("import types\ndef check(value):\n    return isinstance(" + operand + ", " + classinfo + ")\n", {"types": {}}, target=target)
     body = _body(text, "check")
     cache = body.index("@py_exc_builtin_class(")
-    predicate = body.index("@py_obj_isinstance(", cache)
+    predicate = body.index("@py_obj_isinstance_any(" if "types." in classinfo else "@py_obj_isinstance(", cache)
     if borrowed:
         # One collector: no address lease is taken (item 2 (d)).
         assert "@pcc_gc_borrowed_lease_acquire(" not in body
@@ -243,7 +243,7 @@ def test_dynamic_tuple_preserves_ir_provider_class_identity():
                      '    return isinstance(value, (ir.FunctionType, kind))\n')
     body = _body(text, 'check')
     assert '@.class.pcc_ir_ir.FunctionType' in body
-    assert body.count('@py_obj_isinstance(') == 1
+    assert body.count('@py_obj_isinstance_any(') == 1
     assert '@py_obj_type_tag(' not in body
 
 

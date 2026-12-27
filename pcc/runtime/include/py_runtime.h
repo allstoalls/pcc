@@ -1492,6 +1492,7 @@ PyObject *py_obj_repr(PyObject *o);
 PyObject *py_obj_ascii(PyObject *o);
 PyObject *py_obj_str(PyObject *o);
 int64_t   py_obj_isinstance(PyObject *o, PyObject *cls);
+int64_t   py_obj_isinstance_any(PyObject *o, PyObject **classes, int64_t count);
 int64_t   py_obj_issubclass(PyObject *derived, PyObject *cls);
 PyObject *py_obj_iter(PyObject *o);
 /* Compiler-private nonsuspending loop, cursor is a raw i64 local. */

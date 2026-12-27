@@ -28,10 +28,12 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START,
 )
+from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 
 _I1 = ir.IntType(1)
 _I64 = ir.IntType(64)
+_I32 = ir.IntType(32)
 _CSTR = ir.IntType(8).as_pointer()
 _BUILTIN_TYPE_MATCHERS = {
     "str": StrType,
@@ -455,6 +457,20 @@ def _classinfo_reads_only_builtin_tags(host, class_arg: Expr) -> bool:
     return True
 
 
+def _classinfo_elements(class_arg: Expr) -> list:
+    """What isinstance asks one after another: it goes into the tuples of a tuple."""
+    if not isinstance(class_arg, TupleExpr):
+        return [class_arg]
+    found: list = []
+    for element in class_arg.elems:
+        found.extend(_classinfo_elements(element))
+    return found
+
+
+def _classinfo_reads_only_names(class_arg: Expr) -> bool:
+    return all([isinstance(element, Name) for element in _classinfo_elements(class_arg)])
+
+
 def emit_isinstance_call_impl(
     host,
     expr: Call,
@@ -470,12 +486,20 @@ def emit_isinstance_call_impl(
         host, _isinstance_classinfo_as_tuple(expr.args[1]),
     )
 
+    names_only = len(expr.args) == 2 and _classinfo_reads_only_names(_isinstance_classinfo_as_tuple(expr.args[1]))
+
     def current_operand():
         if operand_root[0] is None and borrowed_view[0] is None:
             from pcc.frontends.python.codegen.call_object_lowering import (
-                stable_parameter_operand_source,
+                frame_operand_sources, stable_parameter_operand_source,
             )
             source = stable_parameter_operand_source(host, expr.args[0])
+            if source is None and names_only:
+                # The slot of a local holds it: a name read as classinfo
+                # binds none, and nothing that the test runs reaches it.
+                slots = frame_operand_sources(host, (expr.args[0],))
+                if slots is not None:
+                    source = slots[0][0]
             if source is not None and tag_reads_only:
                 # Builtin tag tests read the operand at once, with no gate,
                 # evaluation or callback before they finish: collectors
@@ -596,10 +620,59 @@ def _emit_isinstance_call_body_impl(host, expr: Call, current_operand) -> ir.Val
             return "NoneType", None, False
         return None, None, False
 
+    def emit_read_classinfos(elements) -> ir.Value:
+        """The test for one name, or for a tuple display of them: all are read
+        first, left to right, and the runtime asks them in this order. It
+        needs no reference to a value that nothing can end before the call."""
+        read: list = []
+        for index, element in enumerate(elements):
+            value = host._emit_expr_with_cpy_operand_cleanup(
+                element, (), (), tuple([entry for entry in read if entry[1]]), as_object=True,
+            )
+            owned = (
+                host._value_is_owned_object(value)
+                or host._owned_release_needed(value, element)
+                or host._pcc_pointer_source_is_owned(element)
+            )
+            if not owned and any(not isinstance(later, PLAIN_OPERANDS) for later in elements[index + 1:]):
+                value = host._gc_retain(value, name=host._fresh("isinstance.classinfo.owner"))
+                owned = True
+            read.append((value, owned))
+        owners = tuple([entry for entry in read if entry[1]])
+        if len(read) == 1:
+            raw = host.builder.call(
+                host.runtime["py_obj_isinstance"], [current_operand(), read[0][0]], name=host._fresh("obj.isinstance"),
+            )
+        else:
+            count = len(read)
+            classes = host._alloca_in_entry(
+                ir.ArrayType(_CSTR, count), name=host._fresh("isinstance.classinfos"),
+            )
+            for index, (value, _owned) in enumerate(read):
+                host.builder.store(value, host.builder.gep(
+                    classes, [ir.Constant(_I32, 0), ir.Constant(_I32, index)],
+                ))
+            raw = host.builder.call(
+                host.runtime["py_obj_isinstance_any"],
+                [current_operand(), host._as_gc_ptr(classes), ir.Constant(_I64, count)],
+                name=host._fresh("obj.isinstance"),
+            )
+        host._emit_post_call_err_check(
+            getattr(elements[0], "span", None), error_status=raw, pinned_release_on_error=owners,
+        )
+        for value, _owned in owners:
+            host._gc_release(value, known_object=True)
+        return host.builder.icmp_signed(
+            "!=", raw, ir.Constant(_I64, 0), name=host._fresh("obj.isinstance.i1"),
+        )
+
     def emit_dynamic_classinfo_isinstance(
         obj_val: ir.Value,
         classinfo_expr: Expr,
     ) -> ir.Value:
+        elements = _classinfo_elements(classinfo_expr)
+        if elements and all([isinstance(element, (Name, Attr)) and not host._expr_looks_cpython(element) for element in elements]):
+            return emit_read_classinfos(elements)
         if (
             isinstance(classinfo_expr, Subscript)
             and isinstance(classinfo_expr.obj, Name)

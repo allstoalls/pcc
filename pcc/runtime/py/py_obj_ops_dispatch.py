@@ -9762,22 +9762,69 @@ def _note_class_check(cls) -> None:
     atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, kind << _CHECK_SHIFT, "relaxed")
 
 
-def _obj_isinstance(o, cls, hooks: int) -> int:
-    """isinstance(o, cls); ``hooks`` 0 skips every ``__instancecheck__``."""
+@c_abi_export("py_obj_isinstance_any")
+def py_obj_isinstance_any(o, classes, count: int) -> int:
+    """isinstance(o, (a, b, c)) with the values that such a tuple would have.
+
+    The caller owns ``o`` but only has to have read the values. No code runs
+    between that and the questions here that _isinstance_known answers, so
+    each value still is what it was. Another question can run code that ends
+    a class, and the values that are left get a reference before it."""
+    index: int = 0
+    while index < count:
+        known: int = _isinstance_at_once(o, load_ptr(classes, index * C_POINTER_SIZE))
+        if known > 0:
+            return 1
+        if known < 0:
+            return _isinstance_any_asked(o, ptr_add(classes, index * C_POINTER_SIZE), count - index)
+        index = index + 1
+    return 0
+
+
+def _isinstance_any_asked(o, classes, count: int) -> int:
+    index: int = 0
+    while index < count:
+        py_incref(load_ptr(classes, index * C_POINTER_SIZE))
+        index = index + 1
+    matched: int = 0
+    index = 0
+    while index < count and matched == 0:
+        matched = _obj_isinstance(o, load_ptr(classes, index * C_POINTER_SIZE), 1)
+        index = index + 1
+    index = 0
+    while index < count:
+        py_decref(load_ptr(classes, index * C_POINTER_SIZE))
+        index = index + 1
+    return matched
+
+
+def _isinstance_at_once(o, cls) -> int:
+    """What isinstance says of the class without running code, or -1."""
     if ptr_is_null(o) != 0:
         return 0
     if ptr_is_null(cls) != 0:
         # Internal callers use NULL for an uninitialized lazy class cache
-        # (e.g. CodeType). Python None is a non-NULL object validated below.
+        # (e.g. CodeType). Python None is a non-NULL object.
         return 0
+    if is_tagged_int(cls) == 0 and load_i32(cls, 8) == PY_TYPE_CLASS:
+        return _isinstance_known(o, cls)
+    return -1
+
+
+def _obj_isinstance(o, cls, hooks: int) -> int:
+    """isinstance(o, cls); ``hooks`` 0 skips every ``__instancecheck__``."""
+    known: int = _isinstance_at_once(o, cls)
+    if known >= 0:
+        return known
+    # The rest is a function of its own: it saves registers and has a frame.
+    return _isinstance_asked(o, cls, hooks)
+
+
+def _isinstance_asked(o, cls, hooks: int) -> int:
     if is_tagged_int(cls) != 0:
         py_raise_owned(py_exc_new(3, cstr("isinstance() arg 2 must be a type, a tuple of types, or a union")))
         return -1
-    if load_i32(cls, 8) == PY_TYPE_CLASS:
-        known: int = _isinstance_known(o, cls)
-        if known >= 0:
-            return known
-    elif load_i32(cls, 8) == PY_TYPE_TUPLE:
+    if load_i32(cls, 8) == PY_TYPE_TUPLE:
         # The caller owns the tuple, and the tuple its items.
         count: int = load_i64(cls, PYTUPLEOBJECT_LEN_OFFSET)
         index: int = 0

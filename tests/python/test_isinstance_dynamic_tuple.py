@@ -137,10 +137,25 @@ def _literal_ir(source):
     return bodies['user_literal_check']
 
 
-@pytest.mark.parametrize('classinfo', (
-    '(str, kind)', '(kind, str)', '(str, (bytes, kind))',
-    '((kind,), ())', '(str, kinds[0])', '(str, provider.kind)',
+@pytest.mark.parametrize(('classinfo', 'asked'), (
+    ('(str, kind)', 2), ('(kind, str)', 2), ('(str, (bytes, kind))', 3), ('((kind,), ())', 1), ('(str, provider.kind)', 2),
 ))
+def test_names_are_asked_at_once_without_a_tuple(classinfo, asked):
+    body = _literal_ir('def check(value, kind, kinds, provider):\n'
+                       '    return isinstance(value, ' + classinfo + ')\n')
+    calls = re.findall(r'@py_obj_isinstance(_any)?\(ptr (%[\w.$]+), ptr (%[\w.$]+)(?:, i64 (\d+))?\)', body)
+    (many, operand, classes, count), = calls
+    assert '@py_tuple_new(' not in body and '@py_str_check(' not in body
+    assert (int(count) if many else 1) == asked
+    loads = dict(re.findall(r'(%[\w.$]+) = load ptr, ptr (%[\w.$]+)', body))
+    assert 'value.addr' in loads[operand]
+    if many:
+        # In the order of the display, all before the call.
+        places = re.findall(r'getelementptr \[\d+ x ptr\], ptr ' + re.escape(classes) + r', i32 0, i32 (\d+)', body[:body.index('@py_obj_isinstance_any(')])
+        assert places == [str(place) for place in range(asked)]
+
+
+@pytest.mark.parametrize('classinfo', ('(str, kinds[0])', '(kinds[0], (bytes, kind))'))
 def test_literal_dynamic_classinfo_uses_one_rooted_runtime_predicate(classinfo):
     body = _literal_ir('def check(value, kind, kinds, provider):\n'
                        '    return isinstance(value, ' + classinfo + ')\n')
@@ -182,11 +197,11 @@ def test_literal_dynamic_classinfo_uses_one_rooted_runtime_predicate(classinfo):
 def test_classinfo_tuple_reads_all_members_before_the_first_predicate():
     body = _literal_ir('def check(value, first, second):\n'
                        '    return isinstance(value, (first.kind, second.kind))\n')
-    predicate = body.index('@py_obj_isinstance(')
+    predicate = body.index('@py_obj_isinstance_any(')
     reads = list(re.finditer(r'call[^\n]*@py_obj_getattr\(', body))
     assert len(reads) == 2, body
     assert reads[0].start() < reads[1].start() < predicate
-    assert body.count('@py_obj_isinstance(') == 1
+    assert body.count('@py_obj_isinstance_any(') == 1
 
 
 def test_literal_dynamic_classinfo_reference(tmp_path):
@@ -270,7 +285,7 @@ def test_dynamic_tuple_reads_each_module_alias_once(tmp_path, monkeypatch, rever
                 for symbol in re.findall(r'@\.name\.dynamic\.attr\.\d+', body)}
         assert read == {alias}, (function, read)
         assert len(re.findall(r'@py_module_attr_get(?:_site_indexed)?\(', body)) == 1
-        assert body.count('@py_obj_isinstance(') == 1
+        assert body.count('@py_obj_isinstance_any(') == 1
 
 
 @pytest.mark.integration
