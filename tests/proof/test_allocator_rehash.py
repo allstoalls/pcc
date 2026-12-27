@@ -1,0 +1,148 @@
+"""Source-bound private growth proof and concrete body/model correspondence."""
+import ast
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from pcc.proof import extract_allocator_rehash as extract
+from pcc.proof import allocator_rehash_source as source
+from pcc.proof.prelude import Just, Nothing
+from pcc.proof.session import CheckError, Session
+from tests.python.runtime_body_model import load_functions
+
+PROOF = Path(extract.__file__).parent
+
+
+def test_rehash_projection_current():
+    assert extract.translate() == (PROOF / "allocator_rehash_source.py").read_text()
+
+
+@pytest.mark.parametrize("old,new", [
+    ("if key != 0 and key != -1:", "if key != 0:"),
+    ("_granule_find_slot(new_keys, new_cap, key)", "_granule_find_slot(old_keys, old_cap, key)"),
+    ("store_i64(new_keys, (-slot - 1) * 8, key)", "store_i64(new_keys, (-slot - 1) * 8, 0)"),
+    ("load_i64(old_spans, index * 8)", "load_i64(old_spans, 0)"),
+    ("live_keys = live_keys + 1", "live_keys = live_keys + 2"),
+    ('ptr_diff(block, null()), "release"', 'ptr_diff(block, null()), "relaxed"'),
+    ("if ptr_is_null(block):\n        return -1", "if ptr_is_null(block):\n        return 0"),
+])
+def test_changed_growth_rejected(tmp_path,old,new):
+    text=extract.SOURCE.read_text()
+    node,=[n for n in ast.parse(text).body if isinstance(n,ast.FunctionDef) and n.name=="_granule_grow"]
+    original=ast.get_source_segment(text,node)
+    assert old in original
+    changed=tmp_path/"allocator.py"
+    changed.write_text(text.replace(original, original.replace(old,new)))
+    with pytest.raises(ValueError):
+        extract.translate(changed)
+
+
+def test_rehash_kernel_and_independent_certificate(tmp_path):
+    cert=tmp_path/"rehash.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"allocator_rehash.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
+        assert run.returncode==0,(run.stdout,run.stderr)
+    assert cert.stat().st_size
+
+
+def test_false_count_rejected():
+    text=(PROOF/"allocator_rehash.py").read_text()
+    old="actual_count(rows,keys,total),total+length(kept(rows,lambda i:live(keys(i))))]"
+    assert text.count(old)==1
+    with pytest.raises(CheckError) as error:
+        Session()._check_source("<false rehash count>", "pcc.proof.allocator_rehash",
+                                text.replace(old,old[:-1]+"+1]"))
+    assert error.value.path=="<false rehash count>"
+
+
+@pytest.mark.parametrize("requested", [257,512,513])
+@pytest.mark.parametrize("tombstone", [False,True])
+@pytest.mark.parametrize("allocation_fails", [False,True])
+def test_actual_private_copy_and_publication(requested,tombstone,allocation_fails):
+    old, fresh, oldcap = 65536, 262144, 256
+    names = {"pcc_allocator_granule_table":8, "pcc_allocator_granule_count":16,
+             "pcc_allocator_mapped":24, "pcc_allocator_metadata_mapped":32}
+    words = {8:old,16:0,24:65536,32:65536,old:oldcap}
+    oldkeys, oldspans=old+64,old+64+oldcap*8
+    events=[]
+    def load(p,o,*order):
+        return words.get(p+o,0)
+    def store(p,o,v,*order):
+        events.append(("store",p+o,v,order))
+        words[p+o]=v
+    def add(op,p,o,v,order):
+        assert op=="add" and order=="relaxed"
+        result=load(p,o)
+        words[p+o]=result+v
+        events.append(("add",p+o,v,(order,)))
+        return result
+    def allocate(n):
+        events.append(("alloc",n,0,()))
+        return 0 if allocation_fails else fresh
+    env=dict(global_addr=names.__getitem__,global_load_ptr=lambda n:words[names[n]],
+             ptr_is_null=lambda p:int(p==0),ptr_add=lambda p,o:p+o,
+             ptr_diff=lambda p,q:p-q,null=lambda:0,page_alloc=allocate,
+             load_i64=load,atomic_load_i64=load,store_i64=store,atomic_store_i64=store,atomic_rmw_i64=add,
+             logical_shift_right_i64=lambda v,n:(v%2**64)>>n,
+             wrapping_mul_i64=lambda a,b:(a*b)%2**64)
+    load_functions(extract.SOURCE,{"_granule_grow","_granule_find_slot"},env)
+    # Construct ordinary valid probe chains, including colliding positive
+    # keys at one physical home. A retired entry becomes a modeled tombstone.
+    candidates=[k for k in range(1,4096) if env["_granule_hash"](k)&255 == 255][:6]
+    assert len(candidates)==6
+    old_slots=[]
+    for j,key in enumerate(candidates):
+        slot=-env["_granule_find_slot"](oldkeys,oldcap,key)-1
+        assert slot>=0
+        words[oldkeys+slot*8]=key
+        words[oldspans+slot*8]=1048576+j*64
+        old_slots.append(slot)
+    words[16]=len(candidates)
+    if tombstone:
+        words[oldkeys+old_slots[1]*8]=-1
+    before=words.copy()
+    expected={load(oldkeys,i*8):load(oldspans,i*8) for i in range(oldcap) if load(oldkeys,i*8)>0}
+    result=env["_granule_grow"](requested)
+    if allocation_fails:
+        assert result==-1 and words==before and len(events)==1 and events[0][0]=="alloc"
+        assert source.published(False,old,fresh)==old
+        return
+    assert result==0 and words[8]==fresh
+    newcap=words[fresh]
+    assert newcap>=requested and newcap&(newcap-1)==0 and words[16]==len(expected)
+    newkeys,newspans=fresh+64,fresh+64+newcap*8
+    observed={load(newkeys,i*8):load(newspans,i*8) for i in range(newcap) if load(newkeys,i*8)>0}
+    assert observed==expected
+    assert sum(load(newkeys,i*8)!=0 for i in range(newcap))==len(expected)
+    for key,span in expected.items():
+        i=env["_granule_find_slot"](newkeys,newcap,key)
+        assert 0<=i<newcap and load(newkeys,i*8)==key and load(newspans,i*8)==span
+    assert all(words.get(k,0)==v for k,v in before.items() if k>=old and k<old+64+oldcap*16)
+    assert events[-2:]==[("store",16,len(expected),()),("store",8,fresh,("release",))]
+    stores=[e for e in events if e[0]=="store" and newkeys<=e[1]<newspans+newcap*8]
+    assert len(stores)==2*len(expected)
+    # During private growth keys precede their span, unlike ordinary bind.
+    for key_store, span_store in zip(stores[::2],stores[1::2]):
+        assert span_store[1]-key_store[1]==newcap*8
+        assert expected[key_store[2]]==span_store[2]
+    encode=lambda key: 1 if key==-1 else (key+1 if key>0 else 0)
+    keys=lambda i:encode(before.get(oldkeys+i*8,0))
+    spans=lambda i:before.get(oldspans+i*8,0)
+    def destination(i):
+        return env["_granule_find_slot"](newkeys,newcap,before[oldkeys+i*8])
+    rows=list(range(oldcap))
+    # The projection traverses the same full old physical roster, including
+    # every empty and tombstone row.
+    modeled=rows
+    assert source.actual_count(modeled,keys,0)==len(expected)
+    for q in range(newcap):
+        assert source.actual_words(modeled,keys,keys,destination,lambda _:0,q)==encode(load(newkeys,q*8))
+        assert source.actual_words(modeled,keys,spans,destination,lambda _:0,q)==load(newspans,q*8)
+        origin=source.origin(modeled,keys,destination,q,Nothing())
+        if load(newkeys,q*8)>0:
+            assert isinstance(origin,Just) and keys(origin.value)==encode(load(newkeys,q*8))
+        else:
+            assert isinstance(origin,Nothing)
