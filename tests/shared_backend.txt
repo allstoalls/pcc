@@ -6,7 +6,7 @@ tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_langua
 tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Go]
 tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Java]
 tests/java/test_source_spark_project.py::test_the_cli_reports_that_scala_has_no_frontend
-tests/java/test_source_spark_project.py::test_pcc1_reports_that_scala_has_no_frontend
+tests/python/test_native_scala_cli_boundary.py::test_pcc1_reports_that_scala_has_no_frontend
 tests/typescript/test_execution.py::test_a_program_prints_what_node_prints[functions]
 tests/scheme/test_execution.py::test_a_program_prints_what_scheme_prints[language]
 tests/ocaml/test_execution.py::test_a_program_prints_what_ocaml_prints[language]

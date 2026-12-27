@@ -1012,8 +1012,8 @@ def test_the_source_languages_are_the_closed_list_of_the_project_intent(request)
     assert {node for node in nodes if node.startswith(cli)} == {f"{cli}[{name}]" for name in compiled}
     for directory in unwired.values():
         assert any(node.startswith(f"tests/{directory}/test_execution.py::test_") for node in nodes), directory
-    for driver in ("the_cli", "pcc1"):
-        assert f"tests/java/test_source_spark_project.py::test_{driver}_reports_that_scala_has_no_frontend" in nodes
+    assert "tests/java/test_source_spark_project.py::test_the_cli_reports_that_scala_has_no_frontend" in nodes
+    assert "tests/python/test_native_scala_cli_boundary.py::test_pcc1_reports_that_scala_has_no_frontend" in nodes
 
 
 # =========================================================================== #

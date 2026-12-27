@@ -322,6 +322,7 @@
     "tests/multilanguage/test_scalar_c_abi.py",
     "tests/c/test_c_address_only.py",
     "tests/python/test_cli_multilanguage_extern.py",
+    "tests/python/test_native_scala_cli_boundary.py",
     "tests/python/test_cli_bootstrap_observability.py",
     "tests/python/test_live_module_direct_call.py",
     "tests/python/test_native_local_from_import_values.py",
