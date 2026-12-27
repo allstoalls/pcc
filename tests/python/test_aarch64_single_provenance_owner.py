@@ -153,6 +153,100 @@ def test_private_ranges_preserve_order_and_final_bytes(repetitions, packed):
     assert _capture(True, packed, ranges=True, repetitions=repetitions) == expected
 
 
+@pytest.fixture
+def selected_run(monkeypatch):
+    """Drive the single-run reader over host lanes, with no raw memory access."""
+    mem.begin_direct_instruction_capture(capture_semantics=True)
+    sink = emitter._NativeAArch64Emission(optimize=True)
+    try:
+        sink._bind_shared_direct_capture()
+        sink._capture_ranges = sink._owns_window_mask = True
+        sink.collecting_optimized = False
+        sink.builder.begin_text_section()
+        f = sink.fragments
+        checked = []
+        validate = emitter.validate_emitted_label_name
+
+        def check(symbol):
+            checked.append(symbol)
+            validate(symbol)
+
+        def publish(rows, capacity):
+            for row in rows:
+                f.records.append4(*row)
+            f.spans.append_id_list(sink.module_span, list(range(len(rows))))
+            # CPython normally has no allocated native capacity or address.
+            with monkeypatch.context() as patch:
+                lanes = f.records._values
+                patch.setattr(sink.scratch, "_capacity", capacity)
+                patch.setattr(f.records, "_address", id(lanes))
+                patch.setattr(emitter, "int_to_ptr", lambda key: {id(lanes): lanes}[key])
+                patch.setattr(emitter, "load_i64", lambda storage, offset: storage[offset // 8])
+                patch.setattr(emitter, "validate_emitted_label_name", check)
+                sink.publish_fragment(sink.module_span)
+
+        yield sink, checked, publish
+    finally:
+        sink.close()
+        mem.end_direct_instruction_capture()
+
+
+@pytest.mark.parametrize("capacity", [0, 1, 2, 128])
+def test_selected_run_reuses_only_scratch_that_already_fits(selected_run, capacity):
+    sink, checked, publish = selected_run
+    sink.fragments.symbol_names.extend(["_second", "_first"])
+    ids = (1, 0, 1, 0)
+    publish([(0x94000000, emitter.EMITTED_INSTRUCTION_CALL, emitter.STRUCTURED_FIXUP_CALL, i)
+             for i in ids], capacity)
+    assert checked == ["_first", "_second"] + [
+        sink.fragments.symbol_names[i] for i in ids[2:] if i >= capacity
+    ]
+    assert sink.symbol_names == ["_first", "_second"]
+    assert sink.symbol_ids == {"_first": 0, "_second": 1}
+    text = sink.builder.current.text_builder
+    assert text.pc == 16 and sink.structured_count == sink.direct_count == sink.call_count == 4
+    assert len(sink.scratch) == 0
+    assert text.structured_relocations._values == [
+        field for i in range(4) for field in (i, emitter.STRUCTURED_FIXUP_CALL, i % 2)
+    ]
+
+
+@pytest.mark.parametrize("reason", ["observer", "pending", "occupied"])
+def test_single_run_alone_does_not_authorize_symbol_reuse(selected_run, reason):
+    sink, checked, publish = selected_run
+    sink.fragments.symbol_names.append("_call")
+    if reason == "observer":
+        sink._owns_window_mask = False
+    elif reason == "pending":
+        sink._defer_module_span = True
+    else:
+        sink.scratch.append(12)
+    publish([(0x94000000, emitter.EMITTED_INSTRUCTION_CALL, emitter.STRUCTURED_FIXUP_CALL, 0)] * 2, 8)
+    assert checked == ["_call", "_call"]
+    assert sink.scratch._values == ([12] if reason == "occupied" else [])
+
+
+@pytest.mark.parametrize("case", ["patched", "dotted", "bad_family", "unknown_kind", "range"])
+def test_selected_run_rechecks_each_use_of_a_symbol(selected_run, case):
+    sink, checked, publish = selected_run
+    call = (0x94000000, emitter.EMITTED_INSTRUCTION_CALL, emitter.STRUCTURED_FIXUP_CALL, 0)
+    page = (0x90000000, emitter.EMITTED_INSTRUCTION_SCALAR, emitter.STRUCTURED_RELOCATION_PAGE21, 0)
+    first = page if case == "dotted" else call
+    sink.fragments.symbol_names.append(".data" if case == "dotted" else "_call")
+    invalid, error, message = {
+        "patched": ((call[0] + 1, *call[1:]), emitter.EncodeError, "unpatched"),
+        "dotted": (call, emitter.EncodeError, "invalid emitted label"),
+        "bad_family": ((call[0], page[1], *call[2:]), BackendUnavailable, "call family"),
+        "unknown_kind": ((call[0], call[1], 8, 0), BackendUnavailable, "unsupported"),
+        "range": ((*call[:3], 1), BackendUnavailable, "symbol ID"),
+    }[case]
+    with pytest.raises(error, match=message):
+        publish([first, invalid], 8)
+    assert sink.builder.current.text_builder.pc == 4
+    assert sink.fragment_record_count == sink.direct_count == 1
+    assert checked == (["data", ".data"] if case == "dotted" else ["_call"])
+
+
 def test_private_selection_rejects_wrong_marker_pending_commit_and_partial_event(monkeypatch):
     mem.begin_direct_instruction_capture(capture_semantics=True)
     sink = emitter._NativeAArch64Emission(optimize=True)

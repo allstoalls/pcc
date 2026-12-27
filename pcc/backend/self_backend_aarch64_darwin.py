@@ -786,11 +786,20 @@ class _NativeAArch64Emission:
         run_index = -1
         run_end = -1
         runs: CompilerIntArena = fragments.spans.runs
+        destinations: CompilerIntArena = self.scratch
+        cached_symbols = 0
         if records._address != 0 and self._capture_ranges and flat_ids is None:
             bounds: CompilerInt2 = fragments.spans.single_run_bounds(fragment)
             run_index = bounds.first
             run_end = bounds.second
         if run_index >= 0:
+            # Only the fresh private driver owns the names for this entire
+            # visit. The module span has consumed the selection IDs. Reuse
+            # their empty storage without growing it or keeping a raw pointer.
+            if (self._shared_direct_capture and self._owns_window_mask
+                    and not self._defer_module_span and destinations._length == 0):
+                cached_symbols = min(len(fragments.symbol_names), destinations._capacity)
+                destinations.append_zeros(cached_symbols)
             record_id = runs.get_unchecked(run_index)
         elif flat_ids is None:
             fragments.start_cursor(fragment)
@@ -798,6 +807,22 @@ class _NativeAArch64Emission:
         else:
             record_id = flat_ids[0] if flat_ids else -1
         record_count = len(records) // 4
+        # Bind the instruction vocabulary once. On pcc1 a tuple of imported
+        # constants otherwise does module lookups and allocates on every word.
+        empty = EMISSION_RECORD_EMPTY
+        directive = EMISSION_RECORD_DIRECTIVE
+        barrier = EMISSION_RECORD_MEMORY_PAIR_BARRIER
+        label = EMISSION_RECORD_LABEL
+        scalar = EMITTED_INSTRUCTION_SCALAR
+        move = EMITTED_INSTRUCTION_MOVE
+        unscaled = EMITTED_INSTRUCTION_UNSCALED
+        call = EMITTED_INSTRUCTION_CALL
+        call_fixup = STRUCTURED_FIXUP_CALL
+        families = (scalar, move, unscaled, call)
+        kinds = (STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH26,
+                 STRUCTURED_FIXUP_BRANCH14, call_fixup, 1, 2, 3, 4, 5)
+        pages = (STRUCTURED_RELOCATION_PAGE21, STRUCTURED_RELOCATION_PAGEOFF12,
+                 STRUCTURED_RELOCATION_GOT_LOAD_PAGE21, STRUCTURED_RELOCATION_GOT_LOAD_PAGEOFF12)
         while record_id >= 0:
             if record_id >= record_count:
                 raise BackendUnavailable("emission fragment record ID is invalid")
@@ -822,47 +847,38 @@ class _NativeAArch64Emission:
                 family = words[offset + 1]
                 kind = words[offset + 2]
                 symbol_id = words[offset + 3]
-            if family == EMISSION_RECORD_EMPTY:
+            if family == empty:
                 if word != 0 or kind != 0 or symbol_id != -1:
                     raise BackendUnavailable("empty emission event is invalid")
-            elif family == EMISSION_RECORD_DIRECTIVE:
+            elif family == directive:
                 if words is None and run_index < 0:
                     self._publish_directive(record)
                 else:
                     self._publish_directive(CompilerInt4(word, family, kind, symbol_id))
-            elif family == EMISSION_RECORD_MEMORY_PAIR_BARRIER:
+            elif family == barrier:
                 if word not in (0, 1) or kind != 0 or symbol_id != -1:
                     raise BackendUnavailable("emission fragment memory barrier is invalid")
                 self.barrier_depth = advance_aarch64_memory_pair_barrier(
                     self.barrier_depth, word == 1,
                 )
-            elif family == EMISSION_RECORD_LABEL:
+            elif family == label:
                 if kind != 0 or symbol_id != -1:
                     raise BackendUnavailable("emission fragment label metadata is invalid")
                 if word < 0 or word >= len(fragments.symbol_names):
                     raise BackendUnavailable("emission fragment label ID is invalid")
                 self.builder.append_label(fragments.symbol_names[word])
             else:
-                if family not in (
-                    EMITTED_INSTRUCTION_SCALAR,
-                    EMITTED_INSTRUCTION_MOVE,
-                    EMITTED_INSTRUCTION_UNSCALED,
-                    EMITTED_INSTRUCTION_CALL,
-                ):
+                if family not in families:
                     raise BackendUnavailable("emission fragment instruction family is invalid")
                 if kind == 0:
-                    if symbol_id != -1 or family == EMITTED_INSTRUCTION_CALL:
+                    if symbol_id != -1 or family == call:
                         raise BackendUnavailable("emission fragment relocation is invalid")
                 else:
-                    if kind not in (
-                        STRUCTURED_FIXUP_BRANCH19, STRUCTURED_FIXUP_BRANCH26,
-                        STRUCTURED_FIXUP_BRANCH14,
-                        STRUCTURED_FIXUP_CALL, 1, 2, 3, 4, 5,
-                    ):
+                    if kind not in kinds:
                         raise BackendUnavailable("emission fragment relocation is unsupported")
-                    if (family == EMITTED_INSTRUCTION_CALL) != (kind == STRUCTURED_FIXUP_CALL):
+                    if (family == call) != (kind == call_fixup):
                         raise BackendUnavailable("emission fragment call family is invalid")
-                    if family not in (EMITTED_INSTRUCTION_SCALAR, EMITTED_INSTRUCTION_CALL):
+                    if family != scalar and family != call:
                         raise BackendUnavailable("emission fragment branch family is invalid")
                     if symbol_id < 0 or symbol_id >= len(fragments.symbol_names):
                         raise BackendUnavailable("emission fragment symbol ID is invalid")
@@ -870,33 +886,38 @@ class _NativeAArch64Emission:
                         raise BackendUnavailable("emission fragment word is outside uint32")
                     if kind < 0:
                         _validate_text_fixup_word(word, kind)
-                    symbol = fragments.symbol_names[symbol_id]
-                    if kind in (
-                        STRUCTURED_RELOCATION_PAGE21, STRUCTURED_RELOCATION_PAGEOFF12,
-                        STRUCTURED_RELOCATION_GOT_LOAD_PAGE21,
-                        STRUCTURED_RELOCATION_GOT_LOAD_PAGEOFF12,
-                    ) and symbol.startswith("."):
-                        # Page-address relocations can reference the dotted
-                        # data symbols already admitted by extend_metadata.
-                        # Validate only their tail; retain the full symbol for
-                        # Mach-O/ELF relocation ownership. Code labels and
-                        # call/branch fixups keep their existing grammar.
-                        validate_emitted_label_name(symbol[1:])
+                    # A zero is a miss. A hit proves only the name, never
+                    # the record, its fixup kind or the unpatched word.
+                    destination = 0
+                    if symbol_id < cached_symbols:
+                        destination = destinations.get_unchecked(symbol_id)
+                    if destination:
+                        symbol_id = destination - 1
                     else:
-                        validate_emitted_label_name(symbol)
-                    symbol_id = intern_emitted_symbol(
-                        symbol, self.symbol_ids, self.symbol_names,
-                    )
+                        symbol = fragments.symbol_names[symbol_id]
+                        dotted = kind in pages and symbol.startswith(".")
+                        if dotted:
+                            # A page reference to a dotted data name cannot
+                            # certify that name for a later branch or call.
+                            validate_emitted_label_name(symbol[1:])
+                        else:
+                            validate_emitted_label_name(symbol)
+                        destination = intern_emitted_symbol(
+                            symbol, self.symbol_ids, self.symbol_names,
+                        )
+                        if not dotted and symbol_id < cached_symbols:
+                            destinations.set_unchecked(symbol_id, destination + 1)
+                        symbol_id = destination
                 # The builder validates unpatched fixup words and resolves all
                 # branch displacements only after the rewritten final layout.
                 self.builder.append_encoded(word, kind, symbol_id)
                 self.structured_count += 1
                 self.direct_count += 1
-                if family == EMITTED_INSTRUCTION_MOVE:
+                if family == move:
                     self.move_count += 1
-                elif family == EMITTED_INSTRUCTION_UNSCALED:
+                elif family == unscaled:
                     self.unscaled_count += 1
-                elif family == EMITTED_INSTRUCTION_CALL:
+                elif family == call:
                     self.call_count += 1
             self.fragment_record_count += 1
             if run_index >= 0:
@@ -907,6 +928,8 @@ class _NativeAArch64Emission:
             else:
                 flat_index += 1
                 record_id = flat_ids[flat_index] if flat_index < len(flat_ids) else -1
+        if cached_symbols:
+            destinations.clear()
 
     def _collect_fragment(self, fragment: CompilerInt2) -> None:
         fragments = self.fragments
