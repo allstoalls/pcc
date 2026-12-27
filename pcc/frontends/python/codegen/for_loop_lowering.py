@@ -545,6 +545,18 @@ def _for_store_owned_target(host, target_ident: str, slot, value: ir.Value) -> N
     host.builder.store(ir.Constant(_I1, 1), owned_flag)
 
 
+def _emit_range_goes_on(host, current: ir.Value, stop: ir.Value, step: ir.Value) -> ir.Value:
+    """Whether a range that counts by ``step`` still holds ``current``: below
+    ``stop`` for a positive step and above it for a negative one."""
+    builder = host.builder
+    if isinstance(step, ir.Constant):
+        return builder.icmp_signed("<" if step.value > 0 else ">", current, stop, name=host._fresh("range.goes.on"))
+    upwards = builder.icmp_signed(">", step, ir.Constant(_I64, 0), name=host._fresh("step_pos"))
+    below = builder.icmp_signed("<", current, stop, name=host._fresh("fwd_cmp"))
+    above = builder.icmp_signed(">", current, stop, name=host._fresh("bwd_cmp"))
+    return builder.select(upwards, below, above, name=host._fresh("range.goes.on"))
+
+
 class ForLoopLoweringMixin:
     def _clear_cpy_for_target_binding(self, target_ident: str) -> None:
         """Native for-target rebinding must overwrite CPython local state."""
@@ -2972,21 +2984,7 @@ class ForLoopLoweringMixin:
 
         self.builder.position_at_end(cond_bb)
         cur = self.builder.load(counter_alloca, name=self._fresh(target_name))
-        # Condition depends on step sign: positive step -> i<stop,
-        # negative step -> i>stop. We emit both and select.
-        zero64 = ir.Constant(_I64, 0)
-        step_pos = self.builder.icmp_signed(
-            ">", step_val, zero64, name=self._fresh("step_pos")
-        )
-        cond_pos = self.builder.icmp_signed(
-            "<", cur, stop_val, name=self._fresh("fwd_cmp")
-        )
-        cond_neg = self.builder.icmp_signed(
-            ">", cur, stop_val, name=self._fresh("bwd_cmp")
-        )
-        cond_i1 = self.builder.select(
-            step_pos, cond_pos, cond_neg, name=self._fresh("for_cond")
-        )
+        cond_i1 = _emit_range_goes_on(self, cur, stop_val, step_val)
         self.builder.cbranch(cond_i1, body_bb, end_bb)
 
         self.loop_stack.append((step_bb, end_bb, self._loop_finally_base()))
@@ -3082,31 +3080,7 @@ class ForLoopLoweringMixin:
 
         self.builder.position_at_end(cond_bb)
         cur = self.builder.load(alloca, name=self._fresh(target_name))
-        zero64 = ir.Constant(_I64, 0)
-        step_pos = self.builder.icmp_signed(
-            ">",
-            step_val,
-            zero64,
-            name=self._fresh("step_pos"),
-        )
-        cond_pos = self.builder.icmp_signed(
-            "<",
-            cur,
-            stop_val,
-            name=self._fresh("fwd_cmp"),
-        )
-        cond_neg = self.builder.icmp_signed(
-            ">",
-            cur,
-            stop_val,
-            name=self._fresh("bwd_cmp"),
-        )
-        cond_i1 = self.builder.select(
-            step_pos,
-            cond_pos,
-            cond_neg,
-            name=self._fresh("comp_cond"),
-        )
+        cond_i1 = _emit_range_goes_on(self, cur, stop_val, step_val)
         self.builder.cbranch(cond_i1, body_bb, end_bb)
 
         self.builder.position_at_end(body_bb)

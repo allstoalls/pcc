@@ -10,6 +10,8 @@ from pcc.frontends.python.codegen.comprehension_stop import emit_decision
 
 _I1 = ir.IntType(1)
 _I64 = ir.IntType(64)
+_I64_MIN = -(1 << 63)
+_I64_MAX = (1 << 63) - 1
 _DOUBLE = ir.DoubleType()
 
 
@@ -316,6 +318,9 @@ class ExprHelperLoweringMixin:
         counter raises OverflowError (py_index_i64 would clamp it, the
         slice-index rule, and the loop would silently count wrong values).
         """
+        literal = self._static_literal_int_value(expr)
+        if literal is not None and _I64_MIN <= literal <= _I64_MAX:
+            return ir.Constant(_I64, literal)
         if isinstance(expr, (IntLit, BoolLit)) or isinstance(expr.ty, (IntType, BoolType)):
             return self._emit_expr_as_i64(expr)
         value = self._emit_expr(expr)
