@@ -7,6 +7,7 @@ import shutil
 import pytest
 
 from scripts import numpy_census_parity as parity
+from tests.c.test_numpy_public_abi import consumer_object, original_inputs, probe_object
 
 
 def _write(path, data=b"test"):
@@ -34,6 +35,7 @@ def _fixture(tmp_path, monkeypatch):
     _write(reference / module)
     dependencies = (generated + ": " + chr(92) + "\n  " + module + "\n").encode()
     _write(reference / (generated + ".dep"), dependencies)
+    original_inputs(build)
     configured = {name: _write(build / name, name.encode()) for name in parity.platform_headers.CONFIGURED}
     # No previous CPU header or generated directory is needed to verify the two builds.
     _write(build / "compile_commands.json", json.dumps([
@@ -103,6 +105,21 @@ def _fixture(tmp_path, monkeypatch):
                 f"--cpp-arg=-I{directory / 'generated/meson_cpu'}",
                 "--cpp-arg=-DPy_LIMITED_API=0x030e0000", row["source"]]
         _write(product.with_name(product.name + ".log"), shlex.join(argv).encode())
+        probe = directory / "public-config"
+        image = probe_object()
+        consumer = consumer_object()
+        _, code, _, params, public = parity.abi._parameters(build, image, consumer)
+        _write(probe / "consumer.cpp", parity.abi.CPP_PROBE)
+        _write(probe / "consumer.o", consumer)
+        _write(probe / "abi.c", code)
+        _write(probe / "abi.o", image)
+        _write(probe / "values.json", params)
+        _write(directory / "generated" / parity.abi.OUTPUT, public)
+        output_pos = argv.index(str(product))
+        for name, obj, _ in parity.abi.PROBES:
+            cmd = [*argv[:output_pos], str(probe / obj),
+                   *argv[output_pos + 1:output_pos + 3], str(probe / name)]
+            _write(probe / (obj + ".log"), shlex.join(cmd).encode())
         link = dict(owner="native pcc" if compiler else "host pcc", matches_host_link=bool(compiler),
                     status="linked", objects=1, defines_init=True, missing=[], unavailable_imports=[],
                     archive_unresolved=[], runtime_sha256=runtime, framework_args=[],
@@ -145,7 +162,8 @@ def _fixture(tmp_path, monkeypatch):
         record = dict(compiler=compiler, dispatch=dispatch, configuration="scalar", target="arm64-apple-darwin",
                       defines=[], revision="b" * 40, numpy=build.parents[2].name, cpu_renderer=cpu,
                       source_templates=src_record, api_targets=api_targets, cython=replay,
-                      configured_headers=configured, units=[row], links={target: link})
+                      configured_headers=configured, public_abi=parity.abi.evidence(build, directory, cpu),
+                      units=[row], links={target: link})
         values, expected = parity.info.configuration(directory, build.parents[2], record)
         record["build_info"] = dict(
             template_sha256=parity.info.TEMPLATE_SHA256, renderer_sha256=cpu["renderer_sha256"],
@@ -162,7 +180,8 @@ def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypa
     assert result["source_templates"] == result["template_destinations"] == 1
     assert result["api_products"] == 6
     assert result["dispatch_headers"] == 1
-    assert set(result["configured_headers"]) == {"numpy/_core/config.h", "numpy/_core/_numpyconfig.h"}
+    assert set(result["configured_headers"]) == {"numpy/_core/config.h"}
+    assert result["public_abi_sha256"] == parity.digest(args[-1] / "generated" / parity.abi.OUTPUT)
     assert result["cython_outputs"] == result["objects"] == result["extensions"] == 1
 
 
@@ -176,12 +195,13 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
         producer = producer.with_name("unrelated")
     shutil.copytree(local, producer)
     for folder in (host, native):
-        log = folder / "objects/numpy/input.o.log"
-        old, new = (f"--cpp-arg=-I{p}" for p in (local, producer))
-        argv = shlex.split(log.read_text())
-        assert argv.count(old) == 1
-        argv[argv.index(old)] = new
-        log.write_text(shlex.join(argv))
+        for log in (folder / "objects/numpy/input.o.log", folder / "public-config/abi.o.log",
+                    folder / "public-config/consumer.o.log"):
+            old, new = (f"--cpp-arg=-I{p}" for p in (local, producer))
+            argv = shlex.split(log.read_text())
+            assert argv.count(old) == 1
+            argv[argv.index(old)] = new
+            log.write_text(shlex.join(argv))
 
     if change == "none":
         assert parity.compare(*args)["objects"] == 1
@@ -209,7 +229,12 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("src-copy", "reused output"), ("src-products", "template product inventory"),
     ("src-incomplete", "template renderer owner"), ("src-injected", "template renderer owner"),
     ("platform-deleted", "platform headers"), ("platform-claim", "platform headers"),
-    ("platform-source", "platform headers"), ("platform-product", "platform headers"),
+    ("platform-source", "platform headers"), ("platform-product", "public ABI inputs"),
+    ("abi-owner", "public ABI evidence"), ("abi-absent", "public ABI evidence"),
+    ("abi-object", "public ABI inputs"), ("abi-values", "public ABI inputs"),
+    ("abi-alias", "reused or indirect NumPy ABI"), ("abi-source", "public ABI inputs"),
+    ("abi-command", "unexpected native compiler"), ("abi-consumer", "public ABI inputs"),
+    ("abi-consumer-cmd", "unexpected native compiler"),
     ("platform-alias", "platform header"), ("platform-shadow", "shadowed NumPy platform"),
     ("leaked", "generated inventory"), ("leaked-alias", "indirect NumPy product"),
     ("api-missing", "source inventory"), ("api-driver", "API generator or inputs"),
@@ -251,6 +276,26 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         _write(build / "numpy/_core/config.h", b"changed platform")
     elif fault == "platform-product":
         _write(native / "generated/numpy/_core/_numpyconfig.h", b"changed ABI")
+    elif fault == "abi-owner":
+        data["public_abi"]["compiler_sha256"] = None
+    elif fault == "abi-absent":
+        del data["public_abi"]
+    elif fault == "abi-object":
+        _write(native / "public-config/abi.o", probe_object(hidden=False))
+    elif fault == "abi-values":
+        _write(native / "public-config/values.json", b"{}")
+    elif fault == "abi-command":
+        _write(native / "public-config/abi.o.log", b"foreign driver")
+    elif fault == "abi-consumer":
+        _write(native / "public-config/consumer.o", consumer_object(1))
+    elif fault == "abi-consumer-cmd":
+        _write(native / "public-config/consumer.o.log", b"foreign driver")
+    elif fault == "abi-source":
+        _write(native / "public-config/abi.c", b"old source")
+    elif fault == "abi-alias":
+        path = native / "public-config/abi.o"
+        path.unlink()
+        path.hardlink_to(host / "public-config/abi.o")
     elif fault == "platform-alias":
         path = native / "generated/numpy/_core/config.h"
         path.unlink()

@@ -5,7 +5,7 @@ from scripts import numpy_compile_census as census, numpy_configured_headers as 
 
 
 @pytest.mark.parametrize("prior_cpu", [True, False])
-def test_complete_link_uses_only_two_configured_headers(tmp_path, monkeypatch, prior_cpu):
+def test_complete_link_uses_only_the_configured_private_header(tmp_path, monkeypatch, prior_cpu):
     from pcc.backend import macho_shared
     from pcc.frontends.python import owned_runtime_build
     from scripts import numpy_head_gate as head, numpy_meson_renderer as meson
@@ -18,9 +18,10 @@ def test_complete_link_uses_only_two_configured_headers(tmp_path, monkeypatch, p
     (core / "stale.h").write_bytes(b"old")
     (build / "numpy/old.py").write_bytes(b"old")
     (build / "numpy/unused.c").write_bytes(b"old")
-    expected = {"numpy/_core/config.h": b"private", "numpy/_core/_numpyconfig.h": b"public"}
-    for name, data in expected.items():
-        (build / name).write_bytes(data)
+    expected = {"numpy/_core/config.h": b"private", "numpy/_core/_numpyconfig.h": b"new ABI"}
+    (core / "config.h").write_bytes(b"private")
+    if prior_cpu:
+        (core / "_numpyconfig.h").write_bytes(b"old ABI")
     cpu = "meson_cpu/npy_cpu_dispatch_config.h"
     if prior_cpu:
         (build / cpu).parent.mkdir()
@@ -41,11 +42,20 @@ def test_complete_link_uses_only_two_configured_headers(tmp_path, monkeypatch, p
                        for name in expected if (build / name).exists())
         assert (core / "private/config.h").read_bytes() == b"shadow"
         assert (build / cpu).exists() == prior_cpu
+        assert (core / "_numpyconfig.h").exists() == prior_cpu
         if prior_cpu:
+            assert (core / "_numpyconfig.h").read_bytes() == b"old ABI"
             assert (build / cpu).read_bytes() == b"old CPU"
         raise Checked
 
+    def generate(directory, folder, includes, compiler, renderer):
+        assert directory == build
+        with (folder / "generated/numpy/_core/_numpyconfig.h").open("xb") as stream:
+            stream.write(b"new ABI")
+        return {}
+
     monkeypatch.setattr(macho_shared, "validate_target", lambda _: None)
+    monkeypatch.setattr("scripts.numpy_public_abi.generate", generate)
     monkeypatch.setattr(head, "build_plan", lambda source: {})
     monkeypatch.setattr(head, "validate_plan", lambda _: None)
     monkeypatch.setattr(census, "extension_modules", lambda _: [])
@@ -74,19 +84,21 @@ def test_platform_inputs_must_be_independent_and_stable(tmp_path, change):
         with pytest.raises(ValueError, match="platform headers"):
             headers.verify(build, generated, inputs)
         return
+    other = build / "unrelated.h"
+    other.write_bytes(b"unrelated")
     path.unlink()
     if change == "empty":
         path.touch()
     elif change == "symlink":
-        path.symlink_to(build / headers.CONFIGURED[0])
+        path.symlink_to(other)
     elif change == "shared":
-        path.hardlink_to(build / headers.CONFIGURED[0])
+        path.hardlink_to(other)
     with pytest.raises(ValueError, match="platform header"):
         headers.stage(build, generated)
     assert not generated.exists()
 
 
-@pytest.mark.parametrize("name", [*headers.CONFIGURED, headers.CPU])
+@pytest.mark.parametrize("name", list(headers.CONSUMERS))
 @pytest.mark.parametrize("location", ["python", "nested", "early", "late", "missing"])
 def test_actual_quoted_include_search_order(tmp_path, name, location):
     source = tmp_path / "source"

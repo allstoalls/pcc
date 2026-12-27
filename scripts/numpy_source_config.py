@@ -89,30 +89,35 @@ def _visibility_probe(raw: bytes) -> str:
     return matches[0]
 
 
-def plan(source: Path, manifest: dict) -> dict:
-    """Authenticate original input bytes and derive the bounded proof source."""
+def declarations(source: Path, manifest: dict) -> dict:
+    """Validate NumPy's public rules independently of the target ABI."""
     inputs = {name: _input(source, manifest, name) for name in INPUTS}
     build = inputs[BUILD].decode()
     vals = {}
-    for name, (typename, size) in SIZE_FIELDS.items():
-        # This accepts only the pinned GNU branch (the actual compiler here).
+    for name, (typename, _) in SIZE_FIELDS.items():
+        # Both supported targets use the non-MSVC branch.
         if re.search(r"'" + re.escape(name) + r"'\s*,\s*(?:cc\.sizeof\(\s*)?'" +
                      re.escape(typename) + r"'", build) is None:
             raise ValueError("original Meson size field changed: " + name)
-        vals[name] = size
     vals["NPY_ABI_VERSION"] = _single(r"^C_ABI_VERSION\s*=\s*'(0x[0-9a-fA-F]+)'$", build)
     vals["NPY_API_VERSION"] = _single(r"^C_API_VERSION\s*=\s*'(0x[0-9a-fA-F]+)'$", build)
     disabled = _single(r"^option\('disable-threading',\s*type:\s*'boolean',\s*value:\s*(true|false),",
                        inputs[OPTIONS].decode())
     vals["NPY_NO_SMP"] = int(disabled == "true")
-    # The original target has endian.h; the witness confirms both the
-    # owned header exists and the selected little-endian macro is real.
-    vals["NPY_HAVE_ENDIAN_H"] = 1
-    vals["NPY_VISIBILITY_HIDDEN"] = ""  # set only from actual emitted symbol
     template = inputs[TEMPLATE].decode()
     fields = re.findall(r"^#mesondefine ([A-Za-z0-9_]+)$", template, flags=re.MULTILINE)
-    if len(fields) != len(vals) or set(fields) != set(vals):
+    expected = {*vals, *SIZE_FIELDS, "NPY_HAVE_ENDIAN_H", "NPY_VISIBILITY_HIDDEN"}
+    if len(fields) != len(expected) or set(fields) != expected:
         raise ValueError("public template fields differ from proved configuration")
+    return {"input_sha256": {name: sha(raw) for name, raw in inputs.items()},
+            "values": vals, "visibility_source": _visibility_probe(inputs[ATTRIBUTES])}
+
+
+def plan(source: Path, manifest: dict) -> dict:
+    """Derive the Linux x86-64 LP64 proof from the stock declarations."""
+    rules = declarations(source, manifest)
+    vals = {name: size for name, (_type, size) in SIZE_FIELDS.items()}
+    vals.update(rules["values"], NPY_HAVE_ENDIAN_H=1, NPY_VISIBILITY_HIDDEN="")
     types = dict(SIZE_FIELDS.values())
     lines = ["#include <stddef.h>", "#include <wchar.h>", "#include <sys/types.h>",
              "#include <Python.h>", "#include <complex.h>", "#include <endian.h>"]
@@ -126,9 +131,8 @@ def plan(source: Path, manifest: dict) -> dict:
     lines += ['_Static_assert(LITTLE_ENDIAN == 1234 && BIG_ENDIAN == 4321, "endian constants");',
               '_Static_assert(BYTE_ORDER == LITTLE_ENDIAN, "endian");',
               "int pcc_numpy_config_endian(void) { return BYTE_ORDER; }"]
-    return {"input_sha256": {name: sha(raw) for name, raw in inputs.items()},
-            "values": vals, "size_source": "\n".join(lines) + "\n",
-            "size_symbols": tuple(symbols), "visibility_source": _visibility_probe(inputs[ATTRIBUTES])}
+    return {**rules, "values": vals, "size_source": "\n".join(lines) + "\n",
+            "size_symbols": tuple(symbols)}
 
 
 def _elf_functions(payload: bytes):

@@ -2,15 +2,16 @@
 from pathlib import Path
 
 from scripts.numpy_meson_renderer import CPU_HEADER
+from scripts.numpy_public_abi import OUTPUT as PUBLIC_HEADER
 from scripts.numpy_source_frontier import digest
 
 # Each header and the directory containing the original quoted include.
 CORE = "numpy/_core/"
-CONFIGURED = (CORE + "config.h", CORE + "_numpyconfig.h")
+CONFIGURED = (CORE + "config.h",)
 CPU = "meson_cpu/" + CPU_HEADER
 CONSUMERS = {
     CONFIGURED[0]: CORE + "src/common",      # npy_config.h
-    CONFIGURED[1]: CORE + "include/numpy",   # numpyconfig.h
+    PUBLIC_HEADER: CORE + "include/numpy",   # numpyconfig.h
     CPU: CORE + "src/common",                # npy_cpu_dispatch.h
 }
 
@@ -27,7 +28,7 @@ def _inputs(root):
 
 
 def stage(build, generated):
-    """Copy only the two remaining platform inputs into a fresh directory."""
+    """Copy the remaining private configuration into a fresh directory."""
     inputs = _inputs(build)
     generated.mkdir()
     for name in inputs:
@@ -62,7 +63,7 @@ def check_consumers(source, generated, units, python_includes):
 
 def check_products(generated, report):
     """Reject any file not accounted for by a source generator or a platform input."""
-    expected = {*CONFIGURED, CPU, *report["source_templates"]["destinations"]}
+    expected = {*CONSUMERS, *report["source_templates"]["destinations"]}
     for group in ("api_targets", "dispatch"):
         expected.update(CORE + name for name in report[group]["products"])
     expected.update(name for name in report["cython"]["inputs"]["copies"] if name.endswith("/__init__.py"))

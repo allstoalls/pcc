@@ -522,13 +522,22 @@ do not assert that PCC emitted vector instructions.
 
 With both `--link-runtime` and `--cython` the Darwin census
 [starts in an empty directory](../scripts/numpy_configured_headers.py).
-Only `numpy/_core/config.h` and `numpy/_core/_numpyconfig.h` come from
-the platform configuration. The CPU header is created at its declared
-path even when the configured build has no previous copy. The
-[comparison](../scripts/numpy_census_parity.py) checks the two input
-hashes, include order and full generated file inventory. Meson's target
-and compiler metadata still supply the build plan. The compiler
-capabilities behind the two platform headers need independent PCC probes.
+It stages only the private `numpy/_core/config.h`. The CPU header is
+created at its declared path even when the configured build has no previous
+copy. The [comparison](../scripts/numpy_census_parity.py) checks the private
+input hash, include order and full generated file inventory. Meson's target
+and compiler metadata still supply the build plan. The private capabilities
+still need independent PCC probes.
+
+For [the public header](../scripts/numpy_public_abi.py), the selected PCC
+emits C and C++ probe objects. The census reads all 16 size fields and
+the visibility of Meson's test function from the actual Mach-O object.
+The C compatibility headers provide `endian.h` on Darwin arm64 and the
+C++ frontend omits it. The census records both results and declares
+that optional header only when both consumers can include it. NumPy's
+own [byte-order selection](../tests/c/test_numpy_public_abi.py) works in
+both languages. The same compiled Meson renderer writes `_numpyconfig.h`
+using the original template and the measured fields.
 
 After all Darwin arm64 links succeed, the same Meson renderer writes
 [`numpy/__config__.py`](../scripts/numpy_build_info.py) from NumPy's

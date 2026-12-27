@@ -21,7 +21,7 @@ from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
 from scripts import numpy_build_info as info, numpy_compile_census as census, numpy_cython_replay as cython
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
-from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch
+from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch, numpy_public_abi as abi
 from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
 from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
@@ -290,6 +290,14 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256):
         objects[name] = row["source_sha256"], row["object_sha256"]
     _require(used == set(generated), "uncompiled Cython output")
     platform_headers.check_consumers(build.parents[2], directory, expected, [capi, runtime])
+    probe = folder / "public-config"
+    for name, obj, _ in abi.PROBES:
+        _object_command(probe / obj, probe / name, report["compiler"], capi, runtime, [], [])
+    public = abi.evidence(build, folder, report["cpu_renderer"])
+    _require(public == report.get("public_abi"), "NumPy public ABI evidence differs")
+    _verified(probe / "abi.o", public["object_sha256"], artifacts)
+    _verified(probe / "consumer.o", public["consumer_object_sha256"], artifacts)
+    _verified(directory / abi.OUTPUT, public["header_sha256"], artifacts)
     return objects, headers
 
 
@@ -371,11 +379,15 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         platform_headers.check_products(folder / "generated", report)
         sides.append(dict(revision=report["revision"], numpy=report["numpy"], header=header,
                           configured_headers=report["configured_headers"],
+                          public_abi={k: report["public_abi"][k] for k in (
+                              "object_sha256", "consumer_object_sha256", "header_sha256", "endian_h",
+                          )},
                           limited_api=replay["limited_api"], cython=replay["sha256"],
                           api=products, dispatch=headers, objects=objects, extensions=links))
     for key in sides[0]:
         _require(sides[0][key] == sides[1][key], f"pcc0 and pcc1 disagree on {key}")
     return dict(revision=report["revision"], cpu_header_sha256=header["header_sha256"],
+                public_abi_sha256=report["public_abi"]["header_sha256"],
                 configured_headers=report["configured_headers"],
                 source_templates=len(set(jobs.values())), template_destinations=len(jobs),
                 api_products=len(products), dispatch_headers=len(headers), cython_outputs=len(generated),

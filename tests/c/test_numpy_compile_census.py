@@ -416,11 +416,11 @@ def test_owned_linux_options_reject_host_auto_configuration(recorded_build):
     expected = {"blas": "none", "cpu-baseline-detect": "disabled"}
     rows = [{"name": name, "value": value} for name, value in expected.items()]
     path.write_text(json.dumps(rows))
-    census._require_stock_linux_options(recorded_build, expected)
+    census.require_build_options(recorded_build, expected)
     rows[0]["value"] = "auto"
     path.write_text(json.dumps(rows))
     with pytest.raises(ValueError, match="matching Meson options: blas"):
-        census._require_stock_linux_options(recorded_build, expected)
+        census.require_build_options(recorded_build, expected)
 
 
 def test_owned_linux_configuration_verifies_both_headers_before_installing(tmp_path):

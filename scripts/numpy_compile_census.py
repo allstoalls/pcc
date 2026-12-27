@@ -26,7 +26,7 @@ Two choices make the numbers comparable between machines:
   result, so such a unit is listed as ``implicit``.
 
 The build directory supplies the Meson target graph and platform configuration.
-A Darwin link with Cython replay starts with just config.h and _numpyconfig.h.
+A Darwin link with Cython replay starts with just the private config.h.
 Partial probes still require the configured tree's generated files.
 """
 from __future__ import annotations
@@ -101,7 +101,7 @@ def use_scalar_configuration(source, generated, *, compiler=None, archive=None, 
     return proof
 
 
-def _require_stock_linux_options(build, expected):
+def require_build_options(build, expected):
     """Do not reuse a capability proof for a different Meson configuration."""
     rows = json.loads((build / "meson-info/intro-buildoptions.json").read_text())
     by_name = {}
@@ -115,7 +115,7 @@ def _require_stock_linux_options(build, expected):
     mismatches = [name for name, value in expected.items()
                   if type(by_name.get(name)) is not type(value) or by_name[name] != value]
     if mismatches:
-        raise ValueError("owned Linux configuration requires matching Meson options: "
+        raise ValueError("NumPy configuration requires matching Meson options: "
                          + ", ".join(mismatches))
 
 
@@ -153,7 +153,7 @@ def use_owned_linux_configuration(source, build, generated, proof_dir, archive):
     )
     if not numpy_source_config.host_supported():
         raise ValueError("owned Linux configuration requires an x86-64 Linux host")
-    _require_stock_linux_options(build, OPTIONS)
+    require_build_options(build, OPTIONS)
     manifest = json.loads(MANIFEST.read_text())
     # The Meson reference may be outside the checkout. Authenticate its
     # configuration inputs too; let the frontier verify the complete vendored tree.
@@ -521,6 +521,7 @@ def main(argv=None):
     generated = out / "generated"
     from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch
     from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
+    from scripts import numpy_public_abi as abi
 
     expand_templates = bool(options.link_runtime or (options.cython and not options.only))
     jobs = templates.destinations(build) if expand_templates else {}
@@ -544,6 +545,8 @@ def main(argv=None):
             source, generated, compiler=compiler, archive=archive, fresh=fresh,
         )
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
+    if fresh:
+        public = abi.generate(build, out, python_includes, compiler, renderer)
     units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
     if options.link_runtime:
@@ -637,6 +640,9 @@ def main(argv=None):
 
             report["build_info"] = render(out, source, report)
     if fresh:
+        if public != abi.evidence(build, out, renderer):
+            raise ValueError("NumPy public ABI changed during compilation")
+        report["public_abi"] = public
         platform_headers.verify(build, generated, configured)
         platform_headers.check_products(generated, report)
         report["configured_headers"] = configured
