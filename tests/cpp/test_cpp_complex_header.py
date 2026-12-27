@@ -213,6 +213,20 @@ def test_scalar_complex_originals_match_separate_system_cxx17(tmp_path):
         check_syntax(HEAD + 'double f(){return std::norm(true)+std::norm(-50000);}', True, 'norm(bool,int)')
         check_syntax(HEAD + 'double f(char16_t x, char32_t y){return std::norm(x)+std::norm(y);}',
                      True, 'norm(char16_t,char32_t)')
+        # Check all three call-expression probes against each independent header,
+        # not merely that the header parses after splitting the specializations.
+        check_syntax(r"""
+#include <type_traits>
+struct C { int call(int) noexcept; };
+using M = decltype(&C::call);
+using F = int(*)(int);
+static_assert(std::is_invocable_v<F,int>);
+static_assert(std::is_invocable_v<M,C&,int> && std::is_invocable_v<M,C*,int>);
+static_assert(!std::is_invocable_v<M,int,int> && !std::is_invocable_v<M,C*>);
+static_assert(std::is_same_v<std::invoke_result_t<M,C&,int>,int>);
+static_assert(std::is_same_v<std::invoke_result_t<M,C*,int>,int>);
+static_assert(std::is_nothrow_invocable_v<M,C&,int> && std::is_nothrow_invocable_v<M,C*,int>);
+""", True, 'direct and member call expression traits')
         for invalid in (
             'void f(int *p){std::norm(p);}',
             'void f(int *p){decltype(std::norm(p))* q;}',
