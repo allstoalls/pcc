@@ -34,10 +34,6 @@ def test_capi_internal_owner_slots_follow_gc_slot_contract():
     """C oracle and production pcc-Python owners share one slot contract."""
 
     type_expectations = {
-        "pcc_capi_contextvar_type": (
-            "pcc_capi_contextvar_traverse",
-            "pcc_capi_contextvar_dealloc",
-        ),
         "pcc_capi_seqiter_type": (
             "pcc_capi_seqiter_traverse",
             "pcc_capi_seqiter_dealloc",
@@ -45,14 +41,6 @@ def test_capi_internal_owner_slots_follow_gc_slot_contract():
     }
 
     production_expectations = {
-        RUNTIME_PY / "py_capi_contextvar_runtime.py": (
-            "pcc_capi_visit_slot(ptr_add(obj, 32), visit, arg)",
-            "pcc_capi_visit_slot(ptr_add(obj, 40), visit, arg)",
-            "pcc_gc_store_ptr(obj, ptr_add(obj, 32), def_obj)",
-            "pcc_gc_load_ptr(var, ptr_add(var, 40))",
-            "pcc_gc_load_ptr(var, ptr_add(var, 32))",
-            "pcc_gc_store_ptr(self, ptr_add(self, 40), previous)",
-        ),
         RUNTIME_PY / "py_capi_seqiter_runtime.py": (
             "pcc_capi_visit_slot(ptr_add(obj, 24), visit, arg)",
             "pcc_gc_store_ptr(obj, ptr_add(obj, 24), seq)",

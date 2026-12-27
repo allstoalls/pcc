@@ -5,7 +5,7 @@ thread outside every ``run()`` gets a context of its own the first time that
 it sets or copies something.
 """
 from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new
-from pcc.extern import c_int64, c_obj, extern
+from pcc.extern import c_int64, c_obj, c_void, extern
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
@@ -24,6 +24,9 @@ _MISSING = _Missing()
 # below zero.
 _thread_key: "extern" = extern("py_threading_state_key", (), c_int64)
 _virtual_thread: "extern" = extern("py_virtual_thread_current", (), c_obj)
+# Follows each change of the calling thread's current context, or of which one
+# it is. The argument keeps what the change took out alive until the call.
+_changed: "extern" = extern("py_context_changed", (c_obj,), c_void)
 
 # Thread key -> its current context. A thread's entry goes when the thread
 # ends, as the attributes of threading.local() do.
@@ -92,6 +95,7 @@ class ContextVar:
             raise TypeError("context variable name must be a str")
         self._name = name
         self._default = default
+        _changed(None)
 
     @property
     def name(self):
@@ -113,6 +117,7 @@ class ContextVar:
         context = _current_context()
         token = Token(context, self, context._data.get(self, _MISSING))
         context._data[self] = value
+        _changed(token)
         return token
 
     def reset(self, token, /):
@@ -127,9 +132,11 @@ class ContextVar:
             raise ValueError(f"{token!r} was created in a different Context")
         token._used = True
         if token._old_value is _MISSING:
-            context._data.pop(self, None)
+            removed = context._data.pop(self, None)
         else:
+            removed = context._data.get(self)
             context._data[self] = token._old_value
+        _changed(removed)
 
     def __repr__(self):
         default = "" if self._default is _MISSING else f" default={self._default!r}"
@@ -158,6 +165,7 @@ class Context:
         previous = _current.get(key)
         self._entered = True
         _current[key] = self
+        _changed(previous)
         return previous
 
     def _leave(self, previous):
@@ -166,6 +174,7 @@ class Context:
             _current.pop(_thread_key(), None)
         else:
             _current[_thread_key()] = previous
+        _changed(self)
 
     def copy(self):
         context = Context()

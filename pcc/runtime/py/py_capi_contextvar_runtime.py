@@ -1,242 +1,217 @@
-"""pcc-Python owners for the no-libpython ContextVar surface.
+"""pcc-Python owners of the C API of context variables.
 
-Replaces the pcc_capi_contextvar type + PyContextVar_New/Get/Set + the
-get/set/reset method callbacks block of the removed py_capi_shim.c.  The var object is a
-48-byte heap struct (header 16 + ob_type 8 + name@24 + def@32 + value@40).
+  PyContextVar_New, PyContextVar_Get, PyContextVar_Set, PyContextVar_Reset
 
-Owned surface (stable C ABI names):
+A variable is the ``contextvars.ContextVar`` that Python code uses, so an
+extension and Python code read one value, which belongs to the current context.
+A program with an extension that names one of these functions contains
+``_contextvars`` (_expand_native_extension_module_object_ports).
 
-  PyContextVar_New, PyContextVar_Get, PyContextVar_Set,
-  pcc_capi_contextvar_get_method, pcc_capi_contextvar_set_method,
-  pcc_capi_contextvar_reset_method, pcc_capi_contextvar_dealloc,
-  pcc_capi_contextvar_traverse
-
-Constants:
-  Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x4000,
-  PCC_TPFLAGS_MANAGED_DEALLOC = 1 << 62
-  METH_VARARGS = 0x0001, METH_O = 0x0008
+NumPy reads two variables in every ufunc call. PyContextVar_Get therefore keeps
+the last values that a thread read in the thread's cache (py_context_cache),
+which each change of the thread's context empties (py_context_changed).
 """
 
 __pcc_runtime_port__ = True
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.runtime.py.py_abi_constants import PY_TYPE_INSTANCE, PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET
 from pcc.unsafe import (
     cstr,
-    define_global_i64_array,
-    function_addr,
-    global_addr,
+    define_global_ptr_null,
     global_load_ptr,
+    global_store_ptr,
+    is_tagged_int,
+    load_i32,
     load_i64,
     load_ptr,
+    memmove,
+    memset,
     null,
     ptr_add,
     ptr_eq,
     ptr_is_null,
-    stack_alloc,
     store_i64,
     store_ptr,
 )
 
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
-py_raise = extern("py_raise", (c_ptr,), c_void)
-# py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
-PyType_GenericAlloc = extern("PyType_GenericAlloc", (c_ptr, c_int64), c_ptr)
-PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
+py_clear_exception = extern("py_clear_exception", (), c_void)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
+py_context_cache = extern("py_context_cache", (), c_ptr)
+PyDict_New = extern("PyDict_New", (), c_ptr)
+PyDict_SetItemString = extern("PyDict_SetItemString", (c_ptr, c_ptr, c_ptr), c_int32)
+PyErr_ExceptionMatches = extern("PyErr_ExceptionMatches", (c_ptr,), c_int32)
+PyObject_Call = extern("PyObject_Call", (c_ptr, c_ptr, c_ptr), c_ptr)
+PyObject_CallNoArgs = extern("PyObject_CallNoArgs", (c_ptr,), c_ptr)
+PyObject_CallOneArg = extern("PyObject_CallOneArg", (c_ptr, c_ptr), c_ptr)
+PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
+PyObject_IsInstance = extern("PyObject_IsInstance", (c_ptr, c_ptr), c_int32)
 PyTuple_New = extern("PyTuple_New", (c_int64,), c_ptr)
-PyTuple_SetItem = extern("PyTuple_SetItem", (c_ptr, c_int64, c_ptr), c_int64)
-PyTuple_Size = extern("PyTuple_Size", (c_ptr,), c_int64)
-PyTuple_GetItem = extern("PyTuple_GetItem", (c_ptr, c_int64), c_ptr)
-PyBool_FromLong = extern("PyBool_FromLong", (c_int64,), c_ptr)
-PyObject_IsTrue = extern("PyObject_IsTrue", (c_ptr,), c_int64)
-pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
-pcc_capi_visit_slot = extern("pcc_capi_visit_slot", (c_ptr, c_ptr, c_ptr), c_int64)
+PyTuple_SetItem = extern("PyTuple_SetItem", (c_ptr, c_int64, c_ptr), c_int32)
+PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 
-define_global_i64_array(
-    "pcc_capi_contextvar_type",
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0,
-)
-# PyMethodDef table: 4 entries x 32 bytes (name@0, meth@8, flags@16, doc@24)
-define_global_i64_array(
-    "pcc_capi_contextvar_methods",
-    0, 0, 0, 0,
-    0, 0, 0, 0,
-    0, 0, 0, 0,
-    0, 0, 0, 0,
-)
+# contextvars.ContextVar; this reference is never released.
+define_global_ptr_null("pcc_capi_contextvar_class")
+
+# The thread's cache: a word that is 0 after a change, then four entries, the
+# last one read first. An entry borrows a variable, its class and its value.
+# The class tells a dead variable from another object at its address; a new
+# ContextVar there empties the cache.
+_CACHE_VALID = 0
+_CACHE_ENTRIES = 8
+_CACHE_END = 104
+_ENTRY_CLASS = 8
+_ENTRY_VALUE = 16
+_ENTRY_SIZE = 24
 
 
 def _type_error(message) -> None:
     py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
 
 
-def _value_error(message) -> None:
-    py_raise_owned(py_exc_new(2, message))  # PY_EXC_VALUEERROR
-
-
-def _lookup_error(message) -> None:
-    py_raise_owned(py_exc_new(13, message))  # PY_EXC_LOOKUPERROR
-
-
-# NOTE: never wrap stack_alloc in a helper that returns it -- the allocation
-# lives in the helper's own frame and is dangling after return.
-
-
-@c_abi_typed_export("pcc_capi_contextvar_dealloc", "void", ("ptr",))
-def pcc_capi_contextvar_dealloc(obj) -> None:
-    def_obj = pcc_gc_load_ptr(obj, ptr_add(obj, 32))
-    value = pcc_gc_load_ptr(obj, ptr_add(obj, 40))
-    store_ptr(obj, 32, null())
-    store_ptr(obj, 40, null())
-    py_decref(def_obj)
-    py_decref(value)
-
-
-@c_abi_typed_export("pcc_capi_contextvar_traverse", "i32", ("ptr", "ptr", "ptr"))
-def pcc_capi_contextvar_traverse(obj, visit, arg) -> int:
-    result = pcc_capi_visit_slot(ptr_add(obj, 32), visit, arg)
-    if result != 0:
-        return result
-    return pcc_capi_visit_slot(ptr_add(obj, 40), visit, arg)
-
-
-
-@c_abi_typed_export("pcc_capi_contextvar_get_method", "ptr", ("ptr", "ptr"))
-def pcc_capi_contextvar_get_method(self, args) -> c_ptr:
-    nargs = PyTuple_Size(args)
-    if nargs < 0:
+def _contextvar_class() -> c_ptr:
+    """contextvars.ContextVar, BORROWED, or NULL with an exception."""
+    cls = global_load_ptr("pcc_capi_contextvar_class")
+    if not ptr_is_null(cls):
+        return cls
+    module = py_linked_module_import(cstr("_contextvars"))
+    if ptr_is_null(module):
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(64, cstr(  # PY_EXC_SYSTEMERROR
+                "PyContextVar functions need _contextvars, which this program does not contain")))
         return null()
-    if nargs > 1:
-        _type_error(cstr("ContextVar.get expected at most 1 argument"))
+    cls = PyObject_GetAttrString(module, cstr("ContextVar"))
+    py_decref(module)
+    if not ptr_is_null(cls):
+        global_store_ptr("pcc_capi_contextvar_class", cls)
+    return cls
+
+
+def _method(var, name) -> c_ptr:
+    """A new reference to the method ``name`` of the variable ``var``, or NULL
+    with an exception."""
+    cls = _contextvar_class()
+    if ptr_is_null(cls):
         return null()
-    if nargs == 1:
-        default_value = PyTuple_GetItem(args, 0)
-    else:
-        default_value = null()
-    value_ptr = stack_alloc(8)
-    value = null()
-    store_ptr(value_ptr, 0, null())
-    if PyContextVar_Get(self, default_value, value_ptr) != 0:
+    if ptr_is_null(var) or PyObject_IsInstance(var, cls) != 1:
+        if py_err_occurred() == 0:
+            _type_error(cstr("an instance of ContextVar was expected"))
         return null()
-    value = load_ptr(value_ptr, 0)
-    if ptr_is_null(value):
-        _lookup_error(cstr("ContextVar has no value"))
-        return null()
-    return value
-
-
-@c_abi_typed_export("pcc_capi_contextvar_set_method", "ptr", ("ptr", "ptr"))
-def pcc_capi_contextvar_set_method(self, value) -> c_ptr:
-    return PyContextVar_Set(self, value)
-
-
-@c_abi_typed_export("pcc_capi_contextvar_reset_method", "ptr", ("ptr", "ptr"))
-def pcc_capi_contextvar_reset_method(self, token) -> c_ptr:
-    if ptr_is_null(token) or PyTuple_Size(token) != 3:
-        _type_error(cstr("ContextVar.reset expected a token"))
-        return null()
-    token_var = PyTuple_GetItem(token, 0)
-    had_value = PyTuple_GetItem(token, 1)
-    previous = PyTuple_GetItem(token, 2)
-    if not ptr_eq(token_var, self) or ptr_is_null(had_value) or ptr_is_null(previous):
-        _value_error(cstr("Token was created by a different ContextVar"))
-        return null()
-    if PyObject_IsTrue(had_value) != 0:
-        pcc_gc_store_ptr(self, ptr_add(self, 40), previous)
-    else:
-        pcc_gc_store_ptr(self, ptr_add(self, 40), null())
-    py_incref(global_load_ptr("py_None"))
-    return global_load_ptr("py_None")
-
-def _fill_methods() -> None:
-    m = global_addr("pcc_capi_contextvar_methods")
-    store_ptr(m, 0, cstr("get"))
-    store_ptr(m, 8, function_addr("pcc_capi_contextvar_get_method"))
-    store_i64(m, 16, 1)
-    store_ptr(m, 32, cstr("set"))
-    store_ptr(m, 40, function_addr("pcc_capi_contextvar_set_method"))
-    store_i64(m, 48, 8)
-    store_ptr(m, 64, cstr("reset"))
-    store_ptr(m, 72, function_addr("pcc_capi_contextvar_reset_method"))
-    store_i64(m, 80, 8)
-    t = global_addr("pcc_capi_contextvar_type")
-    store_ptr(t, 240, m)  # tp_methods
-
-
-def _contextvar_type() -> c_ptr:
-    t = global_addr("pcc_capi_contextvar_type")
-    if load_i64(t, 392) != 0:
-        return t
-    _fill_methods()
-    store_i64(t, 0, 1)  # refcount
-    store_ptr(t, 32, cstr("ContextVar"))
-    store_i64(t, 40, 48)  # tp_basicsize
-    store_i64(t, 176, 0x4000 | 4611686018427387904)
-    store_ptr(t, 56, function_addr("pcc_capi_contextvar_dealloc"))
-    store_ptr(t, 192, function_addr("pcc_capi_contextvar_traverse"))
-    tag: int = pcc_capi_cext_tag_for(t)
-    PyType_Ready(t)
-    return t
+    return PyObject_GetAttrString(var, name)
 
 
 @c_abi_typed_export("PyContextVar_New", "ptr", ("ptr", "ptr"))
-def PyContextVar_New(name, def_obj) -> c_ptr:
-    type_obj = _contextvar_type()
-    obj = PyType_GenericAlloc(type_obj, 0)
-    if ptr_is_null(obj):
+def PyContextVar_New(name, default_value) -> c_ptr:
+    cls = _contextvar_class()
+    if ptr_is_null(cls):
         return null()
-    store_ptr(obj, 24, name)  # cv->name (borrowed)
-    pcc_gc_store_ptr(obj, ptr_add(obj, 32), def_obj)
-    return obj
+    text = PyUnicode_FromString(name)
+    args = PyTuple_New(1)
+    if ptr_is_null(text) or ptr_is_null(args):
+        py_decref(text)
+        py_decref(args)
+        return null()
+    PyTuple_SetItem(args, 0, text)
+    kwargs = null()
+    if not ptr_is_null(default_value):
+        kwargs = PyDict_New()
+        if ptr_is_null(kwargs) or PyDict_SetItemString(kwargs, cstr("default"), default_value) != 0:
+            py_decref(args)
+            py_decref(kwargs)
+            return null()
+    var = PyObject_Call(cls, args, kwargs)
+    py_decref(args)
+    py_decref(kwargs)
+    return var
+
+
+def _cached_value(cache, var) -> c_ptr:
+    """The value of ``var`` in a valid cache, BORROWED, or NULL."""
+    if ptr_is_null(var) or is_tagged_int(var) or load_i32(var, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_INSTANCE:
+        return null()
+    cls = load_ptr(var, PYINSTANCEOBJECT_CLS_OFFSET)
+    offset: int = _CACHE_ENTRIES
+    while offset < _CACHE_END:
+        entry = ptr_add(cache, offset)
+        if ptr_eq(load_ptr(entry, 0), var) and ptr_eq(load_ptr(entry, _ENTRY_CLASS), cls):
+            return load_ptr(entry, _ENTRY_VALUE)
+        offset += _ENTRY_SIZE
+    return null()
+
+
+def _remember(cache, var, value) -> None:
+    entries = ptr_add(cache, _CACHE_ENTRIES)
+    memmove(ptr_add(entries, _ENTRY_SIZE), entries, _CACHE_END - _CACHE_ENTRIES - _ENTRY_SIZE)
+    store_ptr(entries, 0, var)
+    store_ptr(entries, _ENTRY_CLASS, load_ptr(var, PYINSTANCEOBJECT_CLS_OFFSET))
+    store_ptr(entries, _ENTRY_VALUE, value)
 
 
 @c_abi_typed_export("PyContextVar_Get", "i32", ("ptr", "ptr", "ptr"))
 def PyContextVar_Get(var, default_value, value_ptr) -> int:
-    if ptr_is_null(var) or ptr_is_null(value_ptr):
+    """Store a new reference to the variable's value, else to
+    ``default_value``, else to the variable's own default, else NULL. 0, or -1
+    with an exception."""
+    store_ptr(value_ptr, 0, null())
+    # An explicit default comes before the variable's own, so the cache, which
+    # does not tell the two origins of a value apart, only serves a call without.
+    cache = null()
+    if ptr_is_null(default_value):
+        cache = py_context_cache()
+    if not ptr_is_null(cache):
+        if load_i64(cache, _CACHE_VALID) != 0:
+            cached = _cached_value(cache, var)
+            if not ptr_is_null(cached):
+                py_incref(cached)
+                store_ptr(value_ptr, 0, cached)
+                return 0
+        else:
+            memset(cache, 0, _CACHE_END)
+            store_i64(cache, _CACHE_VALID, 1)
+    get = _method(var, cstr("get"))
+    if ptr_is_null(get):
         return -1
-    res = pcc_gc_load_ptr(var, ptr_add(var, 40))  # value
-    if ptr_is_null(res):
-        res = default_value
-    if ptr_is_null(res):
-        res = pcc_gc_load_ptr(var, ptr_add(var, 32))  # def
-    if not ptr_is_null(res):
-        py_incref(res)
-    store_ptr(value_ptr, 0, res)
+    if ptr_is_null(default_value):
+        value = PyObject_CallNoArgs(get)
+    else:
+        value = PyObject_CallOneArg(get, default_value)
+    py_decref(get)
+    if ptr_is_null(value):
+        if not ptr_is_null(default_value) or PyErr_ExceptionMatches(global_load_ptr("PyExc_LookupError")) == 0:
+            return -1
+        py_clear_exception()
+        return 0
+    # A finalizer that ran during the call may have changed the context.
+    if not ptr_is_null(cache) and load_i64(cache, _CACHE_VALID) != 0:
+        _remember(cache, var, value)
+    store_ptr(value_ptr, 0, value)
     return 0
 
 
 @c_abi_typed_export("PyContextVar_Set", "ptr", ("ptr", "ptr"))
 def PyContextVar_Set(var, value) -> c_ptr:
-    if ptr_is_null(var):
-        _type_error(cstr("ContextVar required"))
+    """The token for PyContextVar_Reset, a new reference."""
+    method = _method(var, cstr("set"))
+    if ptr_is_null(method):
         return null()
-    prev = pcc_gc_load_ptr(var, ptr_add(var, 40))
-    if not ptr_is_null(value):
-        py_incref(value)
-    store_ptr(var, 40, value)
-    tok = PyTuple_New(3)
-    if ptr_is_null(tok):
-        if not ptr_is_null(value):
-            py_decref(value)
-        store_ptr(var, 40, prev)
-        return null()
-    py_incref(var)
-    PyTuple_SetItem(tok, 0, var)
-    had_value = PyBool_FromLong(1 if not ptr_is_null(prev) else 0)
-    if ptr_is_null(had_value) or PyTuple_SetItem(tok, 1, had_value) != 0:
-        if not ptr_is_null(had_value):
-            py_decref(had_value)
-        py_decref(tok)
-        return null()
-    if ptr_is_null(prev):
-        py_incref(global_load_ptr("py_None"))
-        PyTuple_SetItem(tok, 2, global_load_ptr("py_None"))
-    else:
-        PyTuple_SetItem(tok, 2, prev)
-    return tok
+    token = PyObject_CallOneArg(method, value)
+    py_decref(method)
+    return token
+
+
+@c_abi_typed_export("PyContextVar_Reset", "i32", ("ptr", "ptr"))
+def PyContextVar_Reset(var, token) -> int:
+    method = _method(var, cstr("reset"))
+    if ptr_is_null(method):
+        return -1
+    result = PyObject_CallOneArg(method, token)
+    py_decref(method)
+    if ptr_is_null(result):
+        return -1
+    py_decref(result)
+    return 0

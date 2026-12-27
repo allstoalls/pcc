@@ -6,7 +6,7 @@ no GIL. Locks are the runtime's own objects.
 
 import sys as _sys
 
-from pcc.extern import c_int64, c_obj, c_ptr, c_str, extern
+from pcc.extern import c_int64, c_obj, c_ptr, c_str, c_void, extern
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
@@ -22,6 +22,7 @@ _rlock_release = extern("py_threading_rlock_release", (c_obj,), c_int64)
 _lock_locked = extern("py_threading_lock_locked", (c_obj,), c_int64)
 _lock_reinit = extern("py_threading_lock_reinit", (c_obj,), c_int64)
 _state_key = extern("py_threading_state_key", (), c_int64)
+_context_changed = extern("py_context_changed", (c_obj,), c_void)
 _event_new = extern("py_threading_event_new", (), c_obj)
 _event_wait = extern("py_threading_event_wait", (c_ptr,), c_int64)
 # The target is an object: a function named in a c_ptr place is passed as
@@ -398,7 +399,8 @@ def _end_thread_locals(ident):
     for state_ref in _thread_states.pop(ident, ()):
         state = state_ref()
         if state is not None:
-            state.dicts.pop(ident, None)
+            ended = state.dicts.pop(ident, None)
+            _context_changed(ended)
 
 
 # Threads that _shutdown() waits for: every started one that is not a daemon.

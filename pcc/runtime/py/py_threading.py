@@ -20,6 +20,7 @@ from pcc.unsafe import (
     stack_alloc,
     memset,
     define_global_ptr_null,
+    define_thread_local_i64_block,
     free,
     function_addr,
     global_addr,
@@ -1301,6 +1302,28 @@ def py_threading_state_key() -> int:
     its identifier.
     """
     return _owner_identity()
+
+
+# What the C API last read of this thread's context variables. The first word
+# is 0 after a change; py_capi_contextvar_runtime owns the rest.
+define_thread_local_i64_block("pcc_context_cache", 13)
+
+
+@c_abi_export("py_context_cache")
+def py_context_cache():
+    """The calling thread's cache, or NULL in a virtual thread: its carrier
+    also runs others, and it can change its context on another carrier."""
+    if py_virtual_thread_current_identity() != 0:
+        return null()
+    return global_addr("pcc_context_cache")
+
+
+@c_abi_export("py_context_changed")
+def py_context_changed(kept) -> None:
+    """Empty the calling thread's cache, whose values are borrowed. _contextvars
+    calls this after it changed the thread's current context, or which context
+    that is. ``kept`` is what it took out, so that this lives until here."""
+    store_i64(global_addr("pcc_context_cache"), 0, 0)
 
 
 @c_abi_export("py_threading_rlock_new")

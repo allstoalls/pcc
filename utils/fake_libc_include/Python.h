@@ -897,6 +897,7 @@ PyObject *PyMethod_New(PyObject *func, PyObject *self);
 PyObject *PySeqIter_New(PyObject *seq);
 int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 PyObject *PyContextVar_Set(PyObject *var, PyObject *value);
+int PyContextVar_Reset(PyObject *var, PyObject *token);
 PyObject *PyBytes_FromFormat(const char *format, ...);
 PyObject *PyBytes_FromFormatV(const char *format, va_list vargs);
 long PyOS_strtol(const char *str, char **ptr, int base);

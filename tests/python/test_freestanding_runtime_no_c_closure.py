@@ -3866,7 +3866,7 @@ def test_c_api_seqiter_surface_is_owned_by_pcc_python(
 def test_c_api_contextvar_surface_is_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
-    """PyContextVar_New/Get/Set must be owned by
+    """PyContextVar_New/Get/Set/Reset must be owned by
     py_capi_contextvar_runtime.o."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_contextvar_runtime.o"}
@@ -3874,8 +3874,7 @@ def test_c_api_contextvar_surface_is_owned_by_pcc_python(
         "PyContextVar_New",
         "PyContextVar_Get",
         "PyContextVar_Set",
-        "pcc_capi_contextvar_dealloc",
-        "pcc_capi_contextvar_traverse",
+        "PyContextVar_Reset",
     ):
         assert owners[symbol] == expected_owner, symbol
 
