@@ -551,12 +551,17 @@ can still use the configured tree's generated files.
 
 For the [private header](../scripts/numpy_private_abi.py) each driver runs
 NumPy's checks and the conditional C99 macro and `Python.h` queries.
+When `npy_config.h` includes an optional header, the C++ compiler must
+also see it. On Darwin the C compatibility headers supply `features.h`
+but the C++ frontend does not. The private header leaves `HAVE_FEATURES_H`
+undefined. The C-only locale checks still use `xlocale.h`.
 The [object checks](../scripts/numpy_macho_probes.py) require the function
 address relocations and thread-local storage descriptors. The linked
 programs must use the expected provider. Separate programs exercise builtin
 operations with valid operands and identify the long double format.
-The renderer fills the original `numpy/_core/config.h.in`. A missing optional
-header requires the corresponding compiler diagnostic. An accepted attribute
+The renderer fills the original `numpy/_core/config.h.in`. A negative C
+header check requires the corresponding compiler diagnostic. The C++ check
+records header availability in the probe object. An accepted attribute
 spelling alone cannot enable an optimization. The final linear algebra
 extensions must import the LAPACK functions from Accelerate.
 

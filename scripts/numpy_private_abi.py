@@ -14,6 +14,7 @@ from scripts.numpy_source_frontier import MANIFEST, digest
 from scripts.numpy_source_private_config import PRIVATE_TEMPLATE
 
 OUTPUT = "numpy/_core/config.h"
+CONSUMER = "numpy/_core/src/common/npy_config.h"
 OPTIONS = {
     "disable-optimization": False, "disable-threading": False, "enable-openmp": False,
     "blas": "auto", "lapack": "auto", "use-ilp64": False,
@@ -52,7 +53,39 @@ def plan(build):
     from scripts.numpy_compile_census import require_build_options
 
     require_build_options(build, OPTIONS)
-    return stock.plan(build.parents[2], json.loads(MANIFEST.read_bytes()))
+    source = build.parents[2]
+    manifest = json.loads(MANIFEST.read_bytes())
+    result = stock.plan(source, manifest)
+    # npy_config.h includes some optional headers in both C and C++.
+    # Others (such as xlocale.h in numpyos.c) are only needed by C.
+    shared = source / CONSUMER
+    expected = manifest["sha256"][CONSUMER]
+    if shared.resolve() != shared or digest(shared) != expected:
+        raise ValueError("changed NumPy private header consumer")
+    result["source_sha256"][CONSUMER] = expected
+    text = shared.read_text(encoding="utf-8")
+    for probe in result["probes"]:
+        if probe["kind"] == "header" and f'#include <{probe["name"]}>' in text:
+            probe["consumer"] = _consumer(probe["name"])
+    return result
+
+
+def _consumer(name):
+    # A successful object records even a negative __has_include response.
+    # An unrelated C++ compilation failure cannot disable a capability.
+    code = f"""#if __has_include(<{name}>)
+#include <{name}>
+#define PCC_AVAILABLE 1
+#else
+#define PCC_AVAILABLE 0
+#endif
+extern "C" {{ unsigned char pcc_available[] = {{ PCC_AVAILABLE, 1 }}; }}
+"""
+    return dict(name=name, kind="cpp-header", source=code)
+
+
+def _source_path(path, probe):
+    return path.with_suffix(".cpp" if probe["kind"] == "cpp-header" else ".c")
 
 
 def _code(probe, values, variant):
@@ -94,10 +127,11 @@ def _run(path):
 def _compile(path, code, probe, includes, compiler, archive, driver):
     from scripts.numpy_compile_census import compile_unit
 
-    src = path.with_suffix(".c")
+    src = _source_path(path, probe)
     src.write_bytes(code)
     obj = path.with_suffix(".o")
-    unit = dict(source=str(src), output=obj.name, group="probe", language="C", includes=[], defines=[])
+    language = "C++" if src.suffix == ".cpp" else "C"
+    unit = dict(source=str(src), output=obj.name, group="probe", language=language, includes=[], defines=[])
     result = compile_unit(unit, path.parent, includes, abi.TARGET, compiler)
     state = {"source": result["source_sha256"], "object": result["object_sha256"],
              "status": result["status"], "error": result["error"], "exit": result["returncode"]}
@@ -125,7 +159,7 @@ def _negative(probe, error):
 
 
 def _attempt(path, code, probe, includes, driver, state):
-    src = path.with_suffix(".c")
+    src = _source_path(path, probe)
     obj = path.with_suffix(".o")
     command = [*driver, "--target=" + abi.TARGET, "--backend=self", "--no-cache", "--emit-obj", str(obj),
                *("--cpp-arg=-I" + str(p) for p in includes), str(src)]
@@ -161,6 +195,11 @@ def _attempt(path, code, probe, includes, driver, state):
             raise ValueError(f"unexpected NumPy probe output: {path} {state['stdout']!r}")
     if set(state) != keys:
         raise ValueError(f"unexpected NumPy probe records: {path}")
+    if probe["kind"] == "cpp-header":
+        _, data = abi._table(payload, "_pcc_available", 2)
+        if data not in (b"\x00\x01", b"\x01\x01"):
+            raise ValueError(f"invalid NumPy C++ header probe: {path}")
+        return bool(data[0])
     return True
 
 
@@ -202,6 +241,8 @@ def _probes(build, work, includes, driver, proof, *, rows=None, compiler=None, a
             raise ValueError(f"required NumPy configuration probe failed: {name}")
         if ok and "macro_symbol" in probe:
             attempt(f"{index:03d}-header", stock.macro_header(probe), "source")
+        if ok and "consumer" in probe:
+            ok = attempt(f"{index:03d}-consumer", probe["consumer"], "source")
         passed[name] = ok
         define = probe.get("define")
         if name == "longdouble":

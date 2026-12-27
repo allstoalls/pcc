@@ -300,6 +300,14 @@ def test_core_inputs_follow_the_link_graph_and_never_use_failed_outputs(tmp_path
         census.core_inputs(inputs, rows, tmp_path)
 
 
+def test_extension_with_no_successful_objects_retains_compile_failures(tmp_path):
+    missing = ["fft.cpp.o", "helpers.cpp.o"]
+    blocked = census.check_extension_link("_fft", [], missing, "arm64-apple-darwin", b"", set(), tmp_path)
+    assert blocked["status"] == "blocked" and blocked["objects"] == 0
+    assert blocked["missing"] == missing and all(name in blocked["error"] for name in missing)
+    assert not list(tmp_path.iterdir())
+
+
 def test_link_rejects_a_partial_census(recorded_build, tmp_path, capsys):
     with pytest.raises(SystemExit) as error:
         census.main(["--build-dir", str(recorded_build), "--out", str(tmp_path / "out"),

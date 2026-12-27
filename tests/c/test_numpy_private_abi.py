@@ -22,7 +22,7 @@ STOCK = Path(__file__).resolve().parents[2] / "projects/numpy-2.4.4"
 def original_inputs(root):
     build = root / "source/build/pcc-package/meson-build"
     source = build.parents[2]
-    for name in private.stock.PINS:
+    for name in (*private.stock.PINS, private.CONSUMER):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(STOCK / name, source / name)
     options = build / "meson-info/intro-buildoptions.json"
@@ -112,7 +112,37 @@ def _success_rows(proof):
     for index, probe in enumerate(proof["probes"]):
         if "macro_symbol" in probe:
             rows[f"{index:03d}-header"] = {}
+        if "consumer" in probe:
+            rows[f"{index:03d}-consumer"] = {}
     return rows
+
+
+@pytest.mark.parametrize("c, cpp", [(True, False), (True, True), (False, False)])
+def test_shared_headers_follow_both_languages_without_losing_c_only_headers(tmp_path, monkeypatch, c, cpp):
+    build = original_inputs(tmp_path.resolve())
+    proof = private.plan(build)
+    rows = _success_rows(proof)
+    assert [p["name"] for p in proof["probes"] if "consumer" in p] == ["features.h"]
+    if not c:
+        del rows["111-consumer"]
+
+    def observe(path, code, probe, *args):
+        if probe["kind"] == "cpp-header":
+            assert c and b"#include <features.h>" in code
+            return cpp
+        return c if probe["name"] == "features.h" else probe["name"] not in ("HAVE_FTELLO", "HAVE_FSEEKO")
+
+    monkeypatch.setattr(private, "_attempt", observe)
+    values = private._probes(build, tmp_path, [], ["pcc1"], proof, rows=rows)
+    assert ("HAVE_FEATURES_H" in values) == (c and cpp)
+    assert values["HAVE_XLOCALE_H"] == 1
+    if c:
+        del rows["111-consumer"]
+        with pytest.raises(ValueError, match="missing NumPy probe"):
+            private._probes(build, tmp_path, [], ["pcc1"], proof, rows=rows)
+    (build.parents[2] / private.CONSUMER).write_text("")
+    with pytest.raises(ValueError, match="changed NumPy private header consumer"):
+        private.plan(build)
 
 
 @pytest.mark.parametrize("fault", ["missing", "extra", "duplicate", "fallback", "header"])
@@ -232,6 +262,9 @@ def test_original_checks_and_separate_meson_render(tmp_path, pcc_runtime_archive
         f"{index}-header" for index in range(100, 104)
     }
     assert all(rows[f"{index}-fallback"]["status"] == "object" for index in range(100, 104))
+    assert rows["111-consumer"]["status"] == "object"
+    values = json.loads((folder / "private-config/values.json").read_bytes())
+    assert "HAVE_FEATURES_H" not in values and values["HAVE_XLOCALE_H"] == 1
     assert result["compiler_sha256"] == (digest(compiler) if compiler else None)
     assert not (build / private.OUTPUT).exists()
     output = folder / "generated" / private.OUTPUT

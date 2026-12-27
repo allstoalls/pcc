@@ -41,6 +41,7 @@
     "numpy/distutils/conv_template.py": "17ee2f9247c08c26fe7cdefd598ad75f704c1cca2240ef96daed3dab5d8e3ee2",
     "vendored-meson/meson/COPYING": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "numpy/_core/config.h.in": "d94e33715823f7d3ab94f2c884b0358a6fe188ca4e2168f0f624e2049e69a983",
+    "numpy/_core/src/common/npy_config.h": "9b348b09053653f51a2bbdc4822dab57d41cb159c1810290fd841aa26f437a5a",
     "numpy/meson.build": "9365ce53fa629ce9552d60f27e844ae8d586d00dcf16448f7287cc27aa4c4bce",
     "numpy/_core/feature_detection_stdio.h": "70b19e346335f7dbd77939da90501f42e42ad7be109e9a2d07c8a550ebb21316",
     "numpy/_core/feature_detection_misc.h": "4f521f59f9bb09d754e077970ffa9ed08695f84f49028273b0bf454795b8466b",

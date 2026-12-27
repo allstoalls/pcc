@@ -404,6 +404,14 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
     from pcc.backend.macho_shared import framework_imports, link_shared_library
     from pcc.frontends.cpp.shared import darwin_shared_inputs
 
+    if not objects and missing:
+        # Keep the failed translation units in the census. An empty link
+        # would hide their diagnostics behind a generic linker error.
+        return dict(owner="native pcc" if native else "host pcc", objects=0, missing=missing,
+                    runtime_sha256=hashlib.sha256(runtime).hexdigest(), status="blocked",
+                    error="no compiled inputs: " + ", ".join(missing), framework_imports=[],
+                    archive_unresolved=[], unavailable_imports=[], defines_init=False)
+
     def required(merged):
         return {s.name for s in merged.symbols if not s.section_index and not s.weak_reference
                 and not _libsystem_exports_symbol(s.name)}
