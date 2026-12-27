@@ -349,9 +349,13 @@ The two native executables matched byte for byte. Each driver also built the
 [Meson CPU renderer](../scripts/numpy_meson_renderer.py),
 [Tempita driver](../scripts/numpy_cython_inputs.py) and
 [source template processor](../scripts/numpy_source_templates.py).
-Each [scalar build](https://github.com/allstoalls/pcc/issues/265)
-regenerated the CPU header, [two Tempita files](https://github.com/allstoalls/pcc/issues/264),
-nine Cython C files and 77 destinations from 38 C and C++ templates.
+Each [scalar build](../scripts/numpy_compile_census.py) regenerated the CPU header,
+[two Tempita files](https://github.com/allstoalls/pcc/issues/264), nine Cython C files
+and 77 destinations from 38 C and C++ templates. Four [C API and ufunc generators](../scripts/numpy_api_targets.py)
+produced six files. The original Meson rules produced [24 dispatch headers](../scripts/numpy_meson_dispatch.py).
+Each driver measured [16 type sizes and the target ABI](../scripts/numpy_public_abi.py)
+for its public configuration header and rendered [build information](../scripts/numpy_build_info.py)
+specific to that compiler and its linked extensions.
 The [independent comparison](../scripts/numpy_census_parity.py)
 checked 199 Cython dependency entries per build. All
 [177 objects](cpp-frontend.md#numpy-scalar-compilation) and
@@ -365,9 +369,9 @@ and [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_ch
 without libpython. The array program also passed a reference-count audit
 covering [static objects](https://github.com/allstoalls/pcc/issues/243)
 and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
-A clean build still needs the [C API and ufunc generators](https://github.com/allstoalls/pcc/issues/267),
-[native build information](https://github.com/allstoalls/pcc/issues/268),
-per-source dispatch headers and configuration without a prior Meson build.
+The replay still reads the [private `numpy/_core/config.h`](https://github.com/allstoalls/pcc/issues/278)
+and target graph from an existing Meson build. A clean build must derive both
+from the unchanged source and selected toolchain.
 
 On Linux x86-64, the independent source check covers stock inputs, translation
 unit flags, public configuration, API and template outputs. The private

@@ -106,9 +106,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    No Clang, prebuilt extensions or libpython. Only the pcc0 host and separate reference may use CPython.
    The [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) at compiler revision
    `83320f3b2` match on 177 objects and 19 extensions, 99 output lines and nine upstream tests.
-   Replace remaining generated inputs and the Meson build plan. Repeat the [census](../scripts/numpy_compile_census.py)
-   and application checks on both sites. Linux needs native [halffloat.cpp](https://github.com/allstoalls/pcc/issues/217),
-   [generator](https://github.com/allstoalls/pcc/issues/216) and [package](https://github.com/allstoalls/pcc/issues/215) checks.
+   Derive the [private configuration](https://github.com/allstoalls/pcc/issues/278) and build plan from source.
+   Repeat the [census](../scripts/numpy_compile_census.py) and application checks on both sites.
+   Linux needs native [halffloat.cpp](https://github.com/allstoalls/pcc/issues/217),
+   [generator](https://github.com/allstoalls/pcc/issues/216) and [shared library](https://github.com/allstoalls/pcc/issues/210) checks.
    Preserve [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182),
    exception identity, Unicode properties for strings and ASCII predicates for bytes and bytearrays.
    **PyTorch has the same acceptance as NumPy.** pcc1 must build the unmodified 2.16.0 sources, link, import
