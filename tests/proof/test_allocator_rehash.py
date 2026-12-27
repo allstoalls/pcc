@@ -88,6 +88,24 @@ def test_false_induction_occupancy_rejected():
     assert error.value.path=="<false prefix occupancy>"
 
 
+@pytest.mark.parametrize("theorem,old,new", [
+    ("physical_prior_distinct",
+     "prior_keys_differ(physical_rows(n),keys,target),True]:",
+     "prior_keys_differ(physical_rows(n),keys,target),False]:"),
+    ("physical_prefix_count",
+     "power_two(bits)),actual_count(physical_rows(n),keys,0)]:",
+     "power_two(bits)),actual_count(physical_rows(n),keys,0)+1]:"),
+])
+def test_false_physical_fold_claim_rejected(theorem,old,new):
+    text=(PROOF/"allocator_rehash_induction.py").read_text()
+    prefix,body=text.split("def "+theorem+"(",1)
+    assert body.count(old)==1
+    changed=prefix+"def "+theorem+"("+body.replace(old,new)
+    with pytest.raises(CheckError) as error:
+        Session()._check_source("<false physical fold>", "pcc.proof.allocator_rehash_induction",changed)
+    assert error.value.path=="<false physical fold>"
+
+
 @pytest.mark.parametrize("requested", [257,512,513])
 @pytest.mark.parametrize("tombstone", [False,True])
 @pytest.mark.parametrize("allocation_fails", [False,True])
