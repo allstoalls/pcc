@@ -71,6 +71,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "_open",
             "_openat",
             "_pcc_errno_get",
+            "_pcc_errno_message_into",
             "_pcc_errno_set",
             "_pipe",
             "_posix_spawn",
@@ -85,13 +86,34 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
         }
     else:
         assert sys.platform.startswith("linux") and platform.machine() in ("x86_64", "aarch64")
-        assert set(undefined.stdout.split()) - {"U"} == {
+        # perror now calls the owned errno formatter. The x86-64 emitter
+        # also reads the owned single-thread state for registry atomics.
+        expected = {
             "free",
             "malloc",
             "pcc_initial_envp",
             "pcc_errno_get",
+            "pcc_errno_message_into",
             "pcc_errno_set",
         }
+        if platform.machine() == "x86_64":
+            expected.add("pcc_sole_thread")
+        assert set(undefined.stdout.split()) - {"U"} == expected
+
+    # Those dependencies must be provided by distinct owned runtime members,
+    # not an accidental host libc import.
+    prefix = "_" if sys.platform == "darwin" else ""
+    errno_object = runtime_member(tmp_path, "freestanding_errno")
+    errno_symbols = object_symbols(errno_object, undefined=False)
+    assert errno_symbols.returncode == 0
+    assert any(line.endswith(" T " + prefix + "pcc_errno_message_into")
+               for line in errno_symbols.stdout.splitlines())
+    if sys.platform.startswith("linux") and platform.machine() == "x86_64":
+        thread_object = runtime_member(tmp_path, "freestanding_process_threads")
+        thread_symbols = object_symbols(thread_object, undefined=False)
+        assert thread_symbols.returncode == 0
+        assert any(line.endswith(" D pcc_sole_thread")
+                   for line in thread_symbols.stdout.splitlines())
 
     file_path = tmp_path / "remove-file.txt"
     directory_path = tmp_path / "remove-directory"
