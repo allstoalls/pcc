@@ -1341,12 +1341,15 @@ is needed. A specialization that comes after the class was instantiated is an er
 
 Wide strings and the characters `L'a'`, `u'a'` and `U'a'` are implemented
 ([tests](../tests/cpp/test_cpp_wide_string_literals.py)), and `u8` before a literal in
-C++17. `u""`, `U""` and raw strings are not.
+C++17. `u""` and `U""` are not. Raw strings and digit separators work in the text, in macros and in
+directives ([tests](../tests/cpp/test_cpp_raw_strings.py)). The preprocessor rewrites them before it
+splices lines (`cxx_literals.py`), so `#` applied to a raw string gives the spelling of an ordinary
+string with the same characters.
 
 User-defined literals call the literal operator that their suffix names, also in
 constant expressions (`user_literals.py`,
 [tests](../tests/cpp/test_cpp_user_defined_literals.py)). Literal operator
-templates and digit separators are missing.
+templates are missing.
 
 The result of `a = b` on arithmetic, enumeration and pointer objects is the
 lvalue `a`, so `(a = b) += c`, `&(a = b)` and `int &r = (a = b)` work.

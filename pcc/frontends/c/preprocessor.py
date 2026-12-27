@@ -21,12 +21,13 @@ import os
 import platform
 import warnings
 from pcc.driver.paths import resolve_pcc_dir_from_environment
+from pcc.frontends.c.cxx_literals import SEPARATOR, joined, translate
 
 # GCC and Clang accept `$` in identifiers of C and C++, as in Accelerate's `dgesv$NEWLAPACK`.
 IDENTIFIER_RE = re.compile(r"[a-zA-Z_$][\w$]*")
 _CPP_TOKEN_RE = re.compile(
     r'''(?:u8|u|U|L)?"(?:\\.|[^"\\])*"|(?:u|U|L)?'(?:\\.|[^'\\])*'|'''
-    r"[A-Za-z_$][\w$]*|(?:\d|\.\d)(?:[eEpP][+-]|[\w.])*|"
+    r"[A-Za-z_$][\w$]*|(?:\d|\.\d)(?:[eEpP][+-]|[\w.\x02])*|"
     r"%:%:|>>=|<<=|<=>|\.\.\.|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||"
     r"\*=|/=|%=|\+=|-=|&=|\^=|\|=|##|<:|:>|<%|%>|%:|\S",
 )
@@ -989,8 +990,12 @@ class Preprocessor:
         if self.line_markers and not self.forced_includes:
             # A main file that never leaves its own lines needs no marker.
             self._marker_next = (self._file, 1)
-        prefix.append(self._process_lines(_source_line_records(source), self.base_dir))
-        return "\n".join(prefix)
+        prefix.append(self._process_lines(self._line_records(source), self.base_dir))
+        text = "\n".join(prefix)
+        return joined(text) if self.language == "c++17" else text
+
+    def _line_records(self, source):
+        return _source_line_records(translate(source) if self.language == "c++17" else source)
 
     def _mark(self, text, filename, line):
         """Prefix a GNU line marker unless text continues the last output line."""
@@ -1035,7 +1040,7 @@ class Preprocessor:
         self._physical_file = filepath
         self._include_depth += 1
         try:
-            output.append(self._process_lines(_source_line_records(source), os.path.dirname(filepath)))
+            output.append(self._process_lines(self._line_records(source), os.path.dirname(filepath)))
         finally:
             self._file, self._line_no = old_file, old_line
             self._physical_file = old_physical_file
@@ -1353,7 +1358,7 @@ class Preprocessor:
             if IDENTIFIER_RE.fullmatch(spelling):
                 spelling = "0"
             pieces.append(token.leading + spelling)
-        expanded = self._serialize_macro_fragments(pieces)
+        expanded = joined(self._serialize_macro_fragments(pieces))
         # Evaluate using a narrow integer-only expression evaluator.
         # eval() is out of scope for the self-host target (see
         # scripts/audit_selfhost.py banned-builtin list).
@@ -1665,7 +1670,7 @@ class Preprocessor:
             if pieces and token.leading:
                 pieces.append(" ")
             pieces.append(token.text)
-        spelling = "".join(pieces).replace("\\", "\\\\").replace('"', '\\"')
+        spelling = "".join(pieces).replace("\\", "\\\\").replace('"', '\\"').replace(SEPARATOR, "'")
         return '"' + spelling + '"'
 
     def _substitute_params(self, macro, args, feature_tests=False):
