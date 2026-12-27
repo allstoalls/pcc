@@ -3,8 +3,8 @@
 https://timsong-cpp.github.io/cppwp/n4659/dcl.init.ref
 https://timsong-cpp.github.io/cppwp/n4659/basic.scope.pdecl
 https://timsong-cpp.github.io/cppwp/n4659/stmt.dcl
-Equals initialization borrows an existing scalar, pointer or class lvalue.
-No temporary lifetime extension, class copies or whole TinyXML2 acceptance.
+Equals, parenthesized and list initialization borrow an existing scalar, pointer or class lvalue.
+The cases here also exercise template replay of local aliases; no whole TinyXML2 acceptance.
 """
 
 from pathlib import Path
@@ -40,6 +40,13 @@ CASES = (
      'struct Entity{const char*pattern;int length;char value;};'
      'int cpp_test_entry(){Entity entities[1];entities[0].length=42;int i=0;'
      + ENTITY_REFERENCE + 'return entity.length;}'),
+    ('parenthesized-initializer',
+     'int cpp_test_entry(){int n=17;int&r(n);r+=25;if(&r!=&n)return 1;return n;}'),
+    ('list-initializer',
+     'int cpp_test_entry(){int n=17;int&r{n};r+=25;if(&r!=&n)return 1;return n;}'),
+    ('template-local-reference',
+     'template<class T>int f(T n){T&r=n;r+=25;if(&r!=&n)return 1;return int(n);}'
+     'int cpp_test_entry(){if(f<int>(17)!=42)return 2;return f(17L);}'),
     ('write-through-alias-and-reference-chain',
      'int cpp_test_entry(){int n=1;int&r=n;int&s=r;s+=41;if(&s!=&n||&r!=&n)return 1;return n;}'),
     ('pointer-variable-not-pointee-alias',
@@ -117,14 +124,9 @@ INVALID = (
      'cpp.switch-jump-initialization'),
     ('for-body-redeclaration', 'void f(){int n=0;for(int&r=n;r<1;++r){int r=0;}}', 'cpp.redeclaration'),
 )
-DEFERRED = (
-    ('parenthesized-initializer', 'void f(){int n=42;int&r(n);}', 'cpp.unsupported.references'),
-    ('list-initializer', 'void f(){int n=42;int&r{n};}', 'cpp.unsupported.references'),
-    ('template-local-reference', 'template<class T>int f(T n){T&r=n;return 0;}', 'cpp.unsupported.references'),
-)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + DEFERRED, ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_local_reference_diagnostics_preserve_binding_and_lifetime_boundaries(name, source, code):
     with pytest.raises(CppDiagnostic) as caught:
         CppParser().parse(source)
