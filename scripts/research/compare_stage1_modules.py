@@ -56,6 +56,7 @@ def parse_log(lines, *, indexed_only=False, deferred_phases=None):
     # instruction rows. Keep the full comparison's requirements unchanged.
     kinds = ("worker", "kernel", "capture", "phase") if indexed_only else PREFIXES
     sections = {kind: {} for kind in kinds}
+    host_backends = {}
     for number, line in enumerate(lines, 1):
         for kind in sections:
             prefix = PREFIXES[kind]
@@ -66,7 +67,10 @@ def parse_log(lines, *, indexed_only=False, deferred_phases=None):
                 key, separator, value = token.partition("=")
                 if not separator or not value or key in fields:
                     raise ValueError(f"line {number}: malformed or duplicate field")
-                if key not in ("module", "target", "route"):
+                if key == "artifact":
+                    if not indexed_only or kind != "worker" or value != "PIDX":
+                        raise ValueError(f"line {number}: invalid indexed worker artifact")
+                elif key not in ("module", "target", "route"):
                     if not value.isascii() or not value.isdecimal():
                         raise ValueError(f"line {number}: {key} must be a nonnegative integer")
                     value = int(value)
@@ -75,6 +79,10 @@ def parse_log(lines, *, indexed_only=False, deferred_phases=None):
             if not module or any(key not in fields for key in REQUIRED[kind]):
                 raise ValueError(f"line {number}: incomplete {kind} record")
             destination = sections[kind]
+            if indexed_only and kind == "phase" and fields["route"] == "indexed-sidecar-backend":
+                # The host backend reports the original module name again.
+                # The native deferred backend instead reports a PIDX filename.
+                destination = host_backends
             if (deferred_phases is not None and kind == "phase"
                     and fields["route"] == "indexed-deferred-sidecar"):
                 destination = deferred_phases
@@ -91,6 +99,17 @@ def parse_log(lines, *, indexed_only=False, deferred_phases=None):
     for module, phase in sections["phase"].items():
         if phase["clock_ok"] != 1 or phase["codegen_complete"] != 1:
             raise ValueError(f"{module}: failed clock or incomplete codegen")
+    marked = {name for name, row in sections["worker"].items() if "artifact" in row}
+    if marked or host_backends:
+        if marked != modules or host_backends.keys() != modules or deferred_phases:
+            raise ValueError("incomplete or mixed host indexed handoffs")
+        for name, back in host_backends.items():
+            front = sections["phase"][name]
+            if (front["route"] != "indexed-sidecar" or back["target"] != front["target"]
+                    or back["clock_ok"] != 1 or back["codegen_complete"] != 1
+                    or front["backend_call_inclusive_ns"] or back["frontend_generate_ns"]):
+                raise ValueError(f"{name}: invalid host indexed handoff")
+        sections["host_backend"] = host_backends
     return {module: {kind: records[module] for kind, records in sections.items()}
             for module in sorted(modules)}
 

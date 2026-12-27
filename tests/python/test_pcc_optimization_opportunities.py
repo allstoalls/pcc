@@ -451,6 +451,56 @@ def host_files(directory):
         "calibrate\t1\t21\t800\t900\t0\t13\nretire\t1\t21\t800\t0\t14\t15\n")
 
 
+def split_records(name="example"):
+    worker, kernel, capture, _, _, phase = records(name)
+    worker = worker.replace("index=7", "index=0").rstrip() + " artifact=PIDX\n"
+    front = phase.replace("indexed-native-sections", "indexed-sidecar").replace(
+        "backend_call_inclusive_ns=1000", "backend_call_inclusive_ns=0")
+    back = phase.replace("indexed-native-sections", "indexed-sidecar-backend").replace(
+        "frontend_generate_ns=100", "frontend_generate_ns=0").rstrip() + " backend_finalize_ns=500\n"
+    return [kernel, capture, front, worker, back]
+
+
+def test_split_host_keeps_both_phases_and_binds_the_receipt(pair, tmp_path):
+    host_files(tmp_path)
+    trace = pair[0] / "stderr"
+    trace.write_text("".join(split_records()))
+    first = tool.analyze(*pair, stage1_handoffs=tmp_path)["stages"][0]
+    row, = first["hot_modules"]
+    assert row["route"] == "indexed-sidecar" and row["backend_route"] == "indexed-sidecar-backend"
+    assert row["frontend_generate_ms"] == 0.0001 and row["backend_inclusive_ms"] == 0.001
+    assert row["backend_finalize_ms"] == 0.0005 and first["codegen_worker_sum_ms"] == 100
+    trace.write_text(trace.read_text().replace("index=0", "index=1"))
+    with pytest.raises(ValueError, match="receipt and worker"):
+        tool.analyze(*pair, stage1_handoffs=tmp_path)
+    (pair[1] / "stderr").write_text("".join(split_records()))
+    with pytest.raises(ValueError, match="outside Stage1"):
+        tool.analyze(*pair)
+
+
+@pytest.mark.parametrize("line,old,new", [
+    (3, " artifact=PIDX", ""), (3, "artifact=PIDX", "artifact=PCO"),
+    (3, "artifact=PIDX", "artifact=1"), (3, "artifact=PIDX", "artifact=PIDX artifact=PIDX"),
+    (3, "infer_ms=3", "infer_ms=PIDX"), (0, "blocks=10", "blocks=10 artifact=PIDX"),
+    (2, "indexed-sidecar", "indexed-native-sections"), (2, "inclusive_ns=0", "inclusive_ns=1"),
+    (4, "clock_ok=1", "clock_ok=0"), (4, "generate_ns=0", "generate_ns=1"),
+    (4, "aarch64", "x86_64"), (4, "example", "another"),
+])
+def test_split_host_malformed_marker_or_phase_fails(line, old, new):
+    rows = split_records()
+    assert old in rows[line]
+    rows[line] = rows[line].replace(old, new)
+    with pytest.raises(ValueError):
+        tool.module_metrics(rows, {}, 1)
+
+
+def test_split_host_missing_duplicate_and_mixed_records_fail():
+    rows = split_records()
+    for invalid, count in ((rows[:-1], 1), (rows + rows[-1:], 1), (rows + records("other"), 2)):
+        with pytest.raises(ValueError):
+            tool.module_metrics(invalid, {}, count)
+
+
 def test_host_and_deferred_artifact_identity_is_separate_from_timing(pair, tmp_path):
     host_files(tmp_path)
     chain_files(tmp_path, pair[1])

@@ -191,6 +191,7 @@ def module_metrics(lines, identity, count):
     result = {}
     for name, module in modules.items():
         phase = module["phase"]
+        backend = module.get("host_backend", phase)
         result[name] = {
             "module": name, "index": module["worker"]["index"], "route": phase["route"],
             "codegen_ms": module["worker"]["codegen_ms"],
@@ -198,10 +199,13 @@ def module_metrics(lines, identity, count):
             "instructions": module["kernel"]["instructions"],
             "fallback_records": module["capture"]["fallback_records"],
             "frontend_generate_ms": phase["frontend_generate_ns"] / 1e6,
-            "backend_inclusive_ms": phase["backend_call_inclusive_ns"] / 1e6,
-            "stackmap_plan_ms": phase["stackmap_plan_ns"] / 1e6,
-            "function_emit_inclusive_ms": phase["function_emit_inclusive_ns"] / 1e6,
+            "backend_inclusive_ms": backend["backend_call_inclusive_ns"] / 1e6,
+            "stackmap_plan_ms": backend["stackmap_plan_ns"] / 1e6,
+            "function_emit_inclusive_ms": backend["function_emit_inclusive_ns"] / 1e6,
         }
+        if "host_backend" in module:
+            result[name].update(backend_route=backend["route"],
+                                backend_finalize_ms=duration(backend, "backend_finalize_ns") / 1e6)
     if deferred:
         join_deferred(lines, result, deferred, identity["target"])
     return result
@@ -478,6 +482,8 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
     if (folder / "stderr").is_file():
         lines = read_file(folder / "stderr", hashes, "stderr").decode().splitlines()
     modules = module_metrics(lines, identity, identity.get("multi_files"))
+    host_split = any(m.get("backend_route") == "indexed-sidecar-backend" for m in modules.values())
+    require(not host_split or number == 1, "host indexed handoff outside Stage1")
     window, tasks = worker_window(lines, total, deferred and total is not None, compile_ms - (total or 0))
     emission = sampled_emission(samples, result, window, tasks, modules, top)
     detail = {}
@@ -485,6 +491,10 @@ def load_stage(path, number, target_ms, top, compiler_dir=None, handoffs=None):
     if handoffs is not None:
         host = host_handoffs(handoffs, result["output"], identity["multi_files"], phases[WORKERS], hashes)
         require(host["target"] == identity.get("target", host["target"]), "host target mismatch")
+        if host_split:
+            require({m["module"]: m["index"] for m in host["modules"]}
+                    == {name: m["index"] for name, m in modules.items()},
+                    "host receipt and worker inventory disagree")
         identity["target"] = host["target"]
         detail["host_handoffs"] = host
     if compiler_dir is not None:
