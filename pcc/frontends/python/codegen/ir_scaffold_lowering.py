@@ -246,6 +246,23 @@ def _is_scaffold_list_or_tuple(node) -> bool:
     return True
 
 
+def _scaffold_display_expands(host, node) -> bool:
+    """Only top-level unpacking changes the arity of this operand display."""
+    return _is_scaffold_list_or_tuple(node) and host._has_starred_unpack(node.elems)
+
+
+def _scaffold_expanded_builder(host, expr, method: str, name_expr):
+    # The display owns a temporary sequence. Evaluate it once, between the
+    # target and the name, with argument cleanup on both exits of the call.
+    if name_expr is None:
+        name_expr = StrLit(expr.span, StrType(name="str"), "")
+    return _scaffold_emit_declared_call(
+        host, host._IR_BUILDER_SYMBOL_PREFIX + method, _CSTR,
+        (expr.func.obj, expr.args[0], expr.args[1], name_expr),
+        call_expr=expr, owned_result=True,
+    )
+
+
 class ScaffoldUnsupportedError(NotImplementedError):
     """Raised in ir_scaffold_mode='on' when codegen encounters an
     IRBuilder method or ``ir.X`` symbol that has not yet been migrated
@@ -1287,20 +1304,10 @@ class IrScaffoldLoweringMixin:
     def _emit_scaffold_call(self, expr: Call) -> ir.Value:
         """Lower ``builder.call(fn, args)``.
 
-        Two paths:
-        - Literal args list/tuple → per-arity ``call<N>`` variant
-          (preferred — fully static).
-        - Non-literal args (Name pointing to a list) → ``call`` with
-          a dyn-list handle — the call dispatch is static, the list
-          construction may still use py_cpy_*. Relief valve for
-          per-file migration when a literal isn't immediately
-          available.
-
-        ``pcc.ir.ir.IRBuilder.call`` is the natively-compiled
-        target. Per-arity variants and the dyn fallback assume
-        helpers in ``pcc.ir.ir`` (or its scaffold helpers
-        module) named ``IRBuilder_call<N>`` / ``IRBuilder_call_dyn``;
-        these are introduced when Task 24 lands the multi-file pull.
+        Only a fixed list or tuple display determines the arity of
+        ``IRBuilder_call<N>``. A display with unpacking must construct
+        its sequence before passing it to ``IRBuilder_call_dyn``, just
+        like any other argument whose length is known at runtime.
         """
         # llvmlite's signature is ``call(fn, args, name='', cconv=None,
         # tail=False, ...)``, so the SSA name hint may arrive as the third
@@ -1335,9 +1342,11 @@ class IrScaffoldLoweringMixin:
                     f"{sorted(self._SCAFFOLD_IGNORABLE_KWARGS)} kwargs; "
                     f"got {key!r}"
                 )
+        args_expr = pos_args[1]
+        if _scaffold_display_expands(self, args_expr):
+            return _scaffold_expanded_builder(self, expr, "call_dyn", name_expr)
         receiver = self._scaffold_to_handle(expr.func.obj)
         fn_handle = self._scaffold_to_handle(pos_args[0])
-        args_expr = pos_args[1]
         if _is_scaffold_list_or_tuple(args_expr):
             arg_handles = [self._scaffold_to_handle(a) for a in args_expr.elems]
             name_h = (
@@ -1480,8 +1489,8 @@ class IrScaffoldLoweringMixin:
     def _emit_scaffold_gep(self, expr: Call) -> ir.Value:
         """Lower ``builder.gep(ptr, indices, inbounds=...)``.
 
-        Literal indices list → per-arity ``gep<N>[_inbounds]`` variant.
-        Non-literal → ``gep_dyn[_inbounds]``.
+        Fixed indices use ``gep<N>[_inbounds]``. Expanded or computed
+        indices use ``gep_dyn[_inbounds]``.
         """
         inbounds = False
         name_expr: Expr | None = None
@@ -1509,10 +1518,12 @@ class IrScaffoldLoweringMixin:
             raise ScaffoldUnsupportedError(
                 f"builder.gep expects (ptr, indices); got " f"{len(expr.args)}"
             )
-        receiver = self._scaffold_to_handle(expr.func.obj)
-        ptr_handle = self._scaffold_to_handle(expr.args[0])
         idx_expr = expr.args[1]
         suffix = "_inbounds" if inbounds else ""
+        if _scaffold_display_expands(self, idx_expr):
+            return _scaffold_expanded_builder(self, expr, "gep_dyn" + suffix, name_expr)
+        receiver = self._scaffold_to_handle(expr.func.obj)
+        ptr_handle = self._scaffold_to_handle(expr.args[0])
         if _is_scaffold_list_or_tuple(idx_expr):
             idx_handles = [self._scaffold_to_handle(a) for a in idx_expr.elems]
             name_h = (
@@ -2344,8 +2355,15 @@ class IrScaffoldLoweringMixin:
             raise ScaffoldUnsupportedError(
                 f"ir.FunctionType expects (return_ty, params); got " f"{len(expr.args)}"
             )
-        ret_ty_h = self._scaffold_to_handle(expr.args[0])
         params_arg = expr.args[1]
+        if _scaffold_display_expands(self, params_arg):
+            if var_arg_expr is None:
+                var_arg_expr = BoolLit(expr.span, BoolType(name="bool"), bool(var_arg_lit))
+            return _scaffold_emit_declared_call(
+                self, self._IR_TOPLEVEL_SYMBOL_PREFIX + "FunctionType___init___dyn", _CSTR,
+                (expr.args[0], params_arg, var_arg_expr), call_expr=expr, owned_result=True,
+            )
+        ret_ty_h = self._scaffold_to_handle(expr.args[0])
         if not _is_scaffold_list_or_tuple(params_arg):
             # Non-literal params: dyn fallback. Pass list handle +
             # var_arg handle (or null) to a ``_dyn`` extern.
@@ -2417,6 +2435,13 @@ class IrScaffoldLoweringMixin:
             raise ScaffoldUnsupportedError(
                 f"ir.LiteralStructType expects (elements_list,); got "
                 f"{len(expr.args)}"
+            )
+        if _scaffold_display_expands(self, expr.args[0]):
+            helper = "LiteralStructType_dyn" if packed_expr is None else "LiteralStructType_dyn_packed"
+            operands = expr.args if packed_expr is None else (expr.args[0], packed_expr)
+            return _scaffold_emit_declared_call(
+                self, self._IR_TOPLEVEL_SYMBOL_PREFIX + helper, _CSTR, operands,
+                call_expr=expr, owned_result=True,
             )
         if packed_expr is not None:
             elements_h = self._scaffold_to_handle(expr.args[0])

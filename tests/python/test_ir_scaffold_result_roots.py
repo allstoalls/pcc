@@ -251,6 +251,7 @@ def _assert_builder_call_result_sinks(tmp_path, monkeypatch, contextual):
     cases.extend([
         ("tuple", "builder.call(operand, (operand, operand), name='tuple')", "IRBuilder_call2"),
         ("dynamic", "builder.call(operand, arguments, name='dynamic')", "IRBuilder_call_dyn"),
+        ("unpack", "builder.call(operand, [*arguments, operand], name='expanded')", "IRBuilder_call_dyn"),
         ("positional", "builder.call(operand, [operand], 'positional')", "IRBuilder_call1"),
     ])
     source_text = "from pcc.ir.compat import ir\n"

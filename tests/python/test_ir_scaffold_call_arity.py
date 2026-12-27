@@ -42,19 +42,17 @@ def test_compiler_source_literal_calls_fit_the_defined_arities():
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "call" and len(node.args) >= 2
                     and isinstance(node.args[1], (ast.List, ast.Tuple))
-                    and len(node.args[1].elts) > _MAX):
+                    and len(node.args[1].elts) > _MAX
+                    and not any(isinstance(e, ast.Starred) for e in node.args[1].elts)):
                 widest.append(f"{path.relative_to(repo_root())}:{node.lineno}")
     assert widest == []
 
 
-def _scaffold_ir(tmp_path, monkeypatch, arity):
+def _source_ir(tmp_path, monkeypatch, code):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "0")
     source = tmp_path / "probe.py"
-    operands = ", ".join(["operand"] * arity)
-    source.write_text("from pcc.ir.compat import ir\n"
-                      "def probe(fn, operand):\n    builder = ir.IRBuilder()\n"
-                      "    return builder.call(fn, [" + operands + "])\n")
+    source.write_text("from pcc.ir.compat import ir\n" + code)
     provider = repo_root() / "pcc/ir/ir.py"
     modules, exports, derived = build_closed_world_context(
         [str(provider), str(source)], ["pcc.ir.ir", "probe"])
@@ -65,9 +63,48 @@ def _scaffold_ir(tmp_path, monkeypatch, arity):
     return str(codegen.generate(typed))
 
 
+def _scaffold_ir(tmp_path, monkeypatch, arity):
+    operands = ", ".join(["operand"] * arity)
+    return _source_ir(tmp_path, monkeypatch,
+                      "def probe(fn, operand):\n    builder = ir.IRBuilder()\n"
+                      "    return builder.call(fn, [" + operands + "])\n")
+
+
+def test_expansion_uses_the_dynamic_provider_only_for_the_outer_display(tmp_path, monkeypatch):
+    """PEP 448. A star in a display is not a single IR operand."""
+    text = _source_ir(tmp_path, monkeypatch, """
+def probe(fn, table, lhs, flag: bool):
+    builder = ir.IRBuilder()
+    builder.call(fn, [*table, lhs], name="membership")
+    builder.call(fn, (lhs, *table, *table))
+    builder.gep(lhs, [*table], inbounds=True)
+    ir.FunctionType(lhs, (lhs, *table), var_arg=flag)
+    ir.LiteralStructType([*table, lhs])
+    ir.LiteralStructType((*table,), packed=True)
+    return builder.call(fn, [builder.call(fn, [*table])])
+""")
+    actual = re.findall(r"\bcall ptr [^\n]*?@user_pcc_ir_ir_([A-Za-z_0-9]+)\(", text)
+    assert [name for name in actual if name.startswith((
+        "IRBuilder_call", "IRBuilder_gep", "FunctionType___init__", "LiteralStructType_",
+    ))] == [
+        "IRBuilder_call_dyn", "IRBuilder_call_dyn", "IRBuilder_gep_dyn_inbounds",
+        "FunctionType___init___dyn", "LiteralStructType_dyn", "LiteralStructType_dyn_packed",
+        "IRBuilder_call_dyn", "IRBuilder_call1",
+    ]
+    assert not re.search(r"\b(?:call|invoke)\b[^\n]*@py_cpy_", text)
+
+
 def test_widest_literal_call_lowers_to_the_defined_variant(tmp_path, monkeypatch):
     text = _scaffold_ir(tmp_path, monkeypatch, _MAX)
     assert re.search(r"call ptr [^\n]*@user_pcc_ir_ir_IRBuilder_call%d\(" % _MAX, text)
+
+
+def test_unpacked_display_can_exceed_the_last_fixed_provider(tmp_path, monkeypatch):
+    operands = ", ".join(["operand"] * _MAX + ["*values"])
+    text = _source_ir(tmp_path, monkeypatch,
+                      "def probe(fn, operand, values):\n    builder = ir.IRBuilder()\n"
+                      "    return builder.call(fn, [" + operands + "])\n")
+    assert re.search(r"call ptr [^\n]*@user_pcc_ir_ir_IRBuilder_call_dyn\(", text)
 
 
 def test_wider_literal_call_fails_at_compile_time(tmp_path, monkeypatch):

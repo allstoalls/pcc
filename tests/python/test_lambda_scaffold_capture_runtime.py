@@ -200,6 +200,56 @@ def check_builder_call_callbacks():
     gc.collect()
     assert str(standalone.type) == "i64" and "standalone" in str(standalone)
     assert "callee" in str(module)
+    check_expanded_displays()
+
+def broken_arguments(events, item):
+    events.append("iterate")
+    yield item
+    raise ValueError("iteration stopped")
+
+def check_expanded_displays():
+    # A starred list is one temporary, expanded before the name is evaluated.
+    module = ir.Module(name="expanded_calls")
+    target = ir.Function(module, ir.FunctionType(WORD, [WORD, WORD]), name="callee")
+    caller = ir.Function(module, ir.FunctionType(WORD, []), name="caller")
+    builder = ir.IRBuilder(caller.append_basic_block("entry"))
+    arguments = [ir.Constant(WORD, 24), ir.Constant(WORD, 25)]
+    events = []
+    pair = (arguments[0],)
+    expanded = builder.call(
+        call_operand(events, "target", target),
+        [*call_operand(events, "items", pair), call_operand(events, "tail", arguments[1])],
+        name=call_operand(events, "name", "expanded"))
+    assert events == ["target", "items", "tail", "name"]
+    assert "expanded" in str(expanded) and "i64 24, i64 25" in str(module)
+    unpack = lambda values: builder.call(target, (*values,), "tuple_args")
+    assert "tuple_args" in str(unpack(arguments))
+    try:
+        builder.call(target, [*broken_arguments(events, arguments[0]), call_operand(events, "late", arguments[1])],
+                     name=call_operand(events, "unreached", "bad"))
+    except ValueError as exc:
+        assert str(exc) == "iteration stopped"
+    else:
+        raise AssertionError("lost expansion error")
+    assert events[4:] == ["iterate"]
+    later = []
+    try:
+        builder.call(target, [*pair, CleanupProbe(later)], name=fail_call_operand(events))
+    except ValueError as exc:
+        assert str(exc) == "later builder operand"
+    else:
+        raise AssertionError("lost name error")
+    gc.collect()
+    assert later == ["cleanup"]
+    assert "expanded" in str(expanded)
+    parameters = [WORD]
+    assert str(ir.FunctionType(WORD, (*parameters, WORD), var_arg=True)) == "i64 (i64, i64, ...)"
+    assert str(ir.LiteralStructType([*parameters, WORD])) == "{ i64, i64 }"
+    assert str(ir.LiteralStructType((*parameters,), packed=True)) == "<{ i64 }>"
+    base = builder.alloca(WORD)
+    indices = (ir.Constant(WORD, 0),)
+    addr = builder.gep(base, [*indices], name="offset", inbounds=True)
+    assert "offset" in str(addr) and "getelementptr inbounds" in str(module)
 
 def check_constant_obj_callbacks():
     # Unannotated captured/parameter objects exercise Constant_obj, including
