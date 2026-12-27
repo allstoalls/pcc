@@ -386,9 +386,9 @@ and [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_ch
 without libpython. The array program also passed a reference-count audit
 covering [static objects](https://github.com/allstoalls/pcc/issues/243)
 and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
-The replay still reads the [private `numpy/_core/config.h`](https://github.com/allstoalls/pcc/issues/278)
-and target graph from an existing Meson build. A clean build must derive both
-from the unchanged source and selected toolchain.
+That revision read the [private `numpy/_core/config.h`](https://github.com/allstoalls/pcc/issues/278)
+and target graph from an existing Meson build. The Darwin replay now generates
+the private header. Deriving the target graph from source remains open.
 
 On Linux x86-64, the independent source check covers stock inputs, translation
 unit flags, public configuration, API and template outputs. The private
@@ -543,12 +543,22 @@ do not assert that PCC emitted vector instructions.
 
 With both `--link-runtime` and `--cython` the Darwin census
 [starts in an empty directory](../scripts/numpy_configured_headers.py).
-It stages only the private `numpy/_core/config.h`. The CPU header is
-created at its declared path even when the configured build has no previous
-copy. The [comparison](../scripts/numpy_census_parity.py) checks the private
-input hash, include order and full generated file inventory. Meson's target
-and compiler metadata still supply the build plan. The private capabilities
-still need independent PCC probes.
+The selected compiler generates the CPU, public and private headers. The
+[comparison](../scripts/numpy_census_parity.py) checks their contents, include
+order and the full generated file inventory. Meson's target graph, compiler
+metadata and options still supply the build plan. Partial compilation checks
+can still use the configured tree's generated files.
+
+For the [private header](../scripts/numpy_private_abi.py) each driver runs
+NumPy's checks and the conditional C99 macro and `Python.h` queries.
+The [object checks](../scripts/numpy_macho_probes.py) require the function
+address relocations and thread-local storage descriptors. The linked
+programs must use the expected provider. Separate programs exercise builtin
+operations with valid operands and identify the long double format.
+The renderer fills the original `numpy/_core/config.h.in`. A missing optional
+header requires the corresponding compiler diagnostic. An accepted attribute
+spelling alone cannot enable an optimization. The final linear algebra
+extensions must import the LAPACK functions from Accelerate.
 
 For [the public header](../scripts/numpy_public_abi.py), the selected PCC
 emits C and C++ probe objects. The census reads all 16 size fields and

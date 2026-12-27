@@ -25,8 +25,9 @@ Two choices make the numbers comparable between machines:
   follows C89 there and assumes ``int``, which loses a floating or pointer
   result, so such a unit is listed as ``implicit``.
 
-The build directory supplies the Meson target graph and platform configuration.
-A Darwin link with Cython replay starts with just the private config.h.
+The build directory supplies the Meson target graph and build options.
+A Darwin link with Cython replay generates the CPU, public and private
+configuration headers in an empty tree using the selected compiler.
 Partial probes still require the configured tree's generated files.
 """
 from __future__ import annotations
