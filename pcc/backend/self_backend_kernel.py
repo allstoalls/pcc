@@ -2499,6 +2499,11 @@ class IndexedFunctionKernel:
                     ] = arena.arithmetic_flags(instruction_index)
                 if isinstance(raw, int):
                     payload_id = raw
+                elif kind_id == PARSED_INSTRUCTION_KIND_ALLOCA:
+                    # Retain the tuple in a mixed legacy arena. Packed
+                    # readers (including transport) use its cold record.
+                    self.cold_instruction_data.append(raw)
+                    payload_id = -len(self.cold_instruction_data)
                 else:
                     payload_id = -1
                     all_packed = False
@@ -2846,7 +2851,9 @@ class IndexedFunctionKernel:
                     self.value_type_ids[dest_id] = self.intern_type(
                         self.types[allocated_type_id].ptr()
                     )
-                    arena._data[instruction_index] = dest_id
+                    data = arena._data[instruction_index]
+                    if not (isinstance(data, tuple) and len(data) == 3):
+                        arena._data[instruction_index] = dest_id
                     arena._call_projector = self
                 instruction_index += 1
             block_id += 1
@@ -3579,6 +3586,26 @@ class IndexedFunctionKernel:
             offset,
             self.intern_type(allocated_type),
         )
+
+    def alloca_alignment(self, value_id: int, minimum: int) -> int:
+        """Keep a stronger explicit alignment through stack setup and remapping."""
+        if not self.cold_instruction_data:
+            return minimum
+        block = self.value_scalars.get_unchecked(value_id * 8)
+        position = self.definition_position(value_id)
+        if block < 0 or position < 0:
+            return minimum
+        payload = self.instruction_record_id(block, position)
+        if payload >= 0:
+            return minimum
+        if -payload > len(self.cold_instruction_data):
+            raise BackendUnavailable("missing aligned alloca record")
+        data = self.cold_instruction_data[-payload - 1]
+        if (len(data) != 3 or data[0] != self.value_name(value_id)
+                or data[1] != self.type_desc(self.alloca_type_id(value_id))
+                or type(data[2]) is not int or data[2] not in (2, 4, 8, 16)):
+            raise BackendUnavailable("invalid aligned alloca record")
+        return max(minimum, data[2])
 
     def alloca_offset(self, value_id: int) -> int:
         if len(self.value_scalars) == 0:

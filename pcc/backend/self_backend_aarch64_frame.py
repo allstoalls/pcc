@@ -98,7 +98,7 @@ def compact_aarch64_frame(func, plan, *, _capture_remaps: bool = False) -> Physi
         if offset >= 0:
             old_allocas.append((value_id, offset))
             layout = kernel.type_span(kernel.alloca_type_id(value_id))
-            keep(offset, layout.third, max(layout.fourth, 8))
+            keep(offset, layout.third, kernel.alloca_alignment(value_id, max(layout.fourth, 8)))
         slot_id = kernel.value_slot_id(value_id)
         if slot_id >= 0 and _value_needs_slot(func, kernel, value_id):
             layout = kernel.type_layout(kernel.slot_type_id(slot_id))

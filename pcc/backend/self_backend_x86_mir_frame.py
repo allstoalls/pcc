@@ -77,7 +77,8 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
             alloca_layout=kernel.type_span(kernel.alloca_type_id(value_id))
             # A flag or another part of a word needs no word of its own.
             size=alloca_layout.third
-            keep(offset,size,max(alloca_layout.fourth,8 if size>=8 else 1))
+            minimum=max(alloca_layout.fourth,8 if size>=8 else 1)
+            keep(offset,size,kernel.alloca_alignment(value_id,minimum))
         slot_id=kernel.value_slot_id(value_id)
         if (slot_id>=0 and allocation.registers[value_id]<0
                 and value_id not in ephemeral):

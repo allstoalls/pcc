@@ -4476,17 +4476,27 @@ def _is_call_instruction_shape(line: str) -> bool:
     )
 
 
-def _reject_remaining_alloca_count(tail):
-    # A fixed-slot owner cannot model even a syntactically valid SSA count.
-    # Never discard it if an upstream legalizer missed a spelling or a
-    # caller goes directly to this parser. Non-count metadata/align survive.
+def _fixed_alloca_alignment(tail) -> int:
+    """Read the alignment of this allocation, independent of the element type."""
     if not tail:
-        return
-    tail = tail.lstrip()
-    if tail.startswith(","):
-        tail = tail[1:].lstrip()
-    if len(tail) > 1 and tail[0] == "i" and tail[1].isdigit():
+        return 0
+    options = tail.lstrip().lstrip(",").lstrip()
+    if len(options) > 1 and options[0] == "i" and options[1].isdigit():
         raise BackendUnavailable("fixed-slot parser cannot discard an unlegalized alloca count")
+    alignment = 0
+    for option in options.split(","):
+        words = option.split()
+        if not words or words[0].startswith("!"):
+            break
+        if words[0] == "align":
+            if alignment or len(words) != 2 or not words[1].isdigit():
+                raise BackendUnavailable("fixed alloca needs one constant alignment")
+            alignment = int(words[1])
+            if alignment <= 0 or alignment & (alignment - 1):
+                raise BackendUnavailable("fixed alloca alignment must be a positive power of two")
+            if alignment > 16:
+                raise BackendUnavailable("fixed-slot parser cannot discard an unlegalized over-alignment")
+    return alignment
 
 
 def _parse_indexed_hot_instruction(
@@ -4538,12 +4548,12 @@ def _parse_indexed_hot_instruction(
 
     alloca_type = None
     if match := _ALLOCA_RE.match(line):
-        _reject_remaining_alloca_count(match.group("tail"))
+        alignment = _fixed_alloca_alignment(match.group("tail"))
         alloca_type = _parse_type(match.group("type"), type_context=type_context)
     elif "= alloca " in line:
         _dest_text, rest = line.split("= alloca ", 1)
         type_text, tail = _extract_leading_type_token(rest, type_context=type_context)
-        _reject_remaining_alloca_count(tail)
+        alignment = _fixed_alloca_alignment(tail)
         alloca_type = _parse_type(type_text, type_context=type_context)
     if alloca_type is not None:
         if dest_value_id < 0:
@@ -4556,11 +4566,12 @@ def _parse_indexed_hot_instruction(
             dest_value_id,
             indexed_seed.intern_type(_indexed_result_pointer_type(alloca_type, type_context=type_context)),
         )
-        indexed_seed.append_instruction(
-            "alloca",
-            dest_value_id,
-            dest_value_id,
-        )
+        # The ordinary record is just the destination ID. A stronger
+        # guarantee belongs to this slot alone, never to an interned type.
+        payload = dest_value_id
+        if alignment and alignment > alloca_type.align:
+            payload = indexed_seed.append_cold_instruction_data((dest, alloca_type, alignment))
+        indexed_seed.append_instruction("alloca", payload, dest_value_id)
         return True
 
     if line.startswith("store ") and not line.startswith("store atomic "):
@@ -4877,18 +4888,17 @@ def _parse_instruction(function_name: str, block_name: str, line: str, *, type_c
     if type_context is None:
         type_context = TypeParseContext()
     if match := _ALLOCA_RE.match(line):
-        _reject_remaining_alloca_count(match.group("tail"))
-        return ParsedInstr(
-            "alloca",
-            (decode_ssa_name(match.group("dest")), _parse_type(match.group("type"), type_context=type_context)),
-        )
+        alignment = _fixed_alloca_alignment(match.group("tail"))
+        ty = _parse_type(match.group("type"), type_context=type_context)
+        dest = decode_ssa_name(match.group("dest"))
+        return ParsedInstr("alloca", (dest, ty, alignment) if alignment > ty.align else (dest, ty))
     if "= alloca " in line:
         dest_text, rest = line.split("= alloca ", 1)
         type_text, tail = _extract_leading_type_token(rest, type_context=type_context)
-        _reject_remaining_alloca_count(tail)
-        return ParsedInstr(
-            "alloca", (decode_ssa_name(dest_text.strip()), _parse_type(type_text, type_context=type_context))
-        )
+        alignment = _fixed_alloca_alignment(tail)
+        ty = _parse_type(type_text, type_context=type_context)
+        dest = decode_ssa_name(dest_text.strip())
+        return ParsedInstr("alloca", (dest, ty, alignment) if alignment > ty.align else (dest, ty))
     if line.startswith("store atomic "):
         if match := _STORE_ATOMIC_RE.match(line):
             return ParsedInstr(

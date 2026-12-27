@@ -327,7 +327,7 @@ def assign_stack_slots(
                                 # Raw byte buffers can hold machine pointer
                                 # slots. Keep their nominal span unchanged,
                                 # but provide at least word-aligned storage.
-                                max(allocated_layout.fourth, 8),
+                                kernel.alloca_alignment(dest_value_id, max(allocated_layout.fourth, 8)),
                             ),
                             allocated_type_id,
                         )

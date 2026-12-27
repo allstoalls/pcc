@@ -8,6 +8,8 @@ type ``T`` and used to drop the count operand, so a C variable-length array
 and its stores ran over the saved frame record.  This rewrite runs on IR text
 first:
 
+* a fixed object aligned beyond the frame uses an aligned address within
+  a padded slot, with no change of the stack pointer at the instruction;
 * a constant count becomes an array allocation: ``alloca [N x T]``;
 * Linux x86-64 keeps the unsigned count and target element stride separate
   until the checked machine multiplication; other supported targets use the
@@ -72,7 +74,7 @@ def legalize_dynamic_allocas(ir_text: str, checked_sysv_x86: bool = False) -> st
             out.append(line)
             continue
         changed = True
-        if len(rewritten) > 1:
+        if len(rewritten) > 1 and " = call ptr @" in rewritten[-1]:
             dynamic = True
         out.extend(rewritten)
     if not changed:
@@ -119,6 +121,40 @@ def _has_counted_alloca(ir_text: str, checked_sysv_x86: bool = False) -> bool:
     return False
 
 
+def _aligned_fixed_slot(indent, result, marker, element_type, options):
+    """A frame pointer guarantees 16 bytes. For more, round an interior
+    address up in storage of at least sizeof(T) + alignment - 1 bytes.
+    Keeping T in the storage type leaves named and aggregate sizes to layout.
+    """
+    if not options:
+        return []
+    first = options[0].split()
+    if len(first) != 2 or first[0] != "align" or not first[1].isdigit():
+        return []
+    alignment = int(first[1])
+    if alignment <= 16:
+        return []
+    if alignment & (alignment - 1) or alignment > 1 << 32:
+        raise BackendUnavailable("fixed alloca alignment must be a positive power of two up to 2^32")
+    extra = ""
+    for option in options[1:]:
+        if not option.startswith("!") and option != "addrspace(0)":
+            raise BackendUnavailable("over-aligned alloca requires plain storage in the default address space")
+        extra += ", " + option
+    raw = _derived(result, marker + "raw")
+    address = _derived(result, marker + "addr")
+    bumped = _derived(result, marker + "bump")
+    aligned = _derived(result, marker + "aligned")
+    spare = str(alignment - 1)
+    return [
+        indent + raw + " = alloca { " + element_type + ", [" + spare + " x i8] }" + extra,
+        indent + address + " = ptrtoint ptr " + raw + " to i64",
+        indent + bumped + " = add i64 " + address + ", " + spare,
+        indent + aligned + " = and i64 " + bumped + ", " + str(-alignment),
+        indent + result + " = inttoptr i64 " + aligned + " to ptr",
+    ]
+
+
 def _rewrite_alloca_line(line: str, marker: str, checked_sysv_x86: bool = False, proof_ids=None) -> list[str]:
     """Replacement lines for a counted alloca, or ``[]`` to keep ``line``."""
     stripped = line.strip()
@@ -150,8 +186,11 @@ def _rewrite_alloca_line(line: str, marker: str, checked_sysv_x86: bool = False,
     if not rest.startswith(","):
         return []
     items = _split_top_level(rest[1:])
-    if not items or items[0].startswith("align ") or items[0].startswith("addrspace("):
+    indent = line[:len(line) - len(line.lstrip())]
+    if not items or items[0].startswith("addrspace("):
         return []
+    if items[0].startswith("align"):
+        return _aligned_fixed_slot(indent, result, marker, element_type, items)
     count_type, count = _split_leading_type(items[0])
     if not count_type.startswith("i") or not count:
         return []
@@ -161,12 +200,13 @@ def _rewrite_alloca_line(line: str, marker: str, checked_sysv_x86: bool = False,
         tail = tail + ", " + item
         if item.startswith("align ") and _is_int_literal(item[len("align "):].strip()):
             align = int(item[len("align "):].strip())
-    indent = line[:len(line) - len(line.lstrip())]
     if _is_int_literal(count):
         elements = int(count)
         if elements < 1:
             elements = 1
-        return [indent + result + " = alloca [" + str(elements) + " x " + element_type + "]" + tail]
+        array = "[" + str(elements) + " x " + element_type + "]"
+        aligned = _aligned_fixed_slot(indent, result, marker, array, items[1:])
+        return aligned or [indent + result + " = alloca " + array + tail]
     if checked_sysv_x86:
         if ";" in line:
             raise BackendUnavailable("x86_64 dynamic alloca cannot take a lifetime proof from commented text")
