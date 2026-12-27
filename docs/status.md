@@ -7,7 +7,8 @@ repository carries the assignment, current blocker and next step. Update this
 page when the choice of work changes. Keep it within 200 lines. The
 [round procedure](../AGENTS.md#continuing-on-推进) applies to every host.
 
-**P0 is replacing CPython, starting with both compilers building and running NumPy (item 5).**
+**P0 is replacing CPython.** Prioritize [ordinary Python performance](https://github.com/allstoalls/pcc/issues/237)
+and [Stage2 performance](https://github.com/allstoalls/pcc/issues/200) alongside both compilers building and running NumPy (item 5).
 For architecture work use the [outcome order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
 The CI owner reduces the failing baseline at its producer. Numbered targets retain
 their identities for requests such as “推进 3” or “推进 Go”.
@@ -128,9 +129,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    to a native program with CPython's verdicts; the build by pcc1 remains. Take a named branch when requested. For “推进架构演进”
    use the [architecture order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
    Repair semantic failures, then verify shared calls, equivalent IR and the ordinary compiler path before pass tuning.
-7. **CPython replacement and standard library.** Advance the obligations in
-   allstoalls/pcc issues 157–170 through the tracks above, or take an issue
-   directly when requested.
+7. **CPython replacement and standard library.** Retain issues 157–170. Use the
+   [user benchmarks](../benchmarks/bench_pcc_user.py) to compare pcc1 with pcc0 on compilation and
+   CPython on script and executable runs. Report cold and repeat costs, peak memory and slower cases.
 8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and
    matching public behavior across pcc, python -m pcc and pcc1. Compare the
    same source, workers and cache state. On the maintainer's M2 Max, target at

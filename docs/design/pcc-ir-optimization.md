@@ -175,11 +175,14 @@ kernel_module = lower_fill(folded, (2, 3))
 
 Select one outcome with a measurable gap in the [work order](../status.md#acceptance-targets).
 An explicit request selects its own target. Keep the ordinary program unchanged.
+For performance work, prioritize the largest measured cost in ordinary Python
+use or Stage2. When they share an implementation, verify both consumers.
 
 | Priority and outcome | First checks | Evidence that closes the gap |
 | --- | --- | --- |
 | P0. Replace CPython, starting with NumPy | Verify the original sources, configuration, generators and target. Use the [NumPy census](../../scripts/numpy_compile_census.py) to reproduce the first missing input with both compilers. Fix the language, ABI, runtime, loader or packaging owner. | Each compiler builds and links the package independently. Run meaningful array operations and upstream tests with each result. Apply the [package checks](#package-acceptance). |
-| Self-hosting | Compile the same PCC source with pcc0 and pcc1. Trace the effective passes, direct records, codec and emitter. Start where profiling shows repeated or expensive work. | Preserve verification, equivalent output, zero fallback and the native execution barriers. Compare Stage1 and Stage2 separately under the [measurement protocol](#stage2-decision). |
+| P0. Ordinary Python performance | Run [the same program](../../benchmarks/bench_pcc_user.py) with CPython and pcc1. Check the result and native linkage before profiling a slower case. | Compare pcc0 and pcc1 compilation, first and cached script launches, and execution of the compiled program separately. Report time and peak memory per workload, including regressions. |
+| P0. Stage2 performance | Compile the same PCC source with pcc0 and pcc1. Trace the effective passes, direct records, codec and emitter. Separate wall time from summed task durations and distinguish active work from idle slots. | Preserve verification, equivalent output, zero fallback and the native execution barriers. Compare Stage1 and Stage2 separately under the [measurement protocol](#stage2-decision). Verify any whole-stage claim with whole-stage measurements. |
 | asyncio and aiohttp | Check identical requests and responses, then isolate scheduling, wakeups, allocations and reference traffic in the handler and real server. | Compare throughput, latency and peak RSS against CPython and the prior compiler at one and four workers. Use the [runtime workflow](../performance-workflow.md) and the scaling targets in item 3. |
 | Concurrent collection | Identify the actual transition for a root, an owner, a handoff or retirement. Extend the [proof checker](../../pcc/proof/) coverage at that transition and test a counterexample. | Match the proof to the implementation. Also run native concurrency, exception, finalizer, weak reference and resurrection cases. Measure pauses, throughput and memory with the same collector. |
 
