@@ -19,6 +19,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -589,6 +590,53 @@ def test_default_object_links_and_runs(tmp_path):
     assert link.returncode == 0, link.stderr
     rc = subprocess.run([str(binary)], capture_output=True, timeout=60).returncode
     assert rc == 0, f"checksum wrong under the pcc-routed object (rc={rc})"
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(probe=lambda: _IS_ARM64_DARWIN)
+def test_header_only_object_links_with_an_importing_unit(tmp_path, native_pcc1_compiler):
+    from scripts.bootstrap_parity import native_environment
+    from scripts.verify_nolibpython import check_native_linkage
+
+    check_native_linkage(native_pcc1_compiler)
+    empty = tmp_path / "check.c"
+    empty.write_text('#if !__has_include("xlocale.h")\n#error required header missing\n#endif\n')
+    caller = tmp_path / "caller.c"
+    caller.write_text("extern int step(int);\nint answer(void) { return step(41); }\n")
+    main = tmp_path / "main.c"
+    main.write_text("int step(int x) { return x + 1; }\n"
+                    "extern int answer(void);\nint main(void) { return answer(); }\n")
+    for owner, command in (("pcc0", [sys.executable, "-m", "pcc"]),
+                           ("pcc1", [str(native_pcc1_compiler)])):
+        folder = tmp_path / owner
+        folder.mkdir()
+        env = native_environment(dict(os.environ, PCC_NO_AUTO_PCC1="1"), folder)
+        env.pop("PCC_SELF_OBJ", None)
+        env.pop("PCC_SELF_LINK", None)
+        if owner == "pcc1":
+            env.pop("PYTHONPATH", None)
+        objects = []
+        for source in (empty, caller):
+            obj = folder / (source.stem + ".o")
+            run = subprocess.run([*command, "--backend=self", "--no-cache",
+                                  "--emit-obj", str(obj), str(source)],
+                                 cwd=REPO, env=env, capture_output=True, timeout=90)
+            assert run.returncode == 0, run.stderr
+            objects.append(obj)
+        sections, _ = arm64_asm_driver.assemble_file("")
+        assert objects[0].read_bytes() == macho_obj.emit_object(sections, undefined=[])
+        assert "_step" in {s["name"] for s in spec.parse_object(objects[1].read_bytes()).symbols()
+                           if not s["n_sect"]}
+        app = folder / "answer"
+        link = subprocess.run([*command, "--backend=self", "--no-cache", str(main),
+                               *("--link-arg=" + str(obj) for obj in objects), "-o", str(app)],
+                              cwd=REPO, env=env, capture_output=True, timeout=90)
+        assert link.returncode == 0, link.stderr
+        check_native_linkage(app)
+        run = subprocess.run([str(app)], cwd=folder, env=env, capture_output=True, timeout=15)
+        assert (run.returncode, run.stdout, run.stderr) == (42, b"", b"")
+    for name in ("check.o", "caller.o"):
+        assert (tmp_path / "pcc0" / name).read_bytes() == (tmp_path / "pcc1" / name).read_bytes()
 
 
 def test_empty_module_assembles_to_the_as_default_text_section():

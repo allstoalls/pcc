@@ -894,7 +894,7 @@ def _validate_relocation(
 def emit_object(
     sections: list[Section],
     *,
-    undefined: list[str] = (),
+    undefined: list[str] | tuple[str, ...] = (),
     weak_undefined: tuple[str, ...] = (),
     minos: tuple[int, int] = (12, 0),
 ) -> bytes:
@@ -1316,8 +1316,8 @@ def emit_text_object(
     text: bytes,
     symbols: list[TextSymbol],
     *,
-    undefined: list[str] = (),
-    relocations: list[Relocation] = (),
+    undefined: list[str] | tuple[str, ...] = (),
+    relocations: list[Relocation] | tuple[Relocation, ...] = (),
     minos: tuple[int, int] = (12, 0),
     align_log2: int = 2,
 ) -> bytes:
