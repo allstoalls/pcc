@@ -3654,7 +3654,7 @@ def py_str_splitlines(s):
     return _str_splitlines_impl(s, 0)
 
 
-def _str_split_whitespace(s):
+def _str_split_whitespace(s, receiver, maxsplit: int):
     out = py_list_new(4)
     if ptr_is_null(out) != 0:
         return null()
@@ -3665,10 +3665,20 @@ def _str_split_whitespace(s):
         i = _skip_utf8_ws(data, i, byte_len)
         if i >= byte_len:
             return out
+        if maxsplit == 0:
+            # The unsplit remainder is a slice, even if it spans the input.
+            if _list_append_str_range(out, data, i, byte_len - i) != 0:
+                return null()
+            return out
         start: int = i
         i = _skip_utf8_word(data, i, byte_len)
+        if start == 0 and i == byte_len and ptr_eq(s, receiver):
+            py_list_append(out, s)
+            return out
         if _list_append_str_range(out, data, start, i - start) != 0:
             return null()
+        if maxsplit > 0:
+            maxsplit = maxsplit - 1
     return out
 
 
@@ -3765,7 +3775,7 @@ def py_str_ljust(s, width: int, fillobj):
     return out
 
 
-def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
+def _str_rsplit_whitespace_maxsplit(s, receiver, maxsplit: int):
     # Words separated by whitespace runs, split from the right. The leftmost
     # remainder keeps its leading whitespace, as in CPython.
     out = py_list_new(4)
@@ -3788,6 +3798,9 @@ def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
                 end: int = i
                 while i > 0 and _utf8_ws_width_before(data, i) == 0:
                     i = i - _utf8_char_width_before(data, i)
+                if i == 0 and end == load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET) and ptr_eq(s, receiver):
+                    py_list_append(out, s)
+                    return out
                 if _list_append_str_range(out, data, i, end - i) != 0:
                     return null()
                 splits = splits + 1
@@ -3795,76 +3808,88 @@ def _str_rsplit_whitespace_maxsplit(s, maxsplit: int):
     return out
 
 
-def _str_split_sep_error(sep) -> int:
-    # CPython's str.split/rsplit separator is None or a non-empty str. The
-    # native split helpers raise its errors themselves, so every caller, a
-    # per-name route or the type's member, gets the same contract.
+def _split_unicode_kind(text) -> int:
+    # A str subclass can itself appear in the result when the separator
+    # requires wider code units. Only this observable shortcut needs the
+    # 1/2/4-byte classification. UTF-8 lead bytes C4 and F0 start U+0100
+    # and U+10000 respectively. Continuation bytes are below both.
+    data = ptr_add(text, PYSTROBJECT_DATA_OFFSET)
+    n: int = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
+    kind: int = 1
+    i: int = 0
+    while i < n:
+        byte: int = load_i8(data, i) & 0xFF
+        if byte >= 0xF0:
+            return 4
+        if byte >= 0xC4:
+            kind = 2
+        i = i + 1
+    return kind
+
+
+def _str_split_literal(s, receiver, sep, maxsplit: int, reverse: int):
+    """Split on a validated nonempty separator within the remaining byte range."""
+    out = py_list_new(4)
+    if ptr_is_null(out) != 0:
+        return null()
+    if ptr_eq(s, receiver) == 0:
+        if py_str_len(sep) > py_str_len(s) or _split_unicode_kind(sep) > _split_unicode_kind(s):
+            py_list_append(out, receiver)
+            return out
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
+    width: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
+    lo: int = 0
+    hi: int = n
+    # Each cut removes the whole separator from [lo, hi). A negative
+    # limit is unlimited. Allocate only for parts we actually find.
+    while maxsplit != 0 and hi - lo >= width:
+        if reverse != 0:
+            cut: int = _byte_rfind(data, hi, sep_data, width)
+            if cut < 0:
+                break
+            if _list_append_str_range(out, data, cut + width, hi - cut - width) != 0:
+                return null()
+            hi = cut
+        else:
+            offset: int = _byte_find(ptr_add(data, lo), hi - lo, sep_data, width)
+            if offset < 0:
+                break
+            if _list_append_str_range(out, data, lo, offset) != 0:
+                return null()
+            lo = lo + offset + width
+        if maxsplit > 0:
+            maxsplit = maxsplit - 1
+    if lo == 0 and hi == n and ptr_eq(s, receiver):
+        py_list_append(out, s)
+        return out
+    if _list_append_str_range(out, data, lo, hi - lo) != 0:
+        return null()
+    if reverse != 0:
+        py_list_reverse(out)
+    return out
+
+
+def _str_split_with_receiver(s, receiver, sep, maxsplit: int, reverse: int):
     if _is_none_or_null(sep) != 0:
-        return 0
+        if reverse != 0 and maxsplit >= 0:
+            return _str_rsplit_whitespace_maxsplit(s, receiver, maxsplit)
+        return _str_split_whitespace(s, receiver, maxsplit)
     text = py_str_payload(sep)
     if ptr_is_null(text) != 0:
         py_raise_type_named_error(cstr("must be str or None, not "), sep, cstr(""))
-        return 1
+        return null()
     if load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
-        py_raise_owned(py_exc_new(2, cstr("empty separator")))  # PY_EXC_VALUEERROR
-        return 1
-    return 0
+        return _member_value_error(cstr("empty separator"))
+    return _str_split_literal(s, receiver, text, maxsplit, reverse)
 
 
 @c_abi_export("py_str_rsplit_maxsplit")
 def py_str_rsplit_maxsplit(s, sep, maxsplit: int):
-    # Right split with a maxsplit limit. rsplit without a limit == split.
     if ptr_is_null(s) != 0:
         return null()
-    if maxsplit < 0:
-        return py_str_split(s, sep)
-    if _str_split_sep_error(sep) != 0:
-        return null()
-    if _is_none_or_null(sep) != 0:
-        return _str_rsplit_whitespace_maxsplit(s, maxsplit)
-    sep = py_str_payload(sep)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
-    sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
-    if maxsplit == 0:
-        out0 = py_list_new(1)
-        if ptr_is_null(out0) != 0:
-            return null()
-        if _list_append_str_range(out0, data, 0, byte_len) != 0:
-            return null()
-        return out0
-    # Scan from the right; store the kept separator byte positions in
-    # ascending slots so the result builds left-to-right (no reversal).
-    positions = py_mem_alloc(maxsplit * 8)
-    if ptr_is_null(positions) != 0:
-        return null()
-    count: int = 0
-    i: int = byte_len - sep_len
-    while i >= 0 and count < maxsplit:
-        if _bytes_eq(ptr_add(data, i), sep_data, sep_len) != 0:
-            store_i64(positions, (maxsplit - 1 - count) * 8, i)
-            count = count + 1
-            i = i - sep_len
-        else:
-            i = i - 1
-    out = py_list_new(count + 1)
-    if ptr_is_null(out) != 0:
-        py_mem_free(positions)
-        return null()
-    prev: int = 0
-    j: int = maxsplit - count
-    while j < maxsplit:
-        p: int = load_i64(positions, j * 8)
-        if _list_append_str_range(out, data, prev, p - prev) != 0:
-            py_mem_free(positions)
-            return null()
-        prev = p + sep_len
-        j = j + 1
-    py_mem_free(positions)
-    if _list_append_str_range(out, data, prev, byte_len - prev) != 0:
-        return null()
-    return out
+    return _str_split_with_receiver(s, s, sep, maxsplit, 1)
 
 
 @c_abi_export("py_str_center")
@@ -4389,67 +4414,7 @@ def py_str_split(s, sep):
         py_decref(method)
         py_decref(args)
         return out
-    if _str_split_sep_error(sep) != 0:
-        return null()
-    if _is_none_or_null(sep) != 0:
-        return _str_split_whitespace(s)
-    sep = py_str_payload(sep)
-
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
-    sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
-
-    out = py_list_new(4)
-    if ptr_is_null(out) != 0:
-        return null()
-
-    start: int = 0
-    i: int = 0
-    sep_first: int = load_i8(sep_data, 0) & 0xFF
-    while i + sep_len <= byte_len:
-        ok: int = 0
-        first: int = load_i8(data, i) & 0xFF
-        if first == sep_first:
-            if _bytes_eq(ptr_add(data, i), sep_data, sep_len) != 0:
-                ok = 1
-        if ok != 0:
-            if _list_append_str_range(out, data, start, i - start) != 0:
-                return null()
-            i = i + sep_len
-            start = i
-        else:
-            i = i + 1
-
-    if _list_append_str_range(out, data, start, byte_len - start) != 0:
-        return null()
-    return out
-
-
-def _str_split_whitespace_maxsplit(s, maxsplit: int):
-    if maxsplit < 0:
-        return _str_split_whitespace(s)
-    out = py_list_new(4)
-    if ptr_is_null(out) != 0:
-        return null()
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    i: int = 0
-    splits: int = 0
-    while i < byte_len:
-        i = _skip_utf8_ws(data, i, byte_len)
-        if i >= byte_len:
-            return out
-        if splits >= maxsplit:
-            if _list_append_str_range(out, data, i, byte_len - i) != 0:
-                return null()
-            return out
-        start: int = i
-        i = _skip_utf8_word(data, i, byte_len)
-        if _list_append_str_range(out, data, start, i - start) != 0:
-            return null()
-        splits = splits + 1
-    return out
+    return _str_split_with_receiver(s, s, sep, -1, 0)
 
 
 @c_abi_export("py_str_split_maxsplit")
@@ -4480,45 +4445,7 @@ def py_str_split_maxsplit(s, sep, maxsplit: int):
         py_decref(method)
         py_decref(args)
         return out
-    if maxsplit < 0:
-        return py_str_split(s, sep)
-    if _str_split_sep_error(sep) != 0:
-        return null()
-    if _is_none_or_null(sep) != 0:
-        return _str_split_whitespace_maxsplit(s, maxsplit)
-    sep = py_str_payload(sep)
-
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    byte_len: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
-    sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
-
-    out = py_list_new(4)
-    if ptr_is_null(out) != 0:
-        return null()
-
-    start: int = 0
-    i: int = 0
-    splits: int = 0
-    sep_first: int = load_i8(sep_data, 0) & 0xFF
-    while i + sep_len <= byte_len and splits < maxsplit:
-        ok: int = 0
-        first: int = load_i8(data, i) & 0xFF
-        if first == sep_first:
-            if _bytes_eq(ptr_add(data, i), sep_data, sep_len) != 0:
-                ok = 1
-        if ok != 0:
-            if _list_append_str_range(out, data, start, i - start) != 0:
-                return null()
-            i = i + sep_len
-            start = i
-            splits = splits + 1
-        else:
-            i = i + 1
-
-    if _list_append_str_range(out, data, start, byte_len - start) != 0:
-        return null()
-    return out
+    return _str_split_with_receiver(s, s, sep, maxsplit, 0)
 
 
 def _join_item_type_error(index: int, item) -> None:
@@ -5459,17 +5386,10 @@ def _str_member_split(operation: int, text, args):
     maxsplit: int = _member_index(_member_arg(args, 2))
     if py_err_occurred() != 0:
         return null()
-    sep_arg = _member_arg(args, 1)
-    sep = null()
-    if _is_none_or_null(sep_arg) == 0:
-        sep = _member_text_arg(sep_arg, cstr("must be str or None, not "), cstr(""))
-        if ptr_is_null(sep) != 0:
-            return null()
-        if load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET) == 0:
-            return _member_value_error(cstr("empty separator"))
-    if operation == _STR_MEMBER_SPLIT:
-        return py_str_split_maxsplit(text, sep, maxsplit)
-    return py_str_rsplit_maxsplit(text, sep, maxsplit)
+    receiver = _member_arg(args, 0)
+    sep = _member_arg(args, 1)
+    reverse: int = 1 if operation == _STR_MEMBER_RSPLIT else 0
+    return _str_split_with_receiver(text, receiver, sep, maxsplit, reverse)
 
 
 def _str_member_justify(operation: int, text, args):

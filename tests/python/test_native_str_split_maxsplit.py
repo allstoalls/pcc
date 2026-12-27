@@ -7,16 +7,11 @@ import textwrap
 from pathlib import Path
 
 
-_REPO_ROOT = Path(__file__).absolute().parents[2]
-_BUILD = _REPO_ROOT / "build"
-_BUILD.mkdir(parents=True, exist_ok=True)
-
-
-def _compile_to_ll(source: str, name: str, *, mode: str) -> str:
+def _compile_to_ll(directory: Path, source: str, name: str, *, mode: str) -> str:
     from pcc.frontends.python.pipeline import compile_python
 
-    src = _BUILD / f"{name}.py"
-    out = _BUILD / f"{name}.ll"
+    src = directory / f"{name}.py"
+    out = directory / f"{name}.ll"
     src.write_text(source, encoding="utf-8")
     compile_python(
         str(src),
@@ -38,14 +33,14 @@ def _function_body(ir_text: str, fn_name_suffix: str) -> str | None:
     return m.group(1) if m else None
 
 
-def test_str_split_maxsplit_uses_native_runtime():
+def test_str_split_maxsplit_uses_native_runtime(tmp_path):
     program = textwrap.dedent(
         """
         def f(text: str) -> str:
             return text.split("=", 1)[1]
         """
     )
-    ir = _compile_to_ll(program, "str_split_maxsplit_ir", mode="on")
+    ir = _compile_to_ll(tmp_path, program, "str_split_maxsplit_ir", mode="on")
     body = _function_body(ir, "f")
     assert body is not None
     assert "@py_str_split_maxsplit" in body, body

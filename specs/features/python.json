@@ -1789,6 +1789,37 @@
       "evidence": []
     },
     {
+      "id": "python.str.split",
+      "title": "Directional str.split and str.rsplit with explicit or whitespace separators",
+      "chapter_ids": [
+        "stdtypes.string-methods"
+      ],
+      "scope": "Choose non-overlapping separators from the requested end, including repeated UTF-8 and embedded NULs. Check zero, negative and positive limits, unchanged exact strings, subclass results, keyword and bound calls, and the empty separator error. No claim about other text methods.",
+      "implementation": {
+        "status": "supported",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/string_method_lowering.py",
+            "sha256": "25d8856699a0428b89bc9461220b8d7d9fc63d990d741a6dd24f1ba2995f1b55"
+          },
+          {
+            "path": "pcc/runtime/py/py_str_accessors.py",
+            "sha256": "afcae1642a3d3d789565714b0fa300a2138346f08662203b3452ea583279437e"
+          }
+        ],
+        "source_revision": "sha256:52d34ccf95b8cad496ac7115bcf95dc4b6d38238ac27fc2fdecb22b272a94de6"
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_str_split_direction.py::test_split_direction_and_identity",
+        "tests/python/test_str_unicode_whitespace.py::test_str_whitespace_matches_cpython_natively",
+        "tests/proof/test_str_split.py::test_rightmost_is_a_matching_greatest_start_and_strictly_shortens_the_prefix",
+        "tests/proof/test_str_split.py::test_production_cuts_match_proved_search_and_python"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.str.upper",
       "title": "Unicode default full uppercase conversion",
       "chapter_ids": [

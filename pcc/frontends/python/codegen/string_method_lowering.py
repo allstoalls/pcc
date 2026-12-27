@@ -942,7 +942,10 @@ class StringMethodLoweringMixin:
                 return None
             runtime_name = "py_str_split"
             null_separator = not expr.args
-            if len(expr.args) == 2:
+            if name == "rsplit" and len(expr.args) == 1:
+                # Overlapping matches depend on direction even without a limit.
+                runtime_name = "py_str_rsplit_maxsplit"
+            elif len(expr.args) == 2:
                 runtime_name = "py_str_" + name + "_maxsplit"
                 scalar_index = 1
                 object_count = 1
@@ -994,6 +997,8 @@ class StringMethodLoweringMixin:
             suffix = ()
             if null_separator:
                 suffix = (ir.Constant(_CSTR, None),)
+            elif name == "rsplit" and scalar_index < 0:
+                suffix = (ir.Constant(_I64, -1),)
             if scalar_index >= 0:
                 # The checked conversion receives the actual owning argument
                 # slot. Other arguments stay rooted while __index__ executes.
@@ -1340,17 +1345,12 @@ class StringMethodLoweringMixin:
                     name=self._fresh("dyn.str.rsplit.ws"),
                 )
             sep = _str_method_arg(self, expr.args[0])
-            if len(expr.args) == 2:
-                maxsplit = self._emit_expr_as_i64(expr.args[1])
-                return self.builder.call(
-                    self.runtime["py_str_rsplit_maxsplit"],
-                    [recv, sep, maxsplit],
-                    name=self._fresh("dyn.str.rsplit"),
-                )
+            maxsplit = (self._emit_expr_as_i64(expr.args[1]) if len(expr.args) == 2
+                        else ir.Constant(_I64, -1))
             return self.builder.call(
-                self.runtime["py_str_split"],
-                [recv, sep],
-                name=self._fresh("dyn.str.rsplit.nolimit"),
+                self.runtime["py_str_rsplit_maxsplit"],
+                [recv, sep, maxsplit],
+                name=self._fresh("dyn.str.rsplit"),
             )
         if name in ("removeprefix", "removesuffix") and len(expr.args) == 1:
             arg = _str_method_arg(self, expr.args[0])
@@ -1899,18 +1899,12 @@ class StringMethodLoweringMixin:
                     name=self._fresh("str.rsplit.ws"),
                 )
             sep = _str_method_arg(self, expr.args[0])
-            if len(expr.args) == 2:
-                maxsplit = self._emit_expr_as_i64(expr.args[1])
-                return self.builder.call(
-                    self.runtime["py_str_rsplit_maxsplit"],
-                    [recv, sep, maxsplit],
-                    name=self._fresh("str.rsplit"),
-                )
-            # rsplit(sep) without a limit yields the same parts as split(sep).
+            maxsplit = (self._emit_expr_as_i64(expr.args[1]) if len(expr.args) == 2
+                        else ir.Constant(_I64, -1))
             return self.builder.call(
-                self.runtime["py_str_split"],
-                [recv, sep],
-                name=self._fresh("str.rsplit.nolimit"),
+                self.runtime["py_str_rsplit_maxsplit"],
+                [recv, sep, maxsplit],
+                name=self._fresh("str.rsplit"),
             )
         if name in ("removeprefix", "removesuffix") and len(expr.args) == 1:
             arg = _str_method_arg(self, expr.args[0])

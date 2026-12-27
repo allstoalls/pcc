@@ -15,6 +15,7 @@ CASES = {
     'split': ('value.split()', 'py_str_split'),
     'split_argument': ('value.split(text("x"))', 'py_str_split'),
     'split_limit': ('value.split(text("x"), 1)', 'py_str_split_maxsplit'),
+    'rsplit_argument': ('value.rsplit(text("aba"))', 'py_str_rsplit_maxsplit'),
     'rsplit_limit': ('value.rsplit(text("x"), 1)', 'py_str_rsplit_maxsplit'),
     'replace': ('value.replace(text("x"), text("y"))', 'py_str_replace'),
     'replace_limit': ('value.replace(text("x"), text("y"), 1)', 'py_str_replace_count'),
