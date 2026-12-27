@@ -13,7 +13,9 @@ from tests.cpp.darwin_execution import (
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
-LIBRARY = TRAPPING_LIBRARY + '.globl clock_gettime\nclock_gettime:\n  ud2\n.globl nanosleep\nnanosleep:\n  ud2\n.globl time\ntime:\n  ud2\n'
+# The shared compile-only library now owns both clock_gettime and nanosleep.
+# Add only chrono's extra time symbol; keep all three as trapping stand-ins.
+LIBRARY = TRAPPING_LIBRARY + '.globl time\ntime:\n  ud2\n'
 PROGRAMS = (
     ('durations-points-and-clocks', 818099812, r'''
 #include <chrono>
@@ -127,6 +129,8 @@ LINUX = tuple(row for row in PROGRAMS if row[0] not in ('floating-literals',))
 
 @pytest.mark.parametrize('name,expected,source', LINUX, ids=[row[0] for row in LINUX])
 def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+    for symbol in ("clock_gettime", "nanosleep", "time"):
+        assert LIBRARY.count(f"\n{symbol}:\n  ud2\n") == 1
     linux = units(source, 'x86_64-unknown-linux-gnu')
     artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
     assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
