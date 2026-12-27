@@ -170,12 +170,18 @@ def test_the_pthread_kernel_list_drops_only_the_inliners():
 # The pthread kernel takes the runtime pass list without the inliners: its
 # lock, TLS and stop-the-world helpers were emitted unoptimized, and
 # inlining into them measured no gain (docs/status.md, item 3 P0 notes).
+@pytest.mark.parametrize("target,keep_importable", [
+    ("x86_64-unknown-linux-gnu", True),
+    ("aarch64-unknown-linux-gnu", False),
+    ("arm64-apple-darwin", False),
+    ("x86_64-pc-windows-msvc", False),
+])
 @pytest.mark.parametrize("passes, evidence, expected", [
     (PASSES, PREFIX, [TAIL, _no_inline(TAIL)]), (PREFIX, PREFIX, []),
     (PASSES, None, [PASSES, _no_inline(PASSES)]),
 ])
 def test_archive_applies_remaining_tail_and_the_kernel_its_scalar_passes(
-    tmp_path, monkeypatch, passes, evidence, expected,
+    tmp_path, monkeypatch, passes, evidence, expected, target, keep_importable,
 ):
     from pcc.backend import ar_writer, owned_object_emit
     from pcc.frontends.python import pipeline_runtime_archive as locks
@@ -215,7 +221,12 @@ def test_archive_applies_remaining_tail_and_the_kernel_its_scalar_passes(
     observed = []
     monkeypatch.setattr(owned, "_compile_runtime_module", frontend)
     monkeypatch.setattr(driver, "optimize_ir", lambda text, selected: observed.append(selected) or text)
-    owned.build_runtime_archive(str(tmp_path), str(tmp_path / "runtime.a"), "x86_64-unknown-linux-gnu")
+    owned.build_runtime_archive(str(tmp_path), str(tmp_path / "runtime.a"), target)
+    # Linux x86 keeps eligible small definitions importable in the IR phase;
+    # the other targets retain their existing local inlining policy. In all
+    # cases the thread kernel still receives only the non-inline passes.
+    expected = [row.replace("inline-defined-wide", "inline-defined-keep")
+                if keep_importable else row for row in expected]
     assert observed == expected
     assert (tmp_path / "runtime.a").read_bytes() == b"archive"
 
