@@ -261,7 +261,33 @@ def test_source_walk_visits_each_alias_but_never_an_ancestor(tmp_path, monkeypat
     assert _key(script) != original
 
 
-def test_only_python_files_are_stamped_in_a_wide_directory(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", [
+    "pcc-package.json", "extension.so", "plugin.dylib", "native.pyd", "data.DLL",
+    "unsupported.cpython-315-darwin.so",
+])
+def test_script_key_tracks_installed_package_inputs(tmp_path, monkeypatch, key, name):
+    entry = _tree(tmp_path, 1, 15)
+    site = tmp_path / "site"
+    package = site / "installed"
+    package.mkdir(parents=True)
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+    artifact = package / name
+    original = key(entry)
+    artifact.write_bytes(b"aa")
+    added = key(entry)
+    assert original != added
+    before = artifact.stat()
+    replacement = tmp_path / "replacement"
+    replacement.write_bytes(b"bb")
+    os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+    replacement.replace(artifact)
+    assert key(entry) != added
+    assert cli_shared_paths._iter_py_sources_under(str(site)) == []
+    artifact.unlink()
+    assert key(entry) == original
+
+
+def test_unrelated_files_are_not_stamped_in_a_wide_directory(tmp_path, monkeypatch):
     root = tmp_path / "app"
     script = _tree(root, 8, 24)
     for i in range(64):

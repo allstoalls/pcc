@@ -120,6 +120,30 @@ def test_run_cache_observes_importable_build_directory(native_cli, tmp_path):
     assert set(cache.rglob("entry")) == products
 
 
+def test_cache_hits_recheck_a_changed_installed_extension_abi(native_cli, tmp_path):
+    compiler, env, _, cache = native_cli
+    site = tmp_path / "site"
+    package = site / "sample_cache_package"
+    package.mkdir(parents=True)
+    (package / "pcc-package.json").write_text("{}")
+    (package / "__init__.py").write_text("def answer():\n    return 42\n")
+    script = tmp_path / "app.py"
+    script.write_text("from sample_cache_package import answer\ndef main():\n    print(answer())\nmain()\n")
+    env["PCC_PACKAGE_SITE"] = str(site)
+    assert _run(native_cli, [str(script)]) == "42\n"
+    image, = cache.rglob("entry")
+    identity = image.stat()
+    added = package / "unused.cpython-315-darwin.so"
+    added.write_bytes(b"incompatible extension label")
+    result = subprocess.run([str(compiler), str(script)], env=env, capture_output=True,
+                            text=True, timeout=300)
+    assert result.returncode != 0 and "PCC-PKG-004" in result.stdout + result.stderr, result
+    assert "42" not in result.stdout.splitlines()
+    added.unlink()
+    assert _run(native_cli, [str(script)]) == "42\n"
+    assert image.stat().st_ino == identity.st_ino and image.stat().st_mtime_ns == identity.st_mtime_ns
+
+
 def test_unsupported_emit_requests_do_not_launch_a_python_program(native_cli, tmp_path):
     compiler, env, _scratch, cache = native_cli
     source = tmp_path / "entry.py"

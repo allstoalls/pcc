@@ -4,6 +4,7 @@ PACKAGE_MANIFEST_SCHEMA = "pcc.package-manifest.v1"
 PACKAGE_MANIFEST_SCHEMA_VERSION = 1
 PCC_NATIVE_PYTHON_TAG = "pcc3"
 PCC_NATIVE_ABI_TAG = "pcc_native"
+NATIVE_EXTENSION_SUFFIXES = (".so", ".dylib", ".pyd", ".dll")
 PCC_CAPI_HEADERS = (
     "Python.h",
     "structmember.h",

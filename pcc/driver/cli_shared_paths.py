@@ -8,8 +8,10 @@ without initializing the compiler.
 import os
 import sys
 
+from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v51"
+
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v52"
 
 
 def _is_object_link_input(argument):
@@ -18,7 +20,12 @@ def _is_object_link_input(argument):
             and argument.lower().endswith((".o", ".obj")))
 
 
-def _iter_py_sources_under(root: str, cycles=None):
+def _iter_py_sources_under(root: str):
+    """Only Python inputs belong in a source-only build receipt."""
+    return [path for path in _script_inputs_under(root, None) if path.endswith(".py")]
+
+
+def _script_inputs_under(root: str, cycles):
     """Visit distinct package spellings and stop only at an active ancestor.
 
     A directory link can point outside the root or provide a second name
@@ -65,7 +72,13 @@ def _iter_py_sources_under(root: str, cycles=None):
                         directory = False
                     if directory:
                         stack.append((entry.path, ""))
-                    elif name.endswith(".py"):
+                    # An installed package marker activates the ABI check.
+                    # It must also run when a new, incompatible extension
+                    # appears after a script was compiled and cached.
+                    elif (
+                        name.endswith(".py") or name == "pcc-package.json"
+                        or name.lower().endswith(NATIVE_EXTENSION_SUFFIXES)
+                    ):
                         out.append(entry.path)
         except OSError:
             continue
@@ -131,7 +144,7 @@ def run_cache_identity(
     for root in roots:
         digest.update(("root\0" + os.path.abspath(root) + "\0").encode("utf-8"))
         cycles = []
-        sources = _iter_py_sources_under(root, cycles)
+        sources = _script_inputs_under(root, cycles)
         for edge in sorted(cycles):
             digest.update(("cycle\0" + edge + "\0").encode("utf-8"))
         for path in sources:

@@ -7,12 +7,10 @@ from typing import Optional
 
 from pcc.package.environment import package_environment_fingerprint as environment_fingerprint
 from pcc.package.environment import package_site_roots as environment_site_roots
+from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 from pcc.driver.paths import directory_entry_names, resolve_module_src
 from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python.module_inputs import note_native_extension
-
-NATIVE_EXTENSION_SUFFIXES = (".so", ".dylib", ".pyd", ".dll")
-
 
 # Environment RESOLUTION is cached per fingerprint (the coordinator calls
 # resolve_pcc_native_extension_path once per import edge, and every call was
