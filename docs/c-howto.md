@@ -144,6 +144,13 @@ cover that distinction on an executable and target object files.
 
 ## 7. GNU extensions
 
+In C, `__has_builtin` recognizes `__builtin_isfinite`, `__builtin_isinf`,
+`__builtin_isnan` and `__builtin_signbit`. The [classification checks](../tests/c/test_classification_builtins.py)
+exercise NumPy's original feature queries, signed zero and single evaluation.
+Linux x86-64 retains x87 precision even for a finite `long double` larger than
+the largest `double`. Passing a binary128 value on Linux arm64 or an x87
+value on Windows GNU still requires backend support.
+
 The owned path parses GNU `__attribute__` and `asm`. It honors
 `aligned` (objects, members, records,
 typedefs used to declare objects or members), `packed` (records, members,

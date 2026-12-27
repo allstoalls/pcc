@@ -275,6 +275,10 @@ _FEATURE_TEST_OPERATORS = (
 _KEYWORD_BACKED_FEATURES = frozenset((
     "c_alignas", "c_alignof", "c_generic_selections", "c_static_assert", "c_thread_local",
 ))
+_C_QUERIED_BUILTINS = frozenset((
+    "__builtin_pcc_initializer_address",
+    "__builtin_isfinite", "__builtin_isinf", "__builtin_isnan", "__builtin_signbit",
+))
 
 BUILTIN_DEFINES = {
     "NULL": "0",
@@ -1402,7 +1406,7 @@ class Preprocessor:
             supported = len(operand) == 1 and has_builtin(operand[0].text, self.target_triple)
             value = "1" if supported else "0"
         elif name == "__has_builtin":
-            supported = len(operand) == 1 and operand[0].text == "__builtin_pcc_initializer_address"
+            supported = len(operand) == 1 and operand[0].text in _C_QUERIED_BUILTINS
             value = "1" if supported else "0"
         elif name == "__is_identifier":
             from pcc.frontends.c.parse.c_lex import KEYWORD_MAP

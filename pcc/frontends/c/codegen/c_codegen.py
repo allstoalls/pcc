@@ -7064,17 +7064,23 @@ class CCodeGenerator(
     def _builtin_bool_to_i32(self, value, name):
         return self.builder.zext(value, int32_t, name=name), None
 
+    def _classification_arg(self, node):
+        # A finite long double can overflow to infinity on conversion to
+        # double. C 7.12.3 classifies in the argument's own format.
+        if not node.args or len(node.args.exprs) != 1:
+            raise CodegenError(f"{node.coord}: floating classification requires one argument")
+        value, _ = self.codegen(node.args.exprs[0])
+        if _is_floating_ir_type_static(value.type):
+            return value
+        return self._implicit_convert(value, _double)
+
     def _codegen_builtin_isnan(self, node):
-        if not node.args or not node.args.exprs:
-            return ir.Constant(int32_t, 0), None
-        value = self._coerce_builtin_float_arg(node.args.exprs[0])
+        value = self._classification_arg(node)
         result = self.builder.fcmp_unordered("!=", value, value, name="isnan")
         return self._builtin_bool_to_i32(result, "isnani32")
 
     def _codegen_builtin_isinf(self, node):
-        if not node.args or not node.args.exprs:
-            return ir.Constant(int32_t, 0), None
-        value = self._coerce_builtin_float_arg(node.args.exprs[0])
+        value = self._classification_arg(node)
         pos_inf = ir.Constant(value.type, float("inf"))
         neg_inf = ir.Constant(value.type, float("-inf"))
         is_pos = self.builder.fcmp_ordered("==", value, pos_inf, name="isinfpos")
@@ -7085,9 +7091,7 @@ class CCodeGenerator(
         )
 
     def _codegen_builtin_isfinite(self, node):
-        if not node.args or not node.args.exprs:
-            return ir.Constant(int32_t, 0), None
-        value = self._coerce_builtin_float_arg(node.args.exprs[0])
+        value = self._classification_arg(node)
         not_nan = self.builder.fcmp_ordered("==", value, value, name="isfinitenotnan")
         pos_inf = self.builder.fcmp_ordered(
             "==", value, ir.Constant(value.type, float("inf")), name="isfiniteposinf"
@@ -7104,19 +7108,21 @@ class CCodeGenerator(
         return self._builtin_bool_to_i32(result, "isfinitei32")
 
     def _codegen_builtin_signbit(self, node):
-        if not node.args or not node.args.exprs:
-            return ir.Constant(int32_t, 0), None
-        value = self._coerce_builtin_float_arg(node.args.exprs[0])
-        if isinstance(value.type, ir.HalfType):
-            int_type = ir.IntType(16)
-            sign_mask = ir.Constant(int_type, 0x8000)
-        elif isinstance(value.type, ir.FloatType):
-            int_type = ir.IntType(32)
-            sign_mask = ir.Constant(int_type, 0x80000000)
+        value = self._classification_arg(node)
+        width = floating_ir_width(value.type)
+        if width > 64:
+            # All current targets are little endian. Read the sign/exponent
+            # word at byte 8 (x87) or 14 (binary128), never x87 padding.
+            slot = self._alloca_in_entry(value.type, "signbit.value")
+            self.builder.store(value, slot)
+            words = self.builder.bitcast(slot, int16_t.as_pointer())
+            high = self.builder.gep(words, [ir.Constant(int64_t, width // 16 - 1)], name="signbit.high")
+            bits = self.builder.load(high, name="signbitbits")
+            int_type = int16_t
         else:
-            int_type = ir.IntType(64)
-            sign_mask = ir.Constant(int_type, 0x8000000000000000)
-        bits = self.builder.bitcast(value, int_type, name="signbitbits")
+            int_type = ir.IntType(width)
+            bits = self.builder.bitcast(value, int_type, name="signbitbits")
+        sign_mask = ir.Constant(int_type, 1 << (int_type.width - 1))
         masked = self.builder.and_(bits, sign_mask, name="signbitmask")
         result = self.builder.icmp_unsigned(
             "!=", masked, ir.Constant(int_type, 0), name="signbit"
