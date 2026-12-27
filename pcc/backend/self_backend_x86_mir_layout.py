@@ -87,14 +87,13 @@ def _calls_only_to_end(kernel, block) -> bool:
     return True
 
 
-def ordered_blocks(kernel, blocks) -> list:
-    """The blocks of a function, those of a normal run first.
+def unlikely_blocks(kernel, blocks) -> list[bool]:
+    """Which blocks a normal run does not enter.
 
     A block is unlikely when it calls something that is, when it cannot end,
     or when all that it goes on to is. An inline error edge is never taken by
-    a normal run. The first block stays the first.
+    a normal run.
     """
-    count = len(blocks)
     unlikely = [block.terminator_kind == UNREACHABLE or _calls_the_unlikely(kernel, block) for block in blocks]
     changed = True
     while changed:
@@ -103,6 +102,13 @@ def ordered_blocks(kernel, blocks) -> list:
             if (not unlikely[block.block_id] and block.successors
                     and all(unlikely[successor] for successor in block.successors)):
                 unlikely[block.block_id] = changed = True
+    return unlikely
+
+
+def ordered_blocks(kernel, blocks) -> list:
+    """The blocks of a function, those of a normal run first. The first block stays the first."""
+    count = len(blocks)
+    unlikely = unlikely_blocks(kernel, blocks)
     order: list = []
     placed = [False] * count
     if count:

@@ -13,6 +13,7 @@ from . import BackendUnavailable
 from .self_backend_ir import _align_to
 from .self_backend_kernel import get_indexed_function_kernel
 from .self_backend_x86_mir import X86MIRValue,X86MIRFunction,X86MIRAllocation
+from .self_backend_x86_mir_layout import unlikely_blocks
 from .self_backend_precise_stackmaps import (
     FunctionStackMapPlan,PlannedSafepoint,PlannedRootLocation,PlannedManagedReload,
 )
@@ -98,12 +99,8 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
             previous=groups[-1]
             groups[-1]=(previous[0],max(high,previous[1]),max(alignment,previous[2]))
         else:groups.append((low,high,alignment))
-    # Parts of words come first, side by side: a frame with several flags has
-    # one word of them to clear, and more of the rest within a short reach.
     remaps=[];padding=[];cursor=0
-    ordered=[group for group in groups if group[1]-group[0]<8 and group[2]<8]
-    if ordered:ordered.extend(group for group in groups if group[1]-group[0]>=8 or group[2]>=8)
-    for low,high,alignment in ordered or groups:
+    for low,high,alignment in _nearest_first(kernel,mir,allocation,groups):
         width=high-low;residue=high%alignment
         new_high=_align_to(cursor+width-residue,alignment)+residue
         new_low=new_high-width
@@ -117,6 +114,66 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
     if not layout.moved:
         layout.moved=any(shift!=0 for _,_,shift in remaps)
     return layout
+
+
+# How far below the frame pointer an instruction reaches with one byte.
+_NEAR = 128
+
+
+def _nearest_first(kernel,mir:X86MIRFunction,allocation:X86MIRAllocation,groups:list)->list:
+    """The places of a frame, those that a normal run uses most first.
+
+    What lies near the frame pointer takes three bytes less at each use, so
+    the first places are for as many of the most used as fit there. Among
+    them and among the others, parts of words come first, side by side: a
+    frame with several flags has one word of them to clear.
+    """
+    near=set(range(len(groups)))
+    if sum(high-low for low,high,_alignment in groups)>_NEAR:
+        uses=_uses_by_place(kernel,mir,allocation,groups)
+        ranked=sorted(near,key=lambda index:(-uses[index]*64//(groups[index][1]-groups[index][0]),index))
+        near.clear();room=_NEAR
+        for index in ranked:
+            size=groups[index][1]-groups[index][0]
+            if uses[index] and size<=room:
+                near.add(index);room-=size
+    order=[]
+    for first in (True,False):
+        for part in (True,False):
+            for index,(low,high,alignment) in enumerate(groups):
+                if (index in near)==first and (high-low<8 and alignment<8)==part:order.append(groups[index])
+    return order
+
+
+def _uses_by_place(kernel,mir:X86MIRFunction,allocation:X86MIRAllocation,places:list)->list[int]:
+    """How often the blocks of a normal run name each place."""
+    unlikely=unlikely_blocks(kernel,mir.blocks)
+    counts=[0]*len(mir.values)
+    for block in mir.blocks:
+        if unlikely[block.block_id]:continue
+        if kernel.terminator_use_count(block.block_id):
+            counts[kernel.terminator_use_id(block.block_id,0)]+=1
+        # The kernel names an alloca too, which is no input of a machine record.
+        for index in range(len(block.instructions)):
+            result=kernel.defined_value_id(block.block_id,index)
+            if result>=0:counts[result]+=1
+            for use in range(kernel.instruction_use_count(block.block_id,index)):
+                counts[kernel.instruction_use_id(block.block_id,index,use)]+=1
+    uses=[0]*len(places)
+    for value in mir.values:
+        count=counts[value.value_id]
+        if not count:continue
+        offset=kernel.alloca_offset(value.value_id)
+        if offset<0:
+            if allocation.registers[value.value_id]>=0:continue
+            offset=value.home
+        low=0;high=len(places)
+        while low<high:
+            middle=(low+high)//2
+            if places[middle][1]<offset:low=middle+1
+            else:high=middle
+        if low<len(places) and places[low][0]<offset:uses[low]+=count
+    return uses
 
 
 def compact_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation)->X86MIRFrame:
