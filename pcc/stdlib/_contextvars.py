@@ -18,7 +18,10 @@ class _Missing:
         return "<Token.MISSING>"
 
 
-_MISSING = _Missing()
+# Token.MISSING can itself be a default or a bound value. Keep absence
+# distinct until old_value reports it, so reset can restore either state.
+_MISSING = object()
+_TOKEN_MISSING = _Missing()
 
 # Identifies the calling thread, or the calling virtual thread, whose key is
 # below zero.
@@ -62,7 +65,7 @@ def _current_context():
 class Token:
     """What ``ContextVar.set()`` returns, for ``ContextVar.reset()``."""
 
-    MISSING = _MISSING
+    MISSING = _TOKEN_MISSING
 
     def __init__(self, context, var, old_value):
         self._context = context
@@ -76,6 +79,8 @@ class Token:
 
     @property
     def old_value(self):
+        if self._old_value is _MISSING:
+            return _TOKEN_MISSING
         return self._old_value
 
     def __repr__(self):

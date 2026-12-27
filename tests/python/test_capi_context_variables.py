@@ -70,6 +70,18 @@ print(c.get(state), c.get(state, "given"))
 python = contextvars.ContextVar("python", default=1)
 print(c.get(python), c.set(python, 2).var is python, python.get(), c.get(python))
 
+# Token.MISSING is a value even when passed across the C boundary.
+marker = contextvars.Token.MISSING
+initial = c.make("initial", marker)
+print(c.get(initial) is marker, c.get(initial) is marker, c.get(bare, marker) is marker)
+outer = c.set(bare, marker)
+inner = bare.set("temporary")
+print(outer.old_value is marker, inner.old_value is marker)
+c.reset(bare, inner)
+print(bare in contextvars.copy_context(), c.get(bare) is marker, c.get(bare, None) is marker)
+bare.reset(outer)
+print(bare in contextvars.copy_context(), c.get(bare))
+
 for call in (lambda: c.get("text"), lambda: c.set(3, 4), lambda: c.reset(None, second),
              lambda: c.reset(state, second), lambda: c.reset(python, first)):
     try:
@@ -187,6 +199,10 @@ from Python from C
 from C from C
 default given
 1 True 2 2
+True True True
+True True
+True True True
+False nothing
 TypeError: an instance of ContextVar was expected
 TypeError: an instance of ContextVar was expected
 TypeError: an instance of ContextVar was expected

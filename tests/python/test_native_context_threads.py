@@ -74,6 +74,28 @@ try:
     contextvars.copy_context().run(fail)
 except ValueError:
     print(var.get())
+''', "token_value": r'''
+import contextvars
+
+def main():
+    marker = contextvars.Token.MISSING
+    empty = contextvars.ContextVar("empty")
+    var = contextvars.ContextVar("value", default="fallback")
+    print(empty.get(marker) is marker, var.get(marker) is marker)
+    default = contextvars.ContextVar("default", default=marker)
+    print(default.get() is marker, default.get("other"))
+
+    # The two tokens report the same object, but restore different states.
+    outer = var.set(marker)
+    inner = var.set("other")
+    print(outer.old_value is marker, inner.old_value is marker)
+    var.reset(inner)
+    copied = contextvars.copy_context()
+    print(var in copied, var.get() is marker, var.get(None) is marker)
+    var.reset(outer)
+    print(var in contextvars.copy_context(), var.get(), copied.run(var.get) is marker)
+
+main()
 '''}
 
 
