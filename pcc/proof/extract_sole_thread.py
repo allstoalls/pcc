@@ -6,8 +6,11 @@ and prints ``pcc/proof/sole_thread_source.py``: whether the word
 test repeats this.
 
 This translator is trusted. It knows a write by the name of the word in a
-store, a new thread by the spawn routine, and foreign code by the library
-loader.
+store and a new thread by the spawn routine. Foreign code comes with the
+library loader. It has no spawn routine, so it starts a thread through a
+function of the C library, and that is the program's own when the loader
+refuses every other library. ``pcc/backend/linux_c_library.py`` has the names
+that a library finds there.
 """
 from __future__ import annotations
 
@@ -15,13 +18,20 @@ import ast
 import os
 import sys
 
-RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
+PACKAGE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNTIME = os.path.join(PACKAGE, "runtime", "py")
+PUBLISHED = os.path.join(PACKAGE, "backend", "linux_c_library.py")
 WORD = "pcc_sole_thread"
 OWNER = "freestanding_process_threads.py"
 ENTRY = ("freestanding_c_linux_start.py", "pcc_c_linux_start")
 START = ("freestanding_linux_threads.py", "pthread_create")
-FOREIGN = ("freestanding_linux_static_loader.py", "dlopen")
+LOADER = "freestanding_linux_static_loader.py"
 SPAWN = "pcc_linux_thread_spawn"
+#: The C library's functions that make a thread, or let the caller make one.
+SPAWNERS = frozenset("""
+    pthread_create thrd_create clone __clone __clone2 clone3 syscall timer_create mq_notify getaddrinfo_a
+    aio_read aio_write aio_fsync lio_listio aio_read64 aio_write64 aio_fsync64 lio_listio64
+""".split())
 READS = f"load_i32(global_addr('{WORD}'), 0)"
 
 
@@ -57,7 +67,39 @@ def says_first(body, call):
     return found > 0
 
 
-def translate(root=RUNTIME):
+#: A library that needs another one is not loaded. The names are those of the C library.
+OTHERS = ["libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0"]
+IS_C_LIBRARY = " or ".join(f"_same(name, cstr('{name}'))" for name in OTHERS)
+IS_C_LIBRARY = f"if {IS_C_LIBRARY}:\n    return 1\nreturn 0"
+NEEDED = "load_i64(int_to_ptr(position), 0) == 1"
+REFUSED = "not _is_c_library(int_to_ptr(base + strings + value))"
+
+
+def loads_no_other_library(tree):
+    """Whether the loader ends with a refusal at a needed library that is not the C library."""
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    if not {"_is_c_library", "_link"} <= functions.keys():
+        return False
+    known = "\n".join(plain(statement) for statement in without_text(functions["_is_c_library"].body))
+    refusals = [
+        inner for node in ast.walk(functions["_link"]) if isinstance(node, ast.If) and plain(node.test) == NEEDED
+        for inner in node.body if isinstance(inner, ast.If) and plain(inner.test) == REFUSED
+    ]
+    return known == IS_C_LIBRARY and len(refusals) == 1 and plain(refusals[0].body[0]).startswith("return _fail(")
+
+
+def published_names(path):
+    """The names of the C library that a shared library gets from the program."""
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read(), path)
+    names = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and all(plain(target).endswith("_NAMES") for target in node.targets):
+            names.update(ast.literal_eval(node.value.func.value).split())
+    return names
+
+
+def translate(root=RUNTIME, published=PUBLISHED):
     trees = {}
     for name in sorted(os.listdir(root)):
         if name.endswith(".py"):
@@ -80,16 +122,13 @@ def translate(root=RUNTIME):
     spawner = spawns.pop(START[0])
     start = len(spawner) == 1 and not any(spawns.values()) and says_first(body(START), spawner[0])
     uses = sum(plain(node.func) == spawner[0] for node in ast.walk(trees[START[0]]) if isinstance(node, ast.Call)) if spawner else 0
-    foreign = says_first(body(FOREIGN), "_open") and sum(
-        plain(node.func) == "_open" for node in ast.walk(trees[FOREIGN[0]]) if isinstance(node, ast.Call)
-    ) == 1
+    foreign = loads_no_other_library(trees[LOADER]) and published_names(published) & SPAWNERS == {START[1]}
     # Each authorized site accounts for one occurrence. Counting every
     # matching store in a file would permit another function to reset the
     # word to 1 after a thread has started.
     required = {
         ENTRY[0]: says(1),
         START[0]: says(-1),
-        FOREIGN[0]: says(-1),
         OWNER: f"define_global_i32('{WORD}', 0)",
     }
     others = uses == 1 and required.keys() <= trees.keys()
@@ -105,7 +144,7 @@ def translate(root=RUNTIME):
     for title, text, value in (
         ("entry_says_one_before_all", "The process entry writes 1 before any code but the thread pointer's.", first),
         ("start_says_more_first", "The one place that starts a thread has written -1.", start),
-        ("foreign_code_says_more_first", "The library loader has written -1 before it runs foreign code.", foreign),
+        ("foreign_code_starts_them_there", "A loaded library has no function that starts a thread but that place's.", foreign),
         ("nobody_else_writes", "The runtime only reads the word elsewhere.", others),
     ):
         parts.append(f'\n\ndef {title}() -> Bool:\n    """{text}"""\n    return {value}\n')

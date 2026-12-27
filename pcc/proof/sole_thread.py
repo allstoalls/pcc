@@ -12,6 +12,11 @@ such an operation. ``undisturbed``: what a plain operation loaded is still in
 the cell when it stores, in every run, so its load and store are one step.
 ``sole_thread_source.py`` has the places of the runtime that write the word
 and that start threads, and ``as_modelled`` checks them against the moves.
+
+A shared library that the program opens starts its threads at the same place,
+because the program's C library is the only one that it can call. Not covered
+is a thread that foreign code makes with a system call of its own: it has no
+thread pointer of this C library and may not call it.
 """
 from __future__ import annotations
 
@@ -22,7 +27,7 @@ from pcc.proof.collector_refinement import look
 from pcc.proof.orders import at_nat, not_both, off_nat
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Refl, bnot, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Nat, Pi, Type, linear, suc
-from pcc.proof.sole_thread_source import entry_says_one_before_all, foreign_code_says_more_first, nobody_else_writes, start_says_more_first
+from pcc.proof.sole_thread_source import entry_says_one_before_all, foreign_code_starts_them_there, nobody_else_writes, start_says_more_first
 from pcc.proof.world_stop import setting
 
 
@@ -75,13 +80,13 @@ class Swap(Move):
 
 @dataclass(frozen=True)
 class Leave(Move):
-    """A thread writes the word before it starts another or runs foreign code."""
+    """A thread writes the word before it starts another."""
     thread: Nat
 
 
 @dataclass(frozen=True)
 class Start(Move):
-    """A thread comes to be, from the runtime or from foreign code."""
+    """A thread comes to be. The runtime's ``pthread_create`` starts it, for foreign code too."""
 
 
 def Allowed(s: Process, m: Move) -> Type:
@@ -357,7 +362,7 @@ def undisturbed(cell: Nat, v: Process, run: Run[entered(cell), v], t: Nat, runs:
 
 def as_modelled() -> And[
     And[Eq[entry_says_one_before_all(), True], Eq[start_says_more_first(), True]],
-    And[Eq[foreign_code_says_more_first(), True], Eq[nobody_else_writes(), True]],
+    And[Eq[foreign_code_starts_them_there(), True], Eq[nobody_else_writes(), True]],
 ]:
     """The runtime writes the word where the moves above say."""
     return Both(Both(Refl(), Refl()), Both(Refl(), Refl()))

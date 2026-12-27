@@ -7,15 +7,21 @@ objects therefore skip the lock prefix while ``pcc_sole_thread`` is positive
 
     0   nobody has said that the process has one thread: keep every lock
     1   it has one thread
-   -1   it has had more, or runs foreign code that may start some
+   -1   it has had more
 
 Only the owned process entry (``_start``) says 1: the kernel starts a program
 with one thread, and no other code has run. A thread is started by the owned
 ``pthread_create`` alone, which says -1 first; the store is before the new
 thread's first instruction, and the thread that starts it is not inside a
-read-modify-write. ``dlopen`` says -1 as well, since a foreign library may
-make threads without us. From -1 there is no way back. pcc/proof/sole_thread.py
+read-modify-write. From -1 there is no way back. pcc/proof/sole_thread.py
 proves that no operation is lost under these rules.
+
+A library that ``dlopen`` maps starts its threads here too: the loader refuses
+one that needs any library but the C library, and that is the program's own,
+whose only way to a thread is ``pthread_create``. A thread that foreign code
+made with a system call of its own has no thread pointer of this C library and
+may not call it, as with any C library. So a loaded library alone changes
+nothing here, and a program that has compression modules keeps the short way.
 """
 
 from pcc.unsafe import define_global_i32

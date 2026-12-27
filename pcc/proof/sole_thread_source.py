@@ -18,8 +18,8 @@ def start_says_more_first() -> Bool:
     return True
 
 
-def foreign_code_says_more_first() -> Bool:
-    """The library loader has written -1 before it runs foreign code."""
+def foreign_code_starts_them_there() -> Bool:
+    """A loaded library has no function that starts a thread but that place's."""
     return True
 
 

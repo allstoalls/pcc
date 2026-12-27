@@ -56,8 +56,9 @@ def test_the_theorems_say_that_no_update_is_lost():
     ("freestanding_c_linux_start.py", 'store_i32(global_addr("pcc_sole_thread"), 0, 1)\n    argc: i64 = load_i64(initial_stack, 0)\n',
      'argc: i64 = load_i64(initial_stack, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, 1)\n', "entry_says_one_before_all"),
     ("freestanding_linux_threads.py", '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n', "", "start_says_more_first"),
-    ("freestanding_linux_static_loader.py", '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n    _acquire()\n    library = _open(path, flags)\n',
-     '    _acquire()\n    library = _open(path, flags)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n', "foreign_code_says_more_first"),
+    ("freestanding_linux_static_loader.py", '_same(name, cstr("libpthread.so.0"))', '_same(name, cstr("libpthread.so.0")) or _same(name, cstr("libgo.so"))',
+     "foreign_code_starts_them_there"),
+    ("freestanding_linux_static_loader.py", 'if not _is_c_library(int_to_ptr(base + strings + value)):', 'if value == 0:', "foreign_code_starts_them_there"),
     ("freestanding_process_threads.py", 'define_global_i32("pcc_sole_thread", 0)', 'define_global_i32("pcc_sole_thread", 1)', "nobody_else_writes"),
     ("freestanding_c_linux_start.py", "return c_main(argc, argv, envp)",
      'store_i32(global_addr("pcc_sole_thread"), 0, 1)\n    return c_main(argc, argv, envp)',
@@ -71,6 +72,17 @@ def test_the_theorems_say_that_no_update_is_lost():
 def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, name, old, new, fact):
     text = extract_sole_thread.translate(runtime_with(tmp_path, name, old, new))
     body = text.split(f"def {fact}() -> Bool:")[1].split("def ")[0]
+    assert body.rstrip().endswith("return False")
+
+
+@pytest.mark.parametrize("old, new", [("pthread_create", "pthread_create clone"), ("pthread_create", ""), ("usleep", "usleep syscall")])
+def test_a_library_that_gets_another_way_to_a_thread_is_not_modelled(tmp_path, old, new):
+    text = Path(extract_sole_thread.PUBLISHED).read_text("utf-8")
+    assert f" {old} " in text
+    names = tmp_path / "names.py"
+    names.write_text(text.replace(f" {old} ", f" {new} ", 1), "utf-8")
+    facts = extract_sole_thread.translate(published=names)
+    body = facts.split("def foreign_code_starts_them_there() -> Bool:")[1].split("def ")[0]
     assert body.rstrip().endswith("return False")
 
 

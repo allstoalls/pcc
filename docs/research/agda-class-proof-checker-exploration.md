@@ -1249,6 +1249,7 @@ a proof that nothing depended on it:
 | [`named_as_before`, `marked`, `noted_after`](../../pcc/proof/lone_store.py) | A store by name that the record of the class answers finds the field that the whole lookup finds, and the record holds the mark for it only where nothing else answers for the name |
 | [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |
 | [`step_as_before`, `subscript_as_before`](../../pcc/proof/lone_list.py) | The same for a step of a loop over a list and for `o[k]` |
+| [`undisturbed`](../../pcc/proof/sole_thread.py) | A process with one thread runs an atomic operation as a plain load and store, and no update is lost: the word that says so changes before a second thread exists, also for one that a loaded library starts |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 

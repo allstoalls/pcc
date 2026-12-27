@@ -302,6 +302,46 @@ main()
     assert sorted(lines[:1] + lines[-1:]) == ["start", "stop"] and lines[1:-1] == ["False", "False", "True"]
 
 
+THREADED = """
+#include <pthread.h>
+static void *add_one(void *cell) { *(long *)cell += 1; return 0; }
+long plainly(long number) { return number + 1; }
+long in_a_thread(long number) {
+    pthread_t thread;
+    if (pthread_create(&thread, 0, add_one, &number)) return -1;
+    return pthread_join(thread, 0) ? -2 : number;
+}
+"""
+
+
+def test_only_a_librarys_thread_ends_the_way_of_one_thread(build, work, pcc_runtime_archive):
+    """A loaded library changes nothing; its thread starts in the runtime, which then keeps its locks."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = work / "counter.py"
+    source.write_text(f'''
+from pcc.unsafe import call_i64_i64, cstr, dynamic_library_open, dynamic_library_symbol, global_addr, load_i32
+
+def word() -> int:
+    return load_i32(global_addr("pcc_sole_thread"), 0)
+
+def main() -> None:
+    print(word())
+    library = dynamic_library_open(cstr("{build("threaded", THREADED)}"))
+    print(word())
+    print(call_i64_i64(dynamic_library_symbol(library, cstr("plainly")), 4), word())
+    print(call_i64_i64(dynamic_library_symbol(library, cstr("in_a_thread")), 6), word())
+    items = [[number] for number in range(1000)]
+    print(sum(item[0] for item in items))
+
+main()
+''')
+    program = work / "counter"
+    compile_python(str(source), str(program), backend="self", runtime_archive=str(pcc_runtime_archive))
+    done = subprocess.run([str(program)], capture_output=True, text=True, timeout=30)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "1\n1\n5 1\n7 -1\n499500\n", "")
+
+
 COMPRESSION = """
 import zlib
 import bz2
