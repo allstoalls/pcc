@@ -7,7 +7,8 @@ global and attribute reads fell back to building a str per lookup. The probe
 checks that equal bytes share a key at any address, that a rewritten buffer
 gets the key of its current bytes, that the hash spreads single-byte
 differences into the slot-index bits, that the length cap holds, and that
-names inserted from four threads while the table grows keep one key each.
+names inserted from four threads while the table grows keep one key each and
+are no roots of the collector.
 """
 import os
 import subprocess
@@ -24,6 +25,7 @@ PROBE = r'''
 #include <string.h>
 extern PyObject *pcc_cached_name_key(const char *text);
 extern int64_t pcc_name_bytes_hash(const char *text, int64_t length);
+extern int64_t pcc_gc_scheduler_root_count(void);
 #define THREADS 4
 #define PER_THREAD 3000
 struct Worker { int index; PyObject *shared; PyObject *keys[PER_THREAD]; int failed; };
@@ -115,6 +117,7 @@ int main(int argc, char **argv) {
     pthread_t threads[THREADS];
     struct Worker *states = (struct Worker *)calloc(THREADS, sizeof(struct Worker));
     if (!states) return 17;
+    int64_t roots = pcc_gc_scheduler_root_count();
     for (int i = 0; i < THREADS; i++) {
         states[i].index = i;
         if (pthread_create(&threads[i], NULL, worker, &states[i]) != 0) return 10;
@@ -133,6 +136,8 @@ int main(int argc, char **argv) {
             if (pcc_cached_name_key(buffer) != states[t].keys[i]) return 12;
         }
     }
+    /* No collection has to look at the names: a str is in no cycle. */
+    if (pcc_gc_scheduler_root_count() != roots) return 19;
     pcc_gc_collect(1);
     if (pcc_cached_name_key("parallel_name") != states[0].shared) return 13;
     if (strcmp(py_str_utf8(first), "alpha") != 0) return 14;

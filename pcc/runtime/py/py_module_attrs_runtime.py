@@ -78,7 +78,6 @@ pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
-pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
 pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
@@ -98,8 +97,8 @@ define_global_ptr_null("pcc_module_of_file_last")
 # 274 times in native pcc1), so pcc1 offered tens of thousands of addresses,
 # the table filled, and most module global and attribute reads in a Stage2
 # codegen worker built, hashed and freed a str per name instead. Entries are
-# immutable after publication, never evicted, and own registered pinned
-# keys. The table doubles once half full; see _name_table_grow.
+# immutable after publication, never evicted, and each owns one reference to
+# its key. The table doubles once half full; see _name_table_grow.
 define_global_i64("pcc_threaded_name_key_cache_bits", 0)
 # One thread at a time migrates the table to its successor.
 define_global_i64("pcc_name_key_table_growing", 0)
@@ -118,10 +117,9 @@ _NAME_SLOT_MOVED = 1
 # Entry layout, in pointer-sized words.
 _NAME_CACHE_HASH = 0
 _NAME_CACHE_KEY = 1
-_NAME_CACHE_HANDLE = 2
 # A module's namespace dictionary once found under this name (see _module_find).
-_NAME_CACHE_MODULE = 3
-_NAME_CACHE_ENTRY_SLOTS = 4
+_NAME_CACHE_MODULE = 2
+_NAME_CACHE_ENTRY_SLOTS = 3
 define_global_ptr_null("py_func_code_class_cache")
 
 # The public dictionary is the sole lasting owner of imported module objects.
@@ -523,29 +521,22 @@ def _name_entry_new(text, length: int, hash: int):
     if ptr_is_null(entry):
         return null()
     memset(entry, 0, _NAME_CACHE_ENTRY_SLOTS * C_POINTER_SIZE)
-    key_slot = ptr_add(entry, _NAME_CACHE_KEY * C_POINTER_SIZE)
-    handle = pcc_gc_scheduler_root_register_handle(key_slot)
-    if ptr_is_null(handle):
-        free(entry)
-        return null()
-    # Register the empty physical owner first. The NEW result reaches it
-    # before any later call.
+    # The entry's reference alone keeps the key. It is no registered root:
+    # the collector tracks no str, so each collection would look at every
+    # name of the program for nothing. pcc/proof/untracked_root.py.
     fresh = py_str_new(text, length)
-    store_ptr(key_slot, 0, fresh)
     if ptr_is_null(fresh):
-        pcc_gc_scheduler_root_unregister_handle(handle)
         free(entry)
         return null()
+    store_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE, fresh)
     store_i64(entry, _NAME_CACHE_HASH * C_POINTER_SIZE, hash)
-    store_ptr(entry, _NAME_CACHE_HANDLE * C_POINTER_SIZE, handle)
     return entry
 
 
 def _name_entry_retire(entry):
-    # An unpublished entry retires only its private owner and handle. No
-    # published key can disappear while a caller borrows it.
-    pcc_gc_store_root(ptr_add(entry, _NAME_CACHE_KEY * C_POINTER_SIZE), null())
-    pcc_gc_scheduler_root_unregister_handle(load_ptr(entry, _NAME_CACHE_HANDLE * C_POINTER_SIZE))
+    # Only an unpublished entry: no published key can disappear while a
+    # caller borrows it.
+    py_decref(load_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE))
     free(entry)
 
 
