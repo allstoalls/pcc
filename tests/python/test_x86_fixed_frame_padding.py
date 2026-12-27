@@ -279,6 +279,8 @@ entry:
 def test_repeated_mapped_roots_preserve_assembly_and_object_bytes(monkeypatch):
     from pcc.backend.target_objects import encode_assembly_object
 
+    # The typed route compacts its frames: self_backend_x86_mir_frame.
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     ir = 'target triple = "' + TARGETS[0] + '"\n' + _repeated_mapped_root_program()
     actual = emit_self_asm(ir, TARGETS[0])
     with monkeypatch.context() as scoped:
@@ -308,6 +310,7 @@ def test_repeated_mapped_roots_execute_with_owned_linker(monkeypatch, tmp_path):
         return original(function, plan)
 
     monkeypatch.setattr(frame, "fixed_frame_padding", capture)
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     _run_owned_program(_repeated_mapped_root_program(), tmp_path)
     assert max(shared_counts) >= 64
 
@@ -331,21 +334,11 @@ def test_invalid_ownership_span_fails_before_emitting_zeroes(monkeypatch):
         frame.fixed_frame_padding(SimpleNamespace(frame_size=64), None)
 
 
-def test_partial_word_initializers_cover_only_the_padding_bytes():
-    padding = [(8, 15), (16, 24), (48, 55)]
-    writes = set()
-    used_widths = set()
-    widths = {"BYTE": 1, "WORD": 2, "DWORD": 4, "QWORD": 8}
-    for line in frame.emit_fixed_frame_padding(padding):
-        match = re.fullmatch(r"  mov (BYTE|WORD|DWORD|QWORD) PTR \[rbp - ([0-9]+)\], 0", line)
-        assert match, line
-        high = int(match[2])
-        used_widths.add(match[1])
-        span = set(range(high - widths[match[1]], high))
-        assert writes.isdisjoint(span)
-        writes.update(span)
-    assert writes == {byte for low, high in padding for byte in range(low, high)}
-    assert used_widths == set(widths)
+def test_each_word_with_padding_is_cleared_once():
+    padding = [(8, 15), (16, 24), (25, 27), (29, 32), (47, 57)]
+    lines = frame.emit_fixed_frame_padding(padding)
+    assert lines == [f"  mov QWORD PTR [rbp - {end}], 0" for end in (16, 24, 32, 48, 56, 64)]
+    assert frame.emit_fixed_frame_padding([]) == []
 
 
 def _source(target, variadic=False):

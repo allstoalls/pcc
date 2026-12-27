@@ -140,19 +140,15 @@ def fixed_frame_padding(func, plan) -> list[tuple[int, int]]:
 
 
 def emit_fixed_frame_padding(padding) -> list[str]:
-    """Write precisely the gaps without borrowing any incoming register."""
-    lines: list[str] = []
-    for low, high in padding:
-        offset = high
-        while offset > low:
-            if offset % 8 == 0 and offset - low >= 8:
-                width, size = 8, "QWORD"
-            elif offset % 4 == 0 and offset - low >= 4:
-                width, size = 4, "DWORD"
-            elif offset % 2 == 0 and offset - low >= 2:
-                width, size = 2, "WORD"
-            else:
-                width, size = 1, "BYTE"
-            lines.append(f"  mov {size} PTR [rbp - {offset}], 0")
-            offset -= width
-    return lines
+    """Clear every word of the frame that has a byte of a gap.
+
+    A prologue runs this before it stores anything in the local frame, so a
+    value that shares its word with a gap is not there yet. The frame is a
+    whole number of words.
+    """
+    words: list[int] = []
+    for low, high in sorted(padding):
+        for word in range(low // 8, (high + 7) // 8):
+            if not words or words[-1] < word:
+                words.append(word)
+    return [f"  mov QWORD PTR [rbp - {8 * word + 8}], 0" for word in words]
