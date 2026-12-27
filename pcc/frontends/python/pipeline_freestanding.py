@@ -372,6 +372,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
     process_entry_abis = {
         "main": ("(c_int,c_ptr,c_ptr)", "c_int"),
         "pcc_platform_env_init": ("(c_ptr,)", "c_int"),
+        "pcc_platform_find_kernel_clock": ("(c_ptr,)", "c_void"),
     }
     # Finite cross-object machine services shared by freestanding libc
     # modules.  Keep the exact source-level signature check: this must not

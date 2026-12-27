@@ -109,6 +109,73 @@ def test_platform_time_self_matches_host_and_sleeps(tmp_path):
     )
 
 
+_KERNEL_CLOCK_HARNESS = r"""
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/auxv.h>
+#include <time.h>
+
+extern void *pcc_platform_kernel_clock[1];
+void pcc_platform_find_kernel_clock(void *image);
+int64_t pcc_platform_wall_time_ns(void);
+int64_t pcc_platform_monotonic_ns(void);
+
+static int64_t now(clockid_t kind) {
+    struct timespec value;
+    clock_gettime(kind, &value);
+    return (int64_t)value.tv_sec * 1000000000 + value.tv_nsec;
+}
+
+static int refuses(void *) { return -22; }
+
+static int runs_between(int code) {
+    int64_t before = now(CLOCK_MONOTONIC), wall = now(CLOCK_REALTIME);
+    int64_t read = pcc_platform_monotonic_ns(), read_wall = pcc_platform_wall_time_ns();
+    if (read < before || now(CLOCK_MONOTONIC) < read) return code;
+    if (read_wall < wall || now(CLOCK_REALTIME) < read_wall) return code + 1;
+    return 0;
+}
+
+int main(void) {
+    unsigned char *image = (unsigned char *)getauxval(AT_SYSINFO_EHDR);
+    int failed = runs_between(1);
+    if (failed) return failed;
+    if (image == 0) return 0;
+    /* Neither a file of another kind nor one without a symbol table has it. */
+    unsigned char *copy = calloc(1, 65536);
+    pcc_platform_find_kernel_clock(copy);
+    if (pcc_platform_kernel_clock[0]) return 3;
+    memcpy(copy, image, 64);
+    memset(copy + 56, 0, 2);
+    pcc_platform_find_kernel_clock(copy);
+    if (pcc_platform_kernel_clock[0]) return 4;
+    pcc_platform_find_kernel_clock(image);
+    if (pcc_platform_kernel_clock[0] == 0) return 5;
+    failed = runs_between(6);
+    if (failed) return failed;
+    /* What it refuses is asked of the kernel itself. */
+    pcc_platform_kernel_clock[0] = (void *)refuses;
+    return runs_between(8);
+}
+"""
+
+
+@pytest.mark.pcc_gate(platforms=("linux",))
+@pytest.mark.parametrize("self_backend", [False, True])
+def test_the_clock_that_linux_maps_is_found_and_read(tmp_path, self_backend):
+    harness = tmp_path / "kernel_clock.c"
+    executable = tmp_path / "kernel_clock"
+    harness.write_text(_KERNEL_CLOCK_HARNESS, encoding="utf-8")
+    link = subprocess.run(
+        ["clang", str(harness), str(_build_platform_object(tmp_path, self_backend=self_backend)), "-o", str(executable)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert link.returncode == 0, link.stdout + link.stderr
+    run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, (run.returncode, run.stdout + run.stderr)
+
+
 # The C harness and the object checks are written for ELF and Mach-O hosts.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_time_object_has_only_named_darwin_boundary(tmp_path):

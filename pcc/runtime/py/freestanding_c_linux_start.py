@@ -46,6 +46,7 @@ c_main = extern("main", (c_int, c_ptr, c_ptr), c_int)
 call_main = extern("pcc_process_call_main", (c_ptr, c_int64, c_ptr, c_ptr, c_ptr), c_int64)
 platform_env_init = extern("pcc_platform_env_init", (c_ptr,), c_int)
 c_exit = extern("exit", (c_int32,), c_void)
+find_kernel_clock = extern("pcc_platform_find_kernel_clock", (c_ptr,), c_void)
 
 
 @c_abi_export("pcc_linux_initial_tls_setup")
@@ -86,6 +87,8 @@ def pcc_linux_initial_tls_setup(initial_stack: c_ptr) -> i64:
             phent = aux_value
         elif aux_type == 5:  # AT_PHNUM
             phnum = aux_value
+        elif aux_type == 33 and aux_value != 0:  # AT_SYSINFO_EHDR
+            find_kernel_clock(int_to_ptr(aux_value))
         aux_index = aux_index + 1
     if aux_done == 0 or phdr_value == 0:
         return -1

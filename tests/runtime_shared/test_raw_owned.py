@@ -67,6 +67,7 @@ def test_raw_storage_real_owned_native_process(tmp_path, monkeypatch):
         "freestanding_errno.py": {"pcc_errno_location", "pcc_errno_get", "pcc_errno_set"},
         "freestanding_c_linux_start.py": {"pcc_linux_initial_tls_setup", "pcc_linux_allocate_tls"},
         "freestanding_platform_process.py": {"pcc_platform_abort", "pcc_platform_kill"},
+        "freestanding_platform_time.py": {"pcc_platform_find_kernel_clock"},
         "freestanding_platform_io.py": {"pcc_platform_write"},
     }
     for filename, names in slices.items():
