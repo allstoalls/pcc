@@ -4,7 +4,6 @@ A program that starts threads after it has worked alone must see the prefix
 again: the counters and containers below are written by several threads.
 """
 
-import platform
 import re
 import subprocess
 import sys
@@ -175,7 +174,7 @@ WORD = """
     """
 
 
-@pytest.mark.skipif(sys.platform != "linux" or platform.machine() != "x86_64", reason="the word is for x86-64 Linux programs")
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64",))
 def test_the_word_follows_the_threads(tmp_path, python_program_compiler, pcc_runtime_archive):
     source, binary = tmp_path / "word.py", tmp_path / "word.out"
     source.write_text(textwrap.dedent(WORD), encoding="utf-8")

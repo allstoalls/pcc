@@ -107,12 +107,12 @@ def test_files_written_just_now_are_not_recorded(checked, monkeypatch):
     assert len(checks) == 2 and not _record(archive).exists()
 
 
+# The user root, and a user of Windows, writes in such a directory too.
+@pytest.mark.pcc_gate(probe=lambda: hasattr(os, "geteuid") and os.geteuid() != 0)
 def test_a_directory_that_cannot_be_written_only_costs_the_check(checked):
     runtime, archive, checks = checked
     runtime.chmod(0o555)
     try:
-        if os.access(runtime, os.W_OK):
-            pytest.skip("this user writes everywhere")
         for _attempt in range(2):
             owned._verified_manifest(archive, str(runtime))
     finally:

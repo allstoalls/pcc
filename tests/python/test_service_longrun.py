@@ -33,7 +33,7 @@ def run(tmp_path, *service):
     return done, json.loads(report.read_text()) if report.exists() else None
 
 
-@pytest.mark.skipif(not Path("/proc/self/status").exists(), reason="reads the service's resources from /proc")
+@pytest.mark.pcc_gate(probe=Path("/proc/self/status").exists)
 def test_it_measures_the_service_under_cpython(tmp_path):
     done, report = run(tmp_path, sys.executable, "-m", "pproxy")
     assert report is not None, done.stderr

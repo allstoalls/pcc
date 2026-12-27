@@ -123,7 +123,8 @@ def _assert_borrowed_parameter_root(body: str, param: str) -> None:
         body,
     )
     assert len(entries) == 1, (param, entries)
-    assert re.search(r"@pcc_gc_load_borrowed_ptr\(ptr [^,]+, ptr " + slot + r"\)", body), param
+    # A read of a place of the frame needs no call: it loads the slot.
+    assert re.search(r"(%[\w.]+) = select i1 [^\n]*, ptr " + slot + r"\n  %[\w.]+ = load ptr, ptr \1\n", body), param
 
 
 @pytest.mark.parametrize(
@@ -185,17 +186,17 @@ def test_declared_signature_uses_static_fields_without_memoization(
     )
 
     # The Function-owned signature cache was measured and denied.  Preserve
-    # the established current 0..30 layout with no cache slot or setter, while keeping
+    # the established current 0..32 layout with no cache slot or setter, while keeping
     # exact Functions statically narrowed so their established ftype/name
     # fields use the declared-field read instead of dynamic getattr.  Field 25,
-    # _direct_first_libpython_callee, is an empty str; the direct call answers
-    # and the frame's line record follow it, _frame_line last.
+    # _direct_first_libpython_callee, is an empty str; the direct call answer,
+    # the twins and the frame's line record follow it, _frame_line last.
     assert re.search(
         r"@py_instance_assign_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
         init_body,
     )
-    assert re.search(r"@py_instance_assign_field\([^\n]*i32 30, ", init_body)
-    assert "i32 31" not in init_body
+    assert re.search(r"@py_instance_assign_field\([^\n]*i32 32, ", init_body)
+    assert "i32 33" not in init_body
     assert "_callee_signature_cache" not in ir_py_contextual_text
     assert re.search(
         r"%self\.ftype\.[^\n]*@py_obj_get_declared_field\([^\n]*@\.pyattr\.ftype,",

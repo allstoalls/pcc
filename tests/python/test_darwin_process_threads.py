@@ -6,7 +6,6 @@ start in the middle of something.
 """
 
 import os
-import platform
 import subprocess
 import sys
 import textwrap
@@ -20,7 +19,7 @@ from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_lift import parse_and_lift
 
 REPO = Path(__file__).resolve().parents[2]
-on_macos = pytest.mark.skipif(sys.platform != "darwin" or platform.machine() != "arm64", reason="for programs on macOS")
+on_macos = pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 
 
 @pytest.mark.parametrize("source, raw", [

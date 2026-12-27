@@ -76,7 +76,7 @@ def test_bound_regular_read_rejects_large_or_directory_inputs(tmp_path):
         inputs.regular_bytes(tmp_path, 4)
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink/FIFO admission controls")
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_symlink_or_fifo_is_rejected_without_reading(tmp_path):
     packet = tmp_path / "packet"
     packet.mkdir()
