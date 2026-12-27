@@ -51,6 +51,8 @@ print(Strategy.SAME in Strategy, 9 in Strategy, Other.FIRST in Strategy)
 print(Strategy["SAME"] is Strategy.FIRST, Kind["AGAIN"] is Kind.DEAD)
 print(Kind.DEAD == "dead", str(Kind.DEAD), repr(Kind.DEAD), len(Kind.DEAD))
 print({Kind.DEAD: 42}["dead"], hash(Strategy.SECOND) == hash("SECOND"))
+print(format(Kind.DEAD), format(Kind.DEAD, ">12"), f"{Kind.OTHER:<12}|", "{:^20}|".format(Strategy.SECOND))
+print(format(Strategy.SECOND, "s"), Other.FIRST.__format__(">14"))
 try:
     Strategy(4)
 except ValueError as error:

@@ -79,6 +79,14 @@ def _member_text(cls, name, payload):
     return pa.FuncDef(span, name, args, None, (pa.Return(span, text),))
 
 
+def _member_format(span):
+    """Enum.__format__, which formats what str() gives."""
+    text = pa.Call(span, _DYN, pa.Name(span, _DYN, "str"), (pa.Name(span, _DYN, "self"),))
+    result = pa.Call(span, _DYN, pa.Name(span, _DYN, "format"), (text, pa.Name(span, _DYN, "spec")))
+    args = (pa.Arg("self", None, None, "pos"), pa.Arg("spec", None, None, "pos"))
+    return pa.FuncDef(span, "__format__", args, None, (pa.Return(span, result),))
+
+
 def _repr(span, value):
     return pa.Call(span, _DYN, pa.Name(span, _DYN, "repr"), (value,))
 
@@ -229,6 +237,9 @@ def _expand(cls, payload, meta_name, auto_names, modules, counts):
         if name not in seen:
             body.append(_member_text(cls, name, payload))
     span = cls.span
+    # An IntEnum's member formats as the int that it is.
+    if payload != "int" and "__format__" not in seen:
+        body.append(_member_format(span))
     body.extend(_copies(span, seen))
     if payload == "object" and "__hash__" not in seen and "__eq__" not in seen:
         label = pa.Attr(span, _DYN, pa.Name(span, _DYN, "self"), "_name_")
@@ -359,7 +370,7 @@ def lower_intenum_classes(module):
                     counts = scope_binding_counts(module.body)
                 if counts.get(binding) != 1 or any(
                     key in counts for key in ("int", "property", "repr", "str", "ValueError", "AttributeError",
-                                              "object", "type", "iter", "len", "hash", "reversed")
+                                              "object", "type", "iter", "len", "hash", "reversed", "format")
                 ):
                     return module
                 candidate = meta_name or "_pcc_literal_enum_type"
