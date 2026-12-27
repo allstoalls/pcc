@@ -23,6 +23,12 @@ def test_census_projection_is_current():
     ("allocator", "== GC_STATE_LIVE:", "!= GC_STATE_LIVE:"),
     ("allocator", "state_offset = COMPACT_STATE_OFFSET", "state_offset = GRANULE_STATE_OFFSET"),
     ("allocator", "SPAN_LIST_OFFSET = 88", "SPAN_LIST_OFFSET = 80"),
+    ("allocator", "SPAN_LIST_OFFSET = 88", "SPAN_LIST_OFFSET = 88\nSPAN_LIST_OFFSET: i64 = 80"),
+    ("allocator", "SPAN_LIST_OFFSET = 88", "SPAN_LIST_OFFSET = 88\nSPAN_LIST_OFFSET -= 8"),
+    ("allocator", "SPAN_LIST_OFFSET = 88",
+     "SPAN_LIST_OFFSET = 88\ndef change_offset():\n    global SPAN_LIST_OFFSET\n    SPAN_LIST_OFFSET = 80"),
+    ("allocator", "from pcc import i64", "from pcc import i32 as i64"),
+    ("index", "from pcc import i64", "from pcc import i32 as i64"),
     ("index", "if total < capacity:", "if total <= capacity:"),
     ("index", "if ptr_is_null(obj) == 0:", "if ptr_is_null(obj) != 0:"),
 ])
@@ -33,6 +39,12 @@ def test_changed_census_rejected(tmp_path, owner, old, new):
     changed.write_text(text.replace(old, new))
     with pytest.raises(ValueError):
         extract.translate(**{owner: changed})
+
+
+def test_local_name_does_not_rebind_census_offset(tmp_path):
+    changed = tmp_path / "local.py"
+    changed.write_text(extract.ALLOCATOR.read_text() + "\ndef unrelated():\n    SPAN_LIST_OFFSET = 80\n")
+    assert extract.translate(allocator=changed) == extract.translate()
 
 
 def test_census_kernel_and_independent_certificate(tmp_path):

@@ -36,6 +36,7 @@ def translate(allocator=ALLOCATOR, index=INDEX):
             **{n: ("pcc.unsafe", n) for n in operations},
             **{ast.parse(g).body[0].value.func.id:
                ("pcc.unsafe", ast.parse(g).body[0].value.func.id) for g in globals_},
+            "i64": ("pcc", "i64"),
             "c_abi_export": ("pcc.extern", "c_abi_export"),
             name: ("function", name),
         })
@@ -49,6 +50,9 @@ def translate(allocator=ALLOCATOR, index=INDEX):
                       and n.value.args[0].value == symbol]
             if len(owners) != 1 or normalized(owners[0]) != normalized(node):
                 raise ValueError("unsupported census global: " + symbol)
+    # The literal check below establishes the layout. Also reject writes
+    # outside plain assignments, including global writes in nested scopes.
+    validate_bindings(alloc, {name: ("other", name) for name in CONSTANTS})
     for name, value in CONSTANTS.items():
         nodes = [n for n in alloc.body if isinstance(n, ast.Assign)
                  and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
