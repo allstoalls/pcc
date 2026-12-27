@@ -236,12 +236,22 @@ def test_worker_selects_packed_maps_only_for_eligible_x86_object_routes(tmp_path
             assert not eval(expression, {"__builtins__": {}}, {**environment, name: blocked})
 
     from pcc.frontends.python import pipeline
-    from pcc.frontends.python.codegen import runtime_abi
-    from pcc.frontends.python.codegen.ownership_lowering import OwnershipLoweringMixin
+    from pcc.backend import target_objects
+    from pcc.backend.self_backend_indexed_codec import decode_indexed_module_file
     from tests.python.test_direct_indexed_worker_validation import _validation_worker
 
     observed = []
     assemble = assembler.assemble_builder
+    stream = target_objects.emit_x86_64_streamed_module
+    snapshot = tmp_path / "packed-input.pidx"
+
+    def capture_stream(module, **options):
+        assert not snapshot.exists()
+        # The streamed and text-control frontend routes now intentionally
+        # differ in traceback landing, frame and call lowering. Compare the
+        # assembler's two representations of the exact same indexed input.
+        encode_indexed_module_file(str(snapshot), module)
+        return stream(module, **options)
 
     # The worker streams the module into its sections; packed maps reach the
     # owned packer with the unwind markers, after an empty stack-map section
@@ -253,21 +263,24 @@ def test_worker_selects_packed_maps_only_for_eligible_x86_object_routes(tmp_path
         return assemble(builder, keep_labels, plans, **kwargs)
 
     with monkeypatch.context() as context:
-        # The text route keeps the frame and answered calls that a direct
-        # record drops. Keep them here too: the object format is compared.
-        context.setattr(OwnershipLoweringMixin, "_gc_frames_unregistered", lambda self: False)
-        context.setattr(runtime_abi, "_DIRECT_ANSWERS", ())
         manifest, result = _validation_worker(tmp_path, context, TARGET, False, False)
         context.setattr(emitter, "render_x86_64_stack_map_section", _forbid_symbolic_maps)
+        context.setattr(target_objects, "emit_x86_64_streamed_module", capture_stream)
         context.setattr(assembler, "assemble_builder", traced)
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
     assert observed and observed[0][0] > 0 and observed[0][1]
     assert observed[0][2:] == ((".pcc_stackmaps", ".note.GNU-stack"), 0)
     packed = (tmp_path / "module_0.direct.pco").read_bytes()
+    same_input = decode_indexed_module_file(str(snapshot))
+    assert same_input.triple == TARGET
+    assert packed == encode_assembly_object(emit_indexed_assembly(same_input, optimize=True), TARGET)
+
+    # Keep the independent worker text-control route covered too, rather than
+    # declaring one frontend's differently lowered IR to be the other's oracle.
     with monkeypatch.context() as context:
         manifest, result = _validation_worker(tmp_path, context, TARGET, True, False)
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, result.read_text()
-    assert packed == encode_assembly_object(
+    assert (tmp_path / "module_0.direct.pco").read_bytes() == encode_assembly_object(
         (tmp_path / "module_0.text.s").read_text(), TARGET,
     )
 
