@@ -82,6 +82,8 @@ def _lookup_branch(source, route):
                   if isinstance(node, ast.Assign)
                   and ast.unparse(node) == "current_class = self.current_class"]
         assert len(prefix) == 1
+    # The name is not private, so it is not mangled.
+    prefix = ast.parse("runtime_attr_name = expr.name").body + prefix
     function.body = prefix + matches + ast.parse(
         "raise AssertionError('property route did not return')").body
     module = ast.fix_missing_locations(ast.Module(body=[function], type_ignores=[]))
