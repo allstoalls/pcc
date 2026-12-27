@@ -42,6 +42,8 @@ def test_private_for_list_cursor_exhaustion_does_not_allocate_exception():
         'i64': int, 'null': lambda: None,
         'ptr_is_null': lambda value: value is None,
         'load_i64': lambda base, offset: memory[base, offset],
+        'load_ptr': lambda base, offset: memory[base, offset],
+        'pcc_list_item_alone': lambda _list, _index: None,
         'pcc_gc_load_ptr': lambda _base, slot: memory[slot, 0],
         '_type_of': lambda _value: abi.PY_TYPE_LIST,
         'PY_TYPE_LIST': abi.PY_TYPE_LIST, 'PY_TYPE_BYTES': abi.PY_TYPE_BYTES,

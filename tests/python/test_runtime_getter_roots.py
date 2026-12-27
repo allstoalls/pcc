@@ -820,7 +820,7 @@ def test_missing_field_real_descriptor_callback_roots_internal_owners(cache, pro
     memory.namespace.update({
         '_instance_lookup_descriptor': memory.actual_descriptor,
         '_descriptor_is_data': lambda value: property_descriptor,
-        '_descriptor_method': lambda value, name: memory.resolve(method),
+        '_descriptor_method': lambda value, name, which: memory.resolve(method),
         'ptr_to_int': lambda value: value,
         'global_load_ptr': lambda name: None,
         'py_tuple_new': new_tuple, 'py_tuple_set_item': set_item, 'py_obj_call': call,

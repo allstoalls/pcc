@@ -282,6 +282,7 @@ pcc_gc_pointer_is_managed = extern(
 )
 pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
+pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
 pcc_capi_held_value = extern("pcc_capi_held_value", (c_ptr, c_int64), c_ptr)
@@ -1951,15 +1952,30 @@ def _attr_res_store(cls, name, kind: int, payload: int, epoch: int) -> None:
     store_i32(entry, 12, kind)
 
 
-def _attr_res_note_asked(cls, name) -> None:
+def _attr_res_note_asked(cls, name, epoch: int) -> None:
     """The lookup that just ended asked for a builtin member, an exception
-    member and `__getattribute__` of `cls` and found none, as every lookup of
-    `name` does until the epoch changes."""
+    member and `__getattribute__` of `cls` in `epoch` and found none, as every
+    lookup of `name` does until the epoch changes."""
     if pcc_gc_counts_alone() == 0:
         return
     entry = _attr_res_find_any(cls, name)
-    if ptr_is_null(entry) == 0 and load_i32(entry, 76) == 0:
-        store_i32(entry, 76, 1)
+    if ptr_is_null(entry) == 0 and load_i32(entry, 8) == epoch:
+        store_i32(entry, 76, load_i32(entry, 76) | 1)
+
+
+@c_abi_export("pcc_class_attr_res_note_store")
+def pcc_class_attr_res_note_store(cls, name) -> None:
+    """The caller found that nothing of a builtin instance answers for a store
+    of `name` in an instance of `cls`. When the class has the field, no hook
+    and no exception member of that name, each store goes to the slot until
+    the epoch changes."""
+    if pcc_gc_counts_alone() == 0:
+        return
+    entry = _attr_res_find_any(cls, name)
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _ATTR_RES_FIELD:
+        return
+    if _class_may_hook_stores(cls) == 0 and _instance_exc_member(cls, name) == 0:
+        store_i32(entry, 76, load_i32(entry, 76) | 2)
 
 
 @c_abi_export("pcc_class_attr_load_alone")
@@ -1979,7 +1995,7 @@ def _attr_load_alone(inst, name, out_self):
         return null()
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
     entry = _attr_res_find_any(cls, name)
-    if ptr_is_null(entry) != 0 or load_i32(entry, 76) == 0:
+    if ptr_is_null(entry) != 0 or (load_i32(entry, 76) & 1) == 0:
         return null()
     kind: int = load_i32(entry, 12)
     if kind == _ATTR_RES_FIELD:
@@ -2003,6 +2019,44 @@ def _attr_load_alone(inst, name, out_self):
         return null()
     store_ptr(out_self, 0, inst)
     return function
+
+
+@c_abi_export("pcc_class_attr_store_alone")
+def pcc_class_attr_store_alone(inst, name, value) -> int:
+    """`inst.name = value` from the resolution record of its class, while the
+    process has one thread: 1 when a field of the instance has the value, 0
+    when the ordinary store has to decide, and then nothing has happened.
+    pcc/proof/lone_store.py."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or ptr_is_null(name) != 0:
+        return 0
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    entry = _attr_res_find_any(cls, name)
+    if ptr_is_null(entry) != 0 or (load_i32(entry, 76) & 2) == 0 or ptr_is_null(_instance_fields_dict(inst, cls)) == 0:
+        return 0
+    return pcc_gc_store_alone(ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE), value)
+
+
+def _field_store_alone(inst, idx: int, value) -> int:
+    """py_instance_assign_field for a field that no hook and no descriptor
+    answers for, as pcc_class_attr_store_alone."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or idx < 0:
+        return 0
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        return 0
+    seen: int = load_i32(global_addr("pcc_class_store_hooks"), 0)
+    # _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR in _class_store_flags(cls)
+    if seen != 0 and ((load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) | (seen >> 8)) & 5) != 0:
+        return 0
+    if ptr_is_null(_instance_fields_dict(inst, cls)) == 0:
+        return 0
+    return pcc_gc_store_alone(ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE), value)
 
 
 @c_abi_export("pcc_class_attr_res_hold")
@@ -6162,6 +6216,8 @@ def py_instance_assign_field(inst, idx: int, value) -> int:
     """``self.<field idx> = value`` in a method: the class's own
     ``__setattr__``, else a property or other data descriptor of that name,
     else the slot. Negative with an exception."""
+    if _field_store_alone(inst, idx, value) != 0:
+        return 0
     if not _ptr_is_instance(inst):
         return 0
     if idx < 0:
@@ -6810,8 +6866,9 @@ def py_instance_getattr(inst, name):
     if _instance_exc_member(cls, name) != 0:
         return py_exc_state_attr(inst, name)
     if _no_getattribute_known(cls) != 0:
+        epoch: int = _class_attr_cache_epoch()
         value = _instance_getattr_default(inst, cls, name)
-        _attr_res_note_asked(cls, name)
+        _attr_res_note_asked(cls, name, epoch)
         return value
     return _instance_getattr_uncached(inst, cls, name, null())
 
@@ -6831,8 +6888,9 @@ def py_instance_getattr_for_call(inst, name, out_self):
     if _instance_exc_member(cls, name) != 0:
         return py_exc_state_attr(inst, name)
     if _no_getattribute_known(cls) != 0:
+        epoch: int = _class_attr_cache_epoch()
         value = _instance_getattr_default_body(inst, cls, name, null(), null(), out_self)
-        _attr_res_note_asked(cls, name)
+        _attr_res_note_asked(cls, name, epoch)
         return value
     return _instance_getattr_uncached(inst, cls, name, out_self)
 
@@ -6848,7 +6906,9 @@ def _instance_getattr_uncached(inst, cls, name, out_self):
     if ptr_is_null(getattribute_method) == 0:
         # Custom lookup can return any object, not necessarily a descriptor.
         return _instance_lookup_rooted(inst, -1, name, 2)
-    return _instance_getattr_default_body(inst, cls, name, null(), null(), out_self)
+    value = _instance_getattr_default_body(inst, cls, name, null(), null(), out_self)
+    _attr_res_note_asked(cls, name, probe_epoch)
+    return value
 
 
 def _instance_assign_dict(inst, cls, value) -> int:

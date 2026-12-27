@@ -9,16 +9,21 @@ Neither native blocking admission nor relocation-safe gates change here.
 __pcc_runtime_port__ = True
 
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.runtime.py.py_abi_constants import PYLISTOBJECT_LENGTH_OFFSET
 from pcc.unsafe import (
     global_addr,
     load_i32,
+    load_i64,
     memset,
     null,
+    ptr_is_null,
     stack_alloc,
     store_i64,
     store_ptr,
 )
 
+pcc_list_item_alone = extern("pcc_list_item_alone", (c_ptr, c_int64), c_ptr)
+pcc_list_append_alone = extern("pcc_list_append_alone", (c_ptr, c_ptr), c_int64)
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
 pcc_gc_native_frame_enter = extern(
@@ -202,6 +207,8 @@ pcc_list_body_py_list_append = extern(
 
 @c_abi_export("py_list_append")
 def py_list_append(lst: c_ptr, item: c_ptr) -> None:
+    if pcc_list_append_alone(lst, item) != 0:
+        return
     # GC0 disabled frame tracking needs no native activation protocol here.
     # Its original input owners/counts still protect the body's raw inputs.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
@@ -266,6 +273,9 @@ pcc_list_body_py_list_get = extern(
 
 @c_abi_export("py_list_get")
 def py_list_get(lst: c_ptr, i: int) -> c_ptr:
+    item = pcc_list_item_alone(lst, i)
+    if ptr_is_null(item) == 0:
+        return item
     # GC0 disabled frame tracking needs no native activation protocol here.
     # Its original input owners/counts still protect the body's raw inputs.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
@@ -295,6 +305,9 @@ pcc_list_body_py_list_loop_item = extern(
 
 @c_abi_export("py_list_loop_item")
 def py_list_loop_item(lst: c_ptr, i: int) -> c_ptr:
+    item = pcc_list_item_alone(lst, i)
+    if ptr_is_null(item) == 0:
+        return item
     # GC0 disabled frame tracking needs no native activation protocol here.
     # Its original input owners/counts still protect the body's raw inputs.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
@@ -325,6 +338,9 @@ pcc_list_body_py_list_getitem = extern(
 
 @c_abi_export("py_list_getitem")
 def py_list_getitem(lst: c_ptr, i: int) -> c_ptr:
+    item = pcc_list_item_alone(lst, i)
+    if ptr_is_null(item) == 0:
+        return item
     # GC0 disabled frame tracking needs no native activation protocol here.
     # Its original input owners/counts still protect the body's raw inputs.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
@@ -534,12 +550,9 @@ pcc_list_body_py_list_len = extern(
 
 @c_abi_export("py_list_len")
 def py_list_len(lst: c_ptr) -> int:
-    # GC0 disabled frame tracking needs no native activation protocol here.
-    # Its original input owners/counts still protect the body's raw inputs.
-    if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
-        inputs = stack_alloc(1 * 8)
-        store_ptr(inputs, 0 * 8, lst)
-        return pcc_list_body_py_list_len(inputs)
+    # A list that cannot move while this thread runs: its length is one word.
+    if load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0:
+        return 0 if ptr_is_null(lst) != 0 else load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
     native_frame_bytes: int = 40
     native_range_capacity: int = 8
     native_ranges_bytes: int = 128

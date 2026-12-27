@@ -73,6 +73,8 @@ py_list_get_for_frame = extern("py_list_get_for_frame", (c_ptr, c_int64), c_ptr)
 py_list_set_from_owned_root = extern("py_list_set_from_owned_root", (c_ptr, c_int64, c_ptr, c_ptr), c_void)
 py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+pcc_gc_hold_alone = extern("pcc_gc_hold_alone", (c_ptr,), c_int64)
 py_list_concat = extern("py_list_concat", (c_ptr, c_ptr), c_ptr)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
 py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
@@ -789,6 +791,55 @@ def _append_mode_admitted_locked() -> int:
         return 0
     if (load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0):
         return 0
+    return 1
+
+
+def _is_list_alone(lst) -> int:
+    """Whether ``lst`` is a list that no other thread and no deallocation is
+    about to change."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(lst) != 0 or is_tagged_int(lst) != 0:
+        return 0
+    return (
+        load_i32(lst, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST
+        and (load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) == 0
+    )
+
+
+@c_abi_export("pcc_list_item_alone")
+def pcc_list_item_alone(lst, i: int):
+    """``lst[i]`` (a new reference) while the process has one thread; NULL
+    when the ordinary way has to decide, and then nothing has happened: no
+    list, no such item, or an item that is no ordinary object. The lock that
+    is left out keeps other threads away. pcc/proof/lone_list.py."""
+    if _is_list_alone(lst) == 0:
+        return null()
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if i < 0:
+        i = i + length
+    if i < 0 or i >= length:
+        return null()
+    item = load_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), i * C_POINTER_SIZE)
+    if is_tagged_int(item) != 0:
+        return item
+    if ptr_is_null(item) != 0 or pcc_gc_hold_alone(item) == 0:
+        return null()
+    return item
+
+
+@c_abi_export("pcc_list_append_alone")
+def pcc_list_append_alone(lst, item) -> int:
+    """``lst.append(item)`` where the list has room, while the process has one
+    thread; 0 when the ordinary way has to decide, and then nothing has
+    happened."""
+    if ptr_is_null(item) != 0 or _is_list_alone(lst) == 0:
+        return 0
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if length >= load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET):
+        return 0
+    if is_tagged_int(item) == 0 and pcc_gc_hold_alone(item) == 0:
+        return 0
+    store_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), length * C_POINTER_SIZE, item)
+    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
     return 1
 
 

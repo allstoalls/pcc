@@ -18,6 +18,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_GC_PINNED,
     PY_FLAG_GC_TRACKED,
     PY_FLAG_IMMORTAL,
@@ -658,6 +659,8 @@ def pcc_gc_store_field_ptr(owner, slot, value) -> None:
     """
     if ptr_is_null(slot):
         return
+    if pcc_gc_counts_alone() != 0 and pcc_gc_store_alone(slot, value) != 0:
+        return
     if _fields_lock_themselves() != 0 and _gc0_owner_fast_path() != 0:
         # GC0's StorePlan swaps under the container lock and releases the
         # displaced value after it. Here the owners take pcc_gc_store_root's
@@ -1023,6 +1026,8 @@ def pcc_gc_store_return_root(slot, value) -> None:
 @c_abi_export("pcc_gc_store_root")
 def pcc_gc_store_root(slot, value) -> None:
     if ptr_is_null(slot) != 0:
+        return
+    if pcc_gc_counts_alone() != 0 and (ptr_eq(load_ptr(slot, 0), value) != 0 or pcc_gc_store_alone(slot, value) != 0):
         return
     if _gc0_owner_fast_path() != 0:
         # The new and old owners take their atomic fast paths here; any other
@@ -2385,6 +2390,75 @@ def pcc_gc_retain_alone(value) -> int:
     if count < 0:
         return 0
     store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)
+    return 1
+
+
+@c_abi_export("pcc_gc_hold_alone")
+def pcc_gc_hold_alone(value) -> int:
+    """Count one more reference to ``value``, an object that a container has
+    or gets, as pcc_gc_init_admitted_ptr_locked does; 0 when the ordinary way
+    has to look at it, and then nothing is counted. The caller has asked
+    pcc_gc_counts_alone. pcc/proof/lone_list.py."""
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if not (
+        (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+        or tag == PY_TYPE_CPY_HANDLE
+        or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
+    ):
+        return 0
+    flags: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & PY_FLAG_GC_DEALLOCATING) != 0:
+        return 0
+    if (flags & PY_FLAG_IMMORTAL) != 0:
+        return 1
+    count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)
+    if count <= 0:
+        return 0
+    store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)
+    return 1
+
+
+@c_abi_export("pcc_gc_store_alone")
+def pcc_gc_store_alone(slot, value) -> int:
+    """Let ``slot`` own ``value`` instead of what it owns now; 0 when
+    py_incref has to look at ``value``, and then nothing has happened. The
+    caller has asked pcc_gc_counts_alone.
+
+    The owner's lock and the atomic counts are for other threads. The steps
+    and their order are pcc_gc_store_field_ptr's: count the new value, store
+    it, then let go of the old one, which may run its finalizer.
+    pcc/proof/lone_store.py.
+    """
+    if is_tagged_int(value) == 0 and ptr_is_null(value) == 0:
+        tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if not (
+            (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+            or tag == PY_TYPE_CPY_HANDLE
+            or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
+        ):
+            return 0
+        if (load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+            count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)
+            if count < 0:
+                return 0
+            store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)
+    old = load_ptr(slot, 0)
+    store_ptr(slot, 0, value)
+    if is_tagged_int(old) != 0 or ptr_is_null(old) != 0:
+        return 1
+    old_tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if (
+        (old_tag >= PY_TYPE_NONE and old_tag < PY_TYPE_CONTINUATION)
+        or old_tag == PY_TYPE_CPY_HANDLE
+        or (old_tag >= PY_TYPE_USER and old_tag < PY_TYPE_CEXT_TAG_BASE)
+    ):
+        if (load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            return 1
+        left: int = load_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET)
+        if left > 1:
+            store_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)
+            return 1
+    py_decref(old)
     return 1
 
 

@@ -1245,6 +1245,10 @@ a proof that nothing depended on it:
 | [`last_as_before`, `dies_as_before`, `item_as_before`](../../pcc/proof/lone_death.py) | In a process with one thread the last reference to a str, int, float, tuple, list or dict ends it on the short way with the steps of the long one, in their order, or the short way has done nothing |
 | [`leaf_as_before`, `memory_as_before`, `instance_as_before`](../../pcc/proof/lone_death.py) | The same for the free of a dead object's cell, and for the note, untracking and free of an instance |
 | [`born_as_before`, `place_as_before`, `a_list`](../../pcc/proof/lone_birth.py) | The same for a new object of up to 128 bytes, for both layouts of a cell, from the list that the long way takes for its size |
+| [`field_as_before`, `root_as_before`, `assigned_as_before`](../../pcc/proof/lone_store.py) | The same for a store that lets a field or a root own a value, and for a store to a field of an instance |
+| [`named_as_before`, `marked`, `noted_after`](../../pcc/proof/lone_store.py) | A store by name that the record of the class answers finds the field that the whole lookup finds, and the record holds the mark for it only where nothing else answers for the name |
+| [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |
+| [`step_as_before`, `subscript_as_before`](../../pcc/proof/lone_list.py) | The same for a step of a loop over a list and for `o[k]` |
 | [`table_has_the_scan`](../../pcc/proof/names_below.py) | The table of names below a linked package has the names that a scan of all names found |
 | [`log_means_identity`, `same_answer`](../../pcc/proof/admission.py) | A thread with a young log has an ID, also while it exits. So `py_gc_track` and `py_gc_untrack` admit the threads that they admitted when they looked up the ID each time |
 

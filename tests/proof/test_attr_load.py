@@ -76,7 +76,7 @@ def test_the_theorems_say_that_both_lookups_agree():
 
 @pytest.mark.parametrize("function, old, new", [
     ("_attr_res_slot", "slot * _ATTR_RES_ENTRY_SIZE", "slot * 64"),
-    ("_attr_load_alone", " or load_i32(entry, 76) == 0", ""),
+    ("_attr_load_alone", " or (load_i32(entry, 76) & 1) == 0", ""),
     ("_attr_load_alone", "if found != 0 or kind", "if kind"),
     ("_attr_load_alone", "pcc_gc_counts_alone() == 0 or ", ""),
     ("_attr_res_find_any", "    if load_i32(entry, 8) != _class_attr_cache_epoch():\n        return null()\n", ""),
@@ -100,6 +100,10 @@ def test_another_lookup_is_refused(tmp_path, function, old, new):
      "    return null()\n    if not _ptr_is_instance(inst):", "asked_is_noted_last"),
     ("py_instance_getattr", "    if _instance_exc_member(cls, name) != 0:\n        return py_exc_state_attr(inst, name)\n", "", "asked_is_noted_last"),
     ("_instance_getattr_uncached", "    probe_epoch: int", "    entry = _attr_res_find_any(cls, name)\n    store_i32(entry, 76, 1)\n    probe_epoch: int", "asked_is_noted_last"),
+    # A lookup that ran code which changed the class would speak for the class as it is now.
+    ("_instance_getattr_uncached", "_attr_res_note_asked(cls, name, probe_epoch)", "_attr_res_note_asked(cls, name, _class_attr_cache_epoch())", "asked_is_noted_last"),
+    ("_attr_res_note_asked", " and load_i32(entry, 8) == epoch", "", "asked_is_noted_last"),
+    ("pcc_class_attr_res_note_store", "| 2)", "| 3)", "asked_is_noted_last"),
     ("_instance_getattr_default_body", "            return _instance_dict_attr(inst, cls, name)\n", "            return null()\n", "full_lookup_as_modelled"),
 ])
 def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, function, old, new, fact):

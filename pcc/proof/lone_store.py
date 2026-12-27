@@ -1,0 +1,280 @@
+"""A store lets a slot own a value in a process with one thread as the ordinary store does.
+
+``pcc_gc_store_alone`` counts without atomic operations and without the lock of
+the owner. ``field_as_before`` and ``root_as_before``: when it stores, it has
+done what ``pcc_gc_store_field_ptr`` and ``pcc_gc_store_root`` do, step by step,
+and when it does not, it has done nothing, so those go on.
+
+``assigned_as_before`` and ``named_as_before``: ``py_instance_assign_field`` and
+``py_obj_setattr`` find the same field on their short way. A store by name asks
+the record of the class. ``marked`` and ``noted_after``: the mark in it stands
+only where nothing else answers for the name, and those answers last until the
+epoch of the classes changes, which ends the record.
+
+``lone_store_source.py`` has all the ways as the runtime has them. That the
+process has one thread while it runs one is ``sole_thread.py``.
+"""
+from __future__ import annotations
+
+from pcc.proof.lone_store_source import (
+    Event, Mark, Note, assign, assign_alone, note, set_named, set_named_alone, store_field, store_field_alone, store_root, store_root_alone,
+)
+from pcc.proof.orders import not_both
+from pcc.proof.prelude import And, Both, Eq, Refl
+from pcc.proof.runtime import Bool, Pi, Type
+
+
+def right(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:
+    """The short way has done what the whole one does, or nothing."""
+    match said:
+        case Both(True, done):
+            return Eq[whole, Both(True, done)]
+        case Both(False, done):
+            return Eq[done, []]
+
+
+def field_as_before(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool, old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> right(
+    store_field_alone(header, ordinary, lasting, dead, old_header, old_ordinary, old_lasting, others),
+    store_field(header, ordinary, lasting, dead, old_header, old_ordinary, old_lasting, others),
+):
+    match header, ordinary, lasting, dead:
+        case (True, False, _, _):
+            return Refl()
+        case (True, True, False, True):
+            return Refl()
+        case (True, True, False, False):
+            match old_header, old_ordinary, old_lasting, others:
+                case (False, _, _, _):
+                    return Refl()
+                case (True, False, _, _):
+                    return Refl()
+                case (True, True, True, _):
+                    return Refl()
+                case (True, True, False, True):
+                    return Refl()
+                case (True, True, False, False):
+                    return Refl()
+        case (True, True, True, _):
+            match old_header, old_ordinary, old_lasting, others:
+                case (False, _, _, _):
+                    return Refl()
+                case (True, False, _, _):
+                    return Refl()
+                case (True, True, True, _):
+                    return Refl()
+                case (True, True, False, True):
+                    return Refl()
+                case (True, True, False, False):
+                    return Refl()
+        case (False, _, _, _):
+            match old_header, old_ordinary, old_lasting, others:
+                case (False, _, _, _):
+                    return Refl()
+                case (True, False, _, _):
+                    return Refl()
+                case (True, True, True, _):
+                    return Refl()
+                case (True, True, False, True):
+                    return Refl()
+                case (True, True, False, False):
+                    return Refl()
+
+
+def root_as_before(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bool, old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> right(
+    store_root_alone(same, header, ordinary, lasting, dead, old_header, old_ordinary, old_lasting, others),
+    store_root(same, header, ordinary, lasting, dead, old_header, old_ordinary, old_lasting, others),
+):
+    if same:
+        return Refl()
+    return field_as_before(header, ordinary, lasting, dead, old_header, old_ordinary, old_lasting, others)
+
+
+def assigned_as_before(
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, hooks: Bool, asked: Bool, moved: Bool,
+) -> right(
+    assign_alone(header, plain, of_a_class, foreign, negative, declared, hooks, asked, moved),
+    assign(header, plain, of_a_class, negative, declared, hooks, asked, moved),
+):
+    match header, negative, declared, moved:
+        case (True, False, True, False):
+            match plain, of_a_class, foreign, hooks, asked:
+                case (True, _, _, True, True):
+                    return Refl()
+                case (True, _, _, True, False):
+                    return Refl()
+                case (True, _, _, False, _):
+                    return Refl()
+                case (False, True, True, _, _):
+                    return Refl()
+                case (False, True, False, True, True):
+                    return Refl()
+                case (False, True, False, True, False):
+                    return Refl()
+                case (False, True, False, False, _):
+                    return Refl()
+                case (False, False, _, _, _):
+                    return Refl()
+        case (True, False, True, True):
+            match plain, of_a_class, foreign, hooks, asked:
+                case (True, _, _, True, True):
+                    return Refl()
+                case (True, _, _, True, False):
+                    return Refl()
+                case (True, _, _, False, _):
+                    return Refl()
+                case (False, True, True, _, _):
+                    return Refl()
+                case (False, True, False, True, True):
+                    return Refl()
+                case (False, True, False, True, False):
+                    return Refl()
+                case (False, True, False, False, _):
+                    return Refl()
+                case (False, False, _, _, _):
+                    return Refl()
+        case (True, False, False, _):
+            match plain, of_a_class, foreign:
+                case (True, _, _):
+                    return Refl()
+                case (False, True, True):
+                    return Refl()
+                case (False, True, False):
+                    return Refl()
+                case (False, False, _):
+                    return Refl()
+        case (True, True, _, _):
+            return Refl()
+        case (False, _, _, _):
+            return Refl()
+
+
+# -- by name -------------------------------------------------------------------
+
+def right_and_noted(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:
+    """As ``right``, but the ordinary way also looks at the record. It has the mark already."""
+    match said:
+        case Both(True, done):
+            return Eq[whole, Both(True, [Note(), *done])]
+        case Both(False, done):
+            return Eq[done, []]
+
+
+def named_as_before(
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, noted: Bool, field: Bool, hook: Bool, hooked: Bool,
+    stream: Bool, builtin: Bool, exception: Bool, moved: Bool,
+    one_type: Pi[Eq[plain, True], lambda _: Eq[foreign, False]],
+    means: Pi[Eq[noted, True], lambda _: And[
+        And[Eq[field, True], Eq[hook, False]], And[Eq[stream, False], And[Eq[builtin, False], Eq[exception, False]]],
+    ]],
+) -> right_and_noted(
+    set_named_alone(header, plain, of_a_class, foreign, found, noted, moved),
+    set_named(header, plain, of_a_class, foreign, found, field, hook, hooked, stream, builtin, exception, moved),
+):
+    match header, found, noted, moved:
+        case (True, True, True, False):
+            match means(Refl()):
+                case Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl()))):
+                    if plain:
+                        match one_type(Refl()):
+                            case Refl():
+                                return Refl()
+                    if of_a_class:
+                        if foreign:
+                            return Refl()
+                        return Refl()
+                    return Refl()
+        case (True, True, True, True):
+            match plain, of_a_class, foreign:
+                case (True, _, _):
+                    return Refl()
+                case (False, True, True):
+                    return Refl()
+                case (False, True, False):
+                    return Refl()
+                case (False, False, _):
+                    return Refl()
+        case (True, True, False, _):
+            match plain, of_a_class, foreign:
+                case (True, _, _):
+                    return Refl()
+                case (False, True, True):
+                    return Refl()
+                case (False, True, False):
+                    return Refl()
+                case (False, False, _):
+                    return Refl()
+        case (True, False, _, _):
+            match plain, of_a_class, foreign:
+                case (True, _, _):
+                    return Refl()
+                case (False, True, True):
+                    return Refl()
+                case (False, True, False):
+                    return Refl()
+                case (False, False, _):
+                    return Refl()
+        case (False, _, _, _):
+            return Refl()
+
+
+def marked(found: Bool, field: Bool, hook: Bool, exception: Bool, yes: Eq[note(found, field, hook, exception), Both(True, [Mark()])]) -> And[
+    Eq[field, True], And[Eq[hook, False], Eq[exception, False]]
+]:
+    """A record gets the mark only for a field that no hook and no member of an exception hides."""
+    match found, field, hook, exception:
+        case (True, True, False, False):
+            return Both(Refl(), Both(Refl(), Refl()))
+
+
+def looks(way: And[Bool, list[Event]]) -> Bool:
+    match way:
+        case Both(_, [Note(), *_]):
+            return True
+        case _:
+            return False
+
+
+def noted_after(
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, field: Bool, hook: Bool, hooked: Bool,
+    stream: Bool, builtin: Bool, exception: Bool, moved: Bool, other: Eq[stream or builtin, True],
+) -> Eq[looks(set_named(header, plain, of_a_class, foreign, found, field, hook, hooked, stream, builtin, exception, moved)), False]:
+    """Where a stream or a builtin object answers for the name, nobody looks whether to mark it."""
+    match header, foreign, stream, builtin:
+        case (False, _, _, _):
+            return Refl()
+        case (True, True, _, _):
+            return Refl()
+        case (True, False, True, _):
+            match plain, of_a_class, hook, hooked:
+                case (True, _, True, True):
+                    return Refl()
+                case (True, _, True, False):
+                    return Refl()
+                case (True, _, False, _):
+                    return Refl()
+                case (False, True, True, True):
+                    return Refl()
+                case (False, True, True, False):
+                    return Refl()
+                case (False, True, False, _):
+                    return Refl()
+                case (False, False, _, _):
+                    return Refl()
+        case (True, False, False, True):
+            match plain, of_a_class, hook, hooked:
+                case (True, _, True, True):
+                    return Refl()
+                case (True, _, True, False):
+                    return Refl()
+                case (True, _, False, _):
+                    return Refl()
+                case (False, True, True, True):
+                    return Refl()
+                case (False, True, True, False):
+                    return Refl()
+                case (False, True, False, _):
+                    return Refl()
+                case (False, False, _, _):
+                    return Refl()
+        case (True, False, False, False):
+            return not_both(False, other, Refl())

@@ -28,6 +28,11 @@ def test_reserved_descriptor_tags_never_enter_instance_layout_dispatch():
         ("py_obj.py", "pcc_gc_root_copy_lease"),
         ("py_obj.py", "pcc_gc_root_copy"),
         ("py_obj.py", "pcc_gc_store_field_ptr"),
+        # The counts of a process with one thread make the same check.
+        ("py_obj.py", "pcc_gc_retain_alone"),
+        ("py_obj.py", "pcc_gc_hold_alone"),
+        ("py_obj.py", "pcc_gc_store_alone"),
+        ("freestanding_gc_root_operations.py", "_release_nonterminal_alone"),
         ("py_tuple.py", "_tuple_item_can_participate_in_cycle"),
         # The checked slow tails split out of py_incref/py_decref repeat the
         # same refcount header check.

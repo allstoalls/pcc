@@ -53,7 +53,18 @@ EXTERN_DEFAULTS = {
     "pcc_gc_backend4_zpage_find": lambda obj: 0,
     # Likewise a thread's live-byte change (pcc_gc_live_bytes_note).
     "pcc_gc_live_bytes_flush": lambda: None,
+    "pcc_gc_granule_is_object_start": lambda ptr: 0,
+    # A modeled process has other threads, so each short way of a process with
+    # one thread says no and the ordinary way goes on.
+    "pcc_gc_counts_alone": lambda: 0,
+    "pcc_gc_retain_alone": lambda value: 0,
+    "pcc_gc_hold_alone": lambda value: 0,
+    "pcc_gc_store_alone": lambda slot, value: 0,
+    "pcc_class_attr_store_alone": lambda inst, name, value: 0,
+    "pcc_list_append_alone": lambda lst, item: 0,
 }
+# Those that say no with NULL.
+NULL_DEFAULTS = ("pcc_class_attr_load_alone", "pcc_list_item_alone")
 
 
 @lru_cache(maxsize=None)
@@ -336,6 +347,8 @@ def atomic_i64_ops(load, store) -> dict:
 def install_extern_defaults(namespace) -> None:
     for name, value in EXTERN_DEFAULTS.items():
         namespace.setdefault(name, value)
+    for name in NULL_DEFAULTS:
+        namespace.setdefault(name, lambda *_: namespace["null"]())
 
 
 @lru_cache(maxsize=None)

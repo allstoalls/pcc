@@ -14,7 +14,7 @@ import hashlib
 from pathlib import Path
 import sys
 
-from pcc.proof import extract, extract_lone_death
+from pcc.proof import extract, extract_lone_death, extract_lone_store
 from pcc.proof.extract_described_copy import CopyFunction, CONSTANTS, ABI, KERNEL, OBJECTS, functions
 from pcc.proof.extract_root_transfer import expression, normalized, validate_bindings
 from pcc.proof.ways import without
@@ -223,6 +223,8 @@ def translate(objects=OBJECTS, kernel=KERNEL, abi=ABI):
                     for n in originals]
     # The short way of the only thread is not for the tag of a described object.
     objs["_py_decref_checked_tail"] = without(objs["_py_decref_checked_tail"], extract_lone_death.LAST)
+    # That of a store does what follows it: lone_store.py.
+    objs["pcc_gc_store_root"] = without(objs["pcc_gc_store_root"], extract_lone_store.SHORT_ROOT)
     nodes = [
         typed(kernels["pcc_refcount_decref"], True, "int", 1),
         typed(objs["_refcount_provenance_probe_enabled"], False, "int", 0),

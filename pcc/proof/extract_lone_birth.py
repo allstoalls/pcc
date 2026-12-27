@@ -74,7 +74,7 @@ def birth(functions):
         "size < 0": False, "usable != 0": True, "ptr_is_null(magazine)": False, "ptr_is_null(cell)": False,
         "load_i64(cell, GRANULE_MAPPING_SIZE_OFFSET) == COMPACT_OBJECT_MARKER": "compact", "ptr_is_null(trace)": "(not traced)",
         "usable == 48": "wide", "usable == 80": "wide", **ORIGIN,
-        "observed != GC_STATE_RESERVED": False, "1 < 0": False,
+        "observed != GC_STATE_RESERVED": False,
     }, {
         "store_ptr(magazine, head_offset, load_ptr(cell, 0))": "Take()",
         "store_i64(magazine, count_offset, load_i64(magazine, count_offset) - 1)": "Fewer()",

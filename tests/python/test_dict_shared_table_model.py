@@ -319,7 +319,7 @@ def _load(heap):
         "pcc_py_gc_minor_graph_lock": heap.graph_lock,
         "pcc_py_gc_minor_graph_unlock": heap.graph_unlock,
         "pcc_container_lock": heap.table_lock, "pcc_container_unlock": heap.table_unlock,
-        "pcc_gc_backend": lambda: 0,
+        "pcc_gc_backend": lambda: 0, "pcc_gc_counts_alone": lambda: 0,
         "pcc_gc_resolve_root_slot_unlocked": lambda slot, borrowed: heap.load(slot),
         "pcc_gc_try_init_ptr_locked": heap.try_init,
         "pcc_gc_root_copy_owned_prepare_locked": heap.prepare_owned,

@@ -80,12 +80,14 @@ class Retirement:
             py_gc_untrack=lambda value: self.events.append(('untrack', value)),
             pcc_refcount_forget=lambda value: self.events.append(('forget', value)),
             pcc_dealloc_with_trash=self.deallocate,
+            # The process has another thread.
+            pcc_gc_counts_alone=lambda: 0,
         )
         self.env = env
         load_functions(ROOT / 'pcc/runtime/py/py_obj.py', (
             '_py_refcount_prepared_reset', '_debug_refuses_unmanaged',
             '_py_incref_prepare', '_py_incref_finish',
-            '_py_decref_prepare', '_py_decref_finish', '_py_decref_finish_values',
+            '_py_decref_prepare', '_py_decref_finish', '_py_decref_finish_values', '_finish_dead',
             'pcc_gc_store_root_plan_init', '_pcc_gc_store_plan_commit_locked',
             'pcc_gc_store_ptr_plan_commit_locked', '_pcc_gc_store_plan_finish',
             'pcc_gc_store_ptr_plan_finish',

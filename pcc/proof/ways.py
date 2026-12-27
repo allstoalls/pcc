@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import ast
 import copy
+import operator
 import os
 
+COMPARED = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
+CONSTANTS = {"True": True, "False": False}
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
 
 
@@ -96,15 +99,24 @@ def comes_back(body):
 class State:
     """What has happened on the way so far, and what it has asked."""
 
-    def __init__(self, events=(), told=(), values=()):
-        self.events, self.told, self.values = tuple(events), tuple(told), tuple(values)
+    def __init__(self, events=(), told=(), values=(), rounds=0):
+        self.events, self.told, self.values, self.rounds = tuple(events), tuple(told), tuple(values), rounds
 
     def did(self, event):
-        return State((*self.events, event), self.told, self.values) if event else self
+        return State((*self.events, event), self.told, self.values, self.rounds) if event else self
+
+    def round(self):
+        """One more round of a loop. A way whose answers do not end it is refused."""
+        if self.rounds == 4:
+            raise Unsupported("a loop that goes on")
+        return State(self.events, self.told, self.values, self.rounds + 1)
 
     def put(self, name, value):
         """A name that is followed has a new value."""
-        return State(self.events, self.told, (*((key, old) for key, old in self.values if key != name), (name, value)))
+        return State(self.events, self.told, (*((key, old) for key, old in self.values if key != name), (name, value)), self.rounds)
+
+    def where(self, values):
+        return State(self.events, self.told, values, self.rounds)
 
     def written(self):
         """The events as a checked list."""
@@ -118,7 +130,7 @@ class State:
         return joined(f"[{', '.join(reversed(plain))}]", text)
 
     def knows(self, question, answer):
-        return State(self.events, (*self.told, (question, answer)), self.values)
+        return State(self.events, (*self.told, (question, answer)), self.values, self.rounds)
 
 
 def written(title, about, text, questions):
@@ -158,12 +170,12 @@ def loop(function):
 
 class Ways:
     """``asks`` has the question, or True or False, for an expression that is compared
-    with 0 or for a whole comparison; a question that does something when its answer
-    is yes comes with that event. ``happens`` has the event for a statement, and
+    with 0 or for a whole comparison, ``(not question)`` for its opposite; a question
+    that does something when its answer is yes comes with that event. ``happens`` has the event for a statement, and
     ``stops`` one for a statement with all that follows it in its function, where an
     ``if`` is named by its first line; ``(answer, event)`` returns that constant there.
     A key ``function: text`` is for that function only. A name in ``follows`` stands
-    for what was last assigned to it, in the texts too."""
+    for what was last assigned to it, in the texts too. A loop is written round by round."""
 
     def __init__(self, functions, asks, happens, quiet=(), into=(), stops=None, follows=()):
         self.functions, self.asks, self.happens, self.quiet, self.into = functions, asks, happens, set(quiet), set(into)
@@ -192,6 +204,8 @@ class Ways:
             return self.truth(node.operand, here, events, no, yes)
         if isinstance(node, ast.Constant):
             return yes(events) if node.value else no(events)
+        if isinstance(node, ast.Compare) and len(node.ops) == 1 and isinstance(node.left, ast.Constant) and isinstance(node.comparators[0], ast.Constant):
+            return yes(events) if COMPARED[type(node.ops[0])](node.left.value, node.comparators[0].value) else no(events)
         answer = self.known(self.asks, here, ast.unparse(node))
         if answer is None and isinstance(node, ast.Compare) and len(node.ops) == 1 and ast.unparse(node.comparators[0]) == "0":
             if isinstance(node.ops[0], ast.NotEq):
@@ -204,7 +218,7 @@ class Ways:
             raise Unsupported(f"{here}: {ast.unparse(node)}")
         answer, event = answer if isinstance(answer, tuple) else (answer, None)
         if isinstance(answer, str) and answer.startswith("(not ") and answer.endswith(")"):
-            return self.ask(answer[5:-1], events, no, yes)
+            return self.ask(CONSTANTS.get(answer[5:-1], answer[5:-1]), events, lambda e: no(e.did(event)), yes)
         return self.ask(answer, events, lambda e: yes(e.did(event)), no)
 
     def ask(self, question, events, yes, no):
@@ -219,7 +233,7 @@ class Ways:
 
     def part(self, write, events):
         """What happens in a part of a way that comes back to it whatever it asks: one list, that is not repeated for each answer."""
-        text = write(State((), events.told, events.values), lambda _, e: e.written())
+        text = write(State((), events.told, events.values, events.rounds), lambda _, e: e.written())
         return events if text == "[]" else events.did(Part(text))
 
     def sets(self, node):
@@ -233,14 +247,20 @@ class Ways:
         function = self.functions[call.func.id]
         names = [argument.arg for argument in function.args.args]
         body = put(statements(function), dict(zip(names, call.args, strict=True)))
-        return self.block(body, function.name, events, then)
+        # Its names are its own: what they stand for ends with it.
+        return self.block(body, function.name, events.where(()), lambda value, e: then(value, e.where(events.values)))
 
     def block(self, body, here, events, give):
         """The statements, and ``give(value, events)`` where the function returns."""
         if not body:
             return give(ast.Constant(None), events)
+        # What is in the statement may change a name again, so it goes on from body[0].
         head, rest = put(body[:1], dict(events.values))[0], body[1:]
         text = ast.unparse(head)
+        event = self.known(self.stops, here, f"if {ast.unparse(head.test)}:" if isinstance(head, ast.If) else text)
+        if event is not None:
+            answer, event = event if isinstance(event, tuple) else (None, event)
+            return give(ast.Constant(answer), events.did(event))
         if isinstance(head, ast.Return):
             value = head.value or ast.Constant(None)
             if isinstance(value, ast.IfExp):
@@ -254,10 +274,6 @@ class Ways:
         event = self.known(self.happens, here, text)
         if event is not None:
             return self.block(rest, here, events.did(event), give)
-        event = self.known(self.stops, here, f"if {ast.unparse(head.test)}:" if isinstance(head, ast.If) else text)
-        if event is not None:
-            answer, event = event if isinstance(event, tuple) else (None, event)
-            return give(ast.Constant(answer), events.did(event))
         if text in self.quiet or f"{here}: {text}" in self.quiet:
             self.used.add(text if text in self.quiet else f"{here}: {text}")
             return self.block(rest, here, events, give)
@@ -266,11 +282,16 @@ class Ways:
             return self.block(rest, here, events.put(followed, head.value), give)
         if isinstance(head, ast.If) and comes_back(head.body) and comes_back(head.orelse) and not self.sets(head):
             return self.block(rest, here, self.part(lambda start, end: self.truth(
-                head.test, here, start, lambda e: self.block(head.body, here, e, end), lambda e: self.block(head.orelse, here, e, end)
+                head.test, here, start, lambda e: self.block(body[0].body, here, e, end), lambda e: self.block(body[0].orelse, here, e, end)
             ), events), give)
         if isinstance(head, ast.If):
             return self.truth(
-                head.test, here, events, lambda e: self.block(head.body + rest, here, e, give), lambda e: self.block(head.orelse + rest, here, e, give)
+                head.test, here, events, lambda e: self.block(body[0].body + rest, here, e, give), lambda e: self.block(body[0].orelse + rest, here, e, give)
+            )
+        if isinstance(head, ast.While) and not head.orelse and not any(isinstance(node, (ast.Break, ast.Continue)) for node in ast.walk(head)):
+            # One round after another: the names that are followed end it.
+            return self.truth(
+                head.test, here, events, lambda e: self.block(body[0].body + body, here, e.round(), give), lambda e: self.block(rest, here, e, give)
             )
         if isinstance(head, ast.Expr) and self.enters(head.value):
             return self.block(rest, here, self.part(lambda start, end: self.enter(head.value, start, end), events), give)

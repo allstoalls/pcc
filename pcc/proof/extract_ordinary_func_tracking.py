@@ -23,7 +23,7 @@ MATERIAL = "pcc_gc_tracking_materialized"
 EMPTY = "pcc_empty_tuple_storage"
 MODE_FN = "_flag_only_tracking"
 YOUNG_SHA = "c0744eefe3fe67f2805a9e6aa5c7dfc4cd3a2005513226b5dbb6ebbb139667c9"
-FULL_SHA = "fe7d483c6f283bcc706b8e6a57397c37b10418aeedd6ed51002abc715554138f"
+FULL_SHA = "6d2393e7fff3771683f018752c8070981fdfb2b0134de7636653a136b00d6292"
 MODE_AST = "6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5"
 RMW_AST = "a4d6a4e3363e17d6d08addb19e0560561ce5eaafee64f55f5dc2c07f9f9ad8ad"
 

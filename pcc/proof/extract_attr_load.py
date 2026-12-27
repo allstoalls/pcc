@@ -29,7 +29,7 @@ if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE
     return null()
 cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
 entry = _attr_res_find_any(cls, name)
-if ptr_is_null(entry) != 0 or load_i32(entry, 76) == 0:
+if ptr_is_null(entry) != 0 or (load_i32(entry, 76) & 1) == 0:
     return null()
 kind: int = load_i32(entry, 12)
 if kind == _ATTR_RES_FIELD:
@@ -69,8 +69,9 @@ if member != 0:
 if _instance_exc_member(cls, name) != 0:
     return py_exc_state_attr(inst, name)
 if _no_getattribute_known(cls) != 0:
+    epoch: int = _class_attr_cache_epoch()
     value = {body}
-    _attr_res_note_asked(cls, name)
+    _attr_res_note_asked(cls, name, epoch)
     return value
 return _instance_getattr_uncached(inst, cls, name, {out})
 '''
@@ -110,8 +111,23 @@ NOTE = '''
 if pcc_gc_counts_alone() == 0:
     return
 entry = _attr_res_find_any(cls, name)
-if ptr_is_null(entry) == 0 and load_i32(entry, 76) == 0:
-    store_i32(entry, 76, 1)
+if ptr_is_null(entry) == 0 and load_i32(entry, 8) == epoch:
+    store_i32(entry, 76, load_i32(entry, 76) | 1)
+'''
+#: The mark for stores, which is another bit: lone_store.py.
+NOTE_STORE = "store_i32(entry, 76, load_i32(entry, 76) | 2)"
+#: Both getters have asked the other two questions when they come here, and nothing runs in between.
+UNCACHED = '''
+getattribute_name = cstr('__getattribute__')
+probe_epoch: int = _class_attr_cache_epoch()
+getattribute_method = _class_lookup_in_mro(cls, getattribute_name)
+if ptr_is_null(getattribute_method) != 0:
+    _no_getattribute_store(cls, probe_epoch)
+if ptr_is_null(getattribute_method) == 0:
+    return _instance_lookup_rooted(inst, -1, name, 2)
+value = _instance_getattr_default_body(inst, cls, name, null(), null(), out_self)
+_attr_res_note_asked(cls, name, probe_epoch)
+return value
 '''
 FIND = '''
 table = global_load_ptr('py_attr_resolution_table')
@@ -216,6 +232,10 @@ def full_lookup(functions):
     )
 
 
+def callers(functions, name):
+    return {here for here, function in functions.items() for node in ast.walk(function) if isinstance(node, ast.Call) and ast.unparse(node.func) == name}
+
+
 def writes(functions, offset):
     """The functions that store the word at ``offset`` of a record."""
     return {
@@ -241,7 +261,12 @@ def translate(root=RUNTIME):
         raise Unsupported("_attr_res_slot")
     facts = {
         "asked": lines(functions["_attr_res_note_asked"].body) == texts(NOTE)
-        and writes(functions, 76) == {"_attr_res_note_asked", "_attr_res_store"}
+        and writes(functions, 76) == {"_attr_res_note_asked", "_attr_res_store", "pcc_class_attr_res_note_store"}
+        and [ast.unparse(node) for node in ast.walk(functions["pcc_class_attr_res_note_store"])
+             if isinstance(node, ast.Expr) and "store_" in ast.unparse(node) and not isinstance(node.value, ast.Constant)] == [NOTE_STORE]
+        and lines(functions["_instance_getattr_uncached"].body) == texts(UNCACHED)
+        and callers(functions, "_instance_getattr_uncached") == {"py_instance_getattr", "py_instance_getattr_for_call"}
+        and callers(functions, "_attr_res_note_asked") == {"py_instance_getattr", "py_instance_getattr_for_call", "_instance_getattr_uncached"}
         and getter(functions["py_instance_getattr"], "_instance_getattr_default(inst, cls, name)", "null()")
         and getter(functions["py_instance_getattr_for_call"], "_instance_getattr_default_body(inst, cls, name, null(), null(), out_self)", "out_self"),
         "full": full_lookup(functions),

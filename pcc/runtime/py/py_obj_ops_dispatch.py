@@ -116,6 +116,7 @@ from pcc.unsafe import (
     store_i8,
     strlen,
     unsigned_div_i64,
+    untag_int,
 )
 
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
@@ -182,6 +183,7 @@ py_str_count_range = extern(
 )
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
+pcc_list_item_alone = extern("pcc_list_item_alone", (c_ptr, c_int64), c_ptr)
 py_list_set = extern("py_list_set", (c_ptr, c_int64, c_ptr), c_void)
 py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_list_pop = extern("py_list_pop", (c_ptr, c_int64), c_ptr)
@@ -2984,6 +2986,10 @@ def _subscript_raise_missing(o, key) -> None:
 def py_obj_subscript(o, k):
     # User-level o[k]; py_obj_getitem keeps its silent-NULL contract for the
     # internal callers (tuple unpack, splat, capi shims).
+    if is_tagged_int(k) != 0:
+        item = pcc_list_item_alone(o, untag_int(k))
+        if ptr_is_null(item) == 0:
+            return item
     out = py_obj_getitem(o, k)
     if ptr_is_null(out) == 0:
         return out
@@ -6248,6 +6254,8 @@ def _builtin_getattr_for_call(o, name, out_self):
 
 pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr, c_ptr), c_ptr)
 pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_attr_store_alone = extern("pcc_class_attr_store_alone", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_class_attr_res_note_store = extern("pcc_class_attr_res_note_store", (c_ptr, c_ptr), c_void)
 
 
 def _object_member_names():
@@ -7756,6 +7764,7 @@ def _instance_store(o, name, v) -> int:
     )
     if refused <= 0:
         return refused
+    pcc_class_attr_res_note_store(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name)
     rc: int = py_instance_setattr(o, name, v)
     if rc == 0:
         return rc
@@ -7819,6 +7828,8 @@ def py_obj_generic_delattr(o, name) -> int:
 
 @c_abi_export("py_obj_setattr")
 def py_obj_setattr(o, name, v) -> int:
+    if pcc_class_attr_store_alone(o, name, v) != 0:
+        return 0
     if ptr_is_null(o) != 0:
         return _raise_attribute_status(o, name)
     if ptr_is_null(name) != 0:

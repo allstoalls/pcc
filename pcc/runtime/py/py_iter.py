@@ -68,6 +68,7 @@ from pcc.unsafe import (
 )
 
 py_tuple_iter_next = extern("py_tuple_iter_next", (c_ptr, c_int64), c_ptr)
+pcc_list_item_alone = extern("pcc_list_item_alone", (c_ptr, c_int64), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
@@ -521,6 +522,11 @@ def py_obj_private_for_begin(o, cursor):
 def py_obj_private_for_next(owner_slot, cursor):
     """Next owned object, using the same live list length and error order."""
     index: int = load_i64(cursor, 0)
+    if index >= 0:
+        listed = pcc_list_item_alone(load_ptr(owner_slot, 0), index)
+        if ptr_is_null(listed) == 0:
+            store_i64(cursor, 0, index + 1)
+            return listed
     current = pcc_gc_load_ptr(null(), owner_slot)
     if index < 0:
         return py_obj_iter_next(current)
