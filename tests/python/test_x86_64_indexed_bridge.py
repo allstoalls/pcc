@@ -33,6 +33,10 @@ from tests.python.test_x86_64_emission_lifetime import (
 )
 
 
+# What is checked here belongs to that route.
+pytestmark = pytest.mark.usefixtures("slot_route")
+
+
 @pytest.fixture(autouse=True)
 def _fixed_emission_configuration(monkeypatch):
     monkeypatch.delenv("PCC_CODE_PROFILE", raising=False)

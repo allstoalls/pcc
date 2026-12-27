@@ -453,6 +453,7 @@ entry:
     assert "ret" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_direct_call_and_binop_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -506,6 +507,7 @@ bb0:
     assert '.section .note.GNU-stack,"",@progbits' in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_materializes_zext_immediate_i1():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1061,6 +1063,7 @@ bb0:
     assert ".zero 20" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_phi_merge_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1090,6 +1093,7 @@ merge:
     assert "jmp .Lmain_merge" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_phi_assignments_are_parallel():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1117,6 +1121,7 @@ done:
     assert "mov r10d, DWORD PTR [rsp + 4]" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_independent_phis_copy_without_temps():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1146,6 +1151,7 @@ done:
     assert "sub rsp, 16" not in body
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_supports_pointer_valued_ssa_memory_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1169,6 +1175,7 @@ entry:
     assert "mov r10d, DWORD PTR [rbp -" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_materializes_constant_gep_memory_operands():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1194,6 +1201,7 @@ entry:
     assert "mov r10d, DWORD PTR [r11]" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_div_rem_and_bitwise_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1213,6 +1221,7 @@ entry:
     assert "or r10d, r11d" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_shift_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1234,6 +1243,7 @@ entry:
     assert "sar r10d, 1" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_freeze_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1251,6 +1261,7 @@ entry:
     assert "mov DWORD PTR [rbp -" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_select_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1270,6 +1281,7 @@ entry:
     assert ".Lmain_sel_select_false:" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_sanitizes_anonymous_select_labels():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1334,6 +1346,7 @@ entry:
     assert "mov DWORD PTR [r11], r10d" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_ptrtoint_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1351,6 +1364,7 @@ entry:
     assert "mov QWORD PTR [rbp -" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_ptrtoint_i32_without_invalid_move():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1368,6 +1382,7 @@ entry:
     assert "mov DWORD PTR [rbp -" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_zext_i32_to_i64_without_invalid_move():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1386,6 +1401,7 @@ entry:
     assert "mov QWORD PTR [rbp -" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_ptr_bitcast_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1439,6 +1455,7 @@ entry:
     assert "movd xmm10, r10d" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_trunc_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"
@@ -1707,6 +1724,7 @@ entry:
     assert "mov QWORD PTR [r11 + 16], rax" in asm_text
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_self_backend_x86_64_linux_emits_switch_subset():
     ir_text = """
 target triple = "x86_64-unknown-linux-gnu"

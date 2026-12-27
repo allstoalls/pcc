@@ -80,10 +80,18 @@ _OPERATIONS = (
     ALLOCA, ATOMICRMW, BINOP, CALL, CAST, CMPXCHG, EXTRACTVALUE, FENCE, FREEZE, GEP, ICMP,
     LOAD, LOAD_ATOMIC, SELECT, STORE, STORE_ATOMIC, SYSCALL6,
 )
+# Where the operands of an atomic access name the type in memory.
+_ATOMIC_TYPE_FIELDS = {LOAD_ATOMIC: 1, STORE_ATOMIC: 0, ATOMICRMW: 4, CMPXCHG: 4}
 _THREAD_LOCAL_ADDRESS = ("llvm.threadlocal.address", "llvm.threadlocal.address.p0")
 # The raw system call reads RAX, RDI, RSI, RDX, R10, R8 and R9 and writes RAX,
 # RCX and R11. R10 is not allocatable; its operand travels in RCX until then.
 _SYSCALL_OPERANDS = (0, 7, 6, 2, 1, 8, 9)
+# Two operands, the value in the accumulator, signed overflow in the flags.
+_SIGNED_OVERFLOW = {
+    "llvm.sadd.with.overflow.i32": "add", "llvm.sadd.with.overflow.i64": "add",
+    "llvm.ssub.with.overflow.i32": "sub", "llvm.ssub.with.overflow.i64": "sub",
+    "llvm.smul.with.overflow.i32": "imul", "llvm.smul.with.overflow.i64": "imul",
+}
 _TERMINATORS = (BR, BR_COND, RET, RET_VOID, SWITCH, UNREACHABLE)
 
 
@@ -119,32 +127,47 @@ class X86MIRInstruction:
         self.hints = hints
 
 
+class X86MIRExit:
+    """An inline error edge: the block leaves for ``target`` right after the
+    instruction at ``position`` when that instruction's result ``condition``
+    is true. The target has no phi."""
+    __slots__ = ('position', 'condition', 'target', 'edge_id')
+
+    def __init__(self, position: int, condition: int, target: int, edge_id: int) -> None:
+        self.position = position
+        self.condition = condition
+        self.target = target
+        self.edge_id = edge_id
+
+
 class X86MIRBlock:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('block_id', 'instructions', 'phi_defs', 'terminator_kind', 'terminator_inputs', 'successors')
+    __slots__ = ('block_id', 'instructions', 'phi_defs', 'terminator_kind', 'terminator_inputs', 'successors', 'exits')
 
-    def __init__(self, block_id: int, instructions: tuple[X86MIRInstruction, ...], phi_defs: tuple[int, ...], terminator_kind: int, terminator_inputs: tuple[int, ...], successors: tuple[int, ...]) -> None:
+    def __init__(self, block_id: int, instructions: tuple[X86MIRInstruction, ...], phi_defs: tuple[int, ...], terminator_kind: int, terminator_inputs: tuple[int, ...], successors: tuple[int, ...], exits: tuple[X86MIRExit, ...] = ()) -> None:
         self.block_id = block_id
         self.instructions = instructions
         self.phi_defs = phi_defs
         self.terminator_kind = terminator_kind
         self.terminator_inputs = terminator_inputs
         self.successors = successors
+        # In the order of their positions.
+        self.exits = exits
 
 
 class X86MIRFunction:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('values', 'blocks', 'arguments', 'edge_uses', 'edge_copies', 'pinned', 'cas_extracts', 'cas_pairs', 'root_offsets', 'selection', 'returned', 'abi')
+    __slots__ = ('values', 'blocks', 'arguments', 'edge_uses', 'edge_copies', 'pinned', 'pair_extracts', 'pair_values', 'root_offsets', 'selection', 'returned', 'abi')
 
-    def __init__(self, values: tuple[X86MIRValue, ...], blocks: tuple[X86MIRBlock, ...], arguments: tuple[int, ...], edge_uses: dict[tuple[int, int], tuple[int, ...]], edge_copies: dict[tuple[int, int], tuple[tuple[int, int, int], ...]], pinned: tuple[int, ...], cas_extracts: dict[int, tuple[int, int]], cas_pairs: tuple[int, ...], root_offsets: tuple[int, ...], selection: X86MIRSelection = EMPTY_SELECTION, returned: tuple[int, ...] = (), abi: X86MIRABI = SYSV_ABI) -> None:
+    def __init__(self, values: tuple[X86MIRValue, ...], blocks: tuple[X86MIRBlock, ...], arguments: tuple[int, ...], edge_uses: dict[tuple[int, int], tuple[int, ...]], edge_copies: dict[tuple[int, int], tuple[tuple[int, int, int], ...]], pinned: tuple[int, ...], pair_extracts: dict[int, tuple[int, int, str]], pair_values: tuple[int, ...], root_offsets: tuple[int, ...], selection: X86MIRSelection = EMPTY_SELECTION, returned: tuple[int, ...] = (), abi: X86MIRABI = SYSV_ABI) -> None:
         self.values = values
         self.blocks = blocks
         self.arguments = arguments
         self.edge_uses = edge_uses
         self.edge_copies = edge_copies
         self.pinned = pinned
-        self.cas_extracts = cas_extracts
-        self.cas_pairs = cas_pairs
+        self.pair_extracts = pair_extracts
+        self.pair_values = pair_values
         self.root_offsets = root_offsets
         self.selection = selection
         # Values some block returns: RAX is their natural register.
@@ -154,9 +177,9 @@ class X86MIRFunction:
 
 class X86MIRAllocation:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('registers', 'interference', 'allowed', 'live_in', 'live_out', 'saved', 'instruction_live_after', 'block_body_live')
+    __slots__ = ('registers', 'interference', 'allowed', 'live_in', 'live_out', 'saved', 'instruction_live_after', 'block_body_live', 'exit_live')
 
-    def __init__(self, registers: tuple[int, ...], interference: tuple[int, ...], allowed: tuple[int, ...], live_in: tuple[int, ...], live_out: tuple[int, ...], saved: tuple[int, ...], instruction_live_after: tuple[tuple[int | None, ...], ...], block_body_live: tuple[int, ...]) -> None:
+    def __init__(self, registers: tuple[int, ...], interference: tuple[int, ...], allowed: tuple[int, ...], live_in: tuple[int, ...], live_out: tuple[int, ...], saved: tuple[int, ...], instruction_live_after: tuple[tuple[int | None, ...], ...], block_body_live: tuple[int, ...], exit_live: tuple[tuple[int, ...], ...] = ()) -> None:
         self.registers = registers
         self.interference = interference
         self.allowed = allowed
@@ -165,6 +188,8 @@ class X86MIRAllocation:
         self.saved = saved
         self.instruction_live_after = instruction_live_after
         self.block_body_live = block_body_live
+        # What is live after each exit of a block that is not taken.
+        self.exit_live = exit_live
 
 
 def _scalar_width(kernel: IndexedFunctionKernel, type_id: int) -> int:
@@ -235,6 +260,8 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, 
             # Inline loop/constant fill use fixed RCX and AL/RAX; no
             # ordinary ABI call. Conservatively constrain all operands.
             return (1<<0)|(1<<1), (), -1, True
+        if not indirect and callee in _SIGNED_OVERFLOW:
+            return 1 << 0, (), -1, True
         if not indirect and callee.startswith("llvm."):
             return None
         if _scalar_width(kernel, header.first) < 0:
@@ -304,11 +331,26 @@ def _instruction_suffixes(kernel: IndexedFunctionKernel, plan: FunctionStackMapP
     return suffixes
 
 
-def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPlan):
-    """Only immediate scalar extracts from exact CMPXCHG pair results.
+def _pair_operation(kernel: IndexedFunctionKernel, metadata: CompilerInt4, ins: int, block_id: int, position: int):
+    """The pair an instruction yields in RAX and FLAGS, the type of its value
+    and the condition its flag stands for; None for every other instruction."""
+    if metadata.first == CMPXCHG:
+        data = _interned_operands(kernel.instruction_data_by_id(ins, block_id, position))
+        return data[1], data[4], "e"
+    if metadata.first == CALL and metadata.second >= 0:
+        header: CompilerInt4 = kernel.call_header(metadata.second)
+        if not header.third & 1 and kernel.call_texts[header.second] in _SIGNED_OVERFLOW:
+            data = _interned_operands(kernel.instruction_data_by_id(ins, block_id, position))
+            return data[1], data[4][0][0], "o"
+    return None
 
-    Old value stays in RAX; success stays in FLAGS. No aggregate home
-    may escape, cross a suffix/reload, or be consumed by another operation.
+
+def _ephemeral_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPlan):
+    """Only immediate scalar extracts from the pair of a CMPXCHG or of a
+    signed operation with its overflow.
+
+    The value stays in RAX and the flag in FLAGS. No aggregate home may
+    escape, cross a suffix/reload, or be consumed by another operation.
     """
     suffixes=_instruction_suffixes(kernel,plan)
     pair_ids=set()
@@ -318,12 +360,11 @@ def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPl
         block=kernel.block_fact(block_id)
         for position in range(block.second):
             ins=block.first+position
-            metadata=kernel.instruction_metadata_by_id(ins)
-            if metadata.first!=CMPXCHG:continue
+            described=_pair_operation(kernel,kernel.instruction_metadata_by_id(ins),ins,block_id,position)
+            if described is None:continue
+            pair_type,value_type,condition=described
             pair=kernel.defined_value_id(block_id,position)
             if pair<0:return None
-            data=_interned_operands(kernel.instruction_data_by_id(ins,block_id,position))
-            _name,pair_type,_ptr_type,_ptr,value_type,_old,_new,_success,_failure=data
             if (not pair_type.is_struct or len(pair_type.fields)!=2
                     or pair_type.fields[0].describe()!=value_type.describe()
                     or not pair_type.fields[1].is_int or pair_type.fields[1].width!=1
@@ -345,7 +386,7 @@ def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPl
                 component=indices[0]
                 if result_type.describe()!=pair_type.fields[component].describe() or (block_id,next_pos) in suffixes:
                     return None
-                extracts[next_ins]=(pair,component)
+                extracts[next_ins]=(pair,component,condition)
                 approved_uses[pair]=approved_uses.get(pair,0)+1
                 prior=component
                 next_pos+=1
@@ -371,6 +412,20 @@ def _ephemeral_cas_pairs(kernel: IndexedFunctionKernel, plan: FunctionStackMapPl
     return pair_ids,extracts
 
 
+def _block_exits(kernel: IndexedFunctionKernel, block_id: int, operations) -> tuple[X86MIRExit, ...] | None:
+    span: CompilerInt2 = kernel.inline_error_edge_span(block_id)
+    exits: list[X86MIRExit] = []
+    for offset in range(span.second):
+        edge_id = span.first + offset
+        position = kernel.inline_error_edge_trigger(edge_id)
+        condition = kernel.inline_error_edge_condition(edge_id)
+        # The kernel puts an edge right after the definition of its condition.
+        if not 0 <= position < len(operations) or operations[position].result != condition:
+            return None
+        exits.append(X86MIRExit(position, condition, kernel.inline_error_edge_target(edge_id), edge_id))
+    return tuple(exits)
+
+
 def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
                   abi: X86MIRABI = SYSV_ABI) -> X86MIRFunction | None:
     """Admit the complete function, or no machine IR at all."""
@@ -379,12 +434,11 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             or type(plan) is not FunctionStackMapPlan
             or func.is_vararg or func.hidden_sret_slot is not None
             or func.name == "_start" or func.indexed_slot_projection
-            or has_checked_dynamic_stack(func, kernel)
-            or len(kernel.error_edge_scalars)
+            or not abi.windows and has_checked_dynamic_stack(func, kernel)
             or not (func.ret_type.is_void or func.ret_type.is_ptr or (
                 func.ret_type.is_int and func.ret_type.width in (1, 8, 16, 32, 64)))):
         return None
-    # Ordinary scalar functions have no aggregate CAS result. Inspect
+    # Ordinary scalar functions have no aggregate pair result. Inspect
     # value types once; only actual struct values require the full paired
     # extraction/escape scan. Unsupported FP/vector/other widths fall back
     # before any CFG construction.
@@ -402,11 +456,11 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             width=-1;has_pair_candidate=True
         else:return None
         typed.append((type_id,width,pointer))
-    pair_ids=set();cas_extracts={}
+    pair_ids=set();pair_extracts={}
     if has_pair_candidate:
-        cas=_ephemeral_cas_pairs(kernel,plan)
-        if cas is None:return None
-        pair_ids,cas_extracts=cas
+        pairs=_ephemeral_pairs(kernel,plan)
+        if pairs is None:return None
+        pair_ids,pair_extracts=pairs
     roots = _root_home_offsets(plan)
     addressable = [(slot.offset - slot.allocated_type.slot_size, slot.offset)
                    for slot in func.alloca_slots.values()]
@@ -467,18 +521,26 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             metadata: CompilerInt4 = kernel.instruction_metadata_by_id(instruction_id)
             if metadata.first not in _OPERATIONS:
                 return None
-            if metadata.first==EXTRACTVALUE and instruction_id not in cas_extracts:
+            if metadata.first==EXTRACTVALUE and instruction_id not in pair_extracts:
                 return None
             constraints = _machine_constraints(kernel, metadata, abi)
             if constraints is None:
                 return None
             clobbers, fixed, result_reg, local = constraints
+            if metadata.first in _ATOMIC_TYPE_FIELDS:
+                accessed = _interned_operands(kernel.instruction_data_by_id(
+                    instruction_id, block_id, position))[_ATOMIC_TYPE_FIELDS[metadata.first]]
+                # No machine access is one bit wide; the slot route refuses it.
+                if accessed.is_int and accessed.width < 8:
+                    return None
             result = kernel.defined_value_id(block_id, position)
             if metadata.first == ATOMICRMW:
                 atomic = _interned_operands(kernel.instruction_data_by_id(instruction_id, block_id, position))
                 if atomic[1] in ("add", "sub", "xchg") or not (result >= 0 and kernel.value_is_used(result)):
                     clobbers, local = 0, False
-            if metadata.first==CMPXCHG and result not in pair_ids:return None
+            if (result not in pair_ids
+                    and _pair_operation(kernel,metadata,instruction_id,block_id,position) is not None):
+                return None
             inputs = tuple(kernel.instruction_use_id(block_id, position, index)
                            for index in range(kernel.instruction_use_count(block_id, position)))
             operations.append(X86MIRInstruction(
@@ -496,14 +558,20 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
                            for index in range(kernel.terminator_successor_count(block_id)))
         if any(not 0 <= successor < block_count for successor in successors):
             return None
+        exits = _block_exits(kernel, block_id, operations)
+        if exits is None:
+            return None
         blocks.append(X86MIRBlock(
             block_id, tuple(operations), tuple(phi_defs), terminator.first,
-            term_inputs, successors,
+            term_inputs, successors, exits,
         ))
     for pending_key, pending_values in pending_edges.items():
         if pending_key[1] not in blocks[pending_key[0]].successors:
             return None
         edge_uses[pending_key] = tuple(pending_values)
+    # An exit moves nothing: a block with a phi cannot be its target.
+    if any(blocks[leave.target].phi_defs for block in blocks for leave in block.exits):
+        return None
     edge_copies={}
     for block in blocks:
         for successor in block.successors:
@@ -515,7 +583,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
         kernel, values, blocks, edge_uses, pinned, _instruction_suffixes(kernel, plan))
     returned = tuple(value for block in blocks if block.terminator_kind == RET
                      for value in block.terminator_inputs)
-    return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), cas_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)), selection, returned, abi)
+    return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), pair_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)), selection, returned, abi)
 
 
 def _mask(values: tuple[int, ...]) -> int:
@@ -574,6 +642,8 @@ def _liveness(mir: X86MIRFunction) -> tuple[list[int], list[int]]:
         defs[block.block_id] = defined
         for successor in block.successors:
             predecessors[successor].append(block.block_id)
+        for leave in block.exits:
+            predecessors[leave.target].append(block.block_id)
     live_in = [0] * count
     live_out = [0] * count
     queued = [True] * count
@@ -584,7 +654,12 @@ def _liveness(mir: X86MIRFunction) -> tuple[list[int], list[int]]:
         out = 0
         for successor in mir.blocks[block_id].successors:
             out |= live_in[successor] | _mask(mir.edge_uses.get((block_id, successor), ()))
-        entered = uses[block_id] | (out & ~defs[block_id])
+        # What an exit needs is live up to it, not at the end of the block. A
+        # value of this block that it needs is defined before it.
+        left = 0
+        for leave in mir.blocks[block_id].exits:
+            left |= live_in[leave.target]
+        entered = uses[block_id] | ((out | left) & ~defs[block_id])
         live_out[block_id] = out
         if entered == live_in[block_id]:
             continue
@@ -673,7 +748,12 @@ def _fill_packed_interference(mir: X86MIRFunction, candidate_mask: int,
 
         for block in mir.blocks:
             live = live_out[block.block_id] | _mask(block.terminator_inputs)
-            for operation in reversed(block.instructions):
+            leaving = len(block.exits)
+            for position in range(len(block.instructions) - 1, -1, -1):
+                operation = block.instructions[position]
+                if leaving and block.exits[leaving - 1].position == position:
+                    leaving -= 1
+                    live |= live_in[block.exits[leaving].target] | (1 << block.exits[leaving].condition)
                 dest = operation.result
                 append(dest, live)
                 if dest >= 0:
@@ -752,6 +832,7 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
     hints: dict[int, list[int]] = {}
     instruction_live_after: list[list[int | None]] = [[None] * len(block.instructions) for block in mir.blocks]
     block_body_live = [0] * len(mir.blocks)
+    exit_live = [[0] * len(block.exits) for block in mir.blocks]
 
     def interfere(value: int, live: int) -> None:
         nonlocal edge_events
@@ -784,8 +865,15 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
         live = live_out[block.block_id] | _mask(block.terminator_inputs)
         for value in _bits(_mask(block.terminator_inputs)):
             weights[value] += weight
+        leaving = len(block.exits)
         for position in range(len(block.instructions) - 1, -1, -1):
             operation = block.instructions[position]
+            if leaving and block.exits[leaving - 1].position == position:
+                leaving -= 1
+                leave = block.exits[leaving]
+                exit_live[block.block_id][leaving] = live
+                live |= live_in[leave.target] | (1 << leave.condition)
+                weights[leave.condition] += weight
             # Only actual pointer retirement needs the full post-operation
             # set. No death means lowering must not inspect or retain it.
             if keep_diagnostics or any(
@@ -902,4 +990,5 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
                             tuple(allowed) if keep_diagnostics else (),
                             tuple(live_in) if keep_diagnostics else (), tuple(live_out), saved,
                             tuple(tuple(row) for row in instruction_live_after),
-                            tuple(block_body_live))
+                            tuple(block_body_live),
+                            tuple(tuple(row) for row in exit_live))

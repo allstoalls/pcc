@@ -14,7 +14,8 @@ from pcc.backend.self_backend_parse import parse_self_backend_module
 from pcc.backend.target_objects import emit_indexed_assembly, emit_x86_64_streamed_module
 from tests.python.test_stackmap_global_index import source_text
 
-pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables", "slot_route")
 
 
 @pytest.fixture

@@ -28,7 +28,7 @@ def _fields(stderr):
 @pytest.mark.parametrize('post', (False, True))
 def test_worker_owned_emit_detail_exact_assembly_and_counts(monkeypatch, capsys, post):
     monkeypatch.setenv('PCC_X86_FUNCTION_EMIT_DETAIL','1')
-    monkeypatch.delenv('PCC_SELF_X86_TYPED_MIR', raising=False)
+    monkeypatch.setenv('PCC_SELF_X86_TYPED_MIR', '0')
     monkeypatch.setattr(x86,'_POST_SELECTION_PASSES',post)
     expected=x86._emit_x86_64_module(IR)
     assert 'pcc x86 function emit subphases' not in capsys.readouterr().err
@@ -145,7 +145,7 @@ def _census_fields(stderr):
 def test_worker_line_census_preserves_exact_assembly_and_pass_inventory(monkeypatch, capsys, post):
     monkeypatch.setenv("PCC_X86_FUNCTION_EMIT_DETAIL", "1")
     monkeypatch.setenv("PCC_X86_FUNCTION_LINE_CENSUS", "1")
-    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR", raising=False)
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     monkeypatch.setattr(x86, "_POST_SELECTION_PASSES", post)
     expected = x86._emit_x86_64_module(IR)
     assert "pcc x86 function line census" not in capsys.readouterr().err
@@ -179,7 +179,7 @@ def test_worker_line_census_preserves_exact_assembly_and_pass_inventory(monkeypa
 
 def test_line_census_streaming_builder_has_exact_same_sections_and_raw_row_counts(monkeypatch, capsys):
     from pcc.backend.x86_64_asm_driver import X86ModuleBuilder, assemble_builder
-    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR", raising=False)
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     monkeypatch.setenv("PCC_X86_FUNCTION_EMIT_DETAIL", "1")
     monkeypatch.setenv("PCC_X86_FUNCTION_LINE_CENSUS", "1")
 
@@ -243,7 +243,7 @@ def test_line_census_limit_fails_closed_without_mutating_input(monkeypatch, caps
 def test_line_census_disabled_on_default_and_unowned_observer(monkeypatch, capsys):
     monkeypatch.setenv("PCC_X86_FUNCTION_LINE_CENSUS", "1")
     monkeypatch.delenv("PCC_X86_FUNCTION_EMIT_DETAIL", raising=False)
-    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR", raising=False)
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     def forbidden():
         pytest.fail("default route allocated a canonical line census")
     monkeypatch.setattr(x86, "_X86FunctionLineCensus", forbidden)

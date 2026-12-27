@@ -63,7 +63,7 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
     old_slots=[kernel.slot_offset(index) for index in range(len(kernel.slot_scalars)//2)] if retain_original else []
     old_allocas=[]
     spans=[]
-    ephemeral=set(mir.cas_pairs)
+    ephemeral=set(mir.pair_values)
     def keep(offset,size,alignment):
         if size==0:return
         if size<0 or offset<size or offset>func.frame_size or alignment<=0:
@@ -126,7 +126,7 @@ def compact_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocati
 
 
 def remapped_mir_values(mir:X86MIRFunction,layout:X86MIRFrame,allocation:X86MIRAllocation|None=None)->X86MIRFunction:
-    ephemeral=set(mir.cas_pairs)
+    ephemeral=set(mir.pair_values)
     values=[]
     for value in mir.values:
         if value.value_id in ephemeral:
@@ -139,7 +139,7 @@ def remapped_mir_values(mir:X86MIRFunction,layout:X86MIRFrame,allocation:X86MIRA
         values.append(value if home==value.home else X86MIRValue(
             value.value_id,value.type_id,value.width,value.pointer,home,value.addressable,value.used))
     return X86MIRFunction(tuple(values),mir.blocks,mir.arguments,mir.edge_uses,mir.edge_copies,
-                          mir.pinned,mir.cas_extracts,mir.cas_pairs,mir.root_offsets,
+                          mir.pinned,mir.pair_extracts,mir.pair_values,mir.root_offsets,
                           mir.selection,mir.returned,mir.abi)
 
 

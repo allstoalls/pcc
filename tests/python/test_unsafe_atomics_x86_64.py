@@ -125,9 +125,12 @@ def test_atomic_width_outside_machine_byte_widths_fails_closed(kind):
     ids=("i8", "i16"),
 )
 def test_narrow_atomic_family_uses_width_correct_tso_instructions(
-    width, memory, value_reg, accumulator,
+    monkeypatch, width, memory, value_reg, accumulator,
 ):
     from pcc.backend.self_backend_dispatch import emit_self_asm
+
+    # The registers below are those of the slot route.
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
 
     alignment = width // 8
     ir_text = textwrap.dedent(f'''

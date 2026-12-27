@@ -13,7 +13,7 @@ from tests.python.test_x86_64_emission_lifetime import (
 )
 
 
-pytestmark = pytest.mark.usefixtures("precise_stackmap_tables")
+pytestmark = pytest.mark.usefixtures("precise_stackmap_tables", "slot_route")
 
 ZERO_PHI_PROGRAM = '''target triple = "x86_64-unknown-linux-gnu"
 define i32 @pick(i1 %condition) {

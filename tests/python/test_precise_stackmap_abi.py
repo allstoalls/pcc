@@ -1300,6 +1300,7 @@ entry:
             get_indexed_function_kernel(func).close_native_tables()
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_both_target_emitters_refresh_live_managed_ssa_after_safepoint():
     aarch64 = emit_aarch64_darwin_asm(
         _stale_managed_ssa_ir("arm64-apple-darwin23.6.0")

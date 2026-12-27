@@ -69,7 +69,9 @@ def test_syscall6_builder_emits_the_pinned_inline_asm_shape():
     assert "(i64 1, i64 1, i64 %msgaddr" in ir_text
 
 
-def test_syscall6_lowers_to_x86_64_linux_syscall_sequence():
+def test_syscall6_lowers_to_x86_64_linux_syscall_sequence(monkeypatch):
+    # The typed route's order of the same loads: test_x86_typed_mir.py.
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     from pcc.backend.self_backend_dispatch import emit_self_asm
 
     asm = emit_self_asm(_build_syscall6_module())

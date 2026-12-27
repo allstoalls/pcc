@@ -11,16 +11,18 @@ from . import BackendUnavailable
 from .self_backend_ir import TypeDesc, PARSED_INSTRUCTION_KINDS, _interned_operands, one_bit_operation, one_bit_predicate
 from .self_backend_parse import const_int_from_value
 from .self_backend_kernel import get_indexed_function_kernel
+from .self_backend_value_arena import CompilerInt2
 from .self_backend_x86_mir import (
     X86MIRFunction, X86MIRAllocation, build_x86_mir, allocate_x86_mir,
     _bits, MIRAllocationBudgetExceeded, _SYSCALL_OPERANDS, _THREAD_LOCAL_ADDRESS,
-    _instruction_suffixes, SYSV_ABI, WIN64_ABI,
+    _instruction_suffixes, _SIGNED_OVERFLOW, SYSV_ABI, WIN64_ABI,
 )
 from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIATE_RANGES
 from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block, plan_aarch64_tail_calls, require_planned_tail_calls,
 )
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
+from .self_backend_x86_mir_layout import ordered_blocks
 
 
 class MIRUnsupported(Exception):
@@ -104,7 +106,7 @@ def _immediate_ok(location: Location) -> bool:
 
 
 class Lowerer:
-    __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches",
+    __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
                "last_calls","calls_ahead",
                "_retire_register_owner","_retire_register_masks")
@@ -117,6 +119,8 @@ class Lowerer:
         self.kernel = get_indexed_function_kernel(func)
         self.pinned = set(mir.pinned)
         self.flag_branches: dict[int, str] = {}
+        # The same for an exit in the middle of a block, by its edge.
+        self.flag_exits: dict[int, str] = {}
         self.suffix_positions=_instruction_suffixes(self.kernel,plan)
         self.compact_padding=compact_padding
         self.frame_layout=frame_layout
@@ -150,7 +154,7 @@ class Lowerer:
         while changed:
             changed=False
             for block in reversed(mir.blocks):
-                if not self.calls_ahead[block.block_id] and any(self.calls_ahead[item] for item in block.successors):
+                if not self.calls_ahead[block.block_id] and self._calls_follow(block):
                     self.calls_ahead[block.block_id]=changed=True
         # A virtual value has one immutable physical location; every
         # selector use consumes it rather than reconstructing a projection.
@@ -171,6 +175,11 @@ class Lowerer:
         # slot-death paths keep the original live-set traversal.
         self._retire_register_owner: tuple[int, ...] | None = None
         self._retire_register_masks: tuple[int, ...] | None = None
+
+    def _calls_follow(self,block)->bool:
+        """Whether a block that this one can go on to has a call ahead."""
+        return (any(self.calls_ahead[item] for item in block.successors)
+                or any(self.calls_ahead[leave.target] for leave in block.exits))
 
     def location(self, value: str, ty: TypeDesc) -> Location:
         width = _width(ty)
@@ -223,6 +232,9 @@ class Lowerer:
                 return x64._materialize_global_address(str(source.payload), _text(dest))
             if source.kind == "constant_gep":
                 return x64._materialize_constant_gep(str(source.payload),_text(dest))
+            if source.kind == "imm" and dest.width == 8 and 0 <= int(source.payload) <= 0xFFFFFFFF:
+                # A write of the low half clears the high one, two bytes shorter.
+                return [f"  mov {_text(_register(int(dest.payload), 4))}, {_text(source)}"]
             return [f"  mov {_text(dest)}, {_text(source)}"]
         if not _memory(dest):
             raise MIRUnsupported("invalid machine copy destination")
@@ -654,17 +666,28 @@ class Lowerer:
         # aggregate store, and no other machine instruction may clobber them.
         return lines
 
-    def extract_cas(self,data,instruction_id):
+    def signed_overflow(self,operation,args):
+        """The value in the accumulator, its signed overflow in the flags."""
+        (left_ty,left),(right_ty,right)=args
+        accumulator=_register(0,left_ty.slot_size)
+        lines=self.copy(accumulator,self.location(left,left_ty))
+        source=self.right(self.location(right,right_ty),lines,mul=operation=="imul")
+        # Like the pair of a compare-exchange, only the adjacent extracts read
+        # it, and nothing between here and them writes RAX or the flags.
+        lines.append(f"  {operation} {_text(accumulator)}, {_text(source)}")
+        return lines
+
+    def extract_pair(self,data,instruction_id):
         name,_aggregate,_source,indices,ty,_offset=data
-        _pair,component=self.mir.cas_extracts[instruction_id]
+        _pair,component,condition=self.mir.pair_extracts[instruction_id]
         if tuple(indices)!=(component,):
-            raise MIRUnsupported("CAS extraction mismatch")
+            raise MIRUnsupported("pair extraction mismatch")
         dest=self.destination(name,ty)
         if dest is None:return []
         if component==0:
             return self.copy(dest,_register(0,dest.width))
         result=self.target(dest)
-        return ["  sete "+_text(result)]+self.copy(dest,result)
+        return [f"  set{condition} "+_text(result)]+self.copy(dest,result)
 
     def memory_intrinsic(self,callee,args,operation,live_after):
         if not callee.startswith("llvm.memset.") or len(args)!=4:
@@ -733,6 +756,8 @@ class Lowerer:
         if not indirect and callee.startswith("llvm.trap"):
             if args:raise MIRUnsupported("trap args")
             return ["  ud2"]
+        if not indirect and callee in _SIGNED_OVERFLOW:
+            return self.signed_overflow(_SIGNED_OVERFLOW[callee],args)
         if not indirect and callee.startswith("llvm.memset."):
             return self.memory_intrinsic(callee,args,operation,live_after)
         locations,stack_size=self.argument_locations([ty for ty,_ in args])
@@ -869,16 +894,24 @@ class Lowerer:
                 predicate,name,ty,lhs,rhs=data
                 data=(one_bit_predicate(predicate),name,ty,lhs,rhs)
             mir_block=self.mir.blocks[block_id]
-            fused=(position+1==len(mir_block.instructions)
+            leave=next((item for item in mir_block.exits if item.position==position),None)
+            plain=(operation.result>=0 and operation.result not in self.pinned
+                   and (block_id,position) not in self.suffix_positions)
+            if leave is not None:
+                index=mir_block.exits.index(leave)
+                later=self.allocation.exit_live[block_id][index]|self.allocation.block_body_live[leave.target]
+                fused=plain and not later&(1<<operation.result)
+            else:fused=(position+1==len(mir_block.instructions)
                    and operation.result>=0
                    and mir_block.terminator_kind==PARSED_INSTRUCTION_KINDS.index("br_cond")
                    and mir_block.terminator_inputs==(operation.result,)
-                   and operation.result not in self.pinned
-                   and (block_id,position) not in self.suffix_positions
+                   and plain
                    and not (self.allocation.live_out[block_id] & (1<<operation.result)))
             if fused:
                 mask=self.mir.selection.masks.get(ins)
-                self.flag_branches[block_id]=_CONDITIONS[data[0] if mask is None else mask[3]]
+                condition=_CONDITIONS[data[0] if mask is None else mask[3]]
+                if leave is not None:self.flag_exits[leave.edge_id]=condition
+                else:self.flag_branches[block_id]=condition
             lines=self.compare(data,fused=fused,instruction_id=ins)
             if fused:
                 # The result lives in FLAGS, not its nominal GPR color.
@@ -888,7 +921,7 @@ class Lowerer:
         elif kind in ("load","store","load_atomic","store_atomic"):lines=self.loads_stores(kind,data,ins)
         elif kind=="atomicrmw":lines=self.atomic(data,ins)
         elif kind=="cmpxchg":lines=self.compare_exchange(data,ins)
-        elif kind=="extractvalue":lines=self.extract_cas(data,ins)
+        elif kind=="extractvalue":lines=self.extract_pair(data,ins)
         elif kind=="select":lines=self.select(data)
         elif kind=="freeze":
             name,ty,value=data;dest=self.destination(name,ty);lines=[] if dest is None else self.copy(dest,self.location(value,ty))
@@ -897,10 +930,52 @@ class Lowerer:
             lines=x64._emit_memory_instruction(func,kind,data)
             if lines is None:raise MIRUnsupported("fence form")
         else:raise MIRUnsupported("machine operation "+kind)
-        if (position>self.last_calls[block_id]
-                and not any(self.calls_ahead[item] for item in self.mir.blocks[block_id].successors)):
+        if position>self.last_calls[block_id] and not self._calls_follow(self.mir.blocks[block_id]):
             return lines
         return lines+self.retire(operation.inputs,live_after)
+
+    def leave(self,block_id,index,cold_lines):
+        """The exit ``index`` of a block: fall through unless its condition holds.
+
+        A shared frame landing gets the number of the raise site in its slot,
+        and a pointer that only the other way needs is retired, in a stub
+        after the function's blocks.
+        """
+        block=self.mir.blocks[block_id];leave=block.exits[index];kernel=self.kernel
+        after=self.allocation.exit_live[block_id][index]
+        entering=self.allocation.block_body_live[leave.target]
+        name=kernel.block_names[leave.target]
+        target=x64._block_label(self.func.name,name)
+        payload=kernel.inline_error_edge_payload(leave.edge_id)
+        landing=kernel.inline_error_landing_slot(leave.target) if payload>=0 else -1
+        moves=[]
+        if landing>=0:
+            place=self.locations[landing]
+            if place is None or place.kind!="address":raise MIRUnsupported("no frame slot for an error landing")
+            moves.append(f"  mov DWORD PTR [rbp - {place.payload}], {payload}")
+        if self.calls_ahead[leave.target]:moves.extend(self.retire(_bits(after&~entering),entering))
+        if moves:
+            stub=x64._block_label(self.func.name,name+".edge."+str(leave.edge_id))
+            cold_lines.extend(("",stub+":"));cold_lines.extend(moves);cold_lines.append("  jmp "+target)
+            target=stub
+        condition=self.flag_exits.get(leave.edge_id,"")
+        lines=[]
+        if not condition:
+            value=self.locations[leave.condition]
+            if value is None:raise MIRUnsupported("no place for an exit condition")
+            if value.kind!="reg":
+                temporary=_register(10,1);lines.extend(self.copy(temporary,value));value=temporary
+            lines.append(f"  test {_text(value)}, {_text(value)}")
+            condition="ne"
+        lines.append("  j"+condition+" "+target)
+        if leave.position<=self.last_calls[block_id] or self._calls_follow(block):
+            lines.extend(self.retire(_bits(entering&~after),after))
+        return lines
+
+    def leave_by_edge(self,func,kernel,edge_id,cold_lines):
+        block_id=kernel.inline_error_edge_source_block(edge_id)
+        span: CompilerInt2=kernel.inline_error_edge_span(block_id)
+        return self.leave(block_id,edge_id-span.first,cold_lines)
 
     def argument_locations(self,types):
         """Where each scalar argument travels, and the bytes a call pushes."""
@@ -1074,14 +1149,15 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
     from .self_backend_emit import _x86_block_id_route_indexes,_record_call_safepoint_at_return
     func=lowerer.func;kernel=lowerer.kernel;plan=lowerer.plan
     entry,suffix,terminator=_x86_block_id_route_indexes(plan,kernel)
-    lines=[]
-    for block in lowerer.mir.blocks:
+    lines=[];cold_lines=[]
+    for block in ordered_blocks(kernel,lowerer.mir.blocks):
         block_id=block.block_id;name=kernel.block_names[block_id]
         if block_id:lines.append("")
         lines.append(x64._block_label(func.name,name)+":")
         block_entry=entry.get(block_id)
         if block_entry is not None:lines.extend(block_entry)
         block_suffix=suffix.get(block_id)
+        leaving=0
         for position,operation in enumerate(block.instructions):
             instruction_start=len(lines)
             # MIR owns the exact absolute instruction identity and kind;
@@ -1093,10 +1169,13 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
             if block_suffix is not None and position in block_suffix:
                 lines.extend(block_suffix[position])
             _record_call_safepoint_at_return(lines,instruction_start,suffix_start)
+            if leaving<len(block.exits) and block.exits[leaving].position==position:
+                lines.extend(lowerer.leave(block_id,leaving,cold_lines));leaving+=1
         term_prefix=terminator.get(block_id)
         if term_prefix is not None:lines.extend(term_prefix)
         term=kernel.diagnostic_terminator(block_id)
         lines.extend(lowerer.terminator(func,name,term))
+    lines.extend(cold_lines)
     return lines
 
 
@@ -1146,6 +1225,7 @@ def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=N
                 emit_terminator=lambda f,b,t:lowerer.terminator(f,b.name,t),
                 stack_map_plan=plan,indexed_kernel=lowerer.kernel,
                 emit_indexed_instruction=lowerer.instruction,
+                emit_indexed_error_edge=lowerer.leave_by_edge,
                 _indexed_x86_routes=True,
             ))
         lines=x64._thread_x86_jumps(x64._thread_x86_jumps(_without_unused_frame(lowerer,lines)))
@@ -1174,13 +1254,17 @@ def emit_x86_mir_function(func,plan,diagnostic_out=None):
     return _emit_lowered(func,plan,mir,allocation,diagnostic_out=diagnostic_out)
 
 
-def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None):
-    """Emit ``func`` with a compact frame, or return None and leave it as it was."""
+def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None,published=True):
+    """Emit ``func`` with a compact frame, or return None and leave it as it was.
+
+    The plan of a module without a stack-map table (``published`` is False)
+    has no record that a tail call could take away.
+    """
     from .self_backend_precise_stackmaps import build_function_stack_map_plan
     ordinary=plan
     abi=WIN64_ABI if x64._WINDOWS_ABI else SYSV_ABI
     plan_aarch64_tail_calls(func,plan,enabled=True,argument_registers=len(abi.argument_registers))
-    if func.aarch64_tail_call_ids:
+    if func.aarch64_tail_call_ids and published:
         # A tail call leaves no return address here, so it has no record.
         plan=build_function_stack_map_plan(
             func,globals_,target="x86_64-linux",identity_name=x64._stack_map_identity(func.name),

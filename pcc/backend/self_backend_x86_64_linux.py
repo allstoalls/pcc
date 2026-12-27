@@ -82,6 +82,7 @@ from .self_backend_target_passes import run_self_target_memory_pass_pipeline
 from .self_backend_target_match import is_x86_64_linux_triple
 from .self_backend_terminator_dispatch import emit_terminator_dispatch
 from .self_backend_value_arena import CompilerInt2
+from .self_backend_x86_mir_modes import typed_mir_modes
 from .self_backend_x86_64_linux_data import (
     asm_symbol,
     emit_globals,
@@ -4424,12 +4425,12 @@ def _emit_x86_64_module(
     _X86_EMISSION_ACTIVE = True
     _WINDOWS_ABI = windows
     _PIC_OBJECT = pic
-    if runtime_module:
-        _X86_TYPED_MIR = not pic
-        _X86_TYPED_MIR_COMPACT = not pic
+    if pic:
+        _X86_TYPED_MIR = _X86_TYPED_MIR_COMPACT = False
+    elif runtime_module:
+        _X86_TYPED_MIR = _X86_TYPED_MIR_COMPACT = True
     else:
-        _X86_TYPED_MIR = not pic and str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on")
-        _X86_TYPED_MIR_COMPACT = _X86_TYPED_MIR and str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on")
+        _X86_TYPED_MIR, _X86_TYPED_MIR_COMPACT = typed_mir_modes()
     try:
         if module is None:
             prepared = prepare_module_for_target(
@@ -4639,7 +4640,9 @@ def _emit_prepared_x86_64_module(
                 if emit_detail is not None:
                     detail_started = emit_detail.start()
                 from .self_backend_x86_mir_emit import emit_x86_mir_compacted
-                compacted = emit_x86_mir_compacted(func, plan, prepared.globals_, globals_index)
+                compacted = emit_x86_mir_compacted(
+                    func, plan, prepared.globals_, globals_index, published=emit_stack_map_tables,
+                )
                 if emit_detail is not None:
                     emit_detail.finish(12, detail_started)
                 if compacted is not None:

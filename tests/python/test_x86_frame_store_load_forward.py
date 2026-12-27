@@ -15,6 +15,10 @@ from pcc.backend.self_backend_x86_64_linux import (
 )
 
 
+# What is checked here belongs to that route.
+pytestmark = pytest.mark.usefixtures("slot_route")
+
+
 def test_parse_frame_transfer_reads_store_and_load():
     assert _parse_frame_transfer("  mov QWORD PTR [rbp - 24], rax") == (True, 8, 24, "rax")
     assert _parse_frame_transfer("  mov ecx, DWORD PTR [rbp - 8]") == (False, 4, 8, "ecx")

@@ -181,6 +181,7 @@ def test_compiler_rt_derived_integer_rows_are_locked() -> None:
         )
 
 
+@pytest.mark.usefixtures("slot_route")
 def test_x86_self_backend_guards_compiler_rt_signed_overflow_shape() -> None:
     asm = emit_x86_64_linux_asm(_division_ir("x86_64-unknown-linux-gnu"))
     assert "mov r11, -9223372036854775808" in asm

@@ -26,6 +26,10 @@ from pcc.backend.target_objects import (
 )
 
 
+# What is checked here belongs to that route.
+pytestmark = pytest.mark.usefixtures("slot_route")
+
+
 IR = """
 target triple = "{triple}"
 declare i64 @helper(i64)

@@ -56,6 +56,16 @@ from tests.native_provisioning import require_native_provisioning_allowed  # noq
 
 
 @pytest.fixture
+def slot_route(monkeypatch):
+    """Emit x86-64 functions by the route of slots and block-local registers.
+
+    Functions with floats, aggregates or variable arguments take it; every
+    other one takes the typed route unless it is switched off.
+    """
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
+
+
+@pytest.fixture
 def host_compiler(monkeypatch):
     """Keep this test's compiles in this process.
 

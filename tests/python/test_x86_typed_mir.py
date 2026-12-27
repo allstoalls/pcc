@@ -1,4 +1,4 @@
-"""Opt-in typed x64 MIR admission and machine-register interference."""
+"""Typed x64 MIR admission and machine-register interference."""
 from dataclasses import replace
 
 import pytest
@@ -327,7 +327,7 @@ entry:
     kernel=get_indexed_function_kernel(func)
     pair=kernel.value_id("pair")
     assert pair in mir.pinned
-    assert set(mir.cas_extracts.values())=={(pair,0),(pair,1)}
+    assert set(mir.pair_extracts.values())=={(pair,0,"e"),(pair,1,"e")}
     allocation=allocate_x86_mir(mir)
     assert allocation.registers[pair]==-1
     # A pair moved through a phi cannot use the ephemeral RAX/FLAGS result.
@@ -433,6 +433,58 @@ buffer:
         result=subprocess.run([str(exe)],capture_output=True,timeout=10)
         assert (result.returncode,result.stdout,result.stderr)==(0,b"",b"")
     assert outputs[0]!=outputs[1]
+
+
+def _overflow_program(cases):
+    """A main that calls one function per operation and counts wrong pairs."""
+    functions, checks = [], []
+    names = sorted({(op, bits) for op, bits, *_ in cases})
+    for op, bits in names:
+        functions.append(f"""define i64 @{op}{bits}(i{bits} %a, i{bits} %b, i{bits} %want) {{
+entry:
+  %pair = call {{ i{bits}, i1 }} @llvm.{op}.with.overflow.i{bits}(i{bits} %a, i{bits} %b)
+  %value = extractvalue {{ i{bits}, i1 }} %pair, 0
+  %over = extractvalue {{ i{bits}, i1 }} %pair, 1
+  %wrong = icmp ne i{bits} %value, %want
+  %high = zext i1 %wrong to i64
+  %low = zext i1 %over to i64
+  %shifted = shl i64 %high, 1
+  %both = or i64 %shifted, %low
+  ret i64 %both
+}}
+""")
+    for index, (op, bits, a, b, value, over) in enumerate(cases):
+        checks.append(f"""  %r{index} = call i64 @{op}{bits}(i{bits} {a}, i{bits} {b}, i{bits} {value})
+  %x{index} = xor i64 %r{index}, {over}
+  %s{index} = or i64 %s{index - 1}, %x{index}
+""" if index else f"""  %r0 = call i64 @{op}{bits}(i{bits} {a}, i{bits} {b}, i{bits} {value})
+  %s0 = xor i64 %r0, {over}
+""")
+    declared = "".join(f"declare {{ i{bits}, i1 }} @llvm.{op}.with.overflow.i{bits}(i{bits}, i{bits})\n" for op, bits in names)
+    return (TRIPLE + declared + "".join(functions) + "define i32 @main() {\nentry:\n" + "".join(checks)
+            + f"  %status = trunc i64 %s{len(cases) - 1} to i32\n  ret i32 %status\n}}\n")
+
+
+@NATIVE_LINUX_X86_64
+@pytest.mark.parametrize("typed", ("1", "0"))
+def test_mir_owned_native_signed_operations_with_overflow(monkeypatch, tmp_path, typed):
+    from tests.c.test_self_backend_x86_64_aggregate_stores import _run_owned_program
+
+    cases = []
+    for bits in (32, 64):
+        low, high = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+        for op, exact in (("sadd", int.__add__), ("ssub", int.__sub__), ("smul", int.__mul__)):
+            for a in (low, -7, 3, high):
+                for b in (low, -1, 0, 9, high):
+                    full = exact(a, b)
+                    value = (full - low) % (1 << bits) + low
+                    cases.append((op, bits, a, b, value, int(value != full)))
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", typed)
+    program = _overflow_program(cases)
+    assembly = x64.emit_x86_64_linux_asm(program)
+    # The typed route reads the value and the flag where the operation left them.
+    assert ("[rbp" not in assembly.split("smul64:\n", 1)[1].split(".size smul64", 1)[0]) is (typed == "1")
+    _run_owned_program(program, tmp_path)
 
 
 def test_mir_compact_preserves_pinned_cells_and_restores_input():
@@ -713,27 +765,34 @@ def test_mir_packed_budget_falls_back_entire_function(monkeypatch):
     monkeypatch.setattr(planner, "_PACKED_GRAPH_MAX_BYTES", 0)
     assert x64.emit_x86_64_linux_asm(CALL_LOOP) == base
 
-def test_worker_object_cache_binds_opt_in_mir_and_compaction(monkeypatch):
+def test_worker_object_cache_binds_both_choices_of_the_route(monkeypatch):
     import json
     from pcc.frontends.python.pipeline_self_backend_cache import _effective_backend_configuration
-    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR", raising=False)
-    monkeypatch.delenv("PCC_SELF_X86_TYPED_MIR_COMPACT", raising=False)
+    typed, compact = "PCC_SELF_X86_TYPED_MIR", "PCC_SELF_X86_TYPED_MIR_COMPACT"
+    monkeypatch.delenv(typed, raising=False)
+    monkeypatch.delenv(compact, raising=False)
+
+    def chosen():
+        return tuple(value for name, value in json.loads(_effective_backend_configuration())
+                     if name.startswith("x86-typed-mir"))
+
     default = _effective_backend_configuration()
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "off")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "1")
+    assert chosen() == (True, True)
+    monkeypatch.setenv(typed, " yes ")
+    monkeypatch.setenv(compact, "on")
     assert _effective_backend_configuration() == default
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "0")
-    mir = _effective_backend_configuration()
-    assert json.loads(mir) == json.loads(default) + [["x86-typed-mir", True]]
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", " yes ")
-    assert _effective_backend_configuration() == mir
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "on")
-    compact = _effective_backend_configuration()
-    assert json.loads(compact) == json.loads(mir) + [["x86-typed-mir-compact", True]]
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "true")
-    assert _effective_backend_configuration() == compact
-    assert len({default, mir, compact}) == 3
+    monkeypatch.setenv(compact, "0")
+    assert chosen() == (True, False)
+    monkeypatch.setenv(typed, "off")
+    assert chosen() == (False, False)
+    monkeypatch.setenv(compact, "1")
+    assert chosen() == (False, False)
+    monkeypatch.delenv(typed)
+    assert _effective_backend_configuration() == default
+    # Call-frame information describes the prologue of the slot route.
+    monkeypatch.setenv("PCC_SELF_X86_64_UNWIND_TABLES", "1")
+    assert chosen() == (False, False)
+
 
 def test_mir_plain_stackmap_remap_preserves_original_tuple_sharing():
     from pcc.backend.self_backend_x86_mir_frame import X86MIRFrame, remap_plain_stack_map

@@ -25,6 +25,10 @@ from pcc.ir import ir
 from tests.c.test_owned_atomic_scalar_regressions import _forbid_process
 
 
+# What is checked here belongs to that route.
+pytestmark = pytest.mark.usefixtures("slot_route")
+
+
 TARGET = "x86_64-unknown-linux-gnu"
 NATIVE = pytest.mark.pcc_gate(
     probe=lambda: sys.platform == "linux" and platform.machine() == "x86_64"

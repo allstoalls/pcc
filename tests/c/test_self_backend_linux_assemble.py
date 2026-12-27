@@ -13,6 +13,7 @@ makes silent emitter rot visible, nothing more.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 
@@ -194,7 +195,11 @@ declare i64 @llvm.bitreverse.i64(i64)
         emit_x86_64_linux_asm(ir)
 
 
-def test_smul_overflow_lowers_natively_with_imul_seto():
+def test_smul_overflow_lowers_natively_with_imul_seto(monkeypatch):
+    asm = emit_x86_64_linux_asm(_IR_SNIPPETS["smul_with_overflow_i64"].strip())
+    assert re.search(r"^  imul rax, r\w+\n(?:  mov .*\n)?  seto \w+$", asm, re.M), asm
+    assert "call llvm." not in asm
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     asm = emit_x86_64_linux_asm(_IR_SNIPPETS["smul_with_overflow_i64"].strip())
     assert "imul r10, r11" in asm
     assert "seto r11b" in asm

@@ -95,6 +95,8 @@ def _use_counts(blocks, edge_uses) -> dict[int, int]:
                 counts[value] = counts.get(value, 0) + 1
         for value in block.terminator_inputs:
             counts[value] = counts.get(value, 0) + 1
+        for leave in block.exits:
+            counts[leave.condition] = counts.get(leave.condition, 0) + 1
     for uses in edge_uses.values():
         for value in uses:
             counts[value] = counts.get(value, 0) + 1
@@ -279,7 +281,7 @@ def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes):
                 absorb(load)
         selected_blocks.append(X86MIRBlock(
             block.block_id, tuple(operations), block.phi_defs, block.terminator_kind,
-            block.terminator_inputs, block.successors))
+            block.terminator_inputs, block.successors, block.exits))
     if not absorbed:
         return blocks, EMPTY_SELECTION
     return selected_blocks, X86MIRSelection(

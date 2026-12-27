@@ -118,8 +118,10 @@ def _effective_backend_configuration() -> str:
         branch_protection_enabled,
     )
     from pcc.backend.precise_stackmap import precise_stackmap_tables_enabled
+    from pcc.backend.self_backend_x86_mir_modes import typed_mir_modes
 
     transport = resolve_self_target_pass_transport()
+    typed_mir, compact_frames = typed_mir_modes()
     configuration = [
         # Routing lives outside the backend source identity. Separate
         # old application objects emitted with the forced O0 policy.
@@ -132,13 +134,9 @@ def _effective_backend_configuration() -> str:
         ["function-live-intervals", function_live_intervals_enabled()],
         ["branch-protection", branch_protection_enabled()],
         ["precise-stackmap-tables", precise_stackmap_tables_enabled()],
+        ["x86-typed-mir", typed_mir],
+        ["x86-typed-mir-compact", compact_frames],
     ]
-    # Keep the default key byte-identical; only explicit opt-in modes
-    # produce distinct objects. Compact without MIR is semantically OFF.
-    if str(os.environ.get("PCC_SELF_X86_TYPED_MIR", "") or "").strip().lower() in ("1", "true", "yes", "on"):
-        configuration.append(["x86-typed-mir", True])
-        if str(os.environ.get("PCC_SELF_X86_TYPED_MIR_COMPACT", "") or "").strip().lower() in ("1", "true", "yes", "on"):
-            configuration.append(["x86-typed-mir-compact", True])
     return json.dumps(configuration, separators=(",", ":"))
 
 

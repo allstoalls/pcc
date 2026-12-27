@@ -22,6 +22,10 @@ from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
 from pcc.backend.x86_64_register_copies import retarget_scratch_definitions
 
 
+# What is checked here belongs to that route.
+pytestmark = pytest.mark.usefixtures("slot_route")
+
+
 @pytest.mark.parametrize("lines, expected", [
     (["  mov r10, QWORD PTR [r11]", "  mov rbx, r10", "  mov r10, r12", "  ret"],
      ["  mov rbx, QWORD PTR [r11]", "  mov r10, r12", "  ret"]),

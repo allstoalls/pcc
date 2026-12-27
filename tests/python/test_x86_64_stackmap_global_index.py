@@ -15,6 +15,7 @@ from pcc.backend import indexed_phase_timing as timing_module
 from pcc.backend import self_backend_precise_stackmaps as planner
 from pcc.backend import self_backend_prepare as preparation
 from pcc.backend import self_backend_x86_64_linux as emitter
+from pcc.backend import self_backend_x86_mir_emit as machine_emitter
 from pcc.backend.indexed_phase_timing import ModulePhaseTiming
 from pcc.backend.self_backend_ir import GlobalDef
 from pcc.backend.self_backend_parse import parse_self_backend_module
@@ -409,7 +410,7 @@ def test_exact_owned_timing_callbacks_keep_original_mutation(monkeypatch, callba
 @pytest.mark.parametrize("failure", (None, "plan-first", "plan-later", "emit"))
 def test_production_index_is_shared_then_cleared_even_with_saved_exception(monkeypatch, failure):
     entries = planner._block_entry_states
-    emit = emitter._emit_function
+    emit = machine_emitter.emit_x86_mir_compacted
     seen, snapshots, holders, saved = [], [], [], []
     plan = emitter.build_function_stack_map_plan
 
@@ -431,7 +432,7 @@ def test_production_index_is_shared_then_cleared_even_with_saved_exception(monke
 
     monkeypatch.setattr(emitter, "build_function_stack_map_plan", observe)
     monkeypatch.setattr(planner, "_block_entry_states", roots)
-    monkeypatch.setattr(emitter, "_emit_function", body)
+    monkeypatch.setattr(machine_emitter, "emit_x86_mir_compacted", body)
     try:
         emit_indexed_assembly(parse_self_backend_module(source_text(triple=TARGETS[1])))
         assert failure is None

@@ -34,12 +34,12 @@ print(f('3'), g({'a': 1}, 'b'))
 """
 
 
-def _direct_module(tmp_path, monkeypatch, triple):
+def _direct_module(tmp_path, monkeypatch, triple, text=_SOURCE):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     source = tmp_path / "edges.py"
-    source.write_text(_SOURCE, encoding="utf-8")
+    source.write_text(text, encoding="utf-8")
     modules, exports, derived = build_closed_world_context([str(source)], ["edges"])
     typed = infer_module(modules[-1], external_exports=exports, derived_class_map=derived)
     codegen = L1CodeGen(typed, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
@@ -60,8 +60,10 @@ def _function_body(asm, name):
     return lines[start:end]
 
 
+@pytest.mark.parametrize("typed", ["1", "0"])
 @pytest.mark.parametrize("triple", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
-def test_every_inline_edge_branches_after_its_check(tmp_path, monkeypatch, triple):
+def test_every_inline_edge_branches_after_its_check(tmp_path, monkeypatch, triple, typed):
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", typed)
     module = _direct_module(tmp_path, monkeypatch, triple)
     edge_counts = {}
     edge_targets = {}
@@ -97,11 +99,44 @@ def test_every_inline_edge_branches_after_its_check(tmp_path, monkeypatch, tripl
         assert stubs, name
         for index in stubs:
             assert body[index + 1].startswith("  mov DWORD PTR [rbp - "), body[index:index + 3]
-            assert body[index + 2].startswith("  jmp "), body[index:index + 3]
+            leaving = index + 2
+            # The typed route also clears pointers that only the other way needs.
+            while typed == "1" and body[leaving].startswith("  mov ") and body[leaving].endswith(", 0"):
+                leaving += 1
+            assert body[leaving].startswith("  jmp "), body[index:leaving + 1]
+
+
+def test_the_typed_route_admits_functions_with_error_edges(tmp_path, monkeypatch):
+    from pcc.backend import self_backend_x86_mir_emit as emit
+
+    module = _direct_module(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu")
+    routes = {}
+    compacted = emit.emit_x86_mir_compacted
+
+    def observed(func, *args, **kwargs):
+        result = compacted(func, *args, **kwargs)
+        routes[func.name] = result is not None
+        return result
+
+    monkeypatch.setattr(emit, "emit_x86_mir_compacted", observed)
+    x86._emit_x86_64_module("", module=module)
+    assert routes["user_edges_f"] and routes["user_edges_g"]
+    assert all(routes.values()), sorted(name for name, typed in routes.items() if not typed)
+
+
+def test_the_run_without_errors_falls_through(tmp_path, monkeypatch):
+    """Whatever only an error runs stands after the function's other blocks."""
+    module = _direct_module(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu")
+    body = _function_body(x86._emit_x86_64_module("", module=module), "user_edges_f")
+    returned = body.index("  ret")
+    raising = [index for index, line in enumerate(body)
+               if line.startswith("  call py_exc_") or ".edge." in line and line.endswith(":")]
+    assert raising and min(raising) > returned, (returned, raising)
 
 
 def test_shared_emitter_refuses_edges_it_cannot_emit(tmp_path, monkeypatch):
     module = _direct_module(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu")
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     monkeypatch.setattr(x86, "_emit_indexed_error_edge", None)
     with pytest.raises(BackendUnavailable, match="does not support inline error edges"):
         x86._emit_x86_64_module("", module=module)

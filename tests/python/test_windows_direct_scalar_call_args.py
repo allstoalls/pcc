@@ -501,6 +501,9 @@ def test_precise_root_retirement_oracle_rejects_broken_lifetimes_and_tails(old, 
 
 
 def test_precise_root_remains_local_across_a_direct_scalar_call(monkeypatch):
+    # The homes below are those of the slot route.
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
+
     from pcc.backend import target_objects
     from pcc.backend.coff_x86_64 import parse_object
     from pcc.backend.owned_object_emit import emit_owned_object
