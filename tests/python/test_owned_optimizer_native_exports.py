@@ -42,7 +42,7 @@ PROVIDERS = (
     ("pcc.ir.optimization.foldselect", "fold_two_entry_phi_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.instcombine", "instcombine_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.dce", "dce_module_text", "ptr", ("ptr", "ptr")),
-    (INLINE_OWNER, "inline_module", "ptr", ("ptr", "i1", "i1", "ptr")),
+    (INLINE_OWNER, "inline_module", "ptr", ("ptr", "i1", "i1", "ptr", "i1")),
     (JUMP_THREAD_OWNER, "jump_thread_text", "ptr", ("ptr",)),
     (FUSED_PROTOCOL_OWNER, "fused_protocol_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", "ptr", ("ptr",)),
@@ -105,9 +105,9 @@ def test_defaults_are_literal_nodes_and_required_keyword_stays_required():
     inline = exports[INLINE_OWNER]["inline_module"]["call_sig"]
     assert inline[1]["name"] == "" and inline[1]["kind"] == "kw_only"
     assert [arg["name"] for arg in inline[2:]] == [
-        "require_alwaysinline", "include_definitions", "definition_limit",
+        "require_alwaysinline", "include_definitions", "definition_limit", "keep_importable",
     ]
-    for arg in inline[2:4]:
+    for arg in (*inline[2:4], inline[5]):
         assert arg["kind"] == "kw_only" and arg["has_default"]
         assert isinstance(arg["default"], BoolLit) and arg["default"].value is False
     tier = exports["pcc.frontends.python.compiled_default_passes"]["run_compiled_default_tier"]["call_sig"]
@@ -135,7 +135,7 @@ def test_inline_definition_limit_resolves_in_its_provider():
     source = exports[INLINE_OWNER]
     static = _default_native_module_exports(CONSUMER)[INLINE_OWNER]
     signature = static["inline_module"]["call_sig"]
-    limit = signature[-1]
+    limit = signature[-2]
     assert limit["name"] == "definition_limit" and limit["kind"] == "kw_only"
     assert limit["has_default"] and limit["annotation"] == ("int", 64, True)
     assert isinstance(limit["default"], Name)
@@ -154,8 +154,8 @@ def test_inline_definition_limit_resolves_in_its_provider():
 
 def _assert_inline_definition_limit_calls(text, *, bound_path):
     # Omitting the Name default must leave it to the provider function
-    # object's binder. The explicit keyword takes the four-operand ABI.
-    assert f"declare external ptr @{INLINE_SYMBOL}(ptr, i1, i1, ptr)" in text
+    # object's binder. The explicit keyword takes the ABI of all operands.
+    assert f"declare external ptr @{INLINE_SYMBOL}(ptr, i1, i1, ptr, i1)" in text
     omitted = re.findall(
         rf"^\s*%inline_module\.{re.escape(bound_path)}\.invoke\.[^ ]+ = "
         r"call i64[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|keywords_borrowed_roots)\(",
@@ -164,7 +164,7 @@ def _assert_inline_definition_limit_calls(text, *, bound_path):
     assert len(omitted) == 2
     calls = re.findall(
         rf"\bcall ptr[^\n]*@{INLINE_SYMBOL}\("
-        r"ptr [^,\n]+, i1 0, i1 ([^,\n]+), ptr (%[^)\s]+)\)",
+        r"ptr [^,\n]+, i1 0, i1 ([^,\n]+), ptr (%[^,)\s]+), i1 [^,)\n]+\)",
         text,
     )
     assert len(calls) == 1

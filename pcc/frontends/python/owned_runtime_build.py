@@ -24,6 +24,7 @@ from pcc.frontends.python.runtime_object_step import (
     emit_runtime_object,
     host_load_guard,
     imports_cross_module_definitions,
+    keeps_importable_definitions,
     link_time_ir,
     mark_image_local_declarations,
     read_ir,
@@ -339,6 +340,8 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
         remaining_passes = _without_inlining(remaining_passes)
     if remaining_passes and phase == "ir" and _defers_outlining(runtime_dir, name, target, passes):
         remaining_passes = _without_pass(remaining_passes, OUTLINE_PASS)
+    if remaining_passes and keeps_importable_definitions(target):
+        remaining_passes = remaining_passes.replace("inline-defined-wide", "inline-defined-keep")
     if remaining_passes:
         ir_text = optimize_ir(ir_text, remaining_passes)
     with open(ir_path, "w", encoding="utf-8") as stream:
@@ -457,6 +460,9 @@ def _cross_module_inline_table(target: str, names: list[str], ir_texts: list[str
     if not cross_module_inline_target(target):
         return None
     from pcc.frontends.python.runtime_cross_module_inline import cross_module_inline_table
+    if keeps_importable_definitions(target):
+        from pcc.ir.optimization.inline import IMPORT_LIMIT
+        return cross_module_inline_table(dict(zip(names, ir_texts)), IMPORT_LIMIT)
     return cross_module_inline_table(dict(zip(names, ir_texts)))
 
 

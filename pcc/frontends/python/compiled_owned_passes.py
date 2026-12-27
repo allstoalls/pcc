@@ -30,7 +30,8 @@ from pcc.frontends.python.pipeline_pass_config import owns_passes
 # chains (allocation, release, root stores) pass through many small helpers
 # whose bodies exceed the general 32-instruction limit, so each kept its
 # call, frame, entry poll and thread-local lookup. Applications keep the
-# general limit.
+# general limit. inline-defined-keep is the same, but leaves a function that
+# other modules are to copy small enough for that.
 WIDE_DEFINITION_LIMIT = 96
 
 
@@ -196,10 +197,11 @@ def run_owned_passes(text: str, names: list[str], decisions=None, observe=None) 
                 current, changed = inline_module(current)
             elif name == "inline-defined":
                 current, changed = inline_module(current, include_definitions=True)
-            elif name == "inline-defined-wide":
+            elif name in ("inline-defined-wide", "inline-defined-keep"):
                 current, changed = inline_module(
                     current, include_definitions=True,
                     definition_limit=WIDE_DEFINITION_LIMIT,
+                    keep_importable=name == "inline-defined-keep",
                 )
         except Exception as exc:
             _write_owned_pass_exc(name, index, exc)

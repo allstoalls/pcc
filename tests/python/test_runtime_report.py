@@ -50,7 +50,7 @@ def test_runtime_report_distinguishes_production_gated_backends(monkeypatch):
     expected = {
         "arm64-apple-darwin": (True, "kqueue", "Mach-O64", "freestanding_darwin_main"),
         "aarch64-unknown-linux-gnu": (False, "epoll", "ELF64", "freestanding_linux_aarch64"),
-        "x86_64-unknown-linux-gnu": (False, "epoll", "ELF64", "freestanding_linux_worker_sampler"),
+        "x86_64-unknown-linux-gnu": (True, "epoll", "ELF64", "freestanding_linux_worker_sampler"),
         "x86_64-pc-windows-msvc": (False, "poll", "PE/COFF", "freestanding_windows"),
     }
     assert set(targets) == set(expected)

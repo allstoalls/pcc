@@ -46,7 +46,7 @@ PYTHON_IR_PASS_PRESETS = {
 # expressions: 76 ms of a 260 ms native worker that then ran no text pass.
 OWNED_PASS_NAMES = (
     "mem2reg", "sroa", "instsimplify", "simplifycfg", "fold-two-entry-phi",
-    "instcombine", "dce", "inline", "inline-defined", "inline-defined-wide",
+    "instcombine", "dce", "inline", "inline-defined", "inline-defined-wide", "inline-defined-keep",
     "jump-thread", "outline-slow-paths", "share-tls-address",
 )
 

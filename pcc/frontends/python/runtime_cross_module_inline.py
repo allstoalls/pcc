@@ -182,12 +182,13 @@ def _defined_or_declared(text: str) -> set[str]:
     return names
 
 
-def cross_module_inline_table(modules: dict[str, str]) -> dict[str, dict]:
+def cross_module_inline_table(modules: dict[str, str], limit: int = 0) -> dict[str, dict]:
     """Small external definitions every module may import, by name.
 
     ``modules`` maps a module name to its optimized IR. An entry holds the
     defining module, the copy's define line and body, and the declarations
-    of the symbols the body references.
+    of the symbols the body references. ``limit`` is in instructions, 0 for
+    MAX_INSTRUCTIONS.
     """
     table: dict[str, dict] = {}
     for module, text in modules.items():
@@ -198,7 +199,7 @@ def cross_module_inline_table(modules: dict[str, str]) -> dict[str, dict]:
             if match.group("head").split(" ", 1)[0] in _PRIVATE_LINKAGE:
                 continue
             instructions = [line for line in body if line.strip() and not line.rstrip().endswith(":")]
-            if len(instructions) > MAX_INSTRUCTIONS:
+            if len(instructions) > (limit or MAX_INSTRUCTIONS):
                 continue
             joined = "\n".join(body)
             if any(token in joined for token in _REJECTED_TOKENS):

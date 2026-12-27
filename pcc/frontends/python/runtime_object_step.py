@@ -38,10 +38,17 @@ _NO_IMPLICIT_POLL_MODULES = (
 
 def cross_module_inline_target(target: str) -> bool:
     """Targets whose archive imports small definitions across modules
-    (runtime_cross_module_inline). Only arm64 Darwin's owned linker is
-    executed here with a thread-local variable another object defines; the
-    other targets keep each module's own definitions."""
-    return target.startswith(("arm64-apple-darwin", "aarch64-apple-darwin"))
+    (runtime_cross_module_inline). The owned linkers of arm64 Darwin and of
+    x86-64 Linux have been executed with a thread-local variable that another
+    object defines; the other targets keep each module's own definitions."""
+    return target.startswith(("arm64-apple-darwin", "aarch64-apple-darwin")) or is_x86_64_linux_triple(target)
+
+
+def keeps_importable_definitions(target: str) -> bool:
+    """Whether a module's own inlining leaves the definitions that others copy
+    small (``inline-defined-keep``), and no others are copied. Copies of up to
+    64 instructions made the x86-64 archive 2.5 times as large."""
+    return is_x86_64_linux_triple(target)
 
 
 OUTLINE_PASS = "outline-slow-paths"

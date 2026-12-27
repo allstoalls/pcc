@@ -18,6 +18,8 @@ import subprocess
 import pytest
 
 from pcc.frontends.python import runtime_cross_module_inline as xinline
+from pcc.ir.optimization.driver import optimize_ir as optimize
+from pcc.ir.optimization.inline import inline_module
 
 TARGET = 'target triple = "arm64-apple-darwin"\n'
 
@@ -161,13 +163,12 @@ def test_imported_and_inlined_modules_link_and_run(tmp_path, imported):
     from pcc.backend.owned_object_emit import emit_owned_object
     from pcc.backend.self_backend_parse import parse_self_backend_module
     from pcc.backend.self_backend_verify import verify_parsed_module
-    from pcc.ir.optimization.driver import optimize_ir
 
     user = USER
     if imported:
         user, copies = xinline.import_cross_module_definitions(USER, _table(), "user")
         assert copies == 4
-        user = optimize_ir(user, xinline.IMPORT_PASSES)
+        user = optimize(user, xinline.IMPORT_PASSES)
         main = user[user.index("define i32 @main()"):]
         main = main[:main.index("\n}\n")]
         assert "call void @take_lock" not in main and "call i64 @lock_depth" not in main, main
@@ -182,11 +183,104 @@ def test_imported_and_inlined_modules_link_and_run(tmp_path, imported):
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, b"", b"")
 
 
-def test_the_build_imports_only_into_ordinary_darwin_modules(tmp_path):
+#: A process with a thread pointer over eight words of thread-local memory, which end before it.
+START = """
+.intel_syntax noprefix
+.text
+.globl _start
+_start:
+  lea rsi, thread_pointer[rip]
+  mov qword ptr [rsi], rsi
+  mov edi, 4098
+  mov eax, 158
+  syscall
+  call main
+  mov edi, eax
+  mov eax, 60
+  syscall
+.data
+.p2align 4
+  .quad 0
+  .quad 0
+  .quad 0
+  .quad 0
+  .quad 0
+  .quad 0
+  .quad 0
+  .quad 0
+thread_pointer:
+  .quad 0
+"""
+
+
+@pytest.mark.parametrize("imported", (False, True))
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64",))
+def test_imported_and_inlined_modules_link_and_run_on_linux(tmp_path, imported):
+    """A copy reads the thread-local variable that the other object defines."""
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.x86_64_asm_driver import assemble_file
+
+    linux = 'target triple = "x86_64-unknown-linux-gnu"\n'
+    locks, user = LOCKS.replace(TARGET, linux), USER.replace(TARGET, linux)
+    if imported:
+        user, copies = xinline.import_cross_module_definitions(user, xinline.cross_module_inline_table({"locks": locks}), "user")
+        assert copies == 4
+        user = optimize(user, xinline.IMPORT_PASSES)
+    binary = tmp_path / "xinline"
+    binary.write_bytes(link_static_executable([
+        assemble_file(START), *(parse_relocatable(emit_owned_object(text, "x86_64-unknown-linux-gnu")) for text in (locks, user)),
+    ], entry="_start"))
+    binary.chmod(0o755)
+    assert subprocess.run([str(binary)], capture_output=True, timeout=10).returncode == 0
+
+
+GATE = '''@asked = global i64 0, align 8
+@seen = internal global i64 0
+define external void @note(i64 %value) {
+entry:
+  %on = load i64, ptr @asked, align 8
+  %off = icmp eq i64 %on, 0
+  br i1 %off, label %done, label %more
+done:
+  ret void
+more:
+  call void @note_slow(i64 %value)
+  ret void
+}
+define external void @note_slow(i64 %value) {
+entry:
+  store i64 %value, ptr @seen, align 8
+  ret void
+}
+define external void @reports(i64 %value) {
+entry:
+  %old = load i64, ptr @seen, align 8
+  call void @note(i64 %old)
+  call void @note(i64 %value)
+  ret void
+}
+'''
+
+
+def test_a_small_definition_that_other_modules_copy_stays_one():
+    """``note`` asks one question. With ``note_slow`` in it, no other module
+    could have it, and each would pay a call for that question."""
+    kept, _ = inline_module(TARGET + GATE, include_definitions=True, definition_limit=96, keep_importable=True)
+    whole, _ = inline_module(TARGET + GATE, include_definitions=True, definition_limit=96)
+    assert "note" in xinline.cross_module_inline_table({"log": kept})
+    assert "note" not in xinline.cross_module_inline_table({"log": whole})
+    # A function that no other module can copy has both in it.
+    reports = kept[kept.index("define external void @reports("):]
+    assert "call void @note(" not in reports
+
+
+def test_the_build_imports_only_into_ordinary_modules_of_the_targets_that_ran(tmp_path):
     from pcc.frontends.python import owned_runtime_build as build
 
     assert build.cross_module_inline_target("arm64-apple-darwin")
-    assert not build.cross_module_inline_target("x86_64-unknown-linux-gnu")
+    assert build.cross_module_inline_target("x86_64-unknown-linux-gnu")
+    assert not build.cross_module_inline_target("x86_64-pc-windows-msvc")
     assert not build.cross_module_inline_target("aarch64-unknown-linux-gnu")
     py = tmp_path / "py"
     py.mkdir()

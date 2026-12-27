@@ -2369,16 +2369,21 @@ def _populate_owned_optimizer_exports(out):
     definition_limit["default_native_global"] = {
         "owning_module": owner, "name": "DEFINITION_LIMIT",
     }
+    keep_importable = _export_arg(
+        "keep_importable", flag, kind="kw_only", has_default=True,
+    )
+    keep_importable["default"] = BoolLit(span=span, ty=BoolType(name="bool"), value=False)
     out[owner] = {
         "DEFINITION_LIMIT": {"kind": "constant", "value_kind": "int", "value": 32},
         "inline_module": _native_function_object_export(
-            owner, "inline_module", changed_text, (text, flag, flag, limit_type),
+            owner, "inline_module", changed_text, (text, flag, flag, limit_type, flag),
             (
                 _export_arg("ir_text", text),
                 _export_arg("", kind="kw_only"),
                 require_inline,
                 include_defs,
                 definition_limit,
+                keep_importable,
             ),
         ),
     }

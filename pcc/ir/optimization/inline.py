@@ -49,6 +49,9 @@ from .text_tokens import SAFEPOINT_POLL_LOAD_ORDERING, global_name_counts, repla
 
 # Largest definition body (instructions) include_definitions inlines.
 DEFINITION_LIMIT = 32
+# Largest definition that another module of an archive can take a copy of
+# (pcc.frontends.python.runtime_cross_module_inline).
+IMPORT_LIMIT = 24
 
 
 def inline_module(
@@ -57,7 +60,12 @@ def inline_module(
     require_alwaysinline: bool = False,
     include_definitions: bool = False,
     definition_limit: int = DEFINITION_LIMIT,
+    keep_importable: bool = False,
 ) -> tuple[str, bool]:
+    # ``keep_importable``: a definition that other modules can take a copy of
+    # stays one. Such a function often asks one question and leaves the rest to
+    # a larger function: with that spliced in, each caller in another module
+    # paid for a call to learn that there is nothing to do.
     if "@llvm.pcc.unwind." in ir_text:
         # A mark belongs to the call after it (pcc.backend.self_backend_unwind).
         return ir_text, False
@@ -205,9 +213,10 @@ def inline_module(
         return ir_text, False
 
     # Iterate call sites and inline where the callee is a candidate.
-    new_text = _inline_calls(ir_text, candidates)
+    kept = _calls_that_keep_importable(module) if keep_importable else {}
+    new_text = _inline_calls(ir_text, candidates, kept)
     if include_definitions:
-        new_text = _inline_multiblock_call_sites(new_text, candidates)
+        new_text = _inline_multiblock_call_sites(new_text, candidates, kept)
         new_text = _drop_acyclic_inlined_polls(new_text)
     else:
         new_text = _inline_multiblock_return_callers(new_text, candidates)
@@ -217,6 +226,36 @@ def inline_module(
     new_text, _ = simplify_module_text(new_text)
     new_text = _drop_dead_internal_callees(new_text, candidates)
     return new_text, True
+
+
+def _calls_that_keep_importable(module) -> dict[str, set[str]]:
+    """For each definition that another module can copy, the callees that
+    would end that: with one of them in it, it would name a private symbol
+    or be too large."""
+    private: set[str] = set()
+    for line in module.serialize().splitlines():
+        words = line.split(maxsplit=4)
+        if line.startswith("@") and len(words) > 2 and words[2] in ("internal", "private"):
+            private.add(words[0][1:])
+        elif line.startswith(("define internal ", "define private ")):
+            private.add(re.search(r"@([\w.$-]+)", line).group(1))
+    size: dict[str, int] = {}
+    symbols: dict[str, set[str]] = {}
+    for fn in module.functions:
+        body = "".join(block.serialize() for block in fn.blocks)
+        size[fn.name] = sum(len(block.instructions) for block in fn.blocks)
+        symbols[fn.name] = set(re.findall(r"@([\w.$-]+)", body))
+    kept: dict[str, set[str]] = {}
+    for name, named in symbols.items():
+        if name in private or size[name] > IMPORT_LIMIT or named & private:
+            continue
+        left = {
+            callee for callee in named
+            if callee in size and (symbols[callee] & private or size[name] + size[callee] > IMPORT_LIMIT)
+        }
+        if left:
+            kept[name] = left
+    return kept
 
 
 def _first_define_line(fn) -> str | None:
@@ -322,7 +361,7 @@ def _call_signature_matches(text: str, actuals_raw: list[str], info: dict) -> bo
     return actual_types == info["arg_types"]
 
 
-def _inline_calls(ir_text: str, candidates: dict[str, dict]) -> str:
+def _inline_calls(ir_text: str, candidates: dict[str, dict], kept: dict[str, set[str]]) -> str:
     chunks = _split_functions(ir_text)
     out: list[str] = []
     counter = 0
@@ -331,7 +370,9 @@ def _inline_calls(ir_text: str, candidates: dict[str, dict]) -> str:
         if not is_function:
             out.append(chunk)
             continue
-        rewritten, counter = _inline_calls_in_function(chunk, candidates, counter)
+        define = re.search(r"^\s*define\b[^@]*@([\w.$-]+)", chunk, re.M) if kept else None
+        left = kept.get(define.group(1), ()) if define is not None else ()
+        rewritten, counter = _inline_calls_in_function(chunk, candidates, counter, left)
         out.append(rewritten)
 
     return "".join(out)
@@ -341,6 +382,7 @@ def _inline_calls_in_function(
     fn_text: str,
     candidates: dict[str, dict],
     counter: int,
+    left=(),
 ) -> tuple[str, int]:
     lines = fn_text.splitlines(keepends=True)
     out: list[str] = []
@@ -356,7 +398,7 @@ def _inline_calls_in_function(
             out.append(stripped + "\n")
             continue
         selected_name = direct_call.group("callee")
-        if selected_name not in candidates:
+        if selected_name not in candidates or selected_name in left:
             out.append(stripped + "\n")
             continue
         inlined_any = False
@@ -436,7 +478,7 @@ def _inline_calls_in_function(
     return _apply_value_replacements("".join(out), value_replacements), counter
 
 
-def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict]) -> str:
+def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict], kept: dict[str, set[str]]) -> str:
     """Splice bounded, alloca-free callees at ordinary direct call sites.
 
     Keep immutable callee bodies so a traversal cannot recursively expand
@@ -492,7 +534,7 @@ def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict]) -> 
                     continue
                 name = direct.group("callee")
                 info = candidates.get(name)
-                if info is None or info["single_block"] or name == fn.name:
+                if info is None or info["single_block"] or name == fn.name or name in kept.get(fn.name, ()):
                     continue
                 call_info = _match_call_instruction(call.text.strip(), name, info["ret_void"])
                 if call_info is None or not _call_signature_matches(call.text, call_info["actuals_raw"], info):
