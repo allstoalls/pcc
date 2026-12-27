@@ -1885,6 +1885,15 @@ def sprintf(output, format) -> i64:
     return result
 
 
+@c_abi_typed_export("vsprintf", "i32", ("ptr", "ptr", "ptr"))
+def vsprintf(output, format, ap) -> i64:
+    # As for sprintf, the caller provides sufficient destination storage.
+    # The caller also owns and ends the va_list, as for vsnprintf/vfprintf.
+    result = _format_core(output, 9223372036854775807, null(), format, va_cursor(ap))
+    if result > 2147483647:
+        return -1
+    return result
+
 @c_abi_variadic_export("snprintf")
 def snprintf(output, capacity: i64, format) -> i64:
     cursor = va_start()

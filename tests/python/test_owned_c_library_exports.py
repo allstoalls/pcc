@@ -44,7 +44,7 @@ class BodyModel:
             "logical_shift_right_i64": lambda a, b: (a & ((1 << 64) - 1)) >> b,
             "f64_bits": lambda a: int.from_bytes(struct.pack("<d", a), "little"),
             "f64_signbit": lambda a: struct.pack("<d", a)[7] >> 7,
-            "va_start": lambda: self.args, "va_end": self.end,
+            "va_start": lambda: self.args, "va_end": self.end, "va_cursor": lambda ap: ap,
             "pcc_errno_set": self.set_errno,
             "target_sys_platform": lambda: self.bytes(b"linux\0"),
         }
@@ -200,6 +200,22 @@ def test_sprintf_body_empty_output_and_formatter_error_end_cursor():
     assert model.ended == 2
 
 
+def test_vsprintf_body_borrows_variadic_cursor_and_terminates_output():
+    model = BodyModel()
+    output = model.bytes(b"?" * 96)
+    text = model.bytes(b"owned\0")
+    fmt = model.bytes(b"%02d|%*.*s|%#x|%lld|%.2f|%%\0")
+    cursor = iter((3, -6, 3, text, 42, -(1 << 40), 1.25))
+    expected = b"03|own   |0x2a|-1099511627776|1.25|%"
+    assert model.ns["vsprintf"](output, fmt, cursor) == len(expected)
+    assert model.raw(output, len(expected) + 2) == expected + b"\0?"
+    assert list(cursor) == [] and model.ended == 0
+    assert model.ns["vsprintf"](output, model.bytes(b"\0"), iter(())) == 0
+    assert model.raw(output, 2) == b"\0" + expected[1:2]
+    assert model.ns["vsprintf"](output, 0, iter(())) == -1
+    assert model.ended == 0
+
+
 def test_missing_exports_have_exact_emitted_c_abi(tmp_path):
     memory = runtime_ir(MEMORY_SOURCE, tmp_path / "memory.ll").read_text()
     stdio = runtime_ir(STDIO_SOURCE, tmp_path / "stdio.ll").read_text()
@@ -208,6 +224,7 @@ def test_missing_exports_have_exact_emitted_c_abi(tmp_path):
         "getc": (stdio, "i32", ["ptr"]),
         "fgets": (stdio, "ptr", ["ptr", "i32", "ptr"]),
         "sprintf": (stdio, "i32", ["ptr", "ptr", "..."]),
+        "vsprintf": (stdio, "i32", ["ptr", "ptr", "ptr"]),
     }
     for symbol, (text, result, arguments) in signatures.items():
         match = re.search(r"^define\s+(?:external\s+)?" + result + r"\s+@\"?" + symbol + r"\"?\(([^\n]*)\)", text, re.M)
@@ -224,8 +241,18 @@ def test_missing_exports_execute_in_owned_c_program(tmp_path):
     output = tmp_path / "owned_c_library_exports"
     source.write_text(r'''
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <limits.h>
+static int call_vsprintf(char *buffer, const char *format, ...) {
+    va_list ap, copy;
+    va_start(ap, format);
+    va_copy(copy, ap);
+    int result = vsprintf(buffer, format, copy);
+    va_end(copy);
+    va_end(ap);
+    return result;
+}
 int main(int argc, char **argv) {
     char buffer[128] = "hello!";
     char line[5] = {'?', '?', '?', '?', '?'};
@@ -239,6 +266,13 @@ int main(int argc, char **argv) {
     if (count != 36 || strcmp(buffer, "03|own   |0x2a|-1099511627776|1.25|%")) return 4;
     count = sprintf(buffer, "%d%d%d%d%d%d%d%d|%.1f%.1f%.1f%.1f%.1f%.1f%.1f%.1f%.1f", 1, 2, 3, 4, 5, 6, 7, 8, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0);
     if (count != 36 || strcmp(buffer, "12345678|1.02.03.04.05.06.07.08.09.0")) return 5;
+    memset(buffer, '?', sizeof(buffer));
+    count = call_vsprintf(buffer, "%02d|%*.*s|%#x|%lld|%.2f|%%", 3, -6, 3, "owned", 42u, -1099511627776LL, 1.25);
+    if (count != 36 || strcmp(buffer, "03|own   |0x2a|-1099511627776|1.25|%") || buffer[count+1] != '?') return 16;
+    count = call_vsprintf(buffer, "%d%d%d%d%d%d%d%d|%.1f%.1f%.1f%.1f%.1f%.1f%.1f%.1f%.1f", 1, 2, 3, 4, 5, 6, 7, 8, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0);
+    if (count != 36 || strcmp(buffer, "12345678|1.02.03.04.05.06.07.08.09.0")) return 17;
+    buffer[1] = '?';
+    if (call_vsprintf(buffer, "") != 0 || buffer[0] || buffer[1] != '?') return 18;
     stream = fopen(argv[1], "wb");
     if (!stream || fwrite(bytes, 1, 5, stream) != 5 || fclose(stream)) return 6;
     stream = fopen(argv[1], "rb");
