@@ -1130,6 +1130,9 @@ def _encode_sse(mnemonic: str, operands: list, pc: int) -> EncodedInstruction:
     dst, src = operands
     scalar_ops = {
         "movdqu": (b"\xf3", 0x6F, 0x7F, 128),
+        "movups": (b"", 0x10, 0x11, 128),
+        # Between two registers this opcode is movhlps.
+        "movlps": (b"", 0x12, 0x13, 64),
         "movss": (b"\xf3", 0x10, 0x11, 32),
         "movsd": (b"\xf2", 0x10, 0x11, 64),
         "addss": (b"\xf3", 0x58, None, 32),
@@ -1167,6 +1170,8 @@ def _encode_sse(mnemonic: str, operands: list, pc: int) -> EncodedInstruction:
         dst_reg = _require_xmm(dst, owner=mnemonic)
         if not isinstance(src, (_Reg, _Mem)) or (isinstance(src, _Reg) and src.kind != "xmm"):
             raise X86EncodeError(f"{mnemonic} source must be XMM/memory")
+        if mnemonic == "movlps" and isinstance(src, _Reg):
+            raise X86EncodeError("movlps moves between a register and memory")
         if isinstance(src, _Mem) and (
             memory_width is None or src.width != memory_width
         ):
@@ -1417,7 +1422,7 @@ def _encode_instruction_uncached(
     if mnemonic in ("xchg", "xadd", "cmpxchg"):
         return _encode_xchg_like(mnemonic, operands, pc)
     if mnemonic in {
-        "movdqu", "movss", "movsd", "movd", "movq", "xorps", "xorpd",
+        "movdqu", "movups", "movlps", "movss", "movsd", "movd", "movq", "xorps", "xorpd",
         "addss", "addsd", "subss", "subsd", "mulss", "mulsd",
         "divss", "divsd", "sqrtss", "sqrtsd", "ucomiss", "ucomisd",
         "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si",

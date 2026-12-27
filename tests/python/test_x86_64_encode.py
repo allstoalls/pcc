@@ -276,6 +276,12 @@ _EMITTER_SHAPES = (
     "movq xmm10, r10",
     "movq r10, xmm10",
     "xorps xmm10, xmm11",
+    "xorps xmm0, xmm0",
+    "movups XMMWORD PTR [rbp - 24], xmm0",
+    "movups XMMWORD PTR [rbp - 1760], xmm9",
+    "movups xmm3, XMMWORD PTR [rsp + 300]",
+    "movlps QWORD PTR [rbp - 8], xmm0",
+    "movlps xmm1, QWORD PTR [r12]",
     "xorpd xmm10, xmm11",
     "addss xmm10, xmm11",
     "addsd xmm10, xmm11",
@@ -358,6 +364,8 @@ def test_owned_encoder_matches_system_assembler_per_emitted_shape(
         "add r10, 0x100000000",
         "movsd xmm10, DWORD PTR [r11]",
         "xorps xmm10, DWORD PTR [r11]",
+        "movlps xmm1, xmm2",
+        "movups QWORD PTR [rbp - 8], xmm0",
     ),
 )
 def test_owned_encoder_rejects_unowned_shapes(instruction: str) -> None:

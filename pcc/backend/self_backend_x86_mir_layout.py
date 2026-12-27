@@ -12,6 +12,7 @@ as long as one is left, so that most ways through need no jump.
 
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_CALL as CALL,
+    PARSED_INSTRUCTION_KIND_SYSCALL6 as SYSCALL,
     PARSED_INSTRUCTION_KIND_UNREACHABLE as UNREACHABLE,
 )
 from .self_backend_value_arena import CompilerInt4
@@ -37,6 +38,52 @@ def _calls_the_unlikely(kernel, block) -> bool:
         if callee in _COLD_CALLS or callee.startswith(_COLD_CALL_PREFIXES):
             return True
     return False
+
+
+# What a function calls to let go of what it holds and to name the place that an
+# error passed, and to raise one.
+_ENDING_CALLS = (
+    "py_recursion_leave", "py_decref", "pcc_gc_clear_root", "pcc_gc_release", "pcc_gc_release_known",
+    "py_current_exception", "py_tls_exc_swap_slot", "py_err_occurred", "py_clear_exception", "py_raise",
+    "py_exc_append_current_frame", "py_exc_append_frame_carets",
+)
+_ENDING_CALL_PREFIXES = ("py_cleanup_",)
+
+
+def ending_blocks(kernel, blocks) -> list[bool]:
+    """Which blocks have nothing ahead but the end of the function.
+
+    From there it runs none of the program's code but the finalizers of what
+    it lets go of. A pointer that is left in the frame can keep an object for
+    a collection in that time, and no longer: the frame is gone after it.
+    """
+    ending = [_calls_only_to_end(kernel, block) for block in blocks]
+    changed = True
+    while changed:
+        changed = False
+        for block in reversed(blocks):
+            if (ending[block.block_id]
+                    and not (all(ending[successor] for successor in block.successors)
+                             and all(ending[leave.target] for leave in block.exits))):
+                ending[block.block_id] = False
+                changed = True
+    return ending
+
+
+def _calls_only_to_end(kernel, block) -> bool:
+    for operation in block.instructions:
+        if operation.kind == SYSCALL:
+            return False
+        if operation.kind != CALL:
+            continue
+        metadata: CompilerInt4 = kernel.instruction_metadata_by_id(operation.instruction_id)
+        header: CompilerInt4 = kernel.call_header(metadata.second)
+        if header.third & 1:
+            return False
+        callee = kernel.call_texts[header.second]
+        if callee not in _ENDING_CALLS and not callee.startswith(_ENDING_CALL_PREFIXES):
+            return False
+    return True
 
 
 def ordered_blocks(kernel, blocks) -> list:

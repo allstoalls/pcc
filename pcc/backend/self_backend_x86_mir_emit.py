@@ -23,7 +23,8 @@ from .self_backend_aarch64_darwin_tail_calls import (
 )
 from .self_backend_call_flags import ZERO_WHILE_CLEAR
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
-from .self_backend_x86_mir_layout import ordered_blocks
+from .self_backend_x86_mir_clears import cleared_at_once
+from .self_backend_x86_mir_layout import ending_blocks, ordered_blocks
 
 
 class MIRUnsupported(Exception):
@@ -158,12 +159,15 @@ class Lowerer:
                         self.outgoing_area=max(self.outgoing_area,32,x64._align_to(8*len(operation.fixed_operands),16))
         # A stopped thread is scanned inside a call. Where none can follow in
         # this function, a dead pointer in a register or slot is never seen.
+        # Nor does it matter where only the end of the function follows.
         self.last_calls=[]
         self.calls_ahead=[]
+        ending=ending_blocks(self.kernel,mir.blocks)
         for block in mir.blocks:
             last=-1
-            for position,operation in enumerate(block.instructions):
-                if operation.kind in _SCANNED_OPERATIONS:last=position
+            if not ending[block.block_id]:
+                for position,operation in enumerate(block.instructions):
+                    if operation.kind in _SCANNED_OPERATIONS:last=position
             self.last_calls.append(last)
             self.calls_ahead.append(last>=0)
         changed=True
@@ -1297,7 +1301,7 @@ def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=N
                 emit_indexed_error_edge=lowerer.leave_by_edge,
                 _indexed_x86_routes=True,
             ))
-        lines=x64._thread_x86_jumps(x64._thread_x86_jumps(_without_unused_frame(lowerer,lines)))
+        lines=x64._thread_x86_jumps(x64._thread_x86_jumps(cleared_at_once(_without_unused_frame(lowerer,lines))))
         lines.append(plan.end_label+":")
         lines.append(f".size {x64._asm_symbol(func.name)}, .-{x64._asm_symbol(func.name)}")
         if mir.abi.windows:lines.append(".seh_endproc")

@@ -102,7 +102,7 @@ def test_every_inline_edge_branches_after_its_check(tmp_path, monkeypatch, tripl
             leaving = index + 2
             # The typed route also clears pointers that only the other way needs.
             while typed == "1" and (body[leaving].startswith("  mov ") and body[leaving].endswith(", 0")
-                                    or body[leaving].startswith("  xor ")):
+                                    or body[leaving].startswith(("  xor ", "  xorps ", "  movups ", "  movlps "))):
                 leaving += 1
             assert body[leaving].startswith("  jmp "), body[index:leaving + 1]
 
