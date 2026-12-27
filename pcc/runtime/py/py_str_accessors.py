@@ -88,6 +88,7 @@ from pcc.unsafe import (
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
+_codepoint_printable = extern("pcc_codepoint_printable", (c_int64,), c_int64)
 
 
 @c_abi_export("py_str_check")
@@ -2291,9 +2292,7 @@ def py_str_isidentifier(s) -> int:
 
 @c_abi_export("py_str_isprintable")
 def py_str_isprintable(s) -> int:
-    # ASCII scope: empty -> True; else every byte must be a printable ASCII
-    # char in [0x20, 0x7E]. Non-ASCII bytes count as non-printable. Matches
-    # CPython for ASCII-only input.
+    # Every character is one that repr() shows as it is; the empty text too.
     if ptr_is_null(s) != 0:
         return 0
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
@@ -2301,11 +2300,15 @@ def py_str_isprintable(s) -> int:
     i: int = 0
     while i < n:
         c: int = load_i8(data, i) & 0xFF
-        if c < 32:
-            return 0
-        if c > 126:
-            return 0
-        i = i + 1
+        if c < 128:
+            if c < 32 or c == 127:
+                return 0
+            i = i + 1
+        else:
+            packed: int = _utf8_decode_non_ascii(data, i, n)
+            if packed == 0 or _codepoint_printable(packed >> 3) == 0:
+                return 0
+            i = i + (packed & 7)
     return 1
 
 

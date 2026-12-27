@@ -4655,6 +4655,7 @@ define_global_i32_array(
 )
 
 
+@c_abi_export("pcc_codepoint_printable")
 def _repr_codepoint_printable(cp: int) -> int:
     """CPython's str.isprintable() for one code point (see the table above)."""
     table = global_addr("pcc_unicode_nonprintable_ranges")

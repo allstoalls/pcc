@@ -1,7 +1,7 @@
 """Unicode-aware str.isalpha and related predicates match CPython.
 
 Covers ``isalpha``, ``isalnum``, ``isdecimal``, ``isdigit``, ``isnumeric``,
-``isupper``, ``islower``, and ``istitle`` across every Unicode code point
+``isupper``, ``islower``, ``istitle`` and ``isprintable`` across every Unicode code point
 (0..0x10FFFF, including surrogates) as well as multi-character strings,
 empty strings, mixed cased/uncased edge cases, and ``bytes``/``bytearray``
 ASCII preservation.
@@ -156,7 +156,13 @@ for idx in range(len(cases)):
         s.isupper(),
         s.islower(),
         s.istitle(),
+        s.isprintable(),
     )
+
+for text in ("\x7f", "a\x7f", "\u00a0", "\u00ad", "\u0378", "\u200b", "\u2028", "\u3000", "\ue000", "\U0001f600", "\U000e0100", "\ud800", "a\n"):
+    print(ascii(text), text.isprintable(), repr(text) == "'" + text + "'")
+printable = [cp for cp in range(0x110000) if chr(cp).isprintable()]
+print(len(printable), sum([cp * (i % 7 + 1) for i, cp in enumerate(printable)]))
 
 # bytes and bytearray must remain ASCII-only.
 byte_cases = [
