@@ -370,6 +370,25 @@ def test_a_host_unit_keeps_its_compiles_in_this_process(bound_route, host_compil
     assert not s.native and not s.log.exists()
 
 
+def test_win64_callback_phase_observer_declares_its_host_owner(bound_route, request):
+    from tests.python import test_windows_direct_scalar_call_args as witness
+
+    s = bound_route
+    # The normal marker route must still reject an in-process phase observer.
+    profile = {"events": []}
+    with pytest.raises(pipeline.PyPipelineError, match="strict pcc1 route unsupported: profile"):
+        s.single("in.py", "out", profile=profile)
+    assert not s.host and not s.native
+    marks = witness.test_native_win64_home_space_and_rooted_callback.pytestmark
+    fixtures = [mark.args for mark in marks if mark.name == "usefixtures"]
+    assert fixtures == [("host_compiler",)]
+    # Resolve the real, per-test fixture declared by this witness only.
+    request.getfixturevalue(fixtures[0][0])
+    assert s.single("in.py", "out", profile=profile) == "host-recorder-only"
+    assert s.host[0][1]["profile"] is profile
+    assert not s.native
+
+
 @pytest.mark.parametrize("kind", ("profile", "object-container", "freestanding-unit", "multi"))
 def test_non_strict_retains_real_host_call_contract(bound_route, monkeypatch, kind):
     s = bound_route

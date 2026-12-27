@@ -729,13 +729,15 @@ def _require_callback_direct_compile(profile):
 
 
 @pytest.mark.integration
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64"))
 def test_native_win64_home_space_and_rooted_callback(tmp_path, explicit_owned_runtime, capfd):
     from pcc.backend.target_objects import encode_assembly_object
     from pcc.frontends.python.pipeline import compile_python
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
-    # This integration gate is native-only. An explicit target would select
+    # The mutable phase observer belongs to host pcc0, while the resulting
+    # executable must run natively. An explicit target would select
     # the text diagnostic path even when it equals the genuine host ABI.
     assert host_target_triple() == TARGET, "native callback requires the exact Win64 host triple"
 
