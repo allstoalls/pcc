@@ -34,25 +34,62 @@ extern int64_t pcc_gc_managed_pointer_index_enumerate(PyObject **out, int64_t ca
 
 static int32_t flags_of(PyObject *o) { return *(int32_t *)((char *)o + 12); }
 
-/* Occurrences of each probe object among the tracked objects walked now. */
-static int walk(PyObject **objects, int n, int *seen) {
-    int64_t small = pcc_allocator_object_cells_enumerate(NULL, 0, TRACKED);
-    int64_t large = pcc_gc_managed_pointer_index_enumerate(NULL, 0, TRACKED);
-    if (small < 0 || large < 0) return -1;
-    PyObject **found = malloc(sizeof(PyObject *) * (size_t)(small + large + 1));
-    if (!found) return -1;
-    if (pcc_allocator_object_cells_enumerate(found, small, TRACKED) != small) return -1;
-    if (pcc_gc_managed_pointer_index_enumerate(found + small, large, TRACKED) != large) return -1;
+/* Count and fill without changing table storage while holding the stop and
+ * the same table lock as the collector. Static storage avoids raw allocation
+ * or hash resize between the count and the fill. */
+extern void pcc_gc_default_table_lock(void);
+extern void pcc_gc_default_table_unlock(void);
+extern int64_t pcc_thread_world_stop_epoch_held(void);
+
+#define LIMIT 8192
+static PyObject *small_found[LIMIT + 1];
+static PyObject *large_found[LIMIT + 1];
+
+static int walk_stream(int64_t (*enumerate)(PyObject **, int64_t, int64_t),
+                       PyObject **found, const uintptr_t *objects, int n, int *seen,
+                       PyObject *canary) {
+    int64_t count = enumerate(NULL, 0, TRACKED);
+    if (count < 0 || count > LIMIT) return -1;
+    found[count] = canary;
+    if (enumerate(found, count, TRACKED) != count || found[count] != canary) return -2;
+    PyObject *short_fill[2] = {canary, canary};
+    if (enumerate(short_fill, 1, TRACKED) != count || short_fill[1] != canary) return -3;
+    if (count > 0 && short_fill[0] != found[0]) return -4;
+    if (count == 0 && short_fill[0] != canary) return -5;
     for (int i = 0; i < n; i++) seen[i] = 0;
-    for (int64_t k = 0; k < small + large; k++) {
-        if ((flags_of(found[k]) & TRACKED) == 0) return -2;
-        for (int i = 0; i < n; i++) if (found[k] == objects[i]) seen[i]++;
+    for (int64_t k = 0; k < count; k++) {
+        if ((flags_of(found[k]) & TRACKED) == 0) return -6;
+        for (int i = 0; i < n; i++) if ((uintptr_t)found[k] == objects[i]) seen[i]++;
+        found[k] = NULL;
     }
-    free(found);
+    found[count] = NULL;
     return 0;
 }
 
+static int walk(const uintptr_t *objects, int n, int *seen, int *small_seen,
+                int *large_seen, PyObject *canary) {
+    if (pcc_stop_the_world() != 0) return -7;
+    pcc_gc_default_table_lock();
+    int64_t epoch = pcc_thread_world_stop_epoch_held();
+    int status = -8;
+    if (epoch >= 0 && pcc_thread_owns_stopped_world()) {
+        status = walk_stream(pcc_allocator_object_cells_enumerate,
+                             small_found, objects, n, small_seen, canary);
+        if (status == 0)
+            status = walk_stream(pcc_gc_managed_pointer_index_enumerate,
+                                 large_found, objects, n, large_seen, canary);
+        if (status == 0)
+            for (int i = 0; i < n; i++) seen[i] = small_seen[i] + large_seen[i];
+        if (pcc_thread_world_stop_epoch_held() != epoch) status = -9;
+    }
+    pcc_gc_default_table_unlock();
+    if (pcc_resume_world() != 0) return -10;
+    return status;
+}
+
 int main(void) {
+    py_gc_init();
+    py_gc_disable();
     PyObject *list = py_list_new(0);
     PyObject *dict = py_dict_new();
     PyObject *small = py_tuple_new(3);
@@ -67,8 +104,10 @@ int main(void) {
     py_gc_track(small);
     py_gc_untrack(small);
     PyObject *objects[5] = {list, dict, small, big, text};
-    int seen[5];
-    int status = walk(objects, 5, seen);
+    uintptr_t identities[5];
+    for (int i = 0; i < 5; i++) identities[i] = (uintptr_t)objects[i];
+    int seen[5], small_seen[5], large_seen[5];
+    int status = walk(identities, 5, seen, small_seen, large_seen, text);
     if (status != 0) return 10 - status;
     /* Exactly the flagged objects, each once. Large objects are walked from
      * GC0's managed pointer set; tracing collectors index every object in
@@ -77,11 +116,14 @@ int main(void) {
         int flagged = (flags_of(objects[i]) & TRACKED) != 0;
         if (seen[i] != flagged) return 20 + i;
     }
+    if (small_seen[0] != 1 || small_seen[1] != 1 || small_seen[2] != 0 ||
+        small_seen[3] != 0 || large_seen[0] != 0 || large_seen[1] != 0 ||
+        large_seen[2] != 0 || large_seen[3] != 1) return 26;
     int big_seen = seen[3];
     printf("%d %d %d %d", seen[0], seen[1], seen[2], big_seen);
     /* A dead object leaves the walk with its cell. */
     py_decref(dict);
-    status = walk(objects, 2, seen);
+    status = walk(identities, 2, seen, small_seen, large_seen, text);
     if (status != 0) return 30 - status;
     if (seen[1] != 0) return 33;
     printf(" %d\n", seen[0]);
@@ -89,6 +131,7 @@ int main(void) {
     py_decref(small);
     py_decref(big);
     py_decref(text);
+    py_gc_enable();
     return 0;
 }
 """
