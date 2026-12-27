@@ -25,7 +25,14 @@ def test_direct_worker_promotes_memory_before_pco_emission(
     else:
         value = 41
     return value + 1
+def choose_loop(flag):
+    value = 40
+    for k in range(2):
+        if flag:
+            value += k
+    return value + 1
 print(choose(True), choose(False))
+print(choose_loop(False), choose_loop(True))
 ''')
     for key in (
         "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
@@ -61,8 +68,9 @@ print(choose(True), choose(False))
     monkeypatch.setattr(ir.Module, "direct_indexed_module", capture_frontend)
 
     def capture(module, **kwargs):
-        counts = {"alloca": 0, "load": 0, "store": 0, "phi": 0}
+        functions = {}
         for function in module.functions:
+            counts = {"alloca": 0, "load": 0, "store": 0, "phi": 0}
             kernel = get_indexed_function_kernel(function)
             for block_id in range(len(kernel.block_names)):
                 block = kernel.block_fact(block_id)
@@ -73,7 +81,8 @@ print(choose(True), choose(False))
                     ]
                     if kind in counts:
                         counts[kind] += 1
-        observed.append(counts)
+            functions[function.name] = counts
+        observed.append(functions)
         return original(module, **kwargs)
 
     monkeypatch.setattr(emitter, emit_name, capture)
@@ -101,9 +110,12 @@ print(choose(True), choose(False))
             assert pco.read_bytes() == (tmp_path / "default" / pco.name).read_bytes()
             rows = [json.loads(line) for line in telemetry.read_text().splitlines()]
             assert rows[1]["representation"] == "indexed"
-            assert any(row["event"] == "decision" and row["module"] == "probe"
-                       and row["pass"] == "mem2reg" and row["decision"] == "promoted"
-                       for row in rows)
+            promoted = [row for row in rows if row["event"] == "decision"
+                        and row["module"] == "probe" and row["pass"] == "mem2reg"
+                        and row["decision"] == "promoted"]
+            assert any(row["function"] == "user_probe_choose" for row in promoted)
+            assert any(row["function"] == "user_probe_choose_loop"
+                       and row["estimated_phi_operands"] > 0 for row in promoted)
         binary = output / ("program.exe" if "windows" in target else "program")
         if "linux" in target:
             from pcc.backend.owned_elf_link import link_inputs
@@ -120,14 +132,21 @@ print(choose(True), choose(False))
             ))
             binary.chmod(0o755)
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10)
-        assert (ran.returncode, ran.stdout) == (0, "41 42\n"), (
+        assert (ran.returncode, ran.stdout) == (0, "41 42\n41 42\n"), (
             mode, ran.stdout, ran.stderr)
     before, after, traced = observed
     assert traced == after
-    assert after["alloca"] < before["alloca"], observed
-    assert after["load"] < before["load"], observed
-    assert after["store"] < before["store"], observed
-    assert after["phi"] > before["phi"], observed
+    for name in ("user_probe_choose", "user_probe_choose_loop"):
+        for kind in ("alloca", "load", "store"):
+            assert after[name][kind] < before[name][kind], observed
+    # The frontend now joins the unescaped branch value itself, even with
+    # the owned optimizer off. Keep that witness, and use the loop-carried
+    # value to require a genuinely new phi from indexed promotion.
+    branch = "user_probe_choose"
+    loop = "user_probe_choose_loop"
+    assert before[branch]["phi"] > 0, observed
+    assert after[branch]["phi"] == before[branch]["phi"], observed
+    assert after[loop]["phi"] > before[loop]["phi"], observed
     print("direct emitter input:", before, "->", after)
 
 
