@@ -1883,7 +1883,7 @@ class CompareMembershipLoweringMixin:
                 # A display of constants is only searched: no set is built
                 # for a small int or a str.
                 status = self.builder.call(
-                    self.runtime["py_static_set_contains"], [*table, lhs],
+                    self.runtime["py_static_set_contains"], [table[0], table[1], lhs],
                     name=self._fresh("static.contains"),
                 )
                 self._emit_post_call_err_check(
