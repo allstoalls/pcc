@@ -65,7 +65,7 @@ def test_the_proof_checks_with_the_translation():
     (CLASS, "_field_store_alone", "    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):\n        return 0\n", ""),
     (CLASS, "_field_store_alone", "tag < PY_TYPE_USER_CLASS_START or ", ""),
     (CLASS, "pcc_class_attr_store_alone", " or ptr_is_null(_instance_fields_dict(inst, cls)) == 0", ""),
-    (CLASS, "pcc_class_attr_store_alone", "(load_i32(entry, 76) & 2) == 0 or ", ""),
+    (CLASS, "pcc_class_attr_store_alone", "site, 2)", "site, 0)"),
     # The mark would say more than what was asked.
     (CLASS, "pcc_class_attr_res_note_store", "_class_may_hook_stores(cls) == 0 and ", ""),
     (CLASS, "pcc_class_attr_res_note_store", " and _instance_exc_member(cls, name) == 0", ""),

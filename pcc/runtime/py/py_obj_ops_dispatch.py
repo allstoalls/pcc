@@ -6301,7 +6301,8 @@ pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr
 pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_class_attr_res_note_class_read = extern("pcc_class_attr_res_note_class_read", (c_ptr, c_ptr), c_void)
 pcc_class_attr_res_note_missing = extern("pcc_class_attr_res_note_missing", (c_ptr, c_ptr), c_void)
-pcc_class_attr_store_alone = extern("pcc_class_attr_store_alone", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_class_attr_load_at = extern("pcc_class_attr_load_at", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_attr_store_alone = extern("pcc_class_attr_store_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_class_attr_res_note_store = extern("pcc_class_attr_res_note_store", (c_ptr, c_ptr), c_void)
 
 
@@ -6617,7 +6618,14 @@ def _getattr_missing(o, name, fallback):
 
 @c_abi_export("py_obj_getattr")
 def py_obj_getattr(o, name):
-    result = pcc_class_attr_load_alone(o, name, null(), null())
+    return pcc_obj_getattr_by_record(o, name, null())
+
+
+@c_abi_export("pcc_obj_getattr_by_record")
+def pcc_obj_getattr_by_record(o, name, site):
+    """`o.name` for py_obj_getattr_at (py_class.py), whose site has another
+    record, or for no site."""
+    result = pcc_class_attr_load_at(o, name, null(), null(), site)
     if ptr_is_null(result) == 0:
         return result
     result = _py_obj_getattr_impl(o, name, null())
@@ -7877,7 +7885,13 @@ def py_obj_generic_delattr(o, name) -> int:
 
 @c_abi_export("py_obj_setattr")
 def py_obj_setattr(o, name, v) -> int:
-    if pcc_class_attr_store_alone(o, name, v) != 0:
+    return pcc_obj_setattr_by_record(o, name, v, null())
+
+
+@c_abi_export("pcc_obj_setattr_by_record")
+def pcc_obj_setattr_by_record(o, name, v, site) -> int:
+    """`o.name = v` for py_obj_setattr_at (py_class.py), or for no site."""
+    if pcc_class_attr_store_alone(o, name, v, site) != 0:
         return 0
     if ptr_is_null(o) != 0:
         return _raise_attribute_status(o, name)

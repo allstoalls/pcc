@@ -258,9 +258,9 @@ py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 _attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
-pcc_class_has_native_entry_alone = extern("pcc_class_has_native_entry_alone", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_class_has_native_entry_alone = extern("pcc_class_has_native_entry_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
-pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_attr_load_at = extern("pcc_class_attr_load_at", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 _no_getattribute_known = extern("pcc_class_no_getattribute_known", (c_ptr,), c_int64)
 _attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
 _str_member_call_direct = extern("pcc_str_member_call_direct", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
@@ -2986,6 +2986,11 @@ def py_instance_method_call_direct(inst, name, full_args):
 
 @c_abi_export("py_obj_load_method")
 def py_obj_load_method(obj, name, out_self):
+    return pcc_obj_load_method_by_record(obj, name, out_self, null())
+
+
+@c_abi_export("pcc_obj_load_method_by_record")
+def pcc_obj_load_method_by_record(obj, name, out_self, site):
     """`obj.name` for an immediate positional call, without a bound object.
 
     When the cached resolution proves `name` is a plain class function that
@@ -2994,9 +2999,10 @@ def py_obj_load_method(obj, name, out_self):
     what the bound method would do.  Otherwise `*out_self` stays NULL and the
     ordinary attribute is returned.  Resolution happens here, before the
     caller evaluates arguments, exactly like the attribute load it replaces.
+    `site`: that of py_obj_load_method_at (py_class.py), or NULL.
     """
     store_ptr(out_self, 0, null())
-    loaded = pcc_class_attr_load_alone(obj, name, out_self, null())
+    loaded = pcc_class_attr_load_at(obj, name, out_self, null(), site)
     if ptr_is_null(loaded) == 0:
         return loaded
     if _ptr_is_instance(obj):
@@ -3020,6 +3026,11 @@ def py_obj_load_method(obj, name, out_self):
 
 @c_abi_export("py_obj_method_has_native_entry")
 def py_obj_method_has_native_entry(obj, name, entry) -> int:
+    return pcc_obj_method_has_native_entry_by_record(obj, name, entry, null())
+
+
+@c_abi_export("pcc_obj_method_has_native_entry_by_record")
+def pcc_obj_method_has_native_entry_by_record(obj, name, entry, site) -> int:
     """1 if `obj.name` is a plain method whose native entry is `entry`.
 
     A caller that expects one class's method asks this about the receiver it
@@ -3028,7 +3039,7 @@ def py_obj_method_has_native_entry(obj, name, entry) -> int:
     user code. An outcome not recorded yet answers 0: the caller's ordinary
     call then resolves and records it.
     """
-    alone: int = pcc_class_has_native_entry_alone(obj, name, entry)
+    alone: int = pcc_class_has_native_entry_alone(obj, name, entry, site)
     if alone >= 0:
         return alone
     if not _ptr_is_instance(obj):

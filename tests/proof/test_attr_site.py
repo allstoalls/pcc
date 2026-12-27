@@ -1,0 +1,140 @@
+"""A place of a program that names an attribute answers from its own record as from the table: the runtime and the compiler against the proof."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from pcc.proof import attr_site_source, extract_attr_site
+from pcc.proof.session import CheckError, Session
+from pcc.proof.ways import RUNTIME, Unsupported
+
+PROOF = Path(attr_site_source.__file__).parent
+FILES = (extract_attr_site.SOURCE, extract_attr_site.CONSTANTS, extract_attr_site.READER, extract_attr_site.MAKER)
+CLASSES = extract_attr_site.SOURCE
+
+
+def changed(text, function, old, new):
+    start = text.index(f"def {function}(")
+    end = text.index("\n\n\n", start)
+    body = text[start:end]
+    assert body.count(old) == 1, body.count(old)
+    return text[:start] + body.replace(old, new) + text[end:]
+
+
+def runtime_with(folder, name, function, old, new):
+    for other in set(FILES) - {name}:
+        (folder / other).symlink_to(Path(RUNTIME) / other)
+    (folder / name).write_text(changed((Path(RUNTIME) / name).read_text("utf-8"), function, old, new), "utf-8")
+    return str(folder)
+
+
+def compiler_with(folder, name, function, old, new):
+    for other in (extract_attr_site.COMPILER, extract_attr_site.NAMES):
+        (folder / other).parent.mkdir(parents=True, exist_ok=True)
+        text = (Path(extract_attr_site.PACKAGE) / other).read_text("utf-8")
+        (folder / other).write_text(changed(text, function, old, new) if other == name else text, "utf-8")
+    return str(folder)
+
+
+def checked_with(source):
+    session = Session()
+    session._check_source("<attr_site_source>", "pcc.proof.attr_site_source", source)
+    session._check_source(str(PROOF / "attr_site.py"), "pcc.proof.attr_site", (PROOF / "attr_site.py").read_text("utf-8"))
+
+
+def test_the_translation_is_that_of_the_source():
+    assert (PROOF / "attr_site_source.py").read_text("utf-8") == extract_attr_site.translate(), (
+        "run python -m pcc.proof.extract_attr_site > pcc/proof/attr_site_source.py and repair the proof"
+    )
+
+
+#: The theorems as they are to be read, so a weaker one fails here.
+CLAIMS = '''
+from pcc.proof.attr_load import decided
+from pcc.proof.attr_load_source import Field, FieldValue, Function, Kind, Lacks, Method, Own, from_record
+from pcc.proof.attr_site import (
+    At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, epoch_of, field_answers, method_answers, of_found, of_table,
+    run, site_answers,
+)
+from pcc.proof.attr_site_source import a_call_has_its_own_bytes, field_at, method_at, nobody_else_writes, the_head_has_what_a_lookup_reads
+from pcc.proof.prelude import And, Both, Eq, Refl
+from pcc.proof.runtime import Bool, Fn, Nat
+
+
+def a_record_of_now(
+    said: Fn[Nat, Fn[Nat, Fn[Nat, Bool]]], epoch: Nat, moves: list[Move], true: Eq[of_table(said, At(epoch, Zeroes()), moves), True],
+    cls: Nat, found: Found, now: Eq[of_found(said, cls, epoch_of(run(At(epoch, Zeroes()), moves)), found), True],
+) -> Eq[of_found(said, cls, epoch_of(run(At(epoch, Zeroes()), moves)), answer(run(At(epoch, Zeroes()), moves), cls, found)), True]:
+    return site_answers(said, epoch, moves, true, cls, found, now)
+
+
+def a_field(known: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, yes: Eq[decided(field_at(known, kind, bound, counted)), True]) -> Eq[
+    field_at(known, kind, bound, counted), from_record(True, True, True, kind, bound, counted, own, False, False, False)
+]:
+    return field_answers(known, kind, bound, counted, own, yes)
+
+
+def a_method(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bool, yes: Eq[decided(method_at(known, kind, bare, counted)), True]) -> Eq[
+    method_at(known, kind, bare, counted), from_record(True, True, True, kind, bound, counted, Lacks(), True, False, False)
+]:
+    return method_answers(known, kind, bound, bare, counted, yes)
+
+
+def the_runtime() -> And[Eq[a_call_has_its_own_bytes(), True], And[Eq[the_head_has_what_a_lookup_reads(), True], Eq[nobody_else_writes(), True]]]:
+    return as_modelled()
+
+
+def they_answer() -> And[
+    And[Eq[field_at(True, Field(), True, True), FieldValue()], Eq[method_at(True, Method(), True, True), Function()]],
+    And[
+        # The place keeps the record of the last class that the table had one for, until a class changes.
+        Eq[answer(run(At(1, Zeroes()), [Call(5, Record(7)), Call(6, Nothing())]), 5, Nothing()), Record(7)],
+        And[
+            Eq[answer(run(At(1, Zeroes()), [Call(5, Record(7)), Call(6, Record(8))]), 5, Nothing()), Nothing()],
+            Eq[answer(run(At(1, Zeroes()), [Call(5, Record(7)), Change(2)]), 5, Nothing()), Nothing()],
+        ],
+    ],
+]:
+    return Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl())))
+'''
+
+
+def test_the_theorems_say_that_a_place_has_a_record_of_now():
+    Session()._check_source("<claims>", "claims", CLAIMS)
+
+
+@pytest.mark.parametrize(("function", "old", "new"), [
+    # The record of another class, and one that a change of a class has ended.
+    ("_attr_res_at", " and ptr_eq(load_ptr(site, 0), cls) != 0", ""),
+    ("_attr_res_at", " and load_i32(site, 8) == _class_attr_cache_epoch()", ""),
+    # A record that does not say yet that nothing comes before it.
+    ("_attr_res_at", " or (load_i32(entry, 36) & asked) != asked", ""),
+    ("_site_knows", "    if ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)) == 0:\n        return 0\n", ""),
+    ("_site_knows", "return 1 if load_i32(site, 8) == _class_attr_cache_epoch() else 0", "return 1"),
+    # A word at the same offset of an object that is no instance.
+    ("_site_knows", "tag >= PY_TYPE_CEXT_TAG_BASE", "tag < 0"),
+    # The record of a method where a field is read, and a value without a reference of its own.
+    ("py_obj_getattr_at", " and load_i32(site, 12) == _ATTR_RES_FIELD", ""),
+    ("py_obj_getattr_at", "pcc_gc_retain_alone(field) != 0", "tag != 0"),
+    # The instance's own function of the name comes first.
+    ("py_obj_load_method_at", "ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", "ptr_is_null(o) == 0"),
+    ("py_obj_method_has_native_entry_at", "\n                and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", ""),
+    ("py_obj_method_has_native_entry_at", " and ptr_is_null(load_ptr(method, 80)) != 0", ""),
+    # A dict has the fields of the instance.
+    ("py_obj_setattr_at", " and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", ""),
+])
+def test_another_runtime_does_not_check(tmp_path, function, old, new):
+    with pytest.raises((CheckError, Unsupported)):
+        checked_with(extract_attr_site.translate(runtime_with(tmp_path, CLASSES, function, old, new)))
+
+
+@pytest.mark.parametrize(("name", "function", "old", "new"), [
+    # Two calls with the same bytes, a name that is not always the same, and bytes for another entry.
+    (extract_attr_site.COMPILER, "_new_call_site", "module._call_sites = index + 1", "module._call_sites = index"),
+    (extract_attr_site.COMPILER, "_irbuilder_call_from_args_list", " and _is_constant_operand(args_list[1])", ""),
+])
+def test_another_compiler_does_not_check(tmp_path, name, function, old, new):
+    with pytest.raises((CheckError, Unsupported)):
+        checked_with(extract_attr_site.translate(package=compiler_with(tmp_path, name, function, old, new)))

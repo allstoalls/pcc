@@ -283,6 +283,12 @@ pcc_gc_pointer_is_managed = extern(
 pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_obj_getattr_by_record = extern("pcc_obj_getattr_by_record", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_obj_load_method_by_record = extern("pcc_obj_load_method_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_obj_method_has_native_entry_by_record = extern(
+    "pcc_obj_method_has_native_entry_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
+)
+pcc_obj_setattr_by_record = extern("pcc_obj_setattr_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
 pcc_capi_held_value = extern("pcc_capi_held_value", (c_ptr, c_int64), c_ptr)
@@ -1785,15 +1791,22 @@ def py_bound_method_self(bound):
 # The shared class epoch retires every entry on class mutation, relocation or
 # deallocation, and the name is copied into the entry so a hit never reads a
 # caller buffer or a freed class-owned spelling.
-#   +0 class  +8 epoch  +12 kind  +16 payload  +24 name bytes, filled with NUL
-#   +64 the hash of a str with this name  +72 the length of the name
-#   +76 1 when a lookup has asked everything that comes before this record:
+#   +0 class  +8 epoch  +12 kind  +16 payload
+#   +24 the hash of a str with this name  +32 the length of the name
+#   +36 1 when a lookup has asked everything that comes before this record:
 #       no builtin or exception member and no `__getattribute__`; 2 when a store
 #       has asked it; 4 when a getattr with a default gave the default
+#   +40 name bytes, filled with NUL
+#
+# A site is a place of a compiled program that names an attribute, with as many
+# zero bytes of its module as a record has before the name. It keeps the head
+# of the record that answered there last. One site has one name and one use, so
+# its class and its epoch tell whether it answers.
 define_thread_local_ptr_null("py_attr_resolution_table")
 _ATTR_RES_ENTRIES = 16384
 _ATTR_RES_ENTRY_SIZE = 80
 _ATTR_RES_NAME_MAX = 39
+_ATTR_RES_HEAD_SIZE = 40
 _ATTR_RES_FIELD = 1
 _ATTR_RES_METHOD = 2
 
@@ -1867,15 +1880,15 @@ def _attr_res_find_any(cls, name):
     # Eight bytes per test while the record's name has them, then its last
     # bytes with the terminator. A name that ends earlier differs in the word
     # where it ends.
-    length: int = load_i32(entry, 72)
+    length: int = load_i32(entry, 32)
     offset: int = 0
     while offset <= length:
         if ((ptr_to_int(name) + offset) & 4095) > 4088:
             # The word would reach past the name into the next page.
-            if _strs_eq(ptr_add(entry, 24), name) == 0:
+            if _strs_eq(ptr_add(entry, 40), name) == 0:
                 return null()
             return entry
-        ours: i64 = i64(load_i64(entry, 24 + offset))
+        ours: i64 = i64(load_i64(entry, 40 + offset))
         theirs: i64 = i64(load_i64(name, offset))
         if length - offset < 8:
             wanted: i64 = i64(logical_shift_right_i64(-1, (7 - (length - offset)) * 8))
@@ -1886,6 +1899,22 @@ def _attr_res_find_any(cls, name):
             return null()
         offset = offset + 8
     return null()
+
+
+def _attr_res_at(cls, name, site, asked: int):
+    """The live record of (cls, name) that has the bits `asked`, from the site,
+    or from the table, and then the site has it as well."""
+    if ptr_is_null(site) == 0 and ptr_eq(load_ptr(site, 0), cls) != 0 and load_i32(site, 8) == _class_attr_cache_epoch():
+        return site
+    entry = _attr_res_find_any(cls, name)
+    if ptr_is_null(entry) != 0 or (load_i32(entry, 36) & asked) != asked:
+        return null()
+    if ptr_is_null(site) == 0:
+        offset: int = 0
+        while offset < _ATTR_RES_HEAD_SIZE:
+            store_i64(site, offset, load_i64(entry, offset))
+            offset = offset + 8
+    return entry
 
 
 # `__getattribute__` absence, keyed by the class alone.  Every instance
@@ -1945,18 +1974,18 @@ def _attr_res_store(cls, name, kind: int, payload: int, epoch: int) -> None:
     store_ptr(entry, 0, cls)
     store_i32(entry, 8, epoch)
     store_i64(entry, 16, payload)
-    memset(ptr_add(entry, 24), 0, _ATTR_RES_NAME_MAX + 1)
+    memset(ptr_add(entry, 40), 0, _ATTR_RES_NAME_MAX + 1)
     name_hash: int = -3750763034362895579  # as pcc_dict_get_name_bytes
     i: int = 0
     while i < length:
-        store_i8(entry, 24 + i, load_i8(name, i))
+        store_i8(entry, 40 + i, load_i8(name, i))
         name_hash = (name_hash ^ (load_i8(name, i) & 255)) * 1099511628211
         i = i + 1
     if name_hash == -1:
         name_hash = -2
-    store_i64(entry, 64, name_hash)
-    store_i32(entry, 72, length)
-    store_i32(entry, 76, 0)
+    store_i64(entry, 24, name_hash)
+    store_i32(entry, 32, length)
+    store_i32(entry, 36, 0)
     store_i32(entry, 12, kind)
 
 
@@ -1968,7 +1997,7 @@ def _attr_res_note_asked(cls, name, epoch: int) -> None:
         return
     entry = _attr_res_find_any(cls, name)
     if ptr_is_null(entry) == 0 and load_i32(entry, 8) == epoch:
-        store_i32(entry, 76, load_i32(entry, 76) | 1)
+        store_i32(entry, 36, load_i32(entry, 36) | 1)
 
 
 @c_abi_export("pcc_class_attr_res_note_store")
@@ -1983,7 +2012,7 @@ def pcc_class_attr_res_note_store(cls, name) -> None:
     if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _ATTR_RES_FIELD:
         return
     if _class_may_hook_stores(cls) == 0 and _instance_exc_member(cls, name) == 0:
-        store_i32(entry, 76, load_i32(entry, 76) | 2)
+        store_i32(entry, 36, load_i32(entry, 36) | 2)
 
 
 @c_abi_export("pcc_class_attr_res_note_missing")
@@ -2001,7 +2030,7 @@ def pcc_class_attr_res_note_missing(o, name) -> None:
     else:
         return
     if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_ABSENT:
-        store_i32(entry, 76, load_i32(entry, 76) | 4)
+        store_i32(entry, 36, load_i32(entry, 36) | 4)
 
 
 @c_abi_export("pcc_class_attr_res_note_class_read")
@@ -2012,15 +2041,15 @@ def pcc_class_attr_res_note_class_read(cls, name) -> None:
         return
     entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
     if ptr_is_null(entry) == 0:
-        store_i32(entry, 76, load_i32(entry, 76) | 1)
+        store_i32(entry, 36, load_i32(entry, 36) | 1)
 
 
-def _class_read_alone(cls, name, fallback):
-    """`_attr_load_alone` for the attribute of a class object."""
-    entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
+def _class_read_alone(cls, name, fallback, site):
+    """`_attr_load_at` for the attribute of a class object."""
+    entry = _attr_res_at(ptr_add(cls, _CLASS_OBJECT_KEY), name, site, 1 if ptr_is_null(fallback) != 0 else 0)
     if ptr_is_null(entry) != 0:
         return null()
-    asked: int = load_i32(entry, 76)
+    asked: int = load_i32(entry, 36)
     if load_i32(entry, 12) == _ATTR_RES_ABSENT:
         if (asked & 4) == 0 or ptr_is_null(fallback) != 0:
             return null()
@@ -2033,10 +2062,16 @@ def _class_read_alone(cls, name, fallback):
 
 
 @c_abi_export("pcc_class_attr_load_alone")
-def _attr_load_alone(inst, name, out_self, fallback):
+def pcc_class_attr_load_alone(inst, name, out_self, fallback):
+    return _attr_load_at(inst, name, out_self, fallback, null())
+
+
+@c_abi_export("pcc_class_attr_load_at")
+def _attr_load_at(inst, name, out_self, fallback, site):
     """`inst.name` (a new reference) from the resolution record of its class,
     while the process has one thread; NULL when the ordinary lookup has to
-    decide, and then nothing has happened.
+    decide, and then nothing has happened. `site`: the place that asks, or
+    NULL; a site has no default.
 
     Only a field that is bound, a name that the instance's own dict has, a
     plain value of the class, with `out_self` a plain method: it is the
@@ -2047,12 +2082,12 @@ def _attr_load_alone(inst, name, out_self, fallback):
         return null()
     tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_CLASS:
-        return _class_read_alone(inst, name, fallback)
+        return _class_read_alone(inst, name, fallback, site)
     if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return null()
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
-    entry = _attr_res_find_any(cls, name)
-    if ptr_is_null(entry) != 0 or (load_i32(entry, 76) & 1) == 0:
+    entry = _attr_res_at(cls, name, site, 1)
+    if ptr_is_null(entry) != 0:
         return null()
     kind: int = load_i32(entry, 12)
     if kind == _ATTR_RES_FIELD:
@@ -2066,13 +2101,13 @@ def _attr_load_alone(inst, name, out_self, fallback):
     own = _instance_dict_of(inst, cls)
     if ptr_is_null(own) == 0:
         value_slot = stack_alloc(C_POINTER_SIZE)
-        found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
+        found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 32), load_i64(entry, 24), value_slot)
         if found > 0:
             return load_ptr(value_slot, 0)
         if found != 0:
             return null()
     if kind == _ATTR_RES_ABSENT:
-        if (load_i32(entry, 76) & 4) == 0 or ptr_is_null(fallback) != 0:
+        if (load_i32(entry, 36) & 4) == 0 or ptr_is_null(fallback) != 0:
             return null()
         py_incref(fallback)
         return fallback
@@ -2090,7 +2125,7 @@ def _attr_load_alone(inst, name, out_self, fallback):
 
 
 @c_abi_export("pcc_class_has_native_entry_alone")
-def pcc_class_has_native_entry_alone(obj, name, entry) -> int:
+def pcc_class_has_native_entry_alone(obj, name, entry, site) -> int:
     """`py_obj_method_has_native_entry` while the process has one thread, or -1
     when that has to decide. pcc/proof/lone_field.py."""
     if pcc_gc_counts_alone() == 0 or ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
@@ -2099,8 +2134,8 @@ def pcc_class_has_native_entry_alone(obj, name, entry) -> int:
     if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return -1
     cls = load_ptr(obj, PYINSTANCEOBJECT_CLS_OFFSET)
-    record = _attr_res_find(cls, name, _ATTR_RES_METHOD)
-    if ptr_is_null(record) != 0:
+    record = _attr_res_at(cls, name, site, 0)
+    if ptr_is_null(record) != 0 or load_i32(record, 12) != _ATTR_RES_METHOD:
         return 0
     func = load_ptr(record, 16)
     # Offsets 56 and 80 are the native entry and a bound function's receiver.
@@ -2111,14 +2146,14 @@ def pcc_class_has_native_entry_alone(obj, name, entry) -> int:
         return 1
     value_slot = stack_alloc(C_POINTER_SIZE)
     # The instance's own dict answers before a class function does.
-    found: int = pcc_dict_name_value_alone(own, name, load_i32(record, 72), load_i64(record, 64), value_slot)
+    found: int = pcc_dict_name_value_alone(own, name, load_i32(record, 32), load_i64(record, 24), value_slot)
     if found > 0:
         py_decref(load_ptr(value_slot, 0))
     return 1 if found == 0 else 0
 
 
 @c_abi_export("pcc_class_attr_store_alone")
-def pcc_class_attr_store_alone(inst, name, value) -> int:
+def pcc_class_attr_store_alone(inst, name, value, site) -> int:
     """`inst.name = value` from the resolution record of its class, while the
     process has one thread: 1 when a field of the instance has the value, 0
     when the ordinary store has to decide, and then nothing has happened.
@@ -2129,10 +2164,69 @@ def pcc_class_attr_store_alone(inst, name, value) -> int:
     if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return 0
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
-    entry = _attr_res_find_any(cls, name)
-    if ptr_is_null(entry) != 0 or (load_i32(entry, 76) & 2) == 0 or ptr_is_null(_instance_fields_dict(inst, cls)) == 0:
+    entry = _attr_res_at(cls, name, site, 2)
+    if ptr_is_null(entry) != 0 or ptr_is_null(_instance_fields_dict(inst, cls)) == 0:
         return 0
     return pcc_gc_store_alone(ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE), value)
+
+
+def _site_knows(o, site) -> int:
+    """Whether the site has the live record for the class of the instance `o`
+    and the process has one thread."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    if ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)) == 0:
+        return 0
+    return 1 if load_i32(site, 8) == _class_attr_cache_epoch() else 0
+
+
+@c_abi_export("py_obj_getattr_at")
+def py_obj_getattr_at(o, name, site):
+    """py_obj_getattr where a compiled program names the attribute. A field of
+    the class that the site knows takes no lookup: the first lines of
+    _attr_load_at. pcc/proof/attr_site.py."""
+    if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_FIELD:
+        field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
+        if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
+            return field
+    return pcc_obj_getattr_by_record(o, name, site)
+
+
+@c_abi_export("py_obj_load_method_at")
+def py_obj_load_method_at(o, name, out_self, site):
+    """py_obj_load_method at a site: a method of a class whose instance has no
+    dict of its own."""
+    if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD:
+        if ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+            method = load_ptr(site, 16)
+            if pcc_gc_retain_alone(method) != 0:
+                store_ptr(out_self, 0, o)
+                return method
+    return pcc_obj_load_method_by_record(o, name, out_self, site)
+
+
+@c_abi_export("py_obj_method_has_native_entry_at")
+def py_obj_method_has_native_entry_at(o, name, entry, site) -> int:
+    """py_obj_method_has_native_entry at a site, as py_obj_load_method_at."""
+    if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD:
+        method = load_ptr(site, 16)
+        if (ptr_eq(load_ptr(method, 56), entry) != 0 and ptr_is_null(load_ptr(method, 80)) != 0
+                and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0):
+            return 1
+    return pcc_obj_method_has_native_entry_by_record(o, name, entry, site)
+
+
+@c_abi_export("py_obj_setattr_at")
+def py_obj_setattr_at(o, name, value, site) -> int:
+    """py_obj_setattr at a site: a field of an instance with no dict of its own."""
+    if _site_knows(o, site) != 0 and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+        # Only a store puts a record here, and it takes those of fields.
+        if pcc_gc_store_alone(ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value) != 0:
+            return 0
+    return pcc_obj_setattr_by_record(o, name, value, site)
 
 
 def _field_store_alone(inst, idx: int, value) -> int:

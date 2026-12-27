@@ -782,8 +782,10 @@ def _runtime_signatures_part_18():
     "py_weakref_call": (_PYOBJ, [_PYOBJ], False),
     "py_weakref_invalidate": (_VOID, [_PYOBJ], False),
     "py_obj_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
+    "py_obj_getattr_at": (_PYOBJ, [_PYOBJ, _CSTR, _PTR], False),
     "py_obj_getattr_with_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
     "py_obj_load_method": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR], False),
+    "py_obj_load_method_at": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR, _PTR], False),
     "py_obj_load_method_snapshot": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR, _CSTR], False),
     "py_obj_call_method_snapshot": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_call_method": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -794,6 +796,7 @@ def _runtime_signatures_part_18():
     "py_obj_vars": (_PYOBJ, [_PYOBJ], False),
     "py_obj_dir_slots": (_I64, [_PTR, _PTR], False),
     "py_obj_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
+    "py_obj_setattr_at": (_I64, [_PYOBJ, _CSTR, _PYOBJ, _PTR], False),
     "py_obj_get_declared_field": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_obj_set_declared_field": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_obj_delattr": (_I64, [_PYOBJ, _CSTR], False),
@@ -929,6 +932,7 @@ def _runtime_signatures_part_21():
     "py_func_new": (_PYOBJ, [_PTR, _PYOBJ], False),
     "py_func_slot_has_native_entry": (_I64, [_PTR, _PTR], False),
     "py_obj_method_has_native_entry": (_I64, [_PYOBJ, _CSTR, _PTR], False),
+    "py_obj_method_has_native_entry_at": (_I64, [_PYOBJ, _CSTR, _PTR, _PTR], False),
     "py_obj_property_has_native_getter": (_I64, [_PYOBJ, _CSTR, _PTR], False),
     "py_func_new_named": (_PYOBJ, [_PTR, _PYOBJ, _CSTR], False),
     "py_func_new_signature_slots": (_I64, [_PTR, _PTR, _PTR, _CSTR, _PTR], False),
@@ -2801,7 +2805,16 @@ def declare_runtime(module: ir.Module) -> dict[str, ir.Function]:
         funcs[name] = fn
     for name, answer in _DIRECT_ANSWERS:
         funcs[name].direct_answer = answer
+    for name in _SITE_KEEPERS:
+        funcs[name].site_twin = funcs[name + "_at"]
     return funcs
+
+
+# Entries for ``value.name`` that keep the record of the class at the call
+# (pcc/runtime/py/py_class.py, "A site is a place"), as ``<entry>_at``.
+_SITE_KEEPERS = (
+    "py_obj_getattr", "py_obj_load_method", "py_obj_setattr", "py_obj_method_has_native_entry",
+)
 
 
 def _apply_runtime_function_attrs(fn: ir.Function, name: str) -> None:

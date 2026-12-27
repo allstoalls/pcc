@@ -183,7 +183,7 @@ def entry_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, recorded:
 
 
 def entry(instance: Bool, recorded: Bool, same_code: Bool, free: Bool, dict: Bool, has: Bool, lacks: Bool) -> And[Bool, list[Event]]:
-    """The question for the code of a method: ``py_obj_method_has_native_entry`` from there."""
+    """The question for the code of a method: ``pcc_obj_method_has_native_entry_by_record`` from there."""
     return (
         (
             (

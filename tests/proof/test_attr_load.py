@@ -123,13 +123,13 @@ def test_the_theorems_say_that_both_lookups_agree():
 
 @pytest.mark.parametrize("function, old, new", [
     ("_attr_res_slot", "slot * _ATTR_RES_ENTRY_SIZE", "slot * 64"),
-    ("_attr_load_alone", " or (load_i32(entry, 76) & 1) == 0", ""),
-    ("_attr_load_alone", "        if found != 0:\n            return null()\n", ""),
+    ("_attr_load_at", "name, site, 1)", "name, site, 0)"),
+    ("_attr_load_at", "        if found != 0:\n            return null()\n", ""),
     # A value of the program's own class can have a __get__.
-    ("_attr_load_alone", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),
+    ("_attr_load_at", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),
     ("_class_read_alone", "(asked & 1) == 0 or ", ""),
     ("_class_read_alone", "(asked & 4) == 0 or ", ""),
-    ("_attr_load_alone", "pcc_gc_counts_alone() == 0 or ", ""),
+    ("_attr_load_at", "pcc_gc_counts_alone() == 0 or ", ""),
     ("_attr_res_find_any", "    if load_i32(entry, 8) != _class_attr_cache_epoch():\n        return null()\n", ""),
     ("_attr_res_find_any", "if length - offset < 8:", "if length - offset < 9:"),
 ])
@@ -139,18 +139,18 @@ def test_another_lookup_is_refused(tmp_path, function, old, new):
 
 
 @pytest.mark.parametrize("function, old, new, fact", [
-    ("_attr_res_store", "    store_i32(entry, 76, 0)\n", "", "new_records_are_not_asked"),
+    ("_attr_res_store", "    store_i32(entry, 36, 0)\n", "", "new_records_are_not_asked"),
     ("_attr_res_store", "1099511628211", "1", "new_records_are_not_asked"),
     ("_attr_res_store", "    store_i32(entry, 12, kind)",
-     "    store_i32(entry, 12, kind)\n    cell = entry\n    store_i32(cell, 76, 1)", "new_records_are_not_asked"),
+     "    store_i32(entry, 12, kind)\n    cell = entry\n    store_i32(cell, 36, 1)", "new_records_are_not_asked"),
     ("_attr_res_store", "    store_i32(entry, 12, kind)",
      "    pcc_thread_safepoint()\n    store_i32(entry, 12, kind)", "new_records_are_not_asked"),
     ("_instance_getattr_uncached", "    probe_epoch: int",
-     "    cell = _attr_res_find_any(cls, name)\n    store_i32(cell, 76, 1)\n    probe_epoch: int", "asked_is_noted_last"),
+     "    cell = _attr_res_find_any(cls, name)\n    store_i32(cell, 36, 1)\n    probe_epoch: int", "asked_is_noted_last"),
     ("py_instance_getattr", "    if not _ptr_is_instance(inst):",
      "    return null()\n    if not _ptr_is_instance(inst):", "asked_is_noted_last"),
     ("py_instance_getattr", "    if _instance_exc_member(cls, name) != 0:\n        return py_exc_state_attr(inst, name)\n", "", "asked_is_noted_last"),
-    ("_instance_getattr_uncached", "    probe_epoch: int", "    entry = _attr_res_find_any(cls, name)\n    store_i32(entry, 76, 1)\n    probe_epoch: int", "asked_is_noted_last"),
+    ("_instance_getattr_uncached", "    probe_epoch: int", "    entry = _attr_res_find_any(cls, name)\n    store_i32(entry, 36, 1)\n    probe_epoch: int", "asked_is_noted_last"),
     # A lookup that ran code which changed the class would speak for the class as it is now.
     ("_instance_getattr_uncached", "_attr_res_note_asked(cls, name, probe_epoch)", "_attr_res_note_asked(cls, name, _class_attr_cache_epoch())", "asked_is_noted_last"),
     ("_attr_res_note_asked", " and load_i32(entry, 8) == epoch", "", "asked_is_noted_last"),

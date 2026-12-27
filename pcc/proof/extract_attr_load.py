@@ -1,6 +1,6 @@
 """Read the lookup of an attribute from the record of its class.
 
-``python -m pcc.proof.extract_attr_load`` checks ``_attr_load_alone`` and the
+``python -m pcc.proof.extract_attr_load`` checks ``_attr_load_at`` and the
 parts of ``py_class.py`` that it relies on against the texts below, and prints
 ``pcc/proof/attr_load_source.py``. A test repeats this.
 
@@ -28,12 +28,12 @@ if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) !
     return null()
 tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
 if tag == PY_TYPE_CLASS:
-    return _class_read_alone(inst, name, fallback)
+    return _class_read_alone(inst, name, fallback, site)
 if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
     return null()
 cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
-entry = _attr_res_find_any(cls, name)
-if ptr_is_null(entry) != 0 or load_i32(entry, 76) & 1 == 0:
+entry = _attr_res_at(cls, name, site, 1)
+if ptr_is_null(entry) != 0:
     return null()
 kind: int = load_i32(entry, 12)
 if kind == _ATTR_RES_FIELD:
@@ -46,13 +46,13 @@ if kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and (kind != _AT
 own = _instance_dict_of(inst, cls)
 if ptr_is_null(own) == 0:
     value_slot = stack_alloc(C_POINTER_SIZE)
-    found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
+    found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 32), load_i64(entry, 24), value_slot)
     if found > 0:
         return load_ptr(value_slot, 0)
     if found != 0:
         return null()
 if kind == _ATTR_RES_ABSENT:
-    if load_i32(entry, 76) & 4 == 0 or ptr_is_null(fallback) != 0:
+    if load_i32(entry, 36) & 4 == 0 or ptr_is_null(fallback) != 0:
         return null()
     py_incref(fallback)
     return fallback
@@ -66,12 +66,13 @@ if kind != _ATTR_RES_METHOD or pcc_gc_retain_alone(value) == 0:
 store_ptr(out_self, 0, inst)
 return value
 '''
+WITHOUT_SITE = "return _attr_load_at(inst, name, out_self, fallback, null())"
 #: The same for a class object, whose record has another address for its key.
 CLASS_LOAD = '''
-entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
+entry = _attr_res_at(ptr_add(cls, _CLASS_OBJECT_KEY), name, site, 1 if ptr_is_null(fallback) != 0 else 0)
 if ptr_is_null(entry) != 0:
     return null()
-asked: int = load_i32(entry, 76)
+asked: int = load_i32(entry, 36)
 if load_i32(entry, 12) == _ATTR_RES_ABSENT:
     if asked & 4 == 0 or ptr_is_null(fallback) != 0:
         return null()
@@ -158,7 +159,7 @@ if pcc_gc_counts_alone() == 0:
     return
 entry = _attr_res_find_any(cls, name)
 if ptr_is_null(entry) == 0 and load_i32(entry, 8) == epoch:
-    store_i32(entry, 76, load_i32(entry, 76) | 1)
+    store_i32(entry, 36, load_i32(entry, 36) | 1)
 '''
 #: What the two functions of a miss and of a class read note, each its own bit.
 NOTE_MISSING = '''
@@ -172,17 +173,17 @@ elif tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TY
 else:
     return
 if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_ABSENT:
-    store_i32(entry, 76, load_i32(entry, 76) | 4)
+    store_i32(entry, 36, load_i32(entry, 36) | 4)
 '''
 NOTE_CLASS = '''
 if pcc_gc_counts_alone() == 0:
     return
 entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
 if ptr_is_null(entry) == 0:
-    store_i32(entry, 76, load_i32(entry, 76) | 1)
+    store_i32(entry, 36, load_i32(entry, 36) | 1)
 '''
 #: The mark for stores, which is another bit: lone_store.py.
-NOTE_STORE = "store_i32(entry, 76, load_i32(entry, 76) | 2)"
+NOTE_STORE = "store_i32(entry, 36, load_i32(entry, 36) | 2)"
 #: ``py_class_getattr`` up to the metaclass's ``__getattr__``. Only it writes a record of a class read.
 CLASS_GETATTR = '''
 if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
@@ -291,8 +292,9 @@ py_incref(fallback)
 return fallback
 '''
 READS = {
-    "py_obj_getattr": '''
-result = pcc_class_attr_load_alone(o, name, null(), null())
+    "py_obj_getattr": "return pcc_obj_getattr_by_record(o, name, null())",
+    "pcc_obj_getattr_by_record": '''
+result = pcc_class_attr_load_at(o, name, null(), null(), site)
 if ptr_is_null(result) == 0:
     return result
 result = _py_obj_getattr_impl(o, name, null())
@@ -331,14 +333,14 @@ if load_i32(entry, 12) == 0:
     return null()
 if load_i32(entry, 8) != _class_attr_cache_epoch():
     return null()
-length: int = load_i32(entry, 72)
+length: int = load_i32(entry, 32)
 offset: int = 0
 while offset <= length:
     if ptr_to_int(name) + offset & 4095 > 4088:
-        if _strs_eq(ptr_add(entry, 24), name) == 0:
+        if _strs_eq(ptr_add(entry, 40), name) == 0:
             return null()
         return entry
-    ours: i64 = i64(load_i64(entry, 24 + offset))
+    ours: i64 = i64(load_i64(entry, 40 + offset))
     theirs: i64 = i64(load_i64(name, offset))
     if length - offset < 8:
         wanted: i64 = i64(logical_shift_right_i64(-1, (7 - (length - offset)) * 8))
@@ -372,18 +374,18 @@ store_i32(entry, 12, 0)
 store_ptr(entry, 0, cls)
 store_i32(entry, 8, epoch)
 store_i64(entry, 16, payload)
-memset(ptr_add(entry, 24), 0, _ATTR_RES_NAME_MAX + 1)
+memset(ptr_add(entry, 40), 0, _ATTR_RES_NAME_MAX + 1)
 name_hash: int = -3750763034362895579
 i: int = 0
 while i < length:
-    store_i8(entry, 24 + i, load_i8(name, i))
+    store_i8(entry, 40 + i, load_i8(name, i))
     name_hash = (name_hash ^ (load_i8(name, i) & 255)) * 1099511628211
     i = i + 1
 if name_hash == -1:
     name_hash = -2
-store_i64(entry, 64, name_hash)
-store_i32(entry, 72, length)
-store_i32(entry, 76, 0)
+store_i64(entry, 24, name_hash)
+store_i32(entry, 32, length)
+store_i32(entry, 36, 0)
 store_i32(entry, 12, kind)
 '''
 
@@ -486,14 +488,14 @@ def translate(root=RUNTIME):
     module, reader = module_of(root, SOURCE), module_of(root, READER)
     functions, readers = functions_in(module), functions_in(reader)
     numbers = numbers_in(module_of(root, CONSTANTS), module)
-    for name, wanted in (("_attr_load_alone", LOAD), ("_class_read_alone", CLASS_LOAD), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT)):
+    for name, wanted in (("_attr_load_at", LOAD), ("pcc_class_attr_load_alone", WITHOUT_SITE), ("_class_read_alone", CLASS_LOAD), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT)):
         if lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
     if (numbers["_ATTR_RES_ENTRY_SIZE"], numbers["_ATTR_RES_NAME_MAX"]) != (80, 39):
         raise Unsupported("attribute record layout")
     facts = {
         "asked": lines(functions["_attr_res_note_asked"].body) == texts(NOTE)
-        and writes(functions, 76) == {
+        and writes(functions, 36) == {
             "_attr_res_note_asked", "_attr_res_store", "pcc_class_attr_res_note_store", "pcc_class_attr_res_note_missing", "pcc_class_attr_res_note_class_read",
         }
         and lines(functions["pcc_class_attr_res_note_missing"].body) == texts(NOTE_MISSING)
@@ -652,7 +654,7 @@ def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, miss
 def from_record(
     ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool,
 ) -> Answer:
-    """``_attr_load_alone``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
+    """``_attr_load_at``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
     getattr with a default gave it before. ``default``: this one has a default."""
     return of_kind(kind, bound, counted, own, called, missing, default) if ready and found and asked else Undecided()
 

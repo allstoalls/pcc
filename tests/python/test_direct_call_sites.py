@@ -1,6 +1,8 @@
-"""Call records whose callee is known to the frontend: a slot of the frame is read in place."""
+"""Call records whose callee is known to the frontend: a slot of the frame is read in place, and an attribute call has bytes of its own."""
 
 from __future__ import annotations
+
+import re
 
 import pytest
 
@@ -63,3 +65,36 @@ def test_an_address_that_can_be_null_keeps_the_call(shape):
         return builder.call(runtime["pcc_gc_load_borrowed_ptr"], [ir.Constant(POINTER, None), place])
 
     assert "pcc_gc_load_borrowed_ptr" in assembly(build)
+
+
+def name_of(module, text):
+    data = [*text.encode(), 0]
+    storage = ir.ArrayType(ir.IntType(8), len(data))
+    name = ir.GlobalVariable(module, storage, ".name." + text)
+    name.linkage, name.global_constant, name.initializer = "internal", True, ir.Constant(storage, data)
+    return name.gep([index(0), index(0)])
+
+
+def test_each_call_that_names_an_attribute_has_its_own_bytes():
+    def build(module, runtime, builder, arguments):
+        value = arguments[0]
+        for text in ("one", "one", "two"):
+            value = builder.call(runtime["py_obj_getattr"], [value, name_of_once(module, text)])
+        builder.call(runtime["py_obj_setattr"], [arguments[0], name_of_once(module, "one"), value])
+        return builder.call(runtime["py_obj_getattr"], [value, arguments[1]])
+
+    def name_of_once(module, text):
+        found = module.globals.get(".name." + text)
+        return name_of(module, text) if found is None else found.gep([index(0), index(0)])
+
+    text = assembly(build)
+    assert text.count("py_obj_getattr_at") == 3 and text.count("py_obj_setattr_at") == 1
+    # A name that the program computes can be another each time.
+    assert len(re.findall(r"call\s+py_obj_getattr\b(?!_at)", text)) == 1
+    lines = text.splitlines()
+    places = []
+    for at, line in enumerate(lines):
+        if ".pysites.0[rip]" in line:
+            offset = re.fullmatch(r"\s*lea (\w+), \[\1 \+ (\d+)\]", lines[at + 1])
+            places.append(int(offset.group(2)) if offset else 0)
+    assert sorted(places) == [0, 40, 80, 120] and ir.CALL_SITE_BYTES == 40

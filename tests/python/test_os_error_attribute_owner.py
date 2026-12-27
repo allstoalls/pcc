@@ -161,7 +161,7 @@ class ErrorMemory(DecodeMemory):
         # cache. Exercise the real exported fast-path admission body with an
         # unconfirmed sole-thread state; it must hand off to ordinary lookup.
         dispatch['pcc_gc_counts_alone'] = lambda: 0
-        bodies(source / 'pcc/runtime/py/py_class.py', dispatch, names={'_attr_load_alone'})
+        bodies(source / 'pcc/runtime/py/py_class.py', dispatch, names={'pcc_class_attr_load_alone', '_attr_load_at'})
         bodies(source / 'pcc/runtime/py/py_obj_ops_dispatch.py', dispatch)
         # The name and obj members of an AttributeError are not modelled.
         dispatch['_attribute_error_context'] = lambda *_: None

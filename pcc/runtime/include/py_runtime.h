@@ -1353,9 +1353,14 @@ PyObject *py_weakref_call(PyObject *ref);
 void      py_weakref_invalidate(PyObject *target);
 void      py_dealloc_weakref(PyObject *ref);
 PyObject *py_obj_getattr(PyObject *o, const char *name);
+/* The `_at` forms take 40 bytes that begin as zero and that only calls of the
+ * same form with this name share. The runtime keeps there what it found out
+ * about the object's class. */
+PyObject *py_obj_getattr_at(PyObject *o, const char *name, void *site);
 PyObject *py_obj_getattr_with_default(PyObject *o, PyObject *fallback, const char *name);
 const char *py_builtin_attr_name_text(PyObject *name); /* borrowed while name is owned */
 PyObject *py_obj_load_method(PyObject *obj, const char *name, PyObject **out_self);
+PyObject *py_obj_load_method_at(PyObject *obj, const char *name, PyObject **out_self, void *site);
 PyObject *py_obj_call_method(PyObject *method, PyObject *self_obj, PyObject *args);
 PyObject *py_obj_call_loaded_method(PyObject *method, PyObject *receiver, PyObject *args,
                                     int64_t has_self);
@@ -1369,6 +1374,7 @@ PyObject *py_obj_vars(PyObject *o);
 /* Native dir publishes a NEW sorted list through registered owning slots. */
 int64_t py_obj_dir_slots(PyObject **source_slot, PyObject **result_slot);
 int64_t   py_obj_setattr(PyObject *o, const char *name, PyObject *v);
+int64_t   py_obj_setattr_at(PyObject *o, const char *name, PyObject *v, void *site);
 int64_t   py_obj_delattr(PyObject *o, const char *name);
 /* object.__setattr__ and object.__delattr__, then type's: no __setattr__ or
  * __delattr__ of the object's own class is asked. */
@@ -1647,6 +1653,7 @@ int64_t py_func_slot_has_native_entry(PyObject **slot, void *entry);
 /* 1 if `obj.name` is a plain method of the live class whose native entry is
  * `entry`. Answers from recorded resolutions only and runs no user code. */
 int64_t py_obj_method_has_native_entry(PyObject *obj, const char *name, void *entry);
+int64_t py_obj_method_has_native_entry_at(PyObject *obj, const char *name, void *entry, void *site);
 /* 1 if `obj.name` is a property of the live class whose getter's native entry
  * is `entry`, under the same terms. */
 int64_t py_obj_property_has_native_getter(PyObject *obj, const char *name, void *entry);

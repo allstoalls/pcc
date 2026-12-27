@@ -129,21 +129,25 @@ def by_number(functions):
 HOOK = "_run_store_hook(o, cls, name, v, _SPECIAL_SETATTR if 0 == 0 else _SPECIAL_DELATTR)"
 
 
+#: What ``py_obj_setattr`` calls with no site, and a compiled program with its own: attr_site.py.
+STORE_BY_RECORD = "pcc_obj_setattr_by_record"
+
+
 def by_name(functions):
-    """``py_obj_setattr`` up to what follows its short way, and as if it had none,
+    """``py_obj_setattr`` for no site up to what follows its short way, and as if it had none,
     for a name and an object that the short way takes."""
-    name, put = "py_obj_setattr", f"ptr_add(o, {PLACE.format('load_i64(entry, 16)')})"
+    name, put = STORE_BY_RECORD, f"ptr_add(o, {PLACE.format('load_i64(entry, 16)')})"
     cls = "cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))"
     entry = "entry = _attr_res_find_any(cls, name)"
     asks, reads = ordinary_instance("o")
     alone = Ways(functions, {
         **KIND, **FOREIGN, "pcc_gc_counts_alone()": True, "ptr_is_null(o)": "(not header)", "is_tagged_int(o)": "(not header)", "ptr_is_null(name)": False,
-        "pcc_class_attr_store_alone: ptr_is_null(entry)": "(not found)", "load_i32(entry, 76) & 2": "noted",
+        "ptr_is_null(entry)": "(not (found and noted))",
         "ptr_is_null(_instance_fields_dict(o, cls)) == 0": "moved", f"pcc_gc_store_alone({put}, v)": (True, "Put()"),
-    }, {}, quiet=(reads[1], "cls = load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)", entry), into=("pcc_class_attr_store_alone",), stops={
-        "py_obj_setattr: if ptr_is_null(o) != 0:": ("declined", None),
+    }, {}, quiet=(reads[1], "cls = load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)", "entry = _attr_res_at(cls, name, site, 2)"), into=("pcc_class_attr_store_alone",), stops={
+        f"{STORE_BY_RECORD}: if ptr_is_null(o) != 0:": ("declined", None),
     })
-    long = Ways({**functions, name: without(functions[name], "if pcc_class_attr_store_alone(o, name, v) != 0:\n    return 0")}, {
+    long = Ways({**functions, name: without(functions[name], "if pcc_class_attr_store_alone(o, name, v, site) != 0:\n    return 0")}, {
         **asks, "ptr_is_null(o)": "(not header)", "is_tagged_int(o)": "(not header)", "ptr_is_null(name)": False,
         # The type of an instance is none of these.
         "tag == PY_TYPE_EXC": False, "pcc_capi_is_cext_type_tag(tag)": "foreign", "tag == PY_TYPE_NONE": False,
@@ -174,7 +178,7 @@ def note(functions):
     return Ways(functions, {
         "pcc_gc_counts_alone()": True, "ptr_is_null(entry)": "(not found)", "load_i32(entry, 12) != _ATTR_RES_FIELD": "(not field)",
         "_class_may_hook_stores(cls)": "hook", "_instance_exc_member(cls, name)": "exception",
-    }, {"store_i32(entry, 76, load_i32(entry, 76) | 2)": "Mark()"}, quiet=("entry = _attr_res_find_any(cls, name)",))
+    }, {"store_i32(entry, 36, load_i32(entry, 36) | 2)": "Mark()"}, quiet=("entry = _attr_res_find_any(cls, name)",))
 
 
 SLOT_QUESTIONS = ("same", "header", "ordinary", "lasting", "dead", "old_header", "old_ordinary", "old_lasting", "others")
@@ -188,7 +192,7 @@ def translate(root=RUNTIME):
     objects, classes, operations = (functions_of(root, name) for name in FILES)
     named = {
         **{name: classes[name] for name in ("py_obj_run_store_hook", "py_instance_setattr", "_ptr_is_instance", "pcc_class_attr_store_alone")},
-        **{name: operations[name] for name in ("py_obj_setattr", "_instance_store", "_is_instance_tag")},
+        **{name: operations[name] for name in (STORE_BY_RECORD, "_instance_store", "_is_instance_tag")},
     }
     text, used = HEADER, []
 
@@ -203,7 +207,7 @@ def translate(root=RUNTIME):
         add(short(objects, function), function, {"None": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` up to where the long way begins.", SLOT_QUESTIONS)
         add(whole(objects, function, statement, old, counted), function, {"None": "True"}, title, f"``{function}`` from there.", SLOT_QUESTIONS)
     for title, function, (alone, long), questions in (
-        ("assign", "py_instance_assign_field", by_number(classes), NUMBER_QUESTIONS), ("set_named", "py_obj_setattr", by_name(named), NAME_QUESTIONS),
+        ("assign", "py_instance_assign_field", by_number(classes), NUMBER_QUESTIONS), ("set_named", STORE_BY_RECORD, by_name(named), NAME_QUESTIONS),
     ):
         add(alone, function, {"0": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` up to where the ordinary way begins.", questions)
         ends = {"0": "True", "None": "False", HOOK: "False", "stored": "False", "refused": "False", "_instance_store_status(o, name)": "False"}

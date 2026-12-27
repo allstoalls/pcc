@@ -1,0 +1,225 @@
+"""Read how a place of a compiled program keeps the record of an attribute.
+
+``python -m pcc.proof.extract_attr_site`` checks the functions of ``py_class.py``
+that take a place, the entries that a program calls and the compiler's calls of
+them against the texts below, and prints ``pcc/proof/attr_site_source.py``. A
+test repeats this.
+
+This translator is trusted. ``TEXTS`` has the statements and ``MODEL`` what they
+mean; any other text is refused.
+"""
+from __future__ import annotations
+
+import ast
+import os
+import sys
+
+from pcc.proof.extract_attr_load import CONSTANTS, READER, RUNTIME, SOURCE, functions_in, lines, module_of, numbers_in, texts
+from pcc.proof.ways import Unsupported, Ways, functions_of, written
+
+MAKER = "py_class_create.py"
+PACKAGE = os.path.dirname(os.path.dirname(RUNTIME))
+COMPILER = os.path.join("ir", "ir.py")
+NAMES = os.path.join("frontends", "python", "codegen", "runtime_abi.py")
+#: The entries for ``value.name``, with the function that each calls when the place does not answer.
+ENTRIES = {
+    "py_obj_getattr": (READER, "o, name"), "py_obj_load_method": (MAKER, "obj, name, out_self"),
+    "py_obj_setattr": (READER, "o, name, v"), "py_obj_method_has_native_entry": (MAKER, "obj, name, entry"),
+}
+
+TEXTS = {
+    "_attr_res_at": '''
+if ptr_is_null(site) == 0 and ptr_eq(load_ptr(site, 0), cls) != 0 and load_i32(site, 8) == _class_attr_cache_epoch():
+    return site
+entry = _attr_res_find_any(cls, name)
+if ptr_is_null(entry) != 0 or load_i32(entry, 36) & asked != asked:
+    return null()
+if ptr_is_null(site) == 0:
+    offset: int = 0
+    while offset < _ATTR_RES_HEAD_SIZE:
+        store_i64(site, offset, load_i64(entry, offset))
+        offset = offset + 8
+return entry
+''',
+    "_site_knows": '''
+if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+    return 0
+tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+    return 0
+if ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)) == 0:
+    return 0
+return 1 if load_i32(site, 8) == _class_attr_cache_epoch() else 0
+''',
+    "py_obj_getattr_at": '''
+if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_FIELD:
+    field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
+    if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
+        return field
+return pcc_obj_getattr_by_record(o, name, site)
+''',
+    "py_obj_load_method_at": '''
+if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD:
+    if ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+        method = load_ptr(site, 16)
+        if pcc_gc_retain_alone(method) != 0:
+            store_ptr(out_self, 0, o)
+            return method
+return pcc_obj_load_method_by_record(o, name, out_self, site)
+''',
+}
+#: Of the compiler: a call to an entry with a constant name gets bytes that no other call has.
+ITS_OWN_BYTES = '''
+index = module._call_sites
+module._call_sites = index + 1
+place = index % _CALL_SITES_PER_GLOBAL
+storage = ArrayType(IntType(64), _CALL_SITES_PER_GLOBAL * CALL_SITE_BYTES // 8)
+if place == 0:
+    block = GlobalVariable(module, storage, '.pysites.' + str(index // _CALL_SITES_PER_GLOBAL))
+    block.linkage = 'internal'
+    block.initializer = Constant(storage, None)
+    module._call_site_block = block
+return module._call_site_block.gep([Constant(IntType(32), 0), Constant(IntType(32), place * CALL_SITE_BYTES // 8)])
+'''
+TWIN = "[name + '_at' for name in _SITE_KEEPERS]"
+KNOWN = {
+    "pcc_gc_counts_alone()": True, "ptr_is_null(o)": "(not address)", "is_tagged_int(o)": "(not address)", "tag != PY_TYPE_INSTANCE": "(not plain)",
+    "tag < PY_TYPE_USER_CLASS_START": "below", "tag >= PY_TYPE_CEXT_TAG_BASE": "beyond",
+    "ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET))": "same_class", "load_i32(site, 8) == _class_attr_cache_epoch()": "same_epoch",
+    "ptr_is_null(_instance_dict_of(o, load_ptr(site, 0)))": "bare",
+}
+TAG = "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)"
+QUESTIONS = ("address", "plain", "below", "beyond", "same_class", "same_epoch", "method", "same_code", "free", "bare")
+
+
+def calls(tree, name):
+    return [node for node in ast.walk(tree) if isinstance(node, ast.Call) and ast.unparse(node.func) == name]
+
+
+def one_name_and_one_use(package):
+    """Each call has its own bytes, and an entry is called in this way only with a constant name."""
+    compiler, names = module_of(package, COMPILER), module_of(package, NAMES)
+    functions = functions_in(compiler)
+    given = {name: calls(function, "_new_call_site") for name, function in functions.items() if calls(function, "_new_call_site")}
+    asked = [ast.unparse(node.test) for name in given for node in ast.walk(functions[name]) if isinstance(node, ast.If) and calls(node, "_new_call_site")]
+    keepers = next(item.value for item in names if isinstance(item, ast.Assign) and ast.unparse(item.targets[0]) == "_SITE_KEEPERS")
+    return (
+        lines(functions["_new_call_site"].body) == texts(ITS_OWN_BYTES)
+        and lines(functions["_is_constant_operand"].body) == ["return not value._ref.startswith('%')"]
+        and set(given) == {"_irbuilder_call_from_args_list", "_irbuilder_call_direct_exact_fixed"} and all(len(found) == 1 for found in given.values())
+        and sum("_is_constant_operand(" in text for text in asked) == 2
+        and ast.literal_eval(keepers) == ("py_obj_getattr", "py_obj_load_method", "py_obj_setattr", "py_obj_method_has_native_entry")
+        and "for name in _SITE_KEEPERS:\n        funcs[name].site_twin = funcs[name + '_at']" in "\n".join(ast.unparse(item) for item in names)
+        and numbers_in(compiler)["CALL_SITE_BYTES"] == numbers_in(module_of(RUNTIME, SOURCE))["_ATTR_RES_HEAD_SIZE"]
+    )
+
+
+def head_is_read(functions, numbers):
+    """What a lookup reads of a record is in the bytes that a place has, and the name is not."""
+    size, here = numbers["_ATTR_RES_HEAD_SIZE"], ("_attr_load_at", "_class_read_alone", "pcc_class_has_native_entry_alone", "pcc_class_attr_store_alone")
+    offsets = {
+        node.args[1].value for name in here for node in ast.walk(functions[name])
+        if isinstance(node, ast.Call) and ast.unparse(node.func) in ("load_i32", "load_i64", "load_ptr") and ast.unparse(node.args[0]) in ("entry", "record")
+    }
+    return size == 40 and max(offsets) < size and f"ptr_add(entry, {size})" in ast.unparse(functions["_attr_res_store"])
+
+
+def nobody_else(root, functions):
+    """Only _attr_res_at writes into a place, each entry for no place is the same function, and no function asks at the place of another."""
+    for name, (home, takes) in ENTRIES.items():
+        if lines(functions_of(root, home)[name].body) != [f"return pcc_{name[3:]}_by_record({takes}, null())"]:
+            return False
+    stores = {
+        name for name, function in functions.items() for node in ast.walk(function)
+        if isinstance(node, ast.Call) and node.args and ast.unparse(node.args[0]) == "site" and ast.unparse(node.func).startswith(("store_", "atomic_", "mem"))
+    }
+    return stores == {"_attr_res_at"}
+
+
+def translate(root=RUNTIME, package=PACKAGE):
+    module = module_of(root, SOURCE)
+    functions, numbers = functions_in(module), numbers_in(module_of(root, CONSTANTS), module)
+    for name, wanted in TEXTS.items():
+        if lines(functions[name].body) != texts(wanted):
+            raise Unsupported(name)
+    entry = Ways(functions, {
+        **KNOWN, "load_i32(site, 12) == _ATTR_RES_METHOD": "method", "ptr_eq(load_ptr(method, 56), entry)": "same_code", "ptr_is_null(load_ptr(method, 80))": "free",
+    }, {}, quiet=(TAG, "method = load_ptr(site, 16)"), into=("_site_knows",), stops={
+        "return pcc_obj_method_has_native_entry_by_record(o, name, entry, site)": ("declined", None),
+    })
+    store = Ways(functions, {
+        **KNOWN, "pcc_gc_store_alone(ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value)": (True, "Put()"),
+    }, {}, quiet=(TAG,), into=("_site_knows",), stops={"return pcc_obj_setattr_by_record(o, name, value, site)": ("declined", None)})
+    text = MODEL.format(
+        own=one_name_and_one_use(package), head=head_is_read(functions, numbers), only=nobody_else(root, functions),
+    )
+    text += written("entry_at", "``py_obj_method_has_native_entry_at``, up to where the record decides.", entry.write(
+        "py_obj_method_has_native_entry_at", {"1": "True", "'declined'": "False"}), QUESTIONS)
+    text += written("store_at", "``py_obj_setattr_at``, up to where the record decides.", store.write(
+        "py_obj_setattr_at", {"0": "True", "'declined'": "False"}), QUESTIONS).replace("list[Event]", "list[Stored]")
+    entry.nothing_left()
+    store.nothing_left()
+    return text
+
+
+MODEL = '''"""How a place of a compiled program keeps the record of an attribute, translated from the runtime's source.
+
+Written by ``python -m pcc.proof.extract_attr_site``. Do not edit: change the
+runtime and write it again. ``known``: the process has one thread, the object is
+an instance and the place has the record of its class and of this epoch, which
+is what ``address`` to ``same_epoch`` say for the other two entries; ``bare``: the
+instance has no dict. The questions of an entry are those of ``lone_field_source.py``.
+"""
+from __future__ import annotations
+
+from pcc.proof.attr_load_source import Answer, Field, FieldValue, Function, Kind, Method, Undecided
+from pcc.proof.lone_field_source import Event
+from pcc.proof.lone_store_source import Event as Stored, Put
+from pcc.proof.prelude import And, Both
+from pcc.proof.runtime import Bool
+
+
+def kept(same_class: Bool, same_epoch: Bool) -> Bool:
+    """``_attr_res_at`` and ``_site_knows``: whether the bytes of the place answer."""
+    return same_class and same_epoch
+
+
+def field_at(known: Bool, kind: Kind, bound: Bool, counted: Bool) -> Answer:
+    """``py_obj_getattr_at``, up to where the record decides."""
+    if known:
+        match kind:
+            case Field():
+                return FieldValue() if bound and counted else Undecided()
+            case _:
+                return Undecided()
+    return Undecided()
+
+
+def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:
+    """``py_obj_load_method_at``, up to where the record decides."""
+    if known:
+        match kind:
+            case Method():
+                return Function() if bare and counted else Undecided()
+            case _:
+                return Undecided()
+    return Undecided()
+
+
+def a_call_has_its_own_bytes() -> Bool:
+    """The compiler gives each call other bytes, and only one with a constant name."""
+    return {own}
+
+
+def the_head_has_what_a_lookup_reads() -> Bool:
+    return {head}
+
+
+def nobody_else_writes() -> Bool:
+    """The bytes of a place are written only with the head of a record that the table has for this class and name."""
+    return {only}
+'''
+
+
+if __name__ == "__main__":
+    sys.stdout.write(translate())

@@ -28,9 +28,11 @@ PLACE = {
     "idx < 0": "negative", "idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)": "outside",
     "load_i32(global_addr('pcc_class_store_hooks'), 0) & 1028": "some_hook", "_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR": "hooked",
 }
+#: ``py_obj_method_has_native_entry``, which this is for no site: attr_site.py.
+ENTRY_BY_RECORD = "pcc_obj_method_has_native_entry_by_record"
 FIRST = {
     "py_instance_get_field": "alone = _field_alone(inst, idx)\nif ptr_is_null(alone) == 0:\n    return alone",
-    "py_obj_method_has_native_entry": "alone: int = pcc_class_has_native_entry_alone(obj, name, entry)\nif alone >= 0:\n    return alone",
+    ENTRY_BY_RECORD: "alone: int = pcc_class_has_native_entry_alone(obj, name, entry, site)\nif alone >= 0:\n    return alone",
 }
 ENTRY = "ptr_eq(load_ptr(func, 56), entry)"
 BOUND = "ptr_is_null(load_ptr(func, 80))"
@@ -67,14 +69,16 @@ def native_entry(functions):
     found = "ptr_is_null(record)"
     short = Ways(functions, {
         "pcc_gc_counts_alone()": True, "ptr_is_null(obj)": "(not address)", "is_tagged_int(obj)": "(not address)", **SORT, **BEYOND,
-        found: "(not recorded)", ENTRY: "same_code", BOUND: "free", "ptr_is_null(own)": "(not dict)",
+        # The place that asks has the record of the class, or the table has it.
+        found: "(not recorded)", "load_i32(record, 12) != _ATTR_RES_METHOD": "(not recorded)",
+        ENTRY: "same_code", BOUND: "free", "ptr_is_null(own)": "(not dict)",
         "found > 0": ("has", "Up()"), "found == 0": "lacks",
     }, {"py_decref(load_ptr(value_slot, 0))": "Down()"}, quiet=(
-        TAG.format("obj"), CLASS.format("obj"), "record = _attr_res_find(cls, name, _ATTR_RES_METHOD)", "func = load_ptr(record, 16)",
+        TAG.format("obj"), CLASS.format("obj"), "record = _attr_res_at(cls, name, site, 0)", "func = load_ptr(record, 16)",
         "own = _instance_dict_of(obj, cls)", "value_slot = stack_alloc(C_POINTER_SIZE)",
-        "found: int = pcc_dict_name_value_alone(own, name, load_i32(record, 72), load_i64(record, 64), value_slot)",
+        "found: int = pcc_dict_name_value_alone(own, name, load_i32(record, 32), load_i64(record, 24), value_slot)",
     ), stops={"return -1": (0, "Ask()")})
-    name = "py_obj_method_has_native_entry"
+    name = ENTRY_BY_RECORD
     long = Ways({name: without_first(functions[name])}, {
         # The tests of _ptr_is_instance, which takes the types of C extensions too.
         "_ptr_is_instance(obj)": "instance", found: "(not recorded)", ENTRY: "same_code", BOUND: "free",
@@ -132,12 +136,12 @@ def types_are_made(root):
 
 def translate(root=RUNTIME):
     classes = functions_of(root, FILES[0])
-    here = {**classes, "py_obj_method_has_native_entry": functions_of(root, FILES[1])["py_obj_method_has_native_entry"]}
+    here = {**classes, ENTRY_BY_RECORD: functions_of(root, FILES[1])[ENTRY_BY_RECORD]}
     text, no = HEADER, {"0": "False", "null()": "False"}
     for (short, long), (name, first, yes), (title, function, about, answer) in (
         (field(here), ("field_alone", "_field_alone", "field"), ("field", "py_instance_get_field", "The read of a field", "int_to_ptr(word)")),
         (native_entry(here), ("entry_alone", "pcc_class_has_native_entry_alone", "1"),
-         ("entry", "py_obj_method_has_native_entry", "The question for the code of a method", "1")),
+         ("entry", ENTRY_BY_RECORD, "The question for the code of a method", "1")),
     ):
         text += written(name, f"``{first}``.", short.write(first, {**no, yes: "True"}), QUESTIONS)
         text += written(title, f"{about}: ``{function}`` from there.", long.write(function, {**no, answer: "True"}), QUESTIONS)

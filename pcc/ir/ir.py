@@ -1380,6 +1380,14 @@ DIRECT_ANSWER_CLEAR_SLOT = 5
 # f(slot) loads the slot and stores null.
 DIRECT_ANSWER_TAKE_SLOT = 6
 
+# A call that gives its constant second argument to a function with a
+# ``site_twin`` calls the twin: the same function with one more argument, this
+# many zero bytes of the module that no other call has. There the callee can
+# keep what it found out, as the call always asks with the same constant.
+# Text capture keeps the plain call here too.
+CALL_SITE_BYTES = 40
+_CALL_SITES_PER_GLOBAL = 64
+
 
 class Function(Value):
     """A function in a Module. Holds a signature, blocks, and a name
@@ -1438,6 +1446,7 @@ class Function(Value):
         self._direct_indexed_function_cache = None
         self._direct_first_libpython_callee = ""
         self.direct_answer: int = DIRECT_ANSWER_CALL
+        self.site_twin: Optional[Function] = None
         # 1 when a call to this function may run Python code, which can read
         # the line of the calling frame; -1 until the first call asks.
         self._may_run_python = -1
@@ -1887,6 +1896,8 @@ class Module:
         self.metadata: list[_MetadataNode] = []
         self.context = context or global_context
         self._name_counters: dict[str, int] = {}
+        self._call_sites = 0
+        self._call_site_block: Optional[GlobalVariable] = None
         self._direct_indexed_supported_records = 0
         self._direct_indexed_fallback_records = 0
         # The direct worker selects its pass owner before building any function.
@@ -3672,6 +3683,11 @@ def _irbuilder_call_from_args_list(
             )
             if answered is not None:
                 return answered
+        twin = exact_fn.site_twin
+        if twin is not None and not render_call_text and not tail and _is_constant_operand(args_list[1]):
+            return _irbuilder_call_from_args_list(
+                builder, twin, args_list + [_new_call_site(builder._fn.module)], name,
+            )
         if builder._fn.frame_record is not None and _call_may_run_python(exact_fn):
             _publish_frame_line(builder)
         current_ftype = exact_fn.ftype
@@ -3885,6 +3901,26 @@ def _direct_slot_store(builder: IRBuilder, value_type, value: Value, slot: Value
     return rec
 
 
+def _is_constant_operand(value: Value) -> bool:
+    return not value._ref.startswith("%")
+
+
+def _new_call_site(module: Module) -> Value:
+    """Zero bytes of ``module`` that no other call has."""
+    index = module._call_sites
+    module._call_sites = index + 1
+    place = index % _CALL_SITES_PER_GLOBAL
+    storage = ArrayType(IntType(64), _CALL_SITES_PER_GLOBAL * CALL_SITE_BYTES // 8)
+    if place == 0:
+        block = GlobalVariable(module, storage, ".pysites." + str(index // _CALL_SITES_PER_GLOBAL))
+        block.linkage = "internal"
+        block.initializer = Constant(storage, None)
+        module._call_site_block = block
+    return module._call_site_block.gep(
+        [Constant(IntType(32), 0), Constant(IntType(32), place * CALL_SITE_BYTES // 8)],
+    )
+
+
 def _irbuilder_direct_answer(builder: IRBuilder, fn: Function, arg0, arg1, name: str):
     """Publish a known callee's effect; None when this call must stay a call."""
     answer = fn.direct_answer
@@ -3935,6 +3971,10 @@ def _irbuilder_call_direct_exact_fixed(
         answered = _irbuilder_direct_answer(builder, fn, arg0, arg1, name)
         if answered is not None:
             return answered
+    if fn.site_twin is not None and _is_constant_operand(arg1):
+        return _irbuilder_call_from_args_list(
+            builder, fn.site_twin, [arg0, arg1, _new_call_site(builder._fn.module)], name,
+        )
     if builder._fn.frame_record is not None and _call_may_run_python(fn):
         _publish_frame_line(builder)
     function_type = fn.ftype

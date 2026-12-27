@@ -137,7 +137,7 @@ def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, miss
 def from_record(
     ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool,
 ) -> Answer:
-    """``_attr_load_alone``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
+    """``_attr_load_at``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
     getattr with a default gave it before. ``default``: this one has a default."""
     return of_kind(kind, bound, counted, own, called, missing, default) if ready and found and asked else Undecided()
 

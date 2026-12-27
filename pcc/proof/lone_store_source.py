@@ -368,15 +368,12 @@ def assign(header: Bool, plain: Bool, of_a_class: Bool, negative: Bool, declared
 
 
 def set_named_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, noted: Bool, moved: Bool) -> And[Bool, list[Event]]:
-    """``py_obj_setattr`` up to where the ordinary way begins."""
+    """``pcc_obj_setattr_by_record`` up to where the ordinary way begins."""
     return (
         (
-            (((Both(False, []) if moved else Both(True, [Put()])) if noted else Both(False, [])) if found else Both(False, [])) if plain
+            ((Both(False, []) if moved else Both(True, [Put()])) if found and noted else Both(False, [])) if plain
             else (
-                (
-                    Both(False, []) if foreign
-                    else ((Both(False, []) if moved else Both(True, [Put()])) if noted else Both(False, [])) if found else Both(False, [])
-                ) if of_a_class
+                (Both(False, []) if foreign else (Both(False, []) if moved else Both(True, [Put()])) if found and noted else Both(False, [])) if of_a_class
                 else Both(False, [])
             )
         ) if header
@@ -385,7 +382,7 @@ def set_named_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, 
 
 
 def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, field: Bool, hook: Bool, hooked: Bool, stream: Bool, builtin: Bool, exception: Bool, moved: Bool) -> And[Bool, list[Event]]:
-    """``py_obj_setattr`` from there."""
+    """``pcc_obj_setattr_by_record`` from there."""
     return (
         (
             Both(False, [Other()]) if foreign
