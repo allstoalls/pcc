@@ -1367,6 +1367,20 @@ def _command_space(text_count: int, pointer_count: int, data_count: int, debug_c
     return size, count
 
 
+def _veneer_island_count(payload: int, table: int) -> int:
+    """Smallest n with payload + n * table <= n * island spacing."""
+    if table == 0:
+        return 0
+    usable = _VENEER_ISLAND_SPAN - table
+    if usable <= 0:
+        raise LinkError("branch thunk table leaves no space between veneer islands")
+    count = max(1, (payload + usable - 1) // usable)
+    # Even without headers and padding, __LINKEDIT's symoff must fit a u32.
+    if payload + count * table > 0xFFFFFFFF:
+        raise LinkError("branch thunk islands exceed the Mach-O symbol table offset range")
+    return count
+
+
 def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
                   *, frameworks: bool, exports: bool) -> _ImageLayout:
     """Assign each output section its file offset and address."""
@@ -2072,13 +2086,7 @@ def _prepare_executable_image(
         _text_payload = sum(len(out.data) for out in text_out)
         if code_imports:
             _text_payload += _STUB_SIZE * len(code_imports)
-        veneer_island_count = 1
-        while True:
-            _with_islands = _text_payload + veneer_island_count * _veneer_table_bytes
-            _needed = max(1, -(-_with_islands // _VENEER_ISLAND_SPAN))
-            if _needed <= veneer_island_count:
-                break
-            veneer_island_count = _needed
+        veneer_island_count = _veneer_island_count(_text_payload, _veneer_table_bytes)
     else:
         veneer_island_count = 0
     import sys as execution_runtime

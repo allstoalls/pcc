@@ -57,12 +57,45 @@ def test_text_stays_one_section_under_the_chunk_limit():
     assert [section.sectname for section in text] == ["__text"]
 
 
+def test_island_count_is_minimal_with_the_tables_included(monkeypatch):
+    for span in (32, 128, 512):
+        monkeypatch.setattr(macho_exec, "_VENEER_ISLAND_SPAN", span)
+        assert macho_exec._veneer_island_count(160, 0) == 0
+        for table in range(12, span, 12):
+            for payload in range(4, 16 * span, 4):
+                n = macho_exec._veneer_island_count(payload, table)
+                assert payload + n * table <= n * span
+                assert payload + (n - 1) * table > (n - 1) * span
+
+
+@pytest.mark.parametrize("span", [24, 23])
+def test_unplaceable_island_table_fails_instead_of_sizing_forever(monkeypatch, span):
+    # Stop a regression of the old unbounded recurrence inside the test.
+    class BoundedSpan(int):
+        iterations = 0
+
+        def __rfloordiv__(self, value):
+            self.iterations += 1
+            assert self.iterations < 100, "island sizing did not converge"
+            return value // int(self)
+
+    monkeypatch.setattr(macho_exec, "_VENEER_ISLAND_SPAN", BoundedSpan(span))
+    with pytest.raises(macho_link.LinkError, match="no space between veneer islands"):
+        macho_exec.link_executable(_objects())
+
+
+def test_unrepresentable_table_size_is_rejected_before_allocating_islands():
+    span = macho_exec._VENEER_ISLAND_SPAN
+    with pytest.raises(macho_link.LinkError, match="symbol table offset"):
+        macho_exec._veneer_island_count(4096, span - 12)
+
+
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin" and platform.machine() == "arm64")
 def test_chunked_text_with_interleaved_islands_executes(tmp_path, monkeypatch):
     monkeypatch.setattr(macho_link, "_TEXT_CHUNK_BYTES", 1)
     # A span above one island table (12 bytes per branch target) but below
     # two tiny chunks places islands between text sections, not only after
-    # the last one; the island count iteration still converges.
+    # the last one; the tables themselves are included in the spacing calculation.
     monkeypatch.setattr(macho_exec, "_VENEER_ISLAND_SPAN", 32)
     image = macho_exec.link_executable(_objects())
     names = [section["sectname_str"] for section in spec.parse_object(image).sections()
