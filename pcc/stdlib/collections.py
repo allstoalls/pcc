@@ -34,6 +34,8 @@ __all__ = [
 # 1 when a match pattern takes the instances of a class for sequences, 2 for
 # mappings (py_match_runtime.py).
 _mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
+# An item of a tuple or of an instance of a subclass, which this asks nothing.
+_tuple_field = extern("py_tuple_field", (c_obj, c_int64), c_obj)
 
 
 def _count_of(item):
@@ -1090,8 +1092,35 @@ if _sys.implementation.name == "pcc":
     _mark_pattern_kind(ChainMap, 2)
 
 
-def _field_getter(index):
-    return property(lambda self: self[index], doc=f'Alias for field number {index}')
+class _tuplegetter:
+    """The descriptor of a field of a namedtuple(), ``_collections._tuplegetter``.
+
+    It reads the item of the tuple itself: a subclass may have a
+    ``__getitem__`` of its own, and one that reads the fields.
+    """
+
+    __slots__ = ('_index', '__doc__')
+
+    def __init__(self, index, doc, /):
+        self._index = index
+        self.__doc__ = doc
+
+    def __get__(self, instance, owner=None, /):
+        if instance is None:
+            return self
+        if not isinstance(instance, tuple):
+            raise TypeError(f"descriptor for index '{self._index}' for tuple subclasses"
+                            f" doesn't apply to '{type(instance).__name__}' object")
+        return _tuple_field(instance, self._index)
+
+    def __set__(self, instance, value, /):
+        raise AttributeError("can't set attribute")
+
+    def __delete__(self, instance, /):
+        raise AttributeError("can't delete attribute")
+
+    def __reduce__(self):
+        return _tuplegetter, (self._index, self.__doc__)
 
 
 def _namedtuple_arguments(typename, fields, defaults, args, kwargs):
@@ -1136,7 +1165,7 @@ def namedtuple(typename, field_names, *, rename=False, defaults=None, module=Non
     """Returns a new subclass of tuple with named fields.
 
     CPython 3.15's function, except that ``__new__`` binds its arguments here
-    instead of in a lambda made with ``eval`` and the fields are properties.
+    instead of in a lambda made with ``eval``.
     """
     if module is None:
         module = _sys._getframe(1).f_globals.get('__name__', '__main__')
@@ -1240,7 +1269,7 @@ def _namedtuple_namespace(typename, field_names, rename, defaults, module):
         '__module__': module,
     }
     for index, name in enumerate(field_names):
-        class_namespace[name] = _field_getter(index)
+        class_namespace[name] = _tuplegetter(index, f'Alias for field number {index}')
     return class_namespace
 
 

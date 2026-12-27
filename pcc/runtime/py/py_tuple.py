@@ -128,6 +128,7 @@ pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_void)
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 
 
 def _debug_bad_container(o, code: int) -> None:
@@ -739,6 +740,14 @@ def py_tuple_getitem(tuple_ptr, i: int):
     v = pcc_gc_load_ptr(tuple_ptr, ptr_add(tuple_ptr, slot_offset))
     py_incref(v)
     return v
+
+
+@c_abi_export("py_tuple_field")
+def py_tuple_field(value, i: int):
+    """Item ``i`` of the tuple that ``value`` is or, as an instance of a
+    subclass, holds: a field of a namedtuple. A ``__getitem__`` of the class
+    is not asked. The caller has checked that ``value`` is a tuple."""
+    return py_tuple_getitem(py_tuple_payload(value), i)
 
 
 @c_abi_export("py_tuple_len")
