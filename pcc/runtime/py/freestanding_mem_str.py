@@ -257,7 +257,7 @@ def pcc_memcmp(lhs, rhs, size: i64) -> i64:
 
 @c_abi_export("memchr")
 def pcc_memchr(ptr, value: i64, size: i64) -> c_ptr:
-    # Eight bytes per test while a whole word remains: a word holds the
+    # Four words per test while they remain, then one: a word holds the
     # target when (x - 0x01..) & ~x & 0x80.. is nonzero for x = word ^
     # target-pattern (subtraction wraps), and the byte loop then finds the
     # first one. `in` on a str ran five instructions a byte here.
@@ -267,6 +267,18 @@ def pcc_memchr(ptr, value: i64, size: i64) -> c_ptr:
         pattern: i64 = wrapping_mul_i64(target, 72340172838076673)
         limit: i64 = size - 8
         searching: i64 = 1
+        while searching != 0 and i + 24 <= limit:
+            w0: i64 = load_i64(ptr, i) ^ pattern
+            w1: i64 = load_i64(ptr, i + 8) ^ pattern
+            w2: i64 = load_i64(ptr, i + 16) ^ pattern
+            w3: i64 = load_i64(ptr, i + 24) ^ pattern
+            if ((((w0 - 72340172838076673) & (w0 ^ -1)) | ((w1 - 72340172838076673) & (w1 ^ -1))
+                    | ((w2 - 72340172838076673) & (w2 ^ -1)) | ((w3 - 72340172838076673) & (w3 ^ -1)))
+                    & -9187201950435737472) != 0:
+                searching = 0
+            else:
+                i = i + 32
+        searching = 1
         while searching != 0 and i <= limit:
             x: i64 = load_i64(ptr, i) ^ pattern
             if ((x - 72340172838076673) & (x ^ -1) & -9187201950435737472) != 0:
