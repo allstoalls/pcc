@@ -50,6 +50,11 @@ def own_at(known: Bool, noted: Bool, there: Bool) -> Answer:
     return (OwnValue() if there else Undecided()) if known and noted else Undecided()
 
 
+def receiver_after_hit(previous: Bool, class_method: Bool) -> Bool:
+    """Whether out_self is set after either successful return in py_obj_load_method_at."""
+    return True if class_method else False
+
+
 def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:
     """``py_obj_load_method_at``, up to where the record decides."""
     if known:

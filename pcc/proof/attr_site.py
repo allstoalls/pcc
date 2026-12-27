@@ -24,7 +24,8 @@ from pcc.proof.arithmetic import band_left, band_right, nat_eq_true
 from pcc.proof.attr_load import decided
 from pcc.proof.attr_load_source import Absent, ClassValue, Field, Has, Kind, Lacks, Method, ModuleAbsent, OtherKind, Own, from_record
 from pcc.proof.attr_site_source import (
-    a_call_has_its_own_bytes, asks_own, entry_at, field_at, kept, method_at, nobody_else_writes, own_at, store_at, the_head_has_what_a_lookup_reads,
+    a_call_has_its_own_bytes, asks_own, entry_at, field_at, kept, method_at, nobody_else_writes,
+    own_at, receiver_after_hit, store_at, the_head_has_what_a_lookup_reads,
 )
 from pcc.proof.lone_field_source import Event, entry_alone
 from pcc.proof.lone_store_source import Event as Stored, set_named_alone
@@ -299,6 +300,15 @@ def method_answers(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bo
             return not_both(False, yes, Refl())
         case (False, _):
             return not_both(False, yes, Refl())
+
+
+def receiver_follows_callable(previous: Bool, class_method: Bool) -> Eq[receiver_after_hit(previous, class_method), class_method]:
+    """A cached instance callable clears the slot even after a bound call."""
+    match class_method:
+        case True:
+            return Refl()
+        case False:
+            return Refl()
 
 
 def own_of_kind(

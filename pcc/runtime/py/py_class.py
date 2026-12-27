@@ -2288,6 +2288,10 @@ def py_obj_load_method_at(o, name, out_self, site):
         elif load_i32(site, 36) >= 64:
             value = _own_value_at_place(o, site)
             if ptr_is_null(value) == 0:
+                # The caller reuses this slot in a loop. An instance's
+                # own callable takes no implicit receiver, even after a
+                # class method at the same site.
+                store_ptr(out_self, 0, null())
                 return value
     return pcc_obj_load_method_by_record(o, name, out_self, site)
 

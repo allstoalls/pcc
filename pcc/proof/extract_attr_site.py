@@ -74,11 +74,12 @@ if _site_knows(o, site) != 0:
     if load_i32(site, 12) == _ATTR_RES_METHOD and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
         method = load_ptr(site, 16)
         if pcc_gc_retain_alone(method) != 0:
-            store_ptr(out_self, 0, o)
+            {method_write}
             return method
     elif load_i32(site, 36) >= 64:
         value = _own_value_at_place(o, site)
         if ptr_is_null(value) == 0:
+            {own_write}
             return value
 return pcc_obj_load_method_by_record(o, name, out_self, site)
 ''',
@@ -151,11 +152,26 @@ def nobody_else(root, functions):
     return stores == {"_attr_res_at", "_own_place_note"} and callers(functions, "_own_place_note") == {"_attr_load_at"}
 
 
+def _receiver_writes(body):
+    """Read the two successful returns, including an omitted receiver store."""
+    effects = (("store_ptr(out_self, 0, o)", "True"),
+               ("store_ptr(out_self, 0, null())", "False"), ("", "previous"))
+    template = TEXTS["py_obj_load_method_at"]
+    actual = lines(body)
+    for method_write, bound in effects:
+        for own_write, own in effects:
+            if actual == texts(template.format(method_write=method_write, own_write=own_write)):
+                return bound, own
+    raise Unsupported("py_obj_load_method_at")
+
+
 def translate(root=RUNTIME, package=PACKAGE):
     module = module_of(root, SOURCE)
     functions, numbers = functions_in(module), numbers_in(module_of(root, CONSTANTS), module)
     for name, wanted in TEXTS.items():
-        if lines(functions[name].body) != texts(wanted):
+        if name == "py_obj_load_method_at":
+            bound_receiver, own_receiver = _receiver_writes(functions[name].body)
+        elif lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
     entry = Ways(functions, {
         **KNOWN, "load_i32(site, 12) == _ATTR_RES_METHOD": "method", "ptr_eq(load_ptr(method, 56), entry)": "same_code", "ptr_is_null(load_ptr(method, 80))": "free",
@@ -167,6 +183,7 @@ def translate(root=RUNTIME, package=PACKAGE):
     }, {}, quiet=(TAG,), into=("_site_knows",), stops={"return pcc_obj_setattr_by_record(o, name, value, site)": ("declined", None)})
     text = MODEL.format(
         own=one_name_and_one_use(package), head=head_is_read(functions, numbers), only=nobody_else(root, functions),
+        bound_receiver=bound_receiver, own_receiver=own_receiver,
     )
     text += written("entry_at", "``py_obj_method_has_native_entry_at``, up to where the record decides.", entry.write(
         "py_obj_method_has_native_entry_at", {"1": "True", "'declined'": "False"}), QUESTIONS)
@@ -227,6 +244,11 @@ def own_at(known: Bool, noted: Bool, there: Bool) -> Answer:
     """``py_obj_getattr_at`` and ``py_obj_load_method_at`` with ``_own_value_at_place``, where neither a field nor a method
     answers. ``there``: the noted entry of the instance's dict has the name, and its value could be counted."""
     return (OwnValue() if there else Undecided()) if known and noted else Undecided()
+
+
+def receiver_after_hit(previous: Bool, class_method: Bool) -> Bool:
+    """Whether out_self is set after either successful return in py_obj_load_method_at."""
+    return {bound_receiver} if class_method else {own_receiver}
 
 
 def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:

@@ -56,9 +56,12 @@ from pcc.proof.attr_load import decided
 from pcc.proof.attr_load_source import Absent, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, from_record
 from pcc.proof.attr_site import (
     At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, epoch_of, field_answers, method_answers, of_found, of_table,
-    own_answers, run, site_answers,
+    own_answers, receiver_follows_callable, run, site_answers,
 )
-from pcc.proof.attr_site_source import a_call_has_its_own_bytes, asks_own, field_at, method_at, nobody_else_writes, own_at, the_head_has_what_a_lookup_reads
+from pcc.proof.attr_site_source import (
+    a_call_has_its_own_bytes, asks_own, field_at, method_at, nobody_else_writes, own_at,
+    receiver_after_hit, the_head_has_what_a_lookup_reads,
+)
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool, Fn, Nat
 
@@ -89,6 +92,10 @@ def a_name_of_the_dict(
     return own_answers(known, kind, noted, there, bound, counted, called, missing, asks, yes)
 
 
+def the_current_call(previous: Bool, bound: Bool) -> Eq[receiver_after_hit(previous, bound), bound]:
+    return receiver_follows_callable(previous, bound)
+
+
 def the_runtime() -> And[Eq[a_call_has_its_own_bytes(), True], And[Eq[the_head_has_what_a_lookup_reads(), True], Eq[nobody_else_writes(), True]]]:
     return as_modelled()
 
@@ -113,6 +120,17 @@ def they_answer() -> And[
 
 def test_the_theorems_say_that_a_place_has_a_record_of_now():
     Session()._check_source("<claims>", "claims", CLAIMS)
+
+
+@pytest.mark.parametrize("store", ["store_ptr(out_self, 0, null())", "store_ptr(out_self, 0, o)"])
+@pytest.mark.parametrize("wrong", ["", "other"])
+def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wrong):
+    other = "o" if store.endswith("null())") else "null()"
+    change = f"store_ptr(out_self, 0, {other})" if wrong else ""
+    root = runtime_with(tmp_path, CLASSES, "py_obj_load_method_at", store, change)
+    source = extract_attr_site.translate(root)
+    with pytest.raises(CheckError):
+        checked_with(source)
 
 
 @pytest.mark.parametrize(("function", "old", "new"), [

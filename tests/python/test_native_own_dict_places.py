@@ -135,3 +135,42 @@ def test_it_reads_as_cpython_does(tmp_path, pcc_runtime_archive, monkeypatch):
     assert wanted.returncode == 0, wanted.stderr
     ran = subprocess.run([str(native)], capture_output=True, text=True, timeout=30)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, wanted.stdout, "")
+
+
+ALTERNATING = '''
+class Holder:
+    def call(self, *args, **kwargs):
+        return "class", len(args), len(kwargs)
+
+
+def custom(*args, **kwargs):
+    return "instance", len(args), len(kwargs)
+
+
+def alternate(normal, shadow):
+    # Each call site first learns the shadow's dict entry. A class method
+    # then sets its receiver slot before the next instance function hit.
+    for item in (shadow, shadow, normal, shadow, normal, shadow, shadow):
+        print(item.call(23))
+        print(item.call(value=23))
+
+
+def run():
+    normal = Holder()
+    shadow = Holder()
+    shadow.call = custom
+    alternate(normal, shadow)
+
+
+run()
+'''
+
+
+def test_instance_callable_does_not_reuse_the_last_receiver(tmp_path, python_program_compiler, pcc_runtime_archive):
+    source, native = tmp_path / "alternate.py", tmp_path / "alternate"
+    source.write_text(ALTERNATING, encoding="utf-8")
+    wanted = subprocess.run([sys.executable, "-B", str(source)], capture_output=True, text=True, timeout=30, check=True)
+    assert wanted.stdout.splitlines()[6:8] == ["('instance', 1, 0)", "('instance', 0, 1)"]
+    python_program_compiler(str(source), str(native), backend="self", runtime_archive=str(pcc_runtime_archive))
+    ran = subprocess.run([str(native)], capture_output=True, text=True, timeout=30)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, wanted.stdout, "")
