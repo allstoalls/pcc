@@ -7316,6 +7316,8 @@ def _instance_change_class_body(inputs, previous) -> int:
     # attribute cache keys and finalizer from the instance's class owner.
     inst = load_ptr(inputs, 0)
     pcc_gc_store_field_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET), load_ptr(inputs, C_POINTER_SIZE))
+    # The instance may be the attribute of a class, and a descriptor from now on.
+    _bump_class_attr_cache_epoch()
     return 0
 
 
@@ -7378,10 +7380,9 @@ def py_instance_setattr(inst, name, value) -> int:
         n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
         if idx >= n_fields:
             return -1
-        if ptr_is_null(class_attr) != 0:
-            # No class attribute at all, so no data descriptor: the same
-            # outcome the read path records for this field.
-            _attr_res_store(cls, name, _ATTR_RES_FIELD, idx, outcome_epoch)
+        # The class has no data descriptor of this name: the same outcome the
+        # read path records for this field.
+        _attr_res_store(cls, name, _ATTR_RES_FIELD, idx, outcome_epoch)
         fields_dict = _instance_fields_dict(inst, cls)
         if ptr_is_null(fields_dict) == 0:
             return _instance_moved_field_store(inst, fields_dict, cls, idx, value)
