@@ -570,17 +570,28 @@ def test_native_deferred_link_plan_executes_under_all_collectors(
 @pytest.mark.integration
 # Deferral needs the forked frontend workers and the /bin tools below.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+@pytest.mark.parametrize("layout", ["two_modules", "empty_parent", "active_parent"])
 def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
-    tmp_path, native_pcc1_compiler, pcc_runtime_archive,
+    tmp_path, native_pcc1_compiler, pcc_runtime_archive, layout,
 ):
+    from pcc.backend.native_object import MAGIC
     from tests.python.process_timeout import run_process_group_timeout
 
     package = tmp_path / "two_modules"
     package.mkdir()
-    (package / "__init__.py").write_text("")
-    (package / "lib.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n")
+    # A regular package is itself an input even with an empty initializer.
+    expected = {"two_modules.__main__", "two_modules"}
+    add = "def add(a: int, b: int) -> int:\n    return a + b\n"
+    provider = "two_modules"
+    if layout == "two_modules":
+        (package / "__init__.py").write_text(add)
+    else:
+        (package / "__init__.py").write_text("print('init')\n" if layout == "active_parent" else "")
+        (package / "lib.py").write_text(add)
+        provider = "two_modules.lib"
+        expected.add(provider)
     source = package / "__main__.py"
-    source.write_text("from two_modules.lib import add\nprint(add(20, 22))\n")
+    source.write_text(f"from {provider} import add\nprint(add(20, 22))\n")
     tools = tmp_path / "file-tools"
     tools.mkdir()
     for name in ("ls", "mkdir", "cp", "rm", "sh", "cat"):
@@ -609,12 +620,24 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
         env=env, timeout=120,
     )
     assert result.returncode == 0, result.stderr
-    assert codegen.read_text().splitlines()[0] == "pcc.frontend-codegen-plan.v2"
-    inputs = Path(str(codegen) + ".internal-inputs").read_text().splitlines()[2:]
-    assert len(inputs) == 2 and all(item.startswith("PCO\t") for item in inputs)
+    plan = codegen.read_text().splitlines()
+    assert plan[0] == "pcc.frontend-codegen-plan.v2"
+    inputs = Path(str(codegen) + ".internal-inputs").read_text().splitlines()
+    assert inputs[:2] == ["pcc.macho-internal-inputs.v1", str(len(expected))]
+    assert len(plan[12:]) == len(inputs[2:]) == len(expected)
+    modules = set()
+    for manifest in plan[12:]:
+        worker = Path(manifest).read_text().splitlines()
+        status, index, name, *_ = Path(worker[1]).read_text().split("\t")
+        assert status == "OK" and index == worker[-1]
+        modules.add(name)
+        obj = Path(plan[6]) / f"module_{index}.direct.pco"
+        assert inputs[2 + int(index)] == f"PCO\t{obj}"
+        assert obj.read_bytes().startswith(MAGIC)
+    assert modules == expected
     executed = subprocess.run([str(output)], env=env, capture_output=True, text=True, timeout=10)
     assert executed.returncode == 0, executed.stderr
-    assert executed.stdout == "42\n"
+    assert executed.stdout == ("init\n42\n" if layout == "active_parent" else "42\n")
 
 
 @pytest.mark.integration
