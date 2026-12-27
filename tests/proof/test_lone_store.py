@@ -47,12 +47,15 @@ def test_the_proof_checks_with_the_translation():
     # The slot would share a reference with somebody.
     (OBJ, "pcc_gc_store_alone", "            store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)\n", ""),
     # A finalizer of the old value would find it in the slot.
-    (OBJ, "pcc_gc_store_alone", "    py_decref(old)\n    return 1", "    py_decref(old)\n    store_ptr(slot, 0, value)\n    return 1"),
+    (OBJ, "pcc_gc_store_alone", "    _let_go_alone(old)\n    return 1", "    _let_go_alone(old)\n    store_ptr(slot, 0, value)\n    return 1"),
+    (OBJ, "pcc_gc_clear_root", "        store_ptr(slot, 0, null())\n        _let_go_alone(old)\n", "        _let_go_alone(old)\n        store_ptr(slot, 0, null())\n"),
     # An old value that nobody else has would stay.
-    (OBJ, "pcc_gc_store_alone", "if left > 1:", "if left > 0:"),
-    (OBJ, "pcc_gc_store_alone", "    py_decref(old)\n", ""),
+    (OBJ, "_let_go_alone", "if left > 1:", "if left > 0:"),
+    (OBJ, "_let_go_alone", "    _py_decref_checked_tail(old)", "    return"),
+    (OBJ, "pcc_gc_clear_root", "        _let_go_alone(old)\n", ""),
+    (OBJ, "pcc_gc_clear_root", "    _pcc_gc_store_root_counted(slot, null())", "    store_ptr(slot, 0, null())"),
     # An immortal object would lose counts.
-    (OBJ, "pcc_gc_store_alone", "        if (load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:\n            return 1\n", ""),
+    (OBJ, "_let_go_alone", "        if (load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:\n            return\n", ""),
     # A type that py_incref looks at would only be counted, a dying object too.
     (OBJ, "pcc_gc_store_alone", "tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)\n        ):\n            return 0", "tag >= PY_TYPE_USER)\n        ):\n            return 0"),
     (OBJ, "pcc_gc_store_alone", "            if count < 0:\n                return 0\n", ""),

@@ -12,9 +12,10 @@ settings, the log is off and the slot is not NULL.
 """
 from __future__ import annotations
 
+import ast
 import sys
 
-from pcc.proof.ways import RUNTIME, Ways, events, functions_of, without, written
+from pcc.proof.ways import RUNTIME, Unsupported, Ways, ended_with, events, functions_of, without, written
 
 FILES = ("py_obj.py", "py_class.py", "py_obj_ops_dispatch.py")
 SHORT_ROOT = """
@@ -43,22 +44,39 @@ def old_asks(old, tag):
     return {ORDINARY.format(tag): "old_ordinary", FLAGS.format(old): "old_lasting"}
 
 
+#: What the short ways ask of what the slot had, and do with it.
+LET_GO = "_let_go_alone"
+LET_GO_ASKS = {
+    **{f"{LET_GO}: {question}": answer for question, answer in old_asks("old", "tag").items()}, f"{LET_GO}: left > 1": "others",
+    f"{LET_GO}: is_tagged_int(old) != 0": "(not old_header)", f"{LET_GO}: ptr_is_null(old) != 0": "(not old_header)",
+}
+LET_GO_HAPPENS = {"store_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)": "Down()", "_py_decref_checked_tail(old)": "Release()"}
+LET_GO_READS = (
+    f"{LET_GO}: tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "left: int = load_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET)", "old = load_ptr(slot, 0)",
+)
+
+
 def short(functions, name):
     """A function whose first statement is the short way, up to it."""
     return Ways(functions, {
-        "ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **value_asks("tag"), "count < 0": "dead", **old_asks("old", "old_tag"),
-        "is_tagged_int(old) != 0": "(not old_header)", "ptr_is_null(old) != 0": "(not old_header)", "left > 1": "others",
+        "ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **value_asks("tag"), "count < 0": "dead", **LET_GO_ASKS,
         **({"ptr_eq(load_ptr(slot, 0), value)": "same"} if name == "pcc_gc_store_root" else {}),
     }, {
-        "store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)": "Up()", "store_ptr(slot, 0, value)": "Store()",
-        "store_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)": "Down()", "py_decref(old)": "Release()",
+        "store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)": "Up()", "store_ptr(slot, 0, value)": "Store()", **LET_GO_HAPPENS,
     }, quiet=(
-        "tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)",
-        "old = load_ptr(slot, 0)", "old_tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "left: int = load_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET)",
-    ), into=("pcc_gc_store_alone",), stops={
-        {"pcc_gc_store_root": "if _gc0_owner_fast_path() != 0:", "pcc_gc_store_field_ptr": "if _fields_lock_themselves() != 0 and _gc0_owner_fast_path() != 0:"}[name]:
+        "tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)", *LET_GO_READS,
+    ), into=("pcc_gc_store_alone", LET_GO), stops={
+        {"pcc_gc_store_root": "_pcc_gc_store_root_counted(slot, value)", "pcc_gc_store_field_ptr": "if _fields_lock_themselves() != 0 and _gc0_owner_fast_path() != 0:"}[name]:
             ("declined", None),
     })
+
+
+def cleared(functions):
+    """``pcc_gc_clear_root`` in a process with one thread. What it calls in others is the store itself."""
+    if ast.unparse(functions["pcc_gc_clear_root"].body[-1]) != "_pcc_gc_store_root_counted(slot, null())":
+        raise Unsupported("pcc_gc_clear_root: does not end with the ordinary store")
+    return Ways(functions, {"ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **LET_GO_ASKS}, {"store_ptr(slot, 0, null())": "Store()", **LET_GO_HAPPENS},
+                quiet=LET_GO_READS, into=(LET_GO,))
 
 
 def whole(functions, name, statement, old, counted):
@@ -66,13 +84,16 @@ def whole(functions, name, statement, old, counted):
     long = {**functions, name: without(functions[name], statement)}
     down = f"observed: i64 = i64(atomic_cas_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, count, count - 1, 'release', 'relaxed'))"
     asks = {
-        "ptr_is_null(slot)": False, "_gc0_owner_fast_path()": True, **value_asks("new_tag"), **old_asks(old, "old_tag"),
+        "ptr_is_null(slot)": False, "_gc0_owner_fast_path()": True, **value_asks("new_tag"), **old_asks(old, "old_tag"), **old_asks(old, "atomic_tag"),
+        # _gc0_owner_fast_path has asked both.
+        "load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0": True, "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0": True,
+        f"is_tagged_int({old}) != 0": "(not old_header)", f"ptr_is_null({old}) != 0": "(not old_header)",
         "atomic_load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, 'relaxed') >= 0": "(not dead)",
         f"is_tagged_int({old}) == 0": "old_header", f"ptr_is_null({old}) == 0": "old_header", "count > 1": "others", "observed == count": True,
     }
     quiet = [
         "new_tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)", f"{old} = load_ptr(slot, 0)",
-        f"old_tag: int = load_i32({old}, PYOBJECTHEADER_TYPE_TAG_OFFSET)", f"count: i64 = i64(atomic_load_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, 'relaxed'))",
+        *(f"{tag}: int = load_i32({old}, PYOBJECTHEADER_TYPE_TAG_OFFSET)" for tag in ("old_tag", "atomic_tag")), f"count: i64 = i64(atomic_load_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, 'relaxed'))",
     ]
     if name == "pcc_gc_store_root":
         asks[f"ptr_eq({old}, value)"] = "same"
@@ -81,8 +102,8 @@ def whole(functions, name, statement, old, counted):
         quiet += ["pcc_container_lock(owner)", "pcc_container_unlock(owner)"]
     return Ways(long, asks, {
         "atomic_rmw_i64('add', value, PYOBJECTHEADER_REFCOUNT_OFFSET, 1, 'relaxed')": "Up()", "py_incref(value)": "Retain()",
-        "store_ptr(slot, 0, value)": "Store()", down: "Down()", f"py_decref({old})": "Release()",
-    }, quiet=quiet, follows=(counted, "dropped"))
+        "store_ptr(slot, 0, value)": "Store()", down: "Down()", f"_py_decref_checked_tail({old})": "Release()",
+    }, quiet=quiet, into=("py_decref",), follows=(counted, "dropped"))
 
 PLACE = "PYINSTANCEOBJECT_FIELDS_OFFSET + {} * C_POINTER_SIZE"
 #: The type of an object that is asked for a field.
@@ -205,6 +226,9 @@ def translate(root=RUNTIME):
         ("store_root", "pcc_gc_store_root", SHORT_ROOT, "fast_old", "counted"), ("store_field", "pcc_gc_store_field_ptr", SHORT_FIELD, "displaced", "retained"),
     ):
         add(short(objects, function), function, {"None": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` up to where the long way begins.", SLOT_QUESTIONS)
+        if title == "store_root":
+            add(cleared(objects), "pcc_gc_clear_root", {"None": "True"}, "clear_root", "``pcc_gc_clear_root``.", SLOT_QUESTIONS)
+            objects = {**objects, function: ended_with(objects[function], objects["_pcc_gc_store_root_counted"])}
         add(whole(objects, function, statement, old, counted), function, {"None": "True"}, title, f"``{function}`` from there.", SLOT_QUESTIONS)
     for title, function, (alone, long), questions in (
         ("assign", "py_instance_assign_field", by_number(classes), NUMBER_QUESTIONS), ("set_named", STORE_BY_RECORD, by_name(named), NAME_QUESTIONS),
@@ -253,7 +277,7 @@ from pcc.proof.prelude import And, Both
 from pcc.proof.runtime import Bool, Data
 ''' + events((
     ("Up", "The count of the value is one more."), ("Store", "The slot has the value."), ("Down", "The count of the old one is one less."),
-    ("Retain", "``py_incref`` looks at the value."), ("Release", "``py_decref`` lets go of the old one."),
+    ("Retain", "``py_incref`` looks at the value."), ("Release", "``py_decref`` lets go of the old one, after its questions for a count that stays above zero."),
     ("Put", "The value goes to the slot of the field, as ``pcc_gc_store_field_ptr`` puts it there."),
     ("Note", "``note`` looks at the record."), ("Mark", "The record says that a store of the name goes to the field."), ("Other", "Something else decides."),
 ))

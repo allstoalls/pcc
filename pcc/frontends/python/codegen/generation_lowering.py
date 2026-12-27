@@ -22,7 +22,7 @@ from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.codegen.hoist_lowering import hoist_nested_funcdefs
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
-from pcc.frontends.python.codegen.runtime_abi import declare_runtime
+from pcc.frontends.python.codegen.runtime_abi import declare_runtime, fit_runtime_calls
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
 from pcc.frontends.python.codegen.vthread_effect_analysis import classify_vthread_park_boundaries, compute_vthread_may_park_callables
 from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_nodes
@@ -340,6 +340,7 @@ class GenerationLoweringMixin:
             self._di_init(debug_input_path)
             setattr(self, "runtime", declare_runtime(self.module))
             setattr(self, "_printf", self._declare_printf())
+        fit_runtime_calls(self.runtime, self.module.triple)
         setattr(self, "functions", {})
         setattr(self, "_funcdef_functions", {})
         setattr(self, "_native_symbol_funcdefs", {})

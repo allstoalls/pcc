@@ -68,6 +68,16 @@ def without(function, text):
     return function
 
 
+def ended_with(function, last):
+    """The function, whose last statement gives its own arguments to ``last``, with the body of that in its place."""
+    names = [argument.arg for argument in function.args.args]
+    if ast.unparse(function.body[-1]) != f"{last.name}({', '.join(names)})" or names != [argument.arg for argument in last.args.args]:
+        raise Unsupported(f"{function.name}: does not end with {last.name}")
+    function = copy.deepcopy(function)
+    function.body = function.body[:-1] + copy.deepcopy(statements(last))
+    return function
+
+
 def put(nodes, names):
     return [Given(names).visit(copy.deepcopy(node)) for node in nodes] if names else nodes
 
@@ -199,7 +209,7 @@ class Ways:
 
     def truth(self, node, here, events, yes, no):
         """``yes(events)`` or ``no(events)``, as the condition says."""
-        if isinstance(node, ast.BoolOp) and ast.unparse(node) not in self.asks:
+        if isinstance(node, ast.BoolOp) and self.known(self.asks, here, ast.unparse(node)) is None:
             first, rest = node.values[0], node.values[1:]
             if rest:
                 more = ast.BoolOp(node.op, rest) if len(rest) > 1 else rest[0]

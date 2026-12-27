@@ -241,6 +241,7 @@ PyObject *pcc_gc_load_borrowed_ptr(PyObject *owner, PyObject **slot);
 PyObject *pcc_gc_resolve_owned_ptr(PyObject *value);
 void      pcc_gc_store_ptr(PyObject *owner, PyObject **slot, PyObject *value);
 void      pcc_gc_store_root(PyObject **slot, PyObject *value);
+void      pcc_gc_clear_root(PyObject **slot); /* pcc_gc_store_root(slot, NULL) */
 /* A function's shared return slot: a root that owns no reference (GC0
    stores it uncounted; tracing collectors use pcc_gc_store_root). */
 void      pcc_gc_store_return_root(PyObject **slot, PyObject *value);

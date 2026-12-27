@@ -59,7 +59,7 @@ class Retain(Event):
 
 @dataclass(frozen=True)
 class Release(Event):
-    """``py_decref`` lets go of the old one."""
+    """``py_decref`` lets go of the old one, after its questions for a count that stays above zero."""
 
 
 @dataclass(frozen=True)
@@ -89,41 +89,22 @@ def store_root_alone(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, de
         else (
             (
                 (
-                    (
-                        (
-                            (
-                                Both(True, [Store()]) if old_lasting
-                                else Both(True, [Store(), Down()]) if others else Both(True, [Store(), Release()])
-                            ) if old_ordinary
-                            else Both(True, [Store(), Release()])
-                        ) if old_header
-                        else Both(True, [Store()])
-                    ) if lasting
+                    Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else [])) if lasting
                     else (
                         Both(False, []) if dead
-                        else (
-                            (
-                                (
-                                    Both(True, [Up(), Store()]) if old_lasting
-                                    else Both(True, [Up(), Store(), Down()]) if others else Both(True, [Up(), Store(), Release()])
-                                ) if old_ordinary
-                                else Both(True, [Up(), Store(), Release()])
-                            ) if old_header
-                            else Both(True, [Up(), Store()])
-                        )
+                        else Both(True, append([Up(), Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []))
                     )
                 ) if ordinary
                 else Both(False, [])
             ) if header
-            else (
-                (
-                    (Both(True, [Store()]) if old_lasting else Both(True, [Store(), Down()]) if others else Both(True, [Store(), Release()])) if old_ordinary
-                    else Both(True, [Store(), Release()])
-                ) if old_header
-                else Both(True, [Store()])
-            )
+            else Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []))
         )
     )
+
+
+def clear_root(old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:
+    """``pcc_gc_clear_root``."""
+    return Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []))
 
 
 def store_root(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bool, old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:
@@ -137,9 +118,9 @@ def store_root(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bo
                         (
                             (
                                 Both(True, [Store()]) if old_lasting
-                                else Both(True, [Store(), Down()]) if others else Both(True, [Store(), Release()])
+                                else Both(True, [Store(), Down()]) if others else Both(True, append([Store()], [Release()]))
                             ) if old_ordinary
-                            else Both(True, [Store(), Release()])
+                            else Both(True, append([Store()], [Release()]))
                         ) if old_header
                         else Both(True, [Store()])
                     ) if lasting
@@ -150,10 +131,10 @@ def store_root(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bo
                                     Both(True, append([Retain()], [Store()])) if old_lasting
                                     else (
                                         Both(True, append([Retain()], [Store(), Down()])) if others
-                                        else Both(True, append([Retain()], [Store(), Release()]))
+                                        else Both(True, append([Retain()], append([Store()], [Release()])))
                                     )
                                 ) if old_ordinary
-                                else Both(True, append([Retain()], [Store(), Release()]))
+                                else Both(True, append([Retain()], append([Store()], [Release()])))
                             ) if old_header
                             else Both(True, append([Retain()], [Store()]))
                         ) if dead
@@ -161,9 +142,9 @@ def store_root(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bo
                             (
                                 (
                                     Both(True, [Up(), Store()]) if old_lasting
-                                    else Both(True, [Up(), Store(), Down()]) if others else Both(True, [Up(), Store(), Release()])
+                                    else Both(True, [Up(), Store(), Down()]) if others else Both(True, append([Up(), Store()], [Release()]))
                                 ) if old_ordinary
-                                else Both(True, [Up(), Store(), Release()])
+                                else Both(True, append([Up(), Store()], [Release()]))
                             ) if old_header
                             else Both(True, [Up(), Store()])
                         )
@@ -175,18 +156,21 @@ def store_root(same: Bool, header: Bool, ordinary: Bool, lasting: Bool, dead: Bo
                             Both(True, append([Retain()], [Store()])) if old_lasting
                             else (
                                 Both(True, append([Retain()], [Store(), Down()])) if others
-                                else Both(True, append([Retain()], [Store(), Release()]))
+                                else Both(True, append([Retain()], append([Store()], [Release()])))
                             )
                         ) if old_ordinary
-                        else Both(True, append([Retain()], [Store(), Release()]))
+                        else Both(True, append([Retain()], append([Store()], [Release()])))
                     ) if old_header
                     else Both(True, append([Retain()], [Store()]))
                 )
             ) if header
             else (
                 (
-                    (Both(True, [Store()]) if old_lasting else Both(True, [Store(), Down()]) if others else Both(True, [Store(), Release()])) if old_ordinary
-                    else Both(True, [Store(), Release()])
+                    (
+                        Both(True, [Store()]) if old_lasting
+                        else Both(True, [Store(), Down()]) if others else Both(True, append([Store()], [Release()]))
+                    ) if old_ordinary
+                    else Both(True, append([Store()], [Release()]))
                 ) if old_header
                 else Both(True, [Store()])
             )
@@ -199,39 +183,15 @@ def store_field_alone(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool, o
     return (
         (
             (
-                (
-                    (
-                        (
-                            Both(True, [Store()]) if old_lasting
-                            else Both(True, [Store(), Down()]) if others else Both(True, [Store(), Release()])
-                        ) if old_ordinary
-                        else Both(True, [Store(), Release()])
-                    ) if old_header
-                    else Both(True, [Store()])
-                ) if lasting
+                Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else [])) if lasting
                 else (
                     Both(False, []) if dead
-                    else (
-                        (
-                            (
-                                Both(True, [Up(), Store()]) if old_lasting
-                                else Both(True, [Up(), Store(), Down()]) if others else Both(True, [Up(), Store(), Release()])
-                            ) if old_ordinary
-                            else Both(True, [Up(), Store(), Release()])
-                        ) if old_header
-                        else Both(True, [Up(), Store()])
-                    )
+                    else Both(True, append([Up(), Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []))
                 )
             ) if ordinary
             else Both(False, [])
         ) if header
-        else (
-            (
-                (Both(True, [Store()]) if old_lasting else Both(True, [Store(), Down()]) if others else Both(True, [Store(), Release()])) if old_ordinary
-                else Both(True, [Store(), Release()])
-            ) if old_header
-            else Both(True, [Store()])
-        )
+        else Both(True, append([Store()], (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else []))
     )
 
 

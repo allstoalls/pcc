@@ -21,6 +21,7 @@ vice-versa) — the contract doc is the single source of truth.
 from __future__ import annotations
 
 from pcc.analysis.ownership.runtime_calls import RUNTIME_FUNCTION_ATTRS
+from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
 from pcc.ir.compat import ir
 
 # -- Canonical LLVM IR types used in the runtime ABI -------------------------
@@ -68,6 +69,7 @@ def _runtime_signatures_part_0():
     "pcc_gc_resolve_owned_ptr": (_PYOBJ, [_PYOBJ], False),
     "pcc_gc_store_ptr": (_VOID, [_PYOBJ, _PTR, _PYOBJ], False),
     "pcc_gc_store_root": (_VOID, [_PTR, _PYOBJ], False),
+    "pcc_gc_clear_root": (_VOID, [_PTR], False),
     "pcc_gc_note_write_barrier": (_VOID, [_PYOBJ, _PYOBJ], False),
     "pcc_gc_note_slot_write_barrier": (_VOID, [_PYOBJ, _PTR, _PYOBJ], False),
     "pcc_gc_scheduler_root_register_handle": (_PTR, [_PTR], False),
@@ -2813,6 +2815,13 @@ def declare_runtime(module: ir.Module) -> dict[str, ir.Function]:
     for name in _SITE_KEEPERS:
         funcs[name].site_twin = funcs[name + "_at"]
     return funcs
+
+
+def fit_runtime_calls(funcs: dict[str, ir.Function], triple: str) -> None:
+    """Choose the calls that differ between targets, once the module has its own."""
+    # AArch64 Darwin has the short ways of a root store at the call
+    # (self_backend_aarch64_gc_calls.py), a store of NULL included.
+    funcs["pcc_gc_store_root"].null_twin = None if is_aarch64_darwin_triple(triple) else funcs["pcc_gc_clear_root"]
 
 
 # Entries for ``value.name`` that keep the record of the class at the call

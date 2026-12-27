@@ -40,7 +40,7 @@ def test_root_replacement_releases_once_when_other_owners_change(count_at_cas):
         py_decref=decref,
     )
     source = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_obj.py"
-    load_functions(source, {"pcc_gc_store_root"}, model.namespace, local_helpers=False)
+    load_functions(source, {"pcc_gc_store_root", "_pcc_gc_store_root_counted"}, model.namespace, local_helpers=False)
     model.namespace["pcc_gc_store_root"](slot, replacement)
     assert model.memory[slot] == replacement
     assert model.memory[old] == count_at_cas - 1

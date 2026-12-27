@@ -98,3 +98,22 @@ def test_each_call_that_names_an_attribute_has_its_own_bytes():
             offset = re.fullmatch(r"\s*lea (\w+), \[\1 \+ (\d+)\]", lines[at + 1])
             places.append(int(offset.group(2)) if offset else 0)
     assert sorted(places) == [0, 40, 80, 120] and ir.CALL_SITE_BYTES == 40
+
+
+@pytest.mark.parametrize("triple, value, calls", [
+    (LINUX, "null", ["pcc_gc_clear_root"]), (LINUX, "argument", ["pcc_gc_store_root"]), ("aarch64-unknown-linux-gnu", "null", ["pcc_gc_clear_root"]),
+    ("arm64-apple-darwin23.0.0", "null", ["pcc_gc_store_root"]),
+])
+def test_a_root_that_gets_null_is_cleared(triple, value, calls):
+    """AArch64 Darwin has the short ways of the store at the call."""
+    with _capture(True):
+        module = ir.Module("clears")
+        runtime = runtime_abi.declare_runtime(module)
+        runtime_abi.fit_runtime_calls(runtime, triple)
+        function = ir.Function(module, ir.FunctionType(POINTER, [POINTER, POINTER]), "caller")
+        builder = ir.IRBuilder(function.append_basic_block("entry"))
+        builder.call(runtime["pcc_gc_store_root"], [function.args[0], function.args[1] if value == "argument" else ir.Constant(POINTER, None)])
+        builder.ret(function.args[1])
+        module.triple = LINUX
+        text = emit_indexed_assembly(module.direct_indexed_module())
+    assert re.findall(r"pcc_gc_(?:store|clear)_root", text) == calls

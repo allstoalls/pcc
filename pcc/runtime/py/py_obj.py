@@ -1029,6 +1029,27 @@ def pcc_gc_store_root(slot, value) -> None:
         return
     if pcc_gc_counts_alone() != 0 and (ptr_eq(load_ptr(slot, 0), value) != 0 or pcc_gc_store_alone(slot, value) != 0):
         return
+    # The rest is a function of its own: with it here, the way above would
+    # save registers and make a frame for it.
+    _pcc_gc_store_root_counted(slot, value)
+
+
+@c_abi_export("pcc_gc_clear_root")
+def pcc_gc_clear_root(slot) -> None:
+    """``pcc_gc_store_root(slot, null())``, which most of its calls are: a name
+    of a function lets go of its value before it has the next one, and at the
+    end. The compiler puts this for it (runtime_abi.py)."""
+    if ptr_is_null(slot) != 0:
+        return
+    if pcc_gc_counts_alone() != 0:
+        old = load_ptr(slot, 0)
+        store_ptr(slot, 0, null())
+        _let_go_alone(old)
+        return
+    _pcc_gc_store_root_counted(slot, null())
+
+
+def _pcc_gc_store_root_counted(slot, value) -> None:
     if _gc0_owner_fast_path() != 0:
         # The new and old owners take their atomic fast paths here; any other
         # object, and a count that would reach zero, still goes through
@@ -2445,22 +2466,29 @@ def pcc_gc_store_alone(slot, value) -> int:
             store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)
     old = load_ptr(slot, 0)
     store_ptr(slot, 0, value)
+    _let_go_alone(old)
+    return 1
+
+
+def _let_go_alone(old) -> None:
+    """One reference less to what a slot owned, for a caller that has asked
+    pcc_gc_counts_alone."""
     if is_tagged_int(old) != 0 or ptr_is_null(old) != 0:
-        return 1
-    old_tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        return
+    tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if (
-        (old_tag >= PY_TYPE_NONE and old_tag < PY_TYPE_CONTINUATION)
-        or old_tag == PY_TYPE_CPY_HANDLE
-        or (old_tag >= PY_TYPE_USER and old_tag < PY_TYPE_CEXT_TAG_BASE)
+        (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+        or tag == PY_TYPE_CPY_HANDLE
+        or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
     ):
         if (load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
-            return 1
+            return
         left: int = load_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET)
         if left > 1:
             store_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)
-            return 1
-    py_decref(old)
-    return 1
+            return
+    # What py_decref does when nothing is left of its own questions.
+    _py_decref_checked_tail(old)
 
 
 def _py_incref_checked_tail(o) -> None:

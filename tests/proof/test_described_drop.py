@@ -63,7 +63,7 @@ def test_wrong_actual_drop_has_no_proof(tmp_path, function, old, new):
 def test_actual_clear_after_release_has_no_order_proof(tmp_path):
     tree = ast.parse(extract.OBJECTS.read_text())
     owner = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
-                 and n.name == "pcc_gc_store_root")
+                 and n.name == "_pcc_gc_store_root_counted")
     clear, release = extract.root_order(owner)
     fast = next(s for s in owner.body if isinstance(s, ast.If)
                 and extract.normalized(s.test) == extract.expression("_gc0_owner_fast_path() != 0"))
@@ -98,7 +98,7 @@ def test_wrong_decrement_symbol_refused(tmp_path):
 
 
 def test_rewriting_root_between_clear_and_release_refused(tmp_path):
-    path = altered(tmp_path, extract.OBJECTS, "pcc_gc_store_root",
+    path = altered(tmp_path, extract.OBJECTS, "_pcc_gc_store_root_counted",
                    "        store_ptr(slot, 0, value)\n",
                    "        store_ptr(slot, 0, value)\n        store_ptr(slot, 0, fast_old)\n")
     with pytest.raises(ValueError, match="unsupported described drop selected statement structure"):

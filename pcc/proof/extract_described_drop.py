@@ -17,7 +17,7 @@ import sys
 from pcc.proof import extract, extract_lone_death, extract_lone_store
 from pcc.proof.extract_described_copy import CopyFunction, CONSTANTS, ABI, KERNEL, OBJECTS, functions
 from pcc.proof.extract_root_transfer import expression, normalized, validate_bindings
-from pcc.proof.ways import without
+from pcc.proof.ways import ended_with, without
 
 
 OUTSIDE = {
@@ -180,7 +180,7 @@ def translate(objects=OBJECTS, kernel=KERNEL, abi=ABI):
     constants = ast.parse(Path(abi).read_text())
     selected = (
         "_refcount_provenance_probe_enabled", "_py_decref_checked_tail",
-        "py_decref", "_gc0_owner_fast_path", "pcc_gc_store_root",
+        "py_decref", "_gc0_owner_fast_path", "pcc_gc_store_root", "_pcc_gc_store_root_counted",
     )
     primitives = (
         "atomic_rmw_i64", "atomic_load_i64", "atomic_cas_i64",
@@ -217,14 +217,16 @@ def translate(objects=OBJECTS, kernel=KERNEL, abi=ABI):
             raise ValueError("unsupported described drop ABI constant: " + name)
         values[name] = matches[0].value
     objs, kernels = functions(obj), functions(ker)
-    clear_position, release_position = root_order(objs["pcc_gc_store_root"])
     originals = [kernels["pcc_refcount_decref"]] + [objs[name] for name in selected]
     fingerprints = [f"{n.name}: {hashlib.sha256(normalized(n).encode()).hexdigest()}"
                     for n in originals]
     # The short way of the only thread is not for the tag of a described object.
     objs["_py_decref_checked_tail"] = without(objs["_py_decref_checked_tail"], extract_lone_death.LAST)
     # That of a store does what follows it: lone_store.py.
-    objs["pcc_gc_store_root"] = without(objs["pcc_gc_store_root"], extract_lone_store.SHORT_ROOT)
+    objs["pcc_gc_store_root"] = ended_with(
+        without(objs["pcc_gc_store_root"], extract_lone_store.SHORT_ROOT), objs["_pcc_gc_store_root_counted"],
+    )
+    clear_position, release_position = root_order(objs["pcc_gc_store_root"])
     nodes = [
         typed(kernels["pcc_refcount_decref"], True, "int", 1),
         typed(objs["_refcount_provenance_probe_enabled"], False, "int", 0),

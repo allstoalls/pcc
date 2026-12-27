@@ -97,8 +97,8 @@ def counts_first() -> List[Order]:
     """Where a reference count above one is decremented."""
     return (
         Cons(Release(),  # freestanding_gc_root_operations.py: pcc_gc_release_nonterminal_tail
+        Cons(Release(),  # py_obj.py: _pcc_gc_store_root_counted
         Cons(Release(),  # py_obj.py: pcc_gc_store_field_ptr
-        Cons(Release(),  # py_obj.py: pcc_gc_store_root
         Cons(Release(),  # py_obj.py: py_decref
         Nil()))))
     )

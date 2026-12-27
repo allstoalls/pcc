@@ -1388,6 +1388,9 @@ DIRECT_ANSWER_TAKE_SLOT = 6
 CALL_SITE_BYTES = 40
 _CALL_SITES_PER_GLOBAL = 64
 
+# A call of a function with a ``null_twin`` whose second argument is NULL calls
+# the twin, which does the same with the first argument alone.
+
 
 class Function(Value):
     """A function in a Module. Holds a signature, blocks, and a name
@@ -1447,6 +1450,7 @@ class Function(Value):
         self._direct_first_libpython_callee = ""
         self.direct_answer: int = DIRECT_ANSWER_CALL
         self.site_twin: Optional[Function] = None
+        self.null_twin: Optional[Function] = None
         # 1 when a call to this function may run Python code, which can read
         # the line of the calling frame; -1 until the first call asks.
         self._may_run_python = -1
@@ -3683,6 +3687,9 @@ def _irbuilder_call_from_args_list(
             )
             if answered is not None:
                 return answered
+        twin = exact_fn.null_twin
+        if twin is not None and not render_call_text and not tail and args_list[1]._ref == "null":
+            return _irbuilder_call_from_args_list(builder, twin, args_list[:1], name)
         twin = exact_fn.site_twin
         if twin is not None and not render_call_text and not tail and _is_constant_operand(args_list[1]):
             return _irbuilder_call_from_args_list(
@@ -3971,6 +3978,8 @@ def _irbuilder_call_direct_exact_fixed(
         answered = _irbuilder_direct_answer(builder, fn, arg0, arg1, name)
         if answered is not None:
             return answered
+    if fn.null_twin is not None and arg1._ref == "null":
+        return _irbuilder_call_from_args_list(builder, fn.null_twin, [arg0], name)
     if fn.site_twin is not None and _is_constant_operand(arg1):
         return _irbuilder_call_from_args_list(
             builder, fn.site_twin, [arg0, arg1, _new_call_site(builder._fn.module)], name,
