@@ -137,6 +137,7 @@ py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_str_isprintable = extern("py_str_isprintable", (c_ptr,), c_int64)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_decimal_text = extern("py_str_decimal_text", (c_ptr,), c_ptr)
@@ -206,6 +207,27 @@ def _buffer_new(capacity: int):
     return state
 
 
+# A buffer in a caller's frame keeps its first bytes behind its three words. No
+# malloc of the three words ends there, so the address tells the two apart.
+_BUFFER_INLINE = 24
+
+
+def _buffer_begin(state, size: int) -> None:
+    """Make an empty buffer of the ``size`` bytes at ``state``, which the
+    caller has on its stack and ends with _buffer_end."""
+    data = ptr_add(state, _BUFFER_INLINE)
+    store_ptr(state, 0, data)
+    store_i64(state, 8, 0)
+    store_i64(state, 16, size - _BUFFER_INLINE - 1)
+    store_i8(data, 0, 0)
+
+
+def _buffer_end(state) -> None:
+    data = load_ptr(state, 0)
+    if ptr_eq(data, ptr_add(state, _BUFFER_INLINE)) == 0:
+        free(data)
+
+
 def _buffer_free(state) -> None:
     if ptr_is_null(state) != 0:
         return
@@ -230,7 +252,13 @@ def _buffer_reserve(state, extra: int) -> int:
         if next_capacity > 4611686018427387903:
             return -1
         next_capacity = next_capacity * 2
-    data = realloc(load_ptr(state, 0), next_capacity + 1)
+    held = load_ptr(state, 0)
+    if ptr_eq(held, ptr_add(state, _BUFFER_INLINE)) != 0:
+        data = malloc(next_capacity + 1)
+        if ptr_is_null(data) == 0:
+            memcpy(data, held, length + 1)
+    else:
+        data = realloc(held, next_capacity + 1)
     if ptr_is_null(data) != 0:
         return -1
     store_ptr(state, 0, data)
@@ -245,10 +273,13 @@ def _buffer_append(state, source, count: int) -> int:
         return -1
     data = load_ptr(state, 0)
     length: int = load_i64(state, 8)
-    i: int = 0
-    while i < count:
-        store_i8(data, length + i, load_i8(source, i))
-        i = i + 1
+    if count > 8:
+        memcpy(ptr_add(data, length), source, count)
+    else:
+        i: int = 0
+        while i < count:
+            store_i8(data, length + i, load_i8(source, i))
+            i = i + 1
     length = length + count
     store_i64(state, 8, length)
     store_i8(data, length, 0)
@@ -3108,6 +3139,76 @@ def _percent_error_at(message, position: int) -> int:
     return -1
 
 
+def _percent_place(data, at: int, bytes_mode: int) -> int:
+    """The position that an error names: str formatting counts characters."""
+    return at if bytes_mode != 0 else _utf8_char_count(data, at)
+
+
+def _percent_digits(data, position: int, limit: int) -> int:
+    """The number at ``position``, or -1 when it is more than ``limit``."""
+    value: int = 0
+    while load_i8(data, position) >= 48 and load_i8(data, position) <= 57:
+        digit: int = load_i8(data, position) - 48
+        if value > (limit - digit) // 10:
+            return -1
+        value = value * 10 + digit
+        position = position + 1
+    return value
+
+
+def _percent_unexpected(data, percent: int, at: int, bytes_mode: int) -> int:
+    """ValueError for the character at ``at``, which is no conversion."""
+    code: int = load_i8(data, at) & 255
+    message = _buffer_new(128)
+    if (code >= 65 and code <= 90) or (code >= 97 and code <= 122):
+        _buffer_cstr(message, cstr("unsupported format %"))
+        _buffer_char(message, code)
+        _buffer_cstr(message, cstr(" at position "))
+        _buffer_decimal(message, _percent_place(data, percent, bytes_mode))
+        _raise_buffer_error(message, 2)
+        return -1
+    _buffer_cstr(message, cstr("stray % at position "))
+    _buffer_decimal(message, _percent_place(data, percent, bytes_mode))
+    _buffer_cstr(message, cstr(" or unexpected format character "))
+    width: int = 1
+    if bytes_mode == 0 and code >= 192:
+        width = 2 if code < 224 else (3 if code < 240 else 4)
+    shown: int = 1 if code >= 32 and code < 127 else 0
+    if width > 1:
+        character = py_str_new(ptr_add(data, at), width)
+        if ptr_is_null(character) == 0:
+            shown = py_str_isprintable(character)
+            py_decref(character)
+        code = _utf8_decode(data, at, width)
+    if shown != 0:
+        quote: int = 34 if code == 39 else 39
+        _buffer_char(message, quote)
+        _buffer_append(message, ptr_add(data, at), width)
+        _buffer_char(message, quote)
+        if width > 1:
+            _buffer_cstr(message, cstr(" ("))
+    if bytes_mode != 0 and shown == 0:
+        _buffer_cstr(message, cstr("with code 0x"))
+        _buffer_hex(message, code, 2, 97)
+    elif shown == 0 or width > 1:
+        _buffer_cstr(message, cstr("U+"))
+        _buffer_hex(message, code, 4, 65)
+        if shown != 0:
+            _buffer_char(message, 41)
+    _buffer_cstr(message, cstr(" at position "))
+    _buffer_decimal(message, _percent_place(data, at, bytes_mode))
+    _raise_buffer_error(message, 2)
+    return -1
+
+
+def _buffer_hex(state, value: int, digits: int, first_letter: int) -> None:
+    """``value`` in base 16, with zeros up to ``digits``."""
+    text = stack_alloc(72)
+    start: int = _small_int_digits(text, value, 16, first_letter)
+    _buffer_repeat(state, 48, digits - (71 - start))
+    _buffer_append(state, ptr_add(text, start), 71 - start)
+
+
 def _percent_arg_error(kind: int, data, cursor, message) -> int:
     # Raise ``kind`` with "format argument N: <message>"; frees ``message``.
     state = _buffer_new(96 + load_i64(message, 8))
@@ -3195,7 +3296,11 @@ def _percent_star(arguments, cursor: c_ptr, data, spec, slot: int) -> int:
 
 
 def _percent_star_body(arguments, cursor: c_ptr, data, spec, slot: int, slots: c_ptr) -> int:
-    # A '*' width (slot 8) or precision (slot 16) from the next argument.
+    # A '*' width (slot 8) or precision (slot 16) from the next argument. The
+    # one argument that is no tuple is for the conversion, so none is left.
+    if load_i64(cursor, _ARG_TUPLE) == 0:
+        _percent_not_enough(1)
+        return -1
     if _percent_next_argument_slots(slots, cursor) != 0:
         return -1
     argument = load_ptr(slots, _PERCENT_ARGUMENT * C_POINTER_SIZE)
@@ -3822,7 +3927,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
                     depth = depth - 1
                 scan = scan + 1
             if depth > 0:
-                _percent_error_at(cstr("stray % or incomplete format key"), percent)
+                _percent_error_at(cstr("stray % or incomplete format key"), _percent_place(data, percent, bytes_mode))
                 failed = 1
                 break
             if _percent_mapping_argument_slots(
@@ -3860,7 +3965,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
         if position < length and load_i8(data, position) == 42:
             if keyed != 0:
                 _percent_release_argument_slots(slots, cursor)
-                _percent_error_at(cstr("* cannot be used with a parenthesised mapping key"), percent)
+                _percent_error_at(cstr("* cannot be used with a parenthesised mapping key"), _percent_place(data, percent, bytes_mode))
                 failed = 1
                 break
             if _percent_star(arguments, cursor, data, spec, 8) != 0:
@@ -3871,14 +3976,19 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
                 store_i64(spec, 8, 0 - load_i64(spec, 8))
             position = position + 1
         elif position < length and _is_digit_byte(load_i8(data, position)) != 0:
-            store_i64(spec, 8, _parse_digits(data, position))
+            store_i64(spec, 8, _percent_digits(data, position, 9223372036854775807))
             position = _skip_digits(data, position)
+            if load_i64(spec, 8) < 0:
+                _percent_release_argument_slots(slots, cursor)
+                _percent_error_at(cstr("width too big"), _percent_place(data, percent, bytes_mode))
+                failed = 1
+                break
         if position < length and load_i8(data, position) == 46:
             position = position + 1
             if position < length and load_i8(data, position) == 42:
                 if keyed != 0:
                     _percent_release_argument_slots(slots, cursor)
-                    _percent_error_at(cstr("* cannot be used with a parenthesised mapping key"), percent)
+                    _percent_error_at(cstr("* cannot be used with a parenthesised mapping key"), _percent_place(data, percent, bytes_mode))
                     failed = 1
                     break
                 if _percent_star(arguments, cursor, data, spec, 16) != 0:
@@ -3888,22 +3998,27 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
                     store_i64(spec, 16, 0)
                 position = position + 1
             else:
-                store_i64(spec, 16, _parse_digits(data, position))
+                store_i64(spec, 16, _percent_digits(data, position, 2147483647))
                 position = _skip_digits(data, position)
+                if load_i64(spec, 16) < 0:
+                    _percent_release_argument_slots(slots, cursor)
+                    _percent_error_at(cstr("precision too big"), _percent_place(data, percent, bytes_mode))
+                    failed = 1
+                    break
         if position < length:
             modifier: int = load_i8(data, position)
             if modifier == 104 or modifier == 108 or modifier == 76:
                 position = position + 1
         if position >= length:
             _percent_release_argument_slots(slots, cursor)
-            _percent_error_at(cstr("stray %"), percent)
+            _percent_error_at(cstr("stray %"), _percent_place(data, percent, bytes_mode))
             failed = 1
             break
         conversion: int = load_i8(data, position)
         position = position + 1
         if keyed == 0:
             if is_mapping != 0 and used_key != 0:
-                _percent_error_at(cstr("format requires a parenthesised mapping key"), percent)
+                _percent_error_at(cstr("format requires a parenthesised mapping key"), _percent_place(data, percent, bytes_mode))
                 failed = 1
                 break
             if _percent_next_argument_slots(slots, cursor) != 0:
@@ -3945,13 +4060,7 @@ def _format_percent_body(data: c_ptr, length: int, arguments, bytes_mode: int, s
         elif conversion == 99:
             rc = _percent_char(output, argument, data, cursor, flags, width, bytes_mode)
         else:
-            message = _buffer_new(64)
-            _buffer_cstr(message, cstr("unsupported format %"))
-            _buffer_char(message, conversion)
-            _buffer_cstr(message, cstr(" at position "))
-            _buffer_decimal(message, percent)
-            _raise_buffer_error(message, 2)
-            rc = -1
+            rc = _percent_unexpected(data, percent, position - 1, bytes_mode)
         _percent_release_argument_slots(slots, cursor)
         if rc != 0:
             failed = 1
@@ -4030,8 +4139,186 @@ def _percent_format_entry_body(format_obj, arguments, bytes_mode: int,
     return _PERCENT_RESULT
 
 
+def _small_int_digits(text, value: int, base: int, first_letter: int) -> int:
+    """Write ``value`` at the end of the 72 bytes at ``text``, and answer
+    where it begins. ``first_letter`` is the character of the digit 10."""
+    magnitude: int = value
+    if value < 0:
+        magnitude = 0 - value
+    write: int = 71
+    store_i8(text, write, 0)
+    while True:
+        write = write - 1
+        rest: int = magnitude // base
+        digit: int = magnitude - rest * base
+        store_i8(text, write, 48 + digit if digit < 10 else first_letter + digit - 10)
+        magnitude = rest
+        if magnitude == 0:
+            break
+    if value < 0:
+        write = write - 1
+        store_i8(text, write, 45)
+    return write
+
+
+def _percent_plain_value(output, argument, conversion: int, flags: int, width: int, precision: int) -> int:
+    """Append one conversion of an exact str, a small int, a bool, None or an
+    exact float, which runs no code of the program. 0 with nothing appended
+    for any other value or conversion."""
+    small: int = is_tagged_int(argument)
+    tag: int = _type_of(argument)
+    if conversion == 115 or conversion == 114:
+        if tag == PY_TYPE_STR and conversion == 115:
+            size: int = py_str_byte_len(argument)
+            if width < 0 and precision < 0:
+                _buffer_append(output, py_str_utf8(argument), size)
+            else:
+                _percent_output_text(output, py_str_utf8(argument), size, flags, width, precision, 1)
+            return 1
+        if small != 0:
+            digits = stack_alloc(72)
+            start: int = _small_int_digits(digits, untag_int(argument), 10, 97)
+            _percent_output_text(output, ptr_add(digits, start), 71 - start, flags, width, precision, 0)
+            return 1
+        name = null()
+        if ptr_eq(argument, global_load_ptr("py_None")) != 0:
+            name = cstr("None")
+        elif tag == PY_TYPE_BOOL:
+            name = cstr("True") if ptr_eq(argument, global_load_ptr("py_True")) != 0 else cstr("False")
+        if ptr_is_null(name) != 0:
+            return 0
+        _percent_output_text(output, name, strlen(name), flags, width, precision, 0)
+        return 1
+    if conversion == 100 or conversion == 105 or conversion == 117 or conversion == 120 or conversion == 88:
+        if precision >= 0 or (flags & _PCT_ALT) != 0:
+            return 0
+        value: int = 0
+        if small != 0:
+            value = untag_int(argument)
+        elif tag == PY_TYPE_BOOL:
+            value = 1 if ptr_eq(argument, global_load_ptr("py_True")) != 0 else 0
+        else:
+            return 0
+        digits = stack_alloc(72)
+        start = _small_int_digits(digits, value, 16 if conversion == 120 or conversion == 88 else 10, 65 if conversion == 88 else 97)
+        if width < 0 and flags == 0:
+            _buffer_append(output, ptr_add(digits, start), 71 - start)
+        else:
+            _percent_output_number(output, ptr_add(digits, start), 71 - start, flags, width, conversion)
+        return 1
+    if tag != PY_TYPE_FLOAT or small != 0:
+        return 0
+    if (conversion == 101 or conversion == 69 or conversion == 102 or conversion == 70 or conversion == 103 or conversion == 71):
+        body = stack_alloc(256)
+        _buffer_begin(body, 256)
+        _float_text(body, py_float_to_f64(argument), conversion, 6 if precision < 0 else precision, 0, 0,
+                    1 if (flags & _PCT_ALT) != 0 else 0, 0)
+        _percent_output_number(output, load_ptr(body, 0), load_i64(body, 8), flags, width, conversion)
+        _buffer_end(body)
+        return 1
+    return 0
+
+
+def _percent_plain(data, length: int, arguments):
+    """``data % arguments`` where every conversion is one of
+    _percent_plain_value. It runs no code of the program and raises nothing,
+    so it needs no owner of what the caller holds. NULL, with no exception,
+    when the general formatter must answer."""
+    is_tuple: int = 0
+    count: int = 1
+    if is_tagged_int(arguments) == 0:
+        tag: int = _type_of(arguments)
+        if tag == PY_TYPE_TUPLE:
+            is_tuple = 1
+            count = py_tuple_len(arguments)
+        elif (tag != PY_TYPE_STR and tag != PY_TYPE_FLOAT and tag != PY_TYPE_BOOL
+                and ptr_eq(arguments, global_load_ptr("py_None")) == 0):
+            return null()
+    output = stack_alloc(256)
+    _buffer_begin(output, 256)
+    result = null()
+    used: int = 0
+    position: int = 0
+    plain: int = 1
+    while position < length:
+        run: int = position
+        while run < length and load_i8(data, run) != 37:
+            run = run + 1
+        _buffer_append(output, ptr_add(data, position), run - position)
+        if run == length:
+            break
+        position = run + 1
+        code: int = load_i8(data, position)  # A str ends with a NUL.
+        if code == 37:
+            _buffer_char(output, 37)
+            position = position + 1
+            continue
+        flags: int = 0
+        while code == 45 or code == 48 or code == 43 or code == 32 or code == 35:
+            if code == 45:
+                flags = flags | _PCT_LJUST
+            elif code == 48:
+                flags = flags | _PCT_ZERO
+            elif code == 43:
+                flags = flags | _PCT_SIGN
+            elif code == 32:
+                flags = flags | _PCT_BLANK
+            else:
+                flags = flags | _PCT_ALT
+            position = position + 1
+            code = load_i8(data, position)
+        width: int = -1
+        while code >= 48 and code <= 57 and width < 1000:
+            width = (0 if width < 0 else width * 10) + code - 48
+            position = position + 1
+            code = load_i8(data, position)
+        precision: int = -1
+        if code == 46:
+            precision = 0
+            position = position + 1
+            code = load_i8(data, position)
+            while code >= 48 and code <= 57 and precision < 100:
+                precision = precision * 10 + code - 48
+                position = position + 1
+                code = load_i8(data, position)
+        if code == 104 or code == 108 or code == 76:
+            position = position + 1
+            code = load_i8(data, position)
+        if position >= length or used == count:
+            plain = 0
+            break
+        argument = arguments
+        if is_tuple != 0:
+            argument = load_ptr(arguments, PYTUPLEOBJECT_ITEMS_OFFSET + used * C_POINTER_SIZE)
+        used = used + 1
+        position = position + 1
+        if (code == 115 and position == length and used == count and load_i64(output, 8) == 0
+                and (flags & (_PCT_SIGN | _PCT_BLANK)) == 0 and is_tagged_int(argument) == 0
+                and _type_of(argument) == PY_TYPE_STR):
+            # The one conversion that makes the whole text: its str itself.
+            chars: int = py_str_byte_len(argument)
+            if chars > 0 and (width > 0 or precision >= 0):
+                chars = _utf8_char_count(py_str_utf8(argument), chars)
+            if chars > 0 and width <= chars and (precision < 0 or precision >= chars):
+                py_incref(argument)
+                result = argument
+                break
+        if _percent_plain_value(output, argument, code, flags, width, precision) == 0:
+            plain = 0
+            break
+    if plain != 0 and used == count and ptr_is_null(result) != 0:
+        result = _buffer_string(output)
+    _buffer_end(output)
+    return result
+
+
 @c_abi_export("py_str_mod")
 def py_str_mod(format_obj, arguments):
+    if (ptr_is_null(format_obj) == 0 and ptr_is_null(arguments) == 0 and is_tagged_int(format_obj) == 0
+            and _type_of(format_obj) == PY_TYPE_STR):
+        result = _percent_plain(py_str_utf8(format_obj), py_str_byte_len(format_obj), arguments)
+        if ptr_is_null(result) == 0:
+            return result
     return _percent_format_entry(format_obj, arguments, 0)
 
 

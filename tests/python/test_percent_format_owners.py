@@ -38,8 +38,10 @@ class Field:
 
 
 class PercentMemory:
-    def __init__(self, source, relocate=True, failure=None, alias=False, lease_failure=None, copy_failure=None, custom_tag=ABI['PY_TYPE_BYTES'], cext=False):
+    def __init__(self, source, relocate=True, failure=None, alias=False, lease_failure=None, copy_failure=None, custom_tag=ABI['PY_TYPE_BYTES'], cext=False, plain=False):
         self.source = source
+        # Whether _percent_plain runs. Otherwise it leaves everything to the general formatter.
+        self.plain = plain
         self.relocate = relocate
         self.collections = 0
         self.failure = failure
@@ -105,6 +107,8 @@ class PercentMemory:
             self.pending_new = None
 
     def load(self, base, offset=0):
+        if isinstance(base, Handle):
+            base = Field(base, 0)
         if isinstance(base, Field):
             obj = self.object(base.owner)
             index = (base.offset + offset - 24) // 8
@@ -358,7 +362,15 @@ class PercentMemory:
             self.park(); return self.new(tag, bytes(self.load(state).value), 'result', pending=True)
         def byte(pointer, offset):
             if isinstance(pointer, int): return self.memory.get(pointer + offset, 0)
-            return self.payload(self.ptr(pointer, offset), 1)[0]
+            found = self.payload(self.ptr(pointer, offset), 1)
+            return found[0] if found else 0  # A str ends with a NUL.
+        def begin(state, size):
+            self.memory[state] = Payload(bytearray())
+            self.memory[state + 8] = 0
+        def incref(value):
+            assert self.pending_new is None
+            self.object(value)['refs'] += 1
+            self.pending_new = value.identity
         def type_name(value):
             self.park(); self.object(value); return self.new(ABI['PY_TYPE_STR'], 'typename', 'type-name', pending=True)
         return dict(c_ptr=object, C_POINTER_SIZE=8, PYTUPLEOBJECT_ITEMS_OFFSET=24,
@@ -423,6 +435,8 @@ class PercentMemory:
             py_chr_from_i64=lambda number: (self.park(), self.new(ABI['PY_TYPE_STR'], chr(number), 'character', pending=True))[1],
             _int_digit_text=int_text, _int_to_double=lambda value: float(self.object(value)['data']),
             _buffer_new=self.buffer, _buffer_free=lambda state: self.park(),
+            # A buffer on the stack: its end can only free memory, no poll.
+            _buffer_begin=begin, _buffer_end=lambda state: None, py_incref=incref,
             _buffer_string=lambda state: from_buffer(state, ABI['PY_TYPE_STR']),
             _buffer_bytes=lambda state: from_buffer(state, ABI['PY_TYPE_BYTES']),
             _buffer_append=self.append,
@@ -445,7 +459,7 @@ class PercentMemory:
 
     def install(self):
         tree = ast.parse(self.source.read_text())
-        names = {'_format_callback_drop', '_type_of',
+        names = {'_format_callback_drop', '_type_of', '_small_int_digits',
                  '_format_percent', '_format_percent_body', '_parse_digits', '_skip_digits', '_is_digit_byte',
                  '_append_type_name', '_append_type_name_body', '_is_heap_instance', '_slot_holds_str', '_append_pystr', '_bytes_payload', '_bytes_payload_length',
                  'py_str_mod', 'py_bytes_mod'}
@@ -460,6 +474,8 @@ class PercentMemory:
                 node.decorator_list = []
                 statements.append(node)
         exec(compile(ast.Module(body=statements, type_ignores=[]), str(self.source), 'exec'), self.env)
+        if not self.plain:
+            self.env['_percent_plain'] = lambda data, length, arguments: None
         # Runtime-port function entries may poll. Intrinsics remain direct.
         for name in names:
             function = self.env[name]
@@ -623,6 +639,35 @@ def test_percent_other_conversion_and_argument_owners(runtime_source, relocate, 
         assert (data.encode() if isinstance(data, str) else bytes(data)) == expected
     assert all(obj['refs'] == (1 if result is not None and identity == result.identity else 0)
                for identity, obj in model.objects.items() if identity not in baseline)
+
+
+@pytest.mark.parametrize('relocate', (False, True))
+@pytest.mark.parametrize('pattern,values,expected', [
+    ('%s', ['TEXT'], 0), ('%5.9s', ['longer'], 0), ('%s', ['TEXT', 'more'], None), ('%s', [''], ''),
+    ('%s-%s', ['a', 'b'], 'a-b'), ('<%s>%%', ['a'], '<a>%'), ('%s', [], None), ('%s%s', ['a'], None),
+    ('%d', ['a'], None), ('%s%', ['a'], None), ('%*s', ['a', 'b'], None), ('%(a)s', ['a'], None), ('none', [], 'none'),
+    ('%s %s', ['a', ('instance',)], None),
+])
+def test_percent_plain_owns_only_its_result(runtime_source, relocate, pattern, values, expected):
+    """It answers with a new text or with its one argument, and leaves no
+    trace, neither an owner nor an exception, where it does not answer."""
+    model = PercentMemory(runtime_source, relocate, plain=True)
+    items = [model.new(ABI['PY_TYPE_INSTANCE'], 'value') if isinstance(value, tuple) else model.new(ABI['PY_TYPE_STR'], value)
+             for value in values]
+    arguments = model.new(ABI['PY_TYPE_TUPLE'], None, children=items)
+    baseline = {identity: obj['refs'] for identity, obj in model.objects.items()}
+    result = model.env['_percent_plain'](Payload(pattern), len(pattern), arguments)
+    model.finish(result)
+    assert model.pending is None and model.callback_count == 0 and model.disposed == []
+    if expected is None:
+        assert result is None
+    elif expected == 0:
+        assert result.identity == items[0].identity
+        baseline[result.identity] += 1
+    else:
+        assert model.object(result)['data'] == expected.encode()
+        baseline[result.identity] = 1
+    assert {identity: obj['refs'] for identity, obj in model.objects.items()} == baseline
 
 
 @pytest.mark.parametrize('failure', ('result', 'bytearray'))

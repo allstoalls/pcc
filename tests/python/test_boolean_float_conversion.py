@@ -88,7 +88,7 @@ class NumericMemory:
             '_float_result',
             'py_float_pow', '_f64_is_nan', '_f64_is_inf', '_f64_abs', '_f64_integer_kind',
         }, self.environment)
-        functions(RUNTIME / 'py_obj_ops_dispatch.py', {'_type_of', 'py_obj_truediv'}, self.environment)
+        functions(RUNTIME / 'py_obj_ops_dispatch.py', {'_type_of', 'py_obj_truediv', '_plain_float_pair', '_plain_float_value'}, self.environment)
         functions(RUNTIME / 'py_int_ops.py', {
             '_int_to_double', '_int_shift_sign', 'py_int_truediv', 'py_int_pow',
             '_exact_int', '_exact_pair', '_zero_division', '_exact_double',
