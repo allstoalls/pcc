@@ -117,7 +117,7 @@ def test_a_star_imported_name_reads_the_live_module_namespace(tmp_path):
             return build(x, key=version)
     """, {"helper.py": "version = '1'\ndef build(x, key):\n    return x\n"})
     _assert_native(ir_text, "helper")
-    reads = re.findall(r"@py_module_attr_get_site\(ptr @\.pcc\.module\.attr\.site\.uses_star\.(\w+)", ir_text)
+    reads = re.findall(r"@py_module_attr_get_site_indexed\(ptr @\.pcc\.module\.attr\.site\.uses_star\.(\w+)", ir_text)
     assert reads == ["version", "version", "build", "version"]
 
 

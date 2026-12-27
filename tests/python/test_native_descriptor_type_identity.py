@@ -278,7 +278,7 @@ def test_descriptor_global_shadowing_preserves_actual_module_value(tmp_path, nam
     # binding is unbound (Language Reference 4.2.2), so the builtin type may
     # appear only behind the lookup's missing branch.
     lookup = re.search(r"%name\.dynamic\." + name + r"\.[0-9.]+ = call [^\n]*"
-                       r"@py_module_attr_get(?:_site)?\(", body)
+                       r"@py_module_attr_get(?:_site_indexed)?\(", body)
     assert lookup, body
     missing = "name.dynamic." + name + ".err."
     blocks, successors, label = {}, {}, None

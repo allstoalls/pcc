@@ -207,7 +207,7 @@ def test_name_without_a_compile_time_value_is_read_from_the_module():
     # The code generator alone has no value for typing.Callable: the import
     # leaves the global unbound and the read, which asks the module, raises
     # NameError. TYPE_CHECKING is stored (False) and read without a check.
-    assert len(_calls_of(text, "py_module_attr_get_site")) == 1
+    assert len(_calls_of(text, "py_module_attr_get_site_indexed")) == 1
     assert re.search(r"@py_import_error_name\(ptr @\.name\.dynamic\.attr", text)
     assert "TYPE_CHECKING.missing" not in text
     assert len(_global_stores(text, "TYPE_CHECKING")) == 2

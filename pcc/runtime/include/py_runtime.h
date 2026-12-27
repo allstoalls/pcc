@@ -1528,8 +1528,18 @@ int64_t   py_module_attr_set(const char *module_name,
                              const char *attr_name,
                              PyObject *value);
 PyObject *py_module_attr_get(const char *module_name, const char *attr_name);
+/* Existing callers supply two zero-initialized words, namespace and key. */
 PyObject *py_module_attr_get_site(void *site, const char *module_name,
                                   const char *attr_name);
+/* One zero-initialized cell per (module, attribute), shared by all reads. */
+typedef struct {
+    int64_t attrs;
+    int64_t key;
+    int64_t place;
+} PccModuleAttrSite;
+PyObject *py_module_attr_get_site_indexed(PccModuleAttrSite *site,
+                                          const char *module_name,
+                                          const char *attr_name);
 int64_t   py_module_import_star(const char *module_name,
                                 PyObject *source_module);
 int64_t   py_compiled_module_register_init(const char *module_name,

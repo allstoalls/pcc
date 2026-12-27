@@ -298,7 +298,7 @@ def test_owned_time_provider_context_emits_owned_calls_without_recursion(tmp_pat
                          text, re.M | re.S).group()
         assert re.search(r'call ptr[^\n]*@py_time_' + name + r'\(', body)
         assert not re.search(r'call[^\n]*@py_obj_call_slots\(', body)
-        assert not re.search(r'call[^\n]*@py_module_attr_get(?:_site)?\(', body)
+        assert not re.search(r'call[^\n]*@py_module_attr_get(?:_site(?:_indexed)?)?\(', body)
         if name in ('time', 'monotonic', 'perf_counter'):
             finish = re.search(r'^err.finish:\n(.*?)(?=\n\n)', body, re.M | re.S).group(1)
             assert 'ret double 0x0000000000000000' in finish
@@ -345,7 +345,7 @@ def test_owned_nanosecond_consumers_use_real_compiled_time_bindings(tmp_path, ta
     for name in ('direct', 'imported', 'callbacks'):
         body = re.search(r'^define [^\n]*@user_ns_consumer_' + name + r'\([^\n]*\n.*?^}',
                          text, re.M | re.S).group()
-        assert re.search(r'call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site)?)\(', body)
+        assert re.search(r'call[^\n]*@py_(?:obj_getattr|module_attr_get(?:_site_indexed)?)\(', body)
         if name != 'callbacks':
             assert len(re.findall(r'call[^\n]*@py_obj_call_(?:slots|value_roots)\(', body)) == 3
         # A standalone builtin shortcut would miss the provider's namespace.

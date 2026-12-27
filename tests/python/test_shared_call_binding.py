@@ -167,7 +167,7 @@ def test_imported_operand_publishes_once_before_keyword_merge(tmp_path):
     assert len(invocations) == 2
     assert len(merges) == 1
     assert invocations[0].start() < merges[0].start() < invocations[1].start()
-    assert len(re.findall(r"\bcall [^\n]*@py_module_attr_get(?:_site)?\(", body)) == 2
+    assert len(re.findall(r"\bcall [^\n]*@py_module_attr_get(?:_site_indexed)?\(", body)) == 2
     assert not re.search(r"\bcall [^\n]*@user_producer_(?:make|target)\(", body)
 
 

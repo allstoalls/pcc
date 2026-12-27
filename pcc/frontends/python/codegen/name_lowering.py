@@ -52,6 +52,7 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _DOUBLE = ir.DoubleType()
 _CSTR = _I8.as_pointer()
+_MODULE_ATTR_SITE_WORDS = 3  # PccModuleAttrSite in py_runtime.h
 _CPY_BUILTIN_TYPE_NAMES = frozenset(
     {
         "int",
@@ -171,7 +172,7 @@ class NameLoweringMixin:
         """A NEW reference to ``module_name``'s current binding of ``attr_name``, or NULL.
 
         A plain identifier reads through a static cell of this compiled
-        module, one per (module, name): py_module_attr_get_site resolves the
+        module, one per (module, name). py_module_attr_get_site_indexed resolves the
         namespace and the name's key on the first read and reuses them,
         instead of hashing and comparing both names' bytes at every read.
         The binding itself is read on every call. Other names (a getattr
@@ -187,11 +188,10 @@ class NameLoweringMixin:
         symbol = ".pcc.module.attr.site." + module_name + "." + attr_name
         cell = self.module.globals.get(symbol)
         if cell is None:
-            # Internal, without an initializer: three zero words.
-            cell = ir.GlobalVariable(self.module, ir.ArrayType(_I64, 3), name=symbol)
+            cell = ir.GlobalVariable(self.module, ir.ArrayType(_I64, _MODULE_ATTR_SITE_WORDS), name=symbol)
             cell.linkage = "internal"
         return self.builder.call(
-            self.runtime["py_module_attr_get_site"],
+            self.runtime["py_module_attr_get_site_indexed"],
             [self.builder.bitcast(cell, _CSTR), module_name_ptr, attr_name_ptr],
             name=name,
         )

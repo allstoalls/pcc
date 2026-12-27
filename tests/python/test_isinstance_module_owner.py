@@ -105,7 +105,7 @@ def test_alias_classinfo_real_ir_keeps_owning_module(tmp_path, monkeypatch, reve
         # Reading the current module binding and its Token attribute preserves
         # both the owning module and subsequent rebinding. A static class
         # symbol is insufficient for this Python operation.
-        read = re.search(r"@py_module_attr_get(?:_site)?\([^\n]*ptr @([^,)]+)\)", body)
+        read = re.search(r"@py_module_attr_get(?:_site_indexed)?\([^\n]*ptr @([^,)]+)\)", body)
         assert read is not None, function
         encoded = "".join("\\" + format(byte, "02X") for byte in (alias + "\0").encode())
         definition = re.search(r"^@" + re.escape(read.group(1)) + r" = [^\n]+", text, re.M)

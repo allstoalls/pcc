@@ -90,7 +90,7 @@ def _must_precede(roots, first, second, *, start=None):
 
 def _live_callee_contract(module, tag):
     roots = _roots(module)
-    lookups = _calls(roots, "py_module_attr_get") + _calls(roots, "py_module_attr_get_site")
+    lookups = _calls(roots, "py_module_attr_get") + _calls(roots, "py_module_attr_get_site_indexed")
     assert len(lookups) == 1, "callee must read the live module namespace once"
     lookup = lookups[0]
     block, index, invoke = lookup
@@ -221,7 +221,9 @@ def test_distinct_local_shadow_does_not_read_module_binding(tmp_path, monkeypatc
     module, _ = _emit(tmp_path, monkeypatch, source)
     roots = _roots(module)
     assert len(_rooted_calls(roots)) == 1
-    assert not _calls(roots, "py_module_attr_get") and not _calls(roots, "py_module_attr_get_site")
+    assert not any(_calls(roots, name) for name in (
+        "py_module_attr_get", "py_module_attr_get_site", "py_module_attr_get_site_indexed",
+    ))
     assert not _calls(roots, "py_exc_builtin_class")
     assert not _calls(roots, "py_exc_new")
 
@@ -234,7 +236,9 @@ def test_unbound_local_keeps_its_error_instead_of_builtin_fallback(tmp_path, mon
         _reference(source)["make_value"](False)
     module, _ = _emit(tmp_path, monkeypatch, source)
     roots = _roots(module)
-    assert not _calls(roots, "py_module_attr_get") and not _calls(roots, "py_module_attr_get_site")
+    assert not any(_calls(roots, name) for name in (
+        "py_module_attr_get", "py_module_attr_get_site", "py_module_attr_get_site_indexed",
+    ))
     assert not _calls(roots, "py_exc_builtin_class")
     assert _calls(roots, "py_err_occurred"), "local-bound failure must retain error handling"
 

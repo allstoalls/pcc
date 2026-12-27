@@ -172,7 +172,7 @@ def test_llvm_capi_compat_import_without_a_closure_raises_in_off_mode():
     assert not re.search(r"\bcall [^\n]*@py_cpy_", ir_text)
     assert missing_modules(ir_text) == ["pcc.ir"]
     make = re.search(r"^define [^\n]*_make\([^\n]*\) \{\n(.*?)^\}", ir_text, re.M | re.S)
-    assert make is not None and "@py_module_attr_get_site(" in make.group(1)
+    assert make is not None and "@py_module_attr_get_site_indexed(" in make.group(1)
     assert "@user_pcc_ir_ir_" not in ir_text
 
 

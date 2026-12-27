@@ -762,7 +762,7 @@ def test_layer1_constants_cross_module_static_imports_stay_native():
         r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(ptr [^,\n]+, ptr " + ref("class_slot") + r"\)",
         enter("value_slot"),
         gep("consumer_name", consumer_names),
-        call("current_value", "py_module_attr_get(?:_site)?",
+        call("current_value", "py_module_attr_get(?:_site_indexed)?",
              r"(?:ptr @[^,\n]+, )?ptr " + ref("consumer_name") + ", ptr " + consumer_keys),
         store("current_value", "value_slot"),
         gep("class_key", class_keys),

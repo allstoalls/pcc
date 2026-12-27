@@ -881,7 +881,7 @@ def _runtime_signatures_part_20():
     "py_sys_modules_find": (_PYOBJ, [_CSTR], False),
     "py_module_attr_set": (_I64, [_CSTR, _CSTR, _PYOBJ], False),
     "py_module_attr_get": (_PYOBJ, [_CSTR, _CSTR], False),
-    "py_module_attr_get_site": (_PYOBJ, [_PTR, _CSTR, _CSTR], False),
+    "py_module_attr_get_site_indexed": (_PYOBJ, [_PTR, _CSTR, _CSTR], False),
     "py_module_import_star": (_I64, [_CSTR, _PYOBJ], False),
     "py_compiled_module_register_init": (_I64, [_CSTR, _PTR], False),
     "py_compiled_module_register_component": (_I64, [_CSTR, _PTR], False),

@@ -1,7 +1,7 @@
 """A dict's value read from a noted entry is the one that a lookup finds.
 
 A read of a module's name notes the entry that has the key and looks there
-first (``py_module_attr_get_site``). The table can be rebuilt between two
+first (``py_module_attr_get_site_indexed``). The table can be rebuilt between two
 reads, so the note proves nothing by itself: the entry has to have the very
 object that is looked for. ``noted_as_found``: if it does, its value is what a
 search by the text of the key finds, in every dict whose keys have different

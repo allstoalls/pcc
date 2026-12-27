@@ -849,6 +849,15 @@ _SITE_PLACE = 2
 
 @c_abi_export("py_module_attr_get_site")
 def py_module_attr_get_site(site, module_name, attr_name):
+    """The original ABI only reserves words for the namespace and key."""
+    attrs_bits: int = atomic_load_i64(site, _SITE_ATTRS * C_POINTER_SIZE, "acquire")
+    if attrs_bits != 0:
+        return py_dict_get(int_to_ptr(attrs_bits), load_ptr(site, _SITE_KEY * C_POINTER_SIZE))
+    return _resolve_module_attr_site(site, module_name, attr_name)
+
+
+@c_abi_export("py_module_attr_get_site_indexed")
+def py_module_attr_get_site_indexed(site, module_name, attr_name):
     """py_module_attr_get, with the namespace and key resolved once per site.
 
     ``site`` is a static three-word cell of the reading module, zero until the
@@ -878,6 +887,11 @@ def py_module_attr_get_site(site, module_name, attr_name):
             place = pcc_dict_place_of_name(attrs, key)
             store_i64(site, _SITE_PLACE * C_POINTER_SIZE, -1 if place < 0 else place + 1)
         return value
+    return _resolve_module_attr_site(site, module_name, attr_name)
+
+
+def _resolve_module_attr_site(site, module_name, attr_name):
+    """Publish the key before the namespace in the common two-word prefix."""
     if ptr_is_null(attr_name):
         return null()
     attrs = _module_find(module_name)

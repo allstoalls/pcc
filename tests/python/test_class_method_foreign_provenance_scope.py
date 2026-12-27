@@ -32,7 +32,7 @@ def _assert_reads_module_global(body, name):
     """The import statement is what fails when its module is missing, so a
     use of the name is an ordinary native read of the module's global."""
     assert "strict.nolib.stub" not in body
-    assert re.search(r"@py_module_attr_get_site\(ptr @\.pcc\.module\.attr\.site\.method_domains\." + name + r"\b", body)
+    assert re.search(r"@py_module_attr_get_site_indexed\(ptr @\.pcc\.module\.attr\.site\.method_domains\." + name + r"\b", body)
     assert "@py_cpy_" not in body
 
 

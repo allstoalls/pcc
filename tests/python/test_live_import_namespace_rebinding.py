@@ -507,7 +507,7 @@ def test_live_import_reference(tmp_path, scenario):
 def test_live_import_reads_namespace_before_consuming_value(tmp_path, monkeypatch, statement):
     text = emit(tmp_path, monkeypatch, 'import provider as values\ndef probe():\n    ' + statement + '\n')
     probe = body(text, 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     assert 'name.dynamic.values' in probe
     assert not re.search(r'load ptr, ptr @\.modvar\.consumer\.values(?:[,\s])', probe)
     if 'values.' in statement:
@@ -547,7 +547,7 @@ def test_import_scope_keeps_local_slots_distinct_from_live_globals(tmp_path, mon
                 'def probe():\n' + prefix + '    import provider as values\n    return str(values)\n')
     probe = body(text, 'user_consumer_probe')
     if prefix:
-        _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+        _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
         assert 'name.dynamic.values' in probe
     else:
         assert 'name.dynamic.values' not in probe
@@ -559,7 +559,7 @@ def test_owned_namespace_return_transfers_its_result(tmp_path, monkeypatch):
     text = emit(tmp_path, monkeypatch,
                 'from provider import value\ndef probe():\n    return value\n')
     probe = body(text, 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     assert '@pcc_gc_take_slot(' in probe
     assert 'return.retain' not in probe, 'NEW namespace result was retained as a borrowed global'
 
@@ -600,7 +600,7 @@ def _assert_rooted_receiver(probe, helper):
 def test_imported_mutation_receiver_has_a_scoped_owner(tmp_path, monkeypatch, statements, helper):
     source = 'from provider import value as receiver\ndef probe():\n    ' + statements + '\n'
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     _assert_rooted_receiver(probe, helper)
 
 
@@ -610,7 +610,7 @@ def test_imported_integer_attribute_owns_receiver_and_result(tmp_path, monkeypat
     probe = body(emit(tmp_path, monkeypatch,
                      'from provider import value as receiver\ndef probe():\n    return receiver.field\n'),
                  'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     _assert_immediate_publication(probe, 'py_obj_getattr')
     _assert_rooted_receiver(probe, 'py_obj_getattr')
     assert '@pcc_gc_take_slot(' in probe
@@ -628,7 +628,7 @@ def probe():
     operand += rhs()
 '''
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     _assert_immediate_publication(probe, 'py_obj_inplace_op')
     rhs_call = re.search(r'call [^\n]*@(?:user_consumer_rhs|py_obj_call_slots)\(', probe)
     assert rhs_call is not None, 'missing RHS callback'
@@ -679,7 +679,7 @@ def test_definition_rebinding_retires_import_staging_owner(tmp_path, monkeypatch
 ])
 def test_sys_modules_live_global_is_planned_before_consumers(tmp_path, monkeypatch, source):
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     assert 'name.dynamic.mapping' in probe
     assert not re.search(r'load ptr, ptr @\.modvar\.consumer\.mapping(?:[,\s])', probe)
 
@@ -707,7 +707,7 @@ def test_import_publication_retires_staging_owner(tmp_path, monkeypatch):
 def test_imported_container_mutation_owns_all_receivers(tmp_path, monkeypatch, statements, helper):
     source = 'from provider import value as receiver\ndef probe():\n    ' + statements + '\n'
     probe = body(emit(tmp_path, monkeypatch, source), 'user_consumer_probe')
-    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site)?')
+    _assert_immediate_publication(probe, 'py_module_attr_get(?:_site_indexed)?')
     _assert_rooted_receiver(probe, helper)
 
 

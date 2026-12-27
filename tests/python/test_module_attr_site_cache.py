@@ -3,8 +3,8 @@
 Python Language Reference, section 4.2.2 (Resolution of names): a free name
 in a function body is looked up in the module's global namespace at each
 execution, then in builtins.  Section 7.12 (The global statement) lets a
-function rebind or delete that binding.  The read-site cell caches only the
-namespace dictionary and the interned key; each execution still reads the
+function rebind or delete that binding.  The read-site cell caches the
+namespace, pinned key and a checked entry number. Each execution reads the
 current binding, so rebinding, a type change, ``del`` (NameError), a late
 definition through ``globals()``, the builtins fallback and a rebinding done
 by the providing module stay visible.
@@ -127,13 +127,55 @@ def test_global_read_uses_site_cell(tmp_path, monkeypatch):
     text = emit(tmp_path, monkeypatch, "def read():\n    return LATE\n")
     read = body(text, "user_consumer_read")
     call = re.search(
-        r"call [^\n]*@py_module_attr_get_site\(ptr (@[^,\s]+), ptr [^,]+, ptr [^)]+\)", read,
+        r"call [^\n]*@py_module_attr_get_site_indexed\(ptr (@[^,\s]+), ptr [^,]+, ptr [^)]+\)", read,
     )
     assert call, read
     assert not re.search(r"call [^\n]*@py_module_attr_get\(", read)
-    # Two zero words, private to this module: the namespace, then the key.
+    assert "@py_module_attr_get_site(" not in read
+    # Only the indexed entry point receives space for a third word.
     cell = re.escape(call.group(1))
-    assert re.search(r"^" + cell + r" = internal global \[2 x i64\] zeroinitializer", text, re.M), call.group(1)
+    assert re.search(r"^" + cell + r" = internal global \[3 x i64\] zeroinitializer", text, re.M), call.group(1)
+
+
+@pytest.mark.integration
+def test_legacy_and_indexed_site_storage(tmp_path, pcc_runtime_archive):
+    from tests.owned_c_execution import compile_owned_c_with_runtime
+
+    source = tmp_path / "site.c"
+    source.write_text(r'''
+#include "py_runtime.h"
+extern int32_t pcc_sole_thread;
+
+int main(void) {
+    /* This control uses a fresh process and creates no threads. */
+    pcc_sole_thread = 1;
+    int64_t old[3] = {0, 0, 123456};
+    PccModuleAttrSite indexed = {0, 0, 0};
+    if (sizeof(indexed) != 3 * sizeof(int64_t)) return 1;
+    PyObject *value = py_list_new(0);
+    if (!value || py_module_attr_set("probe", "item", value) != 0) return 2;
+    for (int i = 0; i < 3; i++) {
+        PyObject *a = py_module_attr_get_site(old, "probe", "item");
+        PyObject *b = py_module_attr_get_site_indexed(&indexed, "probe", "item");
+        if (a != value || b != value) return 3;
+        py_decref(a);
+        py_decref(b);
+    }
+    if (old[2] != 123456) return 4;
+    if (!old[0] || !old[1] || old[0] != indexed.attrs || old[1] != indexed.key) return 5;
+    if (indexed.place <= 0) return 6;
+    if (py_module_attr_del("probe", "item") != 0) return 7;
+    if (py_module_attr_get_site(old, "probe", "item")) return 8;
+    if (py_module_attr_get_site_indexed(&indexed, "probe", "item")) return 9;
+    py_decref(value);
+    return old[2] == 123456 ? 0 : 10;
+}
+''', encoding="utf-8")
+    binary = tmp_path / "site"
+    compile_owned_c_with_runtime(source, binary, runtime_archive=Path(pcc_runtime_archive))
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                         env={"PATH": "/nonexistent"})
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", "")
 
 
 def test_site_cache_reference(tmp_path):

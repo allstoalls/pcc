@@ -1507,7 +1507,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
     # Every relocation lookup must read that rooted binding, including
     # inside a constructor operand. A folded constant would miss rebinding.
     spec_slots = set(re.findall(
-        r"(%[-\w.$]+) = call ptr [^\n]*@py_module_attr_get_site\("
+        r"(%[-\w.$]+) = call ptr [^\n]*@py_module_attr_get_site_indexed\("
         r"ptr @\.pcc\.module\.attr\.site\.pcc\.backend\.arm64_asm_driver\.spec,[^\n]*\n"
         r"  store ptr \1, ptr (%[-\w.$]+)", assembler_ir,
     ))

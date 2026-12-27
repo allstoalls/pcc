@@ -31,7 +31,7 @@ def test_namespace_factory_keeps_callable_options_and_output_owned(call, site):
     name = 'dataclass' if call.startswith('dataclass') else 'factory'
     assert name + '.dyn.call.callable' in text
     assert name + '.dyn.call.invoke' in text
-    assert re.search(r'\bcall [^\n]*@py_module_attr_get(?:_site)?\(', text)
+    assert re.search(r'\bcall [^\n]*@py_module_attr_get(?:_site_indexed)?\(', text)
     # Only an unpacked mapping needs a tuple and a mapping of the arguments.
     entry = 'py_obj_call_slots' if '**' in call else 'py_obj_call_keywords_borrowed_roots'
     assert re.search(r'%' + name + r'\.dyn\.call\.[\w.]* = call [^\n]*@' + entry + r'\(', text)

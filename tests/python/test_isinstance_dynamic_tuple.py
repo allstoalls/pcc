@@ -269,7 +269,7 @@ def test_dynamic_tuple_reads_each_module_alias_once(tmp_path, monkeypatch, rever
         read = {names_by_symbol.get(symbol)
                 for symbol in re.findall(r'@\.name\.dynamic\.attr\.\d+', body)}
         assert read == {alias}, (function, read)
-        assert len(re.findall(r'@py_module_attr_get(?:_site)?\(', body)) == 1
+        assert len(re.findall(r'@py_module_attr_get(?:_site_indexed)?\(', body)) == 1
         assert body.count('@py_obj_isinstance(') == 1
 
 

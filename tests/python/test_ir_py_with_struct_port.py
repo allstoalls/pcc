@@ -119,7 +119,7 @@ def test_ir_py_shared_float_bits_helpers_are_compiled():
             text, re.DOTALL | re.MULTILINE,
         )
         assert sign_bit is not None
-        assert "@py_module_attr_get_site(" in sign_bit[0]
+        assert "@py_module_attr_get_site_indexed(" in sign_bit[0]
         assert "@user_math_copysign_native_adapter" in sign_bit[0]
         assert re.search(r"call double \(ptr, ptr\) @user_math_copysign\(", sign_bit[0])
 

@@ -366,7 +366,7 @@ def test_dynamic_getattr_on_compiled_module_uses_native_registry(tmp_path):
 
     ir_text = out.read_text(encoding="utf-8")
     assert ("call ptr (ptr, ptr) @py_module_attr_get" in ir_text
-            or "call ptr (ptr, ptr, ptr) @py_module_attr_get_site" in ir_text)
+            or "call ptr (ptr, ptr, ptr) @py_module_attr_get_site_indexed" in ir_text)
     assert "call ptr (ptr) @py_cpy_import" not in ir_text
 
 

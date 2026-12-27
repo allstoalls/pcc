@@ -59,7 +59,7 @@ def test_notimplemented_copies_exact_runtime_singleton_source():
     body = _body(_emit("def probe():\n    return type(NotImplemented)\n"))
     assert "@py_NotImplemented" in body
     assert re.search(r"call [^\n]*@pcc_gc_root_copy\(", body)
-    assert not re.search(r"call [^\n]*@py_module_attr_get(?:_site)?\(", body)
+    assert not re.search(r"call [^\n]*@py_module_attr_get(?:_site(?:_indexed)?)?\(", body)
 
 
 @pytest.mark.parametrize("name", ("dict", "NotImplemented"))
@@ -81,7 +81,7 @@ def test_shadowed_global_builtin_values_use_real_binding(name):
 
 def test_missing_name_lookup_owns_result_and_retains_nameerror():
     body = _body(_emit("def probe():\n    return str(missing_value)\n"))
-    _assert_immediate_publication(body, "py_module_attr_get(?:_site)?")
+    _assert_immediate_publication(body, "py_module_attr_get(?:_site_indexed)?")
     assert "name.dynamic.missing_value.missing" in body
     assert re.search(r"call [^\n]*@py_exc_new\(i64 10,", body)
     assert re.search(r"call [^\n]*@py_raise\(", body)
@@ -167,7 +167,7 @@ def test_compiled_module_binding_is_loaded_live_before_attribute_lookup():
                 "value_ty": ["int", 64, True], "box_int_abi": False}}}
     text = _emit("import provider as values\ndef probe():\n    return str(values.VALUE)\n", exports=exports, siblings=("provider",))
     body = _body(text)
-    _assert_immediate_publication(body, "py_module_attr_get(?:_site)?")
+    _assert_immediate_publication(body, "py_module_attr_get(?:_site_indexed)?")
     _assert_immediate_publication(body, "py_obj_getattr")
     assert "name.dynamic.values" in body
     assert not re.search(r"load ptr, ptr @.pcc.ext.modref.values", body)

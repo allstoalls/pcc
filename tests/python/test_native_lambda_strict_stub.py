@@ -75,14 +75,27 @@ def _emit(generator=layer1.L1CodeGen) -> str:
     return str(codegen.generate(typed))
 
 
+def _lambda_bodies(functions):
+    # Each one-argument lambda has its own body and a tuple adapter.
+    lambdas = {
+        name: body for name, body in functions.items()
+        if re.search(r"__native_lambda_\d+$", name)
+    }
+    assert len(lambdas) == 2, sorted(functions)
+    adapters = {name + "_tuple" for name in lambdas}
+    assert {n for n in functions if "__native_lambda_" in n} == set(lambdas) | adapters
+    for name in lambdas:
+        adapter = functions[name + "_tuple"]
+        assert "@py_func_vector_tuple_entry(" in adapter
+        assert "ptr @" + name + " to ptr" in adapter
+        assert "strict.nolib.stub:" not in adapter and "@py_cpy_" not in adapter
+    return lambdas
+
+
 def test_lambda_needing_a_cpython_value_becomes_the_fail_closed_stub():
     text = _emit(_BridgeProbe)
     functions = _functions(text)
-    lambdas = {
-        name: body for name, body in functions.items()
-        if "__native_lambda_" in name
-    }
-    assert len(lambdas) == 2, sorted(functions)
+    lambdas = _lambda_bodies(functions)
     stubbed = [name for name, body in lambdas.items() if "strict.nolib.stub:" in body]
     assert len(stubbed) == 1, lambdas
     stub = lambdas[stubbed[0]]
@@ -96,17 +109,13 @@ def test_lambda_needing_a_cpython_value_becomes_the_fail_closed_stub():
 
 
 def test_native_lambda_body_stays_native():
-    lambdas = {
-        name: body for name, body in _functions(_emit()).items()
-        if "__native_lambda_" in name
-    }
-    assert len(lambdas) == 2
+    lambdas = _lambda_bodies(_functions(_emit()))
     for body in lambdas.values():
         assert "strict.nolib.stub:" not in body
         assert not re.search(r"\bcall [^\n]*@py_exc_new\(i64 11,", body)
         assert not re.search(r"\bcall [^\n]*@py_cpy_", body)
     wrapped, = (body for body in lambdas.values() if "wrap_integer" in body)
-    assert "@py_module_attr_get_site(" in wrapped
+    assert "@py_module_attr_get_site_indexed(" in wrapped
     assert "@py_obj_call_slots(" in wrapped or "@py_obj_call_value_roots(" in wrapped
     assert sum("@py_obj_mul_slots(" in body for body in lambdas.values()) == 1
 
