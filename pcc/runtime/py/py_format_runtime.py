@@ -96,6 +96,7 @@ py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
+pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -2638,8 +2639,13 @@ def _format_callback_drop(slots: c_ptr, index: int) -> None:
 
 def _format_method(value):
     """``type(value).__format__`` bound to ``value``, or NULL. The one a class
-    defines formats its instances; the class itself asks its metaclass."""
-    if _type_of(value) != PY_TYPE_CLASS:
+    defines formats its instances; the class itself asks its metaclass, and
+    the type object of a C extension has object's."""
+    tag: int = _type_of(value)
+    if (tag == PY_TYPE_NONE and ptr_eq(value, global_load_ptr("py_None")) == 0
+            and pcc_capi_is_type_object_value(value) != 0):
+        return null()
+    if tag != PY_TYPE_CLASS:
         return py_obj_getattr(value, cstr("__format__"))
     if py_obj_special_state(value, cstr("__format__")) != 1:
         return null()

@@ -205,7 +205,8 @@ def test_actual_format_callback_owner_disposal_and_error(failure, relocate):
                           type_ignores=[])
     model = _CallbackModel(failure, relocate)
     env = model.environment()
-    env.update(_type_of=lambda value: abi.PY_TYPE_INSTANCE, PY_TYPE_CLASS=abi.PY_TYPE_CLASS)
+    env.update(_type_of=lambda value: abi.PY_TYPE_INSTANCE, PY_TYPE_CLASS=abi.PY_TYPE_CLASS,
+               PY_TYPE_NONE=abi.PY_TYPE_NONE)
     exec(compile(selected, str(path), 'exec'), env)
     result = env['_call_object_format']('value', None if failure == 'empty' else 'spec')
     assert model.frames == set()
