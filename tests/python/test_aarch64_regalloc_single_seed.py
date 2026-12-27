@@ -167,6 +167,15 @@ def without_home_summary(function):
             return self.generic_visit(node)
     result = Remove().visit(function)
     assert removed == dict(assign=2, results=2, blocks=2, publish=1, clear=2)
+    # 1ed36f4f added this exact parameter annotation for the native compiler.
+    # The old host memo/scalar preimage had no annotation. Recover only
+    # this known syntax change; retain the original immutable AST pin.
+    args = result.args
+    assert len(args.args) == 1 and args.args[0].arg == "kernel"
+    annotation = args.args[0].annotation
+    assert isinstance(annotation, ast.Name) and annotation.id == "IndexedFunctionKernel"
+    assert isinstance(annotation.ctx, ast.Load)
+    args.args[0].annotation = None
     assert hashlib.sha256(canonical_facts_ast_dump(result).encode()).hexdigest() == PRE_SUMMARY_AST_SHA256
     return result
 
@@ -686,7 +695,7 @@ def test_home_summary_partial_scc_failure_releases_scratch_and_preserves_error()
         assert not local[name], name
 
 
-@pytest.mark.parametrize("change", ("none", "old-memo", "new-boundary", "collection"))
+@pytest.mark.parametrize("change", ("none", "old-memo", "new-boundary", "collection", "annotation"))
 def test_home_summary_preimage_is_exact_and_rejects_drift(change):
     tree = ast.parse(SOURCE.read_text())
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
@@ -724,6 +733,8 @@ def test_home_summary_preimage_is_exact_and_rejects_drift(change):
         assignment = next(node for node in ast.walk(function) if isinstance(node, ast.Assign)
                           and ast.unparse(node.targets[0]) == "summary_enabled")
         assignment.targets[0].id = "different_summary_enabled"
+    elif change == "annotation":
+        function.args.args[0].annotation = ast.Name(id="DifferentKernel", ctx=ast.Load())
     else:
         assignment = next(node for node in ast.walk(function) if isinstance(node, ast.Assign)
                           and ast.unparse(node.targets[0]) == "position")
