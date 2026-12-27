@@ -124,6 +124,7 @@ class DirectIndexedFunctionBuilder:
     target_name_ids: dict[str, int]
     callee_cache: dict[str, tuple[str, int, int]]
     forward_value_ids: dict[str, int]
+    stack_storage_ids: set[int]
     supported_records: int
     fallback_records: int
 
@@ -152,6 +153,7 @@ class DirectIndexedFunctionBuilder:
         "target_name_ids",
         "callee_cache",
         "forward_value_ids",
+        "stack_storage_ids",
         "supported_records",
         "fallback_records",
     )
@@ -194,6 +196,8 @@ class DirectIndexedFunctionBuilder:
         self.target_name_ids: dict[str, int] = {}
         self.callee_cache: dict[str, tuple[str, int, int]] = {}
         self.forward_value_ids: dict[str, int] = {}
+        # Values with the address of a stack slot, other than its alloca.
+        self.stack_storage_ids: set[int] = set()
         self.supported_records = 0
         self.fallback_records = 0
         if function is not None:
@@ -436,10 +440,13 @@ class DirectIndexedFunctionBuilder:
         )
         return self._append_metadata("alloca", dest_id, dest_id)
 
-    def is_alloca(self, value_ref: _ir.Value) -> bool:
-        """Whether a published alloca of this function defines ``value_ref``."""
-        value_id = value_ref._direct_value_id
-        return value_id >= 0 and self.seed.is_alloca_value(value_id)
+    def is_stack_storage(self, value_ref: _ir.Value) -> bool:
+        """Whether ``value_ref`` is a published alloca of this function, or a
+        place at a constant offset in one."""
+        return self._is_stack_storage_id(value_ref._direct_value_id)
+
+    def _is_stack_storage_id(self, value_id: int) -> bool:
+        return value_id >= 0 and (self.seed.is_alloca_value(value_id) or value_id in self.stack_storage_ids)
 
     def publish_store(
         self,
@@ -793,6 +800,8 @@ class DirectIndexedFunctionBuilder:
         )
         self.seed.instruction_record_dest_ids.append(dest_id)
         self.seed.publish_value_type_id(dest_id, dst_type_id)
+        if op == "bitcast" and self._is_stack_storage_id(source_operand):
+            self.stack_storage_ids.add(dest_id)
         return self._append_metadata(
             "cast", payload_id, dest_id, 0, source_operand
         )
@@ -933,6 +942,8 @@ class DirectIndexedFunctionBuilder:
             0,
         )
         self.seed.publish_value_type_id(dest_id, result_type_id)
+        if use_count == 1 and self._is_stack_storage_id(ptr_operand):
+            self.stack_storage_ids.add(dest_id)
         return self._append_metadata(
             "gep",
             payload_id,
@@ -1318,6 +1329,7 @@ class DirectIndexedFunctionBuilder:
         self.target_name_ids.clear()
         self.callee_cache.clear()
         self.forward_value_ids.clear()
+        self.stack_storage_ids.clear()
 
 
 def _record_metadata(

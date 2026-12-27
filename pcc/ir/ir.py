@@ -3865,7 +3865,7 @@ def _direct_slot_has_address(builder: IRBuilder, slot: Value) -> bool:
     """
     if slot._ref.startswith("@"):
         return True
-    return DirectIndexedFunctionBuilder.is_alloca(builder._direct_builder_plane(), slot)
+    return DirectIndexedFunctionBuilder.is_stack_storage(builder._direct_builder_plane(), slot)
 
 
 def _direct_slot_load(builder: IRBuilder, value_type, slot: Value, name: str) -> Value:
