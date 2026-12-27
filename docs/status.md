@@ -105,10 +105,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
 5. **P0, NumPy and the value model.** Both pcc0 and pcc1 must independently build and link unmodified
    NumPy from source, [import it](https://github.com/allstoalls/pcc/issues/155) and pass its own tests.
    No Clang, prebuilt extensions or libpython. Only the pcc0 host and separate reference may use CPython.
-   The [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) at compiler revision
-   `83320f3b2` match on 177 objects and 19 extensions, 99 output lines and nine upstream tests.
-   Derive the [private configuration](https://github.com/allstoalls/pcc/issues/278) and build plan from source.
-   Repeat the [census](../scripts/numpy_compile_census.py) and application checks on both sites.
+   Both [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) generated the
+   [private header](https://github.com/allstoalls/pcc/issues/278). Next derive the Meson build plan from source.
    Linux needs native [halffloat.cpp](https://github.com/allstoalls/pcc/issues/217),
    [generator](https://github.com/allstoalls/pcc/issues/216) and [shared library](https://github.com/allstoalls/pcc/issues/210) checks.
    Preserve [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182),

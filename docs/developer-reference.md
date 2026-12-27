@@ -360,9 +360,15 @@ script run cache because its source walk can omit an external provider.
 
 #### Configured scalar builds of NumPy 2.4.4
 
-On macOS arm64 with compiler sources at `83320f3b2`, pcc0 and pcc1 each
-built [Cython 3.2.4 from source](https://github.com/allstoalls/pcc/issues/246).
-The two native executables matched byte for byte. Each driver also built the
+On macOS arm64, pcc0 and pcc1 each built
+[Cython 3.2.4 from source](https://github.com/allstoalls/pcc/issues/246).
+The [paired check](https://github.com/allstoalls/pcc/issues/278) used compiler sources at
+`34a8242b6` with the [context manager export fix](https://github.com/allstoalls/pcc/commit/cbe8519bab04ac0e5b2e7d56b592064291005bb4)
+and census scripts from `312145887`. Rebuilding four of the original 1,154
+compiler objects and relinking pcc1 isolated the fix. A fresh bootstrap
+remains unverified.
+
+The two Cython executables matched byte for byte. Each driver also built the
 [Meson CPU renderer](../scripts/numpy_meson_renderer.py),
 [Tempita driver](../scripts/numpy_cython_inputs.py) and
 [source template processor](../scripts/numpy_source_templates.py).
@@ -371,8 +377,11 @@ Each [scalar build](../scripts/numpy_compile_census.py) regenerated the CPU head
 and 77 destinations from 38 C and C++ templates. Four [C API and ufunc generators](../scripts/numpy_api_targets.py)
 produced six files. The original Meson rules produced [24 dispatch headers](../scripts/numpy_meson_dispatch.py).
 Each driver measured [16 type sizes and the target ABI](../scripts/numpy_public_abi.py)
-for its public configuration header and rendered [build information](../scripts/numpy_build_info.py)
-specific to that compiler and its linked extensions.
+for its public configuration header. Each generated the same
+[private `numpy/_core/config.h`](../scripts/numpy_private_abi.py) from 145 probe
+attempts, including ten expected negative results. On each site,
+`np.show_config(mode="dicts")` reported the [build information](../scripts/numpy_build_info.py)
+for its own compiler and linked extensions.
 The [independent comparison](../scripts/numpy_census_parity.py)
 checked 199 Cython dependency entries per build. All
 [177 objects](cpp-frontend.md#numpy-scalar-compilation) and
@@ -381,14 +390,15 @@ matched byte for byte.
 
 Each compiler's own site passed [import](../tests/integration/test_numpy_l4_pcc1_gate.py),
 the [array and polynomial fit program](../tests/integration/test_numpy_l5_pcc1_gate.py),
-[99 lines of reference output](../tests/integration/test_numpy_behavior_gate.py)
+[99 lines of CPython output across 19 areas](../tests/integration/test_numpy_behavior_gate.py)
 and [nine unmodified upstream tests](../tests/integration/test_numpy_upstream_checks.py)
-without libpython. The array program also passed a reference-count audit
+without libpython. Both array programs also passed the reference-count audit
 covering [static objects](https://github.com/allstoalls/pcc/issues/243)
 and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
-That revision read the [private `numpy/_core/config.h`](https://github.com/allstoalls/pcc/issues/278)
-and target graph from an existing Meson build. The Darwin replay now generates
-the private header. Deriving the target graph from source remains open.
+The [census](../scripts/numpy_compile_census.py) still reads the target graph,
+compiler metadata and options from an existing Meson build. The next check
+must derive that plan from source, compare the generated files and repeat
+the application checks on both sites. The full upstream suite remains open.
 
 On Linux x86-64, the independent source check covers stock inputs, translation
 unit flags, public configuration, API and template outputs. The private
