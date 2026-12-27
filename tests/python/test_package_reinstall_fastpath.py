@@ -164,7 +164,7 @@ def native_installer(monkeypatch, tmp_path):
         root = Path(target) / name
         root.mkdir(parents=True, exist_ok=True)
         (root / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
-        return str(root), [str(root)]
+        return str(root), [str(root)], [str(root / "__init__.py")]
 
     monkeypatch.setattr(
         cli_bootstrap, "_native_install_importable_payload", _publish

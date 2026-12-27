@@ -728,15 +728,12 @@ def _json_str_or_null(text) -> str:
 
 
 def _json_str_list(items) -> str:
-    out = "["
+    parts = []
     i = 0
     while i < len(items):
-        if i > 0:
-            out += ", "
-        out += _json_str(str(items[i]))
+        parts.append(_json_str(str(items[i])))
         i += 1
-    out += "]"
-    return out
+    return "[" + ", ".join(parts) + "]"
 
 
 def _json_int_list(items) -> str:
@@ -7962,7 +7959,7 @@ def _native_install_importable_payload(source, target: str, name: str):
     if source is not None and not os.path.isdir(source) and source.lower().endswith(".whl"):
         return install_wheel_payload(source, target, name)
     root = _native_install_source_payload(source, target, name)
-    return root, [root]
+    return root, [root], []
 
 
 def _native_install_source_payload(source, target: str, name: str) -> str:
@@ -9077,14 +9074,15 @@ def _native_install_manifest_json(
             out += ', "spec": ' + _json_str(spec)
             out += "}"
             return out
-        install_root, payloads = _native_install_importable_payload(
+        install_root, payloads, wheel_files = _native_install_importable_payload(
             install_source, os.path.abspath(target), name
         )
         # A wheel may also install stand-alone modules outside the receipt root.
         link_edges = []
         cpython_abi_paths = []
         native_artifact_count = 0
-        for payload in payloads:
+        scan_roots = wheel_files if wheel_files else payloads
+        for payload in scan_roots:
             for artifact in _native_collect_artifacts(payload):
                 native_artifact_count += 1
                 edge = _native_artifact_mentions_libpython(artifact)
@@ -9142,6 +9140,7 @@ def _native_install_manifest_json(
         manifest += ', "installed_payloads": ' + _json_str_list(payloads)
         if source is not None and source.lower().endswith(".whl"):
             manifest += ', "wheel_layout": "site"'
+            manifest += ', "wheel_files": ' + _json_str_list(wheel_files)
         manifest += ', "index_urls": ' + _json_str_list(index_urls)
         manifest += ', "link_libpython_edges": ' + _json_str_list(link_edges)
         manifest += ', "linkage_native_package_claim": ' + (

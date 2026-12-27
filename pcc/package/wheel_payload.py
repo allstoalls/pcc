@@ -88,7 +88,12 @@ def install_wheel_payload(source: str, site: str, name: str):
         # Some local development archives have no metadata directory.
         root = os.path.join(site, ".pcc-" + os.path.basename(name))
         os.makedirs(root, exist_ok=True)
-    return root, paths
+    # A top-level namespace can be shared. Only these members belong to
+    # this distribution, for both the linkage check and later reinstalls.
+    files = []
+    for member in members:
+        files.append(os.path.join(site, member))
+    return root, paths, files
 
 
 def installed_payloads_live(manifest, name: str, digest: str, abi: str) -> bool:
@@ -102,8 +107,13 @@ def installed_payloads_live(manifest, name: str, digest: str, abi: str) -> bool:
         return False
     # Older wheel receipts may describe a wrapped module or omit the metadata.
     source = str(manifest.get("source_path") or "")
-    if source.lower().endswith(".whl") and manifest.get("wheel_layout") != "site":
-        return False
+    if source.lower().endswith(".whl"):
+        files = manifest.get("wheel_files")
+        if manifest.get("wheel_layout") != "site" or not isinstance(files, list) or not files:
+            return False
+        for filename in files:
+            if not isinstance(filename, str) or not os.path.isfile(filename):
+                return False
     paths = manifest.get("installed_payloads")
     if not isinstance(paths, list) or not paths:
         return False

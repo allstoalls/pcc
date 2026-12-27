@@ -94,7 +94,9 @@ receives the wheel's purelib and platlib files. Other relocation schemes
 produce an explicit error. Local resolution follows available dependencies,
 ignores a simple optional extra on a base install and reports unsupported
 markers or version constraints. Installation and import have separate
-results. The cache retains the exact wheel. Installing from that cache
+results. The installer checks linkage for the wheel's own files, including
+members of shared namespaces. A missing member invalidates the reinstall
+shortcut. The cache retains the exact wheel. Installing from that cache
 checks the archive digest before reading dependencies and importing its
 contents into a new site. See the [offline wheel checks](../tests/python/test_owned_wheel_install.py).
 

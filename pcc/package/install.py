@@ -632,6 +632,16 @@ def _copy_payloads_to_site(
 
 def _copy_or_extract(
     source: Path, site: Path, metadata_name: str
+) -> tuple[Path, list[str], list[str]]:
+    if source.is_file() and source.name.lower().endswith(".whl"):
+        root, paths, files = install_wheel_payload(str(source), str(site), metadata_name)
+        return Path(root), paths, files
+    root, paths = _install_source_payload(source, site, metadata_name)
+    return root, paths, []
+
+
+def _install_source_payload(
+    source: Path, site: Path, metadata_name: str
 ) -> tuple[Path, list[str]]:
     site.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
@@ -645,9 +655,6 @@ def _copy_or_extract(
         return install_root, installed
 
     lower = source.name.lower()
-    if lower.endswith(".whl"):
-        root, paths = install_wheel_payload(str(source), str(site), metadata_name)
-        return Path(root), paths
     install_root = site / metadata_name
     if install_root.exists():
         shutil.rmtree(install_root)
@@ -942,6 +949,19 @@ def _existing_payload_build_report(
     report["skipped"] = True
     report["actions"] = []
     return report
+
+
+def _cache_wheel_files(cache_record: Path, site: Path, files: list[str]) -> None:
+    """Keep the unpacked module view without copying namespace siblings."""
+    for filename in files:
+        source = Path(filename)
+        relative = source.relative_to(site)
+        if relative.parts[0] == cache_record.name and len(relative.parts) > 1:
+            relative = relative.relative_to(cache_record.name)
+        dest = cache_record / relative
+        if dest.resolve() != source.resolve():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dest)
 
 
 def _populate_cache_payload(cache_record: Path, installed_payloads: list[str]) -> None:
@@ -1247,10 +1267,12 @@ def _install_prepared_package(
             "build_report": build_report,
             "diagnostics": list(build_report.get("diagnostics", [])),
         }
-    install_root, installed_payloads = _copy_or_extract(install_source, site, metadata.name)
+    install_root, installed_payloads, wheel_files = _copy_or_extract(
+        install_source, site, metadata.name
+    )
 
     cache_record = cache / metadata.name
-    scan_roots = installed_payloads if installed_payloads else [str(install_root)]
+    scan_roots = wheel_files or installed_payloads or [str(install_root)]
     linkage = linkage_report(roots=scan_roots, abi_mode=abi)
     install_ok = bool(linkage.get("ok")) and bool(build_report.get("ok", True))
 
@@ -1283,7 +1305,9 @@ def _install_prepared_package(
             source_is_cache_record = False
         if source.is_file() and source.name.lower().endswith(".whl"):
             store_wheel(str(source), str(cache), artifact_sha256 or "", _cached_digest)
-        if not source_is_cache_record:
+        if wheel_files:
+            _cache_wheel_files(cache_record, site, wheel_files)
+        elif not source_is_cache_record:
             _populate_cache_payload(cache_record, installed_payloads)
         else:
             cache_record.mkdir(parents=True, exist_ok=True)
@@ -1334,6 +1358,7 @@ def _install_prepared_package(
     }
     if source.name.lower().endswith(".whl"):
         manifest["wheel_layout"] = "site"
+        manifest["wheel_files"] = wheel_files
     manifest_path = install_root / "pcc-package.json"
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"

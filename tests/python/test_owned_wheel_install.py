@@ -89,7 +89,13 @@ def test_wheels_use_owned_files_without_losing_metadata(wheels, tmp_path, monkey
         receipt = Path(row["manifest_path"])
         record = json.loads(receipt.read_text(encoding="utf-8"))
         assert row["installed_payloads"] == record["installed_payloads"]
+        assert row["wheel_files"] == record["wheel_files"]
+        assert all(Path(f).is_file() for f in record["wheel_files"])
         assert publish(name)["install_action"] == "already-satisfied"
+        outdated = dict(record)
+        outdated.pop("wheel_files")
+        receipt.write_text(json.dumps(outdated), encoding="utf-8")
+        assert publish(name)["install_action"] == "installed"
         record.pop("wheel_layout")
         receipt.write_text(json.dumps(record), encoding="utf-8")
         assert publish(name)["install_action"] == "installed"
@@ -98,6 +104,34 @@ def test_wheels_use_owned_files_without_losing_metadata(wheels, tmp_path, monkey
         (site / filename).unlink()
         assert publish("site-leaf")["install_action"] == "installed"
         _check_site(site)
+    for filename in ("shared_pcc_space/demo.py", "site_demo/data/payload"):
+        (site / filename).unlink()
+        assert publish("site-middle")["install_action"] == "already-satisfied"
+        assert publish("site-demo")["install_action"] == "installed"
+        _check_site(site)
+
+
+@pytest.mark.parametrize("owner", ["host", "bootstrap"])
+def test_shared_namespace_only_reports_members_of_the_installed_wheel(tmp_path, owner):
+    site, cache = tmp_path / "site", tmp_path / "cache"
+    namespace = site / "shared_pcc_space"
+    namespace.mkdir(parents=True)
+    other = namespace / "unrelated.cpython-313-darwin.so"
+    other.write_bytes(b"separate distribution")
+    path = _write(tmp_path, "sibling", {"shared_pcc_space/mod.py": "x = 2\n"})
+    if owner == "host":
+        result = install.install_package(str(path), target_dir=site, cache_dir=cache)
+    else:
+        result = json.loads(cli._native_install_manifest_json(
+            str(path), str(site), str(cache), [], "pcc-native",
+        ))
+    assert result["ok"] and result["install_success"], result
+    linkage = result["linkage"] if owner == "host" else result
+    assert not linkage["uses_cpython_extension_abi"]
+    assert str(other) not in result["wheel_files"]
+    assert str(namespace / "mod.py") in result["wheel_files"]
+    assert other.read_bytes() == b"separate distribution"
+    assert not list(cache.rglob(other.name))
 
 
 @pytest.mark.parametrize("owner", ["host", "bootstrap"])
@@ -206,6 +240,11 @@ def test_offline_wheels_install_then_import_with_no_tools(wheels, tmp_path, nati
         _check_site(site)
     (site / "site_leaf.py").unlink()
     assert run("site-demo", 0)["installs"][0]["install_action"] == "installed"
+    _check_site(site)
+    (site / "shared_pcc_space/demo.py").unlink()
+    assert [r["install_action"] for r in run("site-demo", 0)["installs"]] == [
+        "already-satisfied", "already-satisfied", "installed",
+    ]
     _check_site(site)
     source = """from importlib.metadata import version
 from site_demo import value, delta
