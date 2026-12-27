@@ -12,6 +12,7 @@ extern int64_t pcc_allocator_granule_grow(int64_t);
 #define MAX_OLD 8192
 static int64_t old_keys[MAX_OLD];
 static void *old_spans[MAX_OLD];
+static int64_t predicted_keys[2*MAX_OLD];
 static int64_t old_capacity, new_capacity, live_pairs, old_tombstones;
 
 static int check_rehash_locked(void) {
@@ -55,15 +56,30 @@ static int check_rehash_locked(void) {
         if (key > 0) found++;
     }
     if (found != live) return 0;
+    /* Reconstruct placement on a separate zeroed, sufficiently sized key
+       array with the actual probe owner, in the observed old physical order.
+       Every next key must select a fresh empty destination. Compare against
+       the final production table (never change production storage). */
+    for (int64_t i=0; i<newcap; ++i) predicted_keys[i]=0;
     for (int64_t j=0; j<live; ++j) {
+        int64_t next=pcc_allocator_granule_find_slot(predicted_keys,newcap,old_keys[j]);
+        if (next>=0 || next < -newcap) return 0;
+        int64_t expected_slot=-next-1;
+        if (predicted_keys[expected_slot]!=0) return 0;
+        predicted_keys[expected_slot]=old_keys[j];
         int64_t slot=pcc_allocator_granule_find_slot((void *)keys,newcap,old_keys[j]);
-        if (slot < 0 || slot >= newcap) return 0;
+        if (slot != expected_slot || slot < 0 || slot >= newcap) return 0;
         int64_t key = 0;
         void *owner = 0;
         memcpy(&key,keys+slot*8,8);
         memcpy(&owner,spans+slot*8,8);
         if (key != old_keys[j] || owner != old_spans[j]) return 0;
         old_spans[j]=NULL;
+    }
+    for (int64_t i=0; i<newcap; ++i) {
+        int64_t key=0;
+        memcpy(&key,keys+i*8,8);
+        if (key!=predicted_keys[i]) return 0;
     }
     /* Only successful real growth is reported; native tombstone purging is
        not claimed unless the original snapshot actually contained one. */

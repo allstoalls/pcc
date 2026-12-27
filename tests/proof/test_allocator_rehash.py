@@ -8,6 +8,8 @@ import pytest
 
 from pcc.proof import extract_allocator_rehash as extract
 from pcc.proof import allocator_rehash_source as source
+from pcc.proof.allocator_rehash import prior_keys_differ
+from pcc.proof.allocator_hash_probe_source import probe, Vacancy
 from pcc.proof.prelude import Just, Nothing
 from pcc.proof.session import CheckError, Session
 from tests.python.runtime_body_model import load_functions
@@ -39,9 +41,10 @@ def test_changed_growth_rejected(tmp_path,old,new):
         extract.translate(changed)
 
 
-def test_rehash_kernel_and_independent_certificate(tmp_path):
+@pytest.mark.parametrize("proof_name", ["allocator_rehash.py", "allocator_rehash_induction.py"])
+def test_rehash_kernel_and_independent_certificate(tmp_path,proof_name):
     cert=tmp_path/"rehash.cert"
-    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"allocator_rehash.py")],
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/proof_name)],
                  ["-m","pcc.proof.recheck",str(cert)]):
         run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
         assert run.returncode==0,(run.stdout,run.stderr)
@@ -56,6 +59,33 @@ def test_false_count_rejected():
         Session()._check_source("<false rehash count>", "pcc.proof.allocator_rehash",
                                 text.replace(old,old[:-1]+"+1]"))
     assert error.value.path=="<false rehash count>"
+
+
+@pytest.mark.parametrize("old,new", [
+    ("untouched(rows,keys,destination,query),True]:\n    \"\"\"A vacant destination",
+     "untouched(rows,keys,destination,query),False]:\n    \"\"\"A vacant destination"),
+    ("actual_words(rows,keys,keys,destination,lambda _:0,query)==target,False]:\n    return absent_key_survives",
+     "actual_words(rows,keys,keys,destination,lambda _:0,query)==target,True]:\n    return absent_key_survives"),
+    ("untouched(rows,keys,destination,slot),True]:\n    read: Fn[Nat,Nat]",
+     "untouched(rows,keys,destination,slot),False]:\n    read: Fn[Nat,Nat]"),
+])
+def test_false_prefix_claim_rejected(old,new):
+    text=(PROOF/"allocator_rehash.py").read_text()
+    assert text.count(old)==1
+    with pytest.raises(CheckError) as error:
+        Session()._check_source("<false rehash prefix>", "pcc.proof.allocator_rehash",
+                                text.replace(old,new))
+    assert error.value.path=="<false rehash prefix>"
+
+
+def test_false_induction_occupancy_rejected():
+    text=(PROOF/"allocator_rehash_induction.py").read_text()
+    old="power_two(bits)),actual_count(append(rows,[i]),keys,0)]]"
+    assert text.count(old)==1
+    with pytest.raises(CheckError) as error:
+        Session()._check_source("<false prefix occupancy>", "pcc.proof.allocator_rehash_induction",
+                                text.replace(old,old[:-2]+"+1]]"))
+    assert error.value.path=="<false prefix occupancy>"
 
 
 @pytest.mark.parametrize("requested", [257,512,513])
@@ -138,6 +168,26 @@ def test_actual_private_copy_and_publication(requested,tombstone,allocation_fail
     # every empty and tombstone row.
     modeled=rows
     assert source.actual_count(modeled,keys,0)==len(expected)
+    # Events are the actual private growth's ordered stores, not an assumed
+    # destination roster. At each prefix, derive vacancy using the same
+    # physical masked probe and check absence/nonoverlap before the write.
+    copied=[]
+    destinations={}
+    for key_store in stores[::2]:
+        key=key_store[2]
+        old_row=env["_granule_find_slot"](oldkeys,oldcap,key)
+        assert old_row>=0 and source.live(keys(old_row))
+        slot=(key_store[1]-newkeys)//8
+        current=lambda q:source.actual_words(copied,keys,keys,destinations.__getitem__,lambda _:0,q)
+        target=keys(old_row)
+        home=env["_granule_hash"](key)&(newcap-1)
+        roster=[(home+i)&(newcap-1) for i in range(newcap)]
+        assert prior_keys_differ(copied,keys,target)
+        assert current(slot)==0 and source.untouched(copied,keys,destinations.__getitem__,slot)
+        assert probe(roster,current,target,Nothing())==Vacancy(slot)
+        copied.append(old_row)
+        destinations[old_row]=slot
+    assert len(set(destinations.values()))==len(expected)
     for q in range(newcap):
         assert source.actual_words(modeled,keys,keys,destination,lambda _:0,q)==encode(load(newkeys,q*8))
         assert source.actual_words(modeled,keys,spans,destination,lambda _:0,q)==load(newspans,q*8)

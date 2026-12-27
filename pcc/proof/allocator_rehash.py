@@ -10,7 +10,9 @@ from pcc.proof.collector_refinement import true_is_false
 from pcc.proof.lists import kept, length, append
 from pcc.proof.loops import known
 from pcc.proof.prelude import Eq, Refl, Inl, Inr, Nothing, Just, Maybe, And, Both, cong, trans, sym, absurd, Empty
-from pcc.proof.runtime import Bool, Fn, Nat, linear, rewrite
+from pcc.proof.runtime import Bool, Fn, Nat, Pi, linear, rewrite
+from pcc.proof.allocator_probe_roster import rehash_nonfull_absent_empty
+from pcc.proof.allocator_probe_roster_source import power_two, occupancy, roster_from, vacancy_is_empty
 
 
 def count_exact(rows: list[Nat],keys: Fn[Nat,Nat],total: Nat) -> Eq[
@@ -227,3 +229,190 @@ def vacancy_then_reachable(prefix: list[Nat],slot: Nat,tail: list[Nat],read: Fn[
         Eq[probe(append(prefix,[slot,*tail]),lambda q:word(read,slot,key,q),key,Nothing()),Hit(slot)]]:
     return Both(first_empty(prefix,slot,tail,read,key,path,empty),
                 new_key_reachable(prefix,slot,tail,read,key,path,empty,nonempty))
+
+
+def nonzero_survives(rows: list[Nat],keys: Fn[Nat,Nat],destination: Fn[Nat,Nat],
+        read: Fn[Nat,Nat],query: Nat,prior: Eq[read(query)==0,False]) -> Eq[
+        actual_words(rows,keys,keys,destination,read,query)==0,False]:
+    """Every private rehash write is a live key, never an empty marker."""
+    match rows:
+        case []:
+            return prior
+        case [i,*rest]:
+            match known(live(keys(i))):
+                case Inr(skip):
+                    return rewrite(skip,nonzero_survives(rest,keys,destination,read,query,prior))
+                case Inl(copy):
+                    positive = not_true(keys(i)==0,band_left(not(keys(i)==0),not(keys(i)==1),copy))
+                    match known(query==destination(i)):
+                        case Inl(hit):
+                            now: Eq[word(read,destination(i),keys(i),query)==0,False] = rewrite(hit,positive)
+                            return rewrite(copy,nonzero_survives(rest,keys,destination,
+                                lambda q:word(read,destination(i),keys(i),q),query,now))
+                        case Inr(miss):
+                            now: Eq[word(read,destination(i),keys(i),query)==0,False] = rewrite(miss,prior)
+                            return rewrite(copy,nonzero_survives(rest,keys,destination,
+                                lambda q:word(read,destination(i),keys(i),q),query,now))
+
+
+def empty_destination_untouched(rows: list[Nat],keys: Fn[Nat,Nat],destination: Fn[Nat,Nat],
+        read: Fn[Nat,Nat],query: Nat,
+        empty: Eq[actual_words(rows,keys,keys,destination,read,query),0]) -> Eq[
+        untouched(rows,keys,destination,query),True]:
+    """A vacant destination cannot overlap any earlier copied live row."""
+    match rows:
+        case []:
+            return Refl()
+        case [i,*rest]:
+            match known(live(keys(i))):
+                case Inr(skip):
+                    reduced: Eq[actual_words(rows,keys,keys,destination,read,query),
+                        actual_words(rest,keys,keys,destination,read,query)] = rewrite(skip,Refl())
+                    return rewrite(skip,empty_destination_untouched(rest,keys,destination,read,query,
+                        trans(sym(reduced),empty)))
+                case Inl(copy):
+                    new_read: Fn[Nat,Nat] = lambda q:word(read,destination(i),keys(i),q)
+                    reduced: Eq[actual_words(rows,keys,keys,destination,read,query),
+                        actual_words(rest,keys,keys,destination,new_read,query)] = rewrite(copy,Refl())
+                    suffix_empty = trans(sym(reduced),empty)
+                    match known(query==destination(i)):
+                        case Inl(hit):
+                            positive = not_true(keys(i)==0,band_left(not(keys(i)==0),not(keys(i)==1),copy))
+                            now: Eq[new_read(query)==0,False] = rewrite(hit,positive)
+                            conflict = nonzero_survives(rest,keys,destination,new_read,query,now)
+                            return absurd(true_is_false(actual_words(rest,keys,keys,destination,new_read,query)==0,
+                                nat_eq_of_eq(actual_words(rest,keys,keys,destination,new_read,query),0,suffix_empty),conflict))
+                        case Inr(miss):
+                            return rewrite(copy,rewrite(miss,
+                                empty_destination_untouched(rest,keys,destination,new_read,query,suffix_empty)))
+
+
+def prior_keys_differ(rows: list[Nat],keys: Fn[Nat,Nat],target: Nat) -> Bool:
+    match rows:
+        case []:
+            return True
+        case [i,*rest]:
+            if live(keys(i)):
+                return not(keys(i)==target) and prior_keys_differ(rest,keys,target)
+            return prior_keys_differ(rest,keys,target)
+
+
+def absent_key_survives(rows: list[Nat],keys: Fn[Nat,Nat],destination: Fn[Nat,Nat],
+        read: Fn[Nat,Nat],query: Nat,target: Nat,prior: Eq[read(query)==target,False],
+        different: Eq[prior_keys_differ(rows,keys,target),True]) -> Eq[
+        actual_words(rows,keys,keys,destination,read,query)==target,False]:
+    """No fresh-table key can equal an uncopied, distinct old live key."""
+    match rows:
+        case []:
+            return prior
+        case [i,*rest]:
+            match known(live(keys(i))):
+                case Inr(skip):
+                    reduced: Eq[prior_keys_differ(rows,keys,target),prior_keys_differ(rest,keys,target)] = rewrite(skip,Refl())
+                    return rewrite(skip,absent_key_survives(rest,keys,destination,read,query,target,
+                        prior,trans(sym(reduced),different)))
+                case Inl(copy):
+                    reduced: Eq[prior_keys_differ(rows,keys,target),
+                        not(keys(i)==target) and prior_keys_differ(rest,keys,target)] = rewrite(copy,Refl())
+                    both = trans(sym(reduced),different)
+                    distinct = not_true(keys(i)==target,band_left(not(keys(i)==target),
+                        prior_keys_differ(rest,keys,target),both))
+                    later = band_right(not(keys(i)==target),prior_keys_differ(rest,keys,target),both)
+                    new_read: Fn[Nat,Nat] = lambda q:word(read,destination(i),keys(i),q)
+                    match known(query==destination(i)):
+                        case Inl(hit):
+                            now: Eq[new_read(query)==target,False] = rewrite(hit,distinct)
+                            return rewrite(copy,absent_key_survives(rest,keys,destination,new_read,query,target,now,later))
+                        case Inr(miss):
+                            now: Eq[new_read(query)==target,False] = rewrite(miss,prior)
+                            return rewrite(copy,absent_key_survives(rest,keys,destination,new_read,query,target,now,later))
+
+
+def zeroed_prefix_absent(rows: list[Nat],keys: Fn[Nat,Nat],destination: Fn[Nat,Nat],query: Nat,
+        target: Nat,nonzero: Eq[0==target,False],different: Eq[prior_keys_differ(rows,keys,target),True]) -> Eq[
+        actual_words(rows,keys,keys,destination,lambda _:0,query)==target,False]:
+    return absent_key_survives(rows,keys,destination,lambda _:0,query,target,nonzero,different)
+
+
+def prefix_probe_finds_unused_slot(rows: list[Nat],keys: Fn[Nat,Nat],
+        destination: Fn[Nat,Nat],bits: Nat,home: Nat,target: Nat,
+        home_inside: Eq[home<power_two(bits),True],
+        nonfull: Eq[occupancy(lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q),
+            power_two(bits))<power_two(bits),True],
+        distinct: Eq[prior_keys_differ(rows,keys,target),True],
+        nonzero: Eq[0==target,False]) -> Eq[
+        vacancy_is_empty(probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q),target,Nothing()),
+            lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q)),True]:
+    """Combine the physical cyclic probe with absence and no tombstones."""
+    read: Fn[Nat,Nat] = lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q)
+    absent: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],Eq[read(q)==target,False]]] = lambda q:lambda bound:zeroed_prefix_absent(
+        rows,keys,destination,q,target,nonzero,distinct)
+    no_tomb: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],Eq[read(q)==1,False]]] = lambda q:lambda bound:no_tombstones(
+        rows,keys,destination,lambda _:0,q,Refl())
+    return rehash_nonfull_absent_empty(bits,home,read,target,home_inside,nonfull,absent,no_tomb)
+
+
+def prefix_probe_destination_disjoint(rows: list[Nat],keys: Fn[Nat,Nat],
+        destination: Fn[Nat,Nat],bits: Nat,home: Nat,target: Nat,slot: Nat,
+        home_inside: Eq[home<power_two(bits),True],
+        nonfull: Eq[occupancy(lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q),
+            power_two(bits))<power_two(bits),True],
+        distinct: Eq[prior_keys_differ(rows,keys,target),True],
+        nonzero: Eq[0==target,False],
+        selected: Eq[probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q),target,Nothing()),Vacancy(slot)]) -> Eq[
+        untouched(rows,keys,destination,slot),True]:
+    read: Fn[Nat,Nat] = lambda q:actual_words(rows,keys,keys,destination,lambda _:0,q)
+    vacant = prefix_probe_finds_unused_slot(rows,keys,destination,bits,home,target,
+        home_inside,nonfull,distinct,nonzero)
+    same = cong(lambda result:vacancy_is_empty(result,read),selected)
+    is_empty: Eq[read(slot)==0,True] = trans(sym(same),vacant)
+    return empty_destination_untouched(rows,keys,destination,lambda _:0,slot,
+        nat_eq_true(read(slot),0,is_empty))
+
+
+def append_words(rows: list[Nat],tail: list[Nat],keys: Fn[Nat,Nat],values: Fn[Nat,Nat],
+        destination: Fn[Nat,Nat],read: Fn[Nat,Nat],query: Nat) -> Eq[
+        actual_words(append(rows,tail),keys,values,destination,read,query),
+        actual_words(tail,keys,values,destination,
+            lambda q:actual_words(rows,keys,values,destination,read,q),query)]:
+    match rows:
+        case []:
+            return Refl()
+        case [i,*rest]:
+            match known(live(keys(i))):
+                case Inr(skip):
+                    return rewrite(skip,append_words(rest,tail,keys,values,destination,read,query))
+                case Inl(copy):
+                    return rewrite(copy,append_words(rest,tail,keys,values,destination,
+                        lambda q:word(read,destination(i),values(i),q),query))
+
+
+def append_live_word(rows: list[Nat],i: Nat,keys: Fn[Nat,Nat],values: Fn[Nat,Nat],
+        destination: Fn[Nat,Nat],query: Nat,copy: Eq[live(keys(i)),True]) -> Eq[
+        actual_words(append(rows,[i]),keys,values,destination,lambda _:0,query),
+        word(lambda q:actual_words(rows,keys,values,destination,lambda _:0,q),
+            destination(i),values(i),query)]:
+    first = append_words(rows,[i],keys,values,destination,lambda _:0,query)
+    return trans(first,rewrite(copy,Refl()))
+
+
+def append_count(rows: list[Nat],tail: list[Nat],keys: Fn[Nat,Nat],total: Nat) -> Eq[
+        actual_count(append(rows,tail),keys,total),
+        actual_count(tail,keys,actual_count(rows,keys,total))]:
+    match rows:
+        case []:
+            return Refl()
+        case [i,*rest]:
+            match known(live(keys(i))):
+                case Inr(skip):
+                    return rewrite(skip,append_count(rest,tail,keys,total))
+                case Inl(copy):
+                    return rewrite(copy,append_count(rest,tail,keys,total+1))
+
+
+def append_live_count(rows: list[Nat],i: Nat,keys: Fn[Nat,Nat],
+        copy: Eq[live(keys(i)),True]) -> Eq[
+        actual_count(append(rows,[i]),keys,0),actual_count(rows,keys,0)+1]:
+    return trans(append_count(rows,[i],keys,0),rewrite(copy,Refl()))
