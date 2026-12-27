@@ -23,7 +23,7 @@ from pcc.frontends.python.codegen.native_modules import _VIRTUAL_THREAD_CONSTANT
 from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
-from pcc.frontends.python.py_ast import RawPointerType
+from pcc.frontends.python.py_ast import RawPointerType, ValueArrayType
 from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
@@ -1575,6 +1575,14 @@ class AttrLoadLoweringMixin:
         # descriptor. Typed results and explicit layouts retain their ABI.
         if isinstance(expr.obj, Name):
             hint = self.env_class_hint.get(expr.obj.ident)
+            if hint is None and isinstance(expr.ty, DynType):
+                # An annotation with a class of another module.
+                expected = self._expected_receiver_class(expr.obj)
+                info = None if expected is None else self._resolve_property_mro(expected, expr.name)
+                if info is not None:
+                    checked = self._maybe_emit_external_property_read(expr, info, expected, runtime_attr_name)
+                    if checked is not None:
+                        return checked
             if hint is not None:
                 info = self._resolve_property_mro(hint, expr.name)
                 if info is not None:
@@ -1589,6 +1597,9 @@ class AttrLoadLoweringMixin:
                             hinted_info, expr.name, expr.ty,
                         )
                     ):
+                        checked = self._maybe_emit_external_property_read(expr, info, hint, runtime_attr_name)
+                        if checked is not None:
+                            return checked
                         return self.class_lowering.emit_live_class_attribute(expr)
                     getter = info.properties[expr.name]
                     obj_val = self._emit_expr(expr.obj)
@@ -1933,6 +1944,69 @@ class AttrLoadLoweringMixin:
         self._gc_release_if_owned(obj, expr.obj)
         return result
 
+    def _maybe_emit_external_property_read(self, expr: Attr, owner, hint: str, runtime_attr_name: str):
+        """The object that ``expr.name`` gives, a property that another module's
+        class ``owner`` defines, or None where no single body can be named.
+
+        As ``_emit_checked_property_read``, but the reader knows no type for
+        the value: both arms own an object, and a scalar that the getter
+        returns is boxed.
+        """
+        if (not owner.owning_module or owner.owning_module == self.ast_module.name
+                or self._frame_root_slot_for_operand(expr.obj) is None):
+            return None
+        getter = owner.properties[expr.name]
+        returned = getter.function_type.return_type
+        definition = self._native_class_method_def(owner, expr.name)
+        if (definition is None or not isinstance(returned, (ir.PointerType, ir.IntType, ir.DoubleType))
+                or isinstance(definition.return_ty, (RawPointerType, ValueArrayType))
+                or not self._property_accessor_takes_protocol_args(owner, expr.name, "getter", getter)
+                or self._answers_missing_attributes(hint)):
+            return None
+        entry = self._published_property_entry(owner, expr.name, getter)
+        if entry is None:
+            return None
+        label = "property." + expr.name + ".checked"
+        lane = Attr(span=expr.span, ty=DynType(name="dyn"), obj=expr.obj, name=expr.name)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        output = self._new_slot_call_root(label + ".result")
+        cleanup = self._slot_call_cleanup_block((output,), target)
+        self._try_err_block = cleanup
+        self._cpy_operand_cleanup_block = cleanup
+        try:
+            obj = self._emit_expr(expr.obj)
+            matches = self.builder.call(
+                self.runtime["py_obj_property_has_native_getter"],
+                [obj, self._attr_name_ptr(runtime_attr_name), self.builder.bitcast(entry, _CSTR)],
+                name=self._fresh(label + ".entry.match"),
+            )
+            function = self.current_function
+            direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
+            live_bb = function.append_basic_block(self._fresh(label + ".live"))
+            done_bb = function.append_basic_block(self._fresh(label + ".done"))
+            self.builder.cbranch(
+                self.builder.icmp_signed("!=", matches, ir.Constant(matches.type, 0)), direct_bb, live_bb,
+            )
+            self.builder.position_at_end(direct_bb)
+            value = self._call_user(getter, [obj], self._fresh(label + ".value"), expr.span)
+            if not isinstance(returned, ir.PointerType):
+                value = marshal.marshal_to_object(
+                    self.builder, self.module, self.runtime, value, definition.return_ty,
+                )
+            self._publish_slot_call_owned(output, value, label="checked property")
+            self.builder.branch(done_bb)
+            self.builder.position_at_end(live_bb)
+            value = self._emit_runtime_attr_read(lane, obj, runtime_attr_name)
+            self._publish_slot_call_owned(output, value, label="live property")
+            self.builder.branch(done_bb)
+            self.builder.position_at_end(done_bb)
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return self._take_slot_call_root(output, source_expr=expr)
+
     def _emit_checked_property_read(
         self, expr: Attr, owner, getter: ir.Function, obj: ir.Value, runtime_attr_name: str,
     ) -> ir.Value:
@@ -1951,7 +2025,7 @@ class AttrLoadLoweringMixin:
             lane = Attr(span=expr.span, ty=DynType(name="dyn"), obj=expr.obj, name=expr.name)
         entry = None
         if self._frame_root_slot_for_operand(expr.obj) is not None:
-            entry = self._own_method_adapter(owner, expr.name)
+            entry = self._published_property_entry(owner, expr.name, getter)
         if entry is None:
             return self._emit_runtime_attr_read(lane, obj, runtime_attr_name)
         label = "property." + expr.name + ".checked"

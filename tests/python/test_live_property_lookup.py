@@ -381,6 +381,8 @@ def _exercise_lookup(source, route, receiver_kind, result_kind="dyn"):
     # A receiver that can hold another class reads through a live check
     # (test_unproven_receiver_field_access.py); this is the route without it.
     parent._property_follows_receiver = lambda *_: False
+    # Both classes are this module's own (test_external_property_reads.py has the others).
+    parent._maybe_emit_external_property_read = lambda *_: None
     parent._answers_missing_attributes = lambda name: False
     parent._emit_expr = lambda value: receiver
     parent._fresh = lambda value: value

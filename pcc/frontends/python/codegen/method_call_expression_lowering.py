@@ -879,8 +879,15 @@ class MethodCallExpressionLoweringMixin:
             return self._external_method_adapter(owner, fn, name)
         return self._own_method_adapter(owner, name)
 
-    def _external_method_adapter(self, info, fn, method_name):
-        """The native entry another module published for this method, or None.
+    def _published_property_entry(self, owner, name, getter):
+        """The native entry of the getter that ``owner``'s property ``name`` has, or None."""
+        if owner.owning_module and owner.owning_module != self.ast_module.name:
+            return self._external_method_adapter(owner, getter, name, "property_getter")
+        return self._own_method_adapter(owner, name)
+
+    def _external_method_adapter(self, info, fn, method_name, kind="instance"):
+        """The native entry another module published for this method, or
+        property getter by ``kind``, or None.
 
         The ordinary top-level instance-method publication emits the
         <class>_<method>_method_native_adapter. Do not guess this symbol
@@ -903,7 +910,8 @@ class MethodCallExpressionLoweringMixin:
                 or exported_class.get("owning_module") != owner):
             return None
         canonical = "user_" + self._module_symbol_suffix(owner) + "_" + class_name + "_" + method_name
-        if fn.name != canonical or class_name + "_" + method_name + "_method" in provider:
+        role = _PUBLISHED_ENTRY_ROLES[kind]
+        if fn.name != canonical or class_name + "_" + method_name + role in provider:
             return None
         source_method = None
         for row in exported_class.get("methods", ()):
@@ -913,7 +921,7 @@ class MethodCallExpressionLoweringMixin:
                 return None
             source_method = row
         if (source_method is None or source_method.get("symbol") != canonical
-                or source_method.get("kind") != "instance"
+                or source_method.get("kind") != kind
                 or source_method.get("manual_pointer_abi") is not False
                 or source_method.get("is_async") is not False):
             return None
@@ -932,7 +940,7 @@ class MethodCallExpressionLoweringMixin:
                         return None
         if symbol_owners != 1:
             return None
-        adapter_name = canonical + "_method_native_adapter"
+        adapter_name = canonical + role + "_native_adapter"
         adapter = self.module.globals.get(adapter_name)
         if adapter is None:
             return ir.Function(
