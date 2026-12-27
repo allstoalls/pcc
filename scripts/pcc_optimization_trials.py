@@ -104,12 +104,18 @@ def _check_work(plan, arm, row):
     elif case == "http":
         # One receipt per load generator. Check counts even on a busy run.
         clients = row["clients"]
-        require(len(clients) == 4 and sum(c[0] for c in clients) == row["requests"]
-                and all(n == checked and n > 0 and errors == 0
+        wall = _positive(row["wall_s"])
+        require(len(clients) == 4
+                and all(len(client) == 6 and all(type(value) is int for value in client)
+                        for client in clients)
+                and sum(c[0] for c in clients) == row["requests"]
+                and all(n == checked and n > 0 and errors == 0 and 0 <= p50 <= p99
                         and plan["rounds"] * .95 < us / 1e6 < plan["rounds"] + 1
+                        and us / 1e6 <= wall
                         for n, us, checked, errors, p50, p99 in clients)
-                and math.isclose(row["qps"], row["requests"] / _positive(row["wall_s"])),
-                "HTTP work or response differs")
+                and row["p99_us_max"] == max(client[-1] for client in clients)
+                and math.isclose(row["qps"], row["requests"] / wall),
+                "HTTP work, latency or response differs")
     else:
         require(row["objects"] == plan["objects"], "emitted object set differs")
 

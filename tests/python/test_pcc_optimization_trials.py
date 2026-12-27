@@ -113,6 +113,23 @@ def test_bad_output_stops_even_when_load_high(tmp_path, monkeypatch, case):
         trials.evaluate(report["plan"], report["attempts"])
 
 
+@pytest.mark.parametrize("fault", ["percentile", "aggregate", "clock", "reference"])
+def test_http_replay_checks_client_latency_and_work_before_scoring(tmp_path, monkeypatch, fault):
+    report, _ = make_run(tmp_path, monkeypatch, mode="http")
+    rows = report["attempts"][0]["rows"]
+    if fault == "percentile":
+        rows["trial"]["clients"][1][-2] = 5
+    elif fault == "aggregate":
+        rows["trial"]["p99_us_max"] = 3
+    elif fault == "clock":
+        rows["trial"]["wall_s"] = 1
+        rows["trial"]["qps"] *= 10
+    else:
+        rows["reference"]["clients"][2][-1] = -1
+    with pytest.raises(ValueError, match="HTTP"):
+        trials.evaluate(report["plan"], report["attempts"])
+
+
 def test_plan_cannot_choose_executable_or_change_work_on_replay(tmp_path, monkeypatch):
     make_run(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="input or policy"):
