@@ -94,12 +94,15 @@ def test_dispatch_runtime_log_channel_records_generic_operations(tmp_path, pcc_r
             PyObject *exc = py_exc_new(7, "dispatch");
             PyObject *msg = py_obj_getattr(exc, "value");
             if (msg != NULL) py_decref(msg);
-            PyObject *wr = py_weakref_new(exc, NULL);
+            /* An exception takes no weak reference; a set does. */
+            PyObject *held = py_set_new();
+            PyObject *wr = py_weakref_new(held, NULL);
             PyObject *target = py_obj_call(wr, NULL, NULL);
             if (target != NULL) py_decref(target);
             py_obj_isinstance(exc, py_obj_getattr(exc, "__class__"));
 
             py_decref(wr);
+            py_decref(held);
             py_decref(exc);
             py_decref(value);
             py_decref(idx);
