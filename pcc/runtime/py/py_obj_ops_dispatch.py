@@ -6298,7 +6298,9 @@ def _builtin_getattr_for_call(o, name, out_self):
 
 
 pcc_capi_cext_object_attribute = extern("pcc_capi_cext_object_attribute", (c_ptr, c_ptr), c_ptr)
-pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_attr_res_note_class_read = extern("pcc_class_attr_res_note_class_read", (c_ptr, c_ptr), c_void)
+pcc_class_attr_res_note_missing = extern("pcc_class_attr_res_note_missing", (c_ptr, c_ptr), c_void)
 pcc_class_attr_store_alone = extern("pcc_class_attr_store_alone", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_class_attr_res_note_store = extern("pcc_class_attr_res_note_store", (c_ptr, c_ptr), c_void)
 
@@ -6608,13 +6610,14 @@ def _getattr_missing(o, name, fallback):
         return _raise_attribute_error(o, name)
     if py_err_occurred() != 0:
         return null()
+    pcc_class_attr_res_note_missing(o, name)
     py_incref(fallback)
     return fallback
 
 
 @c_abi_export("py_obj_getattr")
 def py_obj_getattr(o, name):
-    result = pcc_class_attr_load_alone(o, name, null())
+    result = pcc_class_attr_load_alone(o, name, null(), null())
     if ptr_is_null(result) == 0:
         return result
     result = _py_obj_getattr_impl(o, name, null())
@@ -6626,7 +6629,7 @@ def py_obj_getattr(o, name):
 
 @c_abi_export("py_obj_getattr_with_default")
 def py_obj_getattr_with_default(o, fallback, name):
-    result = pcc_class_attr_load_alone(o, name, null())
+    result = pcc_class_attr_load_alone(o, name, null(), fallback)
     if ptr_is_null(result) == 0:
         return result
     return _py_obj_getattr_impl(o, name, fallback)
@@ -6853,6 +6856,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             return unbound
         result = py_class_getattr(o, name)
         if ptr_is_null(result) == 0:
+            pcc_class_attr_res_note_class_read(o, name)
             return result
         if py_err_occurred() != 0:
             return result

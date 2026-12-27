@@ -64,6 +64,8 @@ class StringMemory(Memory):
         self.ns.update(c_ptr=object, c_int64=int, c_int32=int, c_void=object)
         self.ns.update({
             "c_abi_export":lambda _:lambda fn:fn, "strlen":len,
+            # Other threads run, so each maker takes the lock.
+            "_special_made":lambda root:None,
             "load_i64":self.word,
             "wrapping_mul_i64":lambda a,b:((a*b+(1<<63))&((1<<64)-1))-(1<<63),
             "load_i32":lambda ptr, offset:self.read(ptr,offset) or 0,

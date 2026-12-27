@@ -258,7 +258,7 @@ def test_os_error_fast_attribute_admission_uses_ordinary_lookup(alone):
     # A built-in exception is not a user instance. Even in the sole-thread
     # state its lookup must not touch an instance's resolution records.
     dispatch['_attr_res_find_any'] = lambda *_: pytest.fail('exception entered instance cache')
-    assert dispatch['pcc_class_attr_load_alone'](owner, 'errno', None) is None
+    assert dispatch['pcc_class_attr_load_alone'](owner, 'errno', None, None) is None
     actual = dispatch['py_obj_getattr'](owner, 'errno')
     assert memory.python(actual) == 2
     memory.decref(actual)

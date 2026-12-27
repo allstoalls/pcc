@@ -231,6 +231,7 @@ _member_call_check = extern("pcc_class_member_call_check", (c_ptr, c_ptr, c_ptr,
 _member_receiver_error = extern("pcc_class_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
 _member_tag = extern("pcc_class_member_tag", (c_ptr,), c_int64)
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
+_special_made = extern("pcc_class_special_made", (c_ptr,), c_ptr)
 _special_open = extern("pcc_class_special_open", (c_ptr, c_ptr, c_ptr), c_int64)
 _special_error = extern("pcc_class_special_error", (c_ptr,), c_int64)
 _special_copy = extern("pcc_class_special_copy", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64)
@@ -861,6 +862,9 @@ def _bytes_type_fill(slots, tokens, tag: int) -> int:
 @c_abi_export("py_bytes_type_new")
 def py_bytes_type_new(tag: int) -> c_ptr:
     """The bytes (or, for PY_TYPE_BYTEARRAY, bytearray) type object, NEW."""
+    made = _special_made(_bytes_type_root(tag))
+    if ptr_is_null(made) == 0:
+        return made
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_str_method_result_map"), output)
@@ -1413,6 +1417,9 @@ def _number_type_fill(slots, tokens, tag: int) -> int:
 def py_number_type_new(tag: int) -> c_ptr:
     """The int type object, or float, complex or memoryview by its ``tag``,
     NEW."""
+    made = _special_made(_number_type_root(tag))
+    if ptr_is_null(made) == 0:
+        return made
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_str_method_result_map"), output)
@@ -1465,6 +1472,9 @@ def _str_type_fill(slots, tokens) -> int:
 
 @c_abi_export("py_str_type_new")
 def py_str_type_new() -> c_ptr:
+    made = _special_made(global_addr("pcc_type_cls_str"))
+    if ptr_is_null(made) == 0:
+        return made
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_str_method_result_map"), output)

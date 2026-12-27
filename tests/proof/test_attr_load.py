@@ -13,13 +13,19 @@ SOURCE = Path(extract_attr_load.RUNTIME) / extract_attr_load.SOURCE
 PROOF = Path(attr_load_source.__file__).parent
 
 
-def runtime_with(folder, function, old, new):
-    text = SOURCE.read_text("utf-8")
+def linked(folder, *names):
+    for name in names:
+        (folder / name).symlink_to(SOURCE.parent / name)
+
+
+def runtime_with(folder, function, old, new, name=SOURCE.name):
+    text = (SOURCE.parent / name).read_text("utf-8")
     start = text.index(f"def {function}(")
     end = text.index("\n\n\n", start)
     body = text[start:end]
     assert body.count(old) == 1, body.count(old)
-    (folder / SOURCE.name).write_text(text[:start] + body.replace(old, new) + text[end:], "utf-8")
+    (folder / name).write_text(text[:start] + body.replace(old, new) + text[end:], "utf-8")
+    linked(folder, *{SOURCE.name, extract_attr_load.READER, extract_attr_load.CONSTANTS} - {name})
     return str(folder)
 
 
@@ -31,9 +37,10 @@ def test_the_translation_is_that_of_the_source():
 
 #: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
 CLAIMS = '''
-from pcc.proof.attr_load import begins, decided, finds_the_name, no_zero, same_answer, whole
+from pcc.proof.attr_load import begins, class_whole, decided, finds_the_name, no_zero, same_answer, same_class_answer, whole
 from pcc.proof.attr_load_source import (
-    Absent, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, SomethingElse, from_record,
+    Absent, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, Own, OwnValue, SomethingElse, ValueOfClass,
+    from_class_record, from_record,
 )
 from pcc.proof.lists import append, same
 from pcc.proof.prelude import And, Both, Eq, Refl
@@ -42,11 +49,24 @@ from pcc.proof.runtime import Bool, Nat, Pi
 
 def answers(
     ready: Bool, found: Bool, asked: Bool, member: Bool, exception: Bool, hook: Bool,
-    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool,
+    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, special: Bool,
     nothing: Pi[Eq[asked, True], lambda _: And[Eq[member, False], And[Eq[exception, False], Eq[hook, False]]]],
-    yes: Eq[decided(from_record(ready, found, asked, kind, bound, counted, own, called)), True],
-) -> Eq[from_record(ready, found, asked, kind, bound, counted, own, called), whole(member, exception, hook, kind, bound, own, called)]:
-    return same_answer(ready, found, asked, member, exception, hook, kind, bound, counted, own, called, nothing, yes)
+    quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
+    yes: Eq[decided(from_record(ready, found, asked, kind, bound, counted, own, called, missing, default)), True],
+) -> Eq[
+    from_record(ready, found, asked, kind, bound, counted, own, called, missing, default),
+    whole(member, exception, hook, kind, bound, own, called, special, default),
+]:
+    return same_answer(ready, found, asked, member, exception, hook, kind, bound, counted, own, called, missing, default, special, nothing, quiet, yes)
+
+
+def class_answers(
+    ready: Bool, found: Bool, absent: Bool, asked: Bool, missing: Bool, counted: Bool, default: Bool, typed: Bool, unbound: Bool, special: Bool,
+    nothing: Pi[Eq[asked, True], lambda _: And[Eq[typed, False], Eq[unbound, False]]],
+    quiet: Pi[Eq[missing, True], lambda _: And[And[Eq[typed, False], Eq[unbound, False]], Eq[special, False]]],
+    yes: Eq[decided(from_class_record(ready, found, absent, asked, missing, counted, default)), True],
+) -> Eq[from_class_record(ready, found, absent, asked, missing, counted, default), class_whole(typed, unbound, absent, special, default)]:
+    return same_class_answer(ready, found, absent, asked, missing, counted, default, typed, unbound, special, nothing, quiet, yes)
 
 
 def names(record: list[Nat], name: list[Nat], beyond: list[Nat], a: Eq[no_zero(record), True], b: Eq[no_zero(name), True]) -> Eq[
@@ -55,18 +75,45 @@ def names(record: list[Nat], name: list[Nat], beyond: list[Nat], a: Eq[no_zero(r
     return finds_the_name(record, name, beyond, a, b)
 
 
-def python_order(kind: Kind, own: Own) -> And[
-    And[Eq[whole(False, False, False, Field(), True, own, False), FieldValue()], Eq[whole(True, False, False, kind, True, own, False), SomethingElse()]],
-    And[Eq[whole(False, False, False, Method(), True, Has(), True), OwnValue()], Eq[whole(False, False, False, Method(), True, Lacks(), True), Function()]],
+def python_order(kind: Kind, own: Own, absent: Bool) -> And[
+    And[
+        Eq[whole(False, False, False, Field(), True, own, False, False, False), FieldValue()],
+        Eq[whole(True, False, False, kind, True, own, False, False, True), SomethingElse()],
+    ],
+    And[
+        And[
+            Eq[whole(False, False, False, Method(), True, Has(), True, False, False), OwnValue()],
+            Eq[whole(False, False, False, Method(), True, Lacks(), True, False, False), Function()],
+        ],
+        And[
+            Eq[whole(False, False, False, Absent(), True, Lacks(), False, False, True), Default()],
+            Eq[class_whole(True, False, absent, False, True), SomethingElse()],
+        ],
+    ],
 ]:
-    return Both(Both(Refl(), Refl()), Both(Refl(), Refl()))
+    return Both(Both(Refl(), Refl()), Both(Both(Refl(), Refl()), Both(Refl(), Refl())))
 
 
 def it_answers() -> And[
-    Eq[from_record(True, True, True, Field(), True, True, Lacks(), False), FieldValue()],
-    And[Eq[from_record(True, True, True, Method(), False, True, Lacks(), True), Function()], Eq[from_record(True, True, True, Absent(), False, True, Has(), False), OwnValue()]],
+    And[
+        Eq[from_record(True, True, True, Field(), True, True, Lacks(), False, False, False), FieldValue()],
+        Eq[from_record(True, True, True, Method(), False, True, Lacks(), True, False, False), Function()],
+    ],
+    And[
+        And[
+            Eq[from_record(True, True, True, ModuleAbsent(), False, True, Has(), False, False, False), OwnValue()],
+            Eq[from_record(True, True, True, ClassValue(True), False, True, Lacks(), False, False, False), ValueOfClass()],
+        ],
+        And[
+            Eq[from_record(True, True, True, Absent(), False, True, Lacks(), False, True, True), Default()],
+            And[
+                Eq[from_class_record(True, True, False, True, False, True, False), ValueOfClass()],
+                Eq[from_class_record(True, True, True, False, True, False, True), Default()],
+            ],
+        ],
+    ],
 ]:
-    return Both(Refl(), Both(Refl(), Refl()))
+    return Both(Both(Refl(), Refl()), Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl()))))
 '''
 
 
@@ -77,7 +124,11 @@ def test_the_theorems_say_that_both_lookups_agree():
 @pytest.mark.parametrize("function, old, new", [
     ("_attr_res_slot", "slot * _ATTR_RES_ENTRY_SIZE", "slot * 64"),
     ("_attr_load_alone", " or (load_i32(entry, 76) & 1) == 0", ""),
-    ("_attr_load_alone", "if found != 0 or kind", "if kind"),
+    ("_attr_load_alone", "        if found != 0:\n            return null()\n", ""),
+    # A value of the program's own class can have a __get__.
+    ("_attr_load_alone", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),
+    ("_class_read_alone", "(asked & 1) == 0 or ", ""),
+    ("_class_read_alone", "(asked & 4) == 0 or ", ""),
     ("_attr_load_alone", "pcc_gc_counts_alone() == 0 or ", ""),
     ("_attr_res_find_any", "    if load_i32(entry, 8) != _class_attr_cache_epoch():\n        return null()\n", ""),
     ("_attr_res_find_any", "if length - offset < 8:", "if length - offset < 9:"),
@@ -107,7 +158,31 @@ def test_another_lookup_is_refused(tmp_path, function, old, new):
     ("_instance_getattr_default_body", "            return _instance_dict_attr(inst, cls, name)\n", "            return null()\n", "full_lookup_as_modelled"),
 ])
 def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, function, old, new, fact):
-    text = extract_attr_load.translate(runtime_with(tmp_path, function, old, new))
+    refuted(runtime_with(tmp_path, function, old, new), fact)
+
+
+@pytest.mark.parametrize("name, function, old, new", [
+    # The instances' record of the same name says something else.
+    (SOURCE.name, "py_class_getattr", "ptr_add(cls, _CLASS_OBJECT_KEY), name, _ATTR_RES_CLASS_READ", "cls, name, _ATTR_RES_CLASS_READ"),
+    # A bound classmethod is made for each read, and nothing holds it.
+    (SOURCE.name, "_class_getattr_found", "            py_decref(value)\n            return bound\n",
+     "            py_decref(value)\n            store_i64(held, 0, 1)\n            return bound\n"),
+    # So is what object gives for __new__.
+    (SOURCE.name, "_class_getattr_found", "    kept: int = 0\n", "    kept: int = 1\n"),
+    # The epoch of a class that changed meanwhile.
+    (SOURCE.name, "py_class_getattr", "ptr_to_int(found), epoch)", "ptr_to_int(found), _class_attr_cache_epoch())"),
+    # The type of a builtin object has the name after all.
+    (extract_attr_load.READER, "_getattr_missing", "    if py_err_occurred() == 0:\n        special",
+     "    pcc_class_attr_res_note_missing(o, name)\n    if py_err_occurred() == 0:\n        special"),
+    (extract_attr_load.READER, "_py_obj_getattr_impl", "        result = py_class_getattr(o, name)\n        if ptr_is_null(result) == 0:\n            pcc_class",
+     "        pcc_class_attr_res_note_class_read(o, name)\n        result = py_class_getattr(o, name)\n        if ptr_is_null(result) == 0:\n            pcc_class"),
+])
+def test_a_class_read_that_says_too_much_is_not_modelled(tmp_path, name, function, old, new):
+    refuted(runtime_with(tmp_path, function, old, new, name), "class_reads_as_modelled")
+
+
+def refuted(folder, fact):
+    text = extract_attr_load.translate(folder)
     body = text.split(f"def {fact}() -> Bool:")[1].split("def ")[0]
     assert body.rstrip().endswith("return False")
     with pytest.raises(CheckError):
@@ -128,6 +203,7 @@ def test_the_unmodified_lookup_passes_the_same_check():
 def test_a_shorter_record_cannot_hold_the_checked_flag(tmp_path):
     text = SOURCE.read_text("utf-8")
     (tmp_path / SOURCE.name).write_text(text.replace("_ATTR_RES_ENTRY_SIZE = 80", "_ATTR_RES_ENTRY_SIZE = 64"))
+    linked(tmp_path, extract_attr_load.READER, extract_attr_load.CONSTANTS)
     with pytest.raises(extract_attr_load.Unsupported, match="record layout"):
         extract_attr_load.translate(tmp_path)
 

@@ -15,6 +15,8 @@ import sys
 
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
 SOURCE = "py_class.py"
+READER = "py_obj_ops_dispatch.py"
+CONSTANTS = "py_abi_constants.py"
 
 
 class Unsupported(Exception):
@@ -22,14 +24,16 @@ class Unsupported(Exception):
 
 
 LOAD = '''
-if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or ptr_is_null(name) != 0:
+if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or (ptr_is_null(name) != 0):
     return null()
 tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+if tag == PY_TYPE_CLASS:
+    return _class_read_alone(inst, name, fallback)
 if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
     return null()
 cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
 entry = _attr_res_find_any(cls, name)
-if ptr_is_null(entry) != 0 or (load_i32(entry, 76) & 1) == 0:
+if ptr_is_null(entry) != 0 or load_i32(entry, 76) & 1 == 0:
     return null()
 kind: int = load_i32(entry, 12)
 if kind == _ATTR_RES_FIELD:
@@ -37,22 +41,46 @@ if kind == _ATTR_RES_FIELD:
     if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
         return field
     return null()
-if kind != _ATTR_RES_ABSENT and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0):
+if kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and (kind != _ATTR_RES_CLASS_ATTR) and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0):
     return null()
-found: int = 0
 own = _instance_dict_of(inst, cls)
 if ptr_is_null(own) == 0:
     value_slot = stack_alloc(C_POINTER_SIZE)
-    found = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
+    found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
     if found > 0:
         return load_ptr(value_slot, 0)
-if found != 0 or kind != _ATTR_RES_METHOD:
+    if found != 0:
+        return null()
+if kind == _ATTR_RES_ABSENT:
+    if load_i32(entry, 76) & 4 == 0 or ptr_is_null(fallback) != 0:
+        return null()
+    py_incref(fallback)
+    return fallback
+value = load_ptr(entry, 16)
+if kind == _ATTR_RES_CLASS_ATTR:
+    if is_tagged_int(value) != 0 or (load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and pcc_gc_retain_alone(value) != 0):
+        return value
     return null()
-function = load_ptr(entry, 16)
-if pcc_gc_retain_alone(function) == 0:
+if kind != _ATTR_RES_METHOD or pcc_gc_retain_alone(value) == 0:
     return null()
 store_ptr(out_self, 0, inst)
-return function
+return value
+'''
+#: The same for a class object, whose record has another address for its key.
+CLASS_LOAD = '''
+entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
+if ptr_is_null(entry) != 0:
+    return null()
+asked: int = load_i32(entry, 76)
+if load_i32(entry, 12) == _ATTR_RES_ABSENT:
+    if asked & 4 == 0 or ptr_is_null(fallback) != 0:
+        return null()
+    py_incref(fallback)
+    return fallback
+value = load_ptr(entry, 16)
+if asked & 1 == 0 or (is_tagged_int(value) == 0 and pcc_gc_retain_alone(value) == 0):
+    return null()
+return value
 '''
 #: Both getters have to ask for the same class and name they later publish.
 GETTER = '''
@@ -106,6 +134,24 @@ if kind == _ATTR_RES_METHOD:
     py_decref(class_value)
     return bound_value
 '''
+#: What a class has that is no method: its descriptor's answer, or itself when it is none.
+CLASS_VALUE = '''
+bound_value = _descriptor_call_get(class_value, inst, cls)
+if ptr_is_null(bound_value) == 0:
+    py_decref(class_value)
+    return bound_value
+if py_err_occurred() != 0:
+    py_decref(class_value)
+    return _descriptor_read_failed(inst, cls, name, slots, owned, generic)
+return class_value
+'''
+MODULE_ABSENT = '''
+module_value = _instance_dict_attr(inst, cls, name)
+if ptr_is_null(module_value) == 0 or py_err_occurred() != 0:
+    return module_value
+return _module_getattr(inst, name)
+'''
+KINDS = ("FIELD", "METHOD", "ABSENT", "DATA_DESCRIPTOR", "CLASS_ATTR", "MODULE_ABSENT", "CLASS_READ")
 ABSENT = "return _instance_dict_attr(inst, cls, name)"
 NOTE = '''
 if pcc_gc_counts_alone() == 0:
@@ -114,8 +160,153 @@ entry = _attr_res_find_any(cls, name)
 if ptr_is_null(entry) == 0 and load_i32(entry, 8) == epoch:
     store_i32(entry, 76, load_i32(entry, 76) | 1)
 '''
+#: What the two functions of a miss and of a class read note, each its own bit.
+NOTE_MISSING = '''
+if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+    return
+tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+if tag == PY_TYPE_CLASS:
+    entry = _attr_res_find_any(ptr_add(o, _CLASS_OBJECT_KEY), name)
+elif tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+    entry = _attr_res_find_any(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name)
+else:
+    return
+if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_ABSENT:
+    store_i32(entry, 76, load_i32(entry, 76) | 4)
+'''
+NOTE_CLASS = '''
+if pcc_gc_counts_alone() == 0:
+    return
+entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
+if ptr_is_null(entry) == 0:
+    store_i32(entry, 76, load_i32(entry, 76) | 1)
+'''
 #: The mark for stores, which is another bit: lone_store.py.
 NOTE_STORE = "store_i32(entry, 76, load_i32(entry, 76) | 2)"
+#: ``py_class_getattr`` up to the metaclass's ``__getattr__``. Only it writes a record of a class read.
+CLASS_GETATTR = '''
+if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
+    return null()
+epoch: int = _class_attr_cache_epoch()
+held = stack_alloc(8)
+store_i64(held, 0, 0)
+found = _class_getattr_found(cls, name, held)
+if ptr_is_null(found) == 0:
+    if load_i64(held, 0) != 0:
+        _attr_res_store(ptr_add(cls, _CLASS_OBJECT_KEY), name, _ATTR_RES_CLASS_READ, ptr_to_int(found), epoch)
+    return found
+metaclass = _metaclass(cls)
+if ptr_is_null(metaclass) != 0:
+    if py_err_occurred() == 0:
+        _attr_res_store(ptr_add(cls, _CLASS_OBJECT_KEY), name, _ATTR_RES_ABSENT, 0, epoch)
+    return null()
+'''
+#: Where ``_class_getattr_found`` says that a value is the one which a class of the MRO holds.
+KEPT = '''
+kept: int = 0
+if _strs_eq(name, cstr('__new__')) != 0:
+    value = _class_new_lookup(cls)
+else:
+    kept = 1
+    if load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL != 0:
+        part: int = _builtin_text_part(name)
+        if part != 0:
+            value = _builtin_class_text(cls, part)
+            if ptr_is_null(value) == 0 or py_err_occurred() != 0:
+                return value
+            if part == 1:
+                value = global_load_ptr('py_None')
+                py_incref(value)
+                return value
+    value = _class_attr_lookup_in_mro(cls, name)
+'''
+HELD = '''
+if ptr_is_null(value) == 0:
+    bound = _classmethod_bind(value, cls)
+    if ptr_eq(bound, value) == 0:
+        py_decref(value)
+        return bound
+    descriptor_value = _descriptor_call_get(value, global_load_ptr('py_None'), cls)
+    if ptr_is_null(descriptor_value) == 0 or py_err_occurred() != 0:
+        py_decref(value)
+        return descriptor_value
+    store_i64(held, 0, kept)
+    return bound
+if ptr_is_null(method) == 0:
+    if _cstr_is_dunder_name(name) == 0 and _cstr_is_dunder_mro(name) == 0:
+        if not _ptr_can_have_header(method):
+            return null()
+        py_incref(method)
+        store_i64(held, 0, 1)
+    return method
+'''
+#: The whole read, in ``py_obj_ops_dispatch.py``: of an instance, of a class object, and a miss.
+OF_INSTANCE = '''
+if ptr_is_null(o) != 0:
+    return _raise_attribute_error(o, name)
+if ptr_is_null(name) != 0:
+    return _raise_attribute_error(o, name)
+if _cstr_is_dunder_class(name) != 0 and _answers_dunder_class(o) == 0:
+    return py_type_builtin(o)
+if is_tagged_int(o) != 0:
+    result = py_number_getattr(o, name, PY_TYPE_INT)
+    if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+        return result
+    return _getattr_missing(o, name, fallback)
+tag: int = load_i32(o, 8)
+if atomic_load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0, 'relaxed') != 0:
+    pcc_diagnostics_runtime_log_event_code(7, 5, tag, 0, o)
+if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+    result = py_instance_getattr(o, name)
+    if ptr_is_null(result) == 0:
+        return result
+    if py_err_occurred() != 0:
+        return result
+    return _getattr_missing(o, name, fallback)
+'''
+OF_CLASS = '''
+if tag == PY_TYPE_CLASS:
+    unbound = _builtin_type_unbound_method(o, name)
+    if ptr_is_null(unbound) == 0 or py_err_occurred() != 0:
+        return unbound
+    result = py_class_getattr(o, name)
+    if ptr_is_null(result) == 0:
+        pcc_class_attr_res_note_class_read(o, name)
+        return result
+    if py_err_occurred() != 0:
+        return result
+    return _getattr_missing(o, name, fallback)
+'''
+MISSING = '''
+if py_err_occurred() == 0:
+    special = _builtin_type_special(o, name)
+    if ptr_is_null(special) == 0 or py_err_occurred() != 0:
+        return special
+if ptr_is_null(fallback) != 0:
+    return _raise_attribute_error(o, name)
+if py_err_occurred() != 0:
+    return null()
+pcc_class_attr_res_note_missing(o, name)
+py_incref(fallback)
+return fallback
+'''
+READS = {
+    "py_obj_getattr": '''
+result = pcc_class_attr_load_alone(o, name, null(), null())
+if ptr_is_null(result) == 0:
+    return result
+result = _py_obj_getattr_impl(o, name, null())
+if ptr_is_null(result) != 0:
+    _attribute_error_context(o, name)
+return result
+''',
+    "py_obj_getattr_with_default": '''
+result = pcc_class_attr_load_alone(o, name, null(), fallback)
+if ptr_is_null(result) == 0:
+    return result
+return _py_obj_getattr_impl(o, name, fallback)
+''',
+}
 #: Both getters have asked the other two questions when they come here, and nothing runs in between.
 UNCACHED = '''
 getattribute_name = cstr('__getattribute__')
@@ -245,23 +436,68 @@ def writes(functions, offset):
     }
 
 
+def record_branches(functions):
+    """The two kinds of records beside a method and a field that the whole lookup answers from in the same way."""
+    record = branch(functions["_instance_getattr_default_body"].body, "ptr_is_null(entry) == 0")
+    method = branch(record, "kind == _ATTR_RES_METHOD or kind == _ATTR_RES_CLASS_ATTR")
+    held = lines(branch(method, "ptr_is_null(class_value) == 0"))
+    return held[1:] == texts(CLASS_VALUE) and lines(branch(record, "kind == _ATTR_RES_MODULE_ABSENT")) == texts(MODULE_ABSENT)
+
+
+def class_reads(functions, readers, numbers):
+    """A record of a class read has its own key and is what ``py_class_getattr`` finds; the marks come after the whole read."""
+    found = lines(functions["_class_getattr_found"].body)
+    whole = lines(readers["_py_obj_getattr_impl"].body)
+    return (
+        lines(functions["py_class_getattr"].body)[:8] == texts(CLASS_GETATTR)
+        and [line for line in found if "held" in line] == texts(HELD) and [line for line in found if "kept" in line and "held" not in line] == texts(KEPT)
+        and callers(functions, "_class_getattr_found") == {"py_class_getattr"}
+        and {name for name, function in functions.items() if "_CLASS_OBJECT_KEY" in ast.unparse(function)}
+        == {"py_class_getattr", "_class_read_alone", "pcc_class_attr_res_note_missing", "pcc_class_attr_res_note_class_read"}
+        # An address inside the class object, where no other object begins.
+        and 0 < numbers["_CLASS_OBJECT_KEY"] < numbers["PYCLASSOBJECT_SIZE"] and len({numbers[f"_ATTR_RES_{kind}"] for kind in KINDS}) == len(KINDS)
+        and whole[:7] == texts(OF_INSTANCE) and whole.count(texts(OF_CLASS)[0]) == 1
+        and not any(ast.unparse(node) == "PY_TYPE_CLASS" for line in whole[:whole.index(texts(OF_CLASS)[0])] for node in ast.walk(ast.parse(line)))
+        and lines(readers["_getattr_missing"].body) == texts(MISSING)
+        and all(lines(readers[name].body) == texts(READS[name]) for name in READS)
+        and callers(readers, "pcc_class_attr_res_note_missing") == {"_getattr_missing"}
+        and callers(readers, "pcc_class_attr_res_note_class_read") == {"_py_obj_getattr_impl"}
+    )
+
+
+def module_of(root, name):
+    with open(os.path.join(root, name), encoding="utf-8") as handle:
+        return ast.parse(handle.read(), name).body
+
+
+def functions_in(body):
+    return {item.name: item for item in body if isinstance(item, ast.FunctionDef)}
+
+
+def numbers_in(*bodies):
+    return {
+        item.targets[0].id: item.value.value for body in bodies for item in body
+        if isinstance(item, ast.Assign) and isinstance(item.targets[0], ast.Name) and isinstance(item.value, ast.Constant)
+        and isinstance(item.value.value, int)
+    }
+
+
 def translate(root=RUNTIME):
-    with open(os.path.join(root, SOURCE), encoding="utf-8") as handle:
-        module = ast.parse(handle.read(), SOURCE)
-    functions = {item.name: item for item in module.body if isinstance(item, ast.FunctionDef)}
-    for name, wanted in (("_attr_load_alone", LOAD), ("_attr_res_find_any", FIND)):
+    module, reader = module_of(root, SOURCE), module_of(root, READER)
+    functions, readers = functions_in(module), functions_in(reader)
+    numbers = numbers_in(module_of(root, CONSTANTS), module)
+    for name, wanted in (("_attr_load_alone", LOAD), ("_class_read_alone", CLASS_LOAD), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT)):
         if lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
-    layout = [ast.unparse(node) for node in module.body
-              if isinstance(node, ast.Assign) and any(ast.unparse(target) in (
-                  "_ATTR_RES_ENTRY_SIZE", "_ATTR_RES_NAME_MAX") for target in node.targets)]
-    if layout != ["_ATTR_RES_ENTRY_SIZE = 80", "_ATTR_RES_NAME_MAX = 39"]:
+    if (numbers["_ATTR_RES_ENTRY_SIZE"], numbers["_ATTR_RES_NAME_MAX"]) != (80, 39):
         raise Unsupported("attribute record layout")
-    if lines(functions["_attr_res_slot"].body) != texts(SLOT):
-        raise Unsupported("_attr_res_slot")
     facts = {
         "asked": lines(functions["_attr_res_note_asked"].body) == texts(NOTE)
-        and writes(functions, 76) == {"_attr_res_note_asked", "_attr_res_store", "pcc_class_attr_res_note_store"}
+        and writes(functions, 76) == {
+            "_attr_res_note_asked", "_attr_res_store", "pcc_class_attr_res_note_store", "pcc_class_attr_res_note_missing", "pcc_class_attr_res_note_class_read",
+        }
+        and lines(functions["pcc_class_attr_res_note_missing"].body) == texts(NOTE_MISSING)
+        and lines(functions["pcc_class_attr_res_note_class_read"].body) == texts(NOTE_CLASS)
         and [ast.unparse(node) for node in ast.walk(functions["pcc_class_attr_res_note_store"])
              if isinstance(node, ast.Expr) and "store_" in ast.unparse(node) and not isinstance(node.value, ast.Constant)] == [NOTE_STORE]
         and lines(functions["_instance_getattr_uncached"].body) == texts(UNCACHED)
@@ -269,9 +505,10 @@ def translate(root=RUNTIME):
         and callers(functions, "_attr_res_note_asked") == {"py_instance_getattr", "py_instance_getattr_for_call", "_instance_getattr_uncached"}
         and getter(functions["py_instance_getattr"], "_instance_getattr_default(inst, cls, name)", "null()")
         and getter(functions["py_instance_getattr_for_call"], "_instance_getattr_default_body(inst, cls, name, null(), null(), out_self)", "out_self"),
-        "full": full_lookup(functions),
+        "full": full_lookup(functions) and record_branches(functions),
         "fresh": lines(functions["_attr_res_store"].body) == texts(STORE),
         "epoch": True,  # FIND compares it
+        "classes": class_reads(functions, readers, numbers),
     }
     return MODEL.format(**facts)
 
@@ -305,6 +542,18 @@ class Method(Kind):
 @dataclass(frozen=True)
 class Absent(Kind):
     pass
+
+
+@dataclass(frozen=True)
+class ModuleAbsent(Kind):
+    """The class of a module has no such name; the module's own ``__getattr__`` can still answer."""
+
+
+@dataclass(frozen=True)
+class ClassValue(Kind):
+    """The class has a value that is no function and no data descriptor. ``plain``: its type is one that has no ``__get__``."""
+
+    plain: Bool
 
 
 @dataclass(frozen=True)
@@ -356,6 +605,16 @@ class Function(Answer):
 
 
 @dataclass(frozen=True)
+class ValueOfClass(Answer):
+    """What the class holds, as it is."""
+
+
+@dataclass(frozen=True)
+class Default(Answer):
+    """The third argument of the getattr."""
+
+
+@dataclass(frozen=True)
 class SomethingElse(Answer):
     pass
 
@@ -374,21 +633,37 @@ def of_own(own: Own, last: Answer) -> Answer:
             return Undecided()
 
 
-def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool) -> Answer:
+def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool) -> Answer:
     match kind:
         case Field():
             return of_field(bound, counted)
         case Method():
             return of_own(own, Function() if counted else Undecided()) if called else Undecided()
         case Absent():
+            return of_own(own, Default() if missing and default else Undecided())
+        case ModuleAbsent():
             return of_own(own, Undecided())
+        case ClassValue(plain):
+            return of_own(own, ValueOfClass() if plain and counted else Undecided())
         case OtherKind():
             return Undecided()
 
 
-def from_record(ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool) -> Answer:
-    """``_attr_load_alone``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there."""
-    return of_kind(kind, bound, counted, own, called) if ready and found and asked else Undecided()
+def from_record(
+    ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool,
+) -> Answer:
+    """``_attr_load_alone``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
+    getattr with a default gave it before. ``default``: this one has a default."""
+    return of_kind(kind, bound, counted, own, called, missing, default) if ready and found and asked else Undecided()
+
+
+def from_class_record(ready: Bool, found: Bool, absent: Bool, asked: Bool, missing: Bool, counted: Bool, default: Bool) -> Answer:
+    """``_class_read_alone``, for a class object."""
+    if ready and found:
+        if absent:
+            return Default() if missing and default else Undecided()
+        return ValueOfClass() if asked and counted else Undecided()
+    return Undecided()
 
 
 def asked_is_noted_last() -> Bool:
@@ -408,6 +683,11 @@ def old_records_are_not_found() -> Bool:
 def full_lookup_as_modelled() -> Bool:
     """The branches of the whole lookup are those of ``full`` in ``attr_load.py``."""
     return {full}
+
+
+def class_reads_as_modelled() -> Bool:
+    """A record of a class read is what the whole read of ``class_whole`` in ``attr_load.py`` found."""
+    return {classes}
 '''
 
 

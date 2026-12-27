@@ -62,6 +62,8 @@ EXTERN_DEFAULTS = {
     "pcc_gc_store_alone": lambda slot, value: 0,
     "pcc_class_attr_store_alone": lambda inst, name, value: 0,
     "pcc_list_append_alone": lambda lst, item: 0,
+    "pcc_class_attr_res_note_missing": lambda inst, name: None,
+    "pcc_class_attr_res_note_class_read": lambda cls, name: None,
 }
 # Those that say no with NULL.
 NULL_DEFAULTS = ("pcc_class_attr_load_alone", "pcc_list_item_alone")

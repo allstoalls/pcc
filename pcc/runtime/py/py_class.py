@@ -1788,7 +1788,8 @@ def py_bound_method_self(bound):
 #   +0 class  +8 epoch  +12 kind  +16 payload  +24 name bytes, filled with NUL
 #   +64 the hash of a str with this name  +72 the length of the name
 #   +76 1 when a lookup has asked everything that comes before this record:
-#       no builtin or exception member and no `__getattribute__`
+#       no builtin or exception member and no `__getattribute__`; 2 when a store
+#       has asked it; 4 when a getattr with a default gave the default
 define_thread_local_ptr_null("py_attr_resolution_table")
 _ATTR_RES_ENTRIES = 16384
 _ATTR_RES_ENTRY_SIZE = 80
@@ -1819,6 +1820,13 @@ _ATTR_RES_CLASS_ATTR = 6
 
 # ABSENT for a module object: after its own dict, its `__getattr__` answers.
 _ATTR_RES_MODULE_ABSENT = 7
+
+# What `cls.name` gives for the class object itself: payload is the borrowed
+# value that a class of the MRO holds, or its metaclass has nothing to say and
+# neither has the class (ABSENT). An address inside the class object stands for
+# it in the record, so its instances' records of the same name are others.
+_ATTR_RES_CLASS_READ = 8
+_CLASS_OBJECT_KEY = 24
 
 
 def _attr_res_slot(table, cls, name):
@@ -1978,19 +1986,68 @@ def pcc_class_attr_res_note_store(cls, name) -> None:
         store_i32(entry, 76, load_i32(entry, 76) | 2)
 
 
+@c_abi_export("pcc_class_attr_res_note_missing")
+def pcc_class_attr_res_note_missing(o, name) -> None:
+    """A getattr with a default found nothing at all for `o.name` and gives
+    the default. While the epoch lasts, so does the next one for a class
+    object, and for an instance whose own dict lacks the name."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_CLASS:
+        entry = _attr_res_find_any(ptr_add(o, _CLASS_OBJECT_KEY), name)
+    elif tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        entry = _attr_res_find_any(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name)
+    else:
+        return
+    if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_ABSENT:
+        store_i32(entry, 76, load_i32(entry, 76) | 4)
+
+
+@c_abi_export("pcc_class_attr_res_note_class_read")
+def pcc_class_attr_res_note_class_read(cls, name) -> None:
+    """The caller read `cls.name`, and nothing that it asks before the class
+    itself had an answer. Those questions are about the object and the name."""
+    if pcc_gc_counts_alone() == 0:
+        return
+    entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
+    if ptr_is_null(entry) == 0:
+        store_i32(entry, 76, load_i32(entry, 76) | 1)
+
+
+def _class_read_alone(cls, name, fallback):
+    """`_attr_load_alone` for the attribute of a class object."""
+    entry = _attr_res_find_any(ptr_add(cls, _CLASS_OBJECT_KEY), name)
+    if ptr_is_null(entry) != 0:
+        return null()
+    asked: int = load_i32(entry, 76)
+    if load_i32(entry, 12) == _ATTR_RES_ABSENT:
+        if (asked & 4) == 0 or ptr_is_null(fallback) != 0:
+            return null()
+        py_incref(fallback)
+        return fallback
+    value = load_ptr(entry, 16)
+    if (asked & 1) == 0 or (is_tagged_int(value) == 0 and pcc_gc_retain_alone(value) == 0):
+        return null()
+    return value
+
+
 @c_abi_export("pcc_class_attr_load_alone")
-def _attr_load_alone(inst, name, out_self):
+def _attr_load_alone(inst, name, out_self, fallback):
     """`inst.name` (a new reference) from the resolution record of its class,
     while the process has one thread; NULL when the ordinary lookup has to
     decide, and then nothing has happened.
 
-    Only a field that is bound, a name that the class does not have and the
-    instance's own dict has, and with `out_self` a plain method: it is the
-    function, and `inst` goes to `out_self`. pcc/proof/attr_load.py.
+    Only a field that is bound, a name that the instance's own dict has, a
+    plain value of the class, with `out_self` a plain method: it is the
+    function, and `inst` goes to `out_self`. With `fallback` also the default
+    of a getattr that finds nothing. pcc/proof/attr_load.py.
     """
     if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or ptr_is_null(name) != 0:
         return null()
     tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_CLASS:
+        return _class_read_alone(inst, name, fallback)
     if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return null()
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
@@ -2003,22 +2060,61 @@ def _attr_load_alone(inst, name, out_self):
         if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
             return field
         return null()
-    if kind != _ATTR_RES_ABSENT and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0):
+    if (kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and kind != _ATTR_RES_CLASS_ATTR
+            and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0)):
         return null()
-    found: int = 0
     own = _instance_dict_of(inst, cls)
     if ptr_is_null(own) == 0:
         value_slot = stack_alloc(C_POINTER_SIZE)
-        found = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
+        found: int = pcc_dict_name_value_alone(own, name, load_i32(entry, 72), load_i64(entry, 64), value_slot)
         if found > 0:
             return load_ptr(value_slot, 0)
-    if found != 0 or kind != _ATTR_RES_METHOD:
+        if found != 0:
+            return null()
+    if kind == _ATTR_RES_ABSENT:
+        if (load_i32(entry, 76) & 4) == 0 or ptr_is_null(fallback) != 0:
+            return null()
+        py_incref(fallback)
+        return fallback
+    value = load_ptr(entry, 16)
+    if kind == _ATTR_RES_CLASS_ATTR:
+        # No value of these types is a descriptor.
+        if is_tagged_int(value) != 0 or (
+                load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and pcc_gc_retain_alone(value) != 0):
+            return value
         return null()
-    function = load_ptr(entry, 16)
-    if pcc_gc_retain_alone(function) == 0:
+    if kind != _ATTR_RES_METHOD or pcc_gc_retain_alone(value) == 0:
         return null()
     store_ptr(out_self, 0, inst)
-    return function
+    return value
+
+
+@c_abi_export("pcc_class_has_native_entry_alone")
+def pcc_class_has_native_entry_alone(obj, name, entry) -> int:
+    """`py_obj_method_has_native_entry` while the process has one thread, or -1
+    when that has to decide. pcc/proof/lone_field.py."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
+        return -1
+    tag: int = load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return -1
+    cls = load_ptr(obj, PYINSTANCEOBJECT_CLS_OFFSET)
+    record = _attr_res_find(cls, name, _ATTR_RES_METHOD)
+    if ptr_is_null(record) != 0:
+        return 0
+    func = load_ptr(record, 16)
+    # Offsets 56 and 80 are the native entry and a bound function's receiver.
+    if ptr_eq(load_ptr(func, 56), entry) == 0 or ptr_is_null(load_ptr(func, 80)) == 0:
+        return 0
+    own = _instance_dict_of(obj, cls)
+    if ptr_is_null(own) != 0:
+        return 1
+    value_slot = stack_alloc(C_POINTER_SIZE)
+    # The instance's own dict answers before a class function does.
+    found: int = pcc_dict_name_value_alone(own, name, load_i32(record, 72), load_i64(record, 64), value_slot)
+    if found > 0:
+        py_decref(load_ptr(value_slot, 0))
+    return 1 if found == 0 else 0
 
 
 @c_abi_export("pcc_class_attr_store_alone")
@@ -4474,11 +4570,20 @@ def _class_qualname(cls):
 def py_class_getattr(cls, name):
     """``cls.name``, NEW; NULL without an exception when nothing answers. The
     metaclass's ``__getattr__`` is asked last."""
-    found = _class_getattr_found(cls, name)
-    if ptr_is_null(found) == 0 or not _ptr_is_class(cls):
+    if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
+        return null()
+    epoch: int = _class_attr_cache_epoch()
+    held = stack_alloc(8)
+    store_i64(held, 0, 0)
+    found = _class_getattr_found(cls, name, held)
+    if ptr_is_null(found) == 0:
+        if load_i64(held, 0) != 0:
+            _attr_res_store(ptr_add(cls, _CLASS_OBJECT_KEY), name, _ATTR_RES_CLASS_READ, ptr_to_int(found), epoch)
         return found
     metaclass = _metaclass(cls)
-    if ptr_is_null(metaclass) != 0 or ptr_is_null(name) != 0:
+    if ptr_is_null(metaclass) != 0:
+        if py_err_occurred() == 0:
+            _attr_res_store(ptr_add(cls, _CLASS_OBJECT_KEY), name, _ATTR_RES_ABSENT, 0, epoch)
         return null()
     if py_err_occurred() != 0:
         # An AttributeError that a descriptor raised asks the method too.
@@ -4516,10 +4621,10 @@ def _builtin_class_text(cls, part: int):
     return pcc_builtin_doc(cstr(""), load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), part)
 
 
-def _class_getattr_found(cls, name):
-    if not _ptr_is_class(cls) or ptr_is_null(name) != 0:
-        return null()
-    cls = cls
+def _class_getattr_found(cls, name, held):
+    """``cls.name`` without the metaclass's ``__getattr__``. ``held`` gets 1
+    when the value is what a class of the MRO holds, as it is: each read gives
+    that value until the classes change."""
     if _cstr_is_dunder_dict(name) != 0:
         return _class_vars_proxy(cls)
     metaclass = _metaclass(cls)
@@ -4552,9 +4657,11 @@ def _class_getattr_found(cls, name):
             return py_class_type_params(cls)
         if _strs_eq(name, cstr("__flags__")) != 0:
             return py_int_from_i64(py_class_type_flags(cls))
+    kept: int = 0
     if _strs_eq(name, cstr("__new__")) != 0:
         value = _class_new_lookup(cls)
     else:
+        kept = 1
         if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
             part: int = _builtin_text_part(name)
             if part != 0:
@@ -4585,6 +4692,7 @@ def _class_getattr_found(cls, name):
         if ptr_is_null(descriptor_value) == 0 or py_err_occurred() != 0:
             py_decref(value)
             return descriptor_value
+        store_i64(held, 0, kept)
         return bound
     value = pcc_class_slot_member(cls, name)
     if ptr_is_null(value) == 0 or py_err_occurred() != 0:
@@ -4597,6 +4705,7 @@ def _class_getattr_found(cls, name):
             if not _ptr_can_have_header(method):
                 return null()
             py_incref(method)
+            store_i64(held, 0, 1)
         return method
     if py_err_occurred() == 0 and py_class_derives_type(cls) != 0:
         # type's own methods come before object's: type.__init__.
@@ -5769,8 +5878,32 @@ def _sync_object_field(o, idx: int):
     return value
 
 
+def _field_alone(inst, idx: int):
+    """`py_instance_get_field` for a bound field while the process has one
+    thread, or NULL when that has to decide, and then nothing has happened.
+    pcc/proof/lone_field.py."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or idx < 0:
+        return null()
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return null()
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        return null()
+    # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
+    if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0 and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
+        return null()
+    field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE)
+    if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
+        return field
+    return null()
+
+
 @c_abi_export("py_instance_get_field")
 def py_instance_get_field(inst, idx: int):
+    alone = _field_alone(inst, idx)
+    if ptr_is_null(alone) == 0:
+        return alone
     # Every static `self.field` read lands here.  With the read barrier off,
     # pcc_gc_load_ptr is a plain load and pcc_gc_note_relocation_read the
     # identity, so this path makes the same checks -- provenance probe

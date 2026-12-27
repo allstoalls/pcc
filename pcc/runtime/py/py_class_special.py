@@ -287,6 +287,7 @@ _super_c_start = extern("pcc_class_super_c_start", (c_ptr, c_ptr), c_ptr)
 _super_c_getattr = extern("pcc_class_super_c_getattr", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
 py_obj_call_method = extern("py_obj_call_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+_special_made = extern("pcc_class_special_made", (c_ptr,), c_ptr)
 _special_open = extern("pcc_class_special_open", (c_ptr, c_ptr, c_ptr), c_int64)
 _builtin_member_code = extern("pcc_class_builtin_member_code", (c_ptr, c_ptr), c_int64)
 
@@ -3724,6 +3725,9 @@ def _tuple_type_fill(slots, tokens) -> int:
 
 @c_abi_export("py_tuple_type_new")
 def py_tuple_type_new():
+    made = _special_made(global_addr("pcc_type_cls_tuple"))
+    if ptr_is_null(made) == 0:
+        return made
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_tuple_view_result_map"), output)

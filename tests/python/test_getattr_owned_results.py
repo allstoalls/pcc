@@ -497,6 +497,7 @@ def test_known_miss_owns_only_the_actual_default(fallback, pending, expected, ev
         _raise_attribute_error=lambda o, name: actual_events.append(("raise", o, name)),
         # The receiver's type has no special method of this name.
         _builtin_type_special=lambda o, name: None,
+        pcc_class_attr_res_note_missing=lambda o, name: None,
     )
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), namespace)
     assert namespace["_getattr_missing"]("receiver", "name", fallback) == expected

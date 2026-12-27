@@ -21,6 +21,8 @@ class TupleMemory(Memory):
         self.ns.update(c_ptr=object, c_int64=int, c_int32=int, c_void=object)
         self.ns.update({
             'c_abi_export':lambda _:lambda f:f, 'strlen':len,
+            # Other threads run, so each maker takes the lock.
+            '_special_made':lambda root:None,
             'load_i64':lambda ptr,offset:self.read(ptr,offset) or 0,
             'load_i32':lambda ptr,offset:self.read(ptr,offset) or 0,
             'load_i8':lambda text,index:ord(text[index]), '_strs_eq':lambda a,b:int(a==b),

@@ -1238,6 +1238,7 @@ a proof that nothing depended on it:
 | [`slot_owns_what_its_flag_says`](../../pcc/proof/operand_owner.py) | After an assignment expression stores a borrowed value, the slot owns a reference exactly when its flag says so |
 | [`one_thread_until_then`, `same_count`](../../pcc/proof/lone_reader.py) | A thread that finds that the process has one thread loads a field and counts it without the owner's lock: no other thread was there since the load, and the count is that of the reader under the lock |
 | [`same_answer`, `finds_the_name`](../../pcc/proof/attr_load.py) | An attribute read from the record of its class is what the whole lookup gives, and a record is found for its own name only |
+| [`same_class_answer`](../../pcc/proof/attr_load.py) | The same for an attribute of a class object, and for the default of `getattr` when no class has the name |
 | [`released_as_taken`, `left_as_left`, `no_other`](../../pcc/proof/lone_transaction.py) | A process with one thread leaves the container locks alone: until the end of a transaction every thread is the one that runs it, and the unlock finds the answer that the lock found. What the holder may do, no new thread and no code of the program, is the rule that the lock states, and is not checked at each caller |
 | [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
 | [`same_answer`](../../pcc/proof/class_check.py) | A yes or no of `isinstance` from what it knows of the class is the answer of all its questions, for ten sorts of classes and of objects |
@@ -1248,6 +1249,8 @@ a proof that nothing depended on it:
 | [`born_as_before`, `place_as_before`, `a_list`](../../pcc/proof/lone_birth.py) | The same for a new object of up to 128 bytes, for both layouts of a cell, from the list that the long way takes for its size |
 | [`field_as_before`, `root_as_before`, `assigned_as_before`](../../pcc/proof/lone_store.py) | The same for a store that lets a field or a root own a value, and for a store to a field of an instance |
 | [`named_as_before`, `marked`, `noted_after`](../../pcc/proof/lone_store.py) | A store by name that the record of the class answers finds the field that the whole lookup finds, and the record holds the mark for it only where nothing else answers for the name |
+| [`field_as_before`, `entry_as_before`](../../pcc/proof/lone_field.py) | The same as `field_as_before` of a store for a field that is read, and for the question whether an object still has a method's code |
+| [`made_once`](../../pcc/proof/lone_field.py) | A builtin type that is in its place is given without the lock, and it was put there complete |
 | [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |
 | [`step_as_before`, `subscript_as_before`](../../pcc/proof/lone_list.py) | The same for a step of a loop over a list and for `o[k]` |
 | [`same_as_scan`](../../pcc/proof/plain_contains.py) | `x in (…)` answered from identities and from equal texts and small integers is the answer of the whole scan |

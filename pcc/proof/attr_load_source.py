@@ -30,6 +30,18 @@ class Absent(Kind):
 
 
 @dataclass(frozen=True)
+class ModuleAbsent(Kind):
+    """The class of a module has no such name; the module's own ``__getattr__`` can still answer."""
+
+
+@dataclass(frozen=True)
+class ClassValue(Kind):
+    """The class has a value that is no function and no data descriptor. ``plain``: its type is one that has no ``__get__``."""
+
+    plain: Bool
+
+
+@dataclass(frozen=True)
 class OtherKind(Kind):
     pass
 
@@ -78,6 +90,16 @@ class Function(Answer):
 
 
 @dataclass(frozen=True)
+class ValueOfClass(Answer):
+    """What the class holds, as it is."""
+
+
+@dataclass(frozen=True)
+class Default(Answer):
+    """The third argument of the getattr."""
+
+
+@dataclass(frozen=True)
 class SomethingElse(Answer):
     pass
 
@@ -96,21 +118,37 @@ def of_own(own: Own, last: Answer) -> Answer:
             return Undecided()
 
 
-def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool) -> Answer:
+def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool) -> Answer:
     match kind:
         case Field():
             return of_field(bound, counted)
         case Method():
             return of_own(own, Function() if counted else Undecided()) if called else Undecided()
         case Absent():
+            return of_own(own, Default() if missing and default else Undecided())
+        case ModuleAbsent():
             return of_own(own, Undecided())
+        case ClassValue(plain):
+            return of_own(own, ValueOfClass() if plain and counted else Undecided())
         case OtherKind():
             return Undecided()
 
 
-def from_record(ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool) -> Answer:
-    """``_attr_load_alone``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there."""
-    return of_kind(kind, bound, counted, own, called) if ready and found and asked else Undecided()
+def from_record(
+    ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool,
+) -> Answer:
+    """``_attr_load_alone``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
+    getattr with a default gave it before. ``default``: this one has a default."""
+    return of_kind(kind, bound, counted, own, called, missing, default) if ready and found and asked else Undecided()
+
+
+def from_class_record(ready: Bool, found: Bool, absent: Bool, asked: Bool, missing: Bool, counted: Bool, default: Bool) -> Answer:
+    """``_class_read_alone``, for a class object."""
+    if ready and found:
+        if absent:
+            return Default() if missing and default else Undecided()
+        return ValueOfClass() if asked and counted else Undecided()
+    return Undecided()
 
 
 def asked_is_noted_last() -> Bool:
@@ -129,4 +167,9 @@ def old_records_are_not_found() -> Bool:
 
 def full_lookup_as_modelled() -> Bool:
     """The branches of the whole lookup are those of ``full`` in ``attr_load.py``."""
+    return True
+
+
+def class_reads_as_modelled() -> Bool:
+    """A record of a class read is what the whole read of ``class_whole`` in ``attr_load.py`` found."""
     return True
