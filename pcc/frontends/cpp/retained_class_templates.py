@@ -234,11 +234,8 @@ def _handles_exceptions(tokens, index):
 
 def belongs(parser, pattern, partial):
     """Whether the definition ahead, at its base clause or body, is of this lane."""
-    from pcc.frontends.cpp.function_arguments import dependent_parameter
-    from pcc.frontends.cpp.templates import TemplateParameter, TypeParameter
-    if any(not isinstance(parameter, TypeParameter) and is_enum_type(parameter.dtype) or dependent_parameter(parameter)
-           or isinstance(parameter, TemplateParameter)
-           for parameter in pattern.parameters):
+    from pcc.frontends.cpp.function_arguments import lane_parameter
+    if any(map(lane_parameter, pattern.parameters)):
         return True
     tokens, index = parser.cursor.tokens, parser.cursor.position
     names = {parameter.name for parameter in pattern.parameters if parameter.name}

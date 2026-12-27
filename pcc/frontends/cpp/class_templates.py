@@ -31,7 +31,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.template_defaults import check_defaults, has_default, merge_defaults
 from pcc.frontends.cpp.templates import (
-    ArrayBoundPattern, IntegralArgument, Pattern, TemplateParameter, TypeParameter, ValueParameter,
+    VALUE_ARGUMENTS, ArrayBoundPattern, Pattern, TemplateParameter, TypeParameter, ValueParameter,
     convert_integral_argument, dependent, parameter_kind, substitute, type_key, value_dependent,
 )
 from pcc.frontends.cpp.types import (
@@ -263,7 +263,7 @@ def validate_type_default(dtype, index, coord):
             raise CppDiagnostic('cpp.invalid-template-default',
                                 'class template default refers to itself or a later parameter', coord)
         return
-    if isinstance(dtype, (ValueParameter, IntegralArgument, Pattern, InjectedClassPattern)):
+    if isinstance(dtype, (ValueParameter, *VALUE_ARGUMENTS, Pattern, InjectedClassPattern)):
         unsupported(coord, 'unsupported class template type default')
     if isinstance(dtype, ArrayType):
         return validate_type_default(dtype.element, index, coord)
@@ -737,7 +737,7 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
     if (len(explicit) > len(parameters)
             or not expands and not all(map(has_default, parameters[len(explicit):]))):
         raise CppDiagnostic('cpp.template-argument-count', 'class template argument count differs from its parameter list', pattern.coord)
-    from pcc.frontends.cpp.function_arguments import dependent_parameter
+    from pcc.frontends.cpp.function_arguments import converted_argument, dependent_parameter
     from pcc.frontends.cpp.parameter_packs import PackExpansion
     from pcc.frontends.cpp.retained_templates import bind_type
     bindings = []
@@ -746,7 +746,7 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
         # The type of a pack's elements is already that of this specialization.
         if dependent_parameter(parameter) and not any(
                 isinstance(binding, ValueParameter) or dependent(binding)
-                for binding in bindings if not isinstance(binding, IntegralArgument)):
+                for binding in bindings if not isinstance(binding, VALUE_ARGUMENTS)):
             return bind_type(parser, parameter.dtype, bindings)
         return substitute(parameter.dtype, bindings) if parameters is pattern.parameters else parameter.dtype
 
@@ -796,12 +796,12 @@ def _bind_explicit(parser, pattern, parameters, explicit, alias_owner, allow_dep
             dtype = destination_type(parameter)
             if value_dependent(argument.value) or dependent(dtype):
                 unsupported(argument.coord, 'value-dependent class template arguments are not implemented')
-            bindings.append(convert_integral_argument(argument.value, dtype, parser.types, argument.coord))
+            bindings.append(converted_argument(argument.value, dtype, parser.types, argument.coord))
     if expands:
         return tuple(bindings)
     for index, parameter in enumerate(parameters[len(explicit):], len(explicit)):
         if any(isinstance(binding, ValueParameter) or dependent(binding)
-               for binding in bindings if not isinstance(binding, IntegralArgument)):
+               for binding in bindings if not isinstance(binding, VALUE_ARGUMENTS)):
             if allow_function_patterns and not alias_owner and not pattern.variadic and parameters is pattern.parameters:
                 bindings.append(_dependent_default(parser, pattern, index, bindings))
                 continue
@@ -827,7 +827,7 @@ def specialize(parser, symbol, coord):
                                allow_default_patterns=default_patterns)
     if symbol.template_parameter is not None or any(
             isinstance(argument, ValueParameter) or dependent(argument)
-            for argument in arguments if not isinstance(argument, IntegralArgument)):
+            for argument in arguments if not isinstance(argument, VALUE_ARGUMENTS)):
         return TemplateIdPattern(symbol, arguments, coord)
     return specialization(parser, symbol, arguments, coord)
 
@@ -881,7 +881,7 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
     if getattr(dtype, 'cpp_template_id_pattern', False):
         if parser is None:
             unsupported(coord, 'dependent template-ids require a typed instantiation context')
-        arguments_now = tuple(argument if isinstance(argument, IntegralArgument)
+        arguments_now = tuple(argument if isinstance(argument, VALUE_ARGUMENTS)
                               else substitute_member(argument, arguments, instance, coord, parser)
                               for argument in dtype.arguments)
         if dtype.symbol.template_parameter is not None:

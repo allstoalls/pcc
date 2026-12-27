@@ -101,8 +101,7 @@ INVALID = [
     ('#include <memory>\nint main(){std::shared_ptr<int> p;std::unique_ptr<int> q;q=p;return 0;}', 'cpp.no-viable-overload'),
 ]
 GAPS = [
-    ('#include <complex>\nint main(){std::complex<double> a(1,2),b(3,4);a=a*b;return 0;}', 'cpp.static-assertion-failed'),
-    ('#include <complex>\nint main(){std::complex<double> a(1,2),b(3,4);a=a/b;return 0;}', 'cpp.static-assertion-failed'),
+    ('#include <complex>\nint main(){std::complex<double> a(1,2);a=std::proj(a);return 0;}', 'cpp.undeclared'),
 ]
 
 

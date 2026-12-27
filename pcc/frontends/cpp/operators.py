@@ -332,6 +332,18 @@ def enumeration_call(parser, operator, operands, coord):
         parser, operator, operands, selected, coord)
 
 
+def require_callable(parser, function, coord):
+    """[over.call.object]: a class without operator() and without conversion functions has no call."""
+    from pcc.frontends.cpp.classes import require_complete
+    from pcc.frontends.cpp.conversion_functions import _declared
+    from pcc.frontends.cpp.inheritance import find_member
+    from pcc.frontends.cpp.types import unqualified
+    owner = unqualified(function.dtype)
+    require_complete(owner, coord)
+    if find_member(owner, 'operator()')[0] is None and not _declared(owner):
+        raise CppDiagnostic('cpp.not-callable', "class '" + owner.name + "' has no operator()", coord)
+
+
 def reject_without_candidate(parser, operator, operands, coord):
     """After `call` found nothing: [over.match.oper]/3 leaves the built-in operators.
 

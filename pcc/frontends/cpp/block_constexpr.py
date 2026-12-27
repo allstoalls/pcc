@@ -66,11 +66,8 @@ def object_type(parser, dtype, coord):
 
 def initializer(parser, dtype, coord):
     """The constant initializer ahead, and the fact that a read of the object has."""
-    if parser._peek().value not in ("=", "{"):
-        if parser._peek().value in (";", ","):
-            raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
-        raise CppDiagnostic("cpp.unsupported.constexpr-objects",
-                            "a constexpr object requires an equals or braced initializer here", coord)
+    if parser._peek().value not in ("=", "{", "("):
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
     from pcc.frontends.cpp.objects import static_initializer
     return static_initializer(parser, dtype, coord)
 

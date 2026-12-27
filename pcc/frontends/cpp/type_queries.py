@@ -45,9 +45,10 @@ def parse_decltype(parser):
     if parser._peek().value == "auto":
         raise CppDiagnostic("cpp.unsupported.decltype-auto",
                             "decltype(auto) requires placeholder deduction", token.coord)
+    from pcc.frontends.cpp.conditional_expressions import expression_sequence
     parser.unevaluated_depth += 1
     try:
-        expression = parser._expression()
+        expression = expression_sequence(parser)
         parser._expect(")")
     finally:
         parser.unevaluated_depth -= 1

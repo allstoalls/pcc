@@ -1,26 +1,37 @@
 // C++17 <complex>, N4659 [complex.syn], [complex], [complex.value.ops],
-// [cmplx.over]. An object holds the real and then the imaginary part, as the
-// arrays of [complex.numbers]/4 require. exp, log and log10 follow C11 Annex G
-// for infinities, NaNs and signed zeros. Products and quotients of two complex
-// values, conversions between the specializations, proj, input, output and the
-// other transcendental functions are not provided, so a use of them is diagnosed.
+// [cmplx.over], [complex.transcendentals]. An object holds the real and then the
+// imaginary part, as the arrays of [complex.numbers]/4 require. Products,
+// quotients and the transcendental functions follow C11 Annex G for infinities,
+// NaNs and signed zeros. proj is not provided, so a use of it is diagnosed.
+// Input and output need the definitions of the streams that they are used with.
 // norm of a real scalar is its squared magnitude. Integral arguments first
 // convert to double; multiplying in the integer type would be wrong.
 #ifndef _PCC_CXX_COMPLEX
 #define _PCC_CXX_COMPLEX
 #include <cmath>
+#include <iosfwd>
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+#include <limits>
+#endif
+#include <type_traits>
 namespace std {
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+template<class T> class numeric_limits;
+#endif
 template<class T> class complex;
+template<class T> complex<T> operator*(const complex<T>&, const complex<T>&);
+template<class T> complex<T> operator/(const complex<T>&, const complex<T>&);
 
 // The class stays incomplete where externally linked inline functions cannot
 // be coalesced, and complex<long double> where long double is binary128.
 #ifndef __PCC_CXX_NO_EXTERNAL_ODR
-#define __PCC_COMPLEX(T) \
+#define __PCC_COMPLEX(T, ...) \
 template<> class complex<T> { \
     T __re, __im; \
 public: \
     typedef T value_type; \
     constexpr complex(T __r = value_type(), T __i = value_type()) : __re(__r), __im(__i) {} \
+    __VA_ARGS__ \
     constexpr T real() const { return __re; } \
     constexpr T imag() const { return __im; } \
     void real(T __r) { __re = __r; } \
@@ -32,12 +43,41 @@ public: \
     complex& operator/=(T __r) { __re /= __r; __im /= __r; return *this; } \
     complex& operator+=(const complex& __z) { __re += __z.__re; __im += __z.__im; return *this; } \
     complex& operator-=(const complex& __z) { __re -= __z.__re; __im -= __z.__im; return *this; } \
+    complex& operator*=(const complex& __z) { return *this = *this * __z; } \
+    complex& operator/=(const complex& __z) { return *this = *this / __z; } \
+    template<class X> complex& operator=(const complex<X>& __z) { \
+        __re = static_cast<T>(__z.real()); \
+        __im = static_cast<T>(__z.imag()); \
+        return *this; \
+    } \
+    template<class X> complex& operator+=(const complex<X>& __z) { \
+        __re = static_cast<T>(__re + __z.real()); \
+        __im = static_cast<T>(__im + __z.imag()); \
+        return *this; \
+    } \
+    template<class X> complex& operator-=(const complex<X>& __z) { \
+        __re = static_cast<T>(__re - __z.real()); \
+        __im = static_cast<T>(__im - __z.imag()); \
+        return *this; \
+    } \
+    template<class X> complex& operator*=(const complex<X>& __z) { \
+        return *this = *this * complex(static_cast<T>(__z.real()), static_cast<T>(__z.imag())); \
+    } \
+    template<class X> complex& operator/=(const complex<X>& __z) { \
+        return *this = *this / complex(static_cast<T>(__z.real()), static_cast<T>(__z.imag())); \
+    } \
 };
-__PCC_COMPLEX(float)
-__PCC_COMPLEX(double)
+// [complex.special]: only a conversion to a type with more values is implicit.
+#define __PCC_COMPLEX_FROM(specifier, X) \
+    template<class U, typename enable_if<is_same<U, X>::value, int>::type = 0> \
+    specifier constexpr complex(const complex<U>& __z) \
+        : __re(static_cast<value_type>(__z.real())), __im(static_cast<value_type>(__z.imag())) {}
+__PCC_COMPLEX(float, __PCC_COMPLEX_FROM(explicit, double) __PCC_COMPLEX_FROM(explicit, long double))
+__PCC_COMPLEX(double, __PCC_COMPLEX_FROM(, float) __PCC_COMPLEX_FROM(explicit, long double))
 #if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
-__PCC_COMPLEX(long double)
+__PCC_COMPLEX(long double, __PCC_COMPLEX_FROM(, float) __PCC_COMPLEX_FROM(, double))
 #endif
+#undef __PCC_COMPLEX_FROM
 #undef __PCC_COMPLEX
 #endif
 
@@ -49,6 +89,10 @@ template<class T> complex<T> operator+(const complex<T>& __x, const complex<T>& 
 template<class T> complex<T> operator-(const complex<T>& __x, const complex<T>& __y) {
     return complex<T>(__x.real() - __y.real(), __x.imag() - __y.imag());
 }
+template<class T> complex<T> operator+(const complex<T>& __x, const T& __y) { return complex<T>(__x.real() + __y, __x.imag()); }
+template<class T> complex<T> operator+(const T& __x, const complex<T>& __y) { return __y + __x; }
+template<class T> complex<T> operator-(const complex<T>& __x, const T& __y) { return complex<T>(__x.real() - __y, __x.imag()); }
+template<class T> complex<T> operator-(const T& __x, const complex<T>& __y) { return complex<T>(__x - __y.real(), -__y.imag()); }
 template<class T> complex<T> operator*(const complex<T>& __x, const T& __y) {
     return complex<T>(__x.real() * __y, __x.imag() * __y);
 }
@@ -56,19 +100,85 @@ template<class T> complex<T> operator*(const T& __x, const complex<T>& __y) { re
 template<class T> complex<T> operator/(const complex<T>& __x, const T& __y) {
     return complex<T>(__x.real() / __y, __x.imag() / __y);
 }
-// These need the recovery of infinities that C has in Annex G.
-template<class T> complex<T> operator*(const complex<T>& __x, const complex<T>&) {
-    static_assert(sizeof(T) == 0, "pcc: the product of two std::complex values is not implemented");
-    return __x;
+// C11 G.5.1/6,8: an infinite operand gives an infinity where the plain formula has two NaNs.
+template<class T> T __complex_unit(T __x) { return copysign(isinf(__x) ? T(1) : T(0), __x); }
+template<class T> T __complex_zero(T __x) { return isnan(__x) ? copysign(T(0), __x) : __x; }
+template<class T> complex<T> operator*(const complex<T>& __x, const complex<T>& __y) {
+    T __a = __x.real(), __b = __x.imag(), __c = __y.real(), __d = __y.imag();
+    T __ac = __a * __c, __bd = __b * __d, __ad = __a * __d, __bc = __b * __c;
+    T __re = __ac - __bd, __im = __ad + __bc;
+    if (isnan(__re) && isnan(__im)) {
+        bool __again = false;
+        if (isinf(__a) || isinf(__b)) {
+            __a = __complex_unit(__a);
+            __b = __complex_unit(__b);
+            __c = __complex_zero(__c);
+            __d = __complex_zero(__d);
+            __again = true;
+        }
+        if (isinf(__c) || isinf(__d)) {
+            __c = __complex_unit(__c);
+            __d = __complex_unit(__d);
+            __a = __complex_zero(__a);
+            __b = __complex_zero(__b);
+            __again = true;
+        }
+        if (!__again && (isinf(__ac) || isinf(__bd) || isinf(__ad) || isinf(__bc))) {
+            __a = __complex_zero(__a);
+            __b = __complex_zero(__b);
+            __c = __complex_zero(__c);
+            __d = __complex_zero(__d);
+            __again = true;
+        }
+        if (__again) {
+            const T __infinity = numeric_limits<T>::infinity();
+            __re = __infinity * (__a * __c - __b * __d);
+            __im = __infinity * (__a * __d + __b * __c);
+        }
+    }
+    return complex<T>(__re, __im);
 }
-template<class T> complex<T> operator/(const complex<T>& __x, const complex<T>&) {
-    static_assert(sizeof(T) == 0, "pcc: the quotient of two std::complex values is not implemented");
-    return __x;
+template<class T> complex<T> operator/(const complex<T>& __x, const complex<T>& __y) {
+    T __a = __x.real(), __b = __x.imag(), __c = __y.real(), __d = __y.imag();
+    // The scale keeps the squares of the divisor finite.
+    const T __greatest = fmax(fabs(__c), fabs(__d));
+    int __scale = 0;
+    if (isfinite(__greatest) && __greatest != T(0)) {
+        frexp(__greatest, &__scale);
+        __c = ldexp(__c, -__scale);
+        __d = ldexp(__d, -__scale);
+    }
+    const T __square = __c * __c + __d * __d;
+    T __re = ldexp((__a * __c + __b * __d) / __square, -__scale);
+    T __im = ldexp((__b * __c - __a * __d) / __square, -__scale);
+    if (isnan(__re) && isnan(__im)) {
+        const T __infinity = numeric_limits<T>::infinity();
+        if (__square == T(0) && (!isnan(__a) || !isnan(__b))) {
+            __re = copysign(__infinity, __c) * __a;
+            __im = copysign(__infinity, __c) * __b;
+        } else if ((isinf(__a) || isinf(__b)) && isfinite(__c) && isfinite(__d)) {
+            __a = __complex_unit(__a);
+            __b = __complex_unit(__b);
+            __re = __infinity * (__a * __c + __b * __d);
+            __im = __infinity * (__b * __c - __a * __d);
+        } else if (isinf(__greatest) && isfinite(__a) && isfinite(__b)) {
+            __c = __complex_unit(__c);
+            __d = __complex_unit(__d);
+            __re = T(0) * (__a * __c + __b * __d);
+            __im = T(0) * (__b * __c - __a * __d);
+        }
+    }
+    return complex<T>(__re, __im);
 }
+template<class T> complex<T> operator/(const T& __x, const complex<T>& __y) { return complex<T>(__x) / __y; }
 template<class T> bool operator==(const complex<T>& __x, const complex<T>& __y) {
     return __x.real() == __y.real() && __x.imag() == __y.imag();
 }
+template<class T> bool operator==(const complex<T>& __x, const T& __y) { return __x.real() == __y && __x.imag() == T(0); }
+template<class T> bool operator==(const T& __x, const complex<T>& __y) { return __y == __x; }
 template<class T> bool operator!=(const complex<T>& __x, const complex<T>& __y) { return !(__x == __y); }
+template<class T> bool operator!=(const complex<T>& __x, const T& __y) { return !(__x == __y); }
+template<class T> bool operator!=(const T& __x, const complex<T>& __y) { return !(__y == __x); }
 template<class T> T real(const complex<T>& __x) { return __x.real(); }
 template<class T> T imag(const complex<T>& __x) { return __x.imag(); }
 template<class T> T norm(const complex<T>& __x) { return __x.real() * __x.real() + __x.imag() * __x.imag(); }
@@ -90,6 +200,174 @@ template<class T> complex<T> exp(const complex<T>& __x) {
     }
     T __e = exp(__a);
     return complex<T>(__e * cos(__b), __e * sin(__b));
+}
+// C11 G.6.4.2
+template<class T> complex<T> sqrt(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag();
+    if (isinf(__b)) return complex<T>(numeric_limits<T>::infinity(), __b);
+    if (isinf(__a)) {
+        if (__a > T(0)) return complex<T>(__a, isnan(__b) ? __b : copysign(T(0), __b));
+        return complex<T>(isnan(__b) ? __b : T(0), copysign(__a, __b));
+    }
+    if (__a == T(0) && __b == T(0)) return complex<T>(T(0), __b);
+    // The half of each operand keeps the sum finite.
+    const bool __large = fabs(__a) > numeric_limits<T>::max() / 4 || fabs(__b) > numeric_limits<T>::max() / 4;
+    const T __p = __large ? __a / 4 : __a, __q = __large ? __b / 4 : __b;
+    const T __root = sqrt((fabs(__p) + hypot(__p, __q)) / 2), __other = __q / (2 * __root);
+    const T __by = __large ? T(2) : T(1);
+    if (!(__a < T(0))) return complex<T>(__root * __by, __other * __by);
+    return complex<T>(fabs(__other) * __by, copysign(__root, __b) * __by);
+}
+// C11 G.6.4.1/1: cpow can be cexp(y * clog(x)).
+template<class T> complex<T> pow(const complex<T>& __x, const complex<T>& __y) { return exp(__y * log(__x)); }
+template<class T> complex<T> pow(const complex<T>& __x, const T& __y) { return pow(__x, complex<T>(__y)); }
+template<class T> complex<T> pow(const T& __x, const complex<T>& __y) { return pow(complex<T>(__x), __y); }
+template<class T, class U, class = typename enable_if<is_arithmetic<U>::value && !is_same<T, U>::value>::type>
+complex<typename common_type<T, typename conditional<is_integral<U>::value, double, U>::type>::type>
+pow(const complex<T>& __x, const U& __y) {
+    typedef typename common_type<T, typename conditional<is_integral<U>::value, double, U>::type>::type _Wide;
+    return pow(complex<_Wide>(__x.real(), __x.imag()), complex<_Wide>(static_cast<_Wide>(__y)));
+}
+template<class T, class U, class = typename enable_if<is_arithmetic<U>::value && !is_same<T, U>::value>::type>
+complex<typename common_type<T, typename conditional<is_integral<U>::value, double, U>::type>::type>
+pow(const U& __x, const complex<T>& __y) {
+    typedef typename common_type<T, typename conditional<is_integral<U>::value, double, U>::type>::type _Wide;
+    return pow(complex<_Wide>(static_cast<_Wide>(__x)), complex<_Wide>(__y.real(), __y.imag()));
+}
+
+// C11 G.6.2.4 to G.6.2.6
+template<class T> complex<T> sinh(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag();
+    if (isinf(__a) && !isfinite(__b)) return complex<T>(__a, __b - __b);
+    if (__a == T(0) && !isfinite(__b)) return complex<T>(__a, __b - __b);
+    if (__b == T(0) && !isfinite(__a)) return __x;
+    return complex<T>(sinh(__a) * cos(__b), cosh(__a) * sin(__b));
+}
+template<class T> complex<T> cosh(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag();
+    if (isinf(__a) && !isfinite(__b)) return complex<T>(fabs(__a), __b - __b);
+    if (__a == T(0) && !isfinite(__b)) return complex<T>(__b - __b, __a);
+    if (__a == T(0) && __b == T(0)) return complex<T>(T(1), __b);
+    if (__b == T(0) && !isfinite(__a)) return complex<T>(fabs(__a), __b);
+    return complex<T>(cosh(__a) * cos(__b), sinh(__a) * sin(__b));
+}
+template<class T> complex<T> tanh(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag();
+    if (isinf(__a)) return complex<T>(copysign(T(1), __a), isfinite(__b) ? copysign(T(0), sin(2 * __b)) : copysign(T(0), __b));
+    if (isnan(__a) && __b == T(0)) return __x;
+    // tan b is t. The formula has no difference of nearly equal values, and neither factor overflows.
+    const T __t = tan(__b), __s = sinh(__a), __c = sqrt(1 + __s * __s);
+    if (isinf(__s) || isinf(__s * __s)) return complex<T>(copysign(T(1), __a), copysign(T(0), sin(2 * __b)));
+    if (isinf(__t)) return complex<T>(__c / __s, 1 / __t);
+    const T __beta = 1 + __t * __t, __denominator = 1 + __beta * __s * __s;
+    return complex<T>(__beta * __c * __s / __denominator, __t / __denominator);
+}
+// C11 G.6.2.1 to G.6.2.3
+template<class T> complex<T> asinh(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag(), __pi = atan2(T(0), T(-1));
+    if (isinf(__a)) {
+        if (isnan(__b)) return __x;
+        return complex<T>(__a, isinf(__b) ? copysign(__pi / 4, __b) : copysign(T(0), __b));
+    }
+    if (isnan(__a)) return isinf(__b) ? complex<T>(__b, __a) : __b == T(0) ? __x : complex<T>(__a, __a);
+    if (isinf(__b)) return complex<T>(copysign(__b, __a), copysign(__pi / 2, __b));
+    // The sign of the result is that of the operand, so the sum has no cancellation.
+    const complex<T> __p(fabs(__a), fabs(__b));
+    const complex<T> __z = log(__p + sqrt(__p * __p + T(1)));
+    return complex<T>(copysign(__z.real(), __a), copysign(__z.imag(), __b));
+}
+template<class T> complex<T> acosh(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag(), __pi = atan2(T(0), T(-1));
+    if (isinf(__a)) {
+        if (isnan(__b)) return complex<T>(fabs(__a), __b);
+        if (isinf(__b)) return complex<T>(fabs(__b), copysign(__a > T(0) ? __pi / 4 : 3 * __pi / 4, __b));
+        return complex<T>(fabs(__a), copysign(__a < T(0) ? __pi : T(0), __b));
+    }
+    if (isnan(__a)) return isinf(__b) ? complex<T>(fabs(__b), __a) : complex<T>(__a, __a);
+    if (isinf(__b)) return complex<T>(fabs(__b), copysign(__pi / 2, __b));
+    const complex<T> __z = log(__x + sqrt(__x + T(1)) * sqrt(__x - T(1)));
+    return complex<T>(copysign(__z.real(), T(0)), copysign(__z.imag(), __b));
+}
+template<class T> complex<T> atanh(const complex<T>& __x) {
+    const T __a = __x.real(), __b = __x.imag(), __pi = atan2(T(0), T(-1));
+    if (isinf(__b)) return complex<T>(copysign(T(0), __a), copysign(__pi / 2, __b));
+    if (isnan(__b)) return isinf(__a) || __a == T(0) ? complex<T>(copysign(T(0), __a), __b) : complex<T>(__b, __b);
+    if (isnan(__a)) return complex<T>(__a, __a);
+    if (isinf(__a)) return complex<T>(copysign(T(0), __a), copysign(__pi / 2, __b));
+    if (fabs(__a) == T(1) && __b == T(0)) return complex<T>(copysign(numeric_limits<T>::infinity(), __a), copysign(T(0), __b));
+    const complex<T> __z = log((T(1) + __x) / (T(1) - __x));
+    return complex<T>(copysign(__z.real() / 2, __a), copysign(__z.imag() / 2, __b));
+}
+// C11 7.3.5, G.6/7: each of these is a hyperbolic function of i times the operand.
+template<class T> complex<T> sin(const complex<T>& __x) {
+    const complex<T> __z = sinh(complex<T>(-__x.imag(), __x.real()));
+    return complex<T>(__z.imag(), -__z.real());
+}
+template<class T> complex<T> cos(const complex<T>& __x) { return cosh(complex<T>(-__x.imag(), __x.real())); }
+template<class T> complex<T> tan(const complex<T>& __x) {
+    const complex<T> __z = tanh(complex<T>(-__x.imag(), __x.real()));
+    return complex<T>(__z.imag(), -__z.real());
+}
+template<class T> complex<T> asin(const complex<T>& __x) {
+    const complex<T> __z = asinh(complex<T>(-__x.imag(), __x.real()));
+    return complex<T>(__z.imag(), -__z.real());
+}
+template<class T> complex<T> acos(const complex<T>& __x) {
+    const complex<T> __z = acosh(__x);
+    return signbit(__x.imag()) ? complex<T>(fabs(__z.imag()), __z.real()) : complex<T>(fabs(__z.imag()), -__z.real());
+}
+template<class T> complex<T> atan(const complex<T>& __x) {
+    const complex<T> __z = atanh(complex<T>(-__x.imag(), __x.real()));
+    return complex<T>(__z.imag(), -__z.real());
+}
+// [complex.ops]/12: `u`, `(u)` or `(u,v)`. Other text sets failbit and leaves the number.
+template<class T, class CharT, class Traits>
+basic_istream<CharT, Traits>& operator>>(basic_istream<CharT, Traits>& __in, complex<T>& __x) {
+    typedef basic_ios<CharT, Traits> __state;
+    T __re = T(), __im = T();
+    CharT __c = CharT();
+    if (!(__in >> __c)) return __in;
+    if (!Traits::eq(__c, __in.widen('('))) {
+        __in.putback(__c);
+        if (__in >> __re) __x = complex<T>(__re);
+        return __in;
+    }
+    if (!(__in >> __re >> __c)) return __in;
+    if (Traits::eq(__c, __in.widen(',')) && !(__in >> __im >> __c)) return __in;
+    if (Traits::eq(__c, __in.widen(')'))) __x = complex<T>(__re, __im);
+    else __in.setstate(__state::failbit);
+    return __in;
+}
+// [complex.ops]/15: the text of a string stream with the format of `__out`, padded as a whole.
+template<class CharT, class Traits> struct __pcc_complex_text : basic_streambuf<CharT, Traits> {
+    typedef typename Traits::int_type int_type;
+    CharT __local[64];
+    CharT* __text;
+    long __used, __room;
+    __pcc_complex_text() : __text(__local), __used(0), __room(64) {}
+    ~__pcc_complex_text() override { if (__text != __local) delete[] __text; }
+
+protected:
+    int_type overflow(int_type __c) override {
+        if (__used == __room) {
+            CharT* const __more = new CharT[2 * __room];
+            Traits::copy(__more, __text, __used);
+            if (__text != __local) delete[] __text;
+            __text = __more;
+            __room *= 2;
+        }
+        __text[__used++] = Traits::to_char_type(__c);
+        return Traits::not_eof(__c);
+    }
+};
+template<class T, class CharT, class Traits>
+basic_ostream<CharT, Traits>& operator<<(basic_ostream<CharT, Traits>& __out, const complex<T>& __x) {
+    __pcc_complex_text<CharT, Traits> __buffer;
+    basic_ostream<CharT, Traits> __s(&__buffer);
+    __s.flags(__out.flags());
+    __s.precision(__out.precision());
+    __s << '(' << __x.real() << ',' << __x.imag() << ')';
+    return __out.__insert(__buffer.__text, __buffer.__used);
 }
 // A conversion to bool (e.g. from a pointer) does not make the source an
 // arithmetic type. Exact scalar overloads below win against this template;

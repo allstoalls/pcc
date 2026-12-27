@@ -61,7 +61,7 @@ INVALID = (
 
 UNSUPPORTED = (
     ("int f(){int r=0;for(int i:r){}return 0;}", "cpp.invalid-range"),
-    ("struct S{};int f(){S s{};++s;return 0;}", "cpp.unsupported.class-operators"),
+    ("struct S{};int f(){S s{};++s;return 0;}", "cpp.no-viable-overload"),
 )
 
 

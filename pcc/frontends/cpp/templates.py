@@ -318,7 +318,7 @@ def substitute(dtype, arguments, instantiate_class=None):
             raise CppDiagnostic('cpp.unsupported.class-templates',
                                 'dependent template-id substitution requires an instantiation context', dtype.coord)
         for arg in dtype.arguments:
-            if not (isinstance(arg, (str, TypeParameter, ValueParameter, IntegralArgument, TemplateName,
+            if not (isinstance(arg, (str, TypeParameter, ValueParameter, *VALUE_ARGUMENTS, TemplateName,
                                      ConstType, VolatileType, PointerType, ReferenceType, ArrayType, FunctionType))
                     or getattr(arg, 'cpp_class_type', False)
                     or getattr(arg, 'cpp_template_id_pattern', False) or is_enum_type(arg)
@@ -399,7 +399,7 @@ def _fully_explicit_pattern(dtype, explicit_count):
         parameter = getattr(dtype.symbol, 'template_parameter', None)
         return ((parameter is None or parameter.index < explicit_count)
                 and all(_fully_explicit_pattern(arg, explicit_count) for arg in dtype.arguments))
-    if isinstance(dtype, (IntegralArgument, TemplateName)):
+    if isinstance(dtype, (*VALUE_ARGUMENTS, TemplateName)):
         return True
     if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
         return all(index < explicit_count for index in dtype.named)
@@ -567,7 +567,7 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                     if bindings[parameter.index] != argument:
                         return False
                     continue
-                if not isinstance(argument, IntegralArgument):
+                if not isinstance(argument, VALUE_ARGUMENTS):
                     return False
                 destination = substitute(parameter.dtype, bindings)
                 if dependent(destination):
@@ -581,7 +581,7 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                 if previous is not None and previous != argument:
                     return False
                 bindings[parameter.index] = argument
-            elif isinstance(parameter, (IntegralArgument, TemplateName)):
+            elif isinstance(parameter, (*VALUE_ARGUMENTS, TemplateName)):
                 if parameter != argument:
                     return False
             elif dependent(parameter):
@@ -669,7 +669,7 @@ def _forwarded(parameter, explicit_count):
 
 
 def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_is_nonviable=False, lvalues=(),
-           omitted_arguments=False, arrays=()):
+           omitted_arguments=False, arrays=(), result=None):
     """Bind an explicit prefix, then deduce supported remaining type patterns.
 
     Values are inferred only from direct class-template argument positions,
@@ -680,7 +680,8 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
     `omitted_arguments` the parameters after the arguments have defaults,
     which take no part ([temp.deduct.call]/4, [temp.deduct.type]/5.6).
     `arrays` has the array type of each decayed argument, which a reference
-    parameter sees ([temp.deduct.call]/2).
+    parameter sees ([temp.deduct.call]/2). A declaration of a specialization
+    has its `result` type as well ([temp.deduct.decl]/1).
     """
     if len(function.parameters) != len(arguments) and not omitted_arguments:
         return None
@@ -723,6 +724,11 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
             parameter, source = parameter.referent, ReferenceType(source)
         if not deduce_parameter(parameter, source, bindings, len(explicit)):
             return None
+    if (result is not None and function.dtype is not None and not _deduces_nothing(function.dtype)
+            and not _fully_explicit_pattern(function.dtype, len(explicit))
+            and not getattr(_innermost(function.dtype), 'cpp_template_member_type_pattern', False)
+            and not deduce_parameter(function.dtype, result, bindings, len(explicit))):
+        return None
     if function.retained_body is not None or getattr(function, "bind_default", None) is not None:
         from pcc.frontends.cpp.retained_templates import default_argument
         for parameter in function.template_parameters:
@@ -780,4 +786,4 @@ def mangle_instance(function, arguments, substitutions=None):
         name = 'N' + name + 'E'
     signature = mangle_template_type(function.dtype, substitutions, private)
     signature += ''.join(mangle_template_type(p, substitutions, private) for p in function.parameters) or 'v'
-    return '_Z' + name + signature
+    return '_Z' + name + signature + ('z' if function.variadic else '')

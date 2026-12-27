@@ -183,7 +183,6 @@ GAPS = (
     ('int g_;struct R{R(){g_++;}~R(){g_--;}R(const R&)=delete;};int f(int k){R a;while(k--){R b;if(k==2)goto out;}return 5;out:return g_;}int main(){return f(4)-1+g_;}', 'cpp.unsupported.goto-lifetime'),
     ('struct S{operator int()=delete;};int main(){S a;return 0;}', 'cpp.unsupported.classes'),
     ('struct S{virtual void f()=delete;};int main(){return 0;}', 'cpp.unsupported.virtual-functions'),
-    ('int f(int&&,...)=delete;int main(){return 0;}', 'cpp.unsupported.references'),
 )
 
 

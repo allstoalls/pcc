@@ -54,6 +54,8 @@ def plan_specialization(parser, selected, coord):
 
 def specialized_declaration(parser, instance, parameters, coord):
     """The C declaration of a specialization. `parameters` starts with `this` if it has one."""
+    if instance.variadic:
+        parameters = [*parameters, c_ast.EllipsisParam(coord)]
     plan = getattr(instance, 'class_result_abi', None)
     if plan is None:
         declaration = parser._decl(instance.c_name, instance.dtype, coord)

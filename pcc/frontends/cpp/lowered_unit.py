@@ -183,6 +183,7 @@ def constexpr(symbol):
         return True
     owner = getattr(symbol, "class_owner", None)
     return (getattr(symbol, "constructor_defaulted", False) or getattr(symbol, "destructor_defaulted", False)
+            or getattr(symbol, "assignment_defaulted", False)
             or getattr(symbol, "constructor_inherited", None) is not None
             or owner is not None and getattr(owner, "closure", None) is not None)
 

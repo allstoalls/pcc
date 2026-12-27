@@ -1,0 +1,380 @@
+// C++17 [list], with C++20 [list.erasure] and the counts that the removals return.
+//
+// The nodes are in a ring through one node without an object, which is in the
+// container. So the end iterator stays valid, and no operation but the
+// insertions allocates or moves an object. The allocator parameter is
+// allocator<T> only. Deduction guides are not provided.
+#ifndef _PCC_CXX_LIST
+#define _PCC_CXX_LIST
+
+#pragma GCC system_header
+
+#include <__pcc_allocator.h>
+#include <__pcc_iterator.h>
+#include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+inline namespace __pcc {
+
+template<class T, class A> class list;
+
+struct __list_link {
+    __list_link *__before, *__after;
+};
+template<class T> struct __list_node : __list_link {
+    alignas(T) unsigned char __bytes[sizeof(T)];
+    T *__object() noexcept { return reinterpret_cast<T *>(__bytes); }
+};
+
+template<class T, class _Value> class __list_iterator {
+    __list_link *__at;
+    template<class, class> friend class __list_iterator;
+    template<class, class> friend class list;
+
+    explicit __list_iterator(__list_link *__link) noexcept : __at(__link) {}
+
+public:
+    using iterator_category = bidirectional_iterator_tag;
+    using value_type = T;
+    using difference_type = ptrdiff_t;
+    using pointer = _Value *;
+    using reference = _Value &;
+
+    __list_iterator() noexcept : __at(nullptr) {}
+    template<class _Other, class = typename enable_if<is_convertible<_Other *, _Value *>::value>::type>
+    __list_iterator(const __list_iterator<T, _Other> &__i) noexcept : __at(__i.__at) {}
+
+    reference operator*() const { return *static_cast<__list_node<T> *>(__at)->__object(); }
+    pointer operator->() const { return static_cast<__list_node<T> *>(__at)->__object(); }
+    __list_iterator &operator++() { __at = __at->__after; return *this; }
+    __list_iterator &operator--() { __at = __at->__before; return *this; }
+    __list_iterator operator++(int) { __list_iterator __old(*this); ++*this; return __old; }
+    __list_iterator operator--(int) { __list_iterator __old(*this); --*this; return __old; }
+    template<class _Other> bool operator==(const __list_iterator<T, _Other> &__o) const { return __at == __o.__at; }
+    template<class _Other> bool operator!=(const __list_iterator<T, _Other> &__o) const { return __at != __o.__at; }
+};
+
+#define _PCC_ITERATOR(I) class = typename iterator_traits<I>::iterator_category
+#if __cplusplus >= 202002L
+#define _PCC_REMOVED(count) return count
+#define _PCC_REMOVED_TYPE size_t
+#else
+#define _PCC_REMOVED(count) (void)(count)
+#define _PCC_REMOVED_TYPE void
+#endif
+
+template<class T, class Allocator = allocator<T> > class list {
+    static_assert(is_same<Allocator, allocator<T> >::value, "custom list allocators are not supported");
+    using __node = __list_node<T>;
+
+    __list_link __ends;
+    size_t __count;
+
+    static T &__value_at(__list_link *__link) noexcept { return *static_cast<__node *>(__link)->__object(); }
+    static void __join(__list_link *__a, __list_link *__b) noexcept { __a->__after = __b; __b->__before = __a; }
+    // The links from `__first` up to `__last`, without it, go before `__at`.
+    static void __move(__list_link *__at, __list_link *__first, __list_link *__last) noexcept {
+        if (__first == __last || __at == __first || __at == __last) return;
+        __list_link *__end = __last->__before;
+        __join(__first->__before, __last);
+        __join(__at->__before, __first);
+        __join(__end, __at);
+    }
+    void __alone() noexcept { __ends.__before = __ends.__after = &__ends; }
+    void __remove(__list_link *__link) noexcept {
+        __join(__link->__before, __link->__after);
+        --__count;
+        __node *__n = static_cast<__node *>(__link);
+        __n->__object()->~T();
+        allocator<__node>().deallocate(__n, 1);
+    }
+    template<class... Args> __list_link *__make(__list_link *__at, Args &&...__args) {
+        __node *__n = allocator<__node>().allocate(1);
+        try {
+            ::new (static_cast<void *>(__n->__object())) T(std::forward<Args>(__args)...);
+        } catch (...) {
+            allocator<__node>().deallocate(__n, 1);
+            throw;
+        }
+        __join(__at->__before, __n);
+        __join(__n, __at);
+        ++__count;
+        return __n;
+    }
+    // Merges two sorted runs of links: [__first, __middle) and [__middle, __last). Returns the first of both.
+    template<class Compare> static __list_link *__merge_runs(__list_link *__first, __list_link *__middle, __list_link *__last,
+                                                             Compare &__less) {
+        __list_link *__a = __first, *__b = __middle, *__front = nullptr;
+        while (__a != __middle && __b != __last) {
+            __list_link *__least = __a;
+            if (__less(__value_at(__b), __value_at(__a))) {
+                __list_link *__next = __b->__after;
+                __least = __b;
+                __move(__a, __b, __next);
+                if (__b == __middle) __middle = __next;
+                __b = __next;
+            } else {
+                __a = __a->__after;
+            }
+            if (!__front) __front = __least;
+        }
+        return __front;
+    }
+    template<class Compare> static __list_link *__sort_run(__list_link *__first, size_t __n, Compare &__less, __list_link *&__last) {
+        if (__n == 1) {
+            __last = __first->__after;
+            return __first;
+        }
+        __list_link *__middle;
+        __first = __sort_run(__first, __n / 2, __less, __middle);
+        // The first link of the second run can change when it is sorted.
+        __list_link *__before = __middle->__before;
+        __sort_run(__middle, __n - __n / 2, __less, __last);
+        return __merge_runs(__first, __before->__after, __last, __less);
+    }
+
+public:
+    using value_type = T;
+    using allocator_type = Allocator;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T &;
+    using const_reference = const T &;
+    using pointer = T *;
+    using const_pointer = const T *;
+    using iterator = __list_iterator<T, T>;
+    using const_iterator = __list_iterator<T, const T>;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+    // [list.cons]. The delegation makes a constructor that throws destroy the objects.
+    list() noexcept : __count(0) { __alone(); }
+    explicit list(const Allocator &) noexcept : list() {}
+    explicit list(size_type __n, const Allocator & = Allocator()) : list() { resize(__n); }
+    list(size_type __n, const T &__value, const Allocator & = Allocator()) : list() { insert(end(), __n, __value); }
+    template<class I, _PCC_ITERATOR(I)> list(I __first, I __last, const Allocator & = Allocator()) : list() {
+        for (; __first != __last; ++__first) emplace_back(*__first);
+    }
+    list(const list &__other) : list(__other.begin(), __other.end()) {}
+    list(list &&__other) noexcept : list() { splice(end(), __other); }
+    list(initializer_list<T> __list, const Allocator & = Allocator()) : list(__list.begin(), __list.end()) {}
+    ~list() { clear(); }
+
+    list &operator=(const list &__other) {
+        if (this != &__other) assign(__other.begin(), __other.end());
+        return *this;
+    }
+    list &operator=(list &&__other) noexcept {
+        if (this != &__other) {
+            clear();
+            splice(end(), __other);
+        }
+        return *this;
+    }
+    list &operator=(initializer_list<T> __list) {
+        assign(__list.begin(), __list.end());
+        return *this;
+    }
+    template<class I, _PCC_ITERATOR(I)> void assign(I __first, I __last) {
+        iterator __i = begin();
+        for (; __i != end() && __first != __last; ++__i, (void)++__first) *__i = *__first;
+        erase(__i, end());
+        for (; __first != __last; ++__first) emplace_back(*__first);
+    }
+    void assign(size_type __n, const T &__value) {
+        list __new(__n, __value);
+        swap(__new);
+    }
+    void assign(initializer_list<T> __list) { assign(__list.begin(), __list.end()); }
+    allocator_type get_allocator() const noexcept { return Allocator(); }
+
+    iterator begin() noexcept { return iterator(__ends.__after); }
+    iterator end() noexcept { return iterator(&__ends); }
+    const_iterator begin() const noexcept { return const_cast<list *>(this)->begin(); }
+    const_iterator end() const noexcept { return const_cast<list *>(this)->end(); }
+    const_iterator cbegin() const noexcept { return begin(); }
+    const_iterator cend() const noexcept { return end(); }
+    reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+    reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+    const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+    const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
+    const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
+
+    // [list.capacity]
+    [[nodiscard]] bool empty() const noexcept { return !__count; }
+    size_type size() const noexcept { return __count; }
+    size_type max_size() const noexcept { return size_t(-1) / 2 / sizeof(__node); }
+    void resize(size_type __n) {
+        while (__count > __n) pop_back();
+        while (__count < __n) emplace_back();
+    }
+    void resize(size_type __n, const T &__value) {
+        while (__count > __n) pop_back();
+        if (__count < __n) insert(end(), __n - __count, __value);
+    }
+
+    reference front() { return __value_at(__ends.__after); }
+    const_reference front() const { return __value_at(__ends.__after); }
+    reference back() { return __value_at(__ends.__before); }
+    const_reference back() const { return __value_at(__ends.__before); }
+
+    // [list.modifiers]
+    template<class... Args> reference emplace_front(Args &&...__args) {
+        return __value_at(__make(__ends.__after, std::forward<Args>(__args)...));
+    }
+    template<class... Args> reference emplace_back(Args &&...__args) {
+        return __value_at(__make(&__ends, std::forward<Args>(__args)...));
+    }
+    void push_front(const T &__value) { __make(__ends.__after, __value); }
+    void push_front(T &&__value) { __make(__ends.__after, std::move(__value)); }
+    void push_back(const T &__value) { __make(&__ends, __value); }
+    void push_back(T &&__value) { __make(&__ends, std::move(__value)); }
+    void pop_front() { __remove(__ends.__after); }
+    void pop_back() { __remove(__ends.__before); }
+    template<class... Args> iterator emplace(const_iterator __at, Args &&...__args) {
+        return iterator(__make(__at.__at, std::forward<Args>(__args)...));
+    }
+    iterator insert(const_iterator __at, const T &__value) { return iterator(__make(__at.__at, __value)); }
+    iterator insert(const_iterator __at, T &&__value) { return iterator(__make(__at.__at, std::move(__value))); }
+    // [list.modifiers]/2: if an insertion throws, there are no effects.
+    iterator insert(const_iterator __at, size_type __n, const T &__value) {
+        list __new;
+        while (__new.__count < __n) __new.emplace_back(__value);
+        return __take(__at, __new);
+    }
+    template<class I, _PCC_ITERATOR(I)> iterator insert(const_iterator __at, I __first, I __last) {
+        list __new(__first, __last);
+        return __take(__at, __new);
+    }
+    iterator insert(const_iterator __at, initializer_list<T> __list) { return insert(__at, __list.begin(), __list.end()); }
+    iterator erase(const_iterator __at) {
+        __list_link *__next = __at.__at->__after;
+        __remove(__at.__at);
+        return iterator(__next);
+    }
+    iterator erase(const_iterator __first, const_iterator __last) {
+        while (__first != __last) __first = erase(__first);
+        return iterator(__last.__at);
+    }
+    void swap(list &__other) noexcept {
+        list __kept;
+        __kept.splice(__kept.end(), __other);
+        __other.splice(__other.end(), *this);
+        splice(end(), __kept);
+    }
+    void clear() noexcept { while (__count) pop_front(); }
+
+    // [list.ops]
+    void splice(const_iterator __at, list &__other) noexcept {
+        if (this == &__other) return;
+        __move(__at.__at, __other.__ends.__after, &__other.__ends);
+        __count += __other.__count;
+        __other.__count = 0;
+    }
+    void splice(const_iterator __at, list &&__other) noexcept { splice(__at, __other); }
+    void splice(const_iterator __at, list &__other, const_iterator __i) noexcept {
+        __move(__at.__at, __i.__at, __i.__at->__after);
+        --__other.__count;
+        ++__count;
+    }
+    void splice(const_iterator __at, list &&__other, const_iterator __i) noexcept { splice(__at, __other, __i); }
+    void splice(const_iterator __at, list &__other, const_iterator __first, const_iterator __last) noexcept {
+        if (this != &__other)
+            for (const_iterator __i = __first; __i != __last; ++__i) --__other.__count, ++__count;
+        __move(__at.__at, __first.__at, __last.__at);
+    }
+    void splice(const_iterator __at, list &&__other, const_iterator __first, const_iterator __last) noexcept {
+        splice(__at, __other, __first, __last);
+    }
+    _PCC_REMOVED_TYPE remove(const T &__value) {
+        return remove_if([&](const T &__x) { return __x == __value; });
+    }
+    // The removed objects live until the end, because `__p` can refer to one of them.
+    template<class Predicate> _PCC_REMOVED_TYPE remove_if(Predicate __p) {
+        list __removed;
+        for (iterator __i = begin(); __i != end();) {
+            const iterator __now = __i++;
+            if (__p(*__now)) __removed.splice(__removed.end(), *this, __now);
+        }
+        _PCC_REMOVED(__removed.size());
+    }
+    _PCC_REMOVED_TYPE unique() {
+        return unique([](const T &__a, const T &__b) { return __a == __b; });
+    }
+    template<class Predicate> _PCC_REMOVED_TYPE unique(Predicate __same) {
+        list __removed;
+        if (__count > 1)
+            for (iterator __kept = begin(), __i = std::next(__kept); __i != end();) {
+                const iterator __now = __i++;
+                if (__same(*__now, *__kept)) __removed.splice(__removed.end(), *this, __now);
+                else __kept = __now;
+            }
+        _PCC_REMOVED(__removed.size());
+    }
+    void merge(list &__other) { merge(__other, [](const T &__a, const T &__b) { return __a < __b; }); }
+    void merge(list &&__other) { merge(__other); }
+    template<class Compare> void merge(list &__other, Compare __less) {
+        if (this == &__other) return;
+        iterator __i = begin();
+        while (__i != end() && !__other.empty()) {
+            if (__less(*__other.begin(), *__i)) splice(__i, __other, __other.begin());
+            else ++__i;
+        }
+        splice(end(), __other);
+    }
+    template<class Compare> void merge(list &&__other, Compare __less) { merge(__other, __less); }
+    void sort() { sort([](const T &__a, const T &__b) { return __a < __b; }); }
+    template<class Compare> void sort(Compare __less) {
+        __list_link *__last;
+        if (__count > 1) __sort_run(__ends.__after, __count, __less, __last);
+    }
+    void reverse() noexcept {
+        __list_link *__link = &__ends;
+        do {
+            __list_link *__next = __link->__after;
+            __link->__after = __link->__before;
+            __link->__before = __next;
+            __link = __next;
+        } while (__link != &__ends);
+    }
+
+private:
+    iterator __take(const_iterator __at, list &__new) noexcept {
+        if (__new.empty()) return iterator(__at.__at);
+        __list_link *__first = __new.__ends.__after;
+        splice(__at, __new);
+        return iterator(__first);
+    }
+};
+
+template<class T, class A> bool operator==(const list<T, A> &__a, const list<T, A> &__b) {
+    return __a.size() == __b.size() && std::equal(__a.begin(), __a.end(), __b.begin());
+}
+template<class T, class A> bool operator<(const list<T, A> &__a, const list<T, A> &__b) {
+    return std::lexicographical_compare(__a.begin(), __a.end(), __b.begin(), __b.end());
+}
+template<class T, class A> bool operator!=(const list<T, A> &__a, const list<T, A> &__b) { return !(__a == __b); }
+template<class T, class A> bool operator>(const list<T, A> &__a, const list<T, A> &__b) { return __b < __a; }
+template<class T, class A> bool operator<=(const list<T, A> &__a, const list<T, A> &__b) { return !(__b < __a); }
+template<class T, class A> bool operator>=(const list<T, A> &__a, const list<T, A> &__b) { return !(__a < __b); }
+template<class T, class A> void swap(list<T, A> &__a, list<T, A> &__b) noexcept { __a.swap(__b); }
+
+#if __cplusplus >= 202002L
+template<class T, class A, class Predicate> size_t erase_if(list<T, A> &__l, Predicate __p) { return __l.remove_if(__p); }
+template<class T, class A, class U> size_t erase(list<T, A> &__l, const U &__value) {
+    return __l.remove_if([&](const T &__x) { return __x == __value; });
+}
+#endif
+#undef _PCC_ITERATOR
+#undef _PCC_REMOVED
+#undef _PCC_REMOVED_TYPE
+
+}
+}
+#endif

@@ -74,7 +74,7 @@ INVALID = (
     ('const-write', 'struct S{int n;inline int f()const{n=1;return n;}};', 'cpp.const-assignment'),
 )
 DEFERRED = (
-    ('inline-static-variable', 'struct S{inline static int n=42;};', 'cpp.unsupported.inline-declarations'),
+    ('inline-static-placeholder', 'struct S{inline static auto n=42;};', 'cpp.unsupported.static-data-members'),
 )
 
 

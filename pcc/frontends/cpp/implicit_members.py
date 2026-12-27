@@ -268,6 +268,7 @@ def _assignment(parser, definition, move, deleted):
     parameter, result = _operand(owner, move, plan is None or plan[0]), ReferenceType(owner)
     symbol = Symbol("operator=", "function", coord, dtype=result, parameters=(parameter,))
     symbol.c_name = mangle_member(owner, symbol.name, symbol.parameters)
+    symbol.assignment_defaulted = True
     _own(parser, definition, symbol, plan, names.MOVE_ASSIGNMENT if move else names.COPY_ASSIGNMENT)
     if plan is not None:
         this = Symbol("this", "value", coord, dtype=PointerType(owner), c_name=parser._local_projection_name("this"))
@@ -305,6 +306,7 @@ def define_defaulted(parser, definition, symbol, declaration, this, parameter):
     for punctuator in "{}":
         parser._expect(punctuator)
     coord, assignment = symbol.coord, not getattr(symbol, "constructor", False)
+    symbol.assignment_defaulted = assignment
     _plan(parser, definition, parameter.rvalue, isinstance(parameter.referent, ConstType), assignment)
     member = CopyMember.__new__(CopyMember)
     member.definition, member.symbol, member.this, member.move, member.coord = (

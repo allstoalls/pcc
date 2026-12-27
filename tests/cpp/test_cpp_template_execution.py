@@ -114,7 +114,7 @@ def test_cpp_template_host_owned_artifact_is_deterministic(
             "while instantiating",
         ),
         (
-            "template<class T> T id(T); int cpp_test_entry(){return id(4);}",
+            "template<class T> int id(T); int cpp_test_entry(){return id(4);}",
             "cpp.template-definition",
             "",
         ),

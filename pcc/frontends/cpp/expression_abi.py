@@ -137,7 +137,7 @@ def _expression_of(kept):
             if attribute_end(kept.tokens, 0) != len(kept.tokens):
                 _unsupported(kept.coord, "the symbol name of a member type of this decltype is not implemented")
         kept.encoding = _read(kept.parser, tokens, signature_scope(kept), kept.parameters, kept.serial,
-                              lambda parser: _Reader(parser).conditional())
+                              lambda parser: getattr(_Reader(parser), "comma" if is_decltype(kept) else "conditional")())
     return kept.encoding
 
 
@@ -278,6 +278,15 @@ class _Reader:
         second = self.conditional()
         return _operator("qu", token.coord, (condition, first, second), first.typed or second.typed)
 
+    def comma(self):
+        left = self.conditional()
+        while True:
+            token = self._next(",")
+            if token is None:
+                return left
+            right = self.conditional()
+            left = _operator("cm", token.coord, (left, right), right.typed)
+
     def binary(self, level):
         if level == len(_BINARY):
             return self.member_pointer()
@@ -384,7 +393,7 @@ class _Reader:
     def primary(self):
         parser, token = self.parser, self.parser._peek()
         if token.value == "(":
-            node = self._parentheses(self.conditional)
+            node = self._parentheses(self.comma)
             node.parenthesized = True
             return node
         if token.kind.startswith("INT_CONST_") or token.kind == "CHAR_CONST" or token.value in ("true", "false"):
@@ -398,7 +407,7 @@ class _Reader:
             parser._expect("<")
             target = _type_node(self._type_id(), token.coord)
             parser._expect(">")
-            return _operator(_CASTS[token.value], token.coord, (target, self._parentheses(self.conditional)),
+            return _operator(_CASTS[token.value], token.coord, (target, self._parentheses(self.comma)),
                              target.typed)
         dtype = self._converted_type()
         if dtype is not None:
@@ -421,7 +430,7 @@ class _Reader:
     def _names_type(self):
         """Whether a type starts at the cursor. [temp.res]/3: `T::name` without `typename` is a value."""
         parser, token = self.parser, self.parser._peek()
-        if token.value == "typename" or token.value in TYPE_WORDS:  # `bool` and others are identifiers in C.
+        if token.value in ("typename", "decltype") or token.value in TYPE_WORDS:  # `bool` is an identifier in C.
             return True
         if token.kind != "ID" and token.value not in (":", "::"):
             return parser._is_type(token)

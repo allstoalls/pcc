@@ -170,9 +170,8 @@ INVALID = (
     ('struct S{int a;};const S s[2];', 'cpp.const-initializer'),
 )
 GAPS = (
-    ('int f();inline int v=f();', 'cpp.unsupported.inline-variables'),
-    ('int f();inline double v=1.5;', 'cpp.unsupported.inline-variables'),
-    ('inline double v=1.5;double g(){return v;}', 'cpp.unsupported.inline-variables'),
+    ('int f();inline thread_local int v=f();', 'cpp.unsupported.thread-local-objects'),
+    ('extern double v;inline double v=1.5;', 'cpp.unsupported.inline-variables'),
     ('constexpr double z=1e308;constexpr double q=z*10;', 'cpp.unsupported.static-initialization-analysis'),
     ('struct S{int a;};S f();S s=f();', 'cpp.unsupported.static-class-lifetime'),
     ('struct S{int a;};S f();S s{f()};', 'cpp.unsupported.class-initialization'),

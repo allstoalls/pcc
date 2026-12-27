@@ -66,6 +66,14 @@ def nested_name_end(tokens, index):
     start = separator_at(tokens, index)
     index += start
     found = None
+    if not start and tokens[index].value == "decltype" and tokens[index + 1].value == "(":
+        from pcc.frontends.cpp.retained_templates import attribute_end
+        index = attribute_end(tokens, index)
+        length = separator_at(tokens, index)
+        if not length:
+            return None
+        found = index, index + length
+        index += length
     while tokens[index].kind == "ID":
         index += 1
         if tokens[index].value == "<":
@@ -164,8 +172,13 @@ def parse_address(parser, coord):
     """`&C::f` with the `&` consumed, if a non-static member function follows."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
     end = nested_name_end(tokens, start)
-    if end is None or tokens[end[1]].kind != "ID" or tokens[end[1] + 1].value in (
-            "(", "<", ".", "->", "[", "++", "--"):
+    if end is None:
+        return None
+    from pcc.frontends.cpp.operators import name_end
+    operator = tokens[end[1]].value == "operator"
+    after = name_end(tokens, end[1]) if operator else end[1] + 1
+    if (tokens[end[1]].kind != "ID" and not operator
+            or tokens[after].value in ("(", "<", ".", "->", "[", "++", "--")):
         return None
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
         return None
@@ -179,11 +192,12 @@ def parse_address(parser, coord):
     member = tokens[end[1]]
     require_complete(owner, member.coord)
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
-    group, declaring = find_member(owner, member.value)
+    group, declaring = find_member(owner, "".join(
+        [token.value for token in tokens[end[1]:after]]) if operator else member.value)
     if group is None or group.kind != "function" or all(
             getattr(candidate, "method_static", False) for candidate in group.overloads):
         return None
-    parser.cursor.position = end[1] + 1
+    parser.cursor.position = after
     if len(group.overloads) != 1 or group.overloads[0].template_parameters:
         unsupported(member.coord, "the address of an overloaded or template member function is not implemented")
     selected = group.overloads[0]

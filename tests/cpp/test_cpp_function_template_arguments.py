@@ -213,7 +213,6 @@ INVALID = (
 )
 GAPS = (
     ('int g(int x){return x+1;} template<typename T, T (*f)(T)=g> static int h(T x){return f(x);} int main(){ return h(1)-2; }', 'cpp.unsupported.template-default-arguments'),
-    ('template<int (*f)(int)> struct S{ int r(int x){return f(x);} }; int g(int x){return x;} int main(){ S<g> s; return s.r(0); }', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int *p> int h(){return *p;} int x; int main(){return h<&x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int &p> int h(){return p;} int x; int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int (&p)(int)> int h(){return p(1);} int x(int a){return a-1;} int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),

@@ -1,16 +1,19 @@
 /* PCC-owned C++17 fixed-size array ([array]).
  *
- * `array` is an aggregate that holds its elements and nothing else.  A
- * zero-length array, at(), reverse iterators, swap(), the ordering
- * comparisons, get() and the tuple interface are not provided, so a use of
- * them is diagnosed. C++20 adds std::to_array ([array.creation]). The
- * exception specifications are absent: the frontend has no noexcept operator
- * that could observe them.
+ * `array` is an aggregate that holds its elements and nothing else. One of
+ * length zero has no elements, and all its iterators are null pointers. C++20
+ * adds std::to_array ([array.creation]). Deduction guides are not provided.
  */
 #ifndef PCC_OWNED_CPP_ARRAY
 #define PCC_OWNED_CPP_ARRAY
+#include <__pcc_algorithm_base.h>
 #include <__pcc_constexpr20.h>
+#include <__pcc_iterator.h>
+#include <__pcc_throw.h>
 #include <cstddef>
+#ifndef __PCC_CXX_NO_EXTERNAL_ODR
+#include <stdexcept>
+#endif
 #include <type_traits>
 #include <utility>
 
@@ -27,30 +30,94 @@ struct array {
   typedef ptrdiff_t difference_type;
   typedef T *iterator;
   typedef const T *const_iterator;
+  typedef std::reverse_iterator<T *> reverse_iterator;
+  typedef std::reverse_iterator<const T *> const_reverse_iterator;
 
   T __elements[N];
 
   _PCC_CONSTEXPR20 void fill(const T &__value) { for (size_t __i = 0; __i < N; ++__i) __elements[__i] = __value; }
+  _PCC_CONSTEXPR20 void swap(array &__other) noexcept(is_nothrow_swappable<T>::value) {
+    using std::swap;
+    for (size_t __i = 0; __i < N; ++__i) swap(__elements[__i], __other.__elements[__i]);
+  }
 
-  constexpr T *begin() { return __elements; }
-  constexpr const T *begin() const { return __elements; }
-  constexpr T *end() { return __elements + N; }
-  constexpr const T *end() const { return __elements + N; }
-  constexpr const T *cbegin() const { return __elements; }
-  constexpr const T *cend() const { return __elements + N; }
+  constexpr T *begin() noexcept { return __elements; }
+  constexpr const T *begin() const noexcept { return __elements; }
+  constexpr T *end() noexcept { return __elements + N; }
+  constexpr const T *end() const noexcept { return __elements + N; }
+  constexpr const T *cbegin() const noexcept { return __elements; }
+  constexpr const T *cend() const noexcept { return __elements + N; }
+  constexpr reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+  constexpr const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+  constexpr reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+  constexpr const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+  constexpr const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
+  constexpr const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
 
-  constexpr size_t size() const { return N; }
-  constexpr size_t max_size() const { return N; }
-  constexpr bool empty() const { return N == 0; }
+  constexpr size_t size() const noexcept { return N; }
+  constexpr size_t max_size() const noexcept { return N; }
+  constexpr bool empty() const noexcept { return false; }
 
+  constexpr T &at(size_t __n) {
+    if (__n >= N) std::__pcc_throw_out_of_range("array::at: the index is past the end");
+    return __elements[__n];
+  }
+  constexpr const T &at(size_t __n) const {
+    if (__n >= N) std::__pcc_throw_out_of_range("array::at: the index is past the end");
+    return __elements[__n];
+  }
   constexpr T &operator[](size_t __n) { return __elements[__n]; }
   constexpr const T &operator[](size_t __n) const { return __elements[__n]; }
   constexpr T &front() { return __elements[0]; }
   constexpr const T &front() const { return __elements[0]; }
   constexpr T &back() { return __elements[N - 1]; }
   constexpr const T &back() const { return __elements[N - 1]; }
-  constexpr T *data() { return __elements; }
-  constexpr const T *data() const { return __elements; }
+  constexpr T *data() noexcept { return __elements; }
+  constexpr const T *data() const noexcept { return __elements; }
+};
+
+// [array.zero]
+template<class T>
+struct array<T, 0> {
+  typedef T value_type;
+  typedef T *pointer;
+  typedef const T *const_pointer;
+  typedef T &reference;
+  typedef const T &const_reference;
+  typedef size_t size_type;
+  typedef ptrdiff_t difference_type;
+  typedef T *iterator;
+  typedef const T *const_iterator;
+  typedef std::reverse_iterator<T *> reverse_iterator;
+  typedef std::reverse_iterator<const T *> const_reverse_iterator;
+
+  _PCC_CONSTEXPR20 void fill(const T &) {}
+  _PCC_CONSTEXPR20 void swap(array &) noexcept {}
+  constexpr T *begin() noexcept { return nullptr; }
+  constexpr const T *begin() const noexcept { return nullptr; }
+  constexpr T *end() noexcept { return nullptr; }
+  constexpr const T *end() const noexcept { return nullptr; }
+  constexpr const T *cbegin() const noexcept { return nullptr; }
+  constexpr const T *cend() const noexcept { return nullptr; }
+  constexpr reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+  constexpr const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+  constexpr reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+  constexpr const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+  constexpr const_reverse_iterator crbegin() const noexcept { return const_reverse_iterator(end()); }
+  constexpr const_reverse_iterator crend() const noexcept { return const_reverse_iterator(begin()); }
+  constexpr size_t size() const noexcept { return 0; }
+  constexpr size_t max_size() const noexcept { return 0; }
+  constexpr bool empty() const noexcept { return true; }
+  T &at(size_t) { std::__pcc_throw_out_of_range("array::at: the array has no elements"); }
+  const T &at(size_t) const { std::__pcc_throw_out_of_range("array::at: the array has no elements"); }
+  constexpr T &operator[](size_t) { return *begin(); }  // No call of these is valid.
+  constexpr const T &operator[](size_t) const { return *begin(); }
+  constexpr T &front() { return *begin(); }
+  constexpr const T &front() const { return *begin(); }
+  constexpr T &back() { return *begin(); }
+  constexpr const T &back() const { return *begin(); }
+  constexpr T *data() noexcept { return nullptr; }
+  constexpr const T *data() const noexcept { return nullptr; }
 };
 
 template<class T, size_t N> constexpr bool operator==(const array<T, N> &__a, const array<T, N> &__b) {
@@ -59,6 +126,41 @@ template<class T, size_t N> constexpr bool operator==(const array<T, N> &__a, co
   return true;
 }
 template<class T, size_t N> constexpr bool operator!=(const array<T, N> &__a, const array<T, N> &__b) { return !(__a == __b); }
+template<class T, size_t N> constexpr bool operator<(const array<T, N> &__a, const array<T, N> &__b) {
+  for (size_t __i = 0; __i < N; ++__i) {
+    if (__a[__i] < __b[__i]) return true;
+    if (__b[__i] < __a[__i]) return false;
+  }
+  return false;
+}
+template<class T, size_t N> constexpr bool operator>(const array<T, N> &__a, const array<T, N> &__b) { return __b < __a; }
+template<class T, size_t N> constexpr bool operator<=(const array<T, N> &__a, const array<T, N> &__b) { return !(__b < __a); }
+template<class T, size_t N> constexpr bool operator>=(const array<T, N> &__a, const array<T, N> &__b) { return !(__a < __b); }
+template<class T, size_t N, enable_if_t<N == 0 || is_swappable<T>::value, int> = 0>
+_PCC_CONSTEXPR20 void swap(array<T, N> &__a, array<T, N> &__b) noexcept(noexcept(__a.swap(__b))) { __a.swap(__b); }
+
+// [array.tuple]
+template<class T, size_t N> struct tuple_size<array<T, N>> : integral_constant<size_t, N> {};
+template<size_t I, class T, size_t N> struct tuple_element<I, array<T, N>> {
+  static_assert(I < N, "this array has fewer elements");
+  typedef T type;
+};
+template<size_t I, class T, size_t N> constexpr T &get(array<T, N> &__a) noexcept {
+  static_assert(I < N, "this array has fewer elements");
+  return __a[I];
+}
+template<size_t I, class T, size_t N> constexpr const T &get(const array<T, N> &__a) noexcept {
+  static_assert(I < N, "this array has fewer elements");
+  return __a[I];
+}
+template<size_t I, class T, size_t N> constexpr T &&get(array<T, N> &&__a) noexcept {
+  static_assert(I < N, "this array has fewer elements");
+  return static_cast<T &&>(__a[I]);
+}
+template<size_t I, class T, size_t N> constexpr const T &&get(const array<T, N> &&__a) noexcept {
+  static_assert(I < N, "this array has fewer elements");
+  return static_cast<const T &&>(__a[I]);
+}
 
 #if __cplusplus >= 202002L
 // [array.creation]: the elements are copied or moved in order.

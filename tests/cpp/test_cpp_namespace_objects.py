@@ -80,7 +80,7 @@ INVALID = (
 )
 
 UNIMPLEMENTED = (
-    'inline int value=42;',
+    'inline thread_local int value=42;',
 )
 
 

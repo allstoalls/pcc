@@ -930,7 +930,7 @@ def function_specialization(origin, bindings, explicit_arguments=None):
     specialization.template_origin, specialization.noreturn = origin, origin.noreturn
     specialization.template_arguments = bindings
     specialization.explicit_template_arguments = explicit_arguments
-    specialization.constexpr = origin.constexpr
+    specialization.constexpr, specialization.variadic = origin.constexpr, origin.variadic
     from pcc.frontends.cpp.exception_specifications import specialize as specialize_exceptions
     specialize_exceptions(specialization, origin)
     # A specialization belongs to its declaration's namespace, not the scope
@@ -1022,7 +1022,7 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
             try:
                 scalar_reference = getattr(candidate, "scalar_reference_template", False)
                 cv_sources = scalar_reference or candidate.bind_signature_type is not None
-                bindings = deduce(candidate, source_arguments if cv_sources else arguments,
+                bindings = deduce(candidate, (source_arguments if cv_sources else arguments)[:count],
                                   explicit_arguments, types,
                                   lvalues=[any(pair) for pair in zip(lvalues, lvalue_arrays)],
                                   omitted_arguments=len(arguments) < count, arrays=arrays)

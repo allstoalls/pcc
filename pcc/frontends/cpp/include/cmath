@@ -4,7 +4,7 @@
 // never the double one. A C function that the library lacks is a link error.
 // An integral argument, or arguments of different types, select the overload for
 // double or long double ([c.math]/2, templates that need inline definitions).
-// fpclassify, isnormal, signbit and the rest of <cmath> are
+// fpclassify, isnormal and the rest of <cmath> are
 // not implemented here. isnan, isinf, isfinite and the quiet comparisons
 // isgreater and isless have definitions, except for an extended long double.
 // No host libm, errno policy or float ABI is implied.
@@ -29,6 +29,19 @@
 #define M_SQRT2 1.41421356237309504880
 #define M_SQRT1_2 0.70710678118654752440
 #endif
+#ifndef INFINITY  // [cmath.syn]
+#define INFINITY __builtin_inff()
+#define NAN __builtin_nanf("")
+#undef HUGE_VAL
+#undef HUGE_VALF
+#define HUGE_VAL __builtin_inf()
+#define HUGE_VALF __builtin_inff()
+#define HUGE_VALL __builtin_infl()
+#endif
+extern "C" double nan(const char *);
+extern "C" float nanf(const char *);
+extern "C" long double nanl(const char *);
+namespace std { using ::nan; using ::nanf; using ::nanl; }
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) type name(type);
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) type name(type, second);
@@ -174,11 +187,25 @@ __PCC_CMATH_COMPARE(isless, <)
 #define __PCC_CMATH_CLASSIFY(name) \
     __PCC_CMATH_CLASSIFY_AS(name, float) __PCC_CMATH_CLASSIFY_AS(name, double) \
     __PCC_CMATH_CLASSIFY_LONG(name, long double)
+// copysign takes the sign bit of a zero and of a NaN as well.
+#ifdef __PCC_CXX_NO_EXTERNAL_ODR
+#define __PCC_CMATH_SIGNBIT(type) bool signbit(type);
+#else
+#define __PCC_CMATH_SIGNBIT(type) inline bool signbit(type x) { const type one = 1; return copysign(one, x) < 0; }
+#endif
 namespace std {
+__PCC_CMATH_SIGNBIT(float)
+__PCC_CMATH_SIGNBIT(double)
+#if __LDBL_MANT_DIG__ == 53
+__PCC_CMATH_SIGNBIT(long double)
+#else
+bool signbit(long double);
+#endif
 __PCC_CMATH_CLASSIFY(isnan)
 __PCC_CMATH_CLASSIFY(isinf)
 __PCC_CMATH_CLASSIFY(isfinite)
 }
+#undef __PCC_CMATH_SIGNBIT
 #undef __PCC_CMATH_CLASSIFY_AS
 #undef __PCC_CMATH_CLASSIFY_LONG
 #undef __PCC_CMATH_CLASSIFY

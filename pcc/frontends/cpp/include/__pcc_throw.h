@@ -9,5 +9,6 @@ namespace std {
 [[noreturn]] inline void __pcc_throw_length_error(const char *__what);
 [[noreturn]] inline void __pcc_throw_out_of_range(const char *__what);
 [[noreturn]] inline void __pcc_throw_invalid_argument(const char *__what);
+[[noreturn]] inline void __pcc_throw_overflow_error(const char *__what);
 }
 #endif

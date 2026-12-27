@@ -53,6 +53,19 @@ def empty_value(dtype):
     return True
 
 
+def assigns_nothing(dtype):
+    """Whether the copy assignment of this class is trivial and there is nothing to copy.
+
+    Its constructors and its destructor have no part in that.
+    """
+    from pcc.frontends.cpp.class_values import assigned_trivially
+    from pcc.frontends.cpp.inheritance import base_chain
+    owner = unqualified(dtype)
+    return owner.complete and not owner.is_union and all(
+        [not step.definition.members and not step.definition.dynamic and assigned_trivially(step)
+         for step in [owner, *base_chain(owner)]])
+
+
 def left_out(parser, dtype, coord):
     """Whether a parameter of this type is absent from the C function."""
     from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
@@ -156,7 +169,6 @@ def accepts(parser, argument, target, coord):
 def assign(parser, lhs, rhs, coord):
     """`lhs = rhs` where the class of `lhs` is empty, or None. Only the operands are evaluated."""
     from pcc.frontends.cpp.assignment_results import lvalue
-    from pcc.frontends.cpp.class_values import assigned_trivially
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.constants import not_constant
     from pcc.frontends.cpp.inheritance import derived_to_base, require_accessible_base
@@ -164,7 +176,7 @@ def assign(parser, lhs, rhs, coord):
     from pcc.frontends.cpp.references import ordinary_class_result_context
     from pcc.frontends.cpp.types import ConstType
     if (not is_class_type(lhs.dtype) or not is_class_type(rhs.dtype) or not ordinary_class_result_context(parser)
-            or not empty_value(lhs.dtype) or not assigned_trivially(lhs.dtype)):
+            or not assigns_nothing(lhs.dtype)):
         return None
     if unqualified(rhs.dtype) is not unqualified(lhs.dtype):
         if not derived_to_base(rhs.dtype, lhs.dtype):

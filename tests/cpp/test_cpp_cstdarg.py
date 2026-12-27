@@ -133,8 +133,6 @@ def test_record_one_past_address_has_no_array_element_fetch_projection():
     ('int f(int n,...){int ap;va_start(ap,n);return 0;}','cpp.invalid-va-list'),
     ('int f(int n,...){va_list ap;va_start(ap,n);return va_arg(ap,short);}','cpp.invalid-va-arg-type'),
     ('struct S{int n;};int f(int n,...){va_list ap;va_start(ap,n);va_arg(ap,S);return 0;}','cpp.unsupported.va-arg-type'),
-    # Exact original is preserved in test_cpp_variadic_members.PROGRAMS.
-    ('template<class T>int f(T n,...){return 0;}','cpp.unsupported.variadic-functions'),
 ))
 def test_varargs_invalid_or_unimplemented_contracts_fail_before_emission(body,code):
     with pytest.raises(CppDiagnostic) as error:

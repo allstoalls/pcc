@@ -269,12 +269,14 @@ def bind_patterns(parser, owner):
 
 def has_tu_local_type(types):
     """Whether another unit cannot name one of these types. No specialization's layout is instantiated."""
-    from pcc.frontends.cpp.templates import IntegralArgument
+    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS
     from pcc.frontends.cpp.types import ArrayType, FunctionType
     pending, seen = list(types), set()
     while pending:
         dtype = unqualified(pending.pop())
-        if isinstance(dtype, IntegralArgument):
+        if isinstance(dtype, VALUE_ARGUMENTS):
+            if getattr(getattr(dtype, 'symbol', None), 'internal_linkage', False):
+                return True  # [basic.link]/6: the function has no name in another unit.
             pending.append(dtype.dtype)
             continue
         if id(dtype) in seen:

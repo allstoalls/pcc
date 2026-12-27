@@ -171,6 +171,7 @@ def value_expression(parser, origin, arguments, coord):
             symbol.constant_fact = proof
             symbol.initialization_complete = True
             symbol.defined = True
+            parser.lowered.publish(symbol, None)
         finally:
             resume(parser, evaluation)
             (parser.scope, parser.template_function, parser.parsing_template,

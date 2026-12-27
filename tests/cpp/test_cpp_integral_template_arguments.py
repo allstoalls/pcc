@@ -96,10 +96,12 @@ def test_type_value_parameter_kind_and_type_distinguish_overloads():
 def test_renamed_forward_declarations_merge_and_use_definition_parameter_identity():
     parser, tree = parse("template<class T,T N> T f(); int run(){return f<int,42>();} "
                          "template<class U,U M> U f(){return M;}")
-    origin = parser.scope.lookup("f").overloads[0]
     assert len(parser.scope.lookup("f").overloads) == 1
-    assert origin.pattern.children[0].children[0].node.value.name == "M"
-    assert set(bodies(tree)) == {"_Z3runv", "_Z1fIiTnT_Li42EES0_v"}
+    functions = bodies(tree)
+    assert set(functions) == {"_Z3runv", "_Z1fIiTnT_Li42EES0_v"}
+    # The body names the value parameter as its own declaration does.
+    returned = functions["_Z1fIiTnT_Li42EES0_v"].body.block_items[0].expr
+    assert returned.expr.value == "42"
 
 
 def test_dependent_value_parameter_uses_the_shared_function_substitution_table():

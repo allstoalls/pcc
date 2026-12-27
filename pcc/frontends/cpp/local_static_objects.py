@@ -116,6 +116,14 @@ def declare(parser, owner, dtype, name, for_init, constinit=False, thread=False)
     return _once(parser, guard, statements, coord)
 
 
+def shared_once(parser, symbol, statements, coord):
+    """Run `statements`, which initialize the inline variable `symbol`, in one of the units that define it."""
+    guard = "_ZGV" + _encoding(symbol)
+    parser.function_projection_names.add(guard)
+    _define_storage(parser, guard, "long long", True, coord)
+    return _once(parser, guard, statements, coord)
+
+
 def _define_storage(parser, name, dtype, shared, coord, initializer=None, thread=False):
     declaration = parser._decl(name, dtype, coord, None if shared else initializer)
     declaration.storage = ["extern" if shared else "static", *(["thread_local"] if thread else [])]

@@ -784,10 +784,36 @@ def parse_class(parser, member=False):
                             "class definition omits the declared alignment", name.coord)
     if parser._accept(";"):
         return _forward_declaration(dtype, name.coord)
-    declaration = _parse_class_definition(parser, keyword, dtype)
+    declaration = (_member_class_definition if member else _parse_class_definition)(parser, keyword, dtype)
     if not member:
         parser._expect(";")
     return declaration
+
+
+def _member_class_definition(parser, keyword, dtype):
+    """The definition of a member class.
+
+    [temp.inst]/2,3: a specialization of a class template has the declaration of
+    a member class. What is wrong in its definition for these template
+    arguments is an error only where a use needs the definition.
+    """
+    from pcc.frontends.cpp.parameter_packs import balanced_end
+    instantiation = getattr(dtype, "instantiation", None)
+    if instantiation is None or instantiation.pattern.full_specialization or dtype.definition is not None:
+        return _parse_class_definition(parser, keyword, dtype)
+    cursor, scope = parser.cursor, parser.scope
+    end, halved = cursor.position, cursor.halved
+    while cursor.tokens[end].value not in ("{", ";") and cursor.tokens[end].kind != "EOF":
+        end += 1
+    try:
+        return _parse_class_definition(parser, keyword, dtype)
+    except CppDiagnostic as error:
+        if cursor.tokens[end].value != "{":
+            raise
+        dtype.definition, dtype.layout_state, dtype.layout_failure = None, "failed", error
+    parser.cursor, parser.scope, parser.last_class_definition = cursor, scope, None
+    cursor.position, cursor.halved = balanced_end(cursor.tokens, end), halved
+    return _forward_declaration(dtype, dtype.coord)
 
 
 def _qualified_ahead(parser):

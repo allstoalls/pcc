@@ -15,7 +15,6 @@ from itertools import product
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.pack_expansion import Expansion, Group, clauses, ellipsis, read, tokens_of, unsupported
 from pcc.frontends.cpp.parameter_packs import balanced_end, header_end
-from pcc.frontends.cpp.sema import declaration_serial
 from pcc.frontends.cpp.template_ordering import template_id
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType,
@@ -35,8 +34,8 @@ def ahead(parser):
     return tokens[after].kind == "ID" and tokens[after + 1].value == "<"
 
 
-def parse(parser):
-    """The partial specialization whose `template` is before the cursor."""
+def parse(parser, member_definition=None):
+    """The partial specialization whose `template` is before the cursor, in a class if that has a definition."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
     from pcc.frontends.cpp.class_templates import named_template
     from pcc.frontends.cpp.declarators import parse_qualified_name
@@ -56,15 +55,17 @@ def parse(parser):
                             "partial class template requires its primary declaration in this namespace", name.coord)
     parser.cursor.position = balanced_end(tokens, end)
     parser._expect(";")
-    PartialPack(parser, primary, tokens[start - 1:parser.cursor.position]).declare()
+    PartialPack(parser, primary, tokens[start - 1:parser.cursor.position], member_definition).declare()
 
 
 class PartialPack:
     """One partial specialization with packs, and its variants."""
 
-    def __init__(self, parser, primary, tokens):
+    def __init__(self, parser, primary, tokens, member_definition=None):
         self.parser, self.primary, self.scope = parser, primary, parser.scope
-        self.serial, self.variants_by_length = declaration_serial(), {}
+        from pcc.frontends.cpp.class_templates import definition_serial
+        self.member_definition, self.retained = member_definition, parser.retained_parameters
+        self.serial, self.variants_by_length = definition_serial(primary.dtype), {}
         saved = self._enter(tokens)
         try:
             self.keyword, self.header, self.key, *rest = read(parser, tokens)
@@ -84,7 +85,7 @@ class PartialPack:
 
     def _enter(self, tokens):
         from pcc.frontends.cpp.retained_class_templates import enter
-        return enter(self.parser, tokens, self.scope, None, self.serial)
+        return enter(self.parser, tokens, self.scope, self.retained, self.serial)
 
     def _leave(self, saved):
         from pcc.frontends.cpp.retained_class_templates import leave
@@ -140,7 +141,7 @@ class PartialPack:
         saved = self._enter(tokens)
         try:
             self.parser.partial_variant = self
-            self.parser._template()
+            self.parser._template(member_definition=self.member_definition)
             variant, = template.partial_patterns
         finally:
             template.partial_patterns = partials

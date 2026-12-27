@@ -183,7 +183,7 @@ INVALID = (
     'struct H{static constexpr int t[]={1,2};};static_assert(H::t[2]==0);',
 )
 GAPS = (
-    ('struct S{int v; S(int x):v(x){}}; inline const S a[]={1,2}; int f(){return a[1].v;}', 'cpp.unsupported.inline-variables'),
+    ('struct S{int v; S(int x):v(x){}}; inline thread_local S a[]={1,2}; int f(){return a[1].v;}', 'cpp.unsupported.thread-local-objects'),
 )
 
 

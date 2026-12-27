@@ -384,6 +384,11 @@ class Expansion:
                     continue
             if isinstance(item, Group) and item.kind == "{" and _class_head(items[:index]):
                 written += self._class_body(item)
+            elif _value(item) is None and _introduces(items, index):
+                closure = self._closure(items, index)
+                written += closure[0]
+                index = closure[1]
+                continue
             elif isinstance(item, Group):
                 inner = "parameters" if item is self.parameters else item.kind
                 nested = self._list(item.items, inner, item is self.parameters or item.kind == "<" and typed)
@@ -398,9 +403,25 @@ class Expansion:
             index += 1
         return written
 
+    def _closure(self, items, index):
+        """A lambda-expression from its introducer to its body, and the index after it.
+
+        The names of its captures and parameters that are packs end with it.
+        """
+        end = index + 1
+        while end < len(items) and not (isinstance(items[end], Group) and items[end].kind == "{"):
+            end += 1
+        packs, sizes, kept = dict(self.packs), dict(self.sizes), set(self.kept)
+        written = []
+        for item in items[index:end + 1]:
+            written += [item.opening, *self._list(item.items, item.kind, item.kind == "<"), item.closing] if isinstance(
+                item, Group) else [item]
+        self.packs, self.sizes, self.kept = packs, sizes, kept
+        return written, end + 1
+
     def _size(self, count, coord):
-        self._require_length(coord)
         """`sizeof...(A)`, a constant of type std::size_t."""
+        self._require_length(coord)
         suffix = {"unsigned long": "UL", "unsigned long long": "ULL", "unsigned": "U", "unsigned int": "U"}[
             c_size_type_name(self.parser.types.target_triple)]
         token, *_ = self.parser._tokenize(str(count) + suffix, "")
@@ -491,6 +512,20 @@ class Expansion:
             raise CppDiagnostic("cpp.invalid-fold", "a fold over '" + operator.value + "' needs an element", coord)
         return [self._token(token.kind, token.value, coord) for token in self.parser._tokenize(text, "")
                 if token.kind != "EOF"]
+
+
+def _introduces(items, index):
+    """Whether the brackets at `index` introduce a lambda-expression, and are no subscript, bound or attribute."""
+    group, before = items[index], items[index - 1] if index else None
+    if group.kind != "[" or index + 1 == len(items) or group.items and _value(group.items[0]) is None and (
+            group.items[0].kind == "["):
+        return False
+    if isinstance(before, Group):
+        return False
+    if before is not None and (before.value in ("this", "delete", "operator", "auto") or before.kind != "ID"
+                               and before.value[0].isalnum() or before.kind == "ID" and before.value != "return"):
+        return False
+    return isinstance(items[index + 1], Group) and items[index + 1].kind in ("(", "{", "<")
 
 
 def _class_head(items):

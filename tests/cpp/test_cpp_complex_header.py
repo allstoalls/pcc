@@ -113,12 +113,12 @@ def test_target_without_external_odr_keeps_declarations_not_strong_fallback(targ
 
 
 @pytest.mark.parametrize('source', (
-    'namespace n { inline int global=1; }',
+    'namespace n { inline thread_local int global=1; }',
     'namespace n{inline inline int f(){return 0;}}',
     'namespace n{inline int f(){return 1;} inline int f(){return 2;}}',
     'namespace n{int f();inline double f(){return 1.0;}}',
     HEAD + 'int f(){return sizeof(std::complex<int>);}',
-    HEAD + 'int f(std::complex<float> &z){z = z * z; return 42;}',
+    HEAD + 'int f(std::complex<float> &z){z = std::proj(z); return 42;}',
     HEAD + 'int f(int *p){return std::norm(p);}',
     HEAD + 'enum E{v=3}; double f(){return std::norm(v);}',
     HEAD + 'void f(int *p){std::norm(p);}',

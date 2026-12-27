@@ -38,7 +38,7 @@ def test_owned_linux_posix_types_retains_signed_offset_and_c_linkage(target):
     assert seek.language_linkage == "C" and seek.c_name == "lseek"
     assert seek.dtype == "long" and seek.parameters == ("int", "long", "int")
     assert not seek.defined
-    assert "fork" not in parser.scope.names and "key_t" not in parser.scope.names
+    assert "vfork" not in parser.scope.names and "key_t" not in parser.scope.names
 
 
 @pytest.mark.parametrize("target", TARGETS)
@@ -77,7 +77,7 @@ def test_posix_types_keep_the_platform_identity(target, mangled):
 def test_no_unrelated_posix_runtime_declarations_are_invented():
     parser = CppParser(target_triple=TARGETS[0])
     with pytest.raises(CppDiagnostic):
-        parser.parse(preprocess_cpp("#include <unistd.h>\nint f(){return fork();}", target_triple=TARGETS[0]))
+        parser.parse(preprocess_cpp("#include <unistd.h>\nint f(){return vfork();}", target_triple=TARGETS[0]))
 
 
 def test_cpp_seek_decl_matches_existing_typed_runtime_export():

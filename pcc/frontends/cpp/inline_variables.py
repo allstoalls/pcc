@@ -9,9 +9,14 @@ its definition with the first use, and none without one.
 A class object needs a constant initializer: the braced list of an aggregate,
 the value-initialization of a class with a trivial default constructor, or a
 constexpr constructor that constant_objects.py can run. So does an array of
-such objects. An inline variable that
-needs code before main stays diagnosed, because several units would run it, and
-so does one that is not const, because the object writers coalesce constants only.
+such objects.
+
+An inline variable without constexpr is initialized like any other object of
+static storage duration. Each unit that has code for it runs that code before
+main, and the guard variable of the Itanium C++ ABI 3.3.3, which the units share
+like the object, lets the first of them initialize it. An `inline static` data
+member is such a variable. One of a class template is instantiated with its
+first use ([temp.inst]/3). A thread_local inline variable stays diagnosed.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import constinit, floating_constants
@@ -34,19 +39,9 @@ def owns(parser, dtype, storage, inline, constexpr):
     return inline and not (storage is not None and storage.value == "static" or parser.scope.internal_linkage)
 
 
-def _holds_pointers(dtype):
-    while array_type(dtype):
-        dtype = unqualified(dtype.element)
-    return pointer_type(dtype)
-
-
 def define_variable(parser, name, dtype, storage, *, inline, constexpr):
-    """Declare `name` from the initializer ahead. Nothing is emitted before a use of it."""
+    """Declare `name` from the initializer ahead, up to the end of the declaration or a comma."""
     coord = name.coord
-    if not constexpr and not const_qualified(dtype):
-        _gap("an inline variable that code can modify needs coalesced writable data, which is not implemented", coord)
-    if inline and _holds_pointers(dtype) and not parser.scope.internal_linkage:
-        _gap("an inline variable that is a pointer or an array of pointers is not implemented", coord)
     if storage is not None and storage.value == "extern" or parser.language_linkage is not None:
         _gap("an inline or constexpr variable with a linkage specification is not implemented", coord)
     if constexpr:
@@ -57,46 +52,86 @@ def define_variable(parser, name, dtype, storage, *, inline, constexpr):
     if symbol is not fresh:
         _gap("an inline or constexpr definition of a variable declared before is not implemented", coord)
     symbol.object_declaration, symbol.constant_node = None, None
+    if not constexpr:
+        return initialize(parser, symbol, coord, ("=", "{", "("))
     constinit.claim(parser)  # Such a variable always has a constant initializer.
-    initializer, proof = _initializer(parser, symbol, dtype, constexpr, coord)
-    symbol.initialization_complete = True
-    if constexpr and proof is not None:
+    initializer, proof = _initializer(parser, symbol, dtype, coord)
+    symbol.initialization_complete = symbol.constexpr_object = True
+    if proof is not None:
         symbol.constexpr_variable = symbol.value_only_constant = True
-        symbol.constexpr_object, symbol.constant_fact = True, proof
-    else:
-        symbol.constexpr_object, symbol.inline_object = constexpr, initializer
-
-
-def _initializer(parser, symbol, dtype, constexpr, coord):
-    from pcc.frontends.cpp.block_constexpr import constant_array
-    from pcc.frontends.cpp.class_arrays import static_construction
-    from pcc.frontends.cpp.objects import check_static_array, define
-    constructed = array_type(dtype) and (constexpr or static_construction(dtype, coord))
-    if is_class_type(dtype) or constructed:
-        try:
-            return (constant_array(parser, symbol) if constructed else constant_object(parser, symbol, dtype)), None
-        except CppDiagnostic as error:
-            if constexpr or _gap_in(error):
-                raise
-            _gap("an inline variable whose initializer is not a constant is not implemented (" + error.message + ")",
-                 error.coord)
-    has_initializer, dynamic = parser._peek().value in ("=", "{"), len(parser.dynamic_initializers)
-    if constexpr and not has_initializer:
-        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
-    if array_type(dtype):
-        check_static_array(parser, dtype, has_initializer, coord)
-    else:
-        parser._check_object_type(dtype, coord)
-    initializer, symbol.dtype, proof = define(parser, symbol.c_name, dtype, has_initializer, constexpr, coord)
-    if len(parser.dynamic_initializers) != dynamic:
-        _gap("an inline variable whose initializer is not a constant is not implemented", coord)
-    if constexpr and proof is not None and proof.status == POINTER:
-        symbol.evaluated_value = proof  # The object keeps its initializer; a constant expression reads this.
-    if proof is not None and proof.status not in (KNOWN, floating_constants.FLOATING):
-        proof = None
-    if proof is not None and not constexpr and symbol.dtype != unqualified(symbol.dtype):
         symbol.constant_fact = proof
-    return initializer, proof
+    else:
+        symbol.inline_object = initializer
+    if parser._peek().value != ",":
+        parser._expect(";")
+
+
+def _initializer(parser, symbol, dtype, coord):
+    from pcc.frontends.cpp.block_constexpr import constant_array
+    from pcc.frontends.cpp.objects import define
+    if is_class_type(dtype) or array_type(dtype):
+        return (constant_array(parser, symbol) if array_type(dtype) else constant_object(parser, symbol, dtype)), None
+    dynamic = len(parser.dynamic_initializers)
+    if parser._peek().value not in ("=", "{", "("):
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
+    parser._check_object_type(dtype, coord)
+    initializer, symbol.dtype, proof = define(parser, symbol.c_name, dtype, True, True, coord)
+    if len(parser.dynamic_initializers) != dynamic:
+        _gap("a constexpr variable whose initializer is not a constant is not implemented", coord)
+    if proof is not None and proof.status == POINTER:
+        symbol.evaluated_value = proof  # The object keeps its initializer; a constant expression reads this.
+    return initializer, None if proof is not None and proof.status not in (KNOWN, floating_constants.FLOATING) else proof
+
+
+def initialize(parser, symbol, coord, starts):
+    """Give the inline variable `symbol`, which is not constexpr, the initializer that one of `starts` begins.
+
+    The end of the declaration is read, or a comma is ahead.
+    """
+    from pcc.frontends.cpp.class_arrays import static_construction
+    from pcc.frontends.cpp.classes import require_complete
+    from pcc.frontends.cpp.objects import check_static_array, construct_static, define
+    dtype, proof, before = symbol.dtype, None, len(parser.dynamic_initializers)
+    symbol.constinit = constinit.claim(parser) is not None or symbol.constinit
+    has_initializer = parser._peek().value in starts
+    if is_class_type(dtype):
+        require_complete(dtype, coord)
+    constructed = static_construction(dtype, coord)
+    if constructed:
+        initializer = construct_static(parser, symbol, dtype)
+    else:
+        if array_type(dtype):
+            check_static_array(parser, dtype, has_initializer, coord)
+        elif not is_class_type(dtype):
+            parser._check_object_type(dtype, coord)
+        initializer, symbol.dtype, proof = define(parser, symbol.c_name, dtype, has_initializer, False, coord)
+    if parser._peek().value != "," and not (constructed and _last(parser).value == ";"):
+        parser._expect(";")
+    statements = parser.dynamic_initializers[before:]
+    del parser.dynamic_initializers[before:]
+    constinit.require_constant(symbol, bool(statements), coord)
+    symbol.initialization_complete = True
+    if proof is not None and proof.status in (KNOWN, floating_constants.FLOATING) and const_qualified(symbol.dtype):
+        symbol.constant_fact = proof
+    if statements:
+        _initialize_once(parser, symbol, initializer, statements, coord)
+    else:
+        symbol.inline_object = c_ast.InitList([], coord) if initializer is None else initializer
+
+
+def _last(parser):
+    return parser.cursor.tokens[parser.cursor.position - 1]
+
+
+def _initialize_once(parser, symbol, initializer, statements, coord):
+    """Define an object that code initializes before main, in the first unit that gets there."""
+    from pcc.frontends.cpp.local_static_objects import shared_once
+    from pcc.frontends.cpp.objects import mutable
+    from pcc.frontends.cpp.static_data_members import emit_object
+    emit_object(parser, symbol, c_ast.InitList([], coord) if initializer is None else initializer,
+                mutable(symbol.dtype), coord)
+    parser.dynamic_initializers += (
+        statements if symbol.internal_linkage else [shared_once(parser, symbol, statements, coord)])
 
 
 def define_member(parser, symbol, dtype, inline, coord):
@@ -171,7 +206,8 @@ def _modeled_object(parser, dtype, coord):
     if copied and parser._peek().value != "{":
         from pcc.frontends.cpp.constructors import parse_constructor_argument
         from pcc.frontends.cpp.retained_templates import _named_type
-        if _named_type(parser, parser.cursor.position) is None:
+        named = _named_type(parser, parser.cursor.position)
+        if named is None or named.kind not in ("type", "class-template"):
             # [dcl.init]/17.6.3: a converting constructor takes the value.
             return _constructed(parser, dtype, [parse_constructor_argument(parser)], coord, listed=False, copied=True)
         if unqualified(parser._type(check_lowering=False)) is not owner:

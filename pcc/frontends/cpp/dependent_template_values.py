@@ -9,7 +9,7 @@ from pcc.frontends.cpp.classes import require_complete
 from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.templates import IntegralArgument, Pattern, ValueParameter, dependent, substitute
+from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, Pattern, ValueParameter, dependent, substitute
 
 
 def unsupported(coord, message):
@@ -45,7 +45,7 @@ def parse_member(parser, origin, coord):
         unsupported(coord, "dependent template-id requires a qualified value name")
     member = parser._identifier()
     if not any(isinstance(arg, ValueParameter) or dependent(arg)
-               for arg in arguments if not isinstance(arg, IntegralArgument)):
+               for arg in arguments if not isinstance(arg, VALUE_ARGUMENTS)):
         # Nondependent lookup still happens at the definition point.
         owner = specialization(parser, origin, arguments, coord)
         symbol = select_static_member(owner, member.value, parser.scope, member.coord)
@@ -81,7 +81,7 @@ def replay_member(parser, value, bindings, coord):
     origin, arguments, name, scope = value
     arguments = substitute_arguments(parser, arguments, bindings)
     if any(isinstance(arg, ValueParameter) or dependent(arg)
-           for arg in arguments if not isinstance(arg, IntegralArgument)):
+           for arg in arguments if not isinstance(arg, VALUE_ARGUMENTS)):
         unsupported(coord, "qualified value arguments remain dependent")
     owner = specialization(parser, origin, arguments, coord)
     symbol = select_static_member(owner, name, scope, coord)

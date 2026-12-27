@@ -39,9 +39,16 @@
 extern "C" {
 off_t lseek(int, off_t, int);
 int access(const char *, int);
+[[noreturn]] void _exit(int);
+unsigned int alarm(unsigned int);
+int chdir(const char *);
 int close(int);
 int dup(int);
 int dup2(int, int);
+int execv(const char *, char *const *);
+int execve(const char *, char *const *, char *const *);
+int execvp(const char *, char *const *);
+pid_t fork();
 int fsync(int);
 int ftruncate(int, off_t);
 char *getcwd(char *, size_t);
@@ -58,6 +65,11 @@ ssize_t read(int, void *, size_t);
 ssize_t readlink(const char *, char *, size_t);
 int rmdir(const char *);
 unsigned int sleep(unsigned int);
+#if defined(__APPLE__)
+int syscall(int, ...);
+#else
+long syscall(long, ...);
+#endif
 long sysconf(int);
 int unlink(const char *);
 int usleep(unsigned int);

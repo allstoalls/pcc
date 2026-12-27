@@ -19,9 +19,24 @@
 
 namespace std {
 
-// [readable.traits], [incrementable.traits]
-template<class T> using iter_value_t = typename iterator_traits<remove_cv_t<remove_reference_t<T>>>::value_type;
-template<class T> using iter_difference_t = typename iterator_traits<remove_cv_t<remove_reference_t<T>>>::difference_type;
+// [incrementable.traits], [readable.traits]: the types of iterator_traits, or the member types of
+// a class that has too few of them for iterator_traits. Other types have none.
+template<class I, class = void> struct __own_value {};
+template<class I> struct __own_value<I, void_t<typename I::value_type>> { typedef typename I::value_type type; };
+template<class I, class = void> struct __iterator_value : __own_value<I> {};
+template<class I> struct __iterator_value<I, void_t<typename iterator_traits<I>::value_type>> {
+    typedef typename iterator_traits<I>::value_type type;
+};
+template<class I, class = void> struct __own_difference {};
+template<class I> struct __own_difference<I, void_t<typename I::difference_type>> {
+    typedef typename I::difference_type type;
+};
+template<class I, class = void> struct __iterator_difference : __own_difference<I> {};
+template<class I> struct __iterator_difference<I, void_t<typename iterator_traits<I>::difference_type>> {
+    typedef typename iterator_traits<I>::difference_type type;
+};
+template<class T> using iter_value_t = typename __iterator_value<remove_cv_t<remove_reference_t<T>>>::type;
+template<class T> using iter_difference_t = typename __iterator_difference<remove_cv_t<remove_reference_t<T>>>::type;
 template<class T> using iter_reference_t = decltype(*std::declval<T &>());
 
 namespace ranges {

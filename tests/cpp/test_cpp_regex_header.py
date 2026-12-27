@@ -209,7 +209,7 @@ INVALID = (
     '#include <regex>\nvoid f(const std::regex&r){std::smatch m;std::regex_match(std::string("a"),m,r);}',
 )
 GAPS = (
-    ('#include <regex>\nvoid f(){std::regex r("a",std::regex::extended);}', 'cpp.undeclared'),
+    ('#include <regex>\nvoid f(){std::regex r("a",std::regex::extended);}', 'cpp.no-member'),
     ('#include <regex>\nvoid f(const std::regex&r){r.getloc();}', 'cpp.no-member'),
 )
 

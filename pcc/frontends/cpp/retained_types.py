@@ -233,14 +233,14 @@ class RetainedArgument(_Retained):
 
     def value(self, arguments, dtype):
         """The argument for a parameter of type `dtype`."""
-        from pcc.frontends.cpp.templates import convert_integral_argument
+        from pcc.frontends.cpp.function_arguments import converted_argument
 
         def parse(parser):
             parser.constant_manifest = 1
             from pcc.frontends.cpp.lowered_unit import constant_argument
             expression = constant_argument(parser, parser._expression, self.coord)
             parser._require_value(expression)
-            return convert_integral_argument(expression, dtype, parser.types, self.coord)
+            return converted_argument(expression, dtype, parser.types, self.coord)
         value = self._parse(arguments, parse)
         return self if value is None else value
 

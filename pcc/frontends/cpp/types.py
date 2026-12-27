@@ -430,8 +430,8 @@ def _mangle_class(dtype, substitutions):
     template_origin = getattr(dtype, "template_origin", None)
     template_prefix = ("class-template-prefix", template_origin)
     def encode_arguments():
-        from pcc.frontends.cpp.templates import IntegralArgument, mangle_argument
-        encoded = [mangle_argument(arg, substitutions) if isinstance(arg, IntegralArgument)
+        from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, mangle_argument
+        encoded = [mangle_argument(arg, substitutions) if isinstance(arg, VALUE_ARGUMENTS)
                    else _mangle_type(arg, substitutions) for arg in dtype.template_arguments]
         pattern = template_origin.dtype
         if getattr(pattern, "variadic", False):

@@ -97,7 +97,7 @@ INVALID = (
     '#include <fcntl.h>\nint f(){return open(3,O_RDONLY);}',
 )
 GAPS = (
-    ('#include <unistd.h>\nint f(){return fork();}', 'cpp.undeclared'),
+    ('#include <unistd.h>\nint f(){return vfork();}', 'cpp.undeclared'),
     ('#include <fcntl.h>\nstruct flock l;', 'cpp.incomplete-class'),
 )
 

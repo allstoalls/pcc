@@ -1,0 +1,85 @@
+/* PCC-owned C++20 <semaphore> ([thread.sema]).
+ *
+ * The count is an atomic object. A thread that finds it zero waits for a
+ * condition variable, and a release looks for waiting threads after it has
+ * raised the count, so no wakeup is lost.
+ */
+#ifndef PCC_OWNED_CPP_SEMAPHORE
+#define PCC_OWNED_CPP_SEMAPHORE
+
+#pragma GCC system_header
+
+#if __cplusplus >= 202002L
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <mutex>
+#include <version>
+
+namespace std {
+
+template<ptrdiff_t _Most = __PTRDIFF_MAX__> class counting_semaphore {
+  static_assert(_Most >= 0, "the greatest count of a semaphore is not negative");
+
+ public:
+  static constexpr ptrdiff_t max() noexcept { return _Most; }
+
+  constexpr explicit counting_semaphore(ptrdiff_t __count) : __free(__count), __waiting(0) {}
+  counting_semaphore(const counting_semaphore &) = delete;
+  counting_semaphore &operator=(const counting_semaphore &) = delete;
+
+  void release(ptrdiff_t __update = 1) {
+    __free.fetch_add(__update);
+    if (!__waiting.load())
+      return;
+    { lock_guard<mutex> __held(__guard); }  // A thread between its last look at the count and its wait holds it.
+    if (__update == 1)
+      __raised.notify_one();
+    else
+      __raised.notify_all();
+  }
+  void acquire() {
+    if (try_acquire())
+      return;
+    unique_lock<mutex> __held(__guard);
+    __waiting.fetch_add(1);
+    while (!try_acquire())
+      __raised.wait(__held);
+    __waiting.fetch_sub(1);
+  }
+  bool try_acquire() noexcept {
+    ptrdiff_t __now = __free.load();
+    while (__now > 0)
+      if (__free.compare_exchange_weak(__now, __now - 1))
+        return true;
+    return false;
+  }
+  template<class _Rep, class _Period> bool try_acquire_for(const chrono::duration<_Rep, _Period> &__time) {
+    return try_acquire_until(chrono::steady_clock::now() + chrono::ceil<chrono::steady_clock::duration>(__time));
+  }
+  template<class _Clock, class _Duration>
+  bool try_acquire_until(const chrono::time_point<_Clock, _Duration> &__end) {
+    if (try_acquire())
+      return true;
+    unique_lock<mutex> __held(__guard);
+    __waiting.fetch_add(1);
+    bool __taken = try_acquire();
+    while (!__taken && __raised.wait_until(__held, __end) == cv_status::no_timeout)
+      __taken = try_acquire();
+    __taken = __taken || try_acquire();
+    __waiting.fetch_sub(1);
+    return __taken;
+  }
+
+ private:
+  atomic<ptrdiff_t> __free, __waiting;
+  mutex __guard;
+  condition_variable __raised;
+};
+
+using binary_semaphore = counting_semaphore<1>;
+
+}
+#endif
+#endif

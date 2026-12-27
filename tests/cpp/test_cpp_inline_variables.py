@@ -15,6 +15,44 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = {
+    'shared-objects': (r'''
+int start();
+struct Registry {
+    Registry() : size(0) { ++made(); }
+    int size;
+    static int &made() { static int n; return n; }
+    static inline Registry *last = nullptr;
+    static inline int added = start();
+};
+inline Registry registry;
+inline int counter = 5;
+inline int *link = &counter;
+int runs = 0;
+int start() { return ++runs * 100; }
+void add(int n);
+Registry *registry_there(); int *counter_there();
+int before = registry.size;
+int cpp_test_entry() {
+    add(2); add(3); counter += 10;
+    int same = (registry_there() == &registry) + 2 * (counter_there() == &counter) + 4 * (Registry::last == &registry) + 8 * (*link == counter);
+    return same * 100000 + Registry::made() * 10000 + runs * 1000 + Registry::added + registry.size + counter;
+}
+''', r'''
+int start();
+struct Registry {
+    Registry() : size(0) { ++made(); }
+    int size;
+    static int &made() { static int n; return n; }
+    static inline Registry *last = nullptr;
+    static inline int added = start();
+};
+inline Registry registry;
+inline int counter = 5;
+inline int *link = &counter;
+void add(int n) { registry.size += n; counter += n; Registry::added += n; Registry::last = &registry; }
+Registry *registry_there() { return &registry; }
+int *counter_there() { return &counter; }
+'''),
     'units': (r'''
 extern "C" int printf(const char *, ...);
 struct Point { int x, y; constexpr Point(int a, int b) : x(a), y(b) {} int sum() const { return x + y; } };
@@ -95,7 +133,7 @@ int cpp_test_entry() {
 }
 ''',
 }
-EXPECTED = {'units': 31143, 'forms': 1735703, 'empty-classes': 41121}
+EXPECTED = {'units': 31143, 'forms': 1735703, 'empty-classes': 41121, 'shared-objects': 1511130}
 ADMITTED = (
     'struct P { int a, b; }; constexpr P p = {1, 2}; static_assert(p.a == 1);',
     'inline constexpr int k = 3; const int *p = &k;',
@@ -113,10 +151,8 @@ INVALID = (
     ('struct S { explicit S() = default; }; void f(S); void g() { f({}); }', 'cpp.explicit-copy-list'),
 )
 GAPS = (
-    ('inline int k = 3; int f() { return k; }', 'cpp.unsupported.inline-variables'),
-    ('inline constexpr const char *s = "ab"; int f() { return s[1]; }', 'cpp.unsupported.inline-variables'),
-    ('int g(); inline const int k = g(); int f() { return k; }', 'cpp.unsupported.inline-variables'),
-    ('struct S { int v; S(int n) : v(n) {} }; inline const S s(3); int f() { return s.v; }', 'cpp.unsupported.inline-variables'),
+    ('inline thread_local int k = 3; int f() { return k; }', 'cpp.unsupported.thread-local-objects'),
+    ('struct S { static inline thread_local int k = 3; }; int f() { return S::k; }', 'cpp.unsupported.static-data-members'),
     ('extern const int k; inline const int k = 3; int f() { return k; }', 'cpp.unsupported.inline-variables'),
 )
 

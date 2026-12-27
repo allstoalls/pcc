@@ -14,8 +14,8 @@ from pcc.backend.self_backend_target_match import (
 from pcc.frontends.cpp.bit_fields import promoted
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, array_type, contains_function, is_enum_type,
-    pointer_type, unqualified,
+    ConstType, PointerType, ReferenceType, array_type, contains_function,
+    is_enum_type, pointer_type, unqualified,
 )
 
 BUILTINS = frozenset(('__builtin_va_start', '__builtin_va_arg',
@@ -141,6 +141,8 @@ def _last_parameter(parser, expression, coord):
     # prohibition on array/function declaration spelling. An array parameter
     # adjusted to an object pointer retains that type under default promotions.
     plain = unqualified(last.dtype)
+    if isinstance(plain, ReferenceType):
+        raise CppDiagnostic('cpp.invalid-va-start', 'va_start final parameter cannot be a reference', coord)
     if (is_enum_type(plain) and not plain.scoped or plain in ('float', '__fp16', 'nullptr')
             or parser.types.integral(plain) and parser.types.promote(plain) != plain):
         raise CppDiagnostic('cpp.invalid-va-start', 'va_start final parameter must retain its default-promoted type', coord)

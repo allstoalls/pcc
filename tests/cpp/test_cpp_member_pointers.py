@@ -126,7 +126,7 @@ INVALID = (
     ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = 1; return 0; }', 'cpp.invalid-conversion'),
     ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = &P::f; void *p = (void *)m; return 0; }', 'cpp.invalid-conversion'),
     ('struct P { int f() { return 0; } }; int main() { int (P::*const m)() = &P::f; m = &P::f; return 0; }', 'cpp.const-assignment'),
-    ('struct P { P() {} }; int main() { auto m = &P::P; return 0; }', 'cpp.undeclared'),
+    ('struct P { P() {} }; int main() { auto m = &P::P; return 0; }', 'cpp.no-member'),
     ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return (p. *m)(); }', 'cpp.unsupported.pointers'),
     ('int (int::*m)(); int main() { return 0; }', 'cpp.unsupported.syntax'),
     ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; m++; return 0; }', 'cpp.invalid-operands'),

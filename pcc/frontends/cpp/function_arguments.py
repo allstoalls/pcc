@@ -8,9 +8,8 @@ of that pointer type. A call through it names its function directly.
 The converted constant expression admits only the function-to-pointer
 conversion, the selection of an overload and the conversion of nullptr. The
 tokens of the template are kept (retained_templates.py), so its parameter type
-can depend on earlier parameters. Function templates and static variable
-templates have such parameters. A class template can have a constant one whose
-type depends on earlier parameters; those of aliases and members do not.
+can depend on earlier parameters. Class and function templates and static variable
+templates have such parameters; those of aliases and members do not.
 A parameter of object pointer type takes only a null pointer.
 """
 from pcc.frontends.c.ast import c_ast
@@ -117,6 +116,14 @@ def convert(expression, dtype, coord):
     from pcc.frontends.cpp.deleted_functions import require_usable
     require_usable(selected, coord)
     return FunctionArgument(target, selected.c_name, selected)
+
+
+def converted_argument(expression, dtype, types, coord):
+    """The template argument of the nondependent type `dtype`."""
+    from pcc.frontends.cpp.templates import convert_integral_argument
+    if isinstance(unqualified(dtype), PointerType):
+        return convert(expression, dtype, coord)
+    return convert_integral_argument(expression, dtype, types, coord)
 
 
 def _has_type(function, dtype):

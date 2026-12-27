@@ -94,8 +94,8 @@ INVALID_CLASS_ENUM_CASES = (
     ("member-using-at-namespace-scope", "struct S{enum E{A};};using S::E;", "cpp.using-class-member"),
     ("enumerator-using-at-namespace-scope", "struct S{enum E{A};};using S::A;", "cpp.using-class-member"),
     ("member-using-at-block-scope", "struct S{enum E{A};};int f(){using S::E;return 0;}", "cpp.using-class-member"),
-    ("class-qualified-miss-does-not-find-outer-enumerator", "enum E{A};struct S{};int f(){return S::A;}", "cpp.undeclared"),
-    ("scoped-member-enumerator-not-in-class-scope", "struct S{enum class E{A};};int f(){return S::A;}", "cpp.undeclared"),
+    ("class-qualified-miss-does-not-find-outer-enumerator", "enum E{A};struct S{};int f(){return S::A;}", "cpp.no-member"),
+    ("scoped-member-enumerator-not-in-class-scope", "struct S{enum class E{A};};int f(){return S::A;}", "cpp.no-member"),
     ("incomplete-class-qualifier", "struct S;int f(){return S::A;}", "cpp.incomplete-class"),
 )
 

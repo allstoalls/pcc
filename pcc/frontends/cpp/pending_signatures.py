@@ -68,6 +68,8 @@ def require_definitions(definition):
             if awaited is None:
                 raise CppDiagnostic("cpp.unsupported.class-value-abi",
                                     "class by-value function ABI/lifetime is not implemented", symbol.coord)
+            if getattr(awaited, "layout_state", None) == "failed":
+                continue  # [temp.inst]/2: a use of the function in a specialization reports it.
             raise CppDiagnostic("cpp.incomplete-class", "'" + awaited.name + "' in the signature of a function that "
                                 "its class defines is incomplete", symbol.coord)
     definition.awaiting_definitions = []

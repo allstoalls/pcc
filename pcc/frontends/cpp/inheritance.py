@@ -72,7 +72,7 @@ def converted_chain(dtype):
     dtype = unqualified(dtype)
     if getattr(dtype, "layout_state", None) == "incomplete":
         pattern = dtype.layout_pattern
-        if pattern.bases or pattern.retained_body and pattern.retained_body[0].value == ":":
+        if pattern.bases or pattern.retained_body and pattern.retained_body[0].value in (":", "final"):
             dtype.complete_layout(None)
     return base_chain(dtype)
 

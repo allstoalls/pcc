@@ -70,7 +70,7 @@ def test_literal_bytes_are_spelled_exactly():
     ('const char*s="\\q";', 'cpp.unsupported.string-literals'),
     ('const char16_t*s=u"text";', 'cpp.unsupported.string-literals'),
     ('const char32_t*s=U"text";', 'cpp.unsupported.string-literals'),
-    ('const char*s=R"(text)";', 'cpp.unsupported.string-literals'),
+    ('const char16_t*s=uR"(text)";', 'cpp.unsupported.string-literals'),
     ('const char*s="\\x100";', 'cpp.invalid-string-literal'),
     ('const char*s="\\777";', 'cpp.invalid-string-literal'),
     ('const char*s="\\u12";', 'cpp.invalid-string-literal'),

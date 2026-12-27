@@ -117,7 +117,7 @@ class FunctionTemplateTests(unittest.TestCase):
         self.assertIn("_Z2idIiET_S0_", self.bodies(ast))
 
     def test_missing_selected_definition_is_explicit(self):
-        self.diagnostic("template<class T> T id(T); int run(){return id(4);}",
+        self.diagnostic("template<class T> void id(T); void run(){id(4);}",
                         "cpp.template-definition")
 
     def test_self_recursion_uses_cached_signature_not_recursive_instantiation(self):

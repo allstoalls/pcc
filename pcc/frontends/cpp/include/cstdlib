@@ -34,6 +34,12 @@ int system(const char*);
 void* aligned_alloc(size_t, size_t);
 #ifndef _WIN32
 int posix_memalign(void**, size_t, size_t);
+int setenv(const char*, const char*, int);
+int unsetenv(const char*);
+int putenv(char*);
+int mkstemp(char*);
+char* mkdtemp(char*);
+char* realpath(const char*, char*);
 #endif
 void* calloc(size_t, size_t);
 void free(void*) noexcept;

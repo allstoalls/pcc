@@ -12,6 +12,7 @@
 #include <__pcc_algorithm_base.h>
 #include <__pcc_allocator.h>
 #include <__pcc_allocator_traits.h>
+#include <__pcc_reference_wrapper.h>
 #ifndef __PCC_CXX_NO_EXTERNAL_ODR // Its classes need inline functions with one definition for all units.
 #include <__pcc_shared_ptr.h>
 #endif

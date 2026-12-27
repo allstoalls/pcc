@@ -94,7 +94,7 @@ VALID = (
 INVALID = (
     ('template<class T=int,int N> struct S;', 'cpp.invalid-template-default-order'),
     ('template<int N=3,class T> struct S;', 'cpp.invalid-template-default-order'),
-    ('template<class T,int N=T::missing> struct S{int v[N];}; struct E{}; S<E> s;', 'cpp.undeclared'),
+    ('template<class T,int N=T::missing> struct S{int v[N];}; struct E{}; S<E> s;', 'cpp.no-member'),
     ('int n; template<class T,int N=sizeof(T)+n> struct S{}; S<int> s;', 'cpp.nonconstant-template-argument'),
     ('template<class T,T v=> struct S;', 'cpp.invalid-template-default'),
 )

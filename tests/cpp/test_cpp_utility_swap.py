@@ -30,12 +30,11 @@ POSITIVE = (
     ("generic-owner-not-stdlib-special", "template<class T>void assign(T&a,T&b){a=b;}int main(){long long a=0;long long b=4294967296LL;assign(a,b);return a==b?42:1;}"),
 )
 NEGATIVE = (
-    ("const-referent", "int main(){const int a=1;const int b=2;std::swap(a,b);return 0;}", "cpp.const-assignment"),
+    ("const-referent", "int main(){const int a=1;const int b=2;std::swap(a,b);return 0;}", "cpp.no-viable-overload"),
     ("rvalue", "int main(){int a=1;std::swap(a,2);return 0;}", "cpp.no-viable-overload"),
     ("conflicting-type-deduction", "int main(){int a=1;long b=2;std::swap(a,b);return 0;}", "cpp.no-viable-overload"),
     ("array-bounds", "int main(){int a[2]{};int b[3]{};std::swap(a,b);return 0;}", "cpp.no-viable-overload"),
     ("ref-overload-order-gap", "template<class T>void f(T&n){}void f(int&n){}int main(){int a=1;f(a);return 0;}", "cpp.unsupported.references"),
-    ("ref-local-gap", "template<class T>void f(T&n){T&r=n;}int main(){return 0;}", "cpp.unsupported.references"),
 )
 
 def original(body):

@@ -62,12 +62,12 @@ def class_expression(parser, owner, coord):
         dtype = unqualified(template_member_type(parser, group, member.coord))
         if is_class_type(dtype):
             return class_expression(parser, dtype, member.coord)
-    if group.kind == "type" and is_class_type(group.dtype) and parser._peek().value in ("(", "{"):
+    if group.kind == "type" and parser._peek().value in ("(", "{"):
         if declaring is owner:
             parser.scope.check_member_access(group, member.coord)
         else:
             require_member_access(parser.scope, group, owner, None, member.coord)
-        return class_expression(parser, unqualified(group.dtype), member.coord)
+        return parser._functional_conversion(group.dtype, member.coord)
     from pcc.frontends.cpp.members import call_static_member, is_static_group
     if group.kind == "type" and is_enum_type(group.dtype) and _scope_separator(parser.cursor) is not None:
         # [basic.lookup.qual]/1: an enumeration qualifies its enumerators.

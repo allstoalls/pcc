@@ -256,7 +256,7 @@ Two declarations are the same if their tokens agree after each parameter is
 replaced by its position. Nothing is deduced from such a type. The symbol of
 an external function encodes the expression as the Itanium C++ ABI does
 (`expression_abi.py`). The [symbol tests](../tests/cpp/test_cpp_template_expression_symbols.py)
-compare 37 forms with the names of a C++17 reference. An expression without an
+compare 52 forms with the names of a C++17 reference. An expression without an
 encoding is diagnosed. An internal function gets a private name.
 
 The same holds for `V<T, N / 2>`, an expression inside the template-id of a
@@ -282,6 +282,8 @@ declaration of another function template that has defaults must be its definitio
 The default argument of a function parameter is bound when a call of the
 specialization uses it, in the scope of its declaration. The parameters that
 it covers take no part in deduction ([definition tests](../tests/cpp/test_cpp_function_template_definitions.py)).
+A function template can end in `...`, also after a reference parameter
+([tests](../tests/cpp/test_cpp_decltype_and_ellipsis_forms.py)).
 
 A one-dimensional array parameter of such a template may have a bound, as in
 `int a[2]`, `T a[2]` or `T a[N]`. Another bound that depends on a template
@@ -359,9 +361,10 @@ copyable, and one without a usable default constructor is not trivial
 `std::common_type` follows the type of a conditional expression and a program's
 specializations ([tests](../tests/cpp/test_cpp_common_type.py)). `<type_traits>`
 lacks
-`aligned_storage`, the swappable traits, the member pointer categories and
-`has_virtual_destructor`. `invoke_result` and `is_invocable` know no pointers to data members, and the type of
-a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noexcept`.
+`aligned_storage`, the member pointer categories and `has_virtual_destructor`. The swappable traits
+find a `swap` as an unqualified call does ([tests](../tests/cpp/test_cpp_array_and_swap_traits.py)). `invoke_result` and `is_invocable` know no pointers to data members, and the type of
+a function does not say whether it is `noexcept`. `<utility>` lacks `move_if_noexcept`,
+and has `std::cmp_less`, `std::in_range` and the other integer comparisons of C++20.
 
 ### Class templates and member templates bound per specialization
 
@@ -399,7 +402,9 @@ something uses it, so an error in an unused member is not reported. A member tha
 is used and has no definition is an external reference, because another unit can
 instantiate it explicitly. `alignas` applies to data members and to the class, also
 in a partial specialization, and `decltype(...)` can name a base class ([forms](../tests/cpp/test_cpp_class_template_forms.py),
-[bodies](../tests/cpp/test_cpp_specialization_bodies.py)).
+[bodies](../tests/cpp/test_cpp_specialization_bodies.py)). The default argument of a member function
+and the definition of a member class are also bound for a use only, so they can be invalid for some
+template arguments ([tests](../tests/cpp/test_cpp_lazy_member_instantiation.py)).
 
 Members can be defined after the class (`outside_members.py`): functions, constructors,
 destructors, conversion functions, member templates and static data members, also those
@@ -460,7 +465,8 @@ Unnamed packs such as the one in C++17 `std::void_t` still check each supplied a
 A class partial specialization can have several packs, as in `struct S<R(A...)>`,
 `struct S<R (C::*)(A...) const>` and `struct S<L<A...>, L<B...>>` (`partial_packs.py`).
 The arguments of a specialization tell which lengths are possible, and each becomes an
-ordinary partial specialization. Between two that match, a parameter that is no pack is
+ordinary partial specialization, also in a member class template
+([tests](../tests/cpp/test_cpp_member_class_template_packs.py)). Between two that match, a parameter that is no pack is
 more specialized than an expansion ([temp.class.order]). `<utility>` builds
 `make_index_sequence` on these forms. Several bases `T...`
 are supported, and a member that is defined outside a class with a pack is diagnosed
@@ -696,7 +702,7 @@ initializes all those of the unit, in the order of their definitions: a use call
 the Itanium C++ ABI, which gives the address. Destructors run at the end of the thread, and those
 of the main thread before static objects are destroyed. An object whose class has a constructor or
 a destructor has the wrapper always, unless it is `constinit`. Units access every other external
-one directly, so code cannot initialize it. That case, inline variables, arrays of classes, data
+one directly, so code cannot initialize it. That case, inline `thread_local` variables, arrays of classes, data
 members that need code, and all these objects on Windows are diagnosed.
 
 The [gradient mode program](../tests/cpp/fixtures/pytorch_grad_mode.cpp)
@@ -856,14 +862,17 @@ Those that C++20 makes `constexpr` are declared so. `<numeric>` has the C++17 op
 `std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
 
 In C++20, `<ranges>`, `<iterator>` and `<algorithm>` have the parts of
-`std::ranges` that need no concepts (`__pcc_ranges.h`, `__pcc_ranges_algorithm.h`,
+`std::ranges` that need no constraints (`__pcc_ranges.h`, `__pcc_ranges_algorithm.h`,
 [tests](../tests/cpp/test_cpp_ranges_header.py)): `begin`, `end`, `size`, `data`,
 `empty` and their variants, `iterator_t` and the related types,
 `enable_borrowed_range`, `dangling`, `borrowed_iterator_t`, `subrange`, `advance`,
 `distance`, `next`, `prev`, and the algorithms as function objects, with sentinels
 and projections. `<functional>` has `std::identity` and the comparisons of
 `std::ranges`. An overload takes part if the expressions that it evaluates are
-valid, so a type that only lacks an axiom of a concept is accepted. Views,
+valid, so a type that only lacks an axiom of a concept is accepted. The concepts of iterators and ranges, such
+as `std::input_iterator<I>`, are constants of type `bool` with the same names, because `requires` is not
+implemented ([tests](../tests/cpp/test_cpp_iterator_concept_constants.py)). `<version>` has the feature-test
+macros of parts that are complete. Views,
 adaptors, `sample`, `shuffle` and pointers to members as projections are missing.
 
 Aggregates may contain arrays of classes whose special members are trivial,
@@ -952,8 +961,8 @@ The conversions `T{}` and `T{x}` and the objects `T a{x};` and `T a = {x};`, als
 those with static storage and `static constexpr` members, take a pointer, an
 enumeration or an arithmetic type. An integer initializes an enumeration with a
 fixed underlying type directly, as in `std::byte{7}`, unless that narrows it
-([tests](../tests/cpp/test_cpp_scalar_list_initialization.py)). A `constexpr`
-local with an initializer in parentheses is diagnosed.
+([tests](../tests/cpp/test_cpp_scalar_list_initialization.py)). `decltype(x)` can be the type
+of such a conversion or qualify a member, as in `decltype(v)::value_type(3)`.
 
 Range-based `for` works for arrays, lists and classes with `begin` and `end`
 as members or as associated functions (`range_loops.py`). `auto` declares block
@@ -1041,10 +1050,12 @@ needs several bases. `std::tuple t(1, 2)` without template
 arguments, elements that are rvalue references and member pointers in `apply`
 are diagnosed ([tests](../tests/cpp/test_cpp_tuple_header.py)).
 
-A `constexpr` object at namespace scope can have class type, and an `inline` variable
-with a constant type is one object for all units (`inline_variables.py`). An `inline`
-variable that is not `const`, a pointer or an array of pointers is diagnosed
-([tests](../tests/cpp/test_cpp_inline_variables.py)).
+A `constexpr` object at namespace scope can have class type, and an `inline` variable is
+one object for all units (`inline_variables.py`, [tests](../tests/cpp/test_cpp_inline_variables.py)).
+Code can initialize it, change it and destroy it, also if it is a static data member of a class or of a
+class template ([tests](../tests/cpp/test_cpp_inline_objects.py)). The first unit that starts initializes the
+object, under a guard. Diagnosed are an `extern` declaration in front of the definition and
+`static inline auto` members.
 
 A class may have anonymous unions (`anonymous_unions.py`).
 Their members belong to the scope of the class. One of them can have a default member
@@ -1098,7 +1109,14 @@ functions, and the fences. They become atomic instructions on macOS arm64 and
 Linux x86-64. A member function is always sequentially consistent, which is at
 least as strong as the order the caller names. The conversion, assignment and arithmetic
 operators work, for pointers too ([tests](../tests/cpp/test_cpp_atomic_header.py)). Volatile atomics,
-`atomic_flag` and class types are diagnosed. `<array>` provides the parts that the comment at its top lists.
+`atomic_flag` and class types are diagnosed.
+
+`<array>` has the members of C++17, the comparisons, `get`, `swap`, the tuple interface and
+`std::to_array` of C++20, but no deduction guide ([tests](../tests/cpp/test_cpp_array_and_swap_traits.py)).
+`<bitset>` is complete, with its hash and stream operators ([tests](../tests/cpp/test_cpp_bitset_header.py)).
+A class template can take a function or a null pointer as an argument, as in `Pool<int, make>`
+([tests](../tests/cpp/test_cpp_function_class_arguments.py)). The address of an object as such an
+argument is diagnosed.
 
 `<functional>` has `std::function` (`__pcc_function.h`), `std::invoke`, `reference_wrapper`,
 `not_fn`, the function objects with their transparent forms, the searchers of `std::search`, and `std::hash`
@@ -1143,8 +1161,11 @@ The layouts of these containers and of `std::function` differ from those of
 other standard libraries, so they live in an inline namespace, as
 `std::shared_ptr` does.
 
-### `<deque>`, `<queue>` and `<stack>`
+### `<list>`, `<deque>`, `<queue>` and `<stack>`
 
+`std::list` has its operations of C++17, and `erase`, `erase_if` and the counts that the removals
+return in C++20. Its iterators stay valid until their element is erased, also when `splice` moves the
+element to another list ([tests](../tests/cpp/test_cpp_list_header.py)).
 `std::deque` keeps its elements in blocks, so a reference stays valid while elements
 are added at the ends. `queue`, `stack` and `priority_queue` adapt it or another container
 ([tests](../tests/cpp/test_cpp_deque_and_adapters.py)). Allocators other than `std::allocator` are
@@ -1198,10 +1219,12 @@ program that uses `std::shared_mutex` must link with the system's.
 
 `std::thread`, `std::this_thread` and `std::condition_variable` use the POSIX threads of the same
 targets ([tests](../tests/cpp/test_cpp_thread_and_system_headers.py)). `std::system_error` reports a thread
-that cannot start. `condition_variable_any`, `jthread` and `<future>` are not provided. `<csignal>`, `<signal.h>`, `<dirent.h>`, `<dlfcn.h>` and `<sys/time.h>` declare functions of
+that cannot start. `condition_variable_any`, `jthread` and `<future>` are not provided. In C++20,
+`<semaphore>` has both semaphores. `<csignal>`, `<signal.h>`, `<dirent.h>`, `<dlfcn.h>` and `<sys/time.h>` declare functions of
 the C library on macOS arm64 and 64-bit Linux, and so do `<fcntl.h>`, `<unistd.h>`, `<pthread.h>`, `<sched.h>`,
-`<sys/mman.h>` and `<execinfo.h>` ([tests](../tests/cpp/test_cpp_posix_headers.py)). Each has a selection: there is
-no `fork`, `struct flock` or attribute of a thread. `<cxxabi.h>` declares `abi::__cxa_demangle` alone, which pcc does
+`<sys/mman.h>`, `<sys/stat.h>`, `<sys/wait.h>`, `<sys/syscall.h>` and `<execinfo.h>`
+([tests](../tests/cpp/test_cpp_posix_headers.py)). Each has a selection: there is
+no `struct flock` or attribute of a thread. `<cxxabi.h>` declares `abi::__cxa_demangle` alone, which pcc does
 not define: a program that calls it has to link with a library that does.
 
 `<random>` has `random_device`, `seed_seq`, the linear congruential and Mersenne twister engines and the
@@ -1224,9 +1247,9 @@ constant evaluation of a vector are not implemented. On Windows a vector has no 
 iterators and no `bool` form ([tests](../tests/cpp/test_cpp_vector_header.py)).
 
 `<iterator>` has the tags, `iterator_traits`, `advance`, `distance`, `next`, `prev`,
-the reverse, move and insert iterators, and `begin`, `end`, their reverse and
+the reverse, move, insert and stream iterators, and `begin`, `end`, their reverse and
 constant forms, `size`, `ssize`, `empty` and `data` for arrays and containers.
-`iterator_traits` of a type that is no iterator is empty. Stream iterators are not provided
+`iterator_traits` of a type that is no iterator is empty
 ([iterator tests](../tests/cpp/test_cpp_iterator_header.py)).
 
 `<memory>` has `std::unique_ptr` for objects and arrays with any deleter, which
@@ -1243,12 +1266,13 @@ the pointer or allocator class and else use the default
 ([tests](../tests/cpp/test_cpp_allocator_traits.py)); `rebind_alloc` needs an
 allocator template whose first parameter is the element type.
 
-`std::complex` has its three specializations with the parts, assignment,
-addition, subtraction, comparison, `norm`, `conj`, `abs`, `arg`, `polar`, `exp`,
-`log`, `log10` and products with real scalars. The product and the quotient of two complex values are diagnosed. The
-class is incomplete on Windows, and `complex<long double>` on Linux arm64. The
-[library tests](../tests/cpp/test_cpp_library_values.py) compare these classes with
-another standard library.
+`std::complex` has its three specializations with the operators, the functions of [complex.value.ops]
+except `proj`, the transcendental functions and the stream operators. Products, quotients and
+functions of infinities, NaNs and signed zeros follow C11 Annex G. Finite results of a function can
+differ from another library in the last digit. The class is incomplete on Windows, and
+`complex<long double>` on Linux arm64. The [library tests](../tests/cpp/test_cpp_library_values.py) and the
+[function tests](../tests/cpp/test_cpp_complex_functions.py) compare these classes with another
+standard library.
 
 ### Class members and declarations used by C-style headers
 

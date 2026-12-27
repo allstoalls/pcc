@@ -1,5 +1,6 @@
 // C++20 [ranges.syn] as far as __pcc_ranges.h has it: the access functions,
-// the types of a range, borrowed ranges, dangling and subrange.
+// the types of a range, borrowed ranges, dangling and subrange; and the constants
+// that __pcc_iterator_concepts.h has in place of the concepts.
 #ifndef _PCC_CXX_RANGES
 #define _PCC_CXX_RANGES
 
@@ -7,6 +8,7 @@
 
 #if __cplusplus >= 202002L
 #include <__pcc_ranges.h>
+#include <__pcc_iterator_concepts.h>
 #include <compare>
 #include <initializer_list>
 #include <iterator>

@@ -118,12 +118,11 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
     deleted = ahead(parser)
     for _, dtype in params:
         if contains_function(dtype):
-            from pcc.frontends.cpp.function_pointers import pointer_to_function, require_class_operands
-            referent = unqualified(dtype.referent if isinstance(dtype, ReferenceType) else dtype)
-            signature = unqualified(referent.pointee) if pointer_to_function(referent) else referent
-            if not function_type(signature):
-                raise CppDiagnostic("cpp.unsupported.function-pointers",
-                                    "constructor callback parameters require a function pointer", name.coord)
+            from pcc.frontends.cpp.function_pointers import require_class_operands
+            signature = unqualified(dtype)
+            while not function_type(signature):  # Pointers, arrays and references can stand in front of it.
+                signature = unqualified(signature.referent if isinstance(signature, ReferenceType)
+                                        else signature.element if array_type(signature) else signature.pointee)
             require_class_operands(parser, (signature.result, *signature.parameters), name.coord)
         from pcc.frontends.cpp.empty_values import left_out
         if is_class_type(dtype) and not left_out(parser, dtype, name.coord):

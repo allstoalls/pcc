@@ -1,6 +1,6 @@
 // C++17 [meta]. The compiler answers the questions that no template can decide
 // (type_traits_queries.py). A use of the parts that are not provided is
-// diagnosed: aligned_storage and aligned_union, the swappable traits,
+// diagnosed: aligned_storage and aligned_union,
 // has_unique_object_representations, has_virtual_destructor and
 // is_literal_type. The traits for calls know no pointers to members.
 #ifndef _PCC_CXX_TYPE_TRAITS
@@ -467,4 +467,5 @@ template<class... B> inline constexpr bool disjunction_v = disjunction<B...>::va
 template<class B> inline constexpr bool negation_v = negation<B>::value;
 template<class T> inline constexpr bool is_standard_layout_v = __is_standard_layout(T);
 }
+#include <__pcc_swap.h>
 #endif

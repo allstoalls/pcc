@@ -60,7 +60,7 @@ def candidates(parser, group, arguments, coord, explicit=None, rvalue=False):
             if omitted and any(default is None for default in defaults[len(arguments):]):
                 continue
             try:
-                bindings = deduce(origin, [a.dtype for a in arguments], explicit, parser.types,
+                bindings = deduce(origin, [a.dtype for a in arguments[:len(origin.parameters)]], explicit, parser.types,
                                  unbound_is_nonviable=True, omitted_arguments=omitted, arrays=arrays,
                                  lvalues=lvalues if origin.bind_signature_type is not None else ())
             except SubstitutionFailure:

@@ -1,6 +1,5 @@
 // Bounded owned Linux <sys/stat.h> for C++17: the kernel's own LP64 record, the
-// mode bits and the calls that take a path or a descriptor. The function `stat`
-// is absent: this frontend does not let a function hide the class of its name.
+// mode bits and the calls that take a path or a descriptor.
 #ifndef _PCC_CXX_LINUX_SYS_STAT_H
 #define _PCC_CXX_LINUX_SYS_STAT_H
 #include <sys/types.h>
@@ -84,6 +83,7 @@ struct stat {
 #define S_ISREG(mode) (((mode) & S_IFMT) == S_IFREG)
 #define S_ISLNK(mode) (((mode) & S_IFMT) == S_IFLNK)
 #define S_ISSOCK(mode) (((mode) & S_IFMT) == S_IFSOCK)
+extern "C" int stat(const char*, struct stat*);
 extern "C" int lstat(const char*, struct stat*);
 extern "C" int fstat(int, struct stat*);
 extern "C" int chmod(const char*, mode_t);

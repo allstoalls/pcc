@@ -16,7 +16,7 @@ have expressions as arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
 from pcc.frontends.cpp.templates import (
-    ArrayBoundParameter, IntegralArgument, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type,
+    VALUE_ARGUMENTS, ArrayBoundParameter, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type,
     type_key,
 )
 from pcc.frontends.cpp.types import ArrayType, ConstType, FunctionType, PointerType, ReferenceType
@@ -29,7 +29,7 @@ def _shape(dtype, parameters, packed=()):
             if dtype is parameter:
                 return ('parameter', index, index in packed)
         return None
-    if type(dtype) is IntegralArgument:
+    if isinstance(dtype, VALUE_ARGUMENTS):
         return ('value', dtype)
     if getattr(dtype, 'cpp_retained_argument', False) or getattr(dtype, 'cpp_omitted_default', False):
         # Nothing is deduced from an expression, and it equals only itself.

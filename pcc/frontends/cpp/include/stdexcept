@@ -76,5 +76,6 @@ _PCC_ERROR_CLASS(underflow_error, runtime_error)
 [[noreturn]] inline void __pcc_throw_length_error(const char *__what) { throw length_error(__what); }
 [[noreturn]] inline void __pcc_throw_out_of_range(const char *__what) { throw out_of_range(__what); }
 [[noreturn]] inline void __pcc_throw_invalid_argument(const char *__what) { throw invalid_argument(__what); }
+[[noreturn]] inline void __pcc_throw_overflow_error(const char *__what) { throw overflow_error(__what); }
 }
 #endif

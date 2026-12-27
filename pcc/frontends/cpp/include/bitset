@@ -1,0 +1,236 @@
+// C++20 [bitset.syn]. The words are unsigned long long, and the bits past N are
+// always zero.
+#ifndef _PCC_CXX_BITSET
+#define _PCC_CXX_BITSET
+
+#pragma GCC system_header
+
+#include <__pcc_hash.h>
+#include <iosfwd>
+#include <string>
+
+namespace std {
+
+template<size_t N> class bitset {
+    using __word = unsigned long long;
+    static constexpr size_t __words = N == 0 ? 1 : (N + 63) / 64;
+    static constexpr __word __last = N % 64 == 0 ? (N == 0 ? 0 : ~0ull) : (1ull << N % 64) - 1;
+    __word __w[__words];
+
+    constexpr void __trim() noexcept { __w[__words - 1] &= __last; }
+    void __check(size_t __pos) const {
+        if (__pos >= N) std::__pcc_throw_out_of_range("bitset: no such position");
+    }
+    template<class CharT, class Traits> void __read(const CharT *__s, size_t __n, CharT __zero, CharT __one) {
+        for (size_t __i = 0; __i < __n; ++__i)
+            if (!Traits::eq(__s[__i], __zero) && !Traits::eq(__s[__i], __one))
+                std::__pcc_throw_invalid_argument("bitset: a character is neither zero nor one");
+        const size_t __used = __n < N ? __n : N;
+        for (size_t __i = 0; __i < __used; ++__i)
+            if (Traits::eq(__s[__used - 1 - __i], __one)) __w[__i / 64] |= 1ull << __i % 64;
+    }
+
+public:
+    class reference {
+        friend class bitset;
+        __word *__at;
+        __word __mask;
+        constexpr reference(__word *__a, __word __m) noexcept : __at(__a), __mask(__m) {}
+
+    public:
+        reference(const reference &) = default;
+        constexpr reference &operator=(bool __value) noexcept {
+            if (__value) *__at |= __mask;
+            else *__at &= ~__mask;
+            return *this;
+        }
+        constexpr reference &operator=(const reference &__other) noexcept { return *this = static_cast<bool>(__other); }
+        constexpr bool operator~() const noexcept { return (*__at & __mask) == 0; }
+        constexpr operator bool() const noexcept { return (*__at & __mask) != 0; }
+        constexpr reference &flip() noexcept {
+            *__at ^= __mask;
+            return *this;
+        }
+    };
+
+    constexpr bitset() noexcept : __w{} {}
+    constexpr bitset(unsigned long long __value) noexcept : __w{__value} { __trim(); }
+    template<class CharT, class Traits, class A>
+    explicit bitset(const basic_string<CharT, Traits, A> &__s, size_t __pos = 0, size_t __n = static_cast<size_t>(-1),
+                    CharT __zero = CharT('0'), CharT __one = CharT('1')) : __w{} {
+        if (__pos > __s.size()) std::__pcc_throw_out_of_range("bitset: position is past the end");
+        const size_t __rest = __s.size() - __pos;
+        this->template __read<CharT, Traits>(__s.data() + __pos, __n < __rest ? __n : __rest, __zero, __one);
+    }
+    template<class CharT>
+    explicit bitset(const CharT *__s, size_t __n = static_cast<size_t>(-1), CharT __zero = CharT('0'),
+                    CharT __one = CharT('1')) : __w{} {
+        if (__n == static_cast<size_t>(-1)) __n = char_traits<CharT>::length(__s);
+        this->template __read<CharT, char_traits<CharT> >(__s, __n, __zero, __one);
+    }
+
+    constexpr bitset &operator&=(const bitset &__other) noexcept {
+        for (size_t __i = 0; __i < __words; ++__i) __w[__i] &= __other.__w[__i];
+        return *this;
+    }
+    constexpr bitset &operator|=(const bitset &__other) noexcept {
+        for (size_t __i = 0; __i < __words; ++__i) __w[__i] |= __other.__w[__i];
+        return *this;
+    }
+    constexpr bitset &operator^=(const bitset &__other) noexcept {
+        for (size_t __i = 0; __i < __words; ++__i) __w[__i] ^= __other.__w[__i];
+        return *this;
+    }
+    constexpr bitset &operator<<=(size_t __n) noexcept {
+        const size_t __far = __n / 64, __near = __n % 64;
+        for (size_t __i = __words; __i-- > 0;) {
+            __word __value = __n < N && __i >= __far ? __w[__i - __far] << __near : 0;
+            if (__n < N && __near != 0 && __i > __far) __value |= __w[__i - __far - 1] >> (64 - __near);
+            __w[__i] = __value;
+        }
+        __trim();
+        return *this;
+    }
+    constexpr bitset &operator>>=(size_t __n) noexcept {
+        const size_t __far = __n / 64, __near = __n % 64;
+        for (size_t __i = 0; __i < __words; ++__i) {
+            __word __value = __n < N && __i + __far < __words ? __w[__i + __far] >> __near : 0;
+            if (__n < N && __near != 0 && __i + __far + 1 < __words) __value |= __w[__i + __far + 1] << (64 - __near);
+            __w[__i] = __value;
+        }
+        return *this;
+    }
+    constexpr bitset operator<<(size_t __n) const noexcept {
+        bitset __made(*this);
+        __made <<= __n;
+        return __made;
+    }
+    constexpr bitset operator>>(size_t __n) const noexcept {
+        bitset __made(*this);
+        __made >>= __n;
+        return __made;
+    }
+    constexpr bitset &set() noexcept {
+        for (size_t __i = 0; __i < __words; ++__i) __w[__i] = ~0ull;
+        __trim();
+        return *this;
+    }
+    bitset &set(size_t __pos, bool __value = true) {
+        __check(__pos);
+        (*this)[__pos] = __value;
+        return *this;
+    }
+    constexpr bitset &reset() noexcept {
+        for (size_t __i = 0; __i < __words; ++__i) __w[__i] = 0;
+        return *this;
+    }
+    bitset &reset(size_t __pos) { return set(__pos, false); }
+    constexpr bitset operator~() const noexcept {
+        bitset __made(*this);
+        __made.flip();
+        return __made;
+    }
+    constexpr bitset &flip() noexcept {
+        for (size_t __i = 0; __i < __words; ++__i) __w[__i] = ~__w[__i];
+        __trim();
+        return *this;
+    }
+    bitset &flip(size_t __pos) {
+        __check(__pos);
+        (*this)[__pos].flip();
+        return *this;
+    }
+
+    constexpr bool operator[](size_t __pos) const { return (__w[__pos / 64] >> __pos % 64 & 1) != 0; }
+    constexpr reference operator[](size_t __pos) { return reference(__w + __pos / 64, 1ull << __pos % 64); }
+    unsigned long long to_ullong() const {
+        for (size_t __i = 1; __i < __words; ++__i)
+            if (__w[__i] != 0) std::__pcc_throw_overflow_error("bitset: the value does not fit");
+        return __w[0];
+    }
+    unsigned long to_ulong() const {
+        const unsigned long long __value = to_ullong();
+        if (static_cast<unsigned long>(__value) != __value) std::__pcc_throw_overflow_error("bitset: the value does not fit");
+        return static_cast<unsigned long>(__value);
+    }
+    template<class CharT = char, class Traits = char_traits<CharT>, class A = allocator<CharT> >
+    basic_string<CharT, Traits, A> to_string(CharT __zero = CharT('0'), CharT __one = CharT('1')) const {
+        basic_string<CharT, Traits, A> __text(N, __zero);
+        for (size_t __i = 0; __i < N; ++__i)
+            if ((*this)[__i]) __text[N - 1 - __i] = __one;
+        return __text;
+    }
+    constexpr size_t count() const noexcept {
+        size_t __total = 0;
+        for (size_t __i = 0; __i < __words; ++__i) __total += __builtin_popcountll(__w[__i]);
+        return __total;
+    }
+    constexpr size_t size() const noexcept { return N; }
+    constexpr bool operator==(const bitset &__other) const noexcept {
+        for (size_t __i = 0; __i < __words; ++__i)
+            if (__w[__i] != __other.__w[__i]) return false;
+        return true;
+    }
+    constexpr bool operator!=(const bitset &__other) const noexcept { return !(*this == __other); }
+    bool test(size_t __pos) const {
+        __check(__pos);
+        return (*this)[__pos];
+    }
+    constexpr bool all() const noexcept { return count() == N; }
+    constexpr bool any() const noexcept { return !none(); }
+    constexpr bool none() const noexcept {
+        for (size_t __i = 0; __i < __words; ++__i)
+            if (__w[__i] != 0) return false;
+        return true;
+    }
+    size_t __pcc_hash() const noexcept {
+        size_t __mixed = 0;
+        for (size_t __i = 0; __i < __words; ++__i) __mixed = __mixed * 1099511628211ull ^ hash<unsigned long long>()(__w[__i]);
+        return __mixed;
+    }
+};
+
+template<size_t N> constexpr bitset<N> operator&(const bitset<N> &__a, const bitset<N> &__b) noexcept {
+    bitset<N> __made(__a);
+    __made &= __b;
+    return __made;
+}
+template<size_t N> constexpr bitset<N> operator|(const bitset<N> &__a, const bitset<N> &__b) noexcept {
+    bitset<N> __made(__a);
+    __made |= __b;
+    return __made;
+}
+template<size_t N> constexpr bitset<N> operator^(const bitset<N> &__a, const bitset<N> &__b) noexcept {
+    bitset<N> __made(__a);
+    __made ^= __b;
+    return __made;
+}
+template<class CharT, class Traits, size_t N>
+basic_ostream<CharT, Traits> &operator<<(basic_ostream<CharT, Traits> &__out, const bitset<N> &__bits) {
+    return __out << __bits.template to_string<CharT, Traits, allocator<CharT> >();
+}
+template<class CharT, class Traits, size_t N>
+basic_istream<CharT, Traits> &operator>>(basic_istream<CharT, Traits> &__in, bitset<N> &__bits) {
+    basic_string<CharT, Traits> __text;
+    typename basic_istream<CharT, Traits>::sentry __ready(__in);
+    if (!__ready) return __in;
+    while (__text.size() < N) {
+        const typename Traits::int_type __next = __in.peek();
+        if (Traits::eq_int_type(__next, Traits::eof())) break;
+        const CharT __c = Traits::to_char_type(__next);
+        if (!Traits::eq(__c, CharT('0')) && !Traits::eq(__c, CharT('1'))) break;
+        __text.push_back(__c);
+        __in.get();
+    }
+    if (N > 0 && __text.empty()) __in.setstate(ios_base::failbit);
+    else __bits = bitset<N>(__text);
+    return __in;
+}
+template<size_t N> struct hash<bitset<N> > {
+    using argument_type = bitset<N>;
+    using result_type = size_t;
+    size_t operator()(const bitset<N> &__bits) const noexcept { return __bits.__pcc_hash(); }
+};
+
+}
+#endif

@@ -33,7 +33,7 @@ class DefaultArgument:
         self.binding = False
         self.declaration_index = None
         self.template_parameters = None  # Of the declaration that this default belongs to.
-        self.serial = None
+        self.serial = self.retained_parameters = None
         self.at_call = False  # Bound for one call, whose full-expression owns the temporaries.
 
 
@@ -75,7 +75,7 @@ def collect(parser, dtype):
     scope = Scope(parser.scope.parent)
     scope.names.update(parser.scope.names)
     record = DefaultArgument(tokens, dtype, scope, tuple(scope.names.values()), token.coord)
-    record.serial = retained_serial(scope)
+    record.serial, record.retained_parameters = retained_serial(scope), parser.retained_parameters
     if signature is not None:
         record.template_parameters, record.scope = signature
     elif scope.parent.kind != 'class':
@@ -239,8 +239,32 @@ def merge(parser, symbol, records, scope):
 
 
 def bind_class(parser, definition):
+    """[class.mem]/6: the class is complete in the defaults of its members.
+
+    [temp.inst]/3: a specialization of a class template has the declarations
+    of its members, but a default only where a call uses it.
+    """
+    if getattr(definition.dtype, "instantiation", None) is not None:
+        return
     for record in definition.default_arguments:
         bind(parser, record)
+
+
+def _bind_used(parser, record):
+    """The default at its first use, with the names that its class template found."""
+    owner = record.scope.parent.class_type if record.scope.parent.kind == 'class' else None
+    if record.expression is not None or getattr(owner, "instantiation", None) is None:
+        return bind(parser, record)
+    from pcc.frontends.cpp.retained_class_templates import enter, leave
+    active = parser.default_argument_binding
+    saved = enter(parser, record.tokens, record.scope, record.retained_parameters, record.serial)
+    parser.default_argument_binding = active
+    try:
+        return bind(parser, record)
+    except CppDiagnostic as error:
+        raise noted(error, 'in a default argument of ' + record.function.c_name)
+    finally:
+        leave(parser, saved)
 
 
 def expand(parser, symbol, arguments, coord):
@@ -276,7 +300,7 @@ def _expand(parser, symbol, arguments, coord):
                            and active.declaration_index is not None
                            and record.declaration_index is not None
                            and record.declaration_index > active.declaration_index)
-        bound = bind(parser, record)
+        bound = _bind_used(parser, record)
         if forward_default:
             # CWG 361 leaves forward use of another class member's default
             # unsettled. Validate the declaration independently, but do not

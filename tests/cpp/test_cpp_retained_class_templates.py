@@ -340,7 +340,6 @@ GAPS = (
     ('struct S{int x;S*operator&(){return this;}};S*f(S&s){return &s;}', 'cpp.unsupported.class-operators'),
     # [namespace.udecl]/13 forbids this, but the reference compiler accepts it.
     ('struct B{int x;};struct D:B{using B::x;int x;};', 'cpp.redeclaration'),
-    ('inline int x=3;int f(){return x;}', 'cpp.unsupported.inline-variables'),
 )
 
 

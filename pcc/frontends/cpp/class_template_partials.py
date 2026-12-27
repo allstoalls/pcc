@@ -10,7 +10,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.template_ordering import template_id
 from pcc.frontends.cpp.template_template_parameters import accepts, bind, matched_arguments, takes_pack
 from pcc.frontends.cpp.templates import (
-    ArrayBoundParameter, IntegralArgument, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type, type_key,
+    VALUE_ARGUMENTS, ArrayBoundParameter, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type, type_key,
 )
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType,
@@ -83,7 +83,7 @@ def parse_partial(parser, previous, parameters, parent, keyword, name, packs=Non
             if arg.index >= len(parameters) or parameters[arg.index] is not arg:
                 unsupported(name.coord, 'partial class template argument has foreign parameter identity')
             seen.add(arg.index)
-        elif not isinstance(arg, IntegralArgument) and dependent(arg):
+        elif not isinstance(arg, VALUE_ARGUMENTS) and dependent(arg):
             unsupported(name.coord, 'nested dependent partial class patterns require recursive deduction')
     if seen != set(range(len(parameters))):
         unsupported(name.coord, 'all partial template parameters must be directly deducible')
@@ -183,7 +183,7 @@ def match(partial, arguments):
                         dependent(given) or not same_type(expected.value(named[:expected.index]), given)):
                     return None
         elif isinstance(pattern, (TypeParameter, ValueParameter)):
-            if isinstance(pattern, ValueParameter) != isinstance(actual, (IntegralArgument, ValueParameter)):
+            if isinstance(pattern, ValueParameter) != isinstance(actual, (*VALUE_ARGUMENTS, ValueParameter)):
                 return None
             prior = bindings[pattern.index]
             if prior is not None and not same_type(prior, actual):

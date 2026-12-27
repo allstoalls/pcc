@@ -150,7 +150,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
             return False
         if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
                       "auto", "try", "throw", "noexcept", "volatile", "static_assert", "<=>", "static", "thread_local",
-                      "asm", "__asm__", "__asm")
+                      "asm", "__asm__", "__asm", "nullptr")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if condition_declaration_ahead(tokens, index) or deduces_class(parser, tokens, index):
@@ -162,6 +162,8 @@ def _body_needs_instantiation(parser, tokens, index, names):
                 following == "{" or tokens[index + 1].kind == "ID" and tokens[index + 2].value == "{"):
             return True
         if value == "," and tokens[index + 1].kind == "ID" and tokens[index + 2].value == "{":  # `T x = a, y{b};`
+            return True
+        if value in ("&", "&&") and tokens[index + 1].kind == "ID" and tokens[index + 2].value == "=":  # `T &x = a;`
             return True
         if following == "(" and _deduces_retained_template(parser, tokens, index):
             return True
@@ -212,7 +214,7 @@ def _names_class_object(parser, tokens, index):
 
 
 _SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",
-                         "default argument", "redeclaration", "array argument", "noexcept", "callback"))
+                         "default argument", "redeclaration", "array argument", "noexcept", "callback", "ellipsis"))
 
 
 def _names_class(parser, index):
@@ -293,6 +295,8 @@ def declarator_ahead(parser, parameters):
         result += 1
     if _names_callback(parser, result):
         specifiers.add("callback")
+    if tokens[result].value in names:
+        specifiers.add("parameter result")
     list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
@@ -348,6 +352,8 @@ def declarator_ahead(parser, parameters):
             specifiers.add("const value")
         elif value == "=" and depth == 1:
             specifiers.add("default argument")
+        elif value == "..." and depth == 1 and tokens[index - 1].value in (",", "("):
+            specifiers.add("ellipsis")
         elif value == "," and depth == 1 and not closed and _unnamed(tokens, index, names):
             specifiers.add("unnamed parameter")
         if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
@@ -440,7 +446,7 @@ def declaration_ahead(parser, parameters):
     """Whether this is a declaration that only this lane can define."""
     index, specifiers = _signature_ahead(parser, parameters)
     return (specifiers is not None and parser.cursor.tokens[index].value == ";"
-            and (bool(specifiers & _SIGNATURES) or "parameter reference" in specifiers
+            and (bool(specifiers & (_SIGNATURES | {"parameter reference", "parameter result"}))
                  or any(map(lane_parameter, parameters)))
             and "constexpr" not in specifiers)
 

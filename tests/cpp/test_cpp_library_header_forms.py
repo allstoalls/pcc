@@ -138,7 +138,7 @@ INVALID = (
     ('int f() noexcept;int f(){return 1;}', 'cpp.conflicting-exception-specification'),
 )
 GAPS = (
-    ('int f(){constexpr int a(1);return a;}', 'cpp.unsupported.constexpr-objects'),
+    ('struct S{static inline auto n=1;};int f(){return S::n;}', 'cpp.unsupported.static-data-members'),
 )
 
 

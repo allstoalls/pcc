@@ -263,10 +263,12 @@ def compare(source, first, second, types, null_pointer=False):
         # [over.ics.rank]/4.4: the nearer base (or the exact class) is better.
         if unqualified(a) is unqualified(b):
             return 0
-        if unqualified(a) is unqualified(source) or is_proper_base(unqualified(b), unqualified(a)):
-            return -1
-        if unqualified(b) is unqualified(source) or is_proper_base(unqualified(a), unqualified(b)):
-            return 1
+        if all(unqualified(dtype) is unqualified(source) or is_proper_base(unqualified(dtype), unqualified(source))
+               for dtype in (a, b)):
+            if unqualified(a) is unqualified(source) or is_proper_base(unqualified(b), unqualified(a)):
+                return -1
+            if unqualified(b) is unqualified(source) or is_proper_base(unqualified(a), unqualified(b)):
+                return 1
     first_user, second_user = (
         value_conversion_rank(source, dtype, types, null_pointer, user_conversions=False) is None for dtype in (a, b))
     if first_user and second_user:
