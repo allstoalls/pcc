@@ -44,27 +44,29 @@ def old_asks(old, tag):
     return {ORDINARY.format(tag): "old_ordinary", FLAGS.format(old): "old_lasting"}
 
 
-#: What the short ways ask of what the slot had, and do with it.
 LET_GO = "_let_go_alone"
-LET_GO_ASKS = {
-    **{f"{LET_GO}: {question}": answer for question, answer in old_asks("old", "tag").items()}, f"{LET_GO}: left > 1": "others",
-    f"{LET_GO}: is_tagged_int(old) != 0": "(not old_header)", f"{LET_GO}: ptr_is_null(old) != 0": "(not old_header)",
-}
-LET_GO_HAPPENS = {"store_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)": "Down()", "_py_decref_checked_tail(old)": "Release()"}
-LET_GO_READS = (
-    f"{LET_GO}: tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "left: int = load_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET)", "old = load_ptr(slot, 0)",
-)
+
+
+def let_go(old):
+    """What ``_let_go_alone`` asks of an object with this name, does with it and reads."""
+    return {
+        **{f"{LET_GO}: {question}": answer for question, answer in old_asks(old, "tag").items()}, f"{LET_GO}: left > 1": "others",
+        f"{LET_GO}: is_tagged_int({old}) != 0": "(not old_header)", f"{LET_GO}: ptr_is_null({old}) != 0": "(not old_header)",
+    }, {
+        f"store_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)": "Down()", f"_py_decref_checked_tail({old})": "Release()",
+    }, (f"{LET_GO}: tag: int = load_i32({old}, PYOBJECTHEADER_TYPE_TAG_OFFSET)", f"left: int = load_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET)")
 
 
 def short(functions, name):
     """A function whose first statement is the short way, up to it."""
+    asks, happens, reads = let_go("old")
     return Ways(functions, {
-        "ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **value_asks("tag"), "count < 0": "dead", **LET_GO_ASKS,
+        "ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **value_asks("tag"), "count < 0": "dead", **asks,
         **({"ptr_eq(load_ptr(slot, 0), value)": "same"} if name == "pcc_gc_store_root" else {}),
     }, {
-        "store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)": "Up()", "store_ptr(slot, 0, value)": "Store()", **LET_GO_HAPPENS,
+        "store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)": "Up()", "store_ptr(slot, 0, value)": "Store()", **happens,
     }, quiet=(
-        "tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)", *LET_GO_READS,
+        "tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)", "old = load_ptr(slot, 0)", *reads,
     ), into=("pcc_gc_store_alone", LET_GO), stops={
         {"pcc_gc_store_root": "_pcc_gc_store_root_counted(slot, value)", "pcc_gc_store_field_ptr": "if _fields_lock_themselves() != 0 and _gc0_owner_fast_path() != 0:"}[name]:
             ("declined", None),
@@ -75,18 +77,65 @@ def cleared(functions):
     """``pcc_gc_clear_root`` in a process with one thread. What it calls in others is the store itself."""
     if ast.unparse(functions["pcc_gc_clear_root"].body[-1]) != "_pcc_gc_store_root_counted(slot, null())":
         raise Unsupported("pcc_gc_clear_root: does not end with the ordinary store")
-    return Ways(functions, {"ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **LET_GO_ASKS}, {"store_ptr(slot, 0, null())": "Store()", **LET_GO_HAPPENS},
-                quiet=LET_GO_READS, into=(LET_GO,))
+    asks, happens, reads = let_go("old")
+    return Ways(functions, {"ptr_is_null(slot)": False, "pcc_gc_counts_alone()": True, **asks}, {"store_ptr(slot, 0, null())": "Store()", **happens},
+                quiet=("old = load_ptr(slot, 0)", *reads), into=(LET_GO,))
+
+
+#: The short ways of ``py_decref`` and ``py_incref``.
+SHORT_DROP = """
+if pcc_gc_counts_alone() != 0:
+    _let_go_alone(o)
+    return
+"""
+SHORT_COUNT = """
+if pcc_gc_retain_alone(o) != 0:
+    return
+"""
+
+
+def drops(functions):
+    """``py_decref`` in a process with one thread, and as if it had no short way."""
+    down = "observed: i64 = i64(atomic_cas_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, count, count - 1, 'release', 'relaxed'))"
+    asks, happens, reads = let_go("o")
+    alone = Ways(functions, {"pcc_gc_counts_alone()": True, **asks}, happens, quiet=reads, into=(LET_GO,))
+    long = Ways({**functions, "py_decref": without(functions["py_decref"], SHORT_DROP)}, {
+        **OPEN, **old_asks("o", "atomic_tag"), "is_tagged_int(o) != 0": "(not old_header)", "ptr_is_null(o) != 0": "(not old_header)", "count > 1": "others", "observed == count": True,
+    }, {down: "Down()", "_py_decref_checked_tail(o)": "Release()"}, quiet=(
+        "atomic_tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: i64 = i64(atomic_load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 'relaxed'))",
+    ))
+    return alone, long
+
+
+def counts(functions):
+    """``py_incref`` up to what follows its short way in a process with one thread, and as if it had none."""
+    into = "pcc_gc_retain_alone"
+    alone = Ways(functions, {
+        "ptr_is_null(o) != 0": "(not header)", "is_tagged_int(o) != 0": "(not header)", "pcc_gc_counts_alone()": True, "count < 0": "dead",
+        **{f"{into}: {question}": answer for question, answer in {ORDINARY.format("tag"): "ordinary", FLAGS.format("o"): "lasting"}.items()},
+    }, {"store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)": "Up()"}, quiet=(
+        "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "count: int = load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET)",
+    ), into=(into,), stops={"if load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0 and load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0:": ("declined", None)})
+    long = Ways({**functions, "py_incref": without(functions["py_incref"], SHORT_COUNT)}, {
+        **OPEN, ORDINARY.format("atomic_tag"): "ordinary", FLAGS.format("o"): "lasting", "is_tagged_int(o) != 0": "(not header)", "ptr_is_null(o) != 0": "(not header)",
+        "atomic_load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 'relaxed') >= 0": "(not dead)",
+    }, {"atomic_rmw_i64('add', o, PYOBJECTHEADER_REFCOUNT_OFFSET, 1, 'relaxed')": "Up()", "_py_incref_checked_tail(o)": "Retain()"}, quiet=(
+        "atomic_tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)",
+    ))
+    return alone, long
+
+
+#: What stands in ``pcc_counts_alone`` says this too.
+OPEN = {"load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0": True, "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0": True}
 
 
 def whole(functions, name, statement, old, counted):
     """The function as if it had no short way."""
-    long = {**functions, name: without(functions[name], statement)}
+    long = {**functions, name: without(functions[name], statement), "py_decref": without(functions["py_decref"], SHORT_DROP)}
     down = f"observed: i64 = i64(atomic_cas_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, count, count - 1, 'release', 'relaxed'))"
     asks = {
         "ptr_is_null(slot)": False, "_gc0_owner_fast_path()": True, **value_asks("new_tag"), **old_asks(old, "old_tag"), **old_asks(old, "atomic_tag"),
-        # _gc0_owner_fast_path has asked both.
-        "load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0": True, "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0": True,
+        **OPEN,
         f"is_tagged_int({old}) != 0": "(not old_header)", f"ptr_is_null({old}) != 0": "(not old_header)",
         "atomic_load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, 'relaxed') >= 0": "(not dead)",
         f"is_tagged_int({old}) == 0": "old_header", f"ptr_is_null({old}) == 0": "old_header", "count > 1": "others", "observed == count": True,
@@ -230,6 +279,9 @@ def translate(root=RUNTIME):
             add(cleared(objects), "pcc_gc_clear_root", {"None": "True"}, "clear_root", "``pcc_gc_clear_root``.", SLOT_QUESTIONS)
             objects = {**objects, function: ended_with(objects[function], objects["_pcc_gc_store_root_counted"])}
         add(whole(objects, function, statement, old, counted), function, {"None": "True"}, title, f"``{function}`` from there.", SLOT_QUESTIONS)
+    for title, function, (alone, long) in (("drop", "py_decref", drops(objects)), ("count", "py_incref", counts(objects))):
+        add(alone, function, {"None": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` on its short way.", SLOT_QUESTIONS)
+        add(long, function, {"None": "True"}, title, f"``{function}`` as if it had none.", SLOT_QUESTIONS)
     for title, function, (alone, long), questions in (
         ("assign", "py_instance_assign_field", by_number(classes), NUMBER_QUESTIONS), ("set_named", STORE_BY_RECORD, by_name(named), NAME_QUESTIONS),
     ):

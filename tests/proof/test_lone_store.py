@@ -62,6 +62,9 @@ def test_the_proof_checks_with_the_translation():
     # Half a store before the ordinary one.
     (OBJ, "pcc_gc_store_alone", "    if is_tagged_int(value) == 0 and", "    store_ptr(slot, 0, value)\n    if is_tagged_int(value) == 0 and"),
     (OBJ, "pcc_gc_store_root", "if pcc_gc_counts_alone() != 0 and (", "if ("),
+    # A count that is not the one before.
+    (OBJ, "py_decref", "        _let_go_alone(o)\n        return\n", "        return\n"),
+    (OBJ, "py_incref", "    if pcc_gc_retain_alone(o) != 0:\n        return\n", "    if pcc_gc_retain_alone(o) == 0:\n        return\n"),
     # A hook, a descriptor, a dict with the fields or another class would be passed over.
     (CLASS, "_field_store_alone", "    if ptr_is_null(_instance_fields_dict(inst, cls)) == 0:\n        return 0\n", ""),
     (CLASS, "_field_store_alone", "if seen != 0 and (", "if seen == 0 and ("),

@@ -222,7 +222,8 @@ def translate(objects=OBJECTS, kernel=KERNEL, abi=ABI):
                     for n in originals]
     # The short way of the only thread is not for the tag of a described object.
     objs["_py_decref_checked_tail"] = without(objs["_py_decref_checked_tail"], extract_lone_death.LAST)
-    # That of a store does what follows it: lone_store.py.
+    # Those of a drop and of a store do what follows them: lone_store.py.
+    objs["py_decref"] = without(objs["py_decref"], extract_lone_store.SHORT_DROP)
     objs["pcc_gc_store_root"] = ended_with(
         without(objs["pcc_gc_store_root"], extract_lone_store.SHORT_ROOT), objs["_pcc_gc_store_root_counted"],
     )

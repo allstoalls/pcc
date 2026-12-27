@@ -556,8 +556,6 @@ def pcc_gc_retain(o):
 
 @c_abi_export("pcc_gc_release")
 def pcc_gc_release(o) -> None:
-    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
-        return
     py_decref(o)
 
 
@@ -2352,6 +2350,8 @@ def pcc_gc_retain_plan_finish(plan) -> None:
 def py_incref(o) -> None:
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
+    if pcc_gc_retain_alone(o) != 0:
+        return
     # Backend 0, no probe, no logging, any number of threads: an ordinary
     # object that is neither immortal nor dying takes one relaxed atomic
     # add. The caller holds a reference, so the count cannot reach zero
@@ -2471,8 +2471,8 @@ def pcc_gc_store_alone(slot, value) -> int:
 
 
 def _let_go_alone(old) -> None:
-    """One reference less to what a slot owned, for a caller that has asked
-    pcc_gc_counts_alone."""
+    """py_decref for a caller that has asked pcc_gc_counts_alone.
+    pcc/proof/lone_store.py."""
     if is_tagged_int(old) != 0 or ptr_is_null(old) != 0:
         return
     tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)
@@ -2691,6 +2691,9 @@ def _finish_dead(o, tag_dbg: int, flags: int, backend: int) -> None:
 
 @c_abi_export("py_decref")
 def py_decref(o) -> None:
+    if pcc_gc_counts_alone() != 0:
+        _let_go_alone(o)
+        return
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
     if (
@@ -2821,6 +2824,8 @@ def pcc_gc_retain_known(o):
     """
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return o
+    if pcc_gc_retain_alone(o) != 0:
+        return o
     if _known_ref_checks() != 0:
         return pcc_gc_retain(o)
     flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
@@ -2837,6 +2842,9 @@ def pcc_gc_retain_known(o):
 @c_abi_export("pcc_gc_release_known")
 def pcc_gc_release_known(o) -> None:
     """Consume one proven owner; terminal release uses the existing finish."""
+    if pcc_gc_counts_alone() != 0:
+        _let_go_alone(o)
+        return
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
     if _known_ref_checks() != 0:

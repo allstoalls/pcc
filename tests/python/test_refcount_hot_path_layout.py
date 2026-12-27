@@ -27,6 +27,12 @@ def test_hot_refcount_entries_keep_atomic_updates_outside_preparation_frames(tmp
         assert ('alloca ' in body(cold_name)) is cold_frame
         assert 'pcc_gc_refcount_atomic' in hot
         assert 'pcc_diagnostics_runtime_log_fast_state' in hot
-    decrement = body('py_decref')
+    # The only thread of a process counts in the entry, without an atomic
+    # operation. The decrement for several threads is behind that, in a part
+    # of the function that has no frame either.
+    entry = body('py_decref')
+    assert '@pcc_counts_alone' in entry and 'cmpxchg ' not in entry
+    decrement = body('py_decref.slow.0')
+    assert '@py_decref.slow.0(' in entry and 'alloca ' not in decrement
     assert 'cmpxchg ' in decrement and 'release monotonic' in decrement
-    assert '_decref_above_one_atomic' not in decrement
+    assert '_decref_above_one_atomic' not in entry + decrement

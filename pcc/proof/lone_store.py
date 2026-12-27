@@ -5,7 +5,8 @@ the owner. ``field_as_before`` and ``root_as_before``: when it stores, it has
 done what ``pcc_gc_store_field_ptr`` and ``pcc_gc_store_root`` do, step by step,
 and when it does not, it has done nothing, so those go on. ``cleared_as_before``:
 ``pcc_gc_clear_root`` is the store of NULL; a slot that has NULL already gets it
-once more.
+once more. ``dropped_as_before`` and ``counted_as_before`` say the same of
+``py_decref`` and ``py_incref`` themselves.
 
 ``assigned_as_before`` and ``named_as_before``: ``py_instance_assign_field`` and
 ``py_obj_setattr`` find the same field on their short way. A store by name asks
@@ -19,7 +20,7 @@ process has one thread while it runs one is ``sole_thread.py``.
 from __future__ import annotations
 
 from pcc.proof.lone_store_source import (
-    Event, Mark, Note, assign, assign_alone, clear_root, note, set_named, set_named_alone, store_field, store_field_alone, store_root, store_root_alone,
+    Event, Mark, Note, assign, assign_alone, clear_root, count, count_alone, drop, drop_alone, note, set_named, set_named_alone, store_field, store_field_alone, store_root, store_root_alone,
 )
 from pcc.proof.orders import not_both
 from pcc.proof.prelude import And, Both, Eq, Refl
@@ -96,6 +97,38 @@ def cleared_as_before(ordinary: Bool, lasting: Bool, dead: Bool, old_header: Boo
 ]:
     """``pcc_gc_clear_root`` stores NULL, which is no object."""
     match old_header, old_ordinary, old_lasting, others:
+        case (False, _, _, _):
+            return Refl()
+        case (True, False, _, _):
+            return Refl()
+        case (True, True, True, _):
+            return Refl()
+        case (True, True, False, True):
+            return Refl()
+        case (True, True, False, False):
+            return Refl()
+
+
+def dropped_as_before(old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> right(
+    drop_alone(old_header, old_ordinary, old_lasting, others), drop(old_header, old_ordinary, old_lasting, others),
+):
+    match old_header, old_ordinary, old_lasting, others:
+        case (False, _, _, _):
+            return Refl()
+        case (True, False, _, _):
+            return Refl()
+        case (True, True, True, _):
+            return Refl()
+        case (True, True, False, True):
+            return Refl()
+        case (True, True, False, False):
+            return Refl()
+
+
+def counted_as_before(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool) -> right(
+    count_alone(header, ordinary, lasting, dead), count(header, ordinary, lasting, dead),
+):
+    match header, ordinary, lasting, dead:
         case (False, _, _, _):
             return Refl()
         case (True, False, _, _):

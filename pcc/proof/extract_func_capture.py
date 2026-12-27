@@ -17,9 +17,11 @@ import sys
 
 from pcc.proof import extract
 from pcc.proof import extract_fixed_func_alloc as allocation
+from pcc.proof import extract_lone_store
 from pcc.proof import extract_root_handoff as handoff
 from pcc.proof.extract_described_copy import CopyFunction, CONSTANTS as COPY_CONSTANTS, functions, typed
 from pcc.proof.extract_root_transfer import normalized, expression, validate_bindings
+from pcc.proof.ways import without
 
 RUNTIME = Path(extract.RUNTIME)
 OBJECTS = RUNTIME / "py_obj.py"
@@ -200,13 +202,15 @@ def translate(objects=OBJECTS, func=FUNC, abi=ABI, handoff_source=HANDOFF_SOURCE
                 [normalized(n) for n in wrapper.body] == [statement(body)] and
                 [normalized(d) for d in wrapper.decorator_list] == [expression(f"c_abi_export({name!r})")],
                 "actual ordinary entry " + name)
-    inc = funcs["py_incref"]
-    dec = funcs["py_decref"]
+    # The short ways of the only thread do the same: lone_store.py.
+    inc = without(funcs["py_incref"], extract_lone_store.SHORT_COUNT)
+    dec = without(funcs["py_decref"], extract_lone_store.SHORT_DROP)
     store = funcs["pcc_gc_store_ptr"]
     arguments(inc, ["o"], "None")
     arguments(dec, ["o"], "None")
     arguments(store, ["owner","slot","value"], "None")
-    require(normalized(dec.body[0]) == statement("if ptr_is_null(o) != 0 or is_tagged_int(o) != 0: return"),
+    require(normalized(dec.body[0]) == statement("if ptr_is_null(o) != 0 or is_tagged_int(o) != 0: return") and
+            normalized(funcs["_let_go_alone"].body[1]) == statement("if is_tagged_int(old) != 0 or ptr_is_null(old) != 0: return"),
             "actual null release entry")
     require([normalized(n) for n in store.body] == [normalized(n) for n in ast.parse("""
 if ptr_is_null(slot):

@@ -263,6 +263,38 @@ def store_field(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool, old_hea
     )
 
 
+def drop_alone(old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:
+    """``py_decref`` on its short way."""
+    return Both(True, (([] if old_lasting else [Down()] if others else [Release()]) if old_ordinary else [Release()]) if old_header else [])
+
+
+def drop(old_header: Bool, old_ordinary: Bool, old_lasting: Bool, others: Bool) -> And[Bool, list[Event]]:
+    """``py_decref`` as if it had none."""
+    return (
+        (
+            (Both(True, []) if old_lasting else Both(True, [Down()]) if others else Both(True, [Release()])) if old_ordinary
+            else Both(True, [Release()])
+        ) if old_header
+        else Both(True, [])
+    )
+
+
+def count_alone(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool) -> And[Bool, list[Event]]:
+    """``py_incref`` on its short way."""
+    return (
+        ((Both(True, []) if lasting else Both(False, []) if dead else Both(True, [Up()])) if ordinary else Both(False, [])) if header
+        else Both(True, [])
+    )
+
+
+def count(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool) -> And[Bool, list[Event]]:
+    """``py_incref`` as if it had none."""
+    return (
+        ((Both(True, []) if lasting else Both(True, [Retain()]) if dead else Both(True, [Up()])) if ordinary else Both(True, [Retain()])) if header
+        else Both(True, [])
+    )
+
+
 def assign_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, hooks: Bool, asked: Bool, moved: Bool) -> And[Bool, list[Event]]:
     """``py_instance_assign_field`` up to where the ordinary way begins."""
     return (

@@ -13,8 +13,9 @@ import ast
 import hashlib
 from pathlib import Path
 import sys
-from pcc.proof import extract
+from pcc.proof import extract, extract_lone_store
 from pcc.proof.extract_root_transfer import normalized, expression, project, validate_bindings
+from pcc.proof.ways import without
 
 RUNTIME = Path(extract.RUNTIME)
 OBJECTS = RUNTIME / 'py_obj.py'
@@ -117,6 +118,8 @@ def translate(objects=OBJECTS, kernel=KERNEL, abi=ABI):
         values[name] = matches[0].value
     module = extract.Module(); module.constants = values
     objs, kernels = functions(obj), functions(ker)
+    # The short way of the only thread counts the same: lone_store.py.
+    objs['py_incref'] = without(objs['py_incref'], extract_lone_store.SHORT_COUNT)
     nodes = [typed(kernels['pcc_refcount_incref'], True, 'int'),
              typed(objs['_refcount_provenance_probe_enabled'], False, 'int'),
              typed(objs['_py_incref_checked_tail'], False, 'None'),
