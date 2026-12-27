@@ -633,15 +633,32 @@ def _same_image_from_every_compiler(monkeypatch):
     monkeypatch.setattr(platform, "run", run)
 
 
+@pytest.fixture(params=[("", "posix"), (".exe", "nt")], ids=["posix-names", "windows-names"])
+def stage_executable_suffix(request, monkeypatch):
+    suffix, name = request.param
+    # Exercise the real stage naming branch on either host without changing
+    # the process-wide os.name (which would also change pathlib behavior).
+    actual_os = platform.os
+
+    class StageOS:
+        def __getattr__(self, key):
+            return getattr(actual_os, key)
+
+    selected_os = StageOS()
+    selected_os.name = name
+    monkeypatch.setattr(platform, "os", selected_os)
+    return suffix
+
+
 def _compiled_stages(events):
     return [Path(event[0][event[0].index("-o") + 1]).name for event in _stage_compile_events(events)]
 
 
-def test_native_stages_record_whether_they_reproduce_their_compiler(tmp_path, monkeypatch):
+def test_native_stages_record_whether_they_reproduce_their_compiler(tmp_path, monkeypatch, stage_executable_suffix):
     events = _fake_platform(tmp_path, monkeypatch)
     receipt = platform.run_chain("0", tmp_path / "chain", lock_held=True)
     assert receipt["fixed_point"] and receipt["qualified"]
-    assert _compiled_stages(events) == ["pcc1", "pcc2", "pcc3"]
+    assert _compiled_stages(events) == [name + stage_executable_suffix for name in ("pcc1", "pcc2", "pcc3")]
     first, second, third = receipt["stages"]
     assert "compiler_identity" not in first
     assert second["compiler_identity"]["identical"] is False
@@ -653,7 +670,7 @@ def test_native_stages_record_whether_they_reproduce_their_compiler(tmp_path, mo
     }
 
 
-def test_stage2_that_reproduces_pcc1_is_the_fixed_point(tmp_path, monkeypatch):
+def test_stage2_that_reproduces_pcc1_is_the_fixed_point(tmp_path, monkeypatch, stage_executable_suffix):
     events = _fake_platform(tmp_path, monkeypatch)
     _same_image_from_every_compiler(monkeypatch)
     out = tmp_path / "chain"
@@ -661,12 +678,13 @@ def test_stage2_that_reproduces_pcc1_is_the_fixed_point(tmp_path, monkeypatch):
     assert receipt["fixed_point"] and receipt["qualified"]
     assert [stage["stage"] for stage in receipt["stages"]] == [1, 2]
     assert receipt["stages"][1]["compiler_identity"]["identical"] is True
-    assert _compiled_stages(events) == ["pcc1", "pcc2"]
-    assert not (out / "pcc3").exists() and not (out / "stage3.log").exists()
+    assert _compiled_stages(events) == [name + stage_executable_suffix for name in ("pcc1", "pcc2")]
+    assert not (out / ("pcc3" + stage_executable_suffix)).exists()
+    assert not (out / "stage3.log").exists()
     assert json.loads((out / "progress.json").read_text()) == receipt["stages"]
 
 
-def test_stage3_still_runs_when_required_or_for_a_stage2_only_chain(tmp_path, monkeypatch):
+def test_stage3_still_runs_when_required_or_for_a_stage2_only_chain(tmp_path, monkeypatch, stage_executable_suffix):
     events = _fake_platform(tmp_path, monkeypatch)
     _same_image_from_every_compiler(monkeypatch)
     short = platform.run_chain("0", tmp_path / "short", stage_limit=2, lock_held=True)
@@ -679,18 +697,20 @@ def test_stage3_still_runs_when_required_or_for_a_stage2_only_chain(tmp_path, mo
     receipt = platform.run_chain("0", tmp_path / "required", lock_held=True)
     assert [stage["stage"] for stage in receipt["stages"]] == [1, 2, 3]
     assert receipt["fixed_point"] and receipt["qualified"]
-    assert _compiled_stages(events) == ["pcc1", "pcc2", "pcc3"]
+    assert _compiled_stages(events) == [name + stage_executable_suffix for name in ("pcc1", "pcc2", "pcc3")]
     assert all("PCC_BOOTSTRAP_REQUIRE_STAGE3" not in event[1] for event in events)
 
 
-def test_stage3_drift_is_described_before_it_fails(tmp_path, monkeypatch):
+def test_stage3_drift_is_described_before_it_fails(tmp_path, monkeypatch, stage_executable_suffix):
     _fake_platform(tmp_path, monkeypatch)
     original_run = platform.run
 
     def run(command, **options):
         result = original_run(command, **options)
-        if "--ir-scaffold=on" in command and command[command.index("-o") + 1].endswith("pcc3"):
-            Path(command[command.index("-o") + 1]).write_bytes(b"\x7fELF immutable compilex")
+        if "--ir-scaffold=on" in command:
+            output = Path(command[command.index("-o") + 1])
+            if output.name == "pcc3" + stage_executable_suffix:
+                output.write_bytes(b"\x7fELF immutable compilex")
         return result
 
     monkeypatch.setattr(platform, "run", run)
