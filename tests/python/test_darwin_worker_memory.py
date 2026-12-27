@@ -244,6 +244,83 @@ def test_large_workers_can_share_only_one_regular_slot(monkeypatch, jobs, large)
     assert not weighted
 
 
+def test_packed_charges_follow_the_actual_regular_assignments(monkeypatch, tmp_path):
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
+
+    monkeypatch.setattr(workers, "own_worker_prefixes", lambda: [["/pcc1"]])
+    sources = []
+    for index, sizes in enumerate(((64 * 1024, 1024**2), (0, 8), (9, 0), (65537, 10),
+                                   (8, 1024**2 + 1), (8, None), (None, 8), (12, 8))):
+        source = tmp_path / f"part{index}.py"
+        sources.append(str(source))
+        tree = tmp_path / f"module_{index}.json"
+        for path, size in zip((source, tree), sizes):
+            if size is not None:
+                with path.open("wb") as stream:
+                    stream.truncate(size)
+    exports = tmp_path / "native_exports.json"
+    chunks = [[7], [3], [2], [1, 4], [0], [5], [6]]
+
+    def charges(prefix="/pcc1"):
+        return parallel._packed_module_charges([prefix], sources, chunks, str(tmp_path), str(exports))
+
+    assert charges() == []
+    exports.write_bytes(b"")
+    assert charges() == []
+    exports.write_bytes(b"index")
+    assert charges("/other") == []
+    gib = 1024**3
+    assert charges() == [v * gib for v in (2, 3, 3, 3, 2, 3, 3)]
+    chunks = [[4], [1], [0]]
+    assert charges() == [3 * gib, 3 * gib, 2 * gib]
+    # Even a source and AST inside their size limits can have a large export view.
+    with exports.open("wb") as stream:
+        stream.truncate(64 * 1024**2)
+    assert charges() == [3 * gib] * 3
+
+
+@pytest.mark.parametrize("jobs,ceiling,expected", [(3, 10, 4), (4, 10, 6), (4, 5, 5), (4, 0, 4)])
+def test_small_workers_share_the_existing_budget(monkeypatch, jobs, ceiling, expected):
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
+    from pcc.frontends.python import worker_process_pool as pool
+
+    monkeypatch.setattr(workers, "sys", SimpleNamespace(
+        platform="darwin", implementation=SimpleNamespace(name="pcc")))
+    for key in (workers.WORKER_TREE_BUDGET_ENV, "PCC_WORKER_TREE_STATE_PATH",
+                "PCC_DEFER_FRONTEND_CODEGEN_PLAN"):
+        monkeypatch.delenv(key, raising=False)
+    gib = 1024**3
+    available = (jobs * 3 + 1) * gib
+    monkeypatch.setattr(workers, "free_memory_bytes", lambda: available)
+    commands = [f"worker-{i}" for i in range(10)]
+    mixed = [2 * gib] * 4 + [3 * gib] + [2 * gib] * 3
+    weighted, fixed = [], []
+    monkeypatch.setattr(pool, "run_weighted_worker_processes", lambda *args: weighted.append(args))
+
+    def run(charges):
+        weighted.clear()
+        fixed.clear()
+        return parallel._run_regular_codegen_worker_pools(
+            commands, 2, 2, jobs, lambda batch, max_parallel: fixed.append((batch, max_parallel)),
+            {}, lambda _: 0, lambda *args: None,
+            packed=True, auto_jobs=ceiling, regular_charges=charges,
+        )
+
+    assert run(mixed) == expected
+    (batch, charges, width, capacity), = weighted
+    assert not fixed and batch == commands
+    assert (width, capacity) == (expected, jobs * 3 * gib)
+    assert charges[:2] == [(jobs - 1) * 3 * gib] * 2
+    assert charges[2:] == (mixed if ceiling else [3 * gib] * 8)
+    assert charges[0] + min(charges) <= capacity < charges[0] + 2 * min(charges)
+    for rejected in (mixed[:-1], [3 * gib // 2] * 8):
+        assert run(rejected) == jobs
+        assert weighted[0][1][2:] == [3 * gib] * 8
+    available -= 1
+    assert run(mixed) == 0
+    assert not weighted and fixed == [(commands[:2], 1), (commands[2:], jobs)]
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("darwin",))
 def test_native_program_can_size_workers_without_host_tools(tmp_path, pcc_runtime_archive):
@@ -339,6 +416,9 @@ def test_ordinary_pcc1_keeps_all_mixed_size_workers(tmp_path, pcc_runtime_archiv
     phases = report["phase_totals_ms"]
     if "multi_frontend_codegen_weighted_workers" in phases:
         assert 3 <= counts["multi_frontend_codegen_safe_jobs"] <= 4
+        safe = counts["multi_frontend_codegen_safe_jobs"]
+        jobs = counts["multi_frontend_worker_requested_concurrency"]
+        assert counts["multi_frontend_codegen_weighted_jobs"] == min(regular, jobs, safe * 3 // 2)
         assert handoff == 0
         assert "multi_frontend_codegen_oversized_workers" not in phases
         assert "multi_frontend_codegen_safe_workers" not in phases

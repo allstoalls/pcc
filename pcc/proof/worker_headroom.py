@@ -33,16 +33,19 @@ def bounded(a: Nat, b: Nat, c: Nat, p: Nat) -> And[
 
 
 def large_worker_limit(regular: Nat, large: Nat, capacity: Nat, other: Nat,
+                       minimum: Nat, first: Nat, second: Nat,
                        split: Eq[large + regular, capacity],
-                       positive: Eq[0 < regular, True],
-                       heavier: Eq[regular < large, True]) -> And[
+                       heavier: Eq[regular < large, True],
+                       two_exceed: Eq[regular < minimum + minimum, True],
+                       left: Eq[minimum <= first, True],
+                       right: Eq[minimum <= second, True]) -> And[
     Eq[capacity < other + large + large, True],
-    Eq[capacity < other + large + regular + regular, True],
+    Eq[capacity < other + large + first + second, True],
 ]:
-    """No admissible set has two large jobs, or one large and two regular.
+    """No admissible set has two large jobs, or a large job and two neighbours.
 
-    Other is the sum of all remaining reservations. The pool admits a
-    charged set within capacity, except that an oversized job may run
-    alone. The result concerns charges, independent of actual peak RSS.
+    A large job leaves one regular slot. Each neighbour pays at least
+    the minimum charge. Other sums the remaining reservations. This
+    concerns charged sets within capacity, independent of actual RSS.
     """
-    return Both(linear(split, heavier), linear(split, positive))
+    return Both(linear(split, heavier), linear(split, two_exceed, left, right))

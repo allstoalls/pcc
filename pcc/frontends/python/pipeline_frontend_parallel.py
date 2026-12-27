@@ -1232,11 +1232,55 @@ def _oversized_assembly_handoff_required(native_owned_lanes: bool,
     )
 
 
+def _packed_module_charges(worker_prefix, src_paths, chunks, ast_dir, exports_path):
+    """Size the regular tail in dispatch order, after cache hits and the heavy split."""
+    from pcc.frontends.python.pipeline_frontend_workers import (
+        COMPILED_CODEGEN_WORKER_PEAK_BYTES, COMPILED_SAFE_WORKER_PEAK_BYTES,
+        own_worker_prefixes,
+    )
+    from pcc.frontends.python.worker_resource_plan import peak_reservation, task_startup_prior_bytes
+
+    if not ast_dir or not exports_path or list(worker_prefix) not in own_worker_prefixes():
+        return []
+    try:
+        export_bytes = _summary_input_size_bytes(exports_path)
+    except OSError:
+        return []
+    if export_bytes <= 0:
+        return []
+    # For small inputs use the native worker's padded 2 GiB charge only
+    # when it covers at least twice the existing singleton forecast.
+    small = peak_reservation(COMPILED_CODEGEN_WORKER_PEAK_BYTES)
+    ordinary = COMPILED_SAFE_WORKER_PEAK_BYTES
+    charges = []
+    for chunk in chunks:
+        charge = ordinary
+        if len(chunk) == 1:
+            index = chunk[0]
+            path = os.path.join(ast_dir, "module_" + str(index) + ".json")
+            try:
+                source_bytes = _summary_input_size_bytes(src_paths[index])
+                ast_bytes = _summary_input_size_bytes(path)
+            except OSError:
+                # Keep the full reservation and let the worker diagnose it.
+                source_bytes = 0
+                ast_bytes = 0
+            if 0 < source_bytes <= 64 * 1024 and 0 < ast_bytes <= 1024 * 1024:
+                prior = task_startup_prior_bytes({
+                    "startup_prior_model": "host-codegen-module-v1",
+                    "inputs": [source_bytes, source_bytes, ast_bytes, ast_bytes, export_bytes, 1],
+                })
+                if 0 < 2 * prior <= small:
+                    charge = small
+        charges.append(charge)
+    return charges
+
+
 def _run_regular_codegen_worker_pools(
     commands, oversized_count, serial_count, safe_jobs, run_worker_commands,
-    profile, profile_begin, profile_end, *, packed=False,
-) -> None:
-    """Dispatch the exact manifest inventory, retaining the legacy fallback."""
+    profile, profile_begin, profile_end, *, packed=False, auto_jobs=0, regular_charges=(),
+) -> int:
+    """Dispatch the manifest inventory and return the weighted width, or zero."""
     if serial_count:
         started = profile_begin(profile)
         if packed:
@@ -1244,9 +1288,18 @@ def _run_regular_codegen_worker_pools(
                 serial_count, len(commands), safe_jobs,
             )
             if capacity:
-                _run_weighted_worker_commands(commands, weights, safe_jobs, capacity)
+                width = safe_jobs
+                if (auto_jobs > safe_jobs and len(regular_charges) > safe_jobs
+                        and len(regular_charges) == len(commands) - serial_count):
+                    # Even the two cheapest neighbours must cost more than
+                    # the one full slot left by a large job.
+                    minimum = min(regular_charges)
+                    if minimum <= capacity // safe_jobs and 2 * minimum > capacity - weights[0]:
+                        weights = weights[:serial_count] + list(regular_charges)
+                        width = min(auto_jobs, len(regular_charges), capacity // minimum)
+                _run_weighted_worker_commands(commands, weights, width, capacity)
                 profile_end(profile, "multi_frontend_codegen_weighted_workers", started)
-                return
+                return width
         run_worker_commands(commands[:serial_count], max_parallel=1)
         profile_end(profile, "multi_frontend_codegen_oversized_workers", started)
     remaining = commands[serial_count:]
@@ -1257,6 +1310,7 @@ def _run_regular_codegen_worker_pools(
                  if oversized_count and not serial_count
                  else "multi_frontend_codegen_safe_workers")
         profile_end(profile, phase, started)
+    return 0
 
 
 def _prepare_stage1_checkpoint_graph(
@@ -2193,12 +2247,22 @@ def compile_parallel_uncached(
                     )
                 stage2_checkpoint.verify_graph_inputs(stage2_context)
             else:
-                _run_regular_codegen_worker_pools(
+                packed = bool(serial_codegen_count and not oversized_assembly_handoff
+                              and _packed_codegen_requested())
+                regular_charges = []
+                if (packed and native_auto_source_lanes and module_dependency_map is not None
+                        and 3 <= safe_jobs < jobs and len(safe_chunks) > safe_jobs):
+                    regular_charges = _packed_module_charges(
+                        worker_prefix, src_paths, safe_chunks, ast_dir, exports_path,
+                    )
+                width = _run_regular_codegen_worker_pools(
                     commands, oversized_chunk_count, serial_codegen_count,
                     safe_jobs, run_worker_commands, profile, profile_begin, profile_end,
-                    packed=bool(serial_codegen_count and not oversized_assembly_handoff
-                                and _packed_codegen_requested()),
+                    packed=packed, auto_jobs=jobs if native_auto_source_lanes else 0,
+                    regular_charges=regular_charges,
                 )
+                if width:
+                    profile_counter(profile, "multi_frontend_codegen_weighted_jobs", width)
             profile_end(
                 profile,
                 "multi_frontend_codegen_worker_commands",

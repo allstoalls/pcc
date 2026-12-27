@@ -50,7 +50,7 @@ def test_estimate_respects_both_page_limits():
             check([ret])
 
 
-def _charge_claim(regular, heavy, budget):
+def _charge_claim(regular, heavy, budget, minimum, first, second):
     return f'''
 from __future__ import annotations
 from pcc.proof.worker_headroom import large_worker_limit
@@ -60,32 +60,50 @@ from pcc.proof.runtime import Nat
 
 def release_budget(other: Nat) -> And[
     Eq[{budget} < other + {heavy} + {heavy}, True],
-    Eq[{budget} < other + {heavy} + {regular} + {regular}, True],
+    Eq[{budget} < other + {heavy} + {first} + {second}, True],
 ]:
-    return large_worker_limit({regular}, {heavy}, {budget}, other, Refl(), Refl(), Refl())
+    return large_worker_limit({regular}, {heavy}, {budget}, other, {minimum}, {first}, {second},
+                              Refl(), Refl(), Refl(), Refl(), Refl())
 '''
 
 
-def test_large_worker_exclusion_uses_the_selected_charges(monkeypatch):
+def test_large_worker_exclusion_uses_the_selected_charges(monkeypatch, tmp_path):
     from types import SimpleNamespace
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
     from pcc.frontends.python import pipeline_frontend_workers as workers
 
     monkeypatch.setattr(workers, "sys", SimpleNamespace(
-        platform="darwin", implementation=SimpleNamespace(name="pcc")))
+        platform="darwin", implementation=SimpleNamespace(name="pcc"), executable="/pcc1"))
     for key in (workers.WORKER_TREE_BUDGET_ENV, "PCC_WORKER_TREE_STATE_PATH",
                 "PCC_DEFER_FRONTEND_CODEGEN_PLAN"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(workers, "free_memory_bytes", lambda: 64 * 1024**3)
+    source = tmp_path / "small.py"
+    source.write_text("x = 1\n")
+    (tmp_path / "module_0.json").write_text("{}")
+    exports = tmp_path / "exports"
+    exports.write_text("index")
+    small, = parallel._packed_module_charges(
+        ["/pcc1"], [str(source)], [[0]], str(tmp_path), str(exports),
+    )
     for width in (3, 4):
         charges, capacity = workers.unguarded_codegen_reservations(2, 4, width)
         heavy, regular = charges[0], charges[2]
         assert charges == [heavy, heavy, regular, regular]
-        claim = _charge_claim(regular, heavy, capacity)
-        Session()._check_source("<reservation>", "reservation_claim", claim)
+        assert small < regular
+        for floor, left, right in ((regular, regular, regular), (small, small, small), (small, regular, small)):
+            claim = _charge_claim(regular, heavy, capacity, floor, left, right)
+            Session()._check_source("<reservation>", "reservation_claim", claim)
         # Either two equal halves, or one large job and two ordinary
         # slots, would fit. Neither policy has this certificate.
-        for bad in (capacity // 2, capacity - 2 * regular):
+        half = regular // 2
+        for bad, floor, left, right in (
+            (capacity // 2, regular, regular, regular),
+            (capacity - 2 * regular, regular, regular, regular),
+            (heavy, half, half, half),
+            (heavy, small, half, half),
+        ):
             with pytest.raises(CheckError) as error:
                 Session()._check_source("<too-light>", "reservation_claim",
-                                        _charge_claim(regular, bad, capacity))
+                                        _charge_claim(regular, bad, capacity, floor, left, right))
             assert error.value.path == "<too-light>"
