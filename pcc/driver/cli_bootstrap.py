@@ -9,7 +9,10 @@ from pcc.driver.paths import resolve_pcc_dir_from_environment
 from pcc.driver.python_program import become as _become_program, run as _run_program
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
 from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
-from pcc.package.metadata_paths import package_metadata_paths
+from pcc.package.metadata_paths import (
+    archive_metadata_texts, distribution_requirements, package_metadata_paths,
+)
+from pcc.package.wheel_payload import install_wheel_payload, installed_payloads_live
 from pcc.package.configure_header import main as _configure_header_main
 
 from pcc.frontends.python.pipeline import compile_python as _compile_python
@@ -5297,6 +5300,10 @@ def _native_runtime_artifact_libpython_edge(path: str) -> str:
             data = fh.read()
     except Exception:
         return ""
+    return _native_bytes_libpython_edge(data)
+
+
+def _native_bytes_libpython_edge(data) -> str:
     lower = data.lower()
     at = lower.find(b"python")
     while at >= 0:
@@ -5326,48 +5333,52 @@ def _native_is_archive_artifact_path(path: str) -> bool:
 
 
 def _native_extract_archive(source: str, destination: str) -> None:
-    """Unpack a wheel, ZIP or tar archive into an existing directory."""
-    lower = source.lower()
-    if sys.platform.startswith("win"):
-        # Windows has no unzip, but its own tar reads ZIP archives as well. A
-        # tar found on PATH may take the drive letter for a host name.
-        system = os.environ.get("SystemRoot") or "C:\\Windows"
-        tar = os.path.join(system, "System32", "tar.exe")
-        command = [tar, "-xf", source, "-C", destination]
-    elif lower.endswith(".whl") or lower.endswith(".zip"):
-        command = ["env", "LC_ALL=C", "LANG=C", "unzip", "-q", source, "-d", destination]
+    """Unpack a source tree using the compiler's own library."""
+    import tarfile
+    import zipfile
+
+    if source.lower().endswith((".whl", ".zip")):
+        with zipfile.ZipFile(source) as archive:
+            archive.extractall(destination)
     else:
-        command = ["env", "LC_ALL=C", "LANG=C", "tar", "-xf", source, "-C", destination]
-    _bootstrap_subprocess_run(command, check=True)
+        with tarfile.open(source) as archive:
+            archive.extractall(destination, filter="data")
 
 
-def _native_archive_mentions_libpython(path: str) -> str:
-    if not _native_is_archive_artifact_path(path):
-        return ""
-    extract_root = _bootstrap_temp_path(
-        "pcc-linkage-scan-" + _native_basename(path) + "." + str(os.getpid())
-    )
-    try:
-        _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-        _native_extract_archive(path, extract_root)
-        edges = _native_linkage_edges_for_root(extract_root)
-        _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        if len(edges) > 0:
-            return edges[0]
-    except Exception:
-        try:
-            _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        except Exception:
-            pass
-    return ""
+def _native_archive_linkage(path: str):
+    """Inspect native members only. Keep ABI names and linkage separate."""
+    import tarfile
+    import zipfile
+
+    edge = ""
+    cpython = False
+    if path.lower().endswith((".whl", ".zip")):
+        with zipfile.ZipFile(path) as archive:
+            for info in archive.infolist():
+                if _native_is_native_artifact(info.filename):
+                    if _native_name_uses_cpython_extension_abi(info.filename):
+                        cpython = True
+                    if not edge:
+                        edge = _native_bytes_libpython_edge(archive.read(info))
+    else:
+        with tarfile.open(path) as archive:
+            for member in archive.getmembers():
+                if member.isfile() and _native_is_native_artifact(member.name):
+                    if _native_name_uses_cpython_extension_abi(member.name):
+                        cpython = True
+                    if not edge:
+                        reader = archive.extractfile(member)
+                        if reader is not None:
+                            with reader:
+                                edge = _native_bytes_libpython_edge(reader.read())
+    return [edge, cpython]
 
 
 def _native_artifact_mentions_libpython(path: str) -> str:
     if path.lower().endswith(".a"):
         return ""
     if _native_is_archive_artifact_path(path):
-        return _native_archive_mentions_libpython(path)
+        return _native_archive_linkage(path)[0]
     if _native_is_native_artifact(path):
         return _native_runtime_artifact_libpython_edge(path)
     try:
@@ -5377,9 +5388,6 @@ def _native_artifact_mentions_libpython(path: str) -> str:
         text = ""
     if _native_text_has_libpython(text):
         return _native_libpython_edge(text)
-    edge = _native_archive_mentions_libpython(path)
-    if edge:
-        return edge
     return ""
 
 
@@ -5403,35 +5411,9 @@ def _native_name_uses_cpython_extension_abi(path: str) -> bool:
     return False
 
 
-def _native_archive_uses_cpython_extension_abi(path: str) -> bool:
-    if not _native_is_archive_artifact_path(path):
-        return False
-    extract_root = _bootstrap_temp_path(
-        "pcc-linkage-abi-scan-" + _native_basename(path) + "." + str(os.getpid())
-    )
-    try:
-        _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-        _native_extract_archive(path, extract_root)
-        artifacts = _native_collect_artifacts(extract_root)
-        i = 0
-        while i < len(artifacts):
-            if _native_name_uses_cpython_extension_abi(artifacts[i]):
-                _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-                return True
-            i += 1
-        _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-    except Exception:
-        try:
-            _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        except Exception:
-            pass
-    return False
-
-
 def _native_artifact_uses_cpython_extension_abi(path: str) -> bool:
     if _native_is_archive_artifact_path(path):
-        return _native_archive_uses_cpython_extension_abi(path)
+        return _native_archive_linkage(path)[1]
     if _native_is_native_artifact(path):
         return _native_name_uses_cpython_extension_abi(path)
     return False
@@ -5469,32 +5451,6 @@ def _native_collect_artifacts(root: str):
                 artifacts.append(path)
             i += 1
     return artifacts
-
-
-def _native_linkage_edges_for_root(root: str):
-    edges = []
-    artifacts = _native_collect_artifacts(root)
-    i = 0
-    while i < len(artifacts):
-        edge = _native_artifact_mentions_libpython(artifacts[i])
-        if edge and not _native_list_contains(edges, edge):
-            edges.append(edge)
-        i += 1
-    return edges
-
-
-def _native_cpython_extension_abi_paths_for_root(root: str):
-    out = []
-    artifacts = _native_collect_artifacts(root)
-    i = 0
-    while i < len(artifacts):
-        path = artifacts[i]
-        if _native_artifact_uses_cpython_extension_abi(
-            path
-        ) and not _native_list_contains(out, path):
-            out.append(path)
-        i += 1
-    return out
 
 
 def _native_linkage_diagnostics_json(edges, cpython_abi_paths=None, abi_mode: str = "pcc-native") -> str:
@@ -6249,9 +6205,14 @@ def _run_native_pip_shim_from_pcc1(module_args) -> int:
             install_packages.append(spec)
             k += 1
             continue
-        local = _native_resolve_install_source_result(
-            spec, cache_dir, find_links, abi, []
-        )
+        try:
+            local = _native_resolve_install_source_result(
+                spec, cache_dir, find_links, abi, []
+            )
+        except Exception as exc:
+            acquisition_failed = True
+            acquisition_error = type(exc).__name__ + ": " + str(exc)
+            break
         looks_local = False
         if _native_find_from(spec, "/", 0) >= 0 or spec.startswith("."):
             looks_local = True
@@ -6313,10 +6274,14 @@ def _run_native_pip_shim_from_pcc1(module_args) -> int:
         k += 1
     packages = install_packages
     resolver_diagnostics = []
-    packages = _native_resolve_install_order(
-        packages, cache_dir, find_links, abi, [], resolver_diagnostics
-    )
-    if dry_run == 0 and acquisition_failed:
+    try:
+        packages = _native_resolve_install_order(
+            packages, cache_dir, find_links, abi, [], resolver_diagnostics
+        )
+    except Exception as exc:
+        acquisition_failed = True
+        acquisition_error = type(exc).__name__ + ": " + str(exc)
+    if acquisition_failed:
         acquisitions = "[" + ", ".join(acquisition_jsons) + "]"
         out = "{"
         out += '"command": "install"'
@@ -6324,7 +6289,7 @@ def _run_native_pip_shim_from_pcc1(module_args) -> int:
         out += ', "acquire_mode_requested": ' + _json_str(acquire_mode)
         out += ', "build_mode_requested": ' + _json_str(build_mode)
         out += ', "acquisitions": ' + acquisitions
-        out += ', "dry_run": false'
+        out += ', "dry_run": ' + ("true" if dry_run else "false")
         out += ', "error": ' + _json_str(acquisition_error)
         out += ', "find_links": ' + _json_str_list(find_links)
         out += ', "index_urls": ' + _json_str_list(
@@ -6585,10 +6550,14 @@ def _native_artifact_compatibility_for_abi(path: str, abi: str):
     compat = _native_repo_compatibility(kind, fields[1], fields[2], fields[3])
     if not compat[0]:
         return compat
-    edge = _native_artifact_mentions_libpython(path)
+    if _native_is_archive_artifact_path(path):
+        edge, uses_cpython = _native_archive_linkage(path)
+    else:
+        edge = _native_artifact_mentions_libpython(path)
+        uses_cpython = _native_artifact_uses_cpython_extension_abi(path)
     if edge:
         return [False, "links_libpython"]
-    if _native_artifact_uses_cpython_extension_abi(path):
+    if uses_cpython:
         return [False, "cpython_extension_abi"]
     return compat
 
@@ -7534,65 +7503,13 @@ def _native_find_links_package_names(find_links):
     return packages
 
 
-def _native_parse_requires_dist_name(line: str):
-    prefix = "Requires-Dist:"
-    if not line.startswith(prefix):
-        return None
-    rest = line[len(prefix) :].strip()
-    out = ""
-    i = 0
-    while i < len(rest):
-        ch = rest[i]
-        ok = (
-            ("a" <= ch <= "z")
-            or ("A" <= ch <= "Z")
-            or ("0" <= ch <= "9")
-            or ch == "_"
-            or ch == "-"
-            or ch == "."
-        )
-        if not ok:
-            break
-        out += ch
-        i += 1
-    return out or None
-
-
-def _native_requires_from_metadata_file(path: str, diagnostics=None):
-    deps = []
-    try:
-        with open(path, "r") as fh:
-            text = fh.read()
-    except Exception:
-        return deps
-    for line in text.split("\n"):
-        dep = _native_parse_requires_dist_name(line)
-        if dep is not None:
-            deps.append(dep)
-            if diagnostics is not None:
-                rest = line[len("Requires-Dist:"):].strip()
-                before_marker = rest.split(";")[0]
-                kinds = []
-                if "[" in before_marker:
-                    kinds.append("unsupported_extras")
-                if any(op in rest[len(dep):] for op in ("<", ">", "=", "!", "~")):
-                    kinds.append("unresolved_version_constraint")
-                if ";" in rest:
-                    kinds.append("unsupported_environment_marker")
-                for kind in kinds:
-                    diagnostic = kind + ":" + dep
-                    if diagnostic not in diagnostics:
-                        diagnostics.append(diagnostic)
-    return deps
-
-
 def _native_requires_from_tree(root: str, diagnostics=None):
     deps = []
     for path in package_metadata_paths(root):
-        file_deps = _native_requires_from_metadata_file(path, diagnostics)
-        for dependency in file_deps:
-            if dependency not in deps:
-                deps.append(dependency)
+        with open(path, "r", encoding="utf-8") as stream:
+            for dependency in distribution_requirements(stream.read(), diagnostics):
+                if dependency not in deps:
+                    deps.append(dependency)
     return deps
 
 
@@ -7601,30 +7518,12 @@ def _native_artifact_requires_dist(source, scratch_root: str, diagnostics=None):
         return []
     if os.path.isdir(source):
         return _native_requires_from_tree(source, diagnostics)
-    lower = source.lower()
-    is_zip = lower.endswith(".whl") or lower.endswith(".zip")
-    is_tar = (
-        lower.endswith(".tar.gz")
-        or lower.endswith(".tar.bz2")
-        or lower.endswith(".tar.xz")
-        or lower.endswith(".tgz")
-    )
-    if not (is_zip or is_tar):
-        return []
-    extract_root = scratch_root + "/" + _native_package_basename(source) + ".deps"
-    try:
-        _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
-        _native_extract_archive(source, extract_root)
-        deps = _native_requires_from_tree(extract_root, diagnostics)
-        _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        return deps
-    except Exception:
-        try:
-            _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
-        except Exception:
-            pass
-        return []
+    deps = []
+    for text in archive_metadata_texts(source):
+        for dependency in distribution_requirements(text, diagnostics):
+            if dependency not in deps:
+                deps.append(dependency)
+    return deps
 
 
 def _native_resolve_install_order(
@@ -8057,11 +7956,18 @@ def _native_has_direct_importable_payload(path: str) -> bool:
     return False
 
 
-def _native_install_importable_payload(source, target: str, name: str) -> str:
+def _native_install_importable_payload(source, target: str, name: str):
+    if source is not None and not os.path.isdir(source) and source.lower().endswith(".whl"):
+        return install_wheel_payload(source, target, name)
+    root = _native_install_source_payload(source, target, name)
+    return root, [root]
+
+
+def _native_install_source_payload(source, target: str, name: str) -> str:
     install_root = os.path.abspath(os.path.join(target, name))
     if source is not None and not os.path.isdir(source):
         lower = source.lower()
-        is_zip = lower.endswith(".whl") or lower.endswith(".zip")
+        is_zip = lower.endswith(".zip")
         is_tar = (
             lower.endswith(".tar.gz")
             or lower.endswith(".tar.bz2")
@@ -8075,7 +7981,7 @@ def _native_install_importable_payload(source, target: str, name: str) -> str:
             _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
             _bootstrap_subprocess_run(["mkdir", "-p", extract_root], check=True)
             _native_extract_archive(source, extract_root)
-            install_root = _native_install_importable_payload(
+            install_root = _native_install_source_payload(
                 extract_root, target, name
             )
             _bootstrap_subprocess_run(["rm", "-rf", extract_root], check=True)
@@ -8340,86 +8246,26 @@ def _native_json_field_is(text: str, key: str, literal: str) -> bool:
     return text[i : i + len(literal)] == literal
 
 
-def _native_json_string_field(text: str, key: str):
-    """Read one JSON string field without importing the host json module."""
-    marker = '"' + key + '"'
-    pos = _native_find_from(text, marker, 0)
-    if pos < 0:
-        return None
-    colon = _native_find_from(text, ":", pos + len(marker))
-    if colon < 0:
-        return None
-    i = colon + 1
-    while i < len(text) and (
-        text[i] == " " or text[i] == "\t" or text[i] == "\r" or text[i] == "\n"
-    ):
-        i += 1
-    if i >= len(text) or text[i] != '"':
-        return None
-    return _native_json_string_after(text, '"', i)
-
-
-def _native_satisfied_manifest_response(text: str, manifest_path: str) -> str:
-    """Return an existing install receipt with a no-op action label."""
-    end = len(text)
-    while end > 0 and (
-        text[end - 1] == " "
-        or text[end - 1] == "\t"
-        or text[end - 1] == "\r"
-        or text[end - 1] == "\n"
-    ):
-        end -= 1
-    if end == 0 or text[end - 1] != "}":
-        return ""
-    body = text[: end - 1]
-    installed = '"install_action": "installed"'
-    pos = _native_find_from(body, installed, 0)
-    if pos >= 0:
-        body = (
-            body[:pos]
-            + '"install_action": "already-satisfied"'
-            + body[pos + len(installed) :]
-        )
-    else:
-        body += ', "install_action": "already-satisfied"'
-    body += ', "manifest_path": ' + _json_str(manifest_path)
-    return body + "}"
-
-
 def _native_already_satisfied_manifest_json(
     site: str, name: str, digest: str, abi: str
 ):
-    """Find a live pcc1 install matching one immutable artifact receipt."""
-    if digest == "" or not os.path.isdir(site):
+    """Read the same top-level receipt fields as the host installer."""
+    import json
+
+    if not digest or not os.path.isdir(site):
         return None
-    try:
-        children = sorted(os.listdir(site))
-    except Exception:
-        return None
-    i = 0
-    while i < len(children):
-        manifest_path = os.path.join(site, children[i], "pcc-package.json")
-        if os.path.isfile(manifest_path):
+    for child in sorted(os.listdir(site)):
+        path = os.path.join(site, child, "pcc-package.json")
+        if os.path.isfile(path):
             try:
-                with open(manifest_path, "r", encoding="utf-8") as fh:
-                    text = fh.read()
-            except Exception:
-                text = ""
-            installed_path = _native_json_string_field(text, "installed_path")
-            if (
-                _native_json_field_is(text, "name", _json_str(name))
-                and _native_json_field_is(
-                    text, "artifact_sha256", _json_str(digest)
-                )
-                and _native_json_field_is(text, "abi_mode", _json_str(abi))
-                and _native_json_field_is(text, "install_success", "true")
-                and installed_path is not None
-                and os.path.isdir(installed_path)
-            ):
-                response = _native_satisfied_manifest_response(text, manifest_path)
-                if response != "":
-                    return response
-        i += 1
+                with open(path, "r", encoding="utf-8") as stream:
+                    manifest = json.loads(stream.read())
+            except (OSError, ValueError):
+                continue
+            if installed_payloads_live(manifest, name, digest, abi):
+                manifest["manifest_path"] = path
+                manifest["install_action"] = "already-satisfied"
+                return json.dumps(manifest, sort_keys=True)
     return None
 
 
@@ -9229,17 +9075,23 @@ def _native_install_manifest_json(
             out += ', "spec": ' + _json_str(spec)
             out += "}"
             return out
-        install_root = _native_install_importable_payload(
+        install_root, payloads = _native_install_importable_payload(
             install_source, os.path.abspath(target), name
         )
-        link_edges = _native_linkage_edges_for_root(install_root)
+        # A wheel may also install stand-alone modules outside the receipt root.
+        link_edges = []
+        cpython_abi_paths = []
+        native_artifact_count = 0
+        for payload in payloads:
+            for artifact in _native_collect_artifacts(payload):
+                native_artifact_count += 1
+                edge = _native_artifact_mentions_libpython(artifact)
+                if edge and edge not in link_edges:
+                    link_edges.append(edge)
+                if _native_artifact_uses_cpython_extension_abi(artifact):
+                    cpython_abi_paths.append(artifact)
         links_libpython = len(link_edges) > 0
-        cpython_abi_paths = _native_cpython_extension_abi_paths_for_root(install_root)
         uses_cpython_abi = len(cpython_abi_paths) > 0
-        # Package repositories contain archives; installed package roots contain
-        # native libraries.  Use the linkage artifact scanner here so a built
-        # ``.so``/``.dylib``/``.dll`` can earn the linkage-only native claim.
-        native_artifact_count = len(_native_collect_artifacts(install_root))
         linkage_native_package_claim = (
             abi == "pcc-native"
             and native_artifact_count > 0
@@ -9275,7 +9127,7 @@ def _native_install_manifest_json(
                 _native_install_importable_payload(
                     install_source, os.path.abspath(cache_root), name
                 )
-            _bootstrap_subprocess_run(["mkdir", "-p", cache_record], check=True)
+            os.makedirs(cache_record, exist_ok=True)
         manifest_path = os.path.join(install_root, "pcc-package.json")
         manifest = "{"
         manifest += '"abi_mode": ' + _json_str(abi)
@@ -9300,8 +9152,10 @@ def _native_install_manifest_json(
         manifest += ', "install_success": ' + ("true" if install_ok else "false")
         manifest += ', "install_action": "installed"'
         manifest += ', "installed_path": ' + _json_str(install_root)
-        manifest += ', "installed_payload": ' + _json_str(install_root)
-        manifest += ', "installed_payloads": [' + _json_str(install_root) + "]"
+        manifest += ', "installed_payload": ' + _json_str(payloads[0])
+        manifest += ', "installed_payloads": ' + _json_str_list(payloads)
+        if source is not None and source.lower().endswith(".whl"):
+            manifest += ', "wheel_layout": "site"'
         manifest += ', "index_urls": ' + _json_str_list(index_urls)
         manifest += ', "link_libpython_edges": ' + _json_str_list(link_edges)
         manifest += ', "linkage_native_package_claim": ' + (
@@ -9341,10 +9195,10 @@ def _native_install_manifest_json(
             ) as fh:
                 fh.write(manifest)
         _native_cleanup_prepared_source(prepared_source[1])
-    except Exception:
+    except Exception as exc:
         _native_cleanup_prepared_source(prepared_source[1])
         return (
-            '{"error": "pcc1 package install failed"'
+            '{"error": ' + _json_str(type(exc).__name__ + ": " + str(exc))
             + ', "import_attempted": false'
             + ', "import_success": null'
             + ', "install_native_package_claim": false'
@@ -9360,64 +9214,7 @@ def _native_install_manifest_json(
             + _native_wheel_tags_json(source if source is not None else spec)
             + "}"
         )
-    out = "{"
-    out += '"abi_mode": ' + _json_str(abi)
-    out += ', "artifact_sha256": ' + _json_str_or_null(
-        None if artifact_sha256 == "" else artifact_sha256
-    )
-    out += ', "build_mode_requested": ' + _json_str(build_mode)
-    out += ', "capability_profile": ' + _native_capability_profile_json(
-        abi, native_artifact_count > 0, links_libpython, uses_cpython_abi
-    )
-    out += ', "build_report": ' + build_report
-    out += ', "cache_record": ' + _json_str(cache_record)
-    cpython_abi_paths = _native_cpython_extension_abi_paths_for_root(install_root)
-    uses_cpython_abi = len(cpython_abi_paths) > 0
-    out += ', "cpython_extension_abi_paths": ' + _json_str_list(cpython_abi_paths)
-    out += ', "diagnostics": ' + _native_linkage_diagnostics_json(
-        link_edges, cpython_abi_paths
-    )
-    out += ', "import_attempted": false'
-    out += ', "import_success": null'
-    out += ', "install_native_package_claim": false'
-    out += ', "install_success": ' + ("true" if install_ok else "false")
-    out += ', "install_action": "installed"'
-    out += ', "installed_path": ' + _json_str(install_root)
-    out += ', "installed_payload": ' + _json_str(install_root)
-    out += ', "installed_payloads": [' + _json_str(install_root) + "]"
-    out += ', "index_urls": ' + _json_str_list(index_urls)
-    out += ', "link_libpython_edges": ' + _json_str_list(link_edges)
-    out += ', "linkage_native_package_claim": ' + (
-        "true" if linkage_native_package_claim else "false"
-    )
-    out += ', "links_libpython": ' + ("true" if links_libpython else "false")
-    out += ', "manifest_path": ' + _json_str(
-        os.path.join(install_root, "pcc-package.json")
-    )
-    out += ', "name": ' + _json_str(name)
-    out += ', "native_package_claim": false'
-    out += ', "no_libpython_runtime": ' + (
-        "true"
-        if (abi == "pcc-native" and not links_libpython and not uses_cpython_abi)
-        else "false"
-    )
-    out += ', "ok": ' + ("true" if install_ok else "false")
-    out += ', "manifest_schema": ' + _json_str(PACKAGE_MANIFEST_SCHEMA)
-    out += ', "schema_version": ' + str(PACKAGE_MANIFEST_SCHEMA_VERSION)
-    out += ', "pcc_native_extension_suffix": ' + _json_str(
-        _native_pcc_extension_suffix()
-    )
-    out += ', "resolved_from": ' + _json_str_or_null(resolved_from)
-    out += ', "source_path": ' + _json_str_or_null(source)
-    out += ', "spec": ' + _json_str(spec)
-    out += ', "uses_cpython_extension_abi": ' + (
-        "true" if uses_cpython_abi else "false"
-    )
-    out += ', "wheel_tags": ' + _native_wheel_tags_json(
-        source if source is not None else spec
-    )
-    out += "}"
-    return out
+    return manifest[:-1] + ', "manifest_path": ' + _json_str(manifest_path) + "}"
 
 
 def _run_native_package_install_from_pcc1(module_args) -> int:

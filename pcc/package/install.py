@@ -25,14 +25,16 @@ from typing import Iterable
 
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, capability_profile, distribution_filename_fields, is_prerelease_version, source_build_policy, supported_package_abi_mode, wheel_tag_fields, wheel_tags
 from pcc.package.environment import default_package_cache, default_package_site
-from pcc.package.metadata_paths import package_metadata_member_paths, package_metadata_paths
+from pcc.package.metadata_paths import (
+    archive_metadata_texts, distribution_requirements, package_metadata_paths,
+)
+from pcc.package.wheel_payload import install_wheel_payload, installed_payloads_live
 
 from pcc.stdlib import _pcc_url
 from .inspect import inspect_package
 from .linkage import linkage_report
 from .metadata import inspect_artifact, pcc_native_wheel_tag
 
-_REQ_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+")
 _VERSION_TOKEN_RE = re.compile(r"\d+|[A-Za-z]+")
 _REPOSITORY_MANIFEST = "pcc-wheel-repository.json"
 _ARTIFACT_SUFFIXES = (".whl", ".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip")
@@ -162,42 +164,6 @@ def _repository_manifest_candidates(
     return candidates
 
 
-def _parse_requires_dist_name(line: str) -> str | None:
-    if not line.startswith("Requires-Dist:"):
-        return None
-    rest = line[len("Requires-Dist:") :].strip()
-    match = _REQ_NAME_RE.match(rest)
-    if match is None:
-        return None
-    return match.group(0)
-
-
-def _requires_dist_diagnostics_text(text: str) -> tuple[str, ...]:
-    diagnostics: list[str] = []
-    for line in text.splitlines():
-        if not line.startswith("Requires-Dist:"):
-            continue
-        rest = line[len("Requires-Dist:") :].strip()
-        dep = _parse_requires_dist_name(line) or "dependency"
-        name_end = len(dep)
-        if "[" in rest[: rest.find(";") if ";" in rest else len(rest)]:
-            diagnostics.append(f"unsupported_extras:{dep}")
-        if any(op in rest[name_end:] for op in ("<", ">", "=", "!", "~")):
-            diagnostics.append(f"unresolved_version_constraint:{dep}")
-        if ";" in rest:
-            diagnostics.append(f"unsupported_environment_marker:{dep}")
-    return tuple(dict.fromkeys(diagnostics))
-
-
-def _metadata_requires_dist_text(text: str) -> tuple[str, ...]:
-    deps: list[str] = []
-    for line in text.splitlines():
-        dep = _parse_requires_dist_name(line)
-        if dep:
-            deps.append(dep)
-    return tuple(deps)
-
-
 def _artifact_metadata_texts(source: Path) -> list[str]:
     """Read only metadata selected by the common artifact-location policy."""
     texts: list[str] = []
@@ -208,37 +174,23 @@ def _artifact_metadata_texts(source: Path) -> list[str]:
             except OSError:
                 continue
         return texts
-    lower = source.name.lower()
     try:
-        if lower.endswith((".whl", ".zip")):
-            with zipfile.ZipFile(source) as archive:
-                for name in package_metadata_member_paths(archive.namelist()):
-                    texts.append(archive.read(name).decode("utf-8", errors="replace"))
-        elif lower.endswith((".tar.gz", ".tar.bz2", ".tar.xz", ".tgz")):
-            with tarfile.open(source) as archive:
-                members = archive.getmembers()
-                selected = set(package_metadata_member_paths([member.name for member in members]))
-                for member in members:
-                    if member.isfile() and member.name in selected:
-                        extracted = archive.extractfile(member)
-                        if extracted is not None:
-                            texts.append(extracted.read().decode("utf-8", errors="replace"))
+        return archive_metadata_texts(str(source))
     except (OSError, tarfile.TarError, zipfile.BadZipFile):
         return []
-    return texts
 
 
 def artifact_requires_dist_diagnostics(path: str | Path) -> tuple[str, ...]:
     diagnostics: list[str] = []
     for text in _artifact_metadata_texts(Path(path).expanduser().resolve()):
-        diagnostics.extend(_requires_dist_diagnostics_text(text))
+        distribution_requirements(text, diagnostics)
     return tuple(dict.fromkeys(diagnostics))
 
 
 def artifact_requires_dist(path: str | Path) -> tuple[str, ...]:
     deps: list[str] = []
     for text in _artifact_metadata_texts(Path(path).expanduser().resolve()):
-        deps.extend(_metadata_requires_dist_text(text))
+        deps.extend(distribution_requirements(text))
     return tuple(dict.fromkeys(deps))
 
 
@@ -691,10 +643,13 @@ def _copy_or_extract(
         return install_root, installed
 
     lower = source.name.lower()
+    if lower.endswith(".whl"):
+        root, paths = install_wheel_payload(str(source), str(site), metadata_name)
+        return Path(root), paths
     install_root = site / metadata_name
     if install_root.exists():
         shutil.rmtree(install_root)
-    if lower.endswith(".whl") or lower.endswith(".zip"):
+    if lower.endswith(".zip"):
         with tempfile.TemporaryDirectory(prefix="pcc_pkg_extract_") as tmp:
             artifact_dir = Path(tmp) / "artifact"
             artifact_dir.mkdir(parents=True, exist_ok=True)
@@ -1064,20 +1019,8 @@ def _already_satisfied(site: Path, name: str, digest: str | None, abi: str):
     if not digest:
         return None
     for manifest in _installed_manifests(site):
-        if manifest.get("name") != name:
-            continue
-        if manifest.get("artifact_sha256") != digest:
-            continue
-        if manifest.get("abi_mode") != abi:
-            continue
-        if not manifest.get("install_success"):
-            continue
-        payloads = manifest.get("installed_payloads") or []
-        if payloads and not all(os.path.exists(p) for p in payloads):
-            continue
-        if not os.path.isdir(str(manifest.get("installed_path") or "")):
-            continue
-        return manifest
+        if installed_payloads_live(manifest, name, digest, abi):
+            return manifest
     return None
 
 
@@ -1381,6 +1324,8 @@ def _install_prepared_package(
             bool(linkage.get("uses_cpython_extension_abi")),
         ),
     }
+    if source.name.lower().endswith(".whl"):
+        manifest["wheel_layout"] = "site"
     manifest_path = install_root / "pcc-package.json"
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"

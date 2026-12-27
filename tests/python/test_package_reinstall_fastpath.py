@@ -164,13 +164,13 @@ def native_installer(monkeypatch, tmp_path):
         root = Path(target) / name
         root.mkdir(parents=True, exist_ok=True)
         (root / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
-        return str(root)
+        return str(root), [str(root)]
 
     monkeypatch.setattr(
         cli_bootstrap, "_native_install_importable_payload", _publish
     )
     monkeypatch.setattr(
-        cli_bootstrap, "_native_linkage_edges_for_root", lambda root: []
+        cli_bootstrap, "_native_collect_artifacts", lambda root: []
     )
 
     def _install_native(wheel, *, abi="pcc-native", force=False):
@@ -199,7 +199,7 @@ def _explode_native_installer_stages(monkeypatch):
         "_native_prepare_install_source_tree",
         "_native_build_install_source_json",
         "_native_install_importable_payload",
-        "_native_linkage_edges_for_root",
+        "_native_collect_artifacts",
     ):
         monkeypatch.setattr(cli_bootstrap, name, _fail)
 
@@ -281,7 +281,9 @@ def test_pcc1_directory_sources_do_not_claim_an_exact_digest(
         ),
     ],
 )
-def test_pcc1_cli_entrypoints_forward_force(monkeypatch, entry, args):
+def test_pcc1_cli_entrypoints_forward_force(tmp_path, monkeypatch, entry, args):
+    wheel = _write_wheel(tmp_path / "demo_pkg-0.1-py3-none-any.whl")
+    args = [str(wheel) if value == "demo.whl" else value for value in args]
     observed = []
 
     def _install(*call_args):
@@ -290,18 +292,13 @@ def test_pcc1_cli_entrypoints_forward_force(monkeypatch, entry, args):
 
     monkeypatch.setattr(cli_bootstrap, "_native_install_manifest_json", _install)
     monkeypatch.setattr(cli_bootstrap, "_write_text", lambda *a, **k: None)
-    monkeypatch.setattr(
-        cli_bootstrap,
-        "_native_resolve_install_source_result",
-        lambda *a, **k: ["/tmp/demo.whl", "direct"],
-    )
 
     if entry == "direct":
         rc = cli_bootstrap._run_native_package_install_from_pcc1(args)
     else:
         rc = cli_bootstrap._run_native_pip_shim_from_pcc1(args)
     assert rc == 0
-    assert observed
+    assert observed and observed[-1][0] == str(wheel)
     assert observed[-1][-1] is True
 
 

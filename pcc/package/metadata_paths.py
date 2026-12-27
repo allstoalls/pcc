@@ -139,3 +139,90 @@ def package_metadata_paths(root: str) -> list[str]:
                 _metadata_at_root(os.path.join(directories[0], "src"), paths)
                 break
     return paths
+
+
+def _requires_dist_name(line: str):
+    prefix = "Requires-Dist:"
+    if not line.startswith(prefix):
+        return None
+    rest = line[len(prefix) :].strip()
+    out = ""
+    i = 0
+    while i < len(rest):
+        ch = rest[i]
+        ok = (
+            ("a" <= ch <= "z")
+            or ("A" <= ch <= "Z")
+            or ("0" <= ch <= "9")
+            or ch == "_"
+            or ch == "-"
+            or ch == "."
+        )
+        if not ok:
+            break
+        out += ch
+        i += 1
+    return out or None
+
+
+def _inactive_extra(marker: str) -> bool:
+    """Recognize a single positive extra condition for a base install."""
+    variable, op, literal = marker.partition("==")
+    literal = literal.strip()
+    return bool(op and variable.strip() == "extra" and len(literal) > 2
+                and literal[0] in ("'", '"') and literal[-1] == literal[0]
+                and literal[0] not in literal[1:-1])
+
+
+def distribution_requirements(text: str, diagnostics=None) -> list[str]:
+    """Read Core Metadata fields, excluding the description after the headers."""
+    deps = []
+    for line in text.splitlines():
+        if not line:
+            break
+        dep = _requires_dist_name(line)
+        if dep is None:
+            continue
+        rest = line[len("Requires-Dist:"):].strip()
+        requirement, split, marker = rest.partition(";")
+        if split and _inactive_extra(marker):
+            continue
+        if dep not in deps:
+            deps.append(dep)
+        if diagnostics is not None:
+            kinds = []
+            if "[" in requirement:
+                kinds.append("unsupported_extras")
+            if any(op in rest[len(dep):] for op in ("<", ">", "=", "!", "~")):
+                kinds.append("unresolved_version_constraint")
+            if split:
+                kinds.append("unsupported_environment_marker")
+            for kind in kinds:
+                diagnostic = kind + ":" + dep
+                if diagnostic not in diagnostics:
+                    diagnostics.append(diagnostic)
+    return deps
+
+
+def archive_metadata_texts(source: str) -> list[str]:
+    """Read selected headers without unpacking a package just to resolve it."""
+    import tarfile
+    import zipfile
+
+    texts = []
+    lower = source.lower()
+    if lower.endswith((".whl", ".zip")):
+        with zipfile.ZipFile(source) as archive:
+            for name in package_metadata_member_paths(archive.namelist()):
+                texts.append(archive.read(name).decode("utf-8", errors="replace"))
+    elif lower.endswith((".tar.gz", ".tar.bz2", ".tar.xz", ".tgz")):
+        with tarfile.open(source) as archive:
+            members = archive.getmembers()
+            selected = package_metadata_member_paths([item.name for item in members])
+            for item in members:
+                if item.isfile() and item.name in selected:
+                    reader = archive.extractfile(item)
+                    if reader is not None:
+                        with reader:
+                            texts.append(reader.read().decode("utf-8", errors="replace"))
+    return texts

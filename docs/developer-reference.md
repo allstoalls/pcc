@@ -88,6 +88,14 @@ directory comes first. For `importlib.metadata` keep the corresponding
 `.dist-info` directories on the running program's path. The compiler does
 not bake that environment variable into the executable.
 
+Local wheel installs read the archive in process and preserve top-level
+modules, namespace directories and distribution metadata. The site also
+receives the wheel's purelib and platlib files. Other relocation schemes
+produce an explicit error. Local resolution follows available dependencies,
+ignores a simple optional extra on a base install and reports unsupported
+markers or version constraints. Installation and import have separate
+results. See the [offline wheel checks](../tests/python/test_owned_wheel_install.py).
+
 The default native environment is identified by pcc's ABI and target platform,
 without a Python version in the directory name. For example,
 `pcc_native_v1-arm64_apple_darwin-pcc_native` means:
