@@ -105,7 +105,8 @@ def _parameters(frame):
     return tuple(result)
 
 
-def test_a_compilation_passes_annotated_types(tmp_path):
+def test_a_compilation_passes_annotated_types(tmp_path, host_compiler):
+    # sys.setprofile observes this interpreter, not a routed pcc1 process.
     source = tmp_path / "program.py"
     source.write_text(PROGRAM, encoding="utf-8")
     root = str(Path(__file__).resolve().parents[2] / "pcc") + "/"

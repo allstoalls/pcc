@@ -370,6 +370,19 @@ def test_a_host_unit_keeps_its_compiles_in_this_process(bound_route, host_compil
     assert not s.native and not s.log.exists()
 
 
+def test_annotation_profiler_declares_its_host_owner(bound_route, request):
+    import inspect
+
+    from tests.python import test_compiler_argument_types as witness
+
+    s = bound_route
+    parameters = inspect.signature(witness.test_a_compilation_passes_annotated_types).parameters
+    assert "host_compiler" in parameters
+    request.getfixturevalue("host_compiler")
+    assert s.single("in.py", "out", emit_llvm_only=True) == "host-recorder-only"
+    assert s.host and not s.native and not s.log.exists()
+
+
 def test_win64_callback_phase_observer_declares_its_host_owner(bound_route, request):
     from tests.python import test_windows_direct_scalar_call_args as witness
 
