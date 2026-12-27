@@ -5,6 +5,9 @@ runtime and write it again. ``linked`` says that the program has the module,
 ``complete`` that its code has run, ``started`` that the program has an import
 system with finders, ``support`` that the name is one of pcc's own, ``component``
 that the module belongs to the library, and ``entry`` is what sys.modules has.
+``owned``: a thread is
+running its code now; ``running``: importlib is still running the module, which its spec says;
+``settled``: the quick look could read there that it is not.
 """
 from __future__ import annotations
 
@@ -64,11 +67,16 @@ def linked_import(linked: Bool, complete: Bool, entry: Entry) -> Import:
     return Same() if (linked and complete) and is_module(entry) else Other()
 
 
-def quick(alone: Bool, linked: Bool, complete: Bool, component: Bool, started: Bool, support: Bool, entry: Entry) -> Import:
+def system_import(entry: Entry, running: Bool) -> Import:
+    """The import by the import system, which gives an entry of sys.modules that is not still running."""
+    return Same() if is_module(entry) and (not running) else Other()
+
+
+def quick(alone: Bool, linked: Bool, complete: Bool, component: Bool, started: Bool, support: Bool, settled: Bool, entry: Entry) -> Import:
     """The first question of ``py_compiled_module_import_by_name``."""
-    return ((Same() if is_module(entry) else Nothing()) if ((not (not linked)) and complete and alone and ((not started) or support)) else Nothing())
+    return (((Same() if ((not started) or support or settled) else Nothing()) if is_module(entry) else Nothing()) if ((not (not linked)) and complete and alone) else Nothing())
 
 
-def whole(linked: Bool, complete: Bool, component: Bool, started: Bool, support: Bool, entry: Entry) -> Import:
+def whole(linked: Bool, complete: Bool, component: Bool, started: Bool, support: Bool, owned: Bool, running: Bool, entry: Entry) -> Import:
     """The rest of it."""
-    return (linked_import(linked, complete, entry) if support else (((Other() if ((not component) and (not complete)) else (linked_import(linked, complete, entry) if (not started) else Other())) if (not (not linked)) else (linked_import(linked, complete, entry) if (not started) else Other())) if (not started) else (linked_import(linked, complete, entry) if (not started) else Other())))
+    return (linked_import(linked, complete, entry) if support else (((Other() if ((not component) and (not complete)) else (linked_import(linked, complete, entry) if (not started) else (linked_import(linked, complete, entry) if ((not (not linked)) and (not complete) and owned) else system_import(entry, running)))) if (not (not linked)) else (linked_import(linked, complete, entry) if (not started) else (linked_import(linked, complete, entry) if ((not (not linked)) and (not complete) and owned) else system_import(entry, running)))) if (not started) else (linked_import(linked, complete, entry) if (not started) else (linked_import(linked, complete, entry) if ((not (not linked)) and (not complete) and owned) else system_import(entry, running)))))

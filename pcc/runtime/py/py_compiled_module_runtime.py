@@ -96,6 +96,7 @@ py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 _memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_name_hash = extern("pcc_name_hash", (c_ptr, c_int64), c_int64)
+pcc_class_attr_load_alone = extern("pcc_class_attr_load_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_sys_modules_value_alone = extern("pcc_sys_modules_value_alone", (c_ptr, c_int64, c_int64, c_ptr), c_int64)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
@@ -905,6 +906,21 @@ def _is_initializing(module, slots) -> bool:
     return running > 0
 
 
+def _settled_alone(module) -> bool:
+    """That _is_initializing says no, when the records of both attributes can
+    tell; False when it has to be asked."""
+    spec = pcc_class_attr_load_alone(module, cstr("__spec__"), null(), null())
+    if ptr_is_null(spec):
+        return False
+    settled: bool = ptr_eq(spec, global_load_ptr("py_None"))
+    if not settled:
+        running = pcc_class_attr_load_alone(spec, cstr("_initializing"), null(), null())
+        settled = ptr_eq(running, global_load_ptr("py_False"))
+        py_decref(running)
+    py_decref(spec)
+    return settled
+
+
 def _is_support_module(name) -> bool:
     """Whether the module is part of how pcc compiles a language feature (its
     name starts with ``_pcc_``). CPython has no such import for a finder to see."""
@@ -919,12 +935,14 @@ def py_compiled_module_import_by_name(name):
     exception when nothing finds the module."""
     node = _lookup_init_node(name)
     if (not ptr_is_null(node) and atomic_load_i64(node, _INIT_COMPLETE, "acquire") != 0
-            and pcc_gc_counts_alone() != 0 and (py_import_system_started() == 0 or _is_support_module(name))):
+            and pcc_gc_counts_alone() != 0):
         # The module has run: its entry of sys.modules is what the import
-        # gives below, unless a program removed it.
+        # gives below, unless a program removed it or importlib runs it again.
         module_slot = stack_alloc(C_POINTER_SIZE)
         if pcc_sys_modules_value_alone(name, load_i64(node, _INIT_LENGTH), load_i64(node, _INIT_HASH), module_slot) != 0:
-            return load_ptr(module_slot, 0)
+            if py_import_system_started() == 0 or _is_support_module(name) or _settled_alone(load_ptr(module_slot, 0)):
+                return load_ptr(module_slot, 0)
+            py_decref(load_ptr(module_slot, 0))
     if _is_support_module(name):
         return py_linked_module_import(name)
     if py_import_system_started() == 0:

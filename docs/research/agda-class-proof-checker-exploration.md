@@ -1244,7 +1244,7 @@ a proof that nothing depended on it:
 | [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
 | [`same_answer`](../../pcc/proof/class_check.py) | A yes or no of `isinstance` from what it knows of the class is the answer of all its questions, for ten sorts of classes and of objects |
 | [`same_claim`](../../pcc/proof/class_check.py) | `isinstance` gathers from the classes in the MRO what the whole look asks last: whether an object may claim another class |
-| [`same_import`](../../pcc/proof/import_known.py) | An import of a module whose code has run, answered from its first question, gives the entry of `sys.modules` that the whole import gives |
+| [`same_import`](../../pcc/proof/import_known.py) | An import of a module whose code has run, answered from its first question, gives the entry of `sys.modules` that the whole import gives, also when `importlib` has run and the module's spec says that it is not running |
 | [`last_as_before`, `dies_as_before`, `item_as_before`](../../pcc/proof/lone_death.py) | In a process with one thread the last reference to a str, int, float, tuple, list or dict ends it on the short way with the steps of the long one, in their order, or the short way has done nothing |
 | [`leaf_as_before`, `memory_as_before`, `instance_as_before`](../../pcc/proof/lone_death.py) | The same for the free of a dead object's cell, and for the note, untracking and free of an instance |
 | [`born_as_before`, `place_as_before`, `a_list`](../../pcc/proof/lone_birth.py) | The same for a new object of up to 128 bytes, for both layouts of a cell, from the list that the long way takes for its size |
