@@ -3352,6 +3352,36 @@ def _bytes_contains_item(container, item) -> int:
     return 1 if py_bytes_find(container, item) >= 0 else 0
 
 
+def _tuple_has_plain(container, item, count: int) -> int:
+    """Whether a tuple has the str or small int ``item``: 1 or 0, and -1 when
+    an item is there that only py_obj_eq can compare with it.
+
+    The items of a tuple do not change, so none needs a reference of its own
+    here. A str equals a str with the same bytes, a small int only itself, a
+    float or a bool that has its value, and neither equals the other kind or
+    None. pcc/proof/plain_contains.py: the answers of the ordinary scan."""
+    small: int = is_tagged_int(item)
+    if small == 0 and load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return -1
+    index: int = 0
+    while index < count:
+        other = load_ptr(container, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+        if ptr_eq(other, item) != 0:
+            return 1
+        if is_tagged_int(other) == 0:
+            if ptr_is_null(other) != 0:
+                return -1
+            tag: int = load_i32(other, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+            if tag == PY_TYPE_STR:
+                if (small == 0 and load_i64(other, PYSTROBJECT_BYTE_LEN_OFFSET) == load_i64(item, PYSTROBJECT_BYTE_LEN_OFFSET)
+                        and py_str_eq(other, item) != 0):
+                    return 1
+            elif tag != PY_TYPE_NONE:
+                return -1
+        index = index + 1
+    return 0
+
+
 @c_abi_export("py_obj_contains")
 def py_obj_contains(container, item) -> int:
     if ptr_is_null(container) != 0:
@@ -3363,6 +3393,10 @@ def py_obj_contains(container, item) -> int:
         return 0
     if tag == PY_TYPE_TUPLE:                      # TUPLE — linear scan via py_obj_eq
         n: int = py_tuple_len(container)
+        if ptr_is_null(item) == 0:
+            plain: int = _tuple_has_plain(container, item, n)
+            if plain >= 0:
+                return plain
         i: int = 0
         while i < n:
             el = py_tuple_get(container, i)
