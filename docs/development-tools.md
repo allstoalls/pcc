@@ -341,6 +341,16 @@ per round and include the matching CPython asyncio process count. The
 gateway adapter uses the same protocol for live HTTP. Each route and
 process count has its own report.
 
+For a Darwin arm64 frontend change, use
+[`scripts.pcc_frontend_trials.compare`](../scripts/pcc_frontend_trials.py)
+under the outer guard with `--no-performance-lock`. Supply a mapping of
+`base`, `control` and `trial` to native compiler paths, the sealed source
+root, runtime archive, retained base `pcc2.pcc-codegen-plan`, a fresh
+output directory and a named `factor`. One invocation stops after preparing
+the deferred plan. Each arm must match every lifted tree, the export bytes,
+the replacement mapping and all ordered task assignments. The measurements
+exclude code generation and linking. Qualify emitted programs separately.
+
 For a Stage2 experiment, freeze the input set before measuring the
 candidate. Use a verified cold pair with both sets of handoffs. Set
 `OBJECTS` to its retained `pcc2.pcc-pco.PID` directory. The default six

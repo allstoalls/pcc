@@ -32,11 +32,12 @@ SCHEMA = "pcc.optimization_trials.v1"
 ARMS = ("base", "trial", "control")
 # Primary metric first. Secondary metrics can veto a choice. Only QPS
 # increases are favourable. A reference never replaces the duplicate base.
-COMPILATIONS = ("emit", "application")
+COMPILATIONS = ("emit", "application", "frontend")
 COMPILE_METRICS = ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes")
 METRICS = {
     "emit": COMPILE_METRICS,
     "application": (*COMPILE_METRICS, "tree_rss_bytes"),
+    "frontend": (*COMPILE_METRICS, "tree_rss_bytes"),
     "handler": ("qps", "cpu_us", "peak_rss_bytes", "latency_p99_ms"),
     "processes": ("qps",),
     "http": ("qps", "cpu_us", "p99_us_max", "rss_kb_at_end"),
@@ -89,11 +90,18 @@ def _score(rows, metric):
 
 def _check_work(plan, arm, row):
     case = plan["case"]
-    if case == "application":
+    if case in ("application", "frontend"):
         peak = row.get("tree_rss_bytes")
         limit = plan.get("rss_limit")
         require(type(peak) is int and type(limit) is int and 0 < peak <= limit,
                 "invalid compiler process-tree peak or limit")
+    if case == "frontend":
+        work = row["objects"]
+        require(type(work.get("modules")) is int and work["modules"] > 0
+                and all(isinstance(work.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", work[k])
+                        for k in ("ast", "exports", "jobs", "replacements")),
+                "incomplete frontend handoff")
+    if case == "application":
         answer = row.get("answer")
         require(isinstance(answer, str) and re.fullmatch(r"[0-9a-f]{64}", answer),
                 "invalid application answer")
