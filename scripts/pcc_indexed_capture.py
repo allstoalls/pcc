@@ -560,8 +560,7 @@ def _copy_owned(context, source, name, *, directory="", mode=0o444):
 def _capture(args, context):
     ab = context.ab
     ab.require_claim_platform()
-    _require(args.compiler_arm in ("baseline", "candidate") and type(args.gc_backend) is int
-             and args.gc_backend in range(5), "invalid compiler arm/collector")
+    _require(args.compiler_arm in ("baseline", "candidate"), "invalid compiler arm")
     _require(args.python_ir_passes == "off", "first capture protocol requires explicit passes=off")
     _require(type(args.timeout) in (int, float) and math.isfinite(args.timeout) and args.timeout > 0,
              "invalid capture timeout")
@@ -579,7 +578,7 @@ def _capture(args, context):
                  "capture requires native Mach-O compiler bytes")
     loaded = ab._load_build_receipt(receipt, arm=args.compiler_arm,
         compiler_sha256=ab.sha256_path(compiler), compiler_size_bytes=compiler.stat().st_size,
-        runtime_sha256=ab.sha256_path(runtime), expected_gc_backend=args.gc_backend)
+        runtime_sha256=ab.sha256_path(runtime), expected_gc_backend=0)
     source = _path(loaded["source_snapshot_root"], directory=True, read_only=True)
     _require(_current_source_files(ab) == loaded["source_manifest"]["files"],
              "capture producer differs from current complete source closure")
@@ -618,7 +617,7 @@ def _capture(args, context):
                             "source_promotion_authorized": False})
     native = _copy_owned(context, compiler, "pcc1", mode=0o555)
     context.files.append(ab._path_receipt(native))
-    env = ab._measurement_env(runtime, args.gc_backend, host_source_root=source,
+    env = ab._measurement_env(runtime, 0, host_source_root=source,
         host_python=Path(sys.executable).resolve(strict=True), private_root=output / "private",
         frontend_jobs=1, self_backend_jobs=1, worker_budget=context.budget)
     # No caller/receipt environment overlays. This is a new off-pass capture.
@@ -726,7 +725,7 @@ def capture_guarded(args, *, ab, performance_lock_token, guard_result_path,
     The caller must have launched that guard and later verify its terminal
     result. A RUNNING JSON file or this result cannot grant CI admission.
     ``args`` supplies compiler/build_receipt/compiler_arm/runtime_archive,
-    module_name/output_dir/gc_backend/timeout/expected_target/python_ir_passes.
+    module_name/output_dir/timeout/expected_target/python_ir_passes.
     """
     _require(Path(ab.__file__).resolve(strict=True) == SUPPORT.resolve(strict=True)
              and ab._validated_worker_budget.__globals__ is vars(ab)

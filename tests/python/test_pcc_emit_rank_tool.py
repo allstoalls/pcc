@@ -16,6 +16,21 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_rank_does_not_offer_a_collector_selector(tmp_path):
+    tool = Path(__file__).resolve().parents[2] / "scripts/pcc_emit_rank.py"
+    help_text = subprocess.run([sys.executable, str(tool), "--help"], capture_output=True,
+                               check=True, text=True, timeout=10).stdout
+    assert "--gc-backend" not in help_text
+    output = tmp_path / "not-started"
+    proc = subprocess.run(
+        [sys.executable, str(tool), "--compiler", sys.executable, "--gc-backend", "0",
+         "--input-manifest", str(tmp_path / "inputs"), "--output-dir", str(output)],
+        capture_output=True, text=True, timeout=10,
+    )
+    assert proc.returncode == 2 and "unrecognized arguments" in proc.stderr
+    assert not output.exists()
+
+
 def test_emit_rank_records_fresh_worker_metrics_and_slowest_first(tmp_path):
     compiler = tmp_path / "fake-pcc1"
     compiler.write_text(
@@ -141,7 +156,8 @@ pathlib.Path(result_path).write_text(
 
 @pytest.mark.parametrize("wrong_hash", [False, True])
 @pytest.mark.parametrize("verify_only", [False, True])
-def test_indexed_pco_rank_records_peak_rss_and_checks_output(tmp_path, wrong_hash, verify_only):
+def test_indexed_pco_rank_records_peak_rss_and_checks_output(tmp_path, wrong_hash, verify_only, monkeypatch):
+    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     compiler = tmp_path / "fake-native-worker"
     compiler.write_text("#!" + sys.executable + '''
 import pathlib, sys, os
@@ -167,12 +183,13 @@ pathlib.Path(output).write_bytes(b"PCCNOBJ\\x01" + pathlib.Path(source).read_byt
     result = subprocess.run(
         [sys.executable, "scripts/pcc_emit_rank.py", "--no-performance-lock", "--compiler", str(compiler),
          "--input-manifest", str(manifest), "--output-dir", str(output),
-         "--input-format", "indexed-pco", "--gc-backend", "0", "--lane", "all",
+         "--input-format", "indexed-pco", "--lane", "all",
          "--jobs", "1", "--timeout", "5", *(["--verify-only"] if verify_only else [])],
         capture_output=True, text=True, timeout=20,
         cwd=Path(__file__).resolve().parents[2],
     )
     receipt = json.loads((output / "manifest.json").read_text())
+    assert type(receipt["gc_backend"]) is int and receipt["gc_backend"] == 0
     if wrong_hash:
         assert result.returncode == 1
         assert receipt["status"] == "ERROR"

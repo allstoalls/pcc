@@ -199,11 +199,9 @@ def _run_item(
     item: dict,
     timeout_seconds: float,
     input_format: str = "llvm-ir",
-    gc_backend: int = 0,
+    *,
     verify_only: bool = False,
 ) -> dict:
-    if gc_backend != 0:
-        raise EmitRankError("only the reference-counting collector (0) is supported")
     item_index = int(item["index"])
     prefix = output_dir / f"item_{item_index:03d}"
     result_path = prefix.with_suffix(".result")
@@ -350,7 +348,7 @@ def run(args: argparse.Namespace) -> dict:
         "requested_item_indices": sorted(set(args.item_index)),
         "jobs": args.jobs,
         "input_format": args.input_format,
-        "gc_backend": args.gc_backend,
+        "gc_backend": 0,  # Fixed v1 receipt identity for the single collector.
         "timeout_s": args.timeout,
         "selected_count": len(items),
         "completed_count": 0,
@@ -371,8 +369,7 @@ def run(args: argparse.Namespace) -> dict:
                         item,
                         args.timeout,
                         args.input_format,
-                        args.gc_backend,
-                        verify_only,
+                        verify_only=verify_only,
                     ): item
                     for item in items
                 }
@@ -436,7 +433,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--input-format", choices=("llvm-ir", "indexed-pco"), default="llvm-ir")
     parser.add_argument("--verify-only", action="store_true",
                         help="check every expected PCO without timing or ranking workers")
-    parser.add_argument("--gc-backend", type=int, choices=(0,), default=0)
     parser.add_argument("--performance-lock", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
         "--lane",

@@ -440,7 +440,8 @@ def _emit(args):
         items = row["items"]
         objects = {str(it["index"]): it["artifact_sha256"] for it in items}
         require(row["status"] == "COMPLETE" and row["compiler_sha256"] == sha(compilers[arm])
-                and row["input_manifest_sha256"] == sha(args.inputs) and row["gc_backend"] == 0
+                and row["input_manifest_sha256"] == sha(args.inputs)
+                and type(row.get("gc_backend")) is int and row["gc_backend"] == 0
                 and len(objects) == len(items) == row["completed_count"] == row["selected_count"]
                 and all(it["artifact_kind"] == "PCO" for it in items), "invalid emit receipt")
         metrics = {key: (max if key == "max_rss_bytes" else sum)(

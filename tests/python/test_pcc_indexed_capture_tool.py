@@ -96,7 +96,7 @@ class Harness:
             self.evidence[name] = path
         self.args = SimpleNamespace(compiler=str(self.compiler), build_receipt=str(self.receipt),
             compiler_arm="candidate", runtime_archive=str(self.runtime), module_name="pcc.helper",
-            output_dir=str(root / "capture"), gc_backend=0, timeout=5,
+            output_dir=str(root / "capture"), timeout=5,
             expected_target=TARGET, python_ir_passes="off")
         self.owner = dict(ab=ab, performance_lock_token=self.token,
                           guard_result_path=root / "guard.json", expected_guard_command=["test"],
@@ -109,6 +109,7 @@ class Harness:
         return self.budget
 
     def loaded(self, *args, **kwargs):
+        assert type(kwargs["expected_gc_backend"]) is int and kwargs["expected_gc_backend"] == 0
         assert kwargs["compiler_sha256"] == self.ab.sha256_path(self.compiler)
         assert kwargs["runtime_sha256"] == self.ab.sha256_path(self.runtime)
         return {"source_snapshot_root": str(self.source), "source_manifest": self.source_manifest,
@@ -203,6 +204,7 @@ class Harness:
         assert self.ab._ACTIVE_WORKER_BUDGET is self.budget
         assert kwargs["timeout"] == 3
         env = kwargs["env"]
+        assert "PCC_GC_BACKEND" not in env
         assert env["PCC_PYTHON_IR_PASSES"] == "off"
         assert env["PATH"] == "/nonexistent"
         assert not any(key.startswith("PCC_DEBUG") for key in env)

@@ -219,7 +219,8 @@ def test_cold_gate_requires_correctness_load_and_both_budgets():
         trials.cold_gate(costs, loads)
 
 
-def test_emit_preflights_inputs_and_exports_only_clean_triples(tmp_path, monkeypatch):
+@pytest.mark.parametrize("collector", [0, 1, False, 0.0, "0"])
+def test_emit_preflights_inputs_and_exports_only_clean_triples(tmp_path, monkeypatch, collector):
     source = tmp_path / "unit.pidx"
     source.write_bytes(b"PCCIDXMOD1\n")
     inputs = tmp_path / "inputs.json"
@@ -239,17 +240,23 @@ def test_emit_preflights_inputs_and_exports_only_clean_triples(tmp_path, monkeyp
 
     def emit(cmd, **kwargs):
         assert "--no-performance-lock" in cmd
+        assert "--gc-backend" not in cmd
         path = type(tmp_path)(cmd[cmd.index("--output-dir") + 1])
         path.mkdir()
         item = dict(index=0, artifact_sha256="a" * 64, artifact_kind="PCO",
                     metrics=dict(cpu_s=1, instructions=1, max_rss_bytes=1))
-        receipt = dict(status="COMPLETE", items=[item], gc_backend=0, completed_count=1, selected_count=1,
+        receipt = dict(status="COMPLETE", items=[item], gc_backend=collector, completed_count=1, selected_count=1,
                        elapsed_s=1, compiler_sha256=trials.sha(binaries[path.name]),
                        input_manifest_sha256=trials.sha(inputs), attempt=path.parent.name)
         (path / "manifest.json").write_text(json.dumps(receipt))
 
     monkeypatch.setattr(trials.subprocess, "run", emit)
     monkeypatch.setattr(trials.platform, "platform", lambda: "test")
+    if type(collector) is not int or collector != 0:
+        with pytest.raises(ValueError, match="invalid emit receipt"):
+            trials._emit(args)
+        assert not (args.output / "report.json").exists()
+        return
     report = trials._emit(args)
     assert trials.audit(report)["excluded"] == 1
     runs = sorted((args.output / "runs").glob("*/manifest.json"))
