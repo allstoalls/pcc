@@ -173,7 +173,12 @@ class WaitsetHarness:
         self.blocking_depth = 0
         self.batches = []
         memory = self.memory
+        # The real EINTR branch now checks the pending-signal global. Keep
+        # an explicit bounded word, not a stub that always returns zero.
+        self.signal_pending_word = memory.allocate(4, "global")
         env = {
+            "global_addr": {"pcc_signal_pending": self.signal_pending_word}.__getitem__,
+            "atomic_load_i32": self.atomic_load_i32,
             "i64": int, "c_ptr": int,
             "ptr_add": lambda p, n: p + n,
             "ptr_eq": lambda a, b: int(a == b),
@@ -232,6 +237,16 @@ class WaitsetHarness:
         env["store_i32"](self.waitset, 72, 41)
         env["store_i32"](self.waitset, 80, 42)
 
+    def atomic_load_i32(self, pointer, offset, order):
+        # This host adapter has no native signal delivery. Model only the
+        # exact acquire read of the pending word used by production wait.
+        if pointer != self.signal_pending_word or offset != 0 or order != "acquire":
+            raise ValueError("unmodeled waitset atomic read")
+        return self.memory.load("<i", pointer, offset)
+
+    def set_signal_pending(self, pending):
+        self.memory.store("<I", self.signal_pending_word, 0, int(pending))
+
     def blocking_enter(self, frame):
         self.blocking_depth += 1
         return 1
@@ -276,10 +291,12 @@ class WaitsetHarness:
         pointer = self.runtime["load_ptr"](self.waitset, 8) + slot * 40
         return self.runtime["load_i32"](pointer, 36)
 
-    def prepare(self, owner):
+    def prepare(self, owner, deadline=None):
+        if deadline is None:
+            deadline = self.now
         address = self.memory.allocate(64, "batch")
         result = self.runtime["pcc_io_waitset_wait_prepare"](
-            self.waitset, self.now, self.now, address)
+            self.waitset, self.now, deadline, address)
         if result != 0:
             self.memory.free(address)
             raise MemoryError("prepare failed")
@@ -348,3 +365,4 @@ class WaitsetHarness:
         for offset in (8, 40, 56):
             self.memory.free(self.runtime["load_ptr"](self.waitset, offset))
         self.memory.free(self.waitset)
+        self.memory.free(self.signal_pending_word)

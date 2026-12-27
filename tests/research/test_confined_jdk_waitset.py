@@ -127,6 +127,35 @@ def test_eintr_and_kernel_error_cleanup(source, pooled):
     h.dispose()
 
 
+@pytest.mark.parametrize("backend", [1, 2])
+@pytest.mark.parametrize("pooled", [False, True])
+@pytest.mark.parametrize("pending", [False, True])
+def test_early_eintr_preserves_pending_signal_semantics(source, backend, pooled, pending):
+    h = WaitsetHarness(source, pooled=pooled, backend=backend)
+    owner = object()
+    h.add(7)
+    h.set_signal_pending(pending)
+    h.kernel_results = [-4, -5]
+    batch = h.prepare(owner, deadline=h.now + 100)
+    assert h.runtime["load_i64"](batch.address, 32) > h.now
+    h.start(batch, owner)
+    status = 0 if pending else -1
+    assert h.block_returned(batch, owner) == status
+    assert h.finish(batch, owner) == (status, (), ())
+    # A pending signal returns control before another syscall; otherwise
+    # the actual loop retries EINTR and observes the subsequent error.
+    assert h.kernel_results == ([-5] if pending else [])
+    if pending:
+        h.set_signal_pending(False)
+        batch = h.prepare(owner, deadline=h.now + 100)
+        h.start(batch, owner)
+        assert h.block_returned(batch, owner) == -1
+        assert h.finish(batch, owner) == (-1, (), ())
+    assert h.blocking_depth == 0
+    h.dispose()
+    assert not h.memory.blocks
+
+
 def test_large_capacity_reuse_retains_only_one_idle_buffer(source):
     h = WaitsetHarness(source, pooled=True)
     owner = object()
