@@ -245,7 +245,10 @@ class _Input:
         self.external = external
 
     def offset(self, unit):
-        return min(unit << self.shift, len(self.data))
+        # Only the final partial UTF-16 unit can exceed the complete units.
+        if unit > self.size:
+            return len(self.data)
+        return unit << self.shift
 
     def raw(self, start, end):
         shift = self.shift
@@ -258,16 +261,6 @@ class _Input:
     def utf8(self, start, end):
         shift = self.shift
         return self.encoding.utf8(self.data[start << shift:end << shift])
-
-    def ascii(self, unit, end):
-        """The ASCII code of a unit; -1 if it is something else or at the end."""
-        if unit >= end:
-            return -1
-        code = self.codes[unit]
-        chars = self.encoding.chars
-        if chars is not None:
-            code = ord(chars[code])
-        return code if code < 128 else -1
 
     def piece(self, start, end):
         """The end of the text from start that fits into Expat's data buffer."""
@@ -392,7 +385,7 @@ class _Tag:
     def __init__(self, raw):
         self.raw = raw
         self.name = None
-        self.bindings = None
+        self.bindings = []
 
 
 class _Node:
@@ -556,10 +549,6 @@ def _string(value, where, optional):
     if "\0" in value:
         raise ValueError("embedded null character")
     return str(value)
-
-
-def _is_space(code):
-    return code == 0x20 or code == 0x0A or code == 0x0D or code == 0x09
 
 
 class _Handler:
@@ -1398,104 +1387,54 @@ class xmlparser:
             return start << 7 | PARTIAL
         return _scan.content(source.kinds, source.codes, start, source.size, [])
 
-    def _pseudo_attribute(self, source: _Input, p, end):
-        """Parse one part of an XML declaration.
-
-        Returns whether it is well-formed, the start and end of its name, the
-        start of its value, and where to go on or where the error is. The name
-        starts at -1 at the end of the declaration.
-        """
-        if p == end:
-            return True, -1, -1, -1, p
-        if not _is_space(source.ascii(p, end)):
-            return False, -1, -1, -1, p
-        before = p
-        while _is_space(source.ascii(p, end)):
-            p += 1
-        if p == end:
-            return True, -1, -1, -1, before
-        name = p
-        while True:
-            code = source.ascii(p, end)
-            if code == -1:
-                return False, name, -1, -1, p
-            if code == 0x3D:
-                name_end = p
-                break
-            if _is_space(code):
-                name_end = p
-                while _is_space(source.ascii(p, end)):
-                    p += 1
-                if source.ascii(p, end) != 0x3D:
-                    return False, name, name_end, -1, p
-                break
-            p += 1
-        if p == name:
-            return False, name, name_end, -1, p
-        p += 1
-        while _is_space(source.ascii(p, end)):
-            p += 1
-        quote = source.ascii(p, end)
-        if quote != 0x22 and quote != 0x27:
-            return False, name, name_end, -1, p
-        p += 1
-        value = p
-        while True:
-            code = source.ascii(p, end)
-            if code == quote:
-                return True, name, name_end, value, p + 1
-            if not (0x61 <= code <= 0x7A or 0x41 <= code <= 0x5A
-                    or 0x30 <= code <= 0x39 or code in (0x2E, 0x2D, 0x5F)):
-                return False, name, name_end, value, p
-            p += 1
-
     def _parse_declaration(self, source: _Input, p, end, in_text):
         """The version, the range of the encoding's name and the standalone flag.
 
         Returns the place of an error as an int.
         """
+        kinds = source.kinds
         codes = source.codes
+        chars = source.encoding.chars
         p += 5
         end -= 2
         version = None
         first = -1
         last = -1
-        fine, name, name_end, value, p = self._pseudo_attribute(source, p, end)
+        fine, name, name_end, value, p = _scan.pseudo_attribute(kinds, codes, p, end, chars)
         if not fine or name < 0:
             return p
-        if bytes(codes[name:name_end]) != b"version":
+        if codes[name:name_end] != b"version":
             if not in_text:
                 return name
         else:
-            number = bytes(codes[value:p - 1])
+            number = codes[value:p - 1]
             if number[:2] != b"1." or not number[2:].isdigit():
                 return value
             version = number.decode()
-            fine, name, name_end, value, p = self._pseudo_attribute(source, p, end)
+            fine, name, name_end, value, p = _scan.pseudo_attribute(kinds, codes, p, end, chars)
             if not fine:
                 return p
             if name < 0:
                 if in_text:
                     return p
                 return version, first, last, -1
-        if bytes(codes[name:name_end]) == b"encoding":
-            code = source.ascii(value, end)
+        if codes[name:name_end] == b"encoding":
+            code = codes[value]
             if not (0x61 <= code <= 0x7A or 0x41 <= code <= 0x5A):
                 return value
             first = value
             last = p - 1
-            fine, name, name_end, value, p = self._pseudo_attribute(source, p, end)
+            fine, name, name_end, value, p = _scan.pseudo_attribute(kinds, codes, p, end, chars)
             if not fine:
                 return p
             if name < 0:
                 return version, first, last, -1
-        if in_text or bytes(codes[name:name_end]) != b"standalone":
+        if in_text or codes[name:name_end] != b"standalone":
             return name
-        answer = bytes(codes[value:p - 1])
+        answer = codes[value:p - 1]
         if answer != b"yes" and answer != b"no":
             return value
-        while _is_space(source.ascii(p, end)):
-            p += 1
+        p = _scan.skip_space(kinds, p)
         if p != end:
             return p
         return version, first, last, 1 if answer == b"yes" else 0
@@ -1644,8 +1583,7 @@ class xmlparser:
                     self._report_default(source, s, after)
 
             elif token == START_TAG_NO_ATTS or token == START_TAG_WITH_ATTS:
-                tag = _Tag(source.raw(s + 1, _scan.name_end(kinds, s + 1)))
-                tag.bindings = []
+                tag = _Tag(source.raw(s + 1, atts[0]))
                 tags.append(tag)
                 if len(tags) > self._depth:
                     self._depth = len(tags)
@@ -1653,7 +1591,7 @@ class xmlparser:
                 problem = self._start_tag(source, tag, atts, account)
                 if problem:
                     return problem
-                atts = []
+                atts.clear()
                 if handlers[_H_START_ELEMENT] is not None:
                     self._start_element(tag.name)
                 elif self._default:
@@ -1662,7 +1600,7 @@ class xmlparser:
             elif token == END_TAG:
                 if len(tags) == first_level:
                     return _E_ASYNC_ENTITY
-                stop = _scan.name_end(kinds, s + 2)
+                stop = atts.pop()
                 tag = tags[-1]
                 if tag.raw != source.raw(s + 2, stop):
                     if external:
@@ -1688,13 +1626,12 @@ class xmlparser:
                     self._report_default(source, s, after)
 
             elif token == EMPTY_ELEMENT_NO_ATTS or token == EMPTY_ELEMENT_WITH_ATTS:
-                tag = _Tag(source.raw(s + 1, _scan.name_end(kinds, s + 1)))
-                tag.bindings = []
+                tag = _Tag(source.raw(s + 1, atts[0]))
                 problem = self._start_tag(source, tag, atts, _UNCOUNTED)
                 if problem:
                     self._unbind(tag.bindings)
                     return problem
-                atts = []
+                atts.clear()
                 unseen = True
                 if handlers[_H_START_ELEMENT] is not None:
                     self._start_element(tag.name)
@@ -1891,7 +1828,7 @@ class xmlparser:
         names = []
         values = []
         prefixed = 0
-        for index in range(0, len(atts), 5):
+        for index in range(1, len(atts), 5):
             start = atts[index]
             end = atts[index + 1]
             name = source.raw(start, end) if direct else source.utf8(start, end)
@@ -2000,7 +1937,7 @@ class xmlparser:
                 tag.name = name
         return 0
 
-    def _new_prefix(self, key):
+    def _new_prefix(self, key: bytes):
         prefix = self._dtd.prefixes.get(key)
         if prefix is None:
             self._allocate(_PREFIX_SIZE + len(key))
@@ -2008,7 +1945,7 @@ class xmlparser:
             self._dtd.prefixes[key] = prefix
         return prefix
 
-    def _new_element(self, key):
+    def _new_element(self, key: bytes):
         self._allocate(_ELEMENT_SIZE + len(key))
         element = _Element(key.decode())
         self._dtd.elements[key] = element
@@ -2019,7 +1956,7 @@ class xmlparser:
                 element.local = key[colon + 1:].decode()
         return element
 
-    def _declared_element(self, key):
+    def _declared_element(self, key: bytes):
         """The element type of a declaration."""
         element = self._dtd.elements.get(key)
         if element is None:
@@ -2032,7 +1969,7 @@ class xmlparser:
                 element.local = key[colon + 1:].decode()
         return element
 
-    def _new_attribute(self, key):
+    def _new_attribute(self, key: bytes):
         self._allocate(_ATTRIBUTE_SIZE + len(key))
         attribute = _Attribute(key.decode())
         dtd = self._dtd
@@ -2374,11 +2311,11 @@ class xmlparser:
         found = _roles.step(state, token)
         if found < 0:
             if token == DECL_OPEN:
-                found = _roles.step_word(state, token, bytes(source.codes[start + 2:end]))
+                found = _roles.step_word(state, token, source.codes[start + 2:end])
             elif token == POUND_NAME:
-                found = _roles.step_word(state, token, bytes(source.codes[start + 1:end]))
+                found = _roles.step_word(state, token, source.codes[start + 1:end])
             elif token == NAME:
-                found = _roles.step_word(state, token, bytes(source.codes[start:end]))
+                found = _roles.step_word(state, token, source.codes[start:end])
         if found >= 0:
             after = found >> 8 & 255
             action = found >> 16
@@ -2549,8 +2486,10 @@ class xmlparser:
                 source.next = after
                 return 0
             s = after
-            if external:
-                found = self._prolog_token(s)
+            # The first token selected the encoding. A declaration can
+            # replace source above, but no further detection is necessary.
+            if source.size <= s < source.limit:
+                found = s << 7 | PARTIAL
             else:
                 found = _scan.prolog(source.kinds, source.codes, s, source.size)
 

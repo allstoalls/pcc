@@ -542,7 +542,7 @@ def _scan_reference(t: bytes, a: bytes, start: int, p: int, end: int):
     return p << 7 | INVALID
 
 
-def _scan_end_tag(t: bytes, a: bytes, start: int, p: int, end: int):
+def _scan_end_tag(t: bytes, a: bytes, start: int, p: int, end: int, atts: list):
     # p is after "</".
     if p >= end:
         return start << 7 | PARTIAL
@@ -555,17 +555,16 @@ def _scan_end_tag(t: bytes, a: bytes, start: int, p: int, end: int):
         if p >= end:
             return start << 7 | PARTIAL
         kind = t[p]
-        if kind == _GT:
-            return (p + 1) << 7 | END_TAG
         if kind != _COLON:
             break
         p += 1
+    atts.append(p)
     if _CR <= kind <= _S:
         p = _skip_space(t, p, end)
         if p >= end:
             return start << 7 | PARTIAL
-        if t[p] == _GT:
-            return (p + 1) << 7 | END_TAG
+    if t[p] == _GT:
+        return (p + 1) << 7 | END_TAG
     return p << 7 | INVALID
 
 
@@ -581,8 +580,8 @@ def _close_tag(a: bytes, start: int, p: int, end: int, token: int):
 def _scan_start_tag(t: bytes, a: bytes, start: int, p: int, end: int, atts: list):
     """Scan a start tag from its name on.
 
-    Adds five numbers to ``atts`` for each attribute: where its name and its
-    value begin and end, and whether the value can be used as it stands.
+    After the tag name's end, add five numbers for each attribute: where its
+    name and its value begin and end, and whether the value can be used as is.
     """
     p = _name_start(t, a, p, end)
     colon = False
@@ -603,6 +602,7 @@ def _scan_start_tag(t: bytes, a: bytes, start: int, p: int, end: int, atts: list
         if p >= end:
             return start << 7 | PARTIAL
         p = _name_start(t, a, p, end)
+    atts.append(p)
     if kind == _GT:
         return (p + 1) << 7 | START_TAG_NO_ATTS
     if kind == _SOL:
@@ -742,7 +742,7 @@ def _data(t: bytes, a: bytes, p: int, end: int, content: bool):
 
 
 def content(t: bytes, a: bytes, p: int, end: int, atts: list):
-    """The next token of an element's content."""
+    """The next content token. For tags, atts[0] is the end of the name."""
     if p >= end:
         return p << 7 | NONE
     start = p
@@ -757,7 +757,7 @@ def content(t: bytes, a: bytes, p: int, end: int, atts: list):
         if _WIDE_START <= kind <= _HEX or _LEAD2 <= kind <= _LEADW:
             return _scan_start_tag(t, a, start, p, end, atts)
         if kind == _SOL:
-            return _scan_end_tag(t, a, start, p + 1, end)
+            return _scan_end_tag(t, a, start, p + 1, end, atts)
         if kind == _EXCL:
             p += 1
             if p >= end:
@@ -1194,6 +1194,52 @@ def skip_space(t: bytes, p: int):
     while _CR <= t[p] <= _S:
         p += 1
     return p
+
+
+def pseudo_attribute(t: bytes, a: bytes, p: int, end: int, chars):
+    """Read a declaration field before its closing question mark at end.
+
+    Return success, name and value offsets, and the next or offending unit.
+    A negative name offset marks the end of the declaration.
+    """
+    if p == end:
+        return True, -1, -1, -1, p
+    if not _CR <= t[p] <= _S:
+        return False, -1, -1, -1, p
+    before = p
+    name = p = skip_space(t, p + 1)
+    if p == end:
+        return True, -1, -1, -1, before
+    while p < end:
+        kind = t[p]
+        if kind == _EQUALS or _CR <= kind <= _S:
+            break
+        code = a[p]
+        if chars is not None:
+            code = ord(chars[code])
+        if code >= 128:
+            return False, name, -1, -1, p
+        p += 1
+    name_end = p
+    p = skip_space(t, p)
+    if p == name or t[p] != _EQUALS:
+        return False, name, name_end, -1, p
+    p = skip_space(t, p + 1)
+    quote = t[p]
+    if quote != _QUOT and quote != _APOS:
+        return False, name, name_end, -1, p
+    p += 1
+    value = p
+    while p < end:
+        kind = t[p]
+        if kind == quote:
+            return True, name, name_end, value, p + 1
+        # Only ASCII letters, digits, period, underscore and hyphen. Without
+        # namespace processing, the scanner classes a colon as a name start.
+        if not _NMSTRT <= kind <= _MINUS or a[p] >= 128 or a[p] == 0x3A:
+            break
+        p += 1
+    return False, name, name_end, value, p
 
 
 def reference_number(a: bytes, p: int):

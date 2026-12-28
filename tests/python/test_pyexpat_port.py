@@ -322,6 +322,43 @@ def test_random_sessions_match_the_c_module(port, block):
     assert seen.issuperset(handlers)
 
 
+def test_declaration_units_and_tag_boundaries_match_the_c_module(port):
+    def parse(module, data, encoding, separator, width):
+        parser = module.ParserCreate(encoding, separator)
+        parser.SetReparseDeferralEnabled(False)
+        parser.ordered_attributes = True
+        events = []
+
+        def record(*args):
+            events.append((args, position(parser)))
+
+        parser.XmlDeclHandler = record
+        parser.StartElementHandler = record
+        parser.EndElementHandler = record
+        try:
+            for i in range(0, len(data), width):
+                parser.Parse(data[i:i + width], i + width >= len(data))
+        except module.ExpatError as error:
+            events.append(describe(error))
+        return events, position(parser)
+
+    for codec, encoding in (("utf-8", None), ("utf-16", None), ("cp1252", "cp1252")):
+        for document in (
+            "<?xml \tversion = '1.0'\r\n standalone=\"yes\" ?><a><b /></a >",
+            "<?xml version='1.0'?><a xmlns:p='u'><p:él x='y' p:z='1'/><é></é\t></a>",
+            "<long-name attr='x'><empty/><pair a='b' >ok</pair></other >",
+            "<?xml version='1.0' encoding='u:tf8'?><a/>",
+            "<?xml version='1.0' encoding='é'?><a/>",
+            "<?xml version='1.0' standalone = ?><a/>",
+            "<?xml version='1.0'encoding='x'?><a/>",
+        ):
+            data = document.encode(codec)
+            for separator in (None, "|"):
+                for width in (7, len(data)):
+                    inputs = data, encoding, separator, width
+                    assert parse(port, *inputs) == parse(reference, *inputs), inputs
+
+
 def test_long_inputs_match_the_c_module(port):
     """More than a megabyte at once, and what the parser keeps between reads of a file."""
     body = b"<a>" + (b"<b x='1'>text &amp; more\n</b>" + b"long " * 200) * 1100
