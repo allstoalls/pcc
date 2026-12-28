@@ -21,12 +21,15 @@ from pcc.proof.ways import RUNTIME, Unsupported, Ways, events, functions_of, loo
 FILES = ("py_obj.py", "py_obj_dealloc.py", "py_weakref.py")
 MEMORY = ("py_gc_backend.py", "freestanding_allocator.py")
 ITEMS = "freestanding_gc_root_operations.py"
+EXTENSION = "py_capi_cext_runtime.py"
 LOG = "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0)"
 
-#: The six types, by the names that the functions have for the tag.
+#: The types without references of their own, and those that let go of their items.
+LEAVES, HOLDERS = ("Str", "Int", "Float", "Bytes", "Complex"), ("Tuple", "List", "Dict")
+#: These types, by the names that the functions have for the tag.
 TAGS = {
-    f"{tag} == PY_TYPE_{name}": f"is_{name.lower()}(tag)"
-    for tag in ("tag", "tag_dbg") for name in ("STR", "INT", "FLOAT", "TUPLE", "LIST", "DICT")
+    f"{tag} == PY_TYPE_{name.upper()}": f"is_{name.lower()}(tag)"
+    for tag in ("tag", "tag_dbg") for name in (*LEAVES, *HOLDERS)
 }
 #: ``pcc_gc_frees_unnoted``, and what ``_gc0_terminal_free_has_no_metadata`` asks.
 NOTHING_NOTED = {
@@ -94,7 +97,7 @@ def death(functions):
         "py_weakref_invalidate", "pcc_gc_note_object_freeing", "_gc0_terminal_free_has_no_metadata", "pcc_dealloc_with_trash", "_dealloc_dispatch",
     ), stops={
         "pcc_gc_note_object_freeing: watch = global_load_ptr('pcc_gc_free_watch')": "Note()",
-        # None of the six types comes this far.
+        # A holder does not come this far. ``check_leaves`` has what follows for bytes and a complex.
         "if tag_dbg == PY_TYPE_SET:": "Other()",
     })
     return short, whole
@@ -131,7 +134,7 @@ def at_once(functions):
     """``_end_alone`` for the last reference to an object with such a tag."""
     kept = "|".join(("PY_FLAG_IMMORTAL", "PY_FLAG_WEAK_REFERENCED", "PY_FLAG_GC_TRACKED", "PY_FLAG_STR_INTERNED", "PY_FLAG_STR_OFFSETS", "65536"))
     return Ways(functions, {
-        **{f"tag == PY_TYPE_{name}": f"is_{name.lower()}(tag)" for name in ("STR", "INT", "FLOAT")},
+        **{f"tag == PY_TYPE_{name}": f"is_{name.lower()}(tag)" for name in map(str.upper, LEAVES)},
         "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": True,
         ast.unparse(ast.parse(f"load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ({kept})")): "(immortal or weak or tracked or special)",
         **NOTHING_NOTED, **NAMELESS_ALONE, **IN_THE_CELL,
@@ -156,6 +159,25 @@ def check_tags():
     taken = [tag for tag in range(-8, names["PY_TYPE_CEXT_TAG_BASE"] + 8) if eval(plain, names, {"last_tag": tag})]
     if not taken or any(eval(text, names, {"tag": tag}) for tag in taken for text in strange):
         raise Unsupported("tags")
+
+
+def check_leaves(functions):
+    """What ``_dealloc_dispatch`` does with bytes and a complex: it gives the cell to ``pcc_gc_free_object_memory``, and that is all."""
+    names = {name: value for name, value in vars(py_abi_constants).items() if name.startswith("PY_TYPE_")}
+    # The tag of a type of an extension is above the base: nothing is done for another.
+    if [ast.unparse(line) for line in functions["pcc_capi_dealloc_cext_object"].body[1:4]] != [
+        "offset = type_tag - PY_TYPE_CEXT_TAG_BASE", "count: int = atomic_load_i32(global_addr('pcc_capi_cext_type_count'), 0, 'acquire')",
+        "if offset < 0 or offset >= count:\n    return 0",
+    ] or [ast.unparse(line) for line in functions["py_dealloc_generic"].body] != ["pcc_gc_free_object_memory(o)"]:
+        raise Unsupported("the end of a leaf")
+    for name in ("PY_TYPE_BYTES", "PY_TYPE_COMPLEX"):
+        for line in functions["_dealloc_dispatch"].body:
+            if isinstance(line, ast.If):
+                asks = {**names, "tag": names[name], "o": None, "pcc_capi_dealloc_cext_object": lambda o, tag: int(tag >= names["PY_TYPE_CEXT_TAG_BASE"])}
+                if eval(compile(ast.Expression(line.test), "dispatch", "eval"), asks):
+                    raise Unsupported("the end of a leaf")
+            elif ast.unparse(line) != "py_dealloc_generic(o)":
+                raise Unsupported("the end of a leaf")
 
 
 def last_reference(functions):
@@ -300,6 +322,7 @@ def translate(root=RUNTIME):
     short, whole = death(functions)
     quick, steps = memory(functions)
     check_tags()
+    check_leaves({**functions, **functions_of(root, EXTENSION)})
     last, still = last_reference(functions)
     alone, with_others = items(functions)
     leaf = at_once(functions)
@@ -373,7 +396,7 @@ class Tag(Data):
 @dataclass(frozen=True)
 class {name}(Tag):
     pass
-''' for name in ("Str", "Int", "Float", "Tuple", "List", "Dict")) + "".join(f'''
+''' for name in (*LEAVES, *HOLDERS)) + "".join(f'''
 
 def is_{name.lower()}(tag: Tag) -> Bool:
     match tag:
@@ -381,7 +404,7 @@ def is_{name.lower()}(tag: Tag) -> Bool:
             return True
         case _:
             return False
-''' for name in ("Str", "Int", "Float", "Tuple", "List", "Dict")) + events((
+''' for name in (*LEAVES, *HOLDERS)) + events((
     ("Clear", "The weak references to the object are cleared."), ("Note", "The death is noted where a list or a watch asks for it."),
     ("Untrack", "The collector forgets the object."), ("Deeper", "One more death is open."), ("Back", "One less."),
     ("Items", "The object lets go of what it holds, and its memory is freed."), ("Drain", "The deaths that waited follow."),

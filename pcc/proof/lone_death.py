@@ -1,7 +1,7 @@
 """An object dies in a process with one thread on the short way as it does on the long one.
 
-``pcc_dealloc_alone`` takes the death of a str, an int, a float, a tuple, a
-list and a dict when the process has one thread and nothing has to be noted.
+``pcc_dealloc_alone`` takes the death of a str, an int, a float, bytes, a
+complex, a tuple, a list and a dict when the process has one thread and nothing has to be noted.
 ``dies_as_before``: when it does its work, it has done what ``_finish_dead``
 would have done, step by step, and when it declines, it has done nothing, so
 that function goes on as before. ``last_as_before``: the last reference gets
@@ -16,7 +16,10 @@ leaves the same items to ``py_decref``.
 functions that ask it first, and ``instance_as_before`` that a dead instance is
 untracked and freed as by the three steps note, untrack and free.
 
-``_end_alone`` leaves out the two steps between for a str, an int or a float.
+``leaf_as_note_and_free``: where a leaf is freed in one step, the two steps
+note and free, which bytes and a complex took before, do the same.
+
+``_end_alone`` leaves out the two steps between for an object without items.
 ``ends_as_before``: it does all that those functions do, without the stores of
 the count and of the flag of a dead object where the free cell then stores over
 both words, or it leaves everything to them.
@@ -29,7 +32,7 @@ from __future__ import annotations
 
 from pcc.proof.lists import append
 from pcc.proof.lone_death_source import (
-    Dead, Dict, Died, Event, Float, Int, Leaf, List, Other, Poison, Put, Str, Tag, Tuple, Untrack, Whole, Zero, dies, dies_alone, drops_alone,
+    Bytes, Complex, Dead, Dict, Died, Event, Float, Int, Leaf, List, Other, Poison, Put, Str, Tag, Tuple, Untrack, Whole, Zero, dies, dies_alone, drops_alone,
     ends_alone, frees_alone, frees_leaf, frees_memory, is_dict, is_list, is_tuple, item, item_alone, last, last_alone, notes, written_over,
 )
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Or, Refl
@@ -84,6 +87,26 @@ def dies_as_before(
                 return Refl()
             return Refl()
         case Float():
+            if tracked:
+                return Refl()
+            if special:
+                return Refl()
+            if frees:
+                if references:
+                    return Refl()
+                return Refl()
+            return Refl()
+        case Bytes():
+            if tracked:
+                return Refl()
+            if special:
+                return Refl()
+            if frees:
+                if references:
+                    return Refl()
+                return Refl()
+            return Refl()
+        case Complex():
             if tracked:
                 return Refl()
             if special:
@@ -183,6 +206,48 @@ def memory_as_before(
 ) -> right(
     frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
     frees_memory(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
+):
+    if watched:
+        return Refl()
+    if switching:
+        return Refl()
+    if nameless:
+        if magazine:
+            if near:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if bound:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def noted_and_freed(noted: And[Bool, list[Event]], freed: And[Bool, list[Event]]) -> And[Bool, list[Event]]:
+    """The two steps of an object without items: note, free."""
+    match noted, freed:
+        case Both(_, first), Both(done, last):
+            return Both(done, append(first, last))
+
+
+def leaf_as_note_and_free(
+    watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+) -> right(
+    frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
+    noted_and_freed(notes(watched, switching, nameless, near, legacy, bound, live), frees_memory(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
 ):
     if watched:
         return Refl()
@@ -337,6 +402,13 @@ def the_steps_between(watched: Bool, switching: Bool, nameless: Bool, exact: Boo
     return Both(Refl(), Both(Refl(), Both(Refl(), Refl())))
 
 
+def the_steps_of_bytes(watched: Bool, switching: Bool, nameless: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[
+    Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Bytes()), Both(True, [Leaf()])],
+    Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Complex()), Both(True, [Leaf()])],
+]:
+    return Both(Refl(), Refl())
+
+
 def in_full(kept: Bool, freed: And[Bool, list[Event]]) -> And[Bool, list[Event]]:
     """These steps, or the long way."""
     if kept:
@@ -409,6 +481,10 @@ def ends_as_before(
         case Int():
             return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
         case Float():
+            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+        case Bytes():
+            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+        case Complex():
             return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
         case _:
             return Refl()

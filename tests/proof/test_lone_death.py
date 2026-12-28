@@ -12,8 +12,8 @@ from pcc.proof.ways import RUNTIME, Unsupported
 
 PROOF = Path(lone_death_source.__file__).parent
 OBJ, DEALLOC, BACKEND, ALLOCATOR = "py_obj.py", "py_obj_dealloc.py", "py_gc_backend.py", "freestanding_allocator.py"
-ITEMS = extract_lone_death.ITEMS
-NAMES = (*extract_lone_death.FILES, *extract_lone_death.MEMORY, ITEMS)
+ITEMS, EXTENSION = extract_lone_death.ITEMS, extract_lone_death.EXTENSION
+NAMES = (*extract_lone_death.FILES, *extract_lone_death.MEMORY, ITEMS, EXTENSION)
 
 
 def runtime_with(folder, name, function, old, new):
@@ -47,10 +47,10 @@ def test_the_proof_checks_with_the_translation():
 
 #: What the theorems say, read from the outside: a tuple that nothing notes.
 CLAIMS = '''
-from pcc.proof.lone_death import dies_as_before, ends_as_before, over
+from pcc.proof.lone_death import dies_as_before, ends_as_before, leaf_as_note_and_free, noted_and_freed, over
 from pcc.proof.lone_death_source import (
-    Account, Back, Deeper, Dict, Drain, Event, Float, Items, Leaf, Poison, Put, Retire, Str, Trace, Tuple, Untrack, Whole, dies, dies_alone,
-    ends_alone, frees_alone, written_over,
+    Account, Back, Bytes, Complex, Deeper, Dict, Drain, Event, Float, Items, Leaf, Poison, Put, Retire, Str, Trace, Tuple, Untrack, Whole, dies,
+    dies_alone, ends_alone, frees_alone, frees_memory, notes, written_over,
 )
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool
@@ -82,6 +82,22 @@ def a_float_at_once() -> And[
        Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
 ]:
     return Both(Refl(), ends_as_before(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Float()))
+
+
+def bytes_as_with_a_note() -> And[
+    Eq[noted_and_freed(notes(False, False, True, True, False, False, True), frees_memory(False, False, True, True, False, False, True, True, True, False)),
+       Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
+    Eq[ends_alone(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Bytes()),
+       Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
+]:
+    return Both(leaf_as_note_and_free(False, False, True, True, False, False, True, True, True, False),
+                ends_as_before(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Bytes()))
+
+
+def a_complex(defers: Bool, references: Bool, deep: Bool) -> Eq[
+    dies(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Complex()), Both(True, [Leaf()]),
+]:
+    return dies_as_before(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Complex())
 
 
 def one_that_never_dies() -> Eq[
@@ -125,7 +141,13 @@ def test_the_theorem_gives_the_steps_of_the_long_way():
     # A str that somebody else has.
     (OBJ, "_end_alone", "        and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1\n", ""),
     # A tuple would keep what it holds for ever.
-    (OBJ, "_end_alone", "tag == PY_TYPE_FLOAT)", "tag == PY_TYPE_TUPLE)"),
+    (OBJ, "_end_alone", "tag == PY_TYPE_COMPLEX)", "tag == PY_TYPE_TUPLE)"),
+    (OBJ, "_finish_dead", "tag_dbg == PY_TYPE_COMPLEX)", "tag_dbg == PY_TYPE_TUPLE)"),
+    (DEALLOC, "pcc_dealloc_alone", "tag == PY_TYPE_COMPLEX)", "tag == PY_TYPE_TUPLE)"),
+    # Something more is let go of with the bytes.
+    (DEALLOC, "_dealloc_dispatch", "    if tag == PY_TYPE_SET:\n", "    if tag == PY_TYPE_BYTES:\n        py_dealloc_str(o)\n        return\n    if tag == PY_TYPE_SET:\n"),
+    (DEALLOC, "py_dealloc_generic", "    pcc_gc_free_object_memory(o)", "    py_dealloc_str(o)"),
+    (EXTENSION, "pcc_capi_dealloc_cext_object", "    if offset < 0 or offset >= count:", "    if offset >= count:"),
     # The count of a dead object would stay on the free cell.
     (ALLOCATOR, "_object_magazine_put", "store_ptr(cell, 0, load_ptr(state, head_offset))", "store_ptr(cell, 16, load_ptr(state, head_offset))"),
     # The last reference in a tuple would be dropped and its object kept for ever.

@@ -2590,12 +2590,13 @@ def _let_go_alone(old) -> None:
 
 def _end_alone(o) -> None:
     """_py_decref_checked_tail for the only thread. The last reference to a str,
-    an int or a float frees its cell at once: the count and the flag of a dead
+    an int, a float, a complex or bytes frees its cell at once: the count and the flag of a dead
     object would be on words that the free cell uses for itself.
     pcc/proof/lone_death.py."""
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if (
-        (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT)
+        (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
+         or tag == PY_TYPE_BYTES or tag == PY_TYPE_COMPLEX)
         and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1
         and (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & (
             PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536
@@ -2772,7 +2773,8 @@ def _finish_dead(o, tag_dbg: int, flags: int, backend: int) -> None:
         or ptr_is_null(global_load_ptr("py_weakref_late_head")) == 0
     ):
         py_weakref_invalidate(o)
-    if (tag_dbg == PY_TYPE_STR or tag_dbg == PY_TYPE_FLOAT or tag_dbg == PY_TYPE_INT) and (
+    if (tag_dbg == PY_TYPE_STR or tag_dbg == PY_TYPE_FLOAT or tag_dbg == PY_TYPE_INT
+            or tag_dbg == PY_TYPE_BYTES or tag_dbg == PY_TYPE_COMPLEX) and (
         load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
         & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)
     ) == 0:

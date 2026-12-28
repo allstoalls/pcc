@@ -53,6 +53,16 @@ class Float(Tag):
 
 
 @dataclass(frozen=True)
+class Bytes(Tag):
+    pass
+
+
+@dataclass(frozen=True)
+class Complex(Tag):
+    pass
+
+
+@dataclass(frozen=True)
 class Tuple(Tag):
     pass
 
@@ -86,6 +96,22 @@ def is_int(tag: Tag) -> Bool:
 def is_float(tag: Tag) -> Bool:
     match tag:
         case Float():
+            return True
+        case _:
+            return False
+
+
+def is_bytes(tag: Tag) -> Bool:
+    match tag:
+        case Bytes():
+            return True
+        case _:
+            return False
+
+
+def is_complex(tag: Tag) -> Bool:
+    match tag:
+        case Complex():
             return True
         case _:
             return False
@@ -363,7 +389,97 @@ def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, watched
                         )
                     )
                 ) if is_float(tag)
-                else Both(True, [Whole()])
+                else (
+                    (
+                        Both(True, [Whole()]) if immortal or weak or tracked or special
+                        else (
+                            Both(True, [Whole()]) if watched
+                            else (
+                                Both(True, [Whole()]) if switching
+                                else (
+                                    (
+                                        (
+                                            (
+                                                (
+                                                    Both(True, [Whole()]) if poisoned
+                                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                ) if live
+                                                else Both(True, [Whole()])
+                                            ) if near
+                                            else (
+                                                (
+                                                    (
+                                                        Both(True, [Whole()]) if poisoned
+                                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                    ) if live
+                                                    else Both(True, [Whole()])
+                                                ) if legacy
+                                                else (
+                                                    (
+                                                        (
+                                                            Both(True, [Whole()]) if poisoned
+                                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                        ) if live
+                                                        else Both(True, [Whole()])
+                                                    ) if bound
+                                                    else Both(True, [Whole()])
+                                                )
+                                            )
+                                        ) if magazine
+                                        else Both(True, [Whole()])
+                                    ) if nameless
+                                    else Both(True, [Whole()])
+                                )
+                            )
+                        )
+                    ) if is_bytes(tag)
+                    else (
+                        (
+                            Both(True, [Whole()]) if immortal or weak or tracked or special
+                            else (
+                                Both(True, [Whole()]) if watched
+                                else (
+                                    Both(True, [Whole()]) if switching
+                                    else (
+                                        (
+                                            (
+                                                (
+                                                    (
+                                                        Both(True, [Whole()]) if poisoned
+                                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                    ) if live
+                                                    else Both(True, [Whole()])
+                                                ) if near
+                                                else (
+                                                    (
+                                                        (
+                                                            Both(True, [Whole()]) if poisoned
+                                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                        ) if live
+                                                        else Both(True, [Whole()])
+                                                    ) if legacy
+                                                    else (
+                                                        (
+                                                            (
+                                                                Both(True, [Whole()]) if poisoned
+                                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                            ) if live
+                                                            else Both(True, [Whole()])
+                                                        ) if bound
+                                                        else Both(True, [Whole()])
+                                                    )
+                                                )
+                                            ) if magazine
+                                            else Both(True, [Whole()])
+                                        ) if nameless
+                                        else Both(True, [Whole()])
+                                    )
+                                )
+                            )
+                        ) if is_complex(tag)
+                        else Both(True, [Whole()])
+                    )
+                )
             )
         )
     )
@@ -380,39 +496,9 @@ def dies_alone(weak: Bool, tracked: Bool, special: Bool, watched: Bool, switchin
                 else (
                     (Both(False, []) if tracked or special else Both(True, [Leaf()]) if frees else Both(False, [])) if is_float(tag)
                     else (
-                        (
-                            Both(False, []) if deep
-                            else (
-                                Both(False, []) if watched
-                                else (
-                                    Both(False, []) if switching
-                                    else (
-                                        (
-                                            Both(True, append([Untrack()] if tracked else [], append([Deeper()], append([Items()], append([Drain()] if outermost else [], [Back()]))))) if exact and live
-                                            else Both(False, [])
-                                        ) if nameless
-                                        else Both(False, [])
-                                    )
-                                )
-                            )
-                        ) if is_tuple(tag)
+                        (Both(False, []) if tracked or special else Both(True, [Leaf()]) if frees else Both(False, [])) if is_bytes(tag)
                         else (
-                            (
-                                Both(False, []) if deep
-                                else (
-                                    Both(False, []) if watched
-                                    else (
-                                        Both(False, []) if switching
-                                        else (
-                                            (
-                                                Both(True, append([Untrack()] if tracked else [], append([Deeper()], append([Items()], append([Drain()] if outermost else [], [Back()]))))) if exact and live
-                                                else Both(False, [])
-                                            ) if nameless
-                                            else Both(False, [])
-                                        )
-                                    )
-                                )
-                            ) if is_list(tag)
+                            (Both(False, []) if tracked or special else Both(True, [Leaf()]) if frees else Both(False, [])) if is_complex(tag)
                             else (
                                 (
                                     Both(False, []) if deep
@@ -429,8 +515,44 @@ def dies_alone(weak: Bool, tracked: Bool, special: Bool, watched: Bool, switchin
                                             )
                                         )
                                     )
-                                ) if is_dict(tag)
-                                else Both(False, [])
+                                ) if is_tuple(tag)
+                                else (
+                                    (
+                                        Both(False, []) if deep
+                                        else (
+                                            Both(False, []) if watched
+                                            else (
+                                                Both(False, []) if switching
+                                                else (
+                                                    (
+                                                        Both(True, append([Untrack()] if tracked else [], append([Deeper()], append([Items()], append([Drain()] if outermost else [], [Back()]))))) if exact and live
+                                                        else Both(False, [])
+                                                    ) if nameless
+                                                    else Both(False, [])
+                                                )
+                                            )
+                                        )
+                                    ) if is_list(tag)
+                                    else (
+                                        (
+                                            Both(False, []) if deep
+                                            else (
+                                                Both(False, []) if watched
+                                                else (
+                                                    Both(False, []) if switching
+                                                    else (
+                                                        (
+                                                            Both(True, append([Untrack()] if tracked else [], append([Deeper()], append([Items()], append([Drain()] if outermost else [], [Back()]))))) if exact and live
+                                                            else Both(False, [])
+                                                        ) if nameless
+                                                        else Both(False, [])
+                                                    )
+                                                )
+                                            )
+                                        ) if is_dict(tag)
+                                        else Both(False, [])
+                                    )
+                                )
                             )
                         )
                     )
@@ -466,7 +588,25 @@ def dies(weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Boo
                         else Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Other()], append([Drain()] if outermost else [], [Back()])))))))
                     )
                 ) if is_int(tag)
-                else Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))))))
+                else (
+                    (
+                        Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()]))))))) if tracked or special
+                        else (
+                            Both(True, append(([Clear()] if weak else []) if references else [], [Leaf()])) if frees
+                            else Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))))))
+                        )
+                    ) if is_bytes(tag)
+                    else (
+                        (
+                            Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()]))))))) if tracked or special
+                            else (
+                                Both(True, append(([Clear()] if weak else []) if references else [], [Leaf()])) if frees
+                                else Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))))))
+                            )
+                        ) if is_complex(tag)
+                        else Both(True, append(([Clear()] if weak else []) if references else [], append([Note()] if watched else [Note()] if switching else ([] if exact and live else [Note()]) if nameless else [Note()], append([Untrack()] if tracked else [], ([] if defers else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))) if deep else append([Deeper()], append([Items()] if is_list(tag) else [Items()] if is_tuple(tag) else [Items()] if is_dict(tag) else [Other()], append([Drain()] if outermost else [], [Back()])))))))
+                    )
+                )
             )
         )
     )
