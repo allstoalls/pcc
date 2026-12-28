@@ -598,7 +598,9 @@ def test_process_group_cleanup_ignores_eperm_only_after_parent_exit(monkeypatch)
     def deny(_pid, _sig):
         raise PermissionError("already reaped")
 
-    monkeypatch.setattr(os, "killpg", deny)
+    # Exercise the POSIX boundary with a fake implementation, even on
+    # Windows where the Python os module does not expose killpg.
+    monkeypatch.setattr(os, "killpg", deny, raising=False)
     _kill_process_group(FakeProcess(-signal.SIGTERM), signal.SIGTERM)
     with pytest.raises(PermissionError, match="already reaped"):
         _kill_process_group(FakeProcess(None), signal.SIGTERM)

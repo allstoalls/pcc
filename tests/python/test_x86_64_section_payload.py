@@ -97,7 +97,8 @@ tls_zero:
 @pytest.mark.parametrize("chunk_bytes", [1, 7, 16, 8192])
 @pytest.mark.parametrize("text", [".intel_syntax noprefix\n", MIXED,
     ".intel_syntax noprefix\n.text\nprobe:\n" + "nop\n" * 17000 + "ret\n",
-    ".intel_syntax noprefix\n.data\npayload:\n.zero 16385\n.byte 7\n"])
+    ".intel_syntax noprefix\n.data\npayload:\n.zero 16385\n.byte 7\n"],
+    ids=["empty", "mixed", "17000-nops", "16385-zero-bytes"])
 def test_complete_objects_equal_former_growing_payload(monkeypatch, chunk_bytes, text):
     monkeypatch.setattr(assembler, "_SECTION_PAYLOAD_CHUNK_BYTES", chunk_bytes)
     actual = elf.emit_relocatable(assembler.assemble_file(text))

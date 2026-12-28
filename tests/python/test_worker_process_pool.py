@@ -9,7 +9,20 @@ import pytest
 from pcc.frontends.python.pipeline_frontend_workers import run_worker_commands
 
 
-def test_pool_stops_on_first_failure_and_cleans_running_children(tmp_path):
+def test_pool_stops_on_first_failure_and_cleans_running_children(tmp_path, monkeypatch):
+    from pcc.frontends.python import worker_process_host_pool as host
+
+    # Keep the actual subprocess handles. os.kill(pid, 0) is a POSIX
+    # existence probe, but Windows treats it as TerminateProcess.
+    processes = []
+    original_start = host.start_worker
+
+    def record_worker(*args, **kwargs):
+        process = original_start(*args, **kwargs)
+        processes.append(process)
+        return process
+
+    monkeypatch.setattr(host, "start_worker", record_worker)
     slow_pid = tmp_path / "slow.pid"
     queued = tmp_path / "must-not-run"
     slow = "import os,time;from pathlib import Path;Path(" + repr(str(slow_pid)) + ").write_text(str(os.getpid()));time.sleep(20)"
@@ -24,8 +37,10 @@ def test_pool_stops_on_first_failure_and_cleans_running_children(tmp_path):
     assert time.monotonic() - started < 3
     assert not queued.exists()
     pid = int(slow_pid.read_text())
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    assert len(processes) == 2 and processes[0].pid == pid
+    assert processes[0].returncode is not None
+    assert processes[1].returncode == 7
+    assert processes[0].poll() == processes[0].returncode
 
 
 def test_pool_preserves_environment_prefix_and_empty_quoted_arguments(tmp_path):
@@ -37,7 +52,8 @@ def test_pool_preserves_environment_prefix_and_empty_quoted_arguments(tmp_path):
 
 
 def test_cleanup_reaps_leader_exit_race_without_masking_worker_failure(monkeypatch):
-    from pcc.frontends.python import worker_process_pool as pool
+    from types import SimpleNamespace
+    from pcc.frontends.python import worker_process_host_pool as host
 
     class Process:
         def __init__(self, pid, failed):
@@ -59,8 +75,8 @@ def test_cleanup_reaps_leader_exit_race_without_masking_worker_failure(monkeypat
     failure = Process(1001, True)
     peer = Process(1002, False)
     processes = iter((failure, peer))
-    monkeypatch.setattr(pool.subprocess, "Popen", lambda *args, **kwargs: next(processes))
-    monkeypatch.setattr(pool.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(host, "start_worker", lambda *args, **kwargs: next(processes))
+    monkeypatch.setattr(host, "_wait_for_exit", lambda *args, **kwargs: None)
 
     def signal(pid, number):
         if pid == peer.pid and not peer.exited:
@@ -68,8 +84,14 @@ def test_cleanup_reaps_leader_exit_race_without_masking_worker_failure(monkeypat
             raise PermissionError("group contains only unreaped zombies")
         raise ProcessLookupError("leader has exited")
 
-    monkeypatch.setattr(pool.os, "killpg", signal)
-    result = pool._host_pool([(["failure"], []), (["peer"], [])], 2)
+    # Inject the POSIX platform and its process-group API at the production
+    # host boundary; no reliance on Windows providing os.killpg.
+    result = host.host_pool(
+        [(["failure"], []), (["peer"], [])], 2,
+        os=SimpleNamespace(killpg=signal), subprocess=subprocess,
+        sys=SimpleNamespace(platform="linux"),
+        time=SimpleNamespace(sleep=lambda seconds: None),
+    )
     assert result == (1 << 32) | 7
     assert peer.returncode == 0
 
