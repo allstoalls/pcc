@@ -346,6 +346,7 @@ class CCodeGenerator(
         self._file_scope_function_states = {}
         # C name -> IR symbol of a file-scope extern object with an asm label.
         self._asm_labeled_objects = {}
+        self._asm_labeled_functions = {}
         self._future_file_scope_object_ir_types = {}
         self._defined_file_scope_object_names = set()
         self._future_file_scope_function_ir_types = {}
@@ -850,6 +851,17 @@ class CCodeGenerator(
             existing_state=state,
             linkage=linkage,
         )
+        if name in self._asm_labeled_functions:
+            if is_definition or linkage != "external":
+                raise CodegenError(f"'{name}' has an asm label; defining it in this translation unit "
+                                   "is not implemented")
+            symbol_name = self._asm_labeled_functions[name]
+            existing = self.module.globals.get(symbol_name)
+            if existing is not None and (
+                not isinstance(existing, ir.Function)
+                or not self._are_compatible_function_ir_types(existing.function_type, function_type)
+            ):
+                raise CodegenError(f"conflicting function types for asm label on '{name}'")
 
         if state is None:
             self._file_scope_function_states[name] = FileScopeFunctionState(
@@ -1073,22 +1085,26 @@ class CCodeGenerator(
         return RAW_SYMBOL_PREFIX + label
 
     def _bind_asm_label(self, node, label):
-        """Record the symbol a file-scope extern object declaration's asm label names.
+        """Bind a direct file-scope extern object or external function declaration.
 
-        c_gnu_attributes admits labels only there. Every later declaration of
-        the object refers to the same symbol; a definition in this unit, a
-        different label, or a label after an unlabeled declaration is a gap.
+        Later declarations must retain the assembler symbol. Definitions and
+        labels after an unlabeled declaration remain explicit gaps.
         """
         name = node.name
         if not self.in_global or name is None:
-            raise CodegenError("asm labels are implemented only on file-scope extern object declarations")
+            raise CodegenError("asm labels are implemented only on file-scope extern object or external function declarations")
         symbol = self._asm_label_symbol(label)
-        previous = self._asm_labeled_objects.get(name)
+        function = isinstance(node.type, c_ast.FuncDecl)
+        if function and ("static" in (node.storage or ()) or node.funcspec):
+            raise CodegenError("asm labels require an external function declaration")
+        labels = self._asm_labeled_functions if function else self._asm_labeled_objects
+        states = self._file_scope_function_states if function else self._file_scope_object_states
+        previous = labels.get(name)
         if previous is not None and previous != symbol:
             raise CodegenError(f"conflicting asm labels for '{name}'")
-        if previous is None and name in self._file_scope_object_states:
+        if previous is None and name in states:
             raise CodegenError(f"asm label on '{name}' after a declaration without it is not implemented")
-        self._asm_labeled_objects[name] = symbol
+        labels[name] = symbol
 
     def _mark_unsigned(self, binding):
         """Mark a concrete IR binding as having unsigned type."""

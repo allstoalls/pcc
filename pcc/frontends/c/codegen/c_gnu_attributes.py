@@ -13,7 +13,7 @@ record. This owner decides, before code generation, what each one means:
   (rewritten by the parser), ``transparent_union`` on a union or its typedef when every member
   is an 8-byte pointer or integer, ``weak``, ``constructor`` and ``destructor`` on file-scope
   function definitions, ``section`` on object definitions, and an asm label
-  (``__asm("sym")``) on a file-scope extern object declaration.
+  (``__asm("sym")``) on a file-scope extern object or external function declaration.
   ``aligned`` on a function is honored only up to its natural alignment.
 * every other attribute, or an honored one in a position this owner does not
   model, is a CodegenError gap, never a silently erased semantic.
@@ -114,7 +114,7 @@ def _check(attributes, where, honored, asm_label_allowed=False):
                 continue
             location = f"{attribute.coord}: " if attribute.coord else ""
             raise CodegenError(f"{location}asm labels that rename a declaration's symbol are implemented "
-                               "only on file-scope extern object declarations")
+                               "only on file-scope extern object or external function declarations")
         name = gnu_name(attribute)
         if name in INERT or name in honored:
             continue
@@ -225,6 +225,28 @@ def function_definition_attributes(ast):
     return allowed
 
 
+def _check_function_asm_declarations(ast):
+    """Check original declarations before an AST pass can remove a prototype."""
+    seen = {}
+    for ext in getattr(ast, "ext", None) or ():
+        definition = isinstance(ext, c_ast.FuncDef)
+        decl = ext.decl if definition else ext
+        if not isinstance(decl, c_ast.Decl) or not isinstance(decl.type, c_ast.FuncDecl):
+            continue
+        name = decl.name
+        label = asm_label(decl.attributes)
+        if name in seen:
+            prior = seen[name]
+            if prior is None and label is not None:
+                raise CodegenError(f"asm label on '{name}' after a declaration without it is not implemented")
+            if prior is not None and label is not None and prior != label:
+                raise CodegenError(f"conflicting asm labels for '{name}'")
+            if prior is not None and definition:
+                raise CodegenError(f"'{name}' has an asm label; defining it in this translation unit is not implemented")
+        else:
+            seen[name] = label
+
+
 _CHECKED_UNITS = weakref.WeakSet()
 
 
@@ -241,14 +263,20 @@ def check_translation_unit(ast, target_triple=""):
             return None
     except TypeError:
         pass
+    _check_function_asm_declarations(ast)
     propagate_typedef_alignment(ast)
     definition_declarations = function_definition_attributes(ast)
-    # An asm label renames the symbol a file-scope extern object refers to;
-    # codegen rejects a definition of that object in this unit.
+    # An asm label names the external assembler symbol, not a C definition.
+    # Only direct file-scope object and function declarations are admitted.
     extern_object_declarations = {
         id(ext) for ext in getattr(ast, "ext", None) or ()
         if isinstance(ext, c_ast.Decl) and not isinstance(ext.type, c_ast.FuncDecl)
         and "extern" in (ext.storage or ()) and ext.init is None
+    }
+    external_function_declarations = {
+        id(ext) for ext in getattr(ast, "ext", None) or ()
+        if isinstance(ext, c_ast.Decl) and isinstance(ext.type, c_ast.FuncDecl)
+        and "static" not in (ext.storage or ()) and not ext.funcspec
     }
     from pcc.frontends.c.codegen.c_types import direct_complex_query_names
 
@@ -290,7 +318,7 @@ def check_translation_unit(ast, target_triple=""):
                 # Codegen places only an object with static storage duration.
                 honored = honored | {"section"}
             _check(node.attributes, "a declaration", honored,
-                   asm_label_allowed=id(node) in extern_object_declarations)
+                   asm_label_allowed=id(node) in extern_object_declarations or id(node) in external_function_declarations)
         elif isinstance(node, c_ast.PtrDecl):
             _check(getattr(node, "attributes", ()), "a pointer declarator", frozenset())
         elif isinstance(node, c_ast.IdentifierType) and "_Complex" in node.names:

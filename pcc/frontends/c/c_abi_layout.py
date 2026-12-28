@@ -73,6 +73,8 @@ def c_target_predefines(target_triple=None) -> dict[str, str]:
     wchar_size = builtin_scalar_layout(["wchar_t"], triple).size
     width = long_double_width(triple)
     result = {
+        # Raw C assembler symbols have a leading underscore only on Mach-O.
+        "__USER_LABEL_PREFIX__": "_" if is_aarch64_darwin_triple(triple) else "",
         "__SIZEOF_LONG__": str(long_size),
         "__SIZEOF_WCHAR_T__": str(wchar_size),
         "__SIZEOF_LONG_DOUBLE__": str(floating_scalar_layout(width).size),

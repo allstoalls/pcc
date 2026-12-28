@@ -8,7 +8,8 @@ scalar FMIN/FMAX follow Arm ARM floating-point data processing (two source)
 and GCC's AArch64 operand modifiers. An asm label on a
 file-scope extern object declaration names the assembler symbol it refers to
 exactly (no Mach-O '_'), so a label that spells a C object's symbol reaches
-that object, as with clang; labels anywhere else are explicit gaps.
+that object, as with clang. External function declarations use the same raw
+symbol convention; definitions and block-scope labels are explicit gaps.
 """
 import os
 import re
@@ -31,6 +32,17 @@ PROGRAMS = {
         'int main(void) { int a[3] = {0, 0, 0}; int *p = a; asm ("" : "+m"(*p++)); return (int)(p - a) * 42; }',
     "tie-converts-to-output-type":
         'int main(void) { char out = 0; int in = 298; asm ("" : "=r"(out) : "0"(in)); return out; }',
+    "asm-label-names-a-defined-function": """
+        #ifdef __APPLE__
+        #define OTHER_SYMBOL "_other"
+        #else
+        #define OTHER_SYMBOL "other"
+        #endif
+        extern int alias(int) __asm(OTHER_SYMBOL);
+        extern int alias(int);
+        int other(int n) { return n + 1; }
+        int main(void) { int (*fp)(int) = alias; return fp(alias(40)); }
+    """,
     "asm-label-names-a-defined-object": """
         #ifdef __APPLE__
         #define OTHER_SYMBOL "_other"
@@ -49,7 +61,14 @@ GAPS = {
                       "inline assembly templates"),
     "asm-goto": ('int main(void) { asm goto ("" :::: out); return 0; out: return 1; }', "asm goto"),
     "file-scope": ('asm(".globl foo"); int main(void) { return 0; }', "file-scope asm"),
-    "asm-label": ('extern int foo(void) __asm__("bar"); int main(void) { return 0; }', "asm labels"),
+    "asm-label-on-local-function": ('int main(void) { extern int foo(void) __asm__("bar"); return foo(); }', "asm labels"),
+    "asm-label-on-static-function": ('static int foo(void) __asm__("bar"); int main(void) { return 0; }', "asm labels"),
+    "asm-label-function-then-definition": ('extern int foo(void) __asm__("bar"); int foo(void) { return 42; }', "has an asm label"),
+    "asm-label-function-after-plain": ('extern int foo(void); extern int foo(void) __asm__("bar");', "after a declaration without it"),
+    "asm-label-conflicting-functions": ('extern int foo(void) __asm__("bar"); extern int foo(void) __asm__("baz");', "conflicting asm labels"),
+    "asm-label-conflicting-symbol-types": (
+        'extern int foo(int) __asm__("bar"); extern double baz(double) __asm__("bar"); int main(void) { return foo(1) + (int)baz(2); }',
+        "conflicting function types for asm label"),
     "asm-label-on-object-definition": ('int x __asm__("y") = 1; int main(void) { return x; }', "asm labels"),
     "asm-label-on-local-extern": ('int main(void) { extern int x __asm__("y"); return x; }', "asm labels"),
     "asm-label-then-definition": ('extern int x __asm__("y"); int x = 1; int main(void) { return x; }',
@@ -78,6 +97,29 @@ def test_asm_label_names_the_same_symbol_in_every_reference(target):
         [TranslationUnit("label.c", "label.c", source)], base_dir=".", jobs=1)
     text = evaluator._self_backend_asm_text(units)
     assert re.search(r"\bother\b", text) and "raw_symbol" not in text
+
+
+@pytest.mark.parametrize("target", [
+    "arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+])
+def test_function_asm_label_is_used_for_direct_and_indirect_calls(target):
+    source = """
+        #define ASMNAME(cname) ASMNAME2(__USER_LABEL_PREFIX__, cname)
+        #define ASMNAME2(prefix,cname) STRING(prefix) cname
+        #define STRING(x) #x
+        extern int alias(int) __asm(ASMNAME("renamed"));
+        extern int alias(int);
+        int (*chosen)(int) = alias;
+        int call_alias(int x) { return alias(x); }
+        int call_pointer(int x) { return chosen(x); }
+    """
+    evaluator = CEvaluator(target_triple=target)
+    units = evaluator.compile_translation_units(
+        [TranslationUnit("label.c", "label.c", source)], base_dir=".", jobs=1)
+    text = evaluator._self_backend_asm_text(units)
+    actual = "_renamed" if target == "arm64-apple-darwin" else "renamed"
+    assert len(re.findall(r"\b" + actual + r"\b", text)) >= 2
+    assert not re.search(r"\b_alias\b|\balias\b|raw_symbol|__USER_LABEL_PREFIX__", text)
 
 
 def test_empty_file_scope_asm_has_no_effect():
