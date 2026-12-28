@@ -9,7 +9,7 @@ from pcc.extern import (
     c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern,
 )
 from pcc.unsafe import (
-    close, cstr, load_i8, load_i64, memcpy, null, ptr_add, ptr_is_null, stack_alloc, store_i8,
+    close, cstr, define_global_i64_array, global_addr, load_i8, load_i64, memcpy, null, ptr_add, ptr_is_null, stack_alloc, store_i8,
     store_i64, strlen, syscall6, target_platform_machine,
 )
 
@@ -17,6 +17,9 @@ __pcc_freestanding__ = True
 
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 pcc_stdio_fdopen = extern("pcc_stdio_fdopen", (c_int64, c_ptr, c_int64, c_int64), c_ptr)
+
+# L_tmpnam is 20 in the owned Linux C headers. NULL uses static storage.
+define_global_i64_array("pcc_linux_tmpnam_storage", 0, 0, 0)
 
 
 @c_abi_export("pcc_linux_file_call_number")
@@ -130,6 +133,60 @@ def geteuid_c() -> i64:
 @c_abi_typed_export("fdopen", "ptr", ("i32", "ptr"))
 def fdopen_c(fd: i64, mode: c_ptr) -> c_ptr:
     return pcc_stdio_fdopen(fd, mode, 1, -1)
+
+
+@c_abi_export("pcc_linux_tmpnam_candidate")
+def _tmpnam_candidate(output) -> i64:
+    # Exactly 19 characters and NUL, including the directory prefix.
+    # Thirteen base32 digits yield 65 random bits, not a counter or PID.
+    random_bytes = stack_alloc(13)
+    filled: i64 = 0
+    while filled < 13:
+        got: i64 = syscall6(_number(318, 278), ptr_add(random_bytes, filled),
+            13 - filled, 0, 0, 0, 0)
+        if got == -4:  # EINTR before receiving bytes
+            continue
+        if got <= 0:
+            pcc_errno_set(0 - got if got < 0 else 5)
+            return -1
+        filled = filled + got
+    memcpy(output, cstr("/tmp/p"), 6)
+    index: i64 = 0
+    while index < 13:
+        digit: i64 = load_i8(random_bytes, index) & 31
+        store_i8(output, 6 + index, 97 + digit if digit < 26 else 50 + digit - 26)
+        index = index + 1
+    store_i8(output, 19, 0)
+    return 0
+
+
+@c_abi_typed_export("tmpnam", "ptr", ("ptr",))
+def tmpnam_c(output) -> c_ptr:
+    """Legacy C API: name only, never reserves or opens the candidate.
+
+    The check cannot remove the standard tmpnam check/use race. Callers
+    needing safe creation must use an exclusive open or tmpfile instead.
+    """
+    candidate = stack_alloc(20)
+    stat_buffer = stack_alloc(256)
+    attempt: i64 = 0
+    while attempt < 100:
+        if _tmpnam_candidate(candidate) != 0:
+            return null()
+        # Inspect with AT_SYMLINK_NOFOLLOW so even a dangling symlink counts
+        # as an existing name. Only ENOENT establishes an absent candidate.
+        found: i64 = syscall6(_number(262, 79), -100, candidate, stat_buffer, 256, 0, 0)
+        if found == -2:
+            if ptr_is_null(output):
+                output = global_addr("pcc_linux_tmpnam_storage")
+            memcpy(output, candidate, 20)
+            return output
+        if found < 0:
+            pcc_errno_set(0 - found)
+            return null()
+        attempt = attempt + 1
+    pcc_errno_set(17)
+    return null()
 
 
 @c_abi_typed_export("tmpfile", "ptr", ())

@@ -84,12 +84,22 @@ def test_utimes_converts_microseconds():
 
 
 @pytest.mark.parametrize("target", ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"))
-def test_the_module_only_needs_errno(tmp_path, target):
+def test_the_module_only_needs_owned_runtime_services(tmp_path, target):
     from pcc.frontends.python.owned_runtime_build import runtime_modules
 
     output = tmp_path / "freestanding_linux_files.ll"
     runtime_ir(SOURCE, output, target)
     symbols = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
     assert set(CALLS) <= {symbol.name for symbol in symbols if symbol.section_index != 0}
-    assert {symbol.name for symbol in symbols if symbol.section_index == 0 and symbol.name} == {"pcc_errno_set"}
+    assert {symbol.name for symbol in symbols if symbol.section_index == 0 and symbol.name} == {
+        "pcc_errno_set", "pcc_stdio_fdopen", "memcpy", "strlen",
+    }
+    # fdopen/tmpfile/tmpnam use only explicit owned services.
+    for module, names in (("freestanding_errno", ("pcc_errno_set",)),
+                          ("freestanding_stdio", ("pcc_stdio_fdopen",)),
+                          ("freestanding_mem_str", ("memcpy", "strlen"))):
+        member=ROOT/"pcc/runtime/py"/(module+".py")
+        member_ir=runtime_ir(member,tmp_path/(module+".ll"),target)
+        owned=parse_relocatable(emit_owned_object(member_ir.read_text(),target)).symbols
+        assert set(names) <= {symbol.name for symbol in owned if symbol.section_index!=0}
     assert "freestanding_linux_files" in runtime_modules(str(ROOT / "pcc/runtime"), target)
