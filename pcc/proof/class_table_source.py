@@ -29,7 +29,7 @@ def epoch_before_the_lookup() -> Bool:
 
 
 def checked_and_counted_together() -> Bool:
-    """Whether the epoch is checked and the attribute counted in one transaction that a writer waits for."""
+    """Whether the epoch is checked and the attribute counted in one transaction that a writer waits for, or by the only thread."""
     return True
 
 

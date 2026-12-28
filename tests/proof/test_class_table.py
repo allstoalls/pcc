@@ -77,6 +77,7 @@ def runtime_with(folder, name, old, new):
     return str(folder)
 
 
+ALONE = "    if ptr_is_null(payload) == 0 and load_i32(entry, 8) == _class_attr_cache_epoch() and pcc_gc_retain_alone(payload) != 0:\n        return payload\n"
 FOLLOW = "    if follow != 0 and status == 0:\n        status = _class_method_alias_follow_locked(cls, name, value)\n"
 
 
@@ -90,11 +91,14 @@ FOLLOW = "    if follow != 0 and status == 0:\n        status = _class_method_al
     (SPECIAL, "    store_i32(entry, 8, epoch)\n    store_i32(entry, 12, selection)\n", "    store_i32(entry, 8, _class_attr_cache_epoch())\n    store_i32(entry, 12, selection)\n", "epoch_before_the_lookup"),
     (CLASSES, "    if load_i32(entry, 8) == _class_attr_cache_epoch():\n        py_incref(payload)\n        held = payload\n    pcc_py_gc_minor_graph_unlock()\n",
      "    if load_i32(entry, 8) == _class_attr_cache_epoch():\n        held = payload\n    pcc_py_gc_minor_graph_unlock()\n    py_incref(held)\n", "checked_and_counted_together"),
+    # The only thread needs no lock, but it has to ask the same and to know that it is the only one.
+    (CLASSES, ALONE, ALONE.replace("load_i32(entry, 8) == _class_attr_cache_epoch() and ", ""), "checked_and_counted_together"),
+    (CLASSES, ALONE, ALONE.replace("pcc_gc_retain_alone(payload) != 0:\n", "True:\n        py_incref(payload)\n"), "checked_and_counted_together"),
     # A lookup that writes back what it read can enter what a writer has taken out since.
     (CLASSES, "                            return load_ptr(methods, m_off + PYCLASSMETHOD_FUNC_OFFSET)\n",
      "                            func = load_ptr(methods, m_off + PYCLASSMETHOD_FUNC_OFFSET)\n                            store_ptr(methods, m_off + PYCLASSMETHOD_FUNC_OFFSET, func)\n                            return func\n", "nobody_else_enters"),
     (SPACE, "                store_ptr(methods, offset + PYCLASSMETHOD_FUNC_OFFSET, null())\n", "                pass\n", "nobody_else_enters"),
-], ids=["no-follow", "after-the-lock", "other-call", "unasked", "late-epoch", "late-count", "write-back", "kept"])
+], ids=["no-follow", "after-the-lock", "other-call", "unasked", "late-epoch", "late-count", "alone-unasked", "alone-unsure", "write-back", "kept"])
 def test_the_translation_sees_a_change_of_the_runtime(tmp_path, name, old, new, title):
     try:
         projected = extract_class_table.translate(runtime_with(tmp_path, name, old, new))

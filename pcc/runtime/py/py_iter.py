@@ -7,6 +7,7 @@ dispatch to native generator objects.
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_CEXT_TAG_BASE,
     C_POINTER_SIZE,
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
@@ -967,6 +968,18 @@ def _iter_exhausted(quiet: i64) -> None:
 _ITER_ENDED = 4611686018427387904
 
 
+def _instance_next(it_obj, quiet_exhaustion: i64):
+    """next(it_obj) by its class: a lazy builtin iterator or its __next__."""
+    adapter: int = py_iter_adapter_kind(it_obj)
+    if adapter >= 0:
+        return _adapter_next(it_obj, adapter, quiet_exhaustion)
+    item = py_user_next_dispatch(it_obj)
+    if ptr_is_null(item) == 0 or py_err_occurred() != 0:
+        return item
+    _raise_typed_object_error(it_obj, cstr("' object is not an iterator"))
+    return null()
+
+
 @c_abi_export("pcc_iter_next_impl")
 def _obj_next_body(it_obj, quiet_exhaustion: i64):
     if not ptr_is_null(it_obj):
@@ -989,6 +1002,8 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
                         "generator next returned NULL without StopIteration or an exception"
                     ),
                 )
+            if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+                return _instance_next(it_obj, quiet_exhaustion)
             if tag == PY_TYPE_FILE:
                 line = py_file_readline(it_obj, -1)
                 if ptr_is_null(line):
@@ -1022,14 +1037,7 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
                 if ptr_is_null(item) == 0 or py_err_occurred() != 0:
                     return item
     if ptr_is_null(it_obj) or _type_of(it_obj) != PY_TYPE_ITER:
-        adapter: int = py_iter_adapter_kind(it_obj)
-        if adapter >= 0:
-            return _adapter_next(it_obj, adapter, quiet_exhaustion)
-        dunder = py_user_next_dispatch(it_obj)
-        if not ptr_is_null(dunder) or py_err_occurred() != 0:
-            return dunder
-        _raise_typed_object_error(it_obj, cstr("' object is not an iterator"))
-        return null()
+        return _instance_next(it_obj, quiet_exhaustion)
 
     if load_i64(it_obj, 24) <= _TUPLE_ITER_START:
         return _tuple_iter_transaction(it_obj, 0)
@@ -1511,11 +1519,18 @@ def py_iter_adapter_class_kind(cls) -> int:
     no instances, so comparing with the classes made so far suffices."""
     if ptr_is_null(cls) != 0 or is_tagged_int(cls) != 0:
         return -1
+    if (load_i32(cls, 12) & 1) == 0:  # PY_FLAG_IMMORTAL
+        # _adapter_class makes them all as builtin types, which are immortal.
+        return -1
     # An entry is written once, before anybody has an instance of its class,
     # and nothing is read through it here.
     classes = global_addr("pcc_iter_adapter_classes")
     address: int = ptr_to_int(cls)
-    kind: int = 0
+    if load_i64(classes, _ADAPTER_MAP * 8) == address:
+        return _ADAPTER_MAP
+    if load_i64(classes, _ADAPTER_RANGE_ITER * 8) == address:
+        return _ADAPTER_RANGE_ITER
+    kind: int = _ADAPTER_MAP + 1
     while kind < _ADAPTER_KINDS:
         if load_i64(classes, kind * 8) == address:
             return kind

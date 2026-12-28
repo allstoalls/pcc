@@ -49,6 +49,10 @@ HOLD_ALONE = (
     "if load_i32(entry, 8) != _class_attr_cache_epoch():\n    pcc_container_unlock(entry)\n    return null()\n"
     "held = pcc_gc_retain_plan_prepare_locked(plan, payload)\npcc_container_unlock(entry)"
 )
+#: The same without a lock: ``pcc_gc_retain_alone`` counts only while the process has one thread (counts_word.py).
+HOLD_WITH_ONE_THREAD = (
+    "if ptr_is_null(payload) == 0 and load_i32(entry, 8) == _class_attr_cache_epoch() and (pcc_gc_retain_alone(payload) != 0):\n    return payload"
+)
 STORED = "PYCLASSMETHOD_FUNC_OFFSET"
 #: Every store in an entry: its file, its function, and whether it is one of no attribute.
 STORES = {
@@ -115,12 +119,13 @@ def epoch_before_the_lookup(special):
 
 
 def checked_and_counted_together(classes):
-    """Whether the epoch is checked and the attribute counted in one transaction that a writer waits for."""
+    """Whether the epoch is checked and the attribute counted in one transaction that a writer waits for, or by the only thread."""
     lines = lines_of(classes, "_attr_res_hold")
     alone = [line for line in lines if line.startswith("if _fields_lock_themselves() != 0:")]
     inside = "\n".join(ast.unparse(line) for line in ast.parse(alone[0]).body[0].body) if len(alone) == 1 else ""
     waits = "\n".join(lines_of(classes, "_class_attr_drop_displaced"))
-    return locked(lines) == HOLD and HOLD_ALONE in inside and 0 <= waits.find("pcc_container_lock_drain()") < waits.find("\npy_decref(displaced)")
+    others = [line for line in lines if "retain_alone" in line or "return payload" in line]
+    return others[1:] == [HOLD_WITH_ONE_THREAD] and locked(lines) == HOLD and HOLD_ALONE in inside and 0 <= waits.find("pcc_container_lock_drain()") < waits.find("\npy_decref(displaced)")
 
 
 def nobody_else_enters(root):

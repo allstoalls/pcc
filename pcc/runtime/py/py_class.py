@@ -2376,7 +2376,8 @@ def _attr_res_hold(entry):
     and the reference taken in one transaction; a writer advances the epoch,
     waits for the transactions under way (_class_attr_drop_displaced) and
     only then releases what it displaced. Each carrier has its own records,
-    so carriers rarely meet on a stripe.
+    so carriers rarely meet on a stripe. While the process has one thread
+    nothing runs between the check and the count, and neither needs a lock.
     """
     payload = load_ptr(entry, 16)
     if (
@@ -2385,6 +2386,8 @@ def _attr_res_hold(entry):
         or ptr_eq(payload, global_addr("py_true_storage")) != 0
         or ptr_eq(payload, global_addr("py_false_storage")) != 0
     ):
+        return payload
+    if ptr_is_null(payload) == 0 and load_i32(entry, 8) == _class_attr_cache_epoch() and pcc_gc_retain_alone(payload) != 0:
         return payload
     held = null()
     if _fields_lock_themselves() != 0:
