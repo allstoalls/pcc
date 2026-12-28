@@ -630,11 +630,11 @@
       "scope": "Build a Template with source-preserving Interpolation values, conversions and format specifications. Compare parsed fields and dynamic evaluation separately from ordinary compiled literals.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e0bd6212aec8f1ba6dde56e2a2fb44f77a56548fa097b2c1925d19b2637f7026",
+        "source_revision": "sha256:52ab5ef1394ba7e073cd7dec207b4688bd1196efe150e61074354a14ecdf9bc2",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "df7bf26c5977ac0b9ed093e8eeeb1b64e0972fb96070dd8d0a646dd58656ad49"
+            "sha256": "210019d760171c44fbfeed6db8b5a8dc5f7d5d363034a617ba320585afb5429f"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
@@ -642,7 +642,7 @@
           },
           {
             "path": "pcc/stdlib/_templatelib.py",
-            "sha256": "589b05995206fe7ea79fcbc058385016d4b79000b4587d5586e32219096d1269"
+            "sha256": "213b588634b6e0018638acec80ee3b5c7c64ec34f1db4b4bcf42d5903dc9dc2a"
           },
           {
             "path": "pcc/stdlib/string/templatelib.py",
@@ -739,7 +739,7 @@
       "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a874a3f903557b3c0e7bb81e988c61201c8e76f14c211122462624d709b8524e",
+        "source_revision": "sha256:ded0a808671fb73b2109b4b3fd578140c6cff467f893d2d4bf600b20f37e1899",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -747,15 +747,15 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "8909ed958b39c6d0eda63d2cee58c42ac2e8c454d40571f72c40e895d07c5b1a"
+            "sha256": "dd4c3a0de5adcb5b03480adfda7540ecaf524851606443c243ea450d085b72c0"
           },
           {
             "path": "pcc/runtime/py/py_class_members.py",
-            "sha256": "8f21598cf11fd7d586399b36d9e0750006bba87072180fc49553e154afd55cab"
+            "sha256": "a269e49beb3d9471d481ffeb3e567bea4cde6c4560b16f1417cbad6d731be03b"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "191c37b079efb7329d0103bc055874c168fdfc57a86554afc7d9428cd9b43727"
+            "sha256": "16e92e7cdfc14974c843debf15a5f6c5f86ab86e43a238aba9300e56146f0a5d"
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
@@ -926,7 +926,7 @@
       "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. Stable direct guards in top-level class bodies select their runtime suite before class statement lowering and signature export. A class-local binding or explicit metaclass prevents that selection. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. Direct TypeVar, ParamSpec and TypeVarTuple declarations keep their runtime objects and supply no nominal field type to importers. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7477e1b17d5b6c5f153f1b418933c4d23f860aa144e0c519305fc451f8e7d048",
+        "source_revision": "sha256:544592e5501bf551ac9fc9c0f644404ed317280689436111e826f3fc96a1481d",
         "sources": [
           {
             "path": "pcc/frontends/python/class_body_statements.py",
@@ -938,7 +938,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "df7bf26c5977ac0b9ed093e8eeeb1b64e0972fb96070dd8d0a646dd58656ad49"
+            "sha256": "210019d760171c44fbfeed6db8b5a8dc5f7d5d363034a617ba320585afb5429f"
           }
         ]
       },
@@ -2169,14 +2169,15 @@
       "scope": "A plain compiled function or method can receive its exact positional arguments from a registered vector frame with up to eight arguments including any receiver. Synchronous managed pointer parameters can borrow from that frame. Calls needing signature binding still use the binder. A raised exception ends the call without retry. The compiler selects borrowed slots for eligible locals, owning slots for temporaries and the tuple binder for unpacking and wider calls.",
       "implementation": {
         "status": "supported",
+        "source_revision": "sha256:b0b9411840cd6a9c0bfc8a88d43d163e9f1997266a5b3a0071944e0c4e92edd3",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/call_object_lowering.py",
-            "sha256": "d79fd575aee55c6882e64b2c2c194b3861987770948267376772ff67b52fe86e"
+            "sha256": "a5f8a9e63f376ec33b5c91b8fa17d707f52730bffdeb826cfd61edda9d2ca38e"
           },
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
-            "sha256": "e2af418a06624f8f6337355548c59062719dc5f948f0717e32a57d0155c138e9"
+            "sha256": "2f2c960f83f0095e8153a56500f362e532967443d001d42bf3551c1252c3013a"
           },
           {
             "path": "pcc/frontends/python/codegen/user_function_lowering.py",
@@ -2184,14 +2185,13 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "ec4544e2caaddc9840effdf84f2cb2e1ffacbd3de646eb8f68a3926e6de32c84"
+            "sha256": "dd4c3a0de5adcb5b03480adfda7540ecaf524851606443c243ea450d085b72c0"
           },
           {
             "path": "pcc/runtime/py/py_func.py",
             "sha256": "233101f74f8af2ab3765e63f3d60201763ec5c1fb3347f5ff6f72a89c4a931fe"
           }
-        ],
-        "source_revision": "sha256:14dd7ee0117d81ec0111f5c0a57aef3c1e2572f6b5d7499d36503a5191440598"
+        ]
       },
       "acceptance": [],
       "tests": [
@@ -2702,11 +2702,15 @@
       "scope": "Keep direct calls for fully bound literal argument packs. Pass dynamic *args and **kwargs through the runtime binder for super calls on a declared parent. Check defaults, keyword-only arguments, scalar results, side effects, repeated arguments and unexpected keywords.",
       "implementation": {
         "status": "supported",
-        "source_revision": "d2b861855fadb1aa0dd423336e2221bfe6a50775",
+        "source_revision": "sha256:85234c7eee04ae6000b6ad6a482614e451159111b279d7a5bccba678a845677e",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
-            "sha256": "4fc7f773e0c6abae6a738e70b34930eb0accfa7bd9515cf573288f185925dabb"
+            "sha256": "2f2c960f83f0095e8153a56500f362e532967443d001d42bf3551c1252c3013a"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "a269e49beb3d9471d481ffeb3e567bea4cde6c4560b16f1417cbad6d731be03b"
           }
         ]
       },
@@ -2714,7 +2718,9 @@
       "tests": [
         "tests/python/test_super_runtime_resolution.py::test_super_unpacked_arguments_use_the_parent_signature",
         "tests/python/test_super_runtime_resolution.py::test_super_receiver_rules_and_runtime_lookup_match_cpython",
-        "tests/python/test_super_call_result_roots.py::test_super_result_dispatch_branches_publish_into_same_root"
+        "tests/python/test_super_call_result_roots.py::test_super_result_dispatch_branches_publish_into_same_root",
+        "tests/python/test_native_super_objects.py::test_explicit_super_uses_the_live_mro_without_allocating_a_proxy",
+        "tests/python/test_native_super_objects.py::test_container_super_calls_preserve_bound_and_unbound_contracts"
       ],
       "diagnostics": [],
       "evidence": []
