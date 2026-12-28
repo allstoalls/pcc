@@ -70,6 +70,7 @@ class CleanupModel(CallObjectLoweringMixin):
         self.weakrefs = WeakBatch(backend)
         self.weakref_forwarding = {}
         self.weakref_relocation_reads = []
+        self.callback_transfers = []
         self.weakref_ns = self.weakrefs.ns
         self.weakref_ns.update(
             py_clear_exception=self.clear,
@@ -80,6 +81,18 @@ class CleanupModel(CallObjectLoweringMixin):
             py_tuple_new=self.weakref_tuple_new,
         )
         if backend == 0:
+            # Observe the real source-loaded take, not a substitute store.
+            # Immediate disposal moves the sole field owner into the queue.
+            take = self.weakref_ns["pcc_gc_take_slot"]
+            def observe_take(slot):
+                value = self.weakrefs.load(slot)
+                before = self.weakrefs.refcounts[value]
+                result = take(slot)
+                assert result == value and self.weakrefs.load(slot) == 0
+                assert self.weakrefs.refcounts[value] == before
+                self.callback_transfers.append((slot, value))
+                return result
+            self.weakref_ns["pcc_gc_take_slot"] = observe_take
             # Unlike the batch model's general retaining store double, the
             # actual counted store drops the outgoing field reference.
             store_ns = dict(
@@ -256,8 +269,9 @@ class CleanupModel(CallObjectLoweringMixin):
         if weakrefs.backend == 0:
             assert weakrefs.load(self.live_weakref, 24) == 0
             assert weakrefs.refcounts[0x8000] == 0
-            assert weakrefs.events.count(("retain", 0x8000)) == 1
-            assert weakrefs.events.count(("release", 0x8000)) == 2
+            assert self.callback_transfers == [(self.live_weakref + 24, 0x8000)]
+            assert weakrefs.events.count(("retain", 0x8000)) == 0
+            assert weakrefs.events.count(("release", 0x8000)) == 1
             assert weakrefs.malloc_calls == 1
             assert self.weakref_relocation_reads == []
             assert weakrefs.events.count(("retain", self.live_weakref)) == 2
@@ -287,6 +301,7 @@ class CleanupModel(CallObjectLoweringMixin):
         if self.weakrefs.backend == 0:
             assert self.weakrefs.load(wr, 24) == 0
             assert self.weakrefs.refcounts[0x8000] == 1
+            assert self.callback_transfers == [(wr + 24, 0x8000)]
         # Only GC0 clears the whole target cut before invoking the callback.
         assert self.weakrefs.load(self.silent_weakref, 16) == (
             0 if self.weakrefs.backend == 0 else self.weakref_target
