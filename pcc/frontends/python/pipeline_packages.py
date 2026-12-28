@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Optional
 
 from pcc.package.environment import package_environment_fingerprint as environment_fingerprint
 from pcc.package.environment import package_site_roots as environment_site_roots
-from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
+from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES, PACKAGE_MANIFEST_SCHEMA
 from pcc.driver.paths import directory_entry_names, resolve_module_src
 from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python.module_inputs import note_native_extension
@@ -193,6 +194,40 @@ def package_site_package_root_for_src(src_path: str) -> Optional[str]:
         if os.path.isfile(os.path.join(package_root, "pcc-package.json")):
             return package_root
     return None
+
+
+def installed_python_source_only(root: str) -> bool:
+    """Use the installer's source and linkage results only to size a pool.
+
+    The general native_package_claim flag is false even on a successful
+    extension install. The linkage result records whether any native
+    artifact was found. Missing or uncertain evidence keeps a single worker.
+    """
+    try:
+        with open(os.path.join(root, "pcc-package.json"), encoding="utf-8") as stream:
+            text = stream.read(65537)
+        if len(text) > 65536:
+            return False
+        receipt = json.loads(text)
+    except (OSError, ValueError, RecursionError):
+        return False
+    if not isinstance(receipt, dict):
+        return False
+    build = receipt.get("build_report")
+    return (
+        receipt.get("manifest_schema") == PACKAGE_MANIFEST_SCHEMA
+        and receipt.get("abi_mode") == "pcc-native"
+        and receipt.get("install_success") is True
+        and receipt.get("links_libpython") is False
+        and receipt.get("uses_cpython_extension_abi") is False
+        and receipt.get("no_libpython_runtime") is True
+        and receipt.get("linkage_native_package_claim") is False
+        and isinstance(build, dict)
+        and build.get("ok") is True
+        and build.get("actions") == []
+        and build.get("build_ownership") == "not-required"
+        and build.get("reason") in ("no_native_sources", "declarative_python_source")
+    )
 
 
 def package_site_package_root_for_module_name(

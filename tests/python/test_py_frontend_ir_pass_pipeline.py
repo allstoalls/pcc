@@ -142,6 +142,51 @@ def test_package_compilation_only_shares_live_tree_admission(
     assert pipeline._python_frontend_jobs_for_sources(paths[:2]) == min(2, expected)
 
 
+def test_installed_source_parallelism_requires_memory_and_only_pure_packages(monkeypatch, tmp_path):
+    from pcc.frontends.python import pipeline_frontend_workers as workers
+
+    for key in ("PCC_WORKER_TREE_BUDGET_BYTES", "PCC_WORKER_TREE_STATE_PATH",
+                "PCC_WORKER_RESOURCE_REPORT", "PCC_PY_FRONTEND_JOBS", "PCC_OUTER_PARALLELISM"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(pipeline, "_package_site_package_root_for_src",
+                        lambda path: os.path.dirname(path) if path != "app.py" else None)
+    paths = ["app.py"]
+    report = dict(ok=True, actions=[], build_ownership="not-required", reason="no_native_sources")
+    receipt = dict(manifest_schema="pcc.package-manifest.v1", abi_mode="pcc-native",
+                   install_success=True, no_libpython_runtime=True, links_libpython=False,
+                   uses_cpython_extension_abi=False, native_package_claim=False,
+                   linkage_native_package_claim=False, build_report=report)
+    for package in ("one", "two"):
+        root = tmp_path / package
+        root.mkdir()
+        record = root / "pcc-package.json"
+        record.write_text(json.dumps(receipt))
+        paths.extend([str(root / "__init__.py"), str(root / "app.py")])
+    jobs = pipeline._python_frontend_jobs_for_sources
+    for gib, expected in ((0, 1), (6, 1), (7, 2), (10, 3), (13, 4)):
+        monkeypatch.setattr(workers, "free_memory_bytes", lambda: gib * 1024**3)
+        assert jobs(paths) == expected
+    for key in ("PCC_WORKER_TREE_BUDGET_BYTES", "PCC_WORKER_TREE_STATE_PATH", "PCC_WORKER_RESOURCE_REPORT"):
+        monkeypatch.setenv(key, "1")
+        assert jobs(paths) == 1
+        monkeypatch.delenv(key)
+    record.write_text(json.dumps(dict(receipt, build_report=dict(report, reason="declarative_python_source"))))
+    assert jobs(paths) == 4
+    for change in (dict(linkage_native_package_claim=True), dict(install_success=False),
+                   dict(uses_cpython_extension_abi=True), dict(abi_mode="cpython-compat"),
+                   dict(build_report=None), dict(build_report=dict(report, actions=["link"]))):
+        record.write_text(json.dumps(dict(receipt, **change)))
+        assert jobs(paths) == 1
+    for text in ("{", "[]", " " * 65536 + json.dumps(receipt)):
+        record.write_text(text)
+        assert jobs(paths) == 1
+    record.unlink()
+    assert jobs(paths) == 1
+    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "3")
+    assert jobs(paths) == 3
+
+
 def test_python_frontend_jobs_env_can_force_serial(monkeypatch):
     monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "0")
     monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)

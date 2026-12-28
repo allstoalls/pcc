@@ -273,6 +273,15 @@ def free_memory_bytes(meminfo: str = "/proc/meminfo") -> int:
     return free if limit < 0 else min(free, limit)
 
 
+def unguarded_source_package_jobs(jobs: int) -> int:
+    """Without a live guard, require room for every worker we admit."""
+    free = free_memory_bytes()
+    if free < WORKER_COORDINATOR_RESERVE_BYTES + 2 * COMPILED_SAFE_WORKER_PEAK_BYTES:
+        return 1
+    cap = DARWIN_CODEGEN_WORKER_CAP if sys.platform == "darwin" else HOST_SOURCE_WORKER_AUTO_CAP
+    return budget_jobs(jobs, free, COMPILED_SAFE_WORKER_PEAK_BYTES, cap)
+
+
 def unguarded_native_jobs(jobs: int, worker_peak_bytes: int, hard_cap: int) -> int:
     """The width of a compiled-worker pool in an ordinary run, which declares
     no tree budget: as many processors as free memory has room for workers of

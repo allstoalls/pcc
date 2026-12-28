@@ -3161,12 +3161,27 @@ def _python_frontend_jobs_for_sources(src_paths) -> int:
     budget = _pipeline_frontend_workers.worker_tree_budget_bytes(
         os.environ.get(_pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, "")
     )
-    if (
-        budget > 0 and os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
-        and not os.environ.get("PCC_WORKER_RESOURCE_REPORT", "")
-    ):
+    state = os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
+    if os.environ.get("PCC_WORKER_RESOURCE_REPORT", ""):
+        return 1
+    if budget > 0 and state:
         return jobs
-    return 1
+    if state or os.environ.get(_pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, ""):
+        return 1
+    # An ordinary installed command has no external monitor. A pure
+    # Python source package can use the existing source worker limits.
+    # Keep the mixed extension graph serialized without live admission.
+    width = _pipeline_frontend_workers.unguarded_source_package_jobs(jobs)
+    if width <= 1:
+        return 1
+    checked = set()
+    for path in src_paths:
+        root = _package_site_package_root_for_src(str(path))
+        if root is not None and root not in checked:
+            if not _pipeline_packages.installed_python_source_only(root):
+                return 1
+            checked.add(root)
+    return width if checked else 1
 
 
 def _python_frontend_worker_timing_enabled() -> bool:
