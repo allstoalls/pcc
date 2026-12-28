@@ -67,6 +67,22 @@ def select():
     match, rest = coded.split(TypeError)
     print(type(match).__name__, match.code, rest.code, repr(match))
 
+    visited = []
+    one = ValueError("one")
+    child = Mine("keep", [one, TypeError("skip")])
+    parent = Mine("outer", [one, child, KeyError("rest")])
+
+    def choose(item):
+        visited.append(type(item).__name__)
+        return item is child or item is one
+
+    accepted, other = parent.split(choose)
+    print(visited, accepted.exceptions[0] is one, accepted.exceptions[1] is child,
+          accepted.message, other.message)
+    visited.clear()
+    print(parent.subgroup(choose).exceptions[1] is child, visited)
+    print(parent.split(KeyError)[0].exceptions[0] is other.exceptions[0])
+
 
 def star(error):
     log = []

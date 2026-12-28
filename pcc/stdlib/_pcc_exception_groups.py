@@ -15,7 +15,10 @@ _set_handled = extern("py_handled_context_set", (c_obj,), c_void)
 
 def _is_sequence(value):
     """What C's PySequence_Check answers: indexable, and not a dict."""
-    return hasattr(type(value), "__getitem__") and not isinstance(value, dict)
+    kind = type(value)
+    if kind is list or kind is tuple:
+        return True
+    return hasattr(kind, "__getitem__") and not isinstance(value, dict)
 
 
 def _is_exception_class(value):
@@ -49,7 +52,7 @@ def _subset(group, exceptions):
     result.__context__ = group.__context__
     result.__cause__ = group.__cause__
     notes = getattr(group, "__notes__", None)
-    if _is_sequence(notes):
+    if notes is not None and _is_sequence(notes):
         # Each part has its own list, so a note added to one stays there.
         result.__notes__ = list(notes)
     return result
@@ -59,17 +62,25 @@ def _split(exc, matches, with_rest):
     """The part of ``exc`` that ``matches`` accepts, and the rest."""
     if matches(exc):
         return exc, None
-    if not isinstance(exc, BaseExceptionGroup):
-        return None, exc
+    return _split_group(exc, matches, with_rest)
+
+
+def _split_group(group, matches, with_rest):
+    """Visit each child once, descending only into unmatched groups."""
     matched = []
-    rest = []
-    for item in exc.exceptions:
-        accepted, other = _split(item, matches, with_rest)
-        if accepted is not None:
-            matched.append(accepted)
-        if with_rest and other is not None:
-            rest.append(other)
-    return _subset(exc, matched), _subset(exc, rest)
+    rest = [] if with_rest else None
+    for item in group.exceptions:
+        if matches(item):
+            matched.append(item)
+        elif isinstance(item, BaseExceptionGroup):
+            accepted, other = _split_group(item, matches, with_rest)
+            if accepted is not None:
+                matched.append(accepted)
+            if with_rest and other is not None:
+                rest.append(other)
+        elif with_rest:
+            rest.append(item)
+    return _subset(group, matched), _subset(group, rest)
 
 
 class BaseExceptionGroup(BaseException):
@@ -178,11 +189,12 @@ class ExceptionGroup(BaseExceptionGroup, Exception):
 # --- except* -------------------------------------------------------------------
 
 def _check_star_type(kind):
-    for item in kind if isinstance(kind, tuple) else (kind,):
+    items = kind if isinstance(kind, tuple) else (kind,)
+    for item in items:
         if not _is_exception_class(item):
             raise TypeError("catching classes that do not inherit from "
                             "BaseException is not allowed")
-    for item in kind if isinstance(kind, tuple) else (kind,):
+    for item in items:
         if issubclass(item, BaseExceptionGroup):
             raise TypeError("catching ExceptionGroup with except* is not allowed. "
                             "Use except instead.")
