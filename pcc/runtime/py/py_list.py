@@ -24,7 +24,7 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import PYLISTOBJECT_CAPACITY_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYLISTOBJECT_LENGTH_OFFSET, PYLISTOBJECT_SIZE, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_TUPLE
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_DICT, PY_TYPE_SET, PY_TYPE_STR
-from pcc.runtime.py.py_abi_constants import PYOBJECTHEADER_FLAGS_OFFSET
+from pcc.runtime.py.py_abi_constants import PYFLOATOBJECT_VALUE_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PY_TYPE_FLOAT
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PY_FLAG_GC_DEALLOCATING,
@@ -33,17 +33,19 @@ from pcc.unsafe import (
     atomic_load_i64,
     cstr,
     define_global_i32,
-    global_addr,
     free,
+    global_addr,
     global_load_ptr,
+    int_to_ptr,
     is_tagged_int,
+    load_f64,
     load_i32,
     load_i64,
     load_i8,
     load_ptr,
     malloc,
-    memset,
     memmove,
+    memset,
     null,
     ptr_add,
     ptr_eq,
@@ -53,7 +55,8 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_i8,
-    store_ptr, tag_int,
+    store_ptr,
+    tag_int,
     untag_int,
 )
 
@@ -829,6 +832,60 @@ def pcc_list_item_alone(lst, i: int):
     if ptr_is_null(item) != 0 or pcc_gc_hold_alone(item) == 0:
         return null()
     return item
+
+
+@c_abi_export("pcc_numbers_extreme_alone")
+def pcc_numbers_extreme_alone(source, want_max: int):
+    """min() or max() of a tuple, or of a list while the process has one
+    thread, that has only small ints or only floats: a new reference to the
+    first item that no other one is below or above. NULL when the ordinary way
+    has to decide. No code of the program runs, so nothing changes meanwhile."""
+    if ptr_is_null(source) != 0 or is_tagged_int(source) != 0:
+        return null()
+    items = ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET)
+    length: int = 0
+    if load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
+        length = load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
+    elif _is_list_alone(source) != 0:
+        length = load_i64(source, PYLISTOBJECT_LENGTH_OFFSET)
+        items = load_ptr(source, PYLISTOBJECT_ITEMS_OFFSET)
+    if length == 0:
+        return null()
+    index: int = 1
+    best: int = 0
+    word: int = load_i64(items, 0)
+    if word & 1 != 0:
+        top: int = word
+        while index < length:
+            word = load_i64(items, index * C_POINTER_SIZE)
+            if word & 1 == 0:
+                return null()
+            if want_max != 0:
+                if word > top:
+                    top = word
+            elif word < top:
+                top = word
+            index = index + 1
+        return int_to_ptr(top)
+    if word == 0 or load_i32(int_to_ptr(word), PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FLOAT:
+        return null()
+    high: float = load_f64(int_to_ptr(word), PYFLOATOBJECT_VALUE_OFFSET)
+    while index < length:
+        word = load_i64(items, index * C_POINTER_SIZE)
+        if word & 1 != 0 or word == 0 or load_i32(int_to_ptr(word), PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FLOAT:
+            return null()
+        value: float = load_f64(int_to_ptr(word), PYFLOATOBJECT_VALUE_OFFSET)
+        if want_max != 0:
+            if value > high:
+                high = value
+                best = index
+        elif value < high:
+            high = value
+            best = index
+        index = index + 1
+    found = load_ptr(items, best * C_POINTER_SIZE)
+    py_incref(found)
+    return found
 
 
 @c_abi_export("pcc_list_append_alone")

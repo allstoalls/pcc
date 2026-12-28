@@ -120,6 +120,9 @@ py_err_occurred      = extern("py_err_occurred",      (),                       
 py_clear_exception   = extern("py_clear_exception",   (),                          c_void)
 py_obj_iter          = extern("py_obj_iter",          (c_ptr,),                    c_ptr)
 py_obj_iter_next          = extern("py_obj_iter_next",          (c_ptr,),                    c_ptr)
+py_obj_private_for_begin = extern("py_obj_private_for_begin", (c_ptr, c_ptr), c_ptr)
+py_obj_private_for_next = extern("py_obj_private_for_next", (c_ptr, c_ptr), c_ptr)
+pcc_numbers_extreme_alone = extern("pcc_numbers_extreme_alone", (c_ptr, c_int64), c_ptr)
 py_current_exception = extern("py_current_exception", (),                          c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,),                  c_ptr)
 py_exc_matches       = extern("py_exc_matches",       (c_ptr, c_ptr),              c_int64)
@@ -1428,7 +1431,8 @@ def _obj_order(a, b, op: int) -> int:
     """``a <op> b``: 1/0, or 0 with an exception set. As in CPython, the
     operands' methods answer first, then the builtin ordering; when none
     applies the comparison raises TypeError instead of answering."""
-    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
+    # The builtin data types have no methods written in Python.
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) >= PY_TYPE_CLASS or _type_of(b) >= PY_TYPE_CLASS):
         if (
             pcc_capi_is_cext_type_tag(_type_of(a)) != 0
             or pcc_capi_is_cext_type_tag(_type_of(b)) != 0
@@ -1716,6 +1720,20 @@ def py_builtin_any_all(iterable, want_all: int) -> int:
     return result
 
 
+def _picks_other(kept, other, want_max: int) -> int:
+    """Whether min() or max() goes on with ``other``: when it is strictly
+    smaller or larger. -1 with the error of the comparison."""
+    if (is_tagged_int(kept) == 0 and is_tagged_int(other) == 0
+            and load_i32(kept, 8) == PY_TYPE_FLOAT and load_i32(other, 8) == PY_TYPE_FLOAT):
+        first: float = load_f64(kept, 16)
+        second: float = load_f64(other, 16)
+        if want_max != 0:
+            return 1 if second > first else 0
+        return 1 if second < first else 0
+    replace: int = _obj_order(other, kept, _ORDER_GT if want_max != 0 else _ORDER_LT)
+    return -1 if py_err_occurred() != 0 else replace
+
+
 @c_abi_export("py_obj_min_max_slots")
 def py_obj_min_max_slots(sources, count: int, want_max: int):
     """NEW winner from at least two evaluated, rooted positional arguments.
@@ -1734,8 +1752,8 @@ def py_obj_min_max_slots(sources, count: int, want_max: int):
             else:
                 better = 1 if ptr_to_int(item) < ptr_to_int(best) else 0
         else:
-            better = py_obj_gt(item, best) if want_max != 0 else py_obj_lt(item, best)
-            if py_err_occurred() != 0:
+            better = _picks_other(best, item, want_max)
+            if better < 0:
                 return null()
         if better != 0:
             best = item
@@ -1745,109 +1763,57 @@ def py_obj_min_max_slots(sources, count: int, want_max: int):
     return best
 
 
+def _items_failed() -> int:
+    """Whether an iterator that gave no item failed: StopIteration is its end."""
+    if py_err_occurred() == 0:
+        return 0
+    if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) == 0:  # PY_EXC_STOPITERATION
+        return 1
+    py_clear_exception()
+    return 0
+
+
 @c_abi_export("py_obj_min_max")
 def py_obj_min_max(iterable, want_max: int):
     """Return the minimum or maximum owned item from an iterable."""
     if ptr_is_null(iterable) != 0:
         return null()
-    it = py_obj_iter(iterable)
-    if ptr_is_null(it) != 0:
+    best = pcc_numbers_extreme_alone(iterable, want_max)
+    if ptr_is_null(best) == 0:
+        return best
+    source = stack_alloc(8)
+    cursor = stack_alloc(8)
+    store_ptr(source, 0, py_obj_private_for_begin(iterable, cursor))
+    if ptr_is_null(load_ptr(source, 0)) != 0:
         return null()
-    it_slot = stack_alloc(8)
-    store_ptr(it_slot, 0, it)
-    it_handle = null()
-
-    best = py_obj_iter_next(it)
-    if ptr_is_null(it_handle) == 0:
-        it = pcc_gc_load_ptr(null(), it_slot)
-    if ptr_is_null(best) != 0:
-        if py_err_occurred() != 0:
-            current = py_current_exception()
-            stop = py_exc_builtin_class(8)  # PY_EXC_STOPITERATION
-            if py_exc_matches(current, stop) != 0:
-                py_clear_exception()
-            else:
-                if ptr_is_null(it_handle) == 0:
-                    pcc_gc_scheduler_root_unregister_handle(it_handle)
-                py_decref(it)
-                return null()
-        if ptr_is_null(it_handle) == 0:
-            pcc_gc_scheduler_root_unregister_handle(it_handle)
-        py_decref(it)
-        if want_max != 0:
-            py_raise_owned(py_exc_new(2, cstr("max() iterable argument is empty")))
-        else:
-            py_raise_owned(py_exc_new(2, cstr("min() iterable argument is empty")))
-        return null()
-
-    best_slot = stack_alloc(8)
-    element_slot = stack_alloc(8)
-    store_ptr(best_slot, 0, best)
-    store_ptr(element_slot, 0, null())
-    best_handle = null()
-
-    done: int = 0
+    best = py_obj_private_for_next(source, cursor)
     failed: int = 0
-    while done == 0:
-        if ptr_is_null(it_handle) == 0:
-            it = pcc_gc_load_ptr(null(), it_slot)
-        element = py_obj_iter_next(it)
-        if ptr_is_null(it_handle) == 0:
-            it = pcc_gc_load_ptr(null(), it_slot)
-        if ptr_is_null(best_handle) == 0:
-            best = pcc_gc_load_ptr(null(), best_slot)
+    if ptr_is_null(best) != 0:
+        failed = _items_failed()
+        if failed == 0:
+            failed = 1
+            py_decref(load_ptr(source, 0))
+            store_ptr(source, 0, null())
+            empty = cstr("max() iterable argument is empty")
+            if want_max == 0:
+                empty = cstr("min() iterable argument is empty")
+            py_raise_owned(py_exc_new(2, empty))
+    more: int = 1
+    while failed == 0 and more != 0:
+        element = py_obj_private_for_next(source, cursor)
         if ptr_is_null(element) != 0:
-            if py_err_occurred() != 0:
-                current = py_current_exception()
-                stop = py_exc_builtin_class(8)  # PY_EXC_STOPITERATION
-                if py_exc_matches(current, stop) != 0:
-                    py_clear_exception()
-                else:
-                    if ptr_is_null(best_handle) == 0:
-                        best = pcc_gc_load_ptr(null(), best_slot)
-                        pcc_gc_scheduler_root_unregister_handle(best_handle)
-                    py_decref(best)
-                    if ptr_is_null(it_handle) == 0:
-                        pcc_gc_scheduler_root_unregister_handle(it_handle)
-                    py_decref(it)
-                    return null()
-            done = 1
+            failed = _items_failed()
+            more = 0
         else:
-            store_ptr(element_slot, 0, element)
-            element_handle = null()
-            replace: int = 0
-            if want_max != 0:
-                replace = py_obj_gt(element, best)
-            else:
-                replace = py_obj_lt(element, best)
-            if py_err_occurred() != 0:
-                replace = 0
-                failed = 1
-                done = 1
-            if ptr_is_null(best_handle) == 0:
-                best = pcc_gc_load_ptr(null(), best_slot)
-            if ptr_is_null(element_handle) == 0:
-                element = pcc_gc_load_ptr(null(), element_slot)
-            if replace != 0:
-                old_best_slot = best_slot
-                best_slot = element_slot
-                element_slot = old_best_slot
-                old_best_handle = best_handle
-                best_handle = element_handle
-                element_handle = old_best_handle
+            replace: int = _picks_other(best, element, want_max)
+            if replace > 0:
+                passed = best
                 best = element
-            discard = pcc_gc_load_ptr(null(), element_slot)
-            store_ptr(element_slot, 0, null())
-            if ptr_is_null(element_handle) == 0:
-                pcc_gc_scheduler_root_unregister_handle(element_handle)
-            py_decref(discard)
-
-    if ptr_is_null(it_handle) == 0:
-        pcc_gc_scheduler_root_unregister_handle(it_handle)
-    py_decref(it)
-    if ptr_is_null(best_handle) == 0:
-        best = pcc_gc_load_ptr(null(), best_slot)
-        pcc_gc_scheduler_root_unregister_handle(best_handle)
+                element = passed
+            elif replace < 0:
+                failed = 1
+            py_decref(element)
+    py_decref(load_ptr(source, 0))
     if failed != 0:
         py_decref(best)
         return null()
