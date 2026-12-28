@@ -83,11 +83,19 @@ def test_numpy_reports_its_native_build(tmp_path, compiler, pcc_runtime_archive,
     generated = site if site.name == "installed" else root / "generated"
     assert digest(generated / "numpy/__config__.py") == report["build_info"]["output_sha256"]
     python = values["PYTHON_PATH"]
-    command = python if compiler == "pcc1" else python + ", -m, pcc"
+    cython = report["cython"]["tool"]
     if compiler == "pcc1":
         assert report["compiler"]["path"] == python
     else:
         assert report["compiler"] is None
+    if "public_values_sha256" in report["build_info"]:
+        public = root / "cpu-renderer/public-build-info.json"
+        assert digest(public) == report["build_info"]["public_values_sha256"]
+        assert digest(python) == report["build_info"]["driver_sha256"]
+        assert digest(cython) == report["cython"]["sha256"]
+        python = Path(python).name
+        cython = Path(cython).name
+    command = python if compiler == "pcc1" else python + ", -m, pcc"
     program = """import numpy as np
 info = np.show_config(mode='dicts')
 tools = info["Compilers"]
@@ -100,7 +108,7 @@ for key in ('blas', 'lapack'):
 """
     expected = "\n".join((
         *([f"{compiler} pcc {command}"] * 2),
-        f'cython {values["CYTHON_COMP_VERSION"]} {report["cython"]["tool"]}',
+        f'cython {values["CYTHON_COMP_VERSION"]} {cython}',
         f"{PYTHON_TARGET_VERSION} {python}",
         values["BLAS_NAME"] or "none", values["LAPACK_NAME"] or "none",
     ))

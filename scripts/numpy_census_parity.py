@@ -296,6 +296,8 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256, plan):
             source = generated[key]
             used.add(key)
             defines.append("-DPy_LIMITED_API=" + report["cython"]["limited_api"])
+        if unit["language"] == "C++" and "public_values_sha256" in report.get("build_info", {}):
+            defines.append(info.assertion_define(source_root))
         _require(source == Path(row["source"]) and row["status"] == "object"
                  and row["implicit"] == [] and not row["error"]
                  and row["language"] == unit["language"] and row["group"] == unit["group"],
@@ -363,11 +365,17 @@ def verify_linked_images(site, rows, extensions, native, runtime, artifacts):
 
 
 def _build_information(folder, source, report, artifacts):
-    values, expected = info.configuration(folder, source, report)
     record = report.get("build_info")
-    _require(record == dict(template_sha256=info.TEMPLATE_SHA256,
-                            renderer_sha256=report["cpu_renderer"]["renderer_sha256"],
-                            values_sha256=meson.sha(values), output_sha256=meson.sha(expected)),
+    publishing = bool(record and "public_values_sha256" in record)
+    values, expected = info.configuration(folder, source, report, publishing=publishing)
+    evidence = dict(template_sha256=info.TEMPLATE_SHA256,
+                    renderer_sha256=report["cpu_renderer"]["renderer_sha256"],
+                    values_sha256=meson.sha(values))
+    if publishing:
+        public, expected, driver_sha = info.public_configuration(source, values, report)
+        evidence.update(public_values_sha256=meson.sha(public), driver_sha256=driver_sha)
+        _verified(folder / "cpu-renderer/public-build-info.json", evidence["public_values_sha256"], artifacts)
+    _require(record == dict(evidence, output_sha256=meson.sha(expected)),
              "NumPy build information differs from its toolchain")
     _verified(folder / "cpu-renderer/build-info.json", record["values_sha256"], artifacts)
     path = folder / "generated" / info.PRODUCT

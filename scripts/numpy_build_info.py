@@ -20,6 +20,13 @@ TEMPLATE_SHA256 = "f65c094d7bcc963a738090a914cc5bd7827db5bacb82de76c34c8fc2957c2
 FIELDS = re.compile(r"@([A-Z_]+)@")
 
 
+def assertion_define(source):
+    """The verified package root, as a C++ string literal for assert.h."""
+    if not source.is_absolute() or source.resolve(strict=True) != source:
+        raise ValueError("expected the original absolute NumPy source directory")
+    return "-D__PCC_ASSERT_SOURCE_ROOT=" + json.dumps(str(source), ensure_ascii=False)
+
+
 def _cython_version(folder, replay):
     versions = set()
     for row in replay["outputs"]:
@@ -40,7 +47,7 @@ def _cython_version(folder, replay):
     return versions.pop()
 
 
-def _driver(folder, report):
+def _driver(folder, report, assertion_root=None):
     """Obtain the producer's Python executable from its commands, never the verifier's."""
     compiler = report["compiler"]
     driver = [compiler["path"]] if compiler else None
@@ -57,6 +64,10 @@ def _driver(folder, report):
             driver = args[:3]
         if args[:len(driver)] != driver:
             raise ValueError("mixed NumPy compiler commands")
+        if assertion_root is not None and row.get("language") == "C++":
+            flags = [arg for arg in args if arg.startswith("--cpp-arg=-D__PCC_ASSERT_SOURCE_ROOT")]
+            if flags != ["--cpp-arg=" + assertion_define(assertion_root)]:
+                raise ValueError("wrong NumPy assertion source root")
     if not driver or not Path(driver[0]).is_absolute():
         raise ValueError("expected an absolute NumPy compiler path")
     return driver
@@ -82,17 +93,26 @@ def _accelerate_imports(folder, name, row):
     return imports
 
 
-def configuration(folder, source, report):
+def _template(source):
     template = source / TEMPLATE
-    if template.resolve() != template or digest(template) != TEMPLATE_SHA256:
+    data = template.read_bytes()
+    if template.resolve() != template or meson.sha(data) != TEMPLATE_SHA256:
         raise ValueError("NumPy build information template differs from the pinned source")
+    return data.decode("utf-8")
+
+
+def configuration(folder, source, report, *, publishing=False):
+    """The producer's full private parameters, also used to verify old builds."""
+    text = _template(source)
     if report["target"] != "arm64-apple-darwin" or not report["links"]:
         raise ValueError("expected a native Darwin arm64 link")
-    text = template.read_text()
     # Unknown optional fields are removed by NumPy's own _cleanup. In
     # particular, a compiler digest does not identify a release version.
     values = dict.fromkeys(FIELDS.findall(text), "")
-    driver = _driver(folder, report)
+    assertion_root = None
+    if publishing and report.get("cython"):
+        assertion_root = Path(report.get("source_configuration", {}).get("source", source))
+    driver = _driver(folder, report, assertion_root)
     owner = "pcc1" if report["compiler"] else "pcc0"
     for lang in ("C", "CPP"):
         values[lang + "_COMP"] = owner
@@ -117,6 +137,10 @@ def configuration(folder, source, report):
             values.update(LAPACK_NAME="accelerate", LAPACK_FOUND="True", LAPACK_TYPE_NAME="system")
         if any(symbol.startswith("_cblas_") for symbol in imports):
             values.update(BLAS_NAME="accelerate", BLAS_FOUND="True", BLAS_TYPE_NAME="system")
+    return _substitute(text, values)
+
+
+def _substitute(text, values):
     ordered = json.dumps(values, sort_keys=True).encode()
     # The stock template inserts paths into raw strings. Check every
     # substitution before a Python file can enter the application tree.
@@ -127,26 +151,59 @@ def configuration(folder, source, report):
     return ordered, expected
 
 
+def public_configuration(source, private, report):
+    """Derive Meson's public substitutions only from verified producer commands."""
+    values = json.loads(private)
+    compiler = report["compiler"]
+    driver = Path(values["PYTHON_PATH"])
+    if not driver.is_absolute() or not driver.is_file():
+        raise ValueError("missing NumPy build interpreter")
+    driver_sha = digest(driver)
+    if compiler and (str(driver) != compiler["path"] or driver_sha != compiler["sha256"]):
+        raise ValueError("wrong NumPy compiler identity")
+    arguments = "" if compiler else ", -m, pcc"
+    for lang in ("C", "CPP"):
+        key = lang + "_COMP_CMD_ARRAY"
+        if values[key] != str(driver) + arguments:
+            raise ValueError("wrong NumPy compiler command")
+        values[key] = driver.name + arguments
+    values["PYTHON_PATH"] = driver.name
+    if report.get("cython"):
+        replay = report["cython"]
+        tool = Path(replay["tool"])
+        if (not tool.is_absolute() or not tool.is_file() or digest(tool) != replay["sha256"]
+                or values["CYTHON_COMP_CMD_ARRAY"] != str(tool)):
+            raise ValueError("wrong NumPy Cython identity")
+        values["CYTHON_COMP_CMD_ARRAY"] = tool.name
+    public, expected = _substitute(_template(source), values)
+    return public, expected, driver_sha
+
+
 def render(folder, source, report):
     """Reuse the same verified Meson executable that wrote the CPU header."""
     work = folder / "cpu-renderer"
     binary = work / "render"
     proof = report["cpu_renderer"]
-    values, expected = configuration(folder, source, report)
+    private, _ = configuration(folder, source, report, publishing=True)
+    values, expected, driver_sha = public_configuration(source, private, report)
     output = folder / "generated" / PRODUCT
-    params = work / "build-info.json"
+    evidence = work / "build-info.json"
+    params = work / "public-build-info.json"
     if output.exists() or output.is_symlink():
         raise ValueError("pre-existing NumPy build information")
     if binary.resolve() != binary or digest(binary) != proof["renderer_sha256"]:
         raise ValueError("Meson renderer changed before rendering NumPy build information")
+    with evidence.open("xb") as stream:
+        stream.write(private)
     with params.open("xb") as stream:
         stream.write(values)
     env = native_environment(dict(HOME=str(work), TMPDIR=str(work)), work)
     meson._run([str(binary), str(source / meson.MESON_ROOT), str(source / TEMPLATE),
                 str(output), str(params)], work, env, "build-info", 60)
     if (digest(binary) != proof["renderer_sha256"] or digest(source / TEMPLATE) != TEMPLATE_SHA256
-            or params.read_bytes() != values or output.resolve() != output
+            or evidence.read_bytes() != private or params.read_bytes() != values or output.resolve() != output
             or output.stat().st_nlink != 1 or output.read_bytes() != expected):
         raise ValueError("changed or incorrect NumPy build information")
     return dict(template_sha256=TEMPLATE_SHA256, renderer_sha256=proof["renderer_sha256"],
-                values_sha256=meson.sha(values), output_sha256=meson.sha(expected))
+                values_sha256=meson.sha(private), public_values_sha256=meson.sha(values),
+                driver_sha256=driver_sha, output_sha256=meson.sha(expected))

@@ -2,8 +2,9 @@
 
 The host prepares a private wheel from this census's products. Installation
 uses the same compiler's ordinary offline pip command, including for pcc1.
-With --wheel-dir, keep the verified archive or reproduce it from the same
-inputs and an existing installation. Existing wheel files are never replaced.
+With --wheel-dir, keep the verified public archive or reproduce it from the
+same inputs and an existing installation. Legacy private builds can be
+verified locally. Existing wheel files are never replaced.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ import zipfile
 from pcc.driver.python_target import PYTHON_TARGET_VERSION_INFO
 from pcc.package.metadata import current_platform_tag, pcc_native_wheel_tag
 from pcc.package.schema import (
-    pcc_native_extension_suffix, pcc_native_wheel_tag as native_tag, wheel_tags,
+    NATIVE_EXTENSION_SUFFIXES, pcc_native_extension_suffix, pcc_native_wheel_tag as native_tag, wheel_tags,
 )
 from pcc.package.wheel_payload import installed_payloads_live
 from scripts import numpy_api_targets as api, numpy_cython_inputs as cython
@@ -205,7 +206,7 @@ def _check_site(site, receipt, *, wheel_name=WHEEL_NAME):
     if (Path(manifest["source_path"]).name != wheel_name
             or manifest["wheel_tags"] != wheel_tags(wheel_name)):
         raise ValueError("NumPy installation used a different wheel")
-    if (not installed_payloads_live(manifest, "numpy", receipt["wheel_sha256"], "pcc-native")
+    if (not installed_payloads_live(manifest, "numpy", receipt["wheel_sha256"], "pcc-native", str(site / "numpy"))
             or manifest["installed_path"] != str(site / "numpy")
             or manifest["pcc_native_wheel_tag"] != pcc_native_wheel_tag()
             or manifest["links_libpython"] is not False
@@ -253,7 +254,20 @@ def _install(wheel, site, driver):
                          f"{process.stdout[-2000:]} {process.stderr[-2000:]}")
 
 
-def _export_wheel(wheel, directory, expected):
+def _check_public_paths(wheel, roots):
+    """A recorded source path must not survive in the archive or an assertion."""
+    prefixes = [os.fsencode(root) + b"/" for root in roots if root.parent != root]
+    with zipfile.ZipFile(wheel) as archive:
+        for member in archive.infolist():
+            data = archive.read(member)
+            if any(prefix in data for prefix in prefixes):
+                raise ValueError(f"private build path in NumPy wheel: {member.filename}")
+            if member.filename == info.PRODUCT or member.filename.endswith(NATIVE_EXTENSION_SUFFIXES):
+                if any(prefix in data for prefix in (b"/Users/", b"/home/", b"/private/var/folders/")):
+                    raise ValueError(f"private build path in NumPy wheel: {member.filename}")
+
+
+def _export_wheel(wheel, directory, expected, *, roots=()):
     """Publish a complete, verified copy without clobbering an existing file."""
     if wheel.name != WHEEL_NAME or wheel.resolve() != wheel or wheel.stat().st_nlink != 1:
         raise ValueError("unexpected NumPy wheel path")
@@ -265,6 +279,7 @@ def _export_wheel(wheel, directory, expected):
         staged.flush()
         if digest(staged.name) != expected:
             raise ValueError("NumPy wheel changed after packaging")
+        _check_public_paths(staged.name, roots)
         os.link(staged.name, directory / WHEEL_NAME, follow_symlinks=False)
 
 
@@ -282,6 +297,8 @@ def install_site(folder, *, wheel_dir=None):
     report = json.loads(raw)
     source = Path(report["source_configuration"]["source"])
     if wheel_dir is not None:
+        if "public_values_sha256" not in report.get("build_info", {}):
+            raise ValueError("private NumPy build information requires a fresh build before export")
         if wheel_dir.is_symlink():
             raise ValueError("linked NumPy wheel directory")
         wheel_dir = wheel_dir.resolve()
@@ -319,7 +336,8 @@ def install_site(folder, *, wheel_dir=None):
             with marker.open("x") as stream:
                 json.dump(receipt, stream, indent=2)
         if wheel_dir is not None:
-            _export_wheel(wheel, wheel_dir, receipt["wheel_sha256"])
+            _export_wheel(wheel, wheel_dir, receipt["wheel_sha256"],
+                          roots=(source, folder, Path.home(), Path(__file__).resolve().parents[1]))
     return site
 
 

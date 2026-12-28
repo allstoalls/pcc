@@ -632,6 +632,12 @@ def main(argv=None):
                 unit["defines"].append("-DPy_LIMITED_API=" + options.cython_limited_api)
     if fresh:
         platform_headers.check_consumers(source, generated, units, python_includes)
+        # Only the full, source-verified package build uses relocatable
+        # assertion diagnostics. Keep the ordinary compile inventory intact.
+        from scripts.numpy_build_info import assertion_define
+
+        units = [dict(unit, defines=[*unit["defines"], assertion_define(source)])
+                 if unit["language"] == "C++" else unit for unit in units]
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))

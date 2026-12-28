@@ -1,6 +1,7 @@
 """Check the sdist payload independently of the Darwin compile and loader gates."""
 import json
 from pathlib import Path
+import shutil
 import sys
 import zipfile
 
@@ -8,6 +9,43 @@ import pytest
 
 from scripts import numpy_install_site as install
 from tests.integration.numpy_native_import import _configured_sources
+
+
+@pytest.mark.parametrize("member", [install.info.PRODUCT, "numpy/_core/array.so"])
+def test_private_build_paths_prevent_export_without_changing_the_original(tmp_path, member):
+    wheel = tmp_path / install.WHEEL_NAME
+    private = tmp_path / "producer"
+    with zipfile.ZipFile(wheel, "x") as archive:
+        archive.writestr(member, bytes(private) + b"/numpy/src/header.hpp:7: failed")
+    before = install.digest(wheel)
+    target = tmp_path / "release"
+    with pytest.raises(ValueError, match="private build path"):
+        install._export_wheel(wheel, target, before, roots=(private,))
+    assert not list(target.iterdir()) and install.digest(wheel) == before
+
+
+def test_numpy_receipt_must_belong_to_the_selected_site(tmp_path, monkeypatch):
+    from pcc.driver.cli_bootstrap import _native_install_manifest_json
+
+    source = tmp_path / "__init__.py"
+    source.write_text("number = 1\n")
+    metadata = tmp_path / "METADATA"
+    metadata.write_text("Metadata-Version: 2.2\nName: numpy\nVersion: 2.4.4\n")
+    sources = {"numpy/__init__.py": source, install.METADATA + "/METADATA": metadata}
+    hashes = {name: install.digest(path) for name, path in sources.items()}
+    monkeypatch.setattr(install, "_SOURCE_SHA256", install.inventory_digest(hashes))
+    wheel = tmp_path / f"{install.DIST}-{install.pcc_native_wheel_tag()}.whl"
+    payload = install._write_wheel(wheel, sources, {})
+    site = tmp_path / "installed"
+    manifest = json.loads(_native_install_manifest_json(
+        str(wheel), str(site), str(tmp_path / "cache"), [], "pcc-native"))
+    assert manifest["install_success"]
+    receipt = dict(payload_sha256=payload, wheel_sha256=install.digest(wheel))
+    install._check_site(site, receipt, wheel_name=wheel.name)
+    moved = tmp_path / "moved"
+    shutil.copytree(site, moved)
+    with pytest.raises(ValueError, match="wrong native NumPy installation"):
+        install._check_site(moved, receipt, wheel_name=wheel.name)
 
 
 def test_accelerate_wheel_filename_and_metadata_require_macos_14(tmp_path, monkeypatch):
