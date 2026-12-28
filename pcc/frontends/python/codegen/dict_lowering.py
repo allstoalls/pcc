@@ -587,10 +587,15 @@ class DictLoweringMixin:
             return phi
         if name == "pop" and len(expr.args) == 1:
             key = _dict_method_box(self, expr.args[0])
-            return self._call_releasing_operands(
+            result = self._call_releasing_operands(
                 "py_dict_pop", [recv, key], receiver + ((key, expr.args[0]),),
                 expr.span, "dict.pop",
             )
+            # The removed entry transfers its object even when inference
+            # gives the call a scalar type. Only the successful one-argument
+            # operation has this contract with no default to borrow.
+            self._note_owned_object_value(result)
+            return result
         if name == "pop" and len(expr.args) == 2:
             k_obj = _dict_method_box(self, expr.args[0])
             default_obj = _dict_method_box(self, expr.args[1])

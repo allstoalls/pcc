@@ -70,6 +70,18 @@ def test_dict_pop_without_default_uses_native_keyerror_runtime():
     assert "cpy.fn.pop" not in body, body
 
 
+def test_typed_pop_transfers_its_box_to_a_method_argument():
+    """The dictionary owns an object even when its value type is int."""
+    program = textwrap.dedent("""
+        def take(target, words: dict[int, int], key: int):
+            target.word(key, words.pop(key))
+    """)
+    body = _function_body(_compile_to_ll(program, "typed_pop_argument", mode="on"), "take")
+    assert body is not None
+    assert "@py_dict_pop" in body
+    assert "@py_cpy" not in body
+
+
 def test_dict_pop_without_default_raises_keyerror(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
