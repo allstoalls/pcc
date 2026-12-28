@@ -62,7 +62,8 @@ _HELPERS = {
     import sys
     try:
         fd = stream.fileno()
-    except BaseException:
+    except:
+        # input() discards every exception from fileno(), even a signal.
         return False
     # Like itertools._ssize, get the index without pulling in operator.
     # A failed fileno() selects ordinary streams. A bad return is an error.
@@ -254,7 +255,8 @@ _SOURCES = {
     # edits the line on a terminal.
     "input": (("positional", "input_fd"), "def " + BUILTIN_VALUE_PREFIX + r'''input(*args, **kwargs):
     import sys
-    __pcc_builtin_positional("input", args, kwargs, 0, 1)
+    if kwargs or len(args) > 1:
+        __pcc_builtin_positional("input", args, kwargs, 0, 1)
     try:
         source = sys.stdin
     except AttributeError:

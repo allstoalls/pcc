@@ -75,9 +75,26 @@ _STRING_IO_LINES = r'''
 import io
 
 class Width:
+    def __getattribute__(self, name):
+        if name == "__index__":
+            raise AssertionError("sizes use the type slot")
+        return object.__getattribute__(self, name)
+
     def __index__(self):
         print("width")
         return 2
+
+class Huge:
+    def __index__(self):
+        return 1 << 64
+
+class NoIndex:
+    def __getattr__(self, name):
+        raise AssertionError("no instance lookup for sizes")
+
+class Size(int):
+    def __eq__(self, other):
+        raise AssertionError("sizes use the integer payload")
 
 class Text(str):
     def __len__(self):
@@ -97,14 +114,16 @@ for newline in ("\n", None, "", "\r", "\r\n"):
     print(stream.write("z"), repr(stream.getvalue()))
 
 for source in (io.StringIO("tail"), io.BytesIO(b"tail")):
-    for size in (1 << 64, -(1 << 64), "bad"):
+    for size in (1 << 64, -(1 << 64), "bad", NoIndex(), Huge()):
         try:
             source.read(size)
         except (TypeError, OverflowError) as error:
-            print(type(error).__name__, source.tell())
+            print(type(error).__name__, str(error), source.tell())
         else:
             raise AssertionError("invalid read size")
     print(source.read(Width()), source.read(None))
+    source.seek(0)
+    print(source.readline(Size(-1)))
 '''
 
 

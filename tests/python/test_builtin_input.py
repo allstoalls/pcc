@@ -49,6 +49,8 @@ class Source:
         events.append("fileno")
         if problem == "bad-fd":
             return "not an fd"
+        if problem == "silent":
+            raise KeyboardInterrupt
         raise OSError("not a terminal")
 
     def readline(self):
@@ -102,7 +104,7 @@ def check(reader):
     sys.stdout = Destination()
     sys.stderr = None if problem == "missing" else ErrorStream()
     try:
-        result = reader(Prompt())
+        result = reader() if problem == "silent" else reader(Prompt())
         return result, result is line, list(events)
     except Exception as exc:
         return type(exc).__name__, str(exc), list(events)
@@ -111,7 +113,7 @@ def check(reader):
 
 
 responses = []
-for line, problem in [("a\r\n", ""), (Text("plain"), ""), (Text("str\n"), ""), (b"b\n", ""),
+for line, problem in [("a\r\n", ""), ("b\n", "silent"), (Text("plain"), ""), (Text("str\n"), ""), (b"b\n", ""),
                       (b"", ""), (12, ""), ("", "missing"), ("", "write"), ("", "prompt"), ("", "bad-fd")]:
     responses.append(check(input))
 '''

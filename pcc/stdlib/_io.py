@@ -60,22 +60,28 @@ However, please consider using encoding="utf-8" for new APIs."""
 
 
 # value.__index__(), or CPython's TypeError.
+_has_index = extern("py_obj_has_index", (c_obj,), c_int64)
 _as_index = extern("py_obj_index", (c_obj,), c_obj)
 _MOST = (1 << 63) - 1
 _LEAST = -_MOST - 1
 
 
-def _index(value):
+def _index(value) -> int:
     """An optional size argument, -1 for None."""
     if value is None:
         return -1
-    if type(value) is not int:
-        if not hasattr(value, "__index__"):
+    if type(value) is int:
+        # The default for read() and readline() already fits Py_ssize_t.
+        if value == -1:
+            return -1
+        number = value
+    else:
+        if not _has_index(value) and not issubclass(type(value), int):
             raise TypeError("argument should be integer or None, not '" + type(value).__name__ + "'")
-        value = _as_index(value)
-    if value > _MOST or value < _LEAST:
-        raise OverflowError("cannot fit 'int' into an index-sized integer")
-    return value
+        number = _as_index(value)
+    if number > _MOST or number < _LEAST:
+        raise OverflowError("cannot fit '" + type(value).__name__ + "' into an index-sized integer")
+    return number
 
 
 def _as_size(value):
@@ -1430,7 +1436,7 @@ def _check_newline(newline):
         raise ValueError("illegal newline value: " + newline)
 
 
-def _line_end(newline, text: str, start: int, stop: int):
+def _line_end(newline, text: str, start: int, stop: int) -> int:
     """The end of the line that begins at ``start``, or -1."""
     if newline is None or (type(newline) is str and newline == "\n"):
         found = text.find("\n", start, stop)
@@ -2231,11 +2237,13 @@ is reached. Return an empty string at EOF."""
         self._pos = end
         return self._joined()[start:end]
 
-    def _next_line(self, size):
+    def _next_line(self, size: int):
         start = self._pos
-        if start >= self._length:
+        stop = self._length
+        if start >= stop:
             return ""
-        stop = self._length if size < 0 or size > self._length - start else start + size
+        if size >= 0 and size < stop - start:
+            stop = start + size
         text = self._joined() if self._pieces else self._text
         end = _line_end(self._newline, text, start, stop)
         if end < 0:
