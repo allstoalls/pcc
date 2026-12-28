@@ -475,7 +475,7 @@ def test_native_find_gate_selection_identity_and_fail_closed_receipts(tmp_path, 
         assert prior >= 0 and prior < step.start()
         assert "continue-on-error" not in body
     assert re.search(r"(?s)  other-platform-native-wheel:.*?timeout-minutes: 360", workflow)
-    assert re.search(r"(?s)  pcc1-package-parity:.*?timeout-minutes: 200", workflow)
+    assert re.search(r"(?s)  pcc1-package-parity:.*?timeout-minutes: 350", workflow)
 
 
 # Header-only fixtures below are never runnable native acceptance evidence.

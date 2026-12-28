@@ -173,7 +173,7 @@ def test_limits_are_not_widened_and_partial_evidence_is_retained():
     assert "Preserve all partial campaign receipts and failure evidence\n        if: always()" in job
     assert "stage2_le_stage1': 'UNPROVEN" in job
     original = workflow_job("pcc1-package-parity")
-    assert "timeout-minutes: 200" in original
+    assert "timeout-minutes: 350" in original
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in original
     assert 'PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES: "4294967296"' in original
     assert 'PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES: "2147483648"' in original
@@ -248,7 +248,7 @@ def marker_fixture():
                   for node in selection for phase in ("setup", "call", "teardown"))
     events.append(dict(event="finish", exitstatus=0))
     artifact.rows["pytest/live.jsonl"] = b"\n".join(json.dumps(row).encode() for row in events)
-    artifact.put("pytest/result.json", dict(status="COMPLETE", returncode=0, timeout_s=gate.INTEGRATION_SECONDS,
+    artifact.put("pytest/result.json", dict(status="COMPLETE", returncode=0, timeout_s=gate.BOOTSTRAP_SECONDS,
                  max_tree_rss_bytes=3 * 1024**3, peak_tree_rss_bytes=1024, post_exit_cleanup_pids=[],
                  darwin_preflight_reserve_bytes=536870912,
                  memory_budget_selection=dict(selection_kind="automatic", default_ceiling_bytes=4294967296,
@@ -256,7 +256,7 @@ def marker_fixture():
                  max_tree_rss_bytes=3 * 1024**3)))
     source = dict(commit="a" * 40, clean_commit=True, source_sha256="d" * 64)
     artifact.put("receipt.json", dict(status="PASS", platform="macos-arm64", marker="integration", partition="bootstrap",
-                 producer=gate.lease(arm()), source=source, bundle=dict(source=source, producer=gate.lease(arm())), timeout_s=gate.INTEGRATION_SECONDS,
+                 producer=gate.lease(arm()), source=source, bundle=dict(source=source, producer=gate.lease(arm())), timeout_s=gate.BOOTSTRAP_SECONDS,
                  guard_result_sha256=hashlib.sha256(artifact.bytes("pytest/result.json")).hexdigest()))
     return artifact
 
@@ -301,6 +301,20 @@ def test_numbered_marker_receipt_requires_exact_extended_time_budget(marker, par
         set_time(value)
         with pytest.raises(ValueError, match="marker time envelope"):
             validate()
+
+
+@pytest.mark.parametrize("seconds", [3600, 8999, 9001])
+def test_bootstrap_owner_rejects_noncurrent_deadline(seconds):
+    artifact = marker_fixture()
+    guard = artifact.json("pytest/result.json")
+    guard["timeout_s"] = seconds
+    artifact.put("pytest/result.json", guard)
+    receipt = artifact.json("receipt.json")
+    receipt.update(timeout_s=seconds,
+                   guard_result_sha256=hashlib.sha256(artifact.bytes("pytest/result.json")).hexdigest())
+    artifact.put("receipt.json", receipt)
+    with pytest.raises(ValueError, match="marker time envelope"):
+        validate_marker(artifact)
 
 
 def test_actual_single_bootstrap_owner_phase_proof_is_required():
@@ -446,7 +460,8 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert "90" in source
     markers = (ROOT / "scripts/ci_pytest_markers.py").read_text()
     assert 'TIMEOUTS = {"not integration": ORDINARY_SHARD_SECONDS, "integration": INTEGRATION_SECONDS}' in markers
-    from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS, ORDINARY_SHARD_SECONDS, INTEGRATION_SHARD_SECONDS
+    from scripts.ci_bootstrap_partition import BOOTSTRAP_SECONDS, INTEGRATION_SECONDS, ORDINARY_SHARD_SECONDS, INTEGRATION_SHARD_SECONDS
+    assert gate.BOOTSTRAP_SECONDS == BOOTSTRAP_SECONDS == 9000
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
     assert gate.ORDINARY_SHARD_SECONDS == ORDINARY_SHARD_SECONDS == 5400
     assert gate.INTEGRATION_SHARD_SECONDS == INTEGRATION_SHARD_SECONDS == 7200

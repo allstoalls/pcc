@@ -1230,8 +1230,8 @@ def _bootstrap_native_stage_timeout(environment):
     # cutoff for its native stages; preserve local test defaults and leave
     # the outer guard and memory cap unchanged.
     if environment is not None and environment.get("PCC_MARKER_PARTITION") == "bootstrap":
-        from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
-        return INTEGRATION_SECONDS - 60
+        from scripts.ci_bootstrap_partition import BOOTSTRAP_SECONDS
+        return BOOTSTRAP_SECONDS - 60
     return _BOOTSTRAP_STAGE_TIMEOUT_S
 
 
@@ -1550,13 +1550,13 @@ def test_bootstrap_stage_sampler_enforces_eight_gib_and_600_seconds(tmp_path):
 
 
 def test_bootstrap_ci_owner_uses_existing_integration_envelope(tmp_path):
-    from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
+    from scripts.ci_bootstrap_partition import BOOTSTRAP_SECONDS
     environment = {"PCC_MARKER_PARTITION": "bootstrap"}
     command, _, _ = _bootstrap_stage_sampler_command(
         ["/bin/echo", "stage"], profile_dir=tmp_path, stage=2,
         environment=environment,
     )
-    assert int(command[command.index("--timeout") + 1]) + 60 == INTEGRATION_SECONDS
+    assert int(command[command.index("--timeout") + 1]) + 60 == BOOTSTRAP_SECONDS
     assert command[command.index("--max-tree-rss-bytes") + 1] == str(8 * 1024**3)
     assert _bootstrap_native_stage_timeout({"PCC_MARKER_PARTITION": "remainder"}) == 600
 

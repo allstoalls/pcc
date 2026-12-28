@@ -2176,9 +2176,9 @@ jobs:
     if: ${{ (needs.validation-plan.outputs.legacy == 'true' || needs.validation-plan.outputs.source_platform_native == 'true') && (!inputs.full_chain || inputs.pytest_selection == 'not integration') }}
     name: macOS arm64 native pcc1 and installed wheel
     runs-on: macos-15
-    # 20 min runtime + up to 120 min Stage1 + the existing 60 min allowance
-    # for setup, native checks, wheel and receipts. Hosted jobs stay below 6 h.
-    timeout-minutes: 200
+    # 20 min runtime + up to 120 min Stage1 + 150 min shared bootstrap owner
+    # + 60 min setup, native checks, wheel and receipts. Stay below 6 h.
+    timeout-minutes: 350
     env:
       PCC_REQUIRE_CURRENT_PCC1: "1"
       PCC_BOOTSTRAP_OUT_DIR: "${{ github.workspace }}/build/bootstrap"

@@ -245,7 +245,7 @@ def test_default_command_retains_project_xdist(tmp_path):
     facts_tree = ast.parse((ROOT / gate.REGALLOC_FACTS_TEST).read_text())
     facts_nodes = [node for node in facts_tree.body
                    if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
-    expected_facts = [('test_random_small_cfg_matches_frozen_facts', 4), ('test_named_cfg_contracts', 8), ('test_minus_one_retains_whole_old_stamp_history', 3), ('test_custom_protocols_keep_original_calls', 10), ('test_accessor_errors_and_swallowed_terminator_indexerror', 6), ('test_counted_walk_and_cache_bound', 6), ('test_home_summary_random_canonical_cfg_matches_frozen_facts', 4), ('test_home_summary_adversarial_cfg_and_order', 6), ('test_home_summary_exact_work_and_reusable_scratch_bounds', 6), ('test_home_summary_negative_values_keep_original_stamp_path', 2), ('test_home_summary_custom_extra_hash_cannot_change_first_error', 1), ('test_home_summary_installed_observer_retains_established_walks', 4), ('test_home_summary_partial_scc_failure_releases_scratch_and_preserves_error', 1), ('test_home_summary_preimage_is_exact_and_rejects_drift', 4), ('test_home_summary_deep_chain_uses_iterative_bounded_scratch', 1), ('test_home_summary_canonical_custom_seed_keeps_original_calls', 1)]
+    expected_facts = [('test_random_small_cfg_matches_frozen_facts', 4), ('test_named_cfg_contracts', 8), ('test_minus_one_retains_whole_old_stamp_history', 3), ('test_custom_protocols_keep_original_calls', 10), ('test_accessor_errors_and_swallowed_terminator_indexerror', 6), ('test_counted_walk_and_cache_bound', 6), ('test_home_summary_random_canonical_cfg_matches_frozen_facts', 4), ('test_home_summary_adversarial_cfg_and_order', 6), ('test_home_summary_exact_work_and_reusable_scratch_bounds', 6), ('test_home_summary_negative_values_keep_original_stamp_path', 2), ('test_home_summary_custom_extra_hash_cannot_change_first_error', 1), ('test_home_summary_installed_observer_retains_established_walks', 4), ('test_home_summary_partial_scc_failure_releases_scratch_and_preserves_error', 1), ('test_home_summary_preimage_is_exact_and_rejects_drift', 5), ('test_home_summary_deep_chain_uses_iterative_bounded_scratch', 1), ('test_home_summary_canonical_custom_seed_keeps_original_calls', 1)]
     actual_facts = []
     for node in facts_nodes:
         cases = 1
@@ -255,6 +255,10 @@ def test_default_command_retains_project_xdist(tmp_path):
             cases *= len(mark.args[1].elts)
         actual_facts.append((node.name, cases))
     assert actual_facts == expected_facts
+    preimage = next(node for node in facts_nodes
+                    if node.name == "test_home_summary_preimage_is_exact_and_rejects_drift")
+    assert ast.literal_eval(preimage.decorator_list[0].args[1]) == (
+        "none", "old-memo", "new-boundary", "collection", "annotation")
     timing_nodes = [node for node in ast.parse((ROOT / gate.HOME_SUMMARY_CI_TEST).read_text()).body
                     if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
     assert [node.name for node in timing_nodes] == ["test_home_summary_ci_same_input_abba"]
@@ -1918,7 +1922,7 @@ def assert_workflow_job_budgets(text):
         "worker-prior-preflight": 190,
         "windows-rss-publication": 10,
         "other-platform-native-wheel": 360,
-        "pcc1-package-parity": 200,
+        "pcc1-package-parity": 350,
         "pytest-markers": 150,  # 120-minute integration shard plus 30 minutes for setup/upload.
         "pytest-coverage": 15,
         "pytest-stage1-prerequisites": 5,
@@ -2093,7 +2097,7 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
         "pcc/runtime/py/freestanding_windows_directory.py",
         "pcc/frontends/python/pipeline_import_scan.py",
     )
-    assert "timeout-minutes: 360" in other and "timeout-minutes: 200" in mac
+    assert "timeout-minutes: 360" in other and "timeout-minutes: 350" in mac
     assert len(workflow_native_platforms(other, legacy=True)) == 3
     assert len(workflow_native_platforms(other, legacy=False)) == 1
     assert "uv sync --frozen --dev\n" in other
@@ -2457,7 +2461,8 @@ def test_stage1_extension_preserves_other_job_budgets_and_hosted_ceiling():
             with pytest.raises(AssertionError):
                 assert_workflow_job_budgets(text.replace(body, changed, 1))
     # Preserve the previous 60-minute allowance outside runtime and Stage1.
-    assert 200 * 60 - 1200 - gate.STAGE1_TIMEOUT_S == 60 * 60
+    from scripts.ci_bootstrap_partition import BOOTSTRAP_SECONDS
+    assert 350 * 60 - 1200 - gate.STAGE1_TIMEOUT_S - BOOTSTRAP_SECONDS == 60 * 60
     preflight = workflow_job(text, "worker-prior-preflight")
     assert preflight.count("--strict-closure-timeout 6000") == 1
 

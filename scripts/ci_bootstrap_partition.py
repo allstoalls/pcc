@@ -1,7 +1,7 @@
 """Who runs which integration test; no compiler execution.
 
 Two groups of tests have a job of their own. The bootstrap owner builds Stage2
-and Stage3 and has the whole INTEGRATION_SECONDS limit for them. The pressure
+and Stage3 and has the whole BOOTSTRAP_SECONDS limit for them. The pressure
 owner builds a second runtime archive. Every other integration test is in the
 remainder, which parallel jobs divide by file (ci_pytest_shards.py).
 """
@@ -18,17 +18,22 @@ PRESSURE_NODES = tuple(
 )
 OWNERS = {"bootstrap": BOOTSTRAP_NODES, "pressure": PRESSURE_NODES}
 PARTITIONS = ("all", *OWNERS, "remainder")
-# The dedicated bootstrap/pressure owners keep their original strict envelope.
+# Bootstrap qualification is not a speed gate. Both native stages and smoke
+# checks need a shared bounded envelope; #60 x64 alone spent 3543 s in Stage2.
+# Keep the independent performance target and other partition limits unchanged.
+BOOTSTRAP_SECONDS = 9000
 INTEGRATION_SECONDS = 3600
 ORDINARY_SHARD_SECONDS = 5400
 INTEGRATION_SHARD_SECONDS = 7200
 
 
 def marker_timeout(marker, partition="all"):
-    """Allow more time for complete numbered shards, not dedicated owners."""
+    """Return the exact bounded deadline for each independent partition."""
     if marker == "not integration" and partition == "all":
         return ORDINARY_SHARD_SECONDS
     if marker == "integration" and partition in PARTITIONS:
+        if partition == "bootstrap":
+            return BOOTSTRAP_SECONDS
         return INTEGRATION_SHARD_SECONDS if partition == "remainder" else INTEGRATION_SECONDS
     raise ValueError("invalid marker partition")
 

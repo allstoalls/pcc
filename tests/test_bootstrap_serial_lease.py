@@ -65,7 +65,7 @@ def _assert_nonmac_dispatch():
         shared = next(node for node in ast.walk(branch) if isinstance(node, ast.Call)
                       and isinstance(node.func, ast.Name) and node.func.id == "run_from_shared")
         assert {item.arg: ast.unparse(item.value) for item in shared.keywords}["timeout"] == (
-            "INTEGRATION_SECONDS")
+            "BOOTSTRAP_SECONDS")
         assert isinstance(branch.body[-1], ast.Return)
         assert any(isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                    and isinstance(node.value.func, ast.Name)

@@ -59,7 +59,7 @@ def test_every_integration_job_has_its_owned_watchdog_caps(tmp_path, platform):
     commands = {name: gate.watchdog_command(tmp_path, "integration", platform, partition=name)
                 for name in ("bootstrap", "pressure", "remainder")}
     for name, cmd in commands.items():
-        assert cmd[cmd.index("--timeout") + 1] == ("7200" if name == "remainder" else "3600")
+        assert cmd[cmd.index("--timeout") + 1] == {"bootstrap": "9000", "pressure": "3600", "remainder": "7200"}[name]
         assert cmd[cmd.index("--") + 1:] == gate.execution_command(tmp_path, "integration", name, platform)
         # Only a shard of many tests has a width of its own; the owners of single tests keep the default.
         assert ("-n" in cmd) == (platform in gate.WORKERS and name == "remainder")
@@ -157,7 +157,7 @@ def test_workflow_keeps_local_owner_exclusive_and_old_postcheck_prerequisites():
     assert "!inputs.full_chain && inputs.pytest_selection != 'not integration'" in nonmac
     assert "(inputs.full_chain || inputs.pytest_selection != 'not integration')" in mac
     assert "cancel-in-progress: false" in workflow and "queue: max" in workflow
-    assert "timeout-minutes: 360" in nonmac and "timeout-minutes: 200" in mac
+    assert "timeout-minutes: 360" in nonmac and "timeout-minutes: 350" in mac
 
 
 @pytest.fixture

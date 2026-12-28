@@ -337,7 +337,7 @@ def test_workflow_keeps_stage1_configuration_and_evidence_separate():
     assert "if: always()" in combined and "continue-on-error" not in combined
     assert "path: build/macos-regressions-aggregate/qualification.json" in combined
     assert "run_process_tree_sample.py" not in combined
-    assert "timeout-minutes: 200" in stage1
+    assert "timeout-minutes: 350" in stage1
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in stage1
     assert 'PCC_BOOTSTRAP_AUTO_TREE_RSS_CEILING_BYTES: "4294967296"' in stage1
     assert 'PCC_BOOTSTRAP_MIN_TREE_RSS_BYTES: "2147483648"' in stage1
@@ -866,7 +866,7 @@ def test_indexed_split_workflow_is_independent_of_macos_stage1_opt_in():
     assert stage1.count('PCC_HOST_INDEXED_PROCESS_SPLIT: "1"') == 1
     _assert_macos_stage1_step_contracts(stage1)
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in stage1
-    assert "timeout-minutes: 200" in stage1
+    assert "timeout-minutes: 350" in stage1
     assert "PCC_HOST_INDEXED_PROCESS_SPLIT" not in other
     assert has_only_validation_plan_dependency(other)
     for name in ("indexed-split", "indexed-handoff-closure"):

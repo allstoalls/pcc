@@ -20,13 +20,13 @@ def test_full_three_stage_bootstrap_self_gc0(request, tmp_path) -> None:
     if not _is_macos_arm64():
         from pathlib import Path
         from scripts.bootstrap_platform import run_from_shared
-        from scripts.ci_bootstrap_partition import INTEGRATION_SECONDS
+        from scripts.ci_bootstrap_partition import BOOTSTRAP_SECONDS
         root = Path(__file__).resolve().parents[3]
         # Stage2 and Stage3 share one limit. A shorter deadline for each stage
         # would stop Stage2 while the shared limit still has time left.
         directory = root / "build" / "platform-bootstrap" / "gc0"
         receipt = run_from_shared("0", directory,
-                                  timeout=INTEGRATION_SECONDS,
+                                  timeout=BOOTSTRAP_SECONDS,
                                   run_id=request.getfixturevalue("testrun_uid"))
         assert receipt["qualified"] and receipt["fixed_point"]
         # A pcc2 that equals the pcc1 that built it is the fixed point already.

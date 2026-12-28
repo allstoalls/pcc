@@ -414,7 +414,8 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert gate.TIMEOUTS == {'not integration': 5400, 'integration': 3600}
     assert 'timeout-minutes: 150' in job
     assert gate.marker_timeout('integration', 'remainder') == 7200
-    assert all(gate.marker_timeout('integration', owner) == 3600 for owner in gate.OWNERS)
+    assert gate.marker_timeout('integration', 'bootstrap') == 9000
+    assert gate.marker_timeout('integration', 'pressure') == 3600
     assert "--phase stage1${{ inputs.full_chain && ' --full-chain' || '' }}" in workflow
     assert 'PCC_BOOTSTRAP_STAGE_TIMEOUT: "7200"' in workflow
     assert 'timeout-minutes: 360' in workflow and 'timeout-minutes: 200' in workflow
@@ -584,7 +585,7 @@ def test_macos_shards_start_one_worker_per_core(tmp_path):
 @pytest.mark.parametrize("marker,partition,seconds", [
     ("not integration", "all", 5400),
     ("integration", "remainder", 7200),
-    ("integration", "bootstrap", 3600),
+    ("integration", "bootstrap", 9000),
     ("integration", "pressure", 3600),
 ])
 def test_partition_watchdogs_use_exact_time_budget(tmp_path, monkeypatch, marker, partition, seconds):

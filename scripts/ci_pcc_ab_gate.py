@@ -32,6 +32,7 @@ SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # This controller runs without the scripts package; a test keeps these equal to
 # ci_bootstrap_partition marker time budgets and ci_pytest_shards.SHARD_COUNTS
 # and WORKERS.
+BOOTSTRAP_SECONDS = 9000
 INTEGRATION_SECONDS = 3600
 ORDINARY_SHARD_SECONDS = 5400
 INTEGRATION_SHARD_SECONDS = 7200
@@ -452,6 +453,7 @@ def validate_marker(archive, arm, platform, marker, partition, source_hash):
             "original marker guard did not pass")
     timeout = receipt.get("timeout_s")
     limit = (ORDINARY_SHARD_SECONDS if marker == "not integration" else
+             BOOTSTRAP_SECONDS if partition == "bootstrap" else
              INTEGRATION_SHARD_SECONDS if partition == "remainder" else INTEGRATION_SECONDS)
     require(type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= limit
             and timeout == limit, "original marker time envelope changed")
