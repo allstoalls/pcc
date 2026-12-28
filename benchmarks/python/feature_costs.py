@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 from pathlib import Path
+import platform
 import shutil
 import statistics
 import sys
@@ -157,7 +159,8 @@ def summarize(samples, batches):
                  for engine in samples[0]}
         ns = {engine: statistics.median(values) / (count * batches)
               for engine, values in times.items()}
-        results.append(dict(feature=name, count=count, checksum=answer, samples_ns=times,
+        checksums = {engine: [row[engine][key][0] for row in samples] for engine in samples[0]}
+        results.append(dict(feature=name, count=count, checksum=answer, checksums=checksums, samples_ns=times,
                             ns_per_iteration=ns, relative_time={engine: value / ns["cpython"]
                             for engine, value in ns.items() if engine != "cpython"}))
     return results
@@ -236,6 +239,25 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
                 results=summarize(samples, batches))
 
 
+def measurement_inputs(root, archive, drivers):
+    """Identify source trees independently of the location of the snapshot."""
+    def tree_hash(parent, paths):
+        entries = {p.relative_to(parent).as_posix(): sha256_path(p) for p in paths}
+        data = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
+        return hashlib.sha256(data).hexdigest()
+
+    if not (root / "pcc/__main__.py").is_file():
+        raise ValueError("missing compiler source")
+    suite = [Path(__file__).resolve(), HERE.parent / "bench_pcc_user.py",
+             *FEATURES.glob("*.py"), HERE.parent / "handler/primitive_ops.py",
+             HERE.parent / "handler/primitive_receiver.py"]
+    return dict(
+        machine=platform.machine(), cpython=sha256_path(Path(sys.executable)),
+        runtime=sha256_path(archive), source=tree_hash(root, (root / "pcc").rglob("*.py")),
+        suite=tree_hash(ROOT, suite), drivers={k: sha256_path(Path(v[0])) for k, v in drivers.items()},
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     listing = parser.add_mutually_exclusive_group()
@@ -289,14 +311,22 @@ def main(argv=None):
         parser.error("--reference and --owned require --extension")
     out = args.out.resolve()
     out.mkdir(parents=True)
-    report = dict(schema="pcc.python-feature-costs.v1", python=sys.version, platform=sys.platform,
+    inputs = measurement_inputs(root, archive, drivers)
+    report = dict(inputs=inputs, schema="pcc.python-feature-costs.v1", python=sys.version, platform=sys.platform,
                   source_root=str(root), groups={}, settings=options)
     manifest = out / "report.json"
-    for name in args.group or selected:
+    if manifest.exists():
+        parser.error("use a fresh output directory")
+    requested = args.group or selected
+    if len(set(requested)) != len(requested):
+        parser.error("specify each group once")
+    for name in requested:
         print("Checking", name, flush=True)
         try:
             result = compare(name, selected[name], out / name, root, archive, drivers,
                              extension_dirs=extension_dirs, **options)
+            if inputs != measurement_inputs(root, archive, drivers):
+                raise ValueError("feature suite, compiler or runtime changed")
         except Exception as exc:
             report["failure"] = dict(group=name, error=str(exc))
             manifest.write_text(json.dumps(report, indent=2) + "\n")

@@ -55,6 +55,25 @@ deterministic sum. Keep setup outside the loop unless it is the operation
 being measured. Test the result independently and include the relevant
 normal and exceptional behavior.
 
+## Execution report
+
+Use one frozen suite and compiler for all ordinary groups. Render the full
+table from one report or several disjoint groups from that same run.
+
+```sh
+uv run --frozen python -m benchmarks.python.feature_report "$OUT/report.json"
+```
+
+Each row shows the reference nanoseconds at the largest size and the native
+ratios at all three sizes. The table includes failed and unmeasured groups
+in the denominator. A lower median at every size is a screening result.
+It does not establish a causal improvement. The separate compilation table
+measures building the executables. Keep the original receipts for individual
+launch times, paths, samples, diagnostics and hashes. The compact table
+excludes local paths and checks the compiler, runtime and workload identities,
+all answers including warmup, and the recorded medians. Extension experiments
+use separate inputs and reports.
+
 ## Extension calls
 
 The extension cases use the original C source, required ABI symbols and
