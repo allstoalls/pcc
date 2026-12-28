@@ -45,58 +45,74 @@ def _bootstrap_subprocess_timeout_seconds() -> int:
 
 
 def _copy_file(source: str, dest: str) -> None:
+    if os.path.exists(dest) and os.path.samefile(source, dest):
+        raise OSError("source and destination are the same file: " + source)
+    if os.path.islink(dest):
+        os.unlink(dest)
     with open(source, "rb") as reader:
         with open(dest, "wb") as writer:
             while True:
                 chunk = reader.read(1048576)
                 if not chunk:
-                    return
+                    break
                 writer.write(chunk)
+    if sys.platform != "win32":
+        os.chmod(dest, os.stat(source).st_mode & 0o777)
 
 
 def _copy_tree(source: str, dest: str) -> None:
-    os.makedirs(dest, exist_ok=True)
-    for name in os.listdir(source):
-        path = os.path.join(source, name)
-        if os.path.isdir(path):
-            _copy_tree(path, os.path.join(dest, name))
-        else:
-            _copy_file(path, os.path.join(dest, name))
+    # A recursive copy preserves links, including links back to a parent.
+    # Never use a link left by an earlier overlay as a write destination.
+    if os.path.islink(dest):
+        if os.path.abspath(source) == os.path.abspath(dest):
+            raise OSError("source and destination are the same link: " + source)
+        os.unlink(dest)
+    if os.path.islink(source):
+        if os.path.isfile(dest):
+            os.unlink(dest)
+        os.symlink(os.readlink(source), dest, target_is_directory=os.path.isdir(source))
+    elif os.path.isdir(source):
+        existing = os.path.isdir(dest)
+        os.makedirs(dest, exist_ok=True)
+        for name in os.listdir(source):
+            _copy_tree(os.path.join(source, name), os.path.join(dest, name))
+        if not existing and sys.platform != "win32":
+            os.chmod(dest, os.stat(source).st_mode & 0o777)
+    else:
+        _copy_file(source, dest)
 
 
-def _windows_file_command(args) -> bool:
-    """Do what the installer's mkdir, rm, cp, mv and chmod commands ask for.
-
-    Windows has none of these programs. False: ``args`` is another command.
-    """
+def _installer_file_command(args) -> bool:
+    """Perform the installer's file operations without searching PATH."""
     name = args[0]
-    if name == "mkdir":  # mkdir -p DIRECTORY
+    if name == "mkdir" and len(args) == 3 and args[1] == "-p":
         os.makedirs(args[2], exist_ok=True)
-    elif name == "rm":  # rm -f FILE, rm -rf PATH
+    elif name == "rm" and len(args) == 3 and args[1] in ("-f", "-rf"):
         path = args[2]
-        if args[1] == "-rf" and os.path.isdir(path) and not os.path.islink(path):
+        if args[1] == "-rf" and not os.path.islink(path) and os.path.isdir(path):
             import shutil
 
             shutil.rmtree(path)
         elif os.path.lexists(path):
             os.unlink(path)
-    elif name == "cp" and args[1] == "-R":  # cp -R SOURCE DIRECTORY
+    elif name == "cp" and len(args) == 4 and args[1] == "-R":
         source = args[2]
         dest = args[3]
         if source.endswith("/."):
             _copy_tree(source[:-2], dest)
-        elif os.path.isdir(source):
-            _copy_tree(source, os.path.join(dest, os.path.basename(source)))
         else:
-            _copy_file(source, os.path.join(dest, os.path.basename(source)))
-    elif name == "cp":  # cp FILE DESTINATION
+            _copy_tree(source, os.path.join(dest, os.path.basename(source)))
+    elif name == "cp" and len(args) == 3:
         dest = args[2]
         if os.path.isdir(dest):
             dest = os.path.join(dest, os.path.basename(args[1]))
         _copy_file(args[1], dest)
-    elif name == "mv":  # mv FILE DESTINATION
+    elif name == "mv" and len(args) == 3:
         os.replace(args[1], args[2])
-    elif name != "chmod":  # The name of a file makes it a program.
+    elif name == "chmod" and len(args) == 3 and args[1] == "+x":
+        if sys.platform != "win32":
+            os.chmod(args[2], (os.stat(args[2]).st_mode & 0o777) | 0o111)
+    else:
         return False
     return True
 
@@ -105,7 +121,7 @@ def _bootstrap_subprocess_run(args, *, check=False):
     """Run one bootstrap child with a host- and pcc1-enforced deadline."""
     if not check:
         raise ValueError("bootstrap subprocess calls must use check=True")
-    if sys.platform == "win32" and _windows_file_command(args):
+    if _installer_file_command(args):
         return None
     import subprocess
 

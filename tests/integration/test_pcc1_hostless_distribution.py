@@ -130,6 +130,11 @@ def _guarded_hostless_env(root: Path, venv: Path) -> tuple[dict[str, str], Path]
         "pip",
         "pip3",
         "pcc",
+        "mkdir",
+        "rm",
+        "cp",
+        "mv",
+        "chmod",
     ):
         path = guard / name
         path.write_text(script, encoding="utf-8")

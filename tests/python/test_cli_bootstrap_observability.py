@@ -24,6 +24,76 @@ def test_bootstrap_subprocess_wrapper_enforces_configured_timeout(monkeypatch):
     assert calls == [(["tool", "arg"], True, 7)]
 
 
+def test_source_install_and_cache_file_operations_need_no_commands(tmp_path, monkeypatch):
+    from pcc.driver import cli_bootstrap as cli
+
+    def no_process(*args, **kwargs):
+        pytest.fail(f"unexpected host command {args}")
+
+    monkeypatch.setattr(subprocess, "run", no_process)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    source = tmp_path / "project" / "tool"
+    source.mkdir(parents=True)
+    (source / "__init__.py").write_text("value = 42\n")
+    data = bytes(range(256)) * 4097
+    program = source / "tool.bin"
+    program.write_bytes(data)
+    program.chmod(0o750)
+    target = tmp_path / "private site"
+    installed = target / "tool"
+    (installed / "old").mkdir(parents=True)
+    (installed / "old" / "stale").touch()
+    result = cli._native_install_source_payload(str(source.parent), str(target), "tool")
+    assert Path(result) == installed
+    assert not (installed / "old").exists()
+    assert (installed / "tool.bin").read_bytes() == data
+    assert (installed / "__init__.py").read_text() == "value = 42\n"
+    if os.name != "nt":
+        assert stat.S_IMODE((installed / "tool.bin").stat().st_mode) == 0o750
+
+    run = cli._bootstrap_subprocess_run
+    copied = tmp_path / "tool.bin"
+    moved = tmp_path / "renamed"
+    run(["cp", str(program), str(tmp_path)], check=True)
+    run(["chmod", "+x", str(copied)], check=True)
+    run(["mv", str(copied), str(moved)], check=True)
+    assert not copied.exists() and moved.read_bytes() == data
+    if os.name != "nt":
+        assert stat.S_IMODE(moved.stat().st_mode) == 0o751
+    run(["rm", "-f", str(moved)], check=True)
+    run(["rm", "-f", str(moved)], check=True)
+    assert not moved.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes and symlinks")
+def test_install_tree_keeps_symlinks_and_does_not_write_through_an_overlay(tmp_path, monkeypatch):
+    from pcc.driver import cli_bootstrap as cli
+
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    source = tmp_path / "source"
+    dest = tmp_path / "dest"
+    source.mkdir()
+    dest.mkdir()
+    (source / "up").symlink_to("..", target_is_directory=True)
+    (source / "dangling").symlink_to("missing")
+    (source / "config").write_text("new")
+    other = tmp_path / "unrelated"
+    other.write_text("original")
+    (dest / "config").symlink_to(other)
+    run = cli._bootstrap_subprocess_run
+    run(["cp", "-R", str(source) + "/.", str(dest)], check=True)
+    assert (dest / "config").read_text() == "new" and other.read_text() == "original"
+    assert os.readlink(dest / "up") == ".."
+    assert os.readlink(dest / "dangling") == "missing"
+    run(["rm", "-rf", str(dest / "up")], check=True)
+    assert not (dest / "up").is_symlink() and source.is_dir()
+    alias = tmp_path / "alias"
+    alias.hardlink_to(other)
+    with pytest.raises(OSError):
+        run(["cp", str(other), str(alias)], check=True)
+    assert other.read_text() == "original"
+
+
 def test_bootstrap_cli_parses_observability_flags():
     from pcc.driver.cli_bootstrap import parse_bootstrap_cli_args
 
