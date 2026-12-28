@@ -30,6 +30,7 @@ _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _error_pending = extern("py_err_occurred", (), c_int64)
 _handled_current = extern("py_exc_handled_current", (), c_obj)
 _intern_string = extern("py_str_intern", (c_obj,), c_obj)
+_frame_globals_at = extern("py_frame_globals_at", (c_int64,), c_obj)
 _print_unhandled = extern("py_exc_print_unhandled", (c_obj,), None)
 _format_exception = extern("py_exc_traceback_format_exc", (c_obj,), c_obj)
 _reference_count = extern("py_sys_getrefcount", (c_obj,), c_int64)
@@ -259,11 +260,8 @@ def _getframe(depth=0, /):
 
 def _getframemodulename(depth=0):
     """The name of the module the frame ``depth`` runs in, or None."""
-    try:
-        frame = _native_sys._getframe(len(range(depth)))
-    except ValueError:
-        return None
-    return frame.f_globals.get("__name__")
+    namespace = _frame_globals_at(len(range(depth)))
+    return None if namespace is None else dict.get(namespace, "__name__")
 
 
 def getsizeof(object, default=_NO_DEFAULT, /):

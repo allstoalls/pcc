@@ -4,10 +4,10 @@ A module that names ``sentinel`` without binding it imports the class from
 here (pcc.frontends.python.builtin_function_values).
 """
 
-import sys
 from pcc.extern import c_int64, c_obj, extern
 
 _finish_type = extern("py_builtin_type_init", (c_obj,), c_int64)
+_frame_globals_at = extern("py_frame_globals_at", (c_int64,), c_obj)
 
 
 class sentinel:
@@ -31,10 +31,8 @@ class sentinel:
         self = object.__new__(cls)
         self.__name = name
         self.__shown = name if repr is None else repr
-        try:
-            self.__defined_in = sys._getframe(1).f_globals.get("__name__")
-        except ValueError:
-            self.__defined_in = None
+        namespace = _frame_globals_at(1)
+        self.__defined_in = None if namespace is None else dict.get(namespace, "__name__")
         return self
 
     def __init_subclass__(cls, **kwargs):

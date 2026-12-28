@@ -2158,6 +2158,38 @@ def _getframe_finish(slots, records, success: int):
     return pcc_gc_take_slot(result)
 
 
+def _active_record(depth: int):
+    """Borrow the requested activation for the duration of a frame query."""
+    record = py_frame_top()
+    while depth > 0 and ptr_is_null(record) == 0:
+        record = load_ptr(record, _FRAME_RECORD_BACK)
+        depth = depth - 1
+    return record
+
+
+@c_abi_export("py_frame_globals_at")
+def py_frame_globals_at(depth: int):
+    """NEW live globals dict, or None beyond the outermost activation.
+
+    The evaluator owns its globals in the active state. A compiled frame
+    uses the same registered module namespace as _frame_set_namespaces.
+    Neither needs to allocate frame objects or traverse older records.
+    """
+    record = _active_record(depth)
+    if ptr_is_null(record):
+        namespace = global_load_ptr("py_None")
+    elif _is_source_record(record) != 0:
+        return py_obj_getattr(load_ptr(record, _FRAME_RECORD_STATE), cstr("global_names"))
+    else:
+        desc = load_ptr(record, _FRAME_RECORD_DESC)
+        namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
+        if ptr_is_null(namespace):
+            _tb_error(cstr("frame module namespace unavailable"))
+            return null()
+    py_incref(namespace)
+    return namespace
+
+
 @c_abi_export("py_sys_getframe")
 def py_sys_getframe(depth: int):
     """NEW ``sys._getframe(depth)``: the frame ``depth`` activations below
@@ -2165,11 +2197,7 @@ def py_sys_getframe(depth: int):
     as long as their native frames) down to a frame of the evaluator, which
     finds its own caller. A negative depth is 0, as in CPython; a depth past
     the outermost frame raises ValueError."""
-    record = py_frame_top()
-    index: int = 0
-    while index < depth and ptr_is_null(record) == 0:
-        record = load_ptr(record, _FRAME_RECORD_BACK)
-        index = index + 1
+    record = _active_record(depth)
     if ptr_is_null(record):
         py_raise_owned(py_exc_new(2, cstr("call stack is not deep enough")))  # PY_EXC_VALUEERROR
         return null()
