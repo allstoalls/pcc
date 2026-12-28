@@ -49,6 +49,9 @@ _UNKEYED = frozenset((
     "PCC_PY_FRONTEND_JOBS", "PCC_SELF_BACKEND_JOBS", "PCC_MACHO_LINK_JOBS",
     "PCC_PY_FRONTEND_WORKER_TIMING", "PCC_NO_AUTO_PCC1", "PCC_PACKAGE_SITE",
     "PCC_LOG", "PCC_LIBRARY_OBJECTS",
+    # Host command paths and their diagnostic log do not select the
+    # frontend worker. Its compiler identity is already in the key.
+    "PCC_HOST_PYTHON", "PCC_HOST_PCC", "PCC_COMPAT_PYTHON", "PCC_FORBIDDEN_HOST_LOG",
     # What it changes is in the syntax tree of a module and so in the kernel.
     # module_export_cache, which keeps the trees, has it in its own key.
     "PCC_PROGRAM_READS_ANNOTATIONS",

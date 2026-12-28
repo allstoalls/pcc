@@ -115,6 +115,26 @@ def test_the_file_beside_the_runtime_is_found(installation):
     assert other.objects().read(1) == (False, True, 7, b"object")
 
 
+def test_host_command_isolation_preserves_the_library_key(installation, monkeypatch):
+    paths = {
+        "PCC_HOST_PYTHON": "python3", "PCC_COMPAT_PYTHON": "python3",
+        "PCC_HOST_PCC": "pcc", "PCC_FORBIDDEN_HOST_LOG": "commands.log",
+    }
+    for name in paths:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("PCC_SELF_CALLEE_SAVED_REGISTERS", raising=False)
+    installation.compile()
+    path = installation.release()
+    other = second(installation)
+    monkeypatch.setenv("PCC_LIBRARY_OBJECTS", str(path))
+    for name, filename in paths.items():
+        monkeypatch.setenv(name, str(other.work / filename))
+    assert other.objects().read(1) == (False, True, 7, b"object")
+
+    monkeypatch.setenv("PCC_SELF_CALLEE_SAVED_REGISTERS", "0")
+    assert other.objects().read(1) is None
+
+
 def test_a_programs_own_modules_stay_out(installation):
     installation.compile()
     installation.compile(index=0, contents=b"entry")
