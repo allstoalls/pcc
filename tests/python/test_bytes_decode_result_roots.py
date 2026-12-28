@@ -7,6 +7,7 @@ import pytest
 
 from pcc.frontends.python.codegen import string_method_lowering
 from pcc.runtime.py import py_abi_constants as abi
+from tests.python.byte_words_model import byte_words
 from tests.python.test_buffer_factory_ownership import BufferModel
 from tests.python.test_foreign_address_leases import _functions
 from tests.python.test_lambda_adapter_scope_lifetime import check_frames
@@ -126,6 +127,8 @@ class _DecoderModel(BufferModel):
                 self.error(3, prefix + suffix)),
             py_raise_argument_error=lambda prefix, value: self.raise_owned(self.error(3, prefix)),
             i64=int,
+            pcc_ascii_run=byte_words(self.load, self.store)["pcc_ascii_run"],
+            PYSTROBJECT_CP_LEN_OFFSET=abi.PYSTROBJECT_CP_LEN_OFFSET,
         )
         source = Path(string_method_lowering.__file__).parents[3] / 'runtime/py/py_obj_stubs.py'
         tree = ast.parse(source.read_text())
@@ -135,7 +138,7 @@ class _DecoderModel(BufferModel):
                     and node.targets[0].id.startswith(('_BUFFER_', '_TEXT_SPAN'))):
                 self.ns[node.targets[0].id] = ast.literal_eval(node.value)
         _functions(source, {
-            '_text_utf8_expected', '_text_decode_step', '_text_decode_failure',
+            '_text_utf8_expected', '_utf8_run', '_text_decode_step', '_text_decode_failure',
             '_text_decode_record', 'py_text_decode_buffer',
             'py_text_decode_buffer_spans', 'py_text_decode', '_bytes_decode_body',
             '_bytes_decode_guarded', 'py_bytes_decode_with_encoding',
@@ -163,6 +166,13 @@ class _DecoderModel(BufferModel):
             if absolute >= abi.PYSTROBJECT_DATA_OFFSET:
                 return pointer[0].data[absolute - abi.PYSTROBJECT_DATA_OFFSET]
         return super().load(pointer, offset)
+
+    def store(self, pointer, offset, value):
+        if isinstance(pointer, tuple) and pointer[0].tag == abi.PY_TYPE_STR and offset == abi.PYSTROBJECT_CP_LEN_OFFSET:
+            # Only ASCII text is said to have as many characters as bytes.
+            assert value == pointer[0].length and max(pointer[0].data) < 128
+            return
+        super().store(pointer, offset, value)
 
     def raw_free(self, pointer):
         # This is unmanaged free(), not a managed-owner cleanup callback.
@@ -291,7 +301,9 @@ def test_decoder_validation_and_explicit_unsupported_handlers(kind, encoding, er
 
 @pytest.mark.parametrize('failure', ('copy', 'allocation', 'raw-allocation', 'string-allocation'))
 def test_decoder_partial_failure_balances_every_owner_and_preserves_error(failure):
-    model = _DecoderModel('bytearray', b'abc', failure=failure)
+    # Text that is its own bytes needs no scratch buffer.
+    data = b'a\xffc' if failure == 'raw-allocation' else b'abc'
+    model = _DecoderModel('bytearray', data, failure=failure)
     model.cleanup_error = True
     assert model.run_decode() is None
     assert model.pending[0].kind == 19

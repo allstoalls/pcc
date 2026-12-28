@@ -78,6 +78,12 @@ class _EncoderModel:
         self.namespace = namespace
 
     def load_word(self, p, offset):
+        if p.offset >= abi.PYSTROBJECT_DATA_OFFSET:
+            # Eight bytes of the text, which end inside it.
+            assert p.owner.live, "read after source moved or scratch was freed"
+            word = p.data[p.offset + offset:p.offset + offset + 8]
+            assert len(word) == 8
+            return int.from_bytes(word, "little", signed=True)
         if offset == abi.PYSTROBJECT_CP_LEN_OFFSET:
             return p.owner.cp_len
         assert offset == abi.PYSTROBJECT_BYTE_LEN_OFFSET, offset

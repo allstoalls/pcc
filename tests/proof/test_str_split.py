@@ -41,8 +41,15 @@ def _runtime():
         pos = span(addr, size).find(bytes([value]))
         return None if pos < 0 else add(addr, pos)
 
+    def word(addr, at):
+        # A str's length, or eight bytes of its text.
+        if isinstance(addr, bytes):
+            return len(addr)
+        return int.from_bytes(span(add(addr, at), 8), "little", signed=True)
+
     env = dict(
-        load_i64=lambda s, at: len(s), load_i8=lambda addr, at: span(add(addr, at), 1)[0],
+        i64=int, wrapping_mul_i64=lambda x, y: ((x * y + (1 << 63)) & ((1 << 64) - 1)) - (1 << 63),
+        load_i64=word, load_i8=lambda addr, at: span(add(addr, at), 1)[0],
         _memcmp=lambda a, b, size: int(span(a, size) != span(b, size)), _memchr=memchr,
         ptr_add=add, ptr_to_int=lambda addr: addr[1], ptr_is_null=lambda x: x is None,
         ptr_eq=lambda x, y: x is y, py_list_new=lambda n: [], py_list_append=list.append,
@@ -74,7 +81,10 @@ def test_production_cuts_match_proved_search_and_python():
     env = _runtime()
     split = env["_str_split_literal"]
     pairs = product(_strings(6), (s for s in _strings(3) if s))
-    extra = [("a\0a\0a", "a\0a"), ("猫猫猫", "猫猫"), ("🙂a🙂a🙂", "🙂a🙂")]
+    # Longer texts are searched a word at a time.
+    extra = [("a\0a\0a", "a\0a"), ("猫猫猫", "猫猫"), ("🙂a🙂a🙂", "🙂a🙂"),
+             ("ab" * 9, "a"), ("b" + "a" * 17, "b"), ("a" * 8 + "b" + "a" * 8, "ba"),
+             ("\x7f\x80" * 9, "\x80"), ("a" * 25, "aaa"), ("a" * 23, "b")]
     for text, sep in (*pairs, *extra):
         value = text.encode()
         for limit in (-1, 0, 1, 2, 2**63 - 1):

@@ -38,17 +38,16 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     is_tagged_int,
-    load_i8,
     load_i32,
     load_i64,
     load_ptr,
+    memcpy,
     memset,
     null,
     ptr_add,
     ptr_eq,
     ptr_is_null,
     stack_alloc,
-    store_i8,
     store_i64,
     store_ptr,
 )
@@ -177,11 +176,15 @@ def _mul_sequence_bytes(slots: c_ptr, source_index: int, tag: int, count: int) -
         store_ptr(result, 0, py_bytes_new(null(), total))
     if _mul_adopt(slots, _MUL_RESULT) != 0:
         return -1
-    position: int = 0
-    while position < total:
-        store_i8(load_ptr(result, 0), data_offset + position,
-                 load_i8(load_ptr(snapshot, 0), data_offset + position % length))
-        position = position + 1
+    if total > 0:
+        # The source once, then all that is there, twice as much each time.
+        target = ptr_add(load_ptr(result, 0), data_offset)
+        memcpy(target, ptr_add(load_ptr(snapshot, 0), data_offset), length)
+        filled: int = length
+        while filled < total:
+            chunk: int = filled if filled <= total - filled else total - filled
+            memcpy(ptr_add(target, filled), target, chunk)
+            filled = filled + chunk
     if tag == PY_TYPE_STR:
         codepoints: int = load_i64(load_ptr(snapshot, 0), PYSTROBJECT_CP_LEN_OFFSET)
         if codepoints >= 0:

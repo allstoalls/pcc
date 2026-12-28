@@ -17,6 +17,7 @@ import sys
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
+from tests.python.byte_words_model import byte_words
 
 
 _PROGRAM = r'''
@@ -112,6 +113,7 @@ def _split_body(allocated, errors):
         "cstr": lambda text: text, "py_exc_new": lambda tag, message: (tag, message),
         "py_raise_owned": errors.append,
         "_bytes_like_required": lambda obj: errors.append(("TypeError", type(obj.value).__name__)),
+        **byte_words(lambda ptr, offset: ptr[0][ptr[1] + offset], None),
     }
     for name in _SPLIT_HELPERS:
         function = runtime_body("py_obj_stubs.py", name, namespace)

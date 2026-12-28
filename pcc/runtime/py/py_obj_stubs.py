@@ -60,6 +60,8 @@ from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
+    PYSTROBJECT_CP_LEN_OFFSET,
+    PYSTROBJECT_DATA_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
 )
@@ -89,6 +91,7 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_add,
+    ptr_diff,
     ptr_eq,
     ptr_is_null,
     stack_alloc,
@@ -107,6 +110,13 @@ define_global_i64_array("pcc_guarded_loop_counters", 0, 0, 0, 0, 0, 0)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
+_memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
+pcc_ascii_run = extern("pcc_ascii_run", (c_ptr, c_int64), c_int64)
+pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_byte_count = extern("pcc_byte_count", (c_ptr, c_int64, c_int64), c_int64)
+pcc_hex_digits = extern("pcc_hex_digits", (c_ptr, c_ptr, c_int64), c_void)
+pcc_byte_occurrences = extern("pcc_byte_occurrences", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
 pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -1217,6 +1227,33 @@ def _buffer_count_fill(slots, mutable: int) -> int:
     return status
 
 
+def _leading_small_ints(sequence, tag: int, count: int, data) -> int:
+    """Store the first items of a list or tuple as bytes, up to one that is
+    not a small int from 0 to 255; how many those were. Reading such an item
+    runs no code, so they are read in one transaction on the list."""
+    at: int = 0
+    if tag == PY_TYPE_LIST:
+        pcc_list_lock(sequence)
+        items = load_ptr(sequence, PYLISTOBJECT_ITEMS_OFFSET)
+        length: int = load_i64(sequence, PYLISTOBJECT_LENGTH_OFFSET)
+        if length < count:
+            count = length
+    else:
+        items = ptr_add(sequence, PYTUPLEOBJECT_ITEMS_OFFSET)
+    while at < count:
+        item = load_ptr(items, at * 8)
+        if is_tagged_int(item) == 0:
+            break
+        value: int = untag_int(item)
+        if value < 0 or value > 255:
+            break
+        store_i8(data, at, value)
+        at = at + 1
+    if tag == PY_TYPE_LIST:
+        pcc_list_unlock(sequence)
+    return at
+
+
 def _buffer_sequence_fill(slots, mutable: int) -> int:
     source = ptr_add(slots, _BUFFER_SOURCE * _BUFFER_BYTES)
     item = ptr_add(slots, _BUFFER_ITEM * _BUFFER_BYTES)
@@ -1235,7 +1272,7 @@ def _buffer_sequence_fill(slots, mutable: int) -> int:
     if ptr_is_null(data) != 0:
         return _buffer_error(19, cstr("byte sequence: out of memory"))
     status: int = 0
-    current: int = 0
+    current: int = _leading_small_ints(load_ptr(source, 0), tag, count, data)
     overflow = stack_alloc(4)
     while current < count and status == 0:
         if tag == PY_TYPE_LIST:
@@ -1565,28 +1602,13 @@ def py_bytes_hex(o):
     if ptr_is_null(o) != 0:
         return null()
     n: int = load_i64(o, 16)
-    data = _bytes_data(o)
-    buf = py_mem_alloc(n * 2 + 1)
-    if ptr_is_null(buf) != 0:
+    if n < 0 or n > 4611686018427387000:
         return null()
-    i: int = 0
-    pos: int = 0
-    while i < n:
-        c: int = load_i8(data, i) & 0xFF
-        hi: int = (c >> 4) & 0xF
-        lo: int = c & 0xF
-        if hi < 10:
-            store_i8(buf, pos, 48 + hi)
-        else:
-            store_i8(buf, pos, 87 + hi)  # 'a'-10 == 87
-        if lo < 10:
-            store_i8(buf, pos + 1, 48 + lo)
-        else:
-            store_i8(buf, pos + 1, 87 + lo)
-        pos = pos + 2
-        i = i + 1
-    out = py_str_new(buf, n * 2)
-    py_mem_free(buf)
+    out = py_str_new(null(), n * 2)
+    if ptr_is_null(out) != 0:
+        return null()
+    pcc_hex_digits(ptr_add(out, PYSTROBJECT_DATA_OFFSET), _bytes_data(o), n)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, n * 2)
     return out
 
 
@@ -1851,18 +1873,9 @@ def _bytes_is_none_or_null(obj) -> int:
 
 
 def _bytes_slice_count(lo: int, hi: int, step: int) -> int:
-    count: int = 0
     if step > 0:
-        i: int = lo
-        while i < hi:
-            count = count + 1
-            i = i + step
-    else:
-        i2: int = lo
-        while i2 > hi:
-            count = count + 1
-            i2 = i2 + step
-    return count
+        return 0 if hi <= lo else (hi - lo - 1) // step + 1
+    return 0 if lo <= hi else (lo - hi - 1) // -step + 1
 
 
 def _bytes_slice_lo(obj, length: int, step: int) -> int:
@@ -2240,34 +2253,14 @@ def py_bytes_find_range(src, needle, begin: int, end: int) -> int:
     if begin > n or begin > end:
         return -1
 
+    at: int = -1
     if byte >= 0:
-        i: int = begin
-        while i < end:
-            if (load_i8(data, i) & 255) == byte:
-                return i
-            i = i + 1
-        return -1
-
-    needle_n: int = py_bytes_len(needle)
-    if needle_n == 0:
-        return begin
-    if needle_n > end - begin:
-        return -1
-    last: int = end - needle_n
-    i = begin
-    while i <= last:
-        if load_i8(data, i) == load_i8(needle_data, 0):
-            same: int = 1
-            j: int = 0
-            while j < needle_n:
-                if load_i8(data, i + j) != load_i8(needle_data, j):
-                    same = 0
-                    break
-                j = j + 1
-            if same != 0:
-                return i
-        i = i + 1
-    return -1
+        found = _memchr(ptr_add(data, begin), byte, end - begin)
+        if ptr_is_null(found) == 0:
+            at = ptr_diff(found, data) - begin
+    else:
+        at = pcc_byte_find(ptr_add(data, begin), end - begin, needle_data, py_bytes_len(needle))
+    return -1 if at < 0 else begin + at
 
 
 @c_abi_export("py_bytes_rfind")
@@ -2282,35 +2275,14 @@ def py_bytes_rfind(src, needle) -> int:
     if byte >= 0:
         if byte > 255:
             return -1
-        i: int = n - 1
-        while i >= 0:
-            if (load_i8(data, i) & 255) == byte:
-                return i
-            i = i - 1
-        return -1
+        single = stack_alloc(8)
+        store_i8(single, 0, byte)
+        return pcc_byte_rfind(data, n, single, 1)
 
     needle_data = _bytes_data(needle)
     if ptr_is_null(needle_data):
         return -1
-    needle_n: int = py_bytes_len(needle)
-    if needle_n == 0:
-        return n
-    if needle_n > n:
-        return -1
-    i = n - needle_n
-    while i >= 0:
-        if load_i8(data, i) == load_i8(needle_data, 0):
-            same: int = 1
-            j: int = 0
-            while j < needle_n:
-                if load_i8(data, i + j) != load_i8(needle_data, j):
-                    same = 0
-                    break
-                j = j + 1
-            if same != 0:
-                return i
-        i = i - 1
-    return -1
+    return pcc_byte_rfind(data, n, needle_data, py_bytes_len(needle))
 
 
 @c_abi_export("py_bytes_count")
@@ -2329,13 +2301,7 @@ def py_bytes_count(src, needle) -> int:
     if byte >= 0:
         if byte > 255:
             return 0
-        count: int = 0
-        i: int = 0
-        while i < n:
-            if (load_i8(data, i) & 255) == byte:
-                count = count + 1
-            i = i + 1
-        return count
+        return pcc_byte_count(data, n, byte)
 
     needle_data = _bytes_data(needle)
     if ptr_is_null(needle_data):
@@ -2343,39 +2309,20 @@ def py_bytes_count(src, needle) -> int:
     needle_n: int = py_bytes_len(needle)
     if needle_n == 0:
         return n + 1
-    if needle_n > n:
-        return 0
-    count = 0
-    last: int = n - needle_n
-    i = 0
-    while i <= last:
-        if load_i8(data, i) == load_i8(needle_data, 0):
-            same: int = 1
-            j: int = 0
-            while j < needle_n:
-                if load_i8(data, i + j) != load_i8(needle_data, j):
-                    same = 0
-                    break
-                j = j + 1
-            if same != 0:
-                count = count + 1
-                i = i + needle_n
-            else:
-                i = i + 1
-        else:
-            i = i + 1
-    return count
+    return pcc_byte_occurrences(data, n, needle_data, needle_n)
 
 
 @c_abi_export("py_bytes_split")
 def py_bytes_split(src, sep):
-    # Same-family pieces between each
-    # occurrence of the non-empty separator. py_list_append increfs, so each
-    # owned part is decref'd after appending.
+    return _bytes_split_at(src, sep, -1)
+
+
+def _bytes_split_at(src, sep, limit: int):
+    """Pieces of the source's type between the first ``limit`` separators, or
+    between all of them when it is negative."""
     data = _bytes_data(src)
     if ptr_is_null(data):
         return null()
-    n: int = py_bytes_len(src)
     sep_data = _bytes_data(sep)
     if ptr_is_null(sep_data):
         return null()
@@ -2386,29 +2333,11 @@ def py_bytes_split(src, sep):
     out = py_list_new(4)
     if ptr_is_null(out):
         return null()
-    start: int = 0
-    i: int = 0
-    while i + sep_n <= n:
-        match: int = 0
-        if load_i8(data, i) == load_i8(sep_data, 0):
-            match = 1
-            j: int = 0
-            while j < sep_n:
-                if load_i8(data, i + j) != load_i8(sep_data, j):
-                    match = 0
-                    break
-                j = j + 1
-        if match != 0:
-            part = _bytes_new_same_family(src, ptr_add(data, start), i - start)
-            py_list_append(out, part)
-            py_decref(part)
-            i = i + sep_n
-            start = i
-        else:
-            i = i + 1
-    tail = _bytes_new_same_family(src, ptr_add(data, start), n - start)
-    py_list_append(out, tail)
-    py_decref(tail)
+    if limit < 0:
+        limit = 9223372036854775807
+    if _bytes_split_sep(out, src, data, py_bytes_len(src), sep_data, sep_n, limit) != 0:
+        py_decref(out)
+        return null()
     return out
 
 
@@ -2417,49 +2346,7 @@ def py_bytes_split_max(src, sep, maxsplit):
     # `bytes.split(sep, maxsplit)`: stop after `maxsplit` cuts and keep the
     # rest as the final piece.  A negative `maxsplit` means unbounded, as in
     # CPython.  pcc1 needs it for `raw.split(b"\0", 1)[0]` in macho_spec.
-    data = _bytes_data(src)
-    if ptr_is_null(data):
-        return null()
-    n: int = py_bytes_len(src)
-    sep_data = _bytes_data(sep)
-    if ptr_is_null(sep_data):
-        return null()
-    sep_n: int = py_bytes_len(sep)
-    if sep_n == 0:
-        py_raise_owned(py_exc_new(2, cstr("empty separator")))
-        return null()
-    limit: int = py_int_value_i64(maxsplit)
-    out = py_list_new(4)
-    if ptr_is_null(out):
-        return null()
-    start: int = 0
-    i: int = 0
-    cuts: int = 0
-    while i + sep_n <= n:
-        if limit >= 0 and cuts >= limit:
-            break
-        match: int = 0
-        if load_i8(data, i) == load_i8(sep_data, 0):
-            match = 1
-            j: int = 0
-            while j < sep_n:
-                if load_i8(data, i + j) != load_i8(sep_data, j):
-                    match = 0
-                    break
-                j = j + 1
-        if match != 0:
-            part = _bytes_new_same_family(src, ptr_add(data, start), i - start)
-            py_list_append(out, part)
-            py_decref(part)
-            cuts = cuts + 1
-            i = i + sep_n
-            start = i
-        else:
-            i = i + 1
-    tail = _bytes_new_same_family(src, ptr_add(data, start), n - start)
-    py_list_append(out, tail)
-    py_decref(tail)
-    return out
+    return _bytes_split_at(src, sep, py_int_value_i64(maxsplit))
 
 
 def _bytes_is_space(byte: int) -> int:
@@ -2480,28 +2367,13 @@ def _bytes_split_piece(out, src, data, start: int, end: int) -> int:
 
 def _bytes_find_at(data, n: int, start: int, sep_data, sep_n: int) -> int:
     # The first occurrence at or after ``start``, or -1.
-    i: int = start
-    while i + sep_n <= n:
-        j: int = 0
-        while j < sep_n and load_i8(data, i + j) == load_i8(sep_data, j):
-            j = j + 1
-        if j == sep_n:
-            return i
-        i = i + 1
-    return -1
+    found: int = pcc_byte_find(ptr_add(data, start), n - start, sep_data, sep_n)
+    return -1 if found < 0 else start + found
 
 
 def _bytes_rfind_before(data, end: int, sep_data, sep_n: int) -> int:
     # The last occurrence that ends at or before ``end``, or -1.
-    i: int = end - sep_n
-    while i >= 0:
-        j: int = 0
-        while j < sep_n and load_i8(data, i + j) == load_i8(sep_data, j):
-            j = j + 1
-        if j == sep_n:
-            return i
-        i = i - 1
-    return -1
+    return pcc_byte_rfind(data, end, sep_data, sep_n)
 
 
 def _bytes_split_whitespace(out, src, data, n: int, count: int) -> int:
@@ -3214,6 +3086,35 @@ def _text_utf8_expected(first: int) -> int:
     return 0
 
 
+def _utf8_run(data, count: int) -> int:
+    """How many of the first bytes are whole characters in well-formed UTF-8."""
+    at: int = 0
+    while at < count:
+        first: int = load_i8(data, at) & 255
+        if first < 128:
+            at = at + pcc_ascii_run(ptr_add(data, at), count - at)
+            continue
+        width: int = _text_utf8_expected(first)
+        if width == 0 or at + width > count:
+            return at
+        second: int = load_i8(data, at + 1) & 255
+        if (second & 192) != 128:
+            return at
+        if width > 2:
+            if (load_i8(data, at + 2) & 192) != 128:
+                return at
+            # No longer form than needed, no surrogate, nothing past U+10FFFF.
+            if (first == 224 and second < 160) or (first == 237 and second >= 160):
+                return at
+            if width == 4:
+                if (load_i8(data, at + 3) & 192) != 128:
+                    return at
+                if (first == 240 and second < 144) or (first == 244 and second >= 144):
+                    return at
+        at = at + width
+    return at
+
+
 def _text_utf16_word(data, start: int, codec: int) -> int:
     first: int = load_i8(data, start) & 255
     second: int = load_i8(data, start + 1) & 255
@@ -3352,6 +3253,15 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
     position: int = 0
     used: int = 0
     while position < count:
+        if codec < 3:
+            # The bytes that every one of these codecs keeps as they are.
+            run: int = _utf8_run(ptr_add(data, position), count - position) if codec == 0 else (
+                pcc_ascii_run(ptr_add(data, position), count - position))
+            if run > 0:
+                memcpy(ptr_add(output, used), ptr_add(data, position), run)
+                used = used + run
+                position = position + run
+                continue
         width: int = _text_decode_step(data, count, position, codec, mode, final)
         if width == 0:
             break
@@ -3472,6 +3382,14 @@ def py_text_decode(data, count: int, codec: int, mode: int):
                 and (load_i8(data, 1) & 255) == 187 and (load_i8(data, 2) & 255) == 191):
             data = ptr_add(data, 3)
             count = count - 3
+    if codec >= 0 and codec < 3 and count > 0:
+        plain: int = pcc_ascii_run(data, count)
+        if plain == count or (codec == 0 and plain + _utf8_run(ptr_add(data, plain), count - plain) == count):
+            # The text is these bytes.
+            text = py_str_new(data, count)
+            if plain == count and ptr_is_null(text) == 0:
+                store_i64(text, PYSTROBJECT_CP_LEN_OFFSET, count)
+            return text
     decoded = stack_alloc(24)
     if py_text_decode_buffer(data, count, codec, mode, 1, decoded) != 0:
         return null()
@@ -3735,6 +3653,11 @@ def py_bytes_slice(o, lo, hi, step):
         return null()
     lo_v = _bytes_normalize_lo(lo_v, length, step_v)
     hi_v = _bytes_normalize_hi(hi, hi_v, length, step_v)
+    # A step past either end takes the first byte only, however long it is.
+    if step_v > length:
+        step_v = length + 1
+    elif step_v < -length:
+        step_v = -length - 1
 
     count: int = _bytes_slice_count(lo_v, hi_v, step_v)
     if count <= 0:
@@ -4106,9 +4029,7 @@ def py_bytes_fromhex(text):
         return null()
     if ptr_is_null(data):
         return null()
-    first: int = 0
-    while first < n and (load_i8(data, first) & 255) < 128:
-        first = first + 1
+    first: int = pcc_ascii_run(data, n)
     if first < n and tag == PY_TYPE_STR:
         # CPython looks for non-ASCII text before it reads a digit.
         return _bytes_fromhex_error(first)

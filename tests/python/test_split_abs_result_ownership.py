@@ -6,6 +6,7 @@ import re
 import pytest
 
 from pcc.frontends.python.codegen import numeric_builtin_lowering
+from tests.python.byte_words_model import byte_words
 from tests.python.test_bytes_decode_result_roots import physical_body
 from tests.python.test_lambda_adapter_scope_lifetime import check_frames
 from tests.python.test_lambda_constructor_roots import emit, immediate_store
@@ -157,7 +158,10 @@ def test_actual_bytes_split_body_returns_owned_list_and_owned_same_family_parts(
         'py_int_value_i64': lambda value: value,
         'cstr': lambda text: text, 'py_exc_new': lambda tag, message: (tag, message),
         'py_raise_owned': lambda exc: errors.append(exc),
+        **byte_words(lambda ptr, offset: ptr[0][ptr[1] + offset], None),
     }
+    for helper in ('_bytes_split_at', '_bytes_split_sep', '_bytes_split_piece', '_bytes_find_at'):
+        runtime_body('py_obj_stubs.py', helper, namespace)
     name = 'py_bytes_split' if limit is None else 'py_bytes_split_max'
     arguments = (receiver, sep) if limit is None else (receiver, sep, limit)
     result = runtime_body('py_obj_stubs.py', name, namespace)(*arguments)

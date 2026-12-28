@@ -5,6 +5,7 @@ import pytest
 from tests.python.owned_regression_support import (
     assert_owned_program, assert_reference_program, explicit_owned_runtime,
 )
+from tests.python.byte_words_model import byte_words
 from tests.python.test_buffer_factory_ownership import BufferModel, RUNTIME, _functions
 
 
@@ -22,6 +23,7 @@ def test_compare_reads_the_exporters_payload(kind):
         return model.load(ptr, offset)
 
     ns["load_ptr"] = read
+    ns["_memcmp"] = byte_words(model.load, model.store)["_memcmp"]
     _functions(RUNTIME, {"py_bytes_data_ptr"}, ns)
     _functions(RUNTIME.with_name("py_obj_ops_compare.py"), {"_bytes_cmp"}, ns)
     cmp = ns["_bytes_cmp"]

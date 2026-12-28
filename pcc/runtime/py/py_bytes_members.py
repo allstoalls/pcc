@@ -124,6 +124,11 @@ py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+_memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_byte_occurrences = extern("pcc_byte_occurrences", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_hex_digits = extern("pcc_hex_digits", (c_ptr, c_ptr, c_int64), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -732,12 +737,7 @@ def _append_decimal(buffer, position: int, value: int) -> int:
 
 
 def _same_bytes(left, right, length: int) -> int:
-    index: int = 0
-    while index < length:
-        if load_i8(left, index) != load_i8(right, index):
-            return 0
-        index = index + 1
-    return 1
+    return 1 if length <= 0 or _memcmp(left, right, length) == 0 else 0
 
 
 def _ascii_lower(byte: int) -> int:
@@ -781,32 +781,15 @@ def _search(data, length: int, sub, sub_length: int, start: int, end: int, mode:
             return 0
         if sub_length == 0:
             return end - start + 1
-        count: int = 0
-        index: int = start
-        while index <= end - sub_length:
-            if _same_bytes(ptr_add(data, index), sub, sub_length) != 0:
-                count = count + 1
-                index = index + sub_length
-            else:
-                index = index + 1
-        return count
+        return pcc_byte_occurrences(ptr_add(data, start), end - start, sub, sub_length)
     if end - start < sub_length:
         return -1
-    if sub_length == 0:
-        return start if mode == _SEARCH_FIND else end
+    at: int = -1
     if mode == _SEARCH_FIND:
-        position: int = start
-        while position <= end - sub_length:
-            if _same_bytes(ptr_add(data, position), sub, sub_length) != 0:
-                return position
-            position = position + 1
-        return -1
-    position = end - sub_length
-    while position >= start:
-        if _same_bytes(ptr_add(data, position), sub, sub_length) != 0:
-            return position
-        position = position - 1
-    return -1
+        at = pcc_byte_find(ptr_add(data, start), end - start, sub, sub_length)
+    else:
+        at = pcc_byte_rfind(ptr_add(data, start), end - start, sub, sub_length)
+    return -1 if at < 0 else start + at
 
 
 def _bound(value, default: int) -> int:
@@ -1150,6 +1133,11 @@ def _hex_member(receiver, args):
     total: int = length * 2
     if group != 0:
         total = total + (length - 1) // width
+    if group == 0:
+        out = py_str_new(null(), total)
+        if ptr_is_null(out) == 0:
+            pcc_hex_digits(ptr_add(out, PYSTROBJECT_DATA_OFFSET), data, length)
+        return out
     # A bytes object is the scratch buffer for the ASCII digits.
     scratch = py_bytes_family_new(receiver, null(), total)
     if ptr_is_null(scratch) != 0:
@@ -1273,14 +1261,11 @@ def _replace(receiver, old, new_value, limit: int):
         if matches > limit:
             matches = limit
     else:
-        position: int = 0
-        while matches < limit and position <= length - old_length:
-            if _same_bytes(ptr_add(data, position), old_data, old_length) != 0:
-                matches = matches + 1
-                position = position + old_length
-            else:
-                position = position + 1
-    out = py_bytes_family_new(receiver, null(), length + matches * (new_length - old_length))
+        matches = pcc_byte_occurrences(data, length, old_data, old_length)
+        if matches > limit:
+            matches = limit
+    total: int = length + matches * (new_length - old_length)
+    out = py_bytes_family_new(receiver, null(), total)
     if ptr_is_null(out) != 0:
         return null()
     data = py_bytes_data_ptr(receiver)
@@ -1290,28 +1275,26 @@ def _replace(receiver, old, new_value, limit: int):
     written: int = 0
     source: int = 0
     done: int = 0
-    while source <= length:
-        replace_here: int = 0
-        if done < matches:
-            if old_length == 0:
-                replace_here = 1
-            elif source <= length - old_length and _same_bytes(ptr_add(data, source), old_data,
-                                                                 old_length) != 0:
-                replace_here = 1
-        if replace_here != 0:
-            copied: int = 0
-            while copied < new_length:
-                store_i8(target, written + copied, load_i8(new_data, copied))
-                copied = copied + 1
-            written = written + new_length
-            done = done + 1
-            if old_length > 0:
-                source = source + old_length
-                continue
-        if source < length:
-            store_i8(target, written, load_i8(data, source))
-            written = written + 1
-        source = source + 1
+    while done < matches:
+        # The bytes before the next match: none before the first empty one,
+        # one before each of the others.
+        kept: int = 1 if done > 0 else 0
+        if old_length > 0:
+            kept = pcc_byte_find(ptr_add(data, source), length - source, old_data, old_length)
+            if kept < 0:
+                break
+        memcpy(ptr_add(target, written), ptr_add(data, source), kept)
+        memcpy(ptr_add(target, written + kept), new_data, new_length)
+        written = written + kept + new_length
+        source = source + kept + old_length
+        done = done + 1
+    # Another thread may have written to a bytearray since the matches were
+    # counted; no more is copied than there is room for.
+    rest: int = length - source
+    if rest > total - written:
+        rest = total - written
+    if rest > 0:
+        memcpy(ptr_add(target, written), ptr_add(data, source), rest)
     return out
 
 
@@ -1453,6 +1436,9 @@ def _translate_member(receiver, args):
     length: int = py_bytes_len(receiver)
     kept: int = 0
     index = 0
+    if delete_length == 0:
+        kept = length
+        index = length
     while index < length:
         if load_i8(removed, load_i8(data, index) & 255) == 0:
             kept = kept + 1
@@ -1467,6 +1453,10 @@ def _translate_member(receiver, args):
         mapping = py_bytes_data_ptr(table)
     written: int = 0
     index = 0
+    if delete_length == 0 and ptr_is_null(mapping) == 0:
+        while index < length:
+            store_i8(target, index, load_i8(mapping, load_i8(data, index) & 255))
+            index = index + 1
     while index < length:
         byte: int = load_i8(data, index) & 255
         if load_i8(removed, byte) == 0:

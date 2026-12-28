@@ -418,6 +418,29 @@ def _bytes_eq(a, b, n: int) -> int:
     return 1
 
 
+@c_abi_export("pcc_ascii_run")
+def pcc_ascii_run(data, count: int) -> int:
+    """How many of the first ``count`` bytes come before one of 128 or more."""
+    end: i64 = i64(count)
+    at: i64 = 0
+    while at + 32 <= end:
+        first: i64 = i64(load_i64(data, at))
+        second: i64 = i64(load_i64(data, at + 8))
+        third: i64 = i64(load_i64(data, at + 16))
+        fourth: i64 = i64(load_i64(data, at + 24))
+        if ((first | second | third | fourth) & -9187201950435737472) != 0:
+            break
+        at = at + 32
+    while at + 8 <= end:
+        word: i64 = i64(load_i64(data, at))
+        if (word & -9187201950435737472) != 0:
+            break
+        at = at + 8
+    while at < end and (load_i8(data, at) & 0x80) == 0:
+        at = at + 1
+    return int(at)
+
+
 def _utf8_codepoint_count(data, byte_len: int) -> int:
     """How many characters begin in these bytes."""
     end: i64 = i64(byte_len)
@@ -473,6 +496,16 @@ def _utf8_skip(data, start: int, byte_len: int, count: int) -> int:
     return byte_len
 
 
+@c_abi_export("pcc_byte_find")
+def pcc_byte_find(hay, hay_len: int, need, need_len: int) -> int:
+    return _byte_find(hay, hay_len, need, need_len)
+
+
+@c_abi_export("pcc_byte_rfind")
+def pcc_byte_rfind(hay, hay_len: int, need, need_len: int) -> int:
+    return _byte_rfind(hay, hay_len, need, need_len)
+
+
 def _byte_find(hay, hay_len: int, need, need_len: int) -> int:
     """The first offset of need in hay, or -1: memchr finds each candidate
     first byte, memcmp checks the rest."""
@@ -494,20 +527,114 @@ def _byte_find(hay, hay_len: int, need, need_len: int) -> int:
     return -1
 
 
+def _bytes_that_differ(word: i64, repeated: i64) -> i64:
+    """The top bit of each byte in which ``word`` is not like ``repeated``.
+
+    A byte of the difference is zero exactly where its low seven bits plus
+    127 leave its top bit clear and that bit was clear before; no sum
+    carries into the next byte.
+    """
+    differ: i64 = word ^ repeated
+    return (((differ & 9187201950435737471) + 9187201950435737471) | differ) & -9187201950435737472
+
+
+def _byte_before(data, byte: int, count: int) -> int:
+    """The place of the last ``byte`` in the first ``count`` bytes, or -1."""
+    repeated: i64 = i64(wrapping_mul_i64(byte, 72340172838076673))
+    at: i64 = i64(count)
+    while at >= 8:
+        apart: i64 = _bytes_that_differ(i64(load_i64(data, at - 8)), repeated)
+        if apart != -9187201950435737472:
+            break
+        at = at - 8
+    while at > 0:
+        at = at - 1
+        if (load_i8(data, at) & 0xFF) == byte:
+            return int(at)
+    return -1
+
+
+@c_abi_export("pcc_byte_count")
+def pcc_byte_count(data, count: int, byte: int) -> int:
+    """How often ``byte`` is among the first ``count`` bytes at ``data``."""
+    repeated: i64 = i64(wrapping_mul_i64(byte, 72340172838076673))
+    end: i64 = i64(count)
+    total: i64 = 0
+    at: i64 = 0
+    while at + 8 <= end:
+        # Each byte of ``sums`` counts the hits of one column of at most 255
+        # words, so no column carries into the next one.
+        sums: i64 = 0
+        stop: i64 = at + 2040
+        if stop > end - 7:
+            stop = end - 7
+        while at < stop:
+            differ: i64 = _bytes_that_differ(i64(load_i64(data, at)), repeated)
+            sums = sums + (((differ >> 7) & 72340172838076673) ^ 72340172838076673)
+            at = at + 8
+        pairs: i64 = (sums & 71777214294589695) + ((sums >> 8) & 71777214294589695)
+        lanes: i64 = i64(wrapping_mul_i64(pairs, 281479271743489))
+        total = total + ((lanes >> 48) & 65535)
+    while at < end:
+        if (load_i8(data, at) & 0xFF) == byte:
+            total = total + 1
+        at = at + 1
+    return int(total)
+
+
+@c_abi_export("pcc_hex_digits")
+def pcc_hex_digits(target, data, count: int) -> None:
+    """The two lowercase digits of each of ``count`` bytes."""
+    end: i64 = i64(count)
+    at: i64 = 0
+    while at + 4 <= end:
+        # A byte in each 16 bits, then its high half before its low half.
+        spread: i64 = i64(load_i32(data, at))
+        spread = spread & 4294967295
+        spread = (spread | (spread << 16)) & 281470681808895
+        spread = (spread | (spread << 8)) & 71777214294589695
+        halves: i64 = ((spread >> 4) & 4222189076152335) | ((spread & 4222189076152335) << 8)
+        # 48 to 57 for a digit, 39 more from ten on.
+        letters: i64 = ((halves + 434041037028460038) >> 4) & 72340172838076673
+        store_i64(target, at + at, halves + 3472328296227680304 + letters * 39)
+        at = at + 4
+    while at < end:
+        byte: int = load_i8(data, at) & 0xFF
+        high: int = byte >> 4
+        low: int = byte & 15
+        store_i8(target, at + at, 48 + high if high < 10 else 87 + high)
+        store_i8(target, at + at + 1, 48 + low if low < 10 else 87 + low)
+        at = at + 1
+
+
+@c_abi_export("pcc_byte_occurrences")
+def pcc_byte_occurrences(hay, hay_len: int, need, need_len: int) -> int:
+    """How often ``need``, at least one byte, is in hay without overlapping."""
+    if need_len == 1:
+        return pcc_byte_count(hay, hay_len, load_i8(need, 0) & 0xFF)
+    count: int = 0
+    at: int = 0
+    while True:
+        found: int = _byte_find(ptr_add(hay, at), hay_len - at, need, need_len)
+        if found < 0:
+            return count
+        count = count + 1
+        at = at + found + need_len
+
+
 def _byte_rfind(hay, hay_len: int, need, need_len: int) -> int:
     if need_len == 0:
         return hay_len
     if need_len > hay_len:
         return -1
-    last: int = hay_len - need_len
-    i: int = last
-    while i >= 0:
-        first_hay: int = load_i8(hay, i) & 0xFF
-        first_need: int = load_i8(need, 0) & 0xFF
-        if first_hay == first_need:
-            if _bytes_eq(ptr_add(hay, i), need, need_len) != 0:
-                return i
-        i = i - 1
+    first_need: int = load_i8(need, 0) & 0xFF
+    before: int = hay_len - need_len + 1
+    while before > 0:
+        before = _byte_before(hay, first_need, before)
+        if before < 0:
+            return -1
+        if need_len == 1 or _bytes_eq(ptr_add(hay, before + 1), ptr_add(need, 1), need_len - 1) != 0:
+            return before
     return -1
 
 
@@ -2364,14 +2491,7 @@ def py_str_isascii(s) -> int:
     if ptr_is_null(s) != 0:
         return 0
     n: int = _stringlike_len(s)
-    data = _stringlike_data(s)
-    i: int = 0
-    while i < n:
-        c: int = load_i8(data, i) & 0xFF
-        if c >= 128:
-            return 0
-        i = i + 1
-    return 1
+    return 1 if pcc_ascii_run(_stringlike_data(s), n) == n else 0
 
 
 @c_abi_export("py_str_isidentifier")

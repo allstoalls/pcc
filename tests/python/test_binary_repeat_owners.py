@@ -89,9 +89,15 @@ class RepeatMemory(PercentMemory):
         start = ABI['PYSTROBJECT_DATA_OFFSET'] if obj['tag'] == ABI['PY_TYPE_STR'] else ABI['PYBYTESOBJECT_DATA_OFFSET']
         obj['data'][offset - start] = value
 
+    def copy_bytes(self, target, source, count):
+        for at in range(count):
+            self.store_byte(target.owner, target.offset + at, self.byte(source.owner, source.offset + at))
+
     def ptr(self, base, offset):
         if isinstance(base, Handle):
             return Field(base, offset)
+        if isinstance(base, Field):
+            return Field(base.owner, base.offset + offset)
         return super().ptr(base, offset)
 
     def copy(self, destination, source):
@@ -288,6 +294,7 @@ class RepeatMemory(PercentMemory):
             ptr_eq=lambda a, b: int(a == b), is_tagged_int=lambda value: 0,
             load_i32=self.header, load_i64=self.header, load_i8=self.byte,
             store_i32=self.store_scalar, store_i64=self.store_scalar, store_i8=self.store_byte,
+            memcpy=self.copy_bytes,
             global_addr=lambda name: 8, cstr=lambda value: value,
             global_load_ptr=lambda name: self.current(self.not_implemented.identity),
             pcc_gc_root_copy=self.copy, pcc_gc_root_move=move,

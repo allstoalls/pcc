@@ -79,6 +79,9 @@ class FindMemory(str_support.StringMemory):
             "strcmp": lambda left, right: (left > right) - (left < right),
             "unsigned_div_i64": lambda left, right: left // right,
             "store_i8": self.write,
+            "ptr_diff": lambda end, start: self.pointer_address(end) - self.pointer_address(start),
+            # The export of py_str_accessors is its _byte_find.
+            "pcc_byte_find": lambda *text: self.ns["_byte_find"](*text),
             "py_obj_has_index": self.has_index,
             "py_obj_index_slots": self.index_slots,
             "pcc_capi_is_cext_type_tag": lambda tag: 0,

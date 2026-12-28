@@ -305,6 +305,9 @@ def _dict_value(d, entries, off: int):
     return pcc_gc_load_ptr(d, ptr_add(entries, off + DICTENTRY_VALUE_OFFSET))
 
 
+_memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+
+
 def _bytes_cmp(a, b) -> int:
     la: int = _bytes_len(a)
     lb: int = _bytes_len(b)
@@ -315,15 +318,10 @@ def _bytes_cmp(a, b) -> int:
     db = _bytes_data_ptr(b)
     if ptr_is_null(da) != 0 or ptr_is_null(db) != 0:
         return 0  # A view without adjacent bytes: BufferError is set.
-    i: int = 0
-    while i < n:
-        ba: int = load_i8(da, i) & 0xFF
-        bb: int = load_i8(db, i) & 0xFF
-        if ba < bb:
-            return -1
-        if ba > bb:
-            return 1
-        i = i + 1
+    if n > 0:
+        order: int = _memcmp(da, db, n)
+        if order != 0:
+            return -1 if order < 0 else 1
     if la < lb:
         return -1
     if la > lb:

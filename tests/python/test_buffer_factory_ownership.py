@@ -77,6 +77,8 @@ class BufferModel:
             py_exc_new=self.error, py_raise_owned=self.raise_owned,
             py_tls_exc_swap_slot=self.swap, py_clear_exception=self.clear_error,
             py_incref=self.incref, py_decref=self.decref,
+            # The ints of this model are objects, so none is read as it lies.
+            _leading_small_ints=lambda sequence, tag, count, data: 0,
         )
         names = {
             '_buffer_error', '_buffer_drop', '_buffer_adopt', '_buffer_copy',
