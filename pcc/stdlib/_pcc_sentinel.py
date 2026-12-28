@@ -13,7 +13,7 @@ _frame_module_name_at = extern("py_frame_module_name_at", (c_int64,), c_obj)
 class sentinel:
     """Create a unique sentinel object with the given name."""
 
-    __slots__ = ("__name", "__defined_in", "__shown", "__weakref__")
+    __slots__ = ("__name", "__defined_in", "__shown")
 
     def __new__(cls, /, *args, repr=None, **kwargs):
         if len(args) > 1 or not args and not kwargs:
@@ -41,11 +41,25 @@ class sentinel:
     def __name__(self):
         return self.__name
 
-    def __getattribute__(self, name):
-        # The class has a __module__ of its own, which hides a property.
-        if name == "__module__":
-            return self.__defined_in
-        return object.__getattribute__(self, name)
+    @__name__.setter
+    def __name__(self, value):
+        raise AttributeError("readonly attribute")
+
+    @__name__.deleter
+    def __name__(self):
+        raise AttributeError("readonly attribute")
+
+    @property
+    def __module__(self):
+        return self.__defined_in
+
+    @__module__.setter
+    def __module__(self, value):
+        self.__defined_in = value
+
+    @__module__.deleter
+    def __module__(self):
+        del self.__defined_in
 
     def __repr__(self):
         return self.__shown
@@ -71,6 +85,5 @@ class sentinel:
         return self.__name
 
 
-sentinel.__module__ = "builtins"
 if _finish_type(sentinel) != 0:
     raise SystemError("sentinel type was not initialized")

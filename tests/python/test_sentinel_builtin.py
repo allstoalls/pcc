@@ -12,6 +12,25 @@ PROGRAM = '''
 M = sentinel("MISSING")
 print(M, type(M), bool(M), M.__module__, M.__name__, M == M, M != 3, hash(M) == hash(M))
 import copy
+import weakref
+print(sentinel.__module__, sentinel.__name__, object.__getattribute__(M, "__module__"))
+name_arg = "MISSING"
+other = sentinel(name_arg)
+print(other is M, other.__name__ is name_arg)
+marker = []
+M.__module__ = marker
+print(M.__module__ is marker, other.__module__, sentinel.__module__, M.__reduce__())
+del M.__module__
+print(hasattr(M, "__module__"), getattr(M, "__module__", 8))
+M.__module__ = None
+print(M.__module__ is None)
+M.__module__ = "__main__"
+try: M.__name__ = "changed"
+except AttributeError as e: print(e)
+try: del M.__name__
+except AttributeError as e: print(e)
+try: weakref.ref(M)
+except TypeError as e: print(e)
 print(copy.copy(M) is M, copy.deepcopy([M])[0] is M, M | int, int | M)
 print(sentinel("Q", repr="<q>"))
 for a in [(), (1,), ("a", "b")]:

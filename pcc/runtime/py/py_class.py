@@ -4899,6 +4899,12 @@ def _class_getattr_found(cls, name, held):
     if py_err_occurred() != 0:
         return null()
     if _member_tag(value) == PY_TYPE_PROPERTY:
+        # A built-in type can define an instance member named __module__.
+        # Reading the type still returns the module of the type itself.
+        if ((load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0
+                and _strs_eq(name, cstr("__module__")) != 0):
+            py_decref(value)
+            return _builtin_type_name_part(cls, 1)
         # An int's real is a property for its instances, and a descriptor
         # for what reads the class.
         shown = pcc_class_slot_member(cls, name)
