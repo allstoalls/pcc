@@ -10,11 +10,6 @@ from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_expr_binding,
     live_import_name_slot,
 )
-from pcc.frontends.python.codegen.freestanding_abi_constants import (
-    PY_TYPE_LIST,
-    PY_TYPE_TUPLE,
-)
-
 from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_helper_result_for_managed_target
 import sys
 import os
@@ -294,109 +289,6 @@ def _assign_uses_owned_unpack(host, rhs):
     )
 
 
-def _emit_unpack_sequence_size_error(host, expected, actual, span):
-    previous = host._current_try_err_block()
-    saved_cpy = host._cpy_operand_cleanup_block
-    roots = []
-    try:
-        message = StrLit(
-            span=span, ty=StrType(name="str"),
-            value="too many values to unpack (expected " + str(expected) + ", got %d)",
-        )
-        template = host._emit_slot_call_operand(message, "unpack.error.format")
-        roots.append(template)
-        host._iterator_install_cleanup(roots, previous)
-        count = host._new_slot_call_root("unpack.error.count")
-        text = host._new_slot_call_root("unpack.error.text")
-        exception = host._new_slot_call_root("unpack.error.exception")
-        roots.extend((count, text, exception))
-        host._iterator_install_cleanup(roots, previous)
-        host._slot_call_runtime_call(
-            "py_int_from_i64", (), result_slot=count, suffix_args=(actual,), span=span,
-        )
-        host._slot_call_runtime_call(
-            "py_str_mod", (template, count), result_slot=text, span=span,
-        )
-        host._slot_call_runtime_call(
-            "py_exc_new_with_value", (text,), result_slot=exception,
-            suffix_args=(ir.Constant(_I64, 2),), argument_order=(1, 0), span=span,
-        )
-        host._slot_call_runtime_call("py_raise", (exception,), span=span)
-        host.builder.branch(host._current_try_err_block())
-    finally:
-        host._try_err_block = previous
-        host._cpy_operand_cleanup_block = saved_cpy
-
-
-def _emit_bounded_tuple_unpack(host, source, items, span, ready):
-    """Extract an exact small tuple under one source-address lease.
-
-    The tuple is immutable and the checked arity bounds this non-callback
-    region. Keep the existing getter, logging, NEW-result publication and
-    error cleanup; only the repeated source leases and unused iterator roots
-    disappear. A mismatch leaves every item empty for the generic protocol.
-    """
-    previous = host._current_try_err_block()
-    saved_cpy = host._cpy_operand_cleanup_block
-    # One collector: an address lease is token 0 and its release answers 0.
-    token = ir.Constant(_I64, 0)
-    host._slot_call_check_status(token, "tuple unpack lease", span)
-    try:
-        host._try_err_block = host._slot_call_cleanup_block((), previous, ((source, token),))
-        host._cpy_operand_cleanup_block = host._try_err_block
-        fn = host.current_function
-        shape = fn.append_basic_block(host._fresh("unpack.tuple.shape"))
-        extract = fn.append_basic_block(host._fresh("unpack.tuple.extract"))
-        release = fn.append_basic_block(host._fresh("unpack.tuple.release"))
-        fallback = fn.append_basic_block(host._fresh("unpack.tuple.fallback"))
-        value = host.builder.load(source, name=host._fresh("unpack.tuple.source"))
-        tag = host.builder.call(host.runtime["py_obj_type_tag"], [value])
-        host._emit_post_call_err_check(span)
-        tagged = host.builder._block
-        host.builder.cbranch(
-            host.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_TUPLE)),
-            shape, release,
-        )
-        host.builder.position_at_end(shape)
-        value = host.builder.load(source, name=host._fresh("unpack.tuple.source"))
-        size = host.builder.call(host.runtime["py_tuple_len"], [value])
-        host._emit_post_call_err_check(span)
-        sized = host.builder._block
-        host.builder.cbranch(
-            host.builder.icmp_signed("==", size, ir.Constant(_I64, len(items))),
-            extract, release,
-        )
-        host.builder.position_at_end(extract)
-        for index, item in enumerate(items):
-            value = host.builder.load(source, name=host._fresh("unpack.tuple.source"))
-            element = host.builder.call(
-                host.runtime["py_obj_getitem_i64"], [value, ir.Constant(_I64, index)],
-                name=host._fresh("unpack.tuple.item"),
-            )
-            host._publish_slot_call_owned(item, element, label="tuple unpack item")
-            host._emit_post_call_err_check(span)
-        extracted = host.builder._block
-        host.builder.branch(release)
-        host.builder.position_at_end(release)
-        matched = host.builder.phi(_I1, name=host._fresh("unpack.tuple.matched"))
-        matched.add_incoming(ir.Constant(_I1, 0), tagged)
-        matched.add_incoming(ir.Constant(_I1, 0), sized)
-        matched.add_incoming(ir.Constant(_I1, 1), extracted)
-        # One collector: an address lease is token 0 and its release answers 0.
-        released = ir.Constant(_I64, 0)
-        # The source lease is consumed on both edges. Never release it again
-        # if the release status or pending Python exception needs cleanup.
-        host._try_err_block = previous
-        host._cpy_operand_cleanup_block = saved_cpy
-        host._slot_call_check_status(released, "tuple unpack lease release", span)
-        host._emit_post_call_err_check(span)
-        host.builder.cbranch(matched, ready, fallback)
-        host.builder.position_at_end(fallback)
-    finally:
-        host._try_err_block = previous
-        host._cpy_operand_cleanup_block = saved_cpy
-
-
 def _starred_target_index(host, target) -> int:
     """The position of the one ``*name`` among the targets, or -1."""
     found = -1
@@ -408,16 +300,21 @@ def _starred_target_index(host, target) -> int:
     return found
 
 
-def _emit_starred_items_unpack(host, stmt, star, source_root, items, roots, error) -> None:
+def _emit_items_into_roots(host, source, items, span) -> None:
+    """Every item of ``source`` to a root of its own, or the error."""
+    status = host.builder.call(
+        host.runtime["py_unpack_any_into_roots"],
+        [host.builder.load(source, name=host._fresh("unpack.source.value")),
+         host._source_slot_array(items, "unpack.roots"), ir.Constant(_I64, len(items))],
+        name=host._fresh("unpack.status"),
+    )
+    for item in items:
+        host._slot_call_note_published(item)
+    host._emit_post_call_err_check(span, error_status=status)
+
+
+def _emit_starred_items_unpack(host, stmt, star, source, items, roots, error) -> None:
     """CPython's UNPACK_EX of the source into ``items``, the starred one a list."""
-    if source_root is None:
-        source = host._emit_slot_call_operand(stmt.value, "unpack.source")
-    else:
-        source = host._new_slot_call_root("unpack.source")
-    roots.append(source)
-    host._iterator_install_cleanup(roots, error)
-    if source_root is not None:
-        host._slot_call_copy_source(source, source_root, span=stmt.span)
     parts = host._new_slot_call_root("unpack.star.parts")
     roots.append(parts)
     host._iterator_install_cleanup(roots, error)
@@ -426,19 +323,8 @@ def _emit_starred_items_unpack(host, stmt, star, source_root, items, roots, erro
         suffix_args=(ir.Constant(_I64, star), ir.Constant(_I64, len(items) - star - 1)),
         span=stmt.span,
     )
-    for index, item in enumerate(items):
-        host._slot_call_runtime_call(
-            "py_obj_getitem_i64", (parts,), result_slot=item,
-            suffix_args=(ir.Constant(_I64, index),), span=stmt.span,
-        )
-    if source_root is not None:
-        # The parent's private container owner is consumed here.
-        host.builder.call(
-            host.runtime["pcc_gc_store_root"],
-            [host._as_gc_ptr(source_root), ir.Constant(_CSTR, None)],
-        )
-    host._iterator_install_cleanup(items, error)
-    host._release_slot_call_roots((source, parts))
+    _emit_items_into_roots(host, parts, items, stmt.span)
+    host._release_slot_call_roots((parts,))
 
 
 def _unpack_local_names(host, target):
@@ -570,12 +456,10 @@ def _emit_live_import_sequence_unpack(host, stmt, target, source_root=None):
 def _emit_general_unpack(host, stmt, target, source_root):
     """Validate one unpack boundary before publishing any of its targets.
 
-    Exact builtin lists/tuples use checked indexed loads. Other iterables
-    consume at most N+1 items through the ordinary next/exception protocol.
-    A starred target takes the list of the items the others leave.
+    The runtime gives each item to a root of its own, or raises. A starred
+    target takes the list of the items the others leave. ``source_root`` is
+    the parent's root of the source, which the parent releases after an error.
     """
-    from pcc.frontends.python.codegen.iterator_builtin_lowering import _STOP_ITERATION_TAG
-
     previous = host._current_try_err_block()
     error = previous if previous is not None else host._ensure_fn_err_exit()
     saved_cpy = host._cpy_operand_cleanup_block
@@ -584,129 +468,37 @@ def _emit_general_unpack(host, stmt, target, source_root):
     count = len(target.elems)
     star = _starred_target_index(host, target)
     try:
-        # Item frames outlive the source/iterator frames. Clear an item's
-        # owner after its store, then leave lexical frames in reverse order.
+        # Item frames outlive the source's frame. Clear an item's owner after
+        # its store, then leave lexical frames in reverse order.
         for _index in range(count):
             item = host._new_slot_call_root("unpack.item")
             items.append(item)
             roots.append(item)
             host._iterator_install_cleanup(roots, error)
+        source = source_root
+        if source is None:
+            source = host._emit_slot_call_operand(stmt.value, "unpack.source", later=())
+            roots.append(source)
+            host._iterator_install_cleanup(roots, error)
         if star >= 0:
-            _emit_starred_items_unpack(host, stmt, star, source_root, items, roots, error)
-            for index, lhs in enumerate(target.elems):
-                element_type = DynType(name="dyn")
-                if index == star:
-                    lhs = lhs.args[0]
-                    element_type = ListType(name="list", elem=element_type)
-                host._store_unpack_root_target(lhs, items[index], element_type)
-                host.builder.call(host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(items[index]), ir.Constant(_CSTR, None)])
-            host._release_slot_call_roots(tuple(items))
-            return
-        if source_root is None:
-            source = host._emit_slot_call_operand(stmt.value, "unpack.source")
+            _emit_starred_items_unpack(host, stmt, star, source, items, roots, error)
         else:
-            source = host._new_slot_call_root("unpack.source")
-        roots.append(source)
-        host._iterator_install_cleanup(roots, error)
-        if source_root is not None:
-            host._slot_call_copy_source(source, source_root, span=stmt.span)
-        fn = host.current_function
-        ready = fn.append_basic_block(host._fresh("unpack.ready"))
-        if count <= 8:
-            tuple_ready = fn.append_basic_block(host._fresh("unpack.tuple.ready"))
-            _emit_bounded_tuple_unpack(host, source, items, stmt.span, tuple_ready)
-            fallback = host.builder._block
-            host.builder.position_at_end(tuple_ready)
-            if source_root is not None:
-                host.builder.call(
-                    host.runtime["pcc_gc_store_root"],
-                    [host._as_gc_ptr(source_root), ir.Constant(_CSTR, None)],
-                )
-            host.builder.branch(ready)
-            host.builder.position_at_end(fallback)
-        iterator = host._new_slot_call_root("unpack.iterator")
-        pending = host._new_slot_call_root("unpack.pending")
-        stop_class = host._new_slot_call_root("unpack.stop.class")
-        extra = host._new_slot_call_root("unpack.extra")
-        controls = (iterator, pending, stop_class, extra)
-        roots.extend(controls)
-        host._iterator_install_cleanup(roots, error)
-        sequence = fn.append_basic_block(host._fresh("unpack.sequence"))
-        indexed = fn.append_basic_block(host._fresh("unpack.indexed"))
-        iterate = fn.append_basic_block(host._fresh("unpack.iterate"))
-        generic_ready = fn.append_basic_block(host._fresh("unpack.generic.ready"))
-        tag = host._slot_call_runtime_call("py_obj_type_tag", (source,), span=stmt.span)
-        exact = host.builder.or_(
-            host.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_LIST)),
-            host.builder.icmp_signed("==", tag, ir.Constant(_I64, PY_TYPE_TUPLE)),
-        )
-        host.builder.cbranch(exact, sequence, iterate)
-        host.builder.position_at_end(sequence)
-        size = host._slot_call_runtime_call("py_obj_len", (source,), span=stmt.span)
-        oversized = fn.append_basic_block(host._fresh("unpack.sequence.too.many"))
-        fits = fn.append_basic_block(host._fresh("unpack.sequence.fits"))
-        host.builder.cbranch(
-            host.builder.icmp_signed(">", size, ir.Constant(_I64, count)), oversized, fits,
-        )
-        host.builder.position_at_end(oversized)
-        _emit_unpack_sequence_size_error(host, count, size, stmt.span)
-        host.builder.position_at_end(fits)
-        host.builder.cbranch(
-            host.builder.icmp_signed("==", size, ir.Constant(_I64, count)), indexed, iterate,
-        )
-        host.builder.position_at_end(indexed)
-        for index, item in enumerate(items):
-            host._slot_call_runtime_call(
-                "py_obj_getitem_i64", (source,), result_slot=item,
-                suffix_args=(ir.Constant(_I64, index),), span=stmt.span,
-            )
-        host.builder.branch(generic_ready)
-        host.builder.position_at_end(iterate)
-        host._slot_call_runtime_call("py_obj_unpack_iter", (source,), result_slot=iterator, span=stmt.span)
-        host.builder.call(host.runtime["py_exc_builtin_class"], [ir.Constant(_I64, _STOP_ITERATION_TAG)])
-        host._emit_post_call_err_check(stmt.span)
-        cache = host.builder.call(host.runtime["py_subs_exc_cache_slot"], [ir.Constant(_I64, _STOP_ITERATION_TAG)])
-        host._slot_call_copy_source(stop_class, cache, span=stmt.span)
-        for index, item in enumerate(items):
-            found = fn.append_basic_block(host._fresh("unpack.found"))
-            short = fn.append_basic_block(host._fresh("unpack.short"))
-            host._emit_next_owned_step(
-                iterator, item, pending, stop_class, None, stmt.span, found, short,
-                True,
-            )
-            host.builder.position_at_end(short)
-            host._emit_builtin_exception_and_branch(
-                "ValueError", "not enough values to unpack (expected " + str(count)
-                + ", got " + str(index) + ")", stmt.span,
-            )
-            host.builder.position_at_end(found)
-        too_many = fn.append_basic_block(host._fresh("unpack.too.many"))
-        host._emit_next_owned_step(
-            iterator, extra, pending, stop_class, None, stmt.span, too_many, generic_ready,
-            True,
-        )
-        host.builder.position_at_end(too_many)
-        host.builder.call(host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(extra), ir.Constant(_CSTR, None)])
-        host._emit_builtin_exception_and_branch(
-            "ValueError", "too many values to unpack (expected " + str(count) + ")", stmt.span,
-        )
-        host.builder.position_at_end(generic_ready)
-        if source_root is not None:
-            # The parent retains the lexical frame until its own boundary
-            # exits, but its private container owner is consumed here.
+            _emit_items_into_roots(host, source, items, stmt.span)
+        # The items are out: nobody needs their container any more.
+        if source_root is None:
+            host._release_slot_call_roots((source,))
+        else:
             host.builder.call(
-                host.runtime["pcc_gc_store_root"],
-                [host._as_gc_ptr(source_root), ir.Constant(_CSTR, None)],
-            )
-        host._release_slot_call_roots(controls)
-        host.builder.branch(ready)
-        host.builder.position_at_end(ready)
-        host._iterator_install_cleanup(tuple(items) + (source,), error)
-        host._release_slot_call_roots((source,))
+                host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(source), ir.Constant(_CSTR, None)])
         host._iterator_install_cleanup(items, error)
         element_types = _assign_tuple_elems(stmt.value.ty)
         for index, lhs in enumerate(target.elems):
             element_type = element_types[index] if len(element_types) == count else DynType(name="dyn")
+            if star >= 0:
+                element_type = DynType(name="dyn")
+                if index == star:
+                    lhs = lhs.args[0]
+                    element_type = ListType(name="list", elem=element_type)
             host._store_unpack_root_target(lhs, items[index], element_type)
             host.builder.call(host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(items[index]), ir.Constant(_CSTR, None)])
         host._release_slot_call_roots(tuple(items))

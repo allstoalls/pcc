@@ -1,4 +1,4 @@
-"""Exact small tuple unpacking reads its source without an address lease."""
+"""Unpacking gives each item of its source a root by one call of the runtime."""
 
 import os
 import re
@@ -11,26 +11,18 @@ from tests.python.test_slot_call_operand_roots import _emit, _probe_function
 
 
 @pytest.mark.parametrize("count", (1, 2, 8, 9))
-def test_bounded_unpack_guards_shape_before_extracting_or_activating_iterator_roots(count):
+def test_one_call_unpacks_any_source_into_empty_roots(count):
     targets = ", ".join("item" + str(index) for index in range(count))
-    if count == 1:
-        targets += ","
     body = _probe_function(_emit(
-        "def probe(source):\n    " + targets + " = source\n    return item0\n"
+        "def probe(source, target):\n    " + targets + ", target.last = source\n    return item0\n"
     ))
-    if count > 8:
-        assert "unpack.tuple.lease" not in body
-        return
     # One collector: the source takes no address lease (item 2 (d)).
     assert "@pcc_gc_foreign_lease_acquire" not in body
-    assert "@py_tuple_len(" in body
-    assert len(re.findall(r"%unpack\.tuple\.item[^\n]* = call[^\n]*@py_obj_getitem_i64", body)) == count
-    # Every NEW getter result is stored before a call can park.
-    for match in re.finditer(r"(%unpack\.tuple\.item[^ ]*) = call[^\n]*\n", body):
-        next_line = body[match.end():].splitlines()[0]
-        assert re.search(r"store ptr " + re.escape(match.group(1)) + r",", next_line)
-    assert "unpack.tuple.fallback" in body
-    assert "unpack.generic.ready" in body
+    assert re.findall(r"@py_unpack_any_into_roots\(ptr %[\w.]+, ptr %[\w.]+, i64 (\d+)\)", body) == [str(count + 1)]
+    assert "@py_obj_iter_next" not in body and "@py_obj_getitem_i64" not in body
+    # Every item has a root before the call stores there.
+    before = body[:body.index("@py_unpack_any_into_roots")]
+    assert len(set(re.findall(r"%unpack\.item\.operand[\w.]*", before))) >= count + 1
 
 
 PROGRAM = '''import gc
@@ -53,9 +45,64 @@ class Reordered(tuple):
         return iter([21, 34])
 
 
+class Listed(list):
+    pass
+
+
+class Mapped(dict):
+    pass
+
+
 class Broken:
     def __iter__(self):
         raise selected
+
+
+class Counted:
+    def __init__(self, count, error=None):
+        self.count = count
+        self.error = error
+
+    def __iter__(self):
+        for number in range(self.count):
+            yield Item('made ' + str(number))
+        if self.error is not None:
+            raise self.error
+
+
+def shapes():
+    sources = [
+        [1, 2], [1, 2, 3], [1], (1,), (1, 2, 3), {1: 'a', 2: 'b'}, {1: 'a', 2: 'b', 3: 'c'}, {1: 'a'},
+        Listed([1, 2]), Listed([1, 2, 3]), Reordered((1,)), Mapped({1: 1, 2: 2, 3: 3}), 'ab', 'abc', 'a', '',
+        b'ab', range(2), range(5), {7}, iter([1, 2]), iter([1, 2, 3]), 5, None, object, 2.5,
+        Counted(2), Counted(3), Counted(0), Counted(1, KeyError('late')), Counted(2, KeyError('late')),
+        Counted(1, StopIteration('stop')),
+    ]
+    for source in sources:
+        try:
+            holder.first, holder.second = source
+        except Exception as error:
+            print(type(source).__name__, type(error).__name__, error, error.__context__)
+        else:
+            print(type(source).__name__, type(holder.first).__name__, type(holder.second).__name__)
+        holder.first = holder.second = None
+        source = None
+        gc.collect()
+        print(events)
+        events.clear()
+    try:
+        a, (b, *c), d, e, f, g, h, i, j = 1, 'xyz', 3, 4, 5, 6, 7, 8, 9
+        print(a, b, c, d, e, f, g, h, i, j)
+        a, b, c, d, e, f, g, h, i, j = range(9)
+    except ValueError as error:
+        print(error)
+
+
+class Holder:
+    pass
+
+
+holder = Holder()
 
 
 selected = ValueError('selected error')
@@ -120,6 +167,8 @@ def main():
     target_order(Broken())
     lifetime()
     print(events)
+    events.clear()
+    shapes()
     for number in range(100):
         first, second = (number, number + 1)
         assert second - first == 1

@@ -43,6 +43,20 @@ KEEP = '''        store_ptr(taken, index * C_POINTER_SIZE, item)
         index = index + 1
     py_unpack_store_roots(taken, roots, count, owned)
 '''
+GIVE = '''    index: int = 0
+    while index < count:
+        item = py_obj_iter_next(it)
+        if ptr_is_null(item) != 0:
+            break
+        store_ptr(load_ptr(roots, index * C_POINTER_SIZE), 0, item)
+        index = index + 1
+'''
+SHORT = '''        _raise_unpacked_count(cstr("not enough values to unpack (expected "), count, index)
+        return -1
+'''
+MORE = '''    py_decref(extra)
+    # CPython says how many there are where the source knows it.
+'''
 
 
 def altered(old, new):
@@ -85,6 +99,9 @@ def test_the_theorems_check():
     (KEEP, KEEP.replace('index + 1', 'index + 2')),
     (DROP, DROP.replace('(taken, index', '(taken, 0')),
     (DROP, DROP.replace('(taken, index', '(taken, (index + 1)')),
+    (GIVE, GIVE.replace('int = 0', 'int = 1')),
+    (GIVE, GIVE.replace('(roots, index', '(roots, 0')),
+    (GIVE, GIVE.replace('index + 1', 'index + 2')),
 ])
 def test_a_wrong_position_has_no_proof(old, new):
     generated = extract.translate(altered(old, new))
@@ -114,6 +131,11 @@ def test_a_wrong_position_has_no_proof(old, new):
     ('        if load_i64(source, PYTUPLEOBJECT_LEN_OFFSET) != count:\n            return 0\n        while',
      '        while'),
     ('is_tagged_int(source) != 0 or count > _UNPACK_ROOTS', 'is_tagged_int(source) != 0'),
+    (GIVE, GIVE.replace('            break\n', '            return 0\n')),
+    (SHORT, SHORT.replace('-1', '0')),
+    (MORE, MORE.replace('    py_decref(extra)\n', '')),
+    (MORE, MORE.replace('py_decref', 'py_incref')),
+    ('    if index == count:\n        extra = ', '    if index != count:\n        extra = '),
 ])
 def test_other_changes_are_refused(old, new):
     with pytest.raises(Unsupported, match='unsupported keyword word source'):

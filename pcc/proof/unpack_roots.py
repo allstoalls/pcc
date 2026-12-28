@@ -17,6 +17,11 @@ An iterator of a zip that ends or fails at position ``n`` leaves n owners in
 the words 0 to n-1. ``zip_dropped`` releases these words, each once and the
 last first, as the end of the tuple that zip() would have made does.
 
+``py_unpack_any_into_roots`` stores the items of any iterator in empty roots.
+The first ``n`` items go to the roots 0 to n-1. It says that the source is
+unpacked only when every root has its item and the iterator has no other one,
+and the item after the last, which nobody gets, keeps no owner.
+
 The terms come from the source of the functions. That every owner is made
 before the first release is checked there. It means that an item which is
 also an old value, or which only the source holds, still has an owner when a
@@ -26,11 +31,12 @@ caller owns the source and that no other thread writes its roots are premises.
 from __future__ import annotations
 
 from pcc.proof.arithmetic import nat_eq_true
-from pcc.proof.prelude import Eq, Refl, cong, decided, trans
+from pcc.proof.prelude import Eq, Refl, bor, cong, decided, sym, trans
 from pcc.proof.runtime import Bool, Nat, impossible, linear, rewrite
 from pcc.proof.unpack_roots_source import (
-    holds, list_items, list_words, released, retain_from, store_from, stored_roots, stored_words,
-    tuple_items, tuple_words, zip_dropped, zip_from, zip_items, zip_words,
+    extra_owners, given_from, given_roots, holds, list_items, list_words, released, retain_from,
+    store_from, stored_roots, stored_words, tuple_items, tuple_words, unpacked, zip_dropped, zip_from,
+    zip_items, zip_words,
 )
 
 
@@ -217,3 +223,82 @@ def not_dropped_twice(words: Nat, high: Nat, under: Eq[words <= high, True]) -> 
         case _:
             return rewrite(higher_differs(high, words - 1, linear(under)),
                            not_dropped_twice(words - 1, high, linear(under)))
+
+
+def given_roots_walk(index: Nat, words: Nat) -> Eq[given_roots(index, words), upto(index, words)]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return cong(lambda rest: [index, *rest], given_roots_walk(index + 1, words - 1))
+
+
+def each_given_item_gets_its_root(words: Nat) -> Eq[given_roots(given_from(), words), upto(0, words)]:
+    return given_roots_walk(0, words)
+
+
+def absurd(anything: Bool, wrong: Eq[False, True]) -> Eq[anything, False]:
+    return impossible(wrong)
+
+
+def short_is_an_error(
+    stored: Nat, count: Nat, extra: Bool, short: Eq[stored < count, True],
+) -> Eq[unpacked(stored, count, extra, False), False]:
+    return rewrite(short, Refl())
+
+
+def more_is_an_error(
+    stored: Nat, count: Nat, full: Eq[stored < count, False],
+) -> Eq[unpacked(stored, count, True, False), False]:
+    return rewrite(full, Refl())
+
+
+def unpacked_roots_are_full(
+    stored: Nat, count: Nat, extra: Bool, failed: Bool, yes: Eq[unpacked(stored, count, extra, failed), True],
+) -> Eq[stored < count, False]:
+    match failed:
+        case True:
+            return impossible(yes)
+        case False:
+            return decided(stored < count,
+                lambda short: absurd(stored < count, trans(sym(short_is_an_error(stored, count, extra, short)), yes)),
+                lambda full: full)
+
+
+def unpacked_leaves_no_item(
+    stored: Nat, count: Nat, extra: Bool, failed: Bool, yes: Eq[unpacked(stored, count, extra, failed), True],
+) -> Eq[extra, False]:
+    match failed:
+        case True:
+            return impossible(yes)
+        case False:
+            match extra:
+                case False:
+                    return Refl()
+                case True:
+                    return absurd(True, trans(
+                        sym(more_is_an_error(stored, count, unpacked_roots_are_full(stored, count, True, False, yes))), yes))
+
+
+def not_less(less: Bool, full: Eq[not less, True]) -> Eq[less, False]:
+    match less:
+        case True:
+            return impossible(full)
+        case False:
+            return Refl()
+
+
+def the_item_after_the_last_keeps_no_owner(
+    stored: Nat, count: Nat, extra: Bool, failed: Bool,
+    full: Eq[bor(not extra, not (stored < count)), True], given: Eq[bor(not extra, not failed), True],
+) -> Eq[extra_owners(stored, count, extra, failed), 0]:
+    """It is asked for when every root is full, and an iterator that gives it did not fail."""
+    match extra:
+        case False:
+            return Refl()
+        case True:
+            match failed:
+                case True:
+                    return impossible(given)
+                case False:
+                    return rewrite(not_less(stored < count, full), Refl())

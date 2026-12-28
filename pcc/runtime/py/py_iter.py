@@ -610,6 +610,74 @@ def py_obj_unpack_iter(o):
     return _obj_iter_body(o, 1)
 
 
+@c_abi_export("py_unpack_any_into_roots")
+def py_unpack_any_into_roots(source, roots, count: int) -> int:
+    """Unpack any source into ``count`` empty roots: 0, or -1 with the
+    exception set.
+
+    ``roots`` has the addresses of the roots. An item goes to its root as the
+    iterator gives it. After an error the first roots hold the items that came
+    before it, and the caller releases what its roots hold.
+    """
+    if py_unpack_into_roots(source, roots, count, 0) != 0:
+        return 0
+    it = py_obj_unpack_iter(source)
+    if ptr_is_null(it) != 0:
+        return -1
+    index: int = 0
+    while index < count:
+        item = py_obj_iter_next(it)
+        if ptr_is_null(item) != 0:
+            break
+        store_ptr(load_ptr(roots, index * C_POINTER_SIZE), 0, item)
+        index = index + 1
+    extra = null()
+    if index == count:
+        extra = py_obj_iter_next(it)
+    failed: int = 0
+    if ptr_is_null(extra) != 0:
+        failed = _unpack_iteration_failed()
+    py_decref(it)
+    if failed != 0:
+        return -1
+    if index < count:
+        _raise_unpacked_count(cstr("not enough values to unpack (expected "), count, index)
+        return -1
+    if ptr_is_null(extra) != 0:
+        return 0
+    py_decref(extra)
+    # CPython says how many there are where the source knows it.
+    length: int = _length_of_container(source)
+    if length <= count:
+        length = -1
+    _raise_unpacked_count(cstr("too many values to unpack (expected "), count, length)
+    return -1
+
+
+def _length_of_container(source) -> int:
+    tag: int = _type_of(source)
+    if tag == PY_TYPE_LIST:
+        return py_list_len(source)
+    if tag == PY_TYPE_TUPLE:
+        return py_tuple_len(source)
+    if tag == PY_TYPE_DICT:
+        return py_dict_len(source)
+    return -1
+
+
+def _raise_unpacked_count(text, expected: int, got: int) -> None:
+    """ValueError ``text``, then "N, got M)", or "N)" for a negative ``got``."""
+    message = stack_alloc(96)
+    length: int = _append_text(message, 0, text)
+    length = _append_decimal(message, length, expected)
+    if got >= 0:
+        length = _append_text(message, length, cstr(", got "))
+        length = _append_decimal(message, length, got)
+    length = _append_text(message, length, cstr(")"))
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(2, message))
+
+
 @c_abi_export("py_obj_unpack_ex")
 def py_obj_unpack_ex(o, before: int, after: int):
     """CPython's starred unpacking (UNPACK_EX) of ``o``.
@@ -643,7 +711,7 @@ def py_obj_unpack_ex(o, before: int, after: int):
         return null()
     count: int = py_list_len(items)
     if count < before + after:
-        _raise_not_enough_values(before + after, count)
+        _raise_unpacked_count(cstr("not enough values to unpack (expected at least "), before + after, count)
         py_decref(items)
         return null()
     out = py_list_new(0)
@@ -685,18 +753,6 @@ def _unpack_iteration_failed() -> int:
         py_clear_exception()
         return 0
     return 1
-
-
-def _raise_not_enough_values(expected: int, got: int) -> None:
-    """ValueError "not enough values to unpack (expected at least N, got M)"."""
-    message = stack_alloc(96)
-    length: int = _append_text(message, 0, cstr("not enough values to unpack (expected at least "))
-    length = _append_decimal(message, length, expected)
-    length = _append_text(message, length, cstr(", got "))
-    length = _append_decimal(message, length, got)
-    length = _append_text(message, length, cstr(")"))
-    store_i8(message, length, 0)
-    py_raise_owned(py_exc_new(2, message))
 
 
 def _append_text(message, length: int, text) -> int:
