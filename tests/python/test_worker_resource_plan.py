@@ -83,6 +83,41 @@ def _spec_lifetime_fixture(tmp_path, monkeypatch, count=2):
     return state, commands, tasks
 
 
+def test_free_slot_checks_new_worker_before_waiting_for_sampler(tmp_path, monkeypatch):
+    state, commands, tasks = _spec_lifetime_fixture(tmp_path, monkeypatch)
+    tree = str(tmp_path / "tree")
+    monkeypatch.setenv(policy.TREE_STATE_ENV, tree)
+    monkeypatch.setenv("PCC_WORKER_TREE_REFRESH", tree)
+    monkeypatch.delenv(policy.TREE_RECOVERY_ENV, raising=False)
+    monkeypatch.delenv(policy.TREE_ADMISSION_STATE_ENV, raising=False)
+    events = []
+
+    def snapshot(path, budget, owner, active, barrier, **kwargs):
+        events.append(("read", tuple(active)))
+        if active and not any(event == "wait" for event, _ in events):
+            return None
+        return 0, {pid: MIB for pid in (owner, *active)}
+
+    def wait(seconds):
+        events.append(("wait", len(state["starts"])))
+        assert len(events) < 20
+
+    def poll(pid):
+        if not any(event == "wait" and starts == 2 for event, starts in events):
+            return pool._WORKER_RUNNING
+        return 0
+
+    monkeypatch.setattr(policy, "read_tree_state", snapshot)
+    monkeypatch.setattr(pool, "_poll_resource_worker", poll)
+    monkeypatch.setattr(pool, "_request_tree_refresh", lambda path: events.append(("refresh", path)))
+    monkeypatch.setattr(pool.time, "sleep", wait)
+    pool.run_resource_worker_processes(commands, tasks, 2, 512 * MIB, observations=[])
+    assert events[:5] == [("read", ()), ("read", (100,)), ("refresh", tree),
+                          ("wait", 1), ("read", (100,))]
+    assert events[5] == ("wait", 2)
+    assert state["retired"] == [100, 101]
+
+
 @pytest.mark.parametrize("order", ((0, 1), (1, 0)))
 def test_completed_worker_releases_spec_before_next_admission(tmp_path, monkeypatch, order):
     state, commands, tasks = _spec_lifetime_fixture(tmp_path, monkeypatch)

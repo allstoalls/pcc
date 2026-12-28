@@ -726,6 +726,7 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                     if demand:
                         require_task_fits(index, demand, available, tree_budget)
                 preflight_done = True
+            check_again = False
             while pending and len(active) < width:
                 reservations = [item[2] for item in active]
                 if any(item[3] for item in active):
@@ -870,12 +871,13 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                 _resource_diagnostic(tasks[index], "calibrate" if exclusive and retries[index] == 0 else "start",
                                      index, pid, demand, available, 0,
                                      bands[index] if bands else -1)
-                if exclusive:
-                    break
-                # Refresh live reports and the synchronized tree before the
-                # next launch; startup can invalidate an earlier reservation.
+                # Always return through the live reports and tree checks.
+                # With another slot available, ask for a fresh sample before
+                # sleeping. A declined launch or an unavailable sample waits
+                # as usual. Only a successful start can skip this sleep.
+                check_again = not exclusive and len(active) < width and bool(pending)
                 break
-            if active:
+            if active and not check_again:
                 time.sleep(0.01)
     except WorkerMemoryError as error:
         # Preserve bounded primary evidence before cleanup can replace it.
