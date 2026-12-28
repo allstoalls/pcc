@@ -7,6 +7,29 @@ import sys
 from tests.python.runtime_body_model import RUNTIME, load_functions
 
 
+def test_instance_probe_uses_a_live_field_and_falls_back_on_every_miss():
+    slot = ["current"]
+    calls = []
+    namespace = dict(
+        null=lambda: None, ptr_is_null=lambda p: p is None,
+        _cstr_is_dunder_class=lambda n: False, is_tagged_int=lambda o: False,
+        load_i32=lambda o, n: namespace["PY_TYPE_INSTANCE"],
+        pcc_diagnostics_runtime_log_event_code=lambda *args: None,
+        pcc_class_attr_load_alone=lambda o, name, receiver, fallback: slot[0],
+        py_instance_getattr=lambda o, name: calls.append(name),
+    )
+    load_functions(RUNTIME / "py_obj_ops_dispatch.py", ["py_obj_getattr_maybe"], namespace,
+                   local_helpers=False)
+    probe = namespace["py_obj_getattr_maybe"]
+    assert probe(slot, "field") == "current"
+    slot[0] = None
+    assert probe(slot, "field") is None
+    assert probe(slot, "field") is None
+    slot[0] = "new"
+    assert probe(slot, "field") == "new"
+    assert calls == ["field", "field"]
+
+
 def test_only_exact_immutable_scalars_remember_success_and_absence():
     calls = []
     cache = {}
@@ -61,6 +84,11 @@ class Index:
         raise AttributeError(name)
 
 
+class Box:
+    def __init__(self, value):
+        self.value = value
+
+
 class Derived(str):
     @property
     def token(self):
@@ -80,6 +108,15 @@ def main():
     print(getattr(1, "missing", -1), hasattr(1, "missing"), getattr(1, "missing", -2))
     print(hasattr(1, "real"), getattr(3, "real", -1))
     check(Derived("str"), ("token",))
+    box = Box(3)
+    other = Box(None)
+    check(box, ("value",))
+    del box.value
+    check(box, ("value",))
+    check(other, ("value",))
+    box.value = "bound"
+    check(box, ("value",))
+    print(getattr(box, "value", None))
     value = Index()
     check(value, ("__index__",))
     value.__index__ = 42

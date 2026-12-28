@@ -7424,6 +7424,12 @@ def py_obj_getattr_maybe(o, name):
     if tag == PY_TYPE_INSTANCE or (
         tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE
     ):
+        # The record of a normal read can return an owned value, never
+        # a cached truth bit. Re-read the field even if this type and name
+        # were seen before. Missing values and hooks use the full probe.
+        found = pcc_class_attr_load_alone(o, name, null(), null())
+        if ptr_is_null(found) == 0:
+            return found
         return py_instance_getattr(o, name)
 
     type_attr = pcc_capi_type_object_getattr(o, name)
