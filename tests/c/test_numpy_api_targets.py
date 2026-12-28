@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 
 import pytest
 
@@ -21,6 +22,72 @@ TARGETS = {
     "generate_ufunc_api.py": ("__ufunc_api.c", "__ufunc_api.h"),
 }
 NAMES = [name for outputs in TARGETS.values() for name in outputs]
+
+
+@pytest.fixture
+def module_source(tmp_path):
+    """Extract only the core API sources from the original sdist, outside the checkout."""
+    archive = Path(os.environ["PCC_NUMPY_255_SDIST"])
+    assert digest(archive) == "5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf"
+    root = tmp_path.resolve() / "numpy-2.5.5"
+    fixed = {"PKG-INFO", "numpy/_core/meson.build", "numpy/_build_utils/conv_template.py",
+             "numpy/_core/include/numpy/ndarrayobject.h", "numpy/_core/include/numpy/ufuncobject.h"}
+    with tarfile.open(archive, "r|gz") as tar:
+        for member in tar:
+            name = member.name.removeprefix(root.name + "/")
+            if member.isfile() and (name in fixed or name.startswith((
+                "numpy/_core/code_generators/", "numpy/_core/src/",
+            ))):
+                tar.extract(member, tmp_path, filter="data")
+    return root
+
+
+@pytest.mark.pcc_gate(env="PCC_NUMPY_255_SDIST")
+def test_255_api_inputs_and_products_match_the_stock_modules(module_source, tmp_path):
+    """Independent CPython reference, never a source of files for the native compiler."""
+    from scripts import numpy_api_targets as api
+
+    plan = api.generator_plan(module_source)
+    assert len(plan.inputs) == 103
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    env = native_environment({"PYTHONPATH": str(module_source / api.CORE)}, tmp_path)
+    for script, names in TARGETS.items():
+        module = "code_generators." + Path(script).stem
+        args = ["-o", str(reference / names[0] if len(names) == 1 else reference)]
+        if script == "generate_numpy_api.py":
+            args.extend(["--ignore", str(reference / "__umath_generated.c")])
+        job = plan.api_generators["numpy/_core/code_generators/" + script]
+        assert job.module == module and api.arguments(job, reference) == args
+        subprocess.run([sys.executable, "-B", "-P", "-S", "-m", module, *args],
+                       cwd=reference, env=env, check=True, timeout=15)
+    assert api.generator_plan(module_source) == plan
+    assert set(plan.verify_products(reference)) == set(NAMES)
+    (reference / "__ufunc_api.h").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="pinned rendering"):
+        plan.verify_products(reference)
+    (module_source / "numpy/_build_utils/conv_template.py").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="source inventory"):
+        api.generator_plan(module_source)
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(env="PCC_NUMPY_255_SDIST")
+@pytest.mark.parametrize("owner", ["pcc0", "pcc1"])
+def test_255_api_renderers_match_the_stock_outputs(module_source, tmp_path, owner, pcc_runtime_archive):
+    from scripts import numpy_api_targets as api
+
+    compiler = Path(os.environ["PCC1_BINARY"]) if owner == "pcc1" else None
+    plan = api.generator_plan(module_source)
+    build = module_source / census.SOURCE_BUILD_DIR
+    generated = tmp_path.resolve() / "generated"
+    report = api.render(build, generated, compiler=compiler, archive=pcc_runtime_archive, source_plan=plan)
+    assert report["sources"] == api.MODULE_SOURCE_SHA256
+    assert report["products"] == plan.verify_products(generated / api.CORE)
+    for name, tool in report["renderers"].items():
+        assert tool["owner"] == owner and tool["driver_sha256"] == plan.inputs[name]
+        assert tool["compiler_sha256"] == (digest(compiler) if compiler else None)
+        assert tool["runtime_sha256"] == digest(pcc_runtime_archive)
 
 
 def test_full_census_cannot_copy_configured_api_files(tmp_path, monkeypatch):
