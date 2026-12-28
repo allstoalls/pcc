@@ -35,6 +35,17 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         }
 
 
+@pytest.mark.parametrize("host", (False, True))
+def test_compile_environment_binds_runtime_sources_and_archive(tmp_path, monkeypatch, host):
+    root = tmp_path / "selected"
+    archive = tmp_path / "runtime" / "libpy_runtime_pcc_py.a"
+    monkeypatch.setenv("PCC_RUNTIME_DIR", str(tmp_path / "builder"))
+    env = costs.user.environment(tmp_path / "compiler", root, archive, host=host)
+    assert env["PCC_SOURCE_ROOT"] == env["PCC_REPO_ROOT"] == str(root)
+    assert env["PCC_RUNTIME_DIR"] == str(root / "pcc/runtime")
+    assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
+
+
 def test_each_documented_builtin_has_its_own_call():
     # https://docs.python.org/3.15/builtins/functions.html
     # Discover the public callables in a fresh interpreter with no site

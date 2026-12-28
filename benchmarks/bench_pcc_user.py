@@ -38,6 +38,9 @@ def _launch_environment(directory: Path, source: Path, archive: Path, *, host: b
         "LANG": os.environ.get("LANG", "en_US.UTF-8"),
         "PCC_SOURCE_ROOT": str(source),
         "PCC_REPO_ROOT": str(source),
+        # A prebuilt compiler may otherwise inspect the runtime sources
+        # embedded in its own build path while checking this archive.
+        "PCC_RUNTIME_DIR": str(source / "pcc" / "runtime"),
         "PCC_RUNTIME_ARCHIVE": str(archive),
         "PCC_PY_RUN_CACHE_DIR": str(directory / "scripts"),
         "PCC_PY_FRONTEND_IR_CACHE_DIR": str(directory / "frontend"),
