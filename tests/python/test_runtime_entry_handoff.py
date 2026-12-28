@@ -850,6 +850,42 @@ def test_selected_metaclass_call_consumes_and_restores_deferred_context(failure)
     assert not model.registered and model.active() == 0
 
 
+@pytest.mark.parametrize("failure", (None, "_sentinel__name", "_sentinel__defined_in"))
+def test_sentinel_publishes_only_a_complete_instance(failure):
+    model = SpecialCallModel()
+    cls = model.cls()
+    model.store("pcc_sentinel_type_bits", 0, cls)
+    name = model.make(model.abi.PY_TYPE_STR)
+    instance = model.make(model.abi.PY_TYPE_INSTANCE)
+    module = model.make(model.abi.PY_TYPE_STR)
+    seen = []
+
+    def define(owner, key, value):
+        assert owner == instance
+        if key == failure:
+            model.error = model.exception("store failed")
+            return -1
+        seen.append((key, value))
+        return 0
+
+    def current(depth):
+        assert depth == 0
+        model.references[module] += 1
+        return module
+
+    model.ns.update(py_obj_set_declared_field=define, py_frame_module_name_at=current,
+                    py_instance_new=lambda owner: instance)
+    source, args, output = model.own(cls), model.own(model.tuple([name])), model.own(0)
+    status = model.ns["py_obj_call_slots"](source, args, 0, output)
+    assert (status, model.load(output)) == ((-1, 0) if failure else (0, instance))
+    assert model.references[instance] == int(not failure) and model.references[module] == 1
+    assert bool(model.error) == bool(failure)
+    assert not model.frames and not model.registered
+    if not failure:
+        assert seen == [("_sentinel__name", name), ("_sentinel__shown", name),
+                        ("_sentinel__defined_in", module)]
+
+
 @pytest.mark.parametrize("backend", (0, 3))
 @pytest.mark.parametrize("outcome", ("made", "raises", "returns a value"))
 def test_plain_class_call_moves_the_instance_out(outcome, backend):

@@ -6,7 +6,7 @@ here (pcc.frontends.python.builtin_function_values).
 
 from pcc.extern import c_int64, c_obj, extern
 
-_finish_type = extern("py_builtin_type_init", (c_obj,), c_int64)
+_finish_type = extern("py_sentinel_type_init", (c_obj,), c_int64)
 _frame_module_name_at = extern("py_frame_module_name_at", (c_int64,), c_obj)
 
 

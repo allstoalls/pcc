@@ -55,8 +55,11 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
+    atomic_load_i64,
+    atomic_store_i64,
     cstr,
     define_global_i32,
+    define_global_i64,
     define_thread_local_ptr_null,
     call_ptr1,
     call_ptr2,
@@ -273,6 +276,9 @@ py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 _object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
+py_builtin_type_init = extern("py_builtin_type_init", (c_ptr,), c_int64)
+py_obj_set_declared_field = extern("py_obj_set_declared_field", (c_ptr, c_ptr, c_ptr), c_int64)
+py_frame_module_name_at = extern("py_frame_module_name_at", (c_int64,), c_ptr)
 _class_apply_adopt = extern("pcc_class_apply_adopt", (c_ptr, c_ptr, c_int64), c_int64)
 _super_raise_message = extern("pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
 _property_raise_missing = extern("pcc_class_property_raise_missing", (c_ptr, c_ptr, c_ptr), c_void)
@@ -952,6 +958,55 @@ _DIRECT_CALL_INIT_RESULT = 5
 _DIRECT_CALL_ERROR = 6
 _DIRECT_CALL_COUNT = 7
 define_global_i32("pcc_direct_call_frame_map", 7)
+define_global_i64("pcc_sentinel_type_bits", 0)
+
+
+@c_abi_export("py_sentinel_type_init")
+def py_sentinel_type_init(cls) -> int:
+    """Publish only the immortal type from _pcc_sentinel, never a class by name."""
+    if py_builtin_type_init(cls) != 0:
+        return -1
+    atomic_store_i64(global_addr("pcc_sentinel_type_bits"), 0, ptr_to_int(cls), "release")
+    return 0
+
+
+def _direct_sentinel(roots, sources, counts: i64) -> int:
+    """sentinel(name) with an exact str. The type owns the three slot names.
+
+    The caller keeps name live. This path has no Python __new__ frame, so the
+    current activation defines the sentinel. The call frame owns the instance
+    and the module name until publication or error cleanup.
+    """
+    cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+    if ptr_to_int(cls) != atomic_load_i64(global_addr("pcc_sentinel_type_bits"), 0, "acquire"):
+        return 1
+    if counts == 1:
+        name_slot = load_ptr(sources, 0)
+    elif counts == 0:
+        args = load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE)
+        if (ptr_is_null(args) != 0 or py_tuple_len(args) != 1
+                or ptr_is_null(load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)) == 0):
+            return 1
+        name_slot = ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    else:
+        return 1
+    name = load_ptr(name_slot, 0)
+    if ptr_is_null(name) != 0 or is_tagged_int(name) != 0 or load_i32(name, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
+        return 1
+    made = py_instance_new(cls)
+    if ptr_is_null(made) != 0:
+        return _special_error(cstr("sentinel allocation failed"))
+    store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE, made)
+    if (py_obj_set_declared_field(made, cstr("_sentinel__name"), name) != 0
+            or py_obj_set_declared_field(made, cstr("_sentinel__shown"), name) != 0):
+        return _special_error(cstr("cannot set sentinel name"))
+    module = py_frame_module_name_at(0)
+    if ptr_is_null(module) != 0:
+        return _special_error(cstr("cannot resolve sentinel module"))
+    store_ptr(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE, module)
+    if py_obj_set_declared_field(made, cstr("_sentinel__defined_in"), module) != 0:
+        return _special_error(cstr("cannot set sentinel module"))
+    return 0
 
 
 def _direct_class_call(roots, sources, counts: i64) -> int:
@@ -959,7 +1014,7 @@ def _direct_class_call(roots, sources, counts: i64) -> int:
     store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
               _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
-        return 1
+        return _direct_sentinel(roots, sources, counts)
     store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
               py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:

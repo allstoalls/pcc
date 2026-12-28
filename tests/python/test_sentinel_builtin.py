@@ -17,6 +17,20 @@ print(sentinel.__module__, sentinel.__name__, object.__getattribute__(M, "__modu
 name_arg = "MISSING"
 other = sentinel(name_arg)
 print(other is M, other.__name__ is name_arg)
+class Text(str): pass
+def exercise(cls, name):
+    obj = cls(name)
+    again = cls(*(name,))
+    print(type(obj) is cls, obj is not again, obj.__name__ is name, repr(obj) is name,
+          obj.__module__, again.__module__)
+exercise(sentinel, "".join(["M", "ISSING"]))
+exercise(sentinel, Text("CUSTOM"))
+def shadow():
+    class sentinel:
+        def __new__(cls, name):
+            return ("shadow", name)
+    print(sentinel("other"))
+shadow()
 marker = []
 M.__module__ = marker
 print(M.__module__ is marker, other.__module__, sentinel.__module__, M.__reduce__())
