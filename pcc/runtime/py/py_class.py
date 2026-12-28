@@ -23,6 +23,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS,
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
+    PY_FLAG_SET_FROZEN,
     PY_FLAG_FUNC_BUILTIN,
     PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_TYPE_NONE,
@@ -334,7 +335,9 @@ py_obj_sorted_slots = extern(
 py_tuple_from_list = extern("py_tuple_from_list", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
-py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
+py_str_concat_parts = extern("py_str_concat_parts", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
+py_set_len = extern("py_set_len", (c_ptr,), c_int64)
 py_set_new = extern("py_set_new", (), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
@@ -7772,18 +7775,42 @@ def _object_member_value(member, receiver, cls, name):
     return member
 
 
-def _abc_concat(left, right):
-    """``left + right`` for two strs, consuming both; null on failure."""
-    if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
-        if ptr_is_null(left) == 0:
-            py_decref(left)
-        if ptr_is_null(right) == 0:
-            py_decref(right)
+def _abstract_names(abstracts):
+    """The sorted names, NEW. A singleton frozenset is already ordered."""
+    if (is_tagged_int(abstracts) == 0 and load_i32(abstracts, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_SET
+            and (load_i32(abstracts, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_SET_FROZEN) != 0
+            and py_set_len(abstracts) == 1):
+        return py_set_items(abstracts)
+    slots = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(slots, 0, abstracts)
+    store_ptr(slots, C_POINTER_SIZE, null())
+    status: int = py_obj_sorted_slots(slots, null(), null(), 0, ptr_add(slots, C_POINTER_SIZE))
+    names = load_ptr(slots, C_POINTER_SIZE)
+    if status != 0:
+        if ptr_is_null(names) == 0:
+            py_decref(names)
         return null()
-    result = py_obj_add(left, right)
-    py_decref(left)
-    py_decref(right)
-    return result
+    return names
+
+
+def _abstract_message(cls, joined, count: int):
+    """Build the TypeError in one pass, including any NUL in the names."""
+    prefix = _abc_text(cstr("Can't instantiate abstract class "))
+    name = _abc_text(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    if count > 1:
+        detail = _abc_text(cstr(" without an implementation for abstract methods '"))
+    else:
+        detail = _abc_text(cstr(" without an implementation for abstract method '"))
+    quote = _abc_text(cstr("'"))
+    message = null()
+    if (ptr_is_null(prefix) == 0 and ptr_is_null(name) == 0
+            and ptr_is_null(detail) == 0 and ptr_is_null(quote) == 0):
+        message = py_str_concat_parts(prefix, name, detail, joined, quote, null())
+    py_decref(quote)
+    py_decref(detail)
+    py_decref(name)
+    py_decref(prefix)
+    return message
 
 
 def _abc_refuse_instantiation(cls):
@@ -7800,15 +7827,9 @@ def _abc_refuse_instantiation(cls):
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(6, cstr("__abstractmethods__")))
         return null()
-    slots = stack_alloc(2 * C_POINTER_SIZE)
-    store_ptr(slots, 0, abstracts)
-    store_ptr(slots, C_POINTER_SIZE, null())
-    status: int = py_obj_sorted_slots(slots, null(), null(), 0, ptr_add(slots, C_POINTER_SIZE))
+    names = _abstract_names(abstracts)
     py_decref(abstracts)
-    names = load_ptr(slots, C_POINTER_SIZE)
-    if status != 0 or ptr_is_null(names) != 0:
-        if ptr_is_null(names) == 0:
-            py_decref(names)
+    if ptr_is_null(names) != 0:
         return null()
     count: int = py_list_len(names)
     separator = _abc_text(cstr("', '"))
@@ -7817,14 +7838,10 @@ def _abc_refuse_instantiation(cls):
         joined = py_str_join(separator, names)
         py_decref(separator)
     py_decref(names)
-    message = _abc_text(cstr("Can't instantiate abstract class "))
-    message = _abc_concat(message, _abc_text(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)))
-    if count > 1:
-        message = _abc_concat(message, _abc_text(cstr(" without an implementation for abstract methods '")))
-    else:
-        message = _abc_concat(message, _abc_text(cstr(" without an implementation for abstract method '")))
-    message = _abc_concat(message, joined)
-    message = _abc_concat(message, _abc_text(cstr("'")))
+    message = null()
+    if ptr_is_null(joined) == 0:
+        message = _abstract_message(cls, joined, count)
+        py_decref(joined)
     if ptr_is_null(message) != 0:
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("abstract class message: out of memory")))

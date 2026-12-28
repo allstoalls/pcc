@@ -179,6 +179,12 @@ PROGRAM = textwrap.dedent(
     print(type(Half()).__name__, type(Half).__name__, type(Square).__name__, type(Box).__name__)
     Plain.__abstractmethods__ = frozenset({"f"})
     print(build(Plain))
+    for names in (frozenset({"π"}), frozenset({"文", "a"}), frozenset({"a\\x00b"}),
+                  frozenset({1}), ("z", "a")):
+        Plain.__abstractmethods__ = names
+        print(repr(build(Plain)))
+    Plain.__abstractmethods__ = frozenset()
+    print(Plain().f())
     """
 ).lstrip()
 OUTPUT = (
@@ -203,6 +209,12 @@ OUTPUT = (
     " ['perimeter'] []\n"
     "Half ABCMeta ABCMeta ABCMeta\n"
     "Can't instantiate abstract class Plain without an implementation for abstract method 'f'\n"
+    "\"Can't instantiate abstract class Plain without an implementation for abstract method 'π'\"\n"
+    "\"Can't instantiate abstract class Plain without an implementation for abstract methods 'a', '文'\"\n"
+    "\"Can't instantiate abstract class Plain without an implementation for abstract method 'a\\x00b'\"\n"
+    "'sequence item 0: expected str instance, int found'\n"
+    "\"Can't instantiate abstract class Plain without an implementation for abstract methods 'a', 'z'\"\n"
+    "plain\n"
 )
 
 # The abstract class, a partial implementation and the instantiation live in
