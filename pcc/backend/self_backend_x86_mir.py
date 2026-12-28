@@ -49,9 +49,7 @@ from .self_backend_value_arena import CompilerInt2, CompilerInt4
 from .self_backend_x86_dynamic_stack import has_checked_dynamic_stack
 from .self_backend_x86_mir_select import EMPTY_SELECTION, X86MIRSelection, select_x86_operands
 
-from pcc.unsafe import free, int_to_ptr, load_i32, malloc, ptr_to_int, store_i32
 from bisect import bisect_right
-import struct
 
 # Physical x86 register IDs. rsp/rbp are fixed frame registers; r10/r11
 # belong exclusively to lowering scratch and edge-cycle resolution.
@@ -178,12 +176,10 @@ class X86MIRFunction:
 
 class X86MIRAllocation:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('registers', 'interference', 'allowed', 'live_in', 'live_out', 'saved', 'instruction_live_after', 'block_body_live', 'exit_live')
+    __slots__ = ('registers', 'live_in', 'live_out', 'saved', 'instruction_live_after', 'block_body_live', 'exit_live')
 
-    def __init__(self, registers: tuple[int, ...], interference: tuple[int, ...], allowed: tuple[int, ...], live_in: tuple[int, ...], live_out: tuple[int, ...], saved: tuple[int, ...], instruction_live_after: tuple[tuple[int | None, ...], ...], block_body_live: tuple[int, ...], exit_live: tuple[tuple[int, ...], ...] = ()) -> None:
+    def __init__(self, registers: tuple[int, ...], live_in: tuple[int, ...], live_out: tuple[int, ...], saved: tuple[int, ...], instruction_live_after: tuple[tuple[int | None, ...], ...], block_body_live: tuple[int, ...], exit_live: tuple[tuple[int, ...], ...] = ()) -> None:
         self.registers = registers
-        self.interference = interference
-        self.allowed = allowed
         self.live_in = live_in
         self.live_out = live_out
         self.saved = saved
@@ -686,186 +682,40 @@ def _liveness(mir: X86MIRFunction) -> tuple[list[int], list[int]]:
     return live_in, live_out
 
 
-# Above this value count a dense n×n ordinal bitset can cost tens of
-# megabytes even when the actual graph is sparse. Use exact packed adjacency
-# for larger functions; small functions retain the inexpensive dense oracle.
-_PACKED_GRAPH_MIN_VALUES = 4096
-_PACKED_GRAPH_MAX_BYTES = 128 * 1024 * 1024
+def _first_free(registers, choices: int, held: list[int], points: int) -> int:
+    """The first of ``registers`` that a value held at ``points`` may have."""
+    for register in registers:
+        if register >= 0 and choices & (1 << register) and not held[register] & points:
+            return register
+    return -1
 
 
-class MIRAllocationBudgetExceeded(Exception):
-    """A proven compact graph cannot fit its private deterministic bound."""
-
-
-class _PackedU32:
-    """One private fixed-size uint32 arena, no managed edge objects."""
-    __slots__ = ("address", "host")
-
-    def __init__(self, count: int) -> None:
-        self.address = 0
-        self.host = bytearray()
-        if count:
-            try:
-                address = ptr_to_int(malloc(count * 4))
-            except NotImplementedError:
-                # CPython semantic oracle; packed, unlike list[int].
-                self.host = bytearray(count * 4)
-                return
-            if address == 0:
-                raise MemoryError("x64 MIR packed graph allocation failed")
-            self.address = address
-
-    def get(self, index: int) -> int:
-        if self.address:
-            return load_i32(int_to_ptr(self.address), index * 4) & 0xFFFFFFFF
-        return struct.unpack_from("<I", self.host, index * 4)[0]
-
-    def set(self, index: int, value: int) -> None:
-        if self.address:
-            store_i32(int_to_ptr(self.address), index * 4, value)
-        else:
-            struct.pack_into("<I", self.host, index * 4, value)
-
-    def close(self) -> None:
-        if self.address:
-            free(int_to_ptr(self.address))
-            self.address = 0
-        self.host = bytearray()
-
-
-def _fill_packed_interference(mir: X86MIRFunction, candidate_mask: int,
-                              live_in: list[int], live_out: list[int],
-                              degree: list[int]):
-    """Fill bounded symmetric CSR, then deduplicate each row in place.
-
-    The first scan reserves exact edge-event capacities (duplicates allowed).
-    Recompute the same definitions from the fixed point rather than retaining
-    an extra edge list; row order is irrelevant to occupied-register unions.
-    A reusable generation mark array gives the exact degree for color ranking.
-    """
-    starts = [0]
-    for amount in degree:
-        starts.append(starts[-1] + amount)
-    arena = _PackedU32(starts[-1])
-    cursor = starts[:-1]
-    try:
-        def append(value: int, live: int) -> None:
-            if value < 0 or not candidate_mask & (1 << value):
-                return
-            others = live & candidate_mask & ~(1 << value)
-            pos = cursor[value]
-            for other in _bits(others):
-                arena.set(pos, other)
-                pos += 1
-                arena.set(cursor[other], value)
-                cursor[other] += 1
-            cursor[value] = pos
-
-        for block in mir.blocks:
-            live = live_out[block.block_id] | _mask(block.terminator_inputs)
-            leaving = len(block.exits)
-            for position in range(len(block.instructions) - 1, -1, -1):
-                operation = block.instructions[position]
-                if leaving and block.exits[leaving - 1].position == position:
-                    leaving -= 1
-                    live |= live_in[block.exits[leaving].target] | (1 << block.exits[leaving].condition)
-                dest = operation.result
-                append(dest, live)
-                if dest >= 0:
-                    live &= ~(1 << dest)
-                live |= _mask(operation.inputs)
-            for phi in block.phi_defs:
-                append(phi, live)
-        if mir.blocks:
-            for argument in mir.arguments:
-                append(argument, live_in[0])
-        marks = [-1] * len(degree)
-        for value in range(len(degree)):
-            begin = starts[value]
-            end = starts[value + 1]
-            if cursor[value] != end:
-                raise RuntimeError("x64 MIR packed graph fill mismatch")
-            write = begin
-            for read in range(begin, end):
-                other = arena.get(read)
-                if marks[other] == value:
-                    continue
-                marks[other] = value
-                if write != read:
-                    arena.set(write, other)
-                write += 1
-            degree[value] = write - begin
-        return arena, starts
-    except BaseException:
-        arena.close()
-        raise
-
-
-def _merge_packed_clobber_union(unions: dict[int, int], signature: int,
-                                affected: int) -> None:
-    # Repeated machine restrictions are intersections. Union exactly the
-    # affected virtual IDs for each identical clobber mask, then apply the
-    # intersection once; no allowed-mask reader runs before coloring.
-    if signature in unions:
-        unions[signature] |= affected
-    else:
-        unions[signature] = affected
-
-
-def _apply_packed_clobber_unions(allowed: list[int], unions: dict[int, int]) -> None:
-    for signature in unions:
-        restriction = ~signature
-        for value_id in _bits(unions[signature]):
-            allowed[value_id] &= restriction
-
-
-def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
-                     force_packed: bool = False) -> X86MIRAllocation:
+def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True) -> X86MIRAllocation:
     """Color virtual SSA by actual CFG interference and machine clobbers.
 
     Spill decisions refer to the authoritative frame plan. No second late
     allocator may claim these registers if this path is ultimately emitted.
+
+    Each definition and each clobbering instruction is a point, counted while
+    every block is walked from its end. A value is held at the points where it
+    is live or defined, and two values may share a register if no point holds
+    both (pcc/proof/live_points.py). No graph of the pairs is built.
     """
     count = len(mir.values)
     pinned = set(mir.pinned)
-    candidate_mask = 0
-    for mir_value in mir.values:
-        if mir_value.used and mir_value.value_id not in pinned:
-            candidate_mask |= 1 << mir_value.value_id
     live_in, live_out = _liveness(mir)
-    packed = force_packed or count >= _PACKED_GRAPH_MIN_VALUES
-    if packed and count > 0xFFFFFFFF:
-        raise MIRAllocationBudgetExceeded("x64 MIR value IDs exceed uint32")
-    interference = [] if packed else [0] * count
-    degree = [0] * count if packed else []
-    edge_events = 0
-    allowed = [ALL_REGISTER_MASK if candidate_mask & (1 << value_id) else 0
-               for value_id in range(count)]
-    clobber_unions: dict[int, int] = {}
+    allowed = [ALL_REGISTER_MASK] * count
     weights = [0] * count
     aliases: list[list[int]] = [[] for _ in range(count)]
     hints: dict[int, list[int]] = {}
     instruction_live_after: list[list[int | None]] = [[None] * len(block.instructions) for block in mir.blocks]
-    block_body_live = [0] * len(mir.blocks)
+    block_body_live: list[int] = []
     exit_live = [[0] * len(block.exits) for block in mir.blocks]
-
-    def interfere(value: int, live: int) -> None:
-        nonlocal edge_events
-        if value < 0 or not candidate_mask & (1 << value):
-            return
-        others = live & candidate_mask & ~(1 << value)
-        if packed:
-            amount = others.bit_count()
-            edge_events += amount
-            if edge_events * 8 > _PACKED_GRAPH_MAX_BYTES:
-                raise MIRAllocationBudgetExceeded("x64 MIR packed interference bound")
-            degree[value] += amount
-            for other in _bits(others):
-                degree[other] += 1
-        else:
-            interference[value] |= others
-            for other in _bits(others):
-                interference[other] |= 1 << value
+    # The runs of points that hold each value, and where its open run began.
+    runs: list[list[tuple[int, int]]] = [[] for _ in range(count)]
+    began = [0] * count
+    clobbered: dict[int, list[int]] = {}
+    point = 0
 
     # Backward edges approximate weighted hot loop ranges for ranking only;
     # correctness is entirely the exact fixed-point live sets.
@@ -875,9 +725,16 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
             if target <= block.block_id:
                 for member in range(target, block.block_id + 1):
                     loop_depth[member] += 1
+    live = 0
     for block in mir.blocks:
         weight = 1 << min(3 * loop_depth[block.block_id], 9)
+        # A value that is live on both sides keeps its run open.
+        before = live
         live = live_out[block.block_id] | _mask(block.terminator_inputs)
+        for value in _bits(before & ~live):
+            runs[value].append((began[value], point))
+        for value in _bits(live & ~before):
+            began[value] = point
         for value in set(block.terminator_inputs):
             if value >= 0:
                 weights[value] += weight
@@ -888,52 +745,69 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
                 leaving -= 1
                 leave = block.exits[leaving]
                 exit_live[block.block_id][leaving] = live
-                live |= live_in[leave.target] | (1 << leave.condition)
+                needed = live_in[leave.target] | (1 << leave.condition)
+                for value in _bits(needed & ~live):
+                    began[value] = point
+                live |= needed
                 weights[leave.condition] += weight
+            inputs = operation.inputs
+            dying = [value for value in inputs if value >= 0 and not live & (1 << value)]
             # Only actual pointer retirement needs the full post-operation
             # set. No death means lowering must not inspect or retain it.
-            if keep_diagnostics or any(
-                    v >= 0 and v not in pinned and mir.values[v].pointer
-                    and not live & (1 << v) for v in operation.inputs):
+            retained = keep_diagnostics
+            for value in dying:
+                if mir.values[value].pointer and value not in pinned:
+                    retained = True
+            if retained:
                 instruction_live_after[block.block_id][position] = live
             dest = operation.result
-            dest_bit = 0 if dest < 0 else 1 << dest
-            if operation.clobbers:
-                affected = live & ~dest_bit
-                if operation.local_fixed_clobber:
-                    affected |= _mask(operation.inputs) | dest_bit
-                affected &= candidate_mask
-                if packed:
-                    _merge_packed_clobber_union(clobber_unions, operation.clobbers, affected)
-                else:
-                    for value in _bits(affected):
-                        allowed[value] &= ~operation.clobbers
-            interfere(dest, live)
-            for hinted, register in operation.hints:
-                hints.setdefault(hinted, []).append(register)
             if dest >= 0:
+                if live & (1 << dest):
+                    runs[dest].append((began[dest], point + 1))
+                    live ^= 1 << dest
+                else:
+                    runs[dest].append((point, point + 1))
+                point += 1
                 weights[dest] += weight
                 # Prefer legal coalescing with a dying input, especially
                 # x86's destructive two-address operations.
-                for operand in operation.inputs:
-                    if operand >= 0 and not live & (1 << operand):
-                        aliases[dest].append(operand)
-                        aliases[operand].append(dest)
-            live &= ~dest_bit
-            live |= _mask(operation.inputs)
-            for value in set(operation.inputs):
+                for value in dying:
+                    aliases[dest].append(value)
+                    aliases[value].append(dest)
+            if operation.clobbers:
+                # A point of its own: the result may have such a register.
+                clobbered.setdefault(operation.clobbers, []).append(point)
+                point += 1
+                if operation.local_fixed_clobber:
+                    for value in (*inputs, dest):
+                        if value >= 0:
+                            allowed[value] &= ~operation.clobbers
+            for hinted, register in operation.hints:
+                hints.setdefault(hinted, []).append(register)
+            for value in dying:
+                began[value] = point
+                live |= 1 << value
+            for value in set(inputs):
                 if value >= 0:
                     weights[value] += weight
-        block_body_live[block.block_id] = live
-        for phi in block.phi_defs:
-            interfere(phi, live)
-            weights[phi] += weight
-        live &= ~_mask(block.phi_defs)
+        block_body_live.append(live)
+        if block.phi_defs:
+            # The phis are defined together, at one point.
+            point += 1
+            for phi in block.phi_defs:
+                weights[phi] += weight
+                if live & (1 << phi):
+                    runs[phi].append((began[phi], point))
+                    live ^= 1 << phi
+                else:
+                    runs[phi].append((point - 1, point))
+    for value in _bits(live):
+        runs[value].append((began[value], point))
     # Arguments are simultaneous entry definitions, not pre-colored ABI
     # aliases. The prologue's true parallel copies select their colors.
-    entry_live = live_in[0] if mir.blocks else 0
+    for value in _bits((live_in[0] if mir.blocks else 0) | _mask(mir.arguments)):
+        runs[value].append((point, point + 1))
     for index, argument in enumerate(mir.arguments):
-        interfere(argument, entry_live)
         weights[argument] += 1
         if index < len(mir.abi.argument_registers):
             hints.setdefault(argument, []).append(mir.abi.argument_registers[index])
@@ -945,66 +819,40 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
                 aliases[phi].append(incoming)
                 aliases[incoming].append(phi)
 
-    if packed:
-        _apply_packed_clobber_unions(allowed, clobber_unions)
+    # The points at which each register is taken.
+    held = [0] * ALL_REGISTER_MASK.bit_length()
+    for clobbers, points in clobbered.items():
+        taken = _mask(points)
+        for register in _bits(clobbers & ALL_REGISTER_MASK):
+            held[register] |= taken
+    # Of two values that weigh the same, the one with fewer points goes first:
+    # it leaves more room.
+    order = []
+    for candidate in mir.values:
+        value = candidate.value_id
+        if candidate.used and value not in pinned:
+            order.append((-weights[value], sum([end - begin for begin, end in runs[value]]), value))
+    order.sort()
+    returned = set(mir.returned)
     registers = [-1] * count
-    arena = None
-    starts: list[int] = []
-    if packed:
-        arena, starts = _fill_packed_interference(mir, candidate_mask, live_in, live_out, degree)
-    else:
-        degree = [row.bit_count() for row in interference]
-    try:
-        order = sorted(_bits(candidate_mask), key=lambda value: (-weights[value], -degree[value], value))
-        for value in order:
-            occupied = 0
-            if arena is not None:
-                for index in range(starts[value], starts[value] + degree[value]):
-                    register = registers[arena.get(index)]
-                    if register >= 0:
-                        occupied |= 1 << register
-            else:
-                for other in _bits(interference[value]):
-                    register = registers[other]
-                    if register >= 0:
-                        occupied |= 1 << register
-            choices = allowed[value] & ~occupied
-            if not choices:
-                continue
-            # A returned value computed in RAX needs no final move.
-            desired = 0 if choices & 1 and value in mir.returned else -1
-            for alias in aliases[value] if desired < 0 else ():
-                register = registers[alias]
-                if register >= 0 and choices & (1 << register):
-                    desired = register
-                    break
-            if desired < 0 and value in hints:
-                for register in hints[value]:
-                    if choices & (1 << register):
-                        desired = register
-                        break
-            if desired < 0:
-                for register in mir.abi.registers:
-                    if choices & (1 << register):
-                        desired = register
-                        break
-            registers[value] = desired
-        if keep_diagnostics and arena is not None:
-            # Explicit diagnostic callers retain the dense oracle projection.
-            # The production emitter always requests keep_diagnostics=False.
-            interference = [0] * count
-            for value in range(count):
-                row = 0
-                for index in range(starts[value], starts[value] + degree[value]):
-                    row |= 1 << arena.get(index)
-                interference[value] = row
-    finally:
-        if arena is not None:
-            arena.close()
+    for _weight, _length, value in order:
+        points = 0
+        for begin, end in runs[value]:
+            points |= ((1 << (end - begin)) - 1) << begin
+        choices = allowed[value]
+        # A returned value computed in RAX needs no final move.
+        register = _first_free((0,), choices, held, points) if value in returned else -1
+        if register < 0 and aliases[value]:
+            register = _first_free([registers[alias] for alias in aliases[value]], choices, held, points)
+        if register < 0 and value in hints:
+            register = _first_free(hints[value], choices, held, points)
+        if register < 0:
+            register = _first_free(mir.abi.registers, choices, held, points)
+        if register >= 0:
+            registers[value] = register
+            held[register] |= points
     saved = tuple(register for register in mir.abi.saved_registers if register in registers)
-    return X86MIRAllocation(tuple(registers), tuple(interference) if keep_diagnostics else (),
-                            tuple(allowed) if keep_diagnostics else (),
-                            tuple(live_in) if keep_diagnostics else (), tuple(live_out), saved,
+    return X86MIRAllocation(tuple(registers), tuple(live_in) if keep_diagnostics else (), tuple(live_out), saved,
                             tuple(tuple(row) for row in instruction_live_after),
                             tuple(block_body_live),
                             tuple(tuple(row) for row in exit_live))

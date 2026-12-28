@@ -14,7 +14,7 @@ from .self_backend_kernel import get_indexed_function_kernel
 from .self_backend_value_arena import CompilerInt2
 from .self_backend_x86_mir import (
     X86MIRFunction, X86MIRAllocation, build_x86_mir, allocate_x86_mir,
-    _bits, MIRAllocationBudgetExceeded, _SYSCALL_OPERANDS, _THREAD_LOCAL_ADDRESS,
+    _bits, _SYSCALL_OPERANDS, _THREAD_LOCAL_ADDRESS,
     _instruction_suffixes, _SIGNED_OVERFLOW, SYSV_ABI, WIN64_ABI,
 )
 from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIATE_RANGES
@@ -1473,11 +1473,7 @@ def emit_x86_mir_function(func,plan,diagnostic_out=None):
     if mir is None:
         if diagnostic_out is not None:diagnostic_out["reason"]="admission"
         return None
-    try:
-        allocation=allocate_x86_mir(mir,keep_diagnostics=False)
-    except MIRAllocationBudgetExceeded as error:
-        if diagnostic_out is not None:diagnostic_out["reason"]=str(error)
-        return None
+    allocation=allocate_x86_mir(mir,keep_diagnostics=False)
     return _emit_lowered(func,plan,mir,allocation,diagnostic_out=diagnostic_out)
 
 
@@ -1515,11 +1511,7 @@ def _emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None
     if mir is None:
         if diagnostic_out is not None:diagnostic_out["reason"]="admission"
         return None
-    try:
-        allocation=allocate_x86_mir(mir,keep_diagnostics=False)
-    except MIRAllocationBudgetExceeded as error:
-        if diagnostic_out is not None:diagnostic_out["reason"]=str(error)
-        return None
+    allocation=allocate_x86_mir(mir,keep_diagnostics=False)
     pure_layout=plan_x86_mir_frame(func,plan,mir,allocation)
     pure_plan=remap_plain_stack_map(plan,pure_layout)
     if pure_plan is not None:

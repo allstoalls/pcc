@@ -11,6 +11,7 @@ from pcc.backend.self_backend_precise_stackmaps import (
     PlannedManagedReload, PlannedRootLocation, PlannedSafepoint,
     build_function_stack_map_plan,
 )
+from tests.python.x86_mir_support import assert_colours_exactly
 
 TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
 CALL_LOOP = TRIPLE + """declare i64 @callee(i64)
@@ -772,7 +773,7 @@ entry:
         line for line in windows.splitlines() if not line.startswith(".L"))
 
 
-def test_mir_packed_adjacency_and_sparse_deaths_match_dense_oracle():
+def test_mir_emitter_keeps_only_the_sets_of_pointer_deaths():
     from pcc.backend.self_backend_x86_mir import build_x86_mir, allocate_x86_mir
     from tests.python.test_x86_64_managed_phi_liveness import ROOTED_LOOP
     pointer_loop = TRIPLE + """declare ptr @next(ptr)
@@ -800,13 +801,8 @@ exit:
         mir = build_x86_mir(func, plan)
         assert mir is not None
         dense = allocate_x86_mir(mir)
-        packed = allocate_x86_mir(mir, force_packed=True)
-        assert packed.registers == dense.registers
-        assert packed.interference == dense.interference
-        assert packed.allowed == dense.allowed
-        assert packed.saved == dense.saved
-        assert packed.live_in == dense.live_in and packed.live_out == dense.live_out
-        sparse = allocate_x86_mir(mir, keep_diagnostics=False, force_packed=True)
+        assert_colours_exactly(mir)
+        sparse = allocate_x86_mir(mir, keep_diagnostics=False)
         assert sparse.registers == dense.registers and sparse.saved == dense.saved
         assert sparse.block_body_live == dense.block_body_live
         pinned = set(mir.pinned)
@@ -824,16 +820,6 @@ exit:
                     no_death_sites += 1
     assert death_sites > 0 and no_death_sites > 0
 
-
-def test_mir_packed_budget_falls_back_entire_function(monkeypatch):
-    from pcc.backend import self_backend_x86_mir as planner
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
-    base = x64.emit_x86_64_linux_asm(CALL_LOOP)
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
-    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR_COMPACT", "1")
-    monkeypatch.setattr(planner, "_PACKED_GRAPH_MIN_VALUES", 0)
-    monkeypatch.setattr(planner, "_PACKED_GRAPH_MAX_BYTES", 0)
-    assert x64.emit_x86_64_linux_asm(CALL_LOOP) == base
 
 def test_worker_object_cache_binds_both_choices_of_the_route(monkeypatch):
     import json
@@ -937,7 +923,7 @@ def test_mir_plain_stackmap_custom_layout_observes_uncached_remaps(monkeypatch):
     assert patched is not None and patched_calls == [24, 24, 32, 24, 24, 32]
     assert patched.records[0].locations is not patched.records[1].locations
 
-def test_mir_packed_clobber_union_deduplicates_repeated_allowed_updates(monkeypatch):
+def test_mir_values_over_calls_get_no_register_that_a_call_takes():
     from pcc.backend import self_backend_x86_mir as planner
     source = TRIPLE + "declare void @callee(i64)\ndefine i64 @f(i64 %a, i64 %b) {\nentry:\n"
     source += "  call void @callee(i64 %b)\n" * 24
@@ -946,30 +932,15 @@ def test_mir_packed_clobber_union_deduplicates_repeated_allowed_updates(monkeypa
     kernel = get_indexed_function_kernel(func)
     mir = planner.build_x86_mir(func, plan)
     assert mir is not None
-    # Both integer arguments stay live across each identical call. Every
-    # clobber event used to enumerate this same mask even after its bits
-    # had already been removed from each allowed-register mask.
-    affected = (1 << kernel.value_id("a")) | (1 << kernel.value_id("b"))
-    original = planner._bits
-    visits = []
-    def counted(mask):
-        if mask == affected:
-            visits.append(mask)
-        yield from original(mask)
-    monkeypatch.setattr(planner, "_bits", counted)
-    packed = planner.allocate_x86_mir(mir, force_packed=True)
-    # One visit, for the union of the call masks.
-    assert len(visits) == 1
-    monkeypatch.setattr(planner, "_bits", original)
-    dense = planner.allocate_x86_mir(mir)
-    assert packed.allowed == dense.allowed
-    assert packed.interference == dense.interference
-    assert packed.registers == dense.registers and packed.saved == dense.saved
+    _rows, allowed, without = assert_colours_exactly(mir)
+    registers = planner.allocate_x86_mir(mir).registers
     for name in ("a", "b"):
-        assert packed.allowed[kernel.value_id(name)] & planner.SYSV_ABI.caller_mask == 0
+        assert allowed[kernel.value_id(name)] & planner.SYSV_ABI.caller_mask == 0
+        assert registers[kernel.value_id(name)] in planner.SYSV_ABI.saved_registers
+    assert not without
 
 
-def test_mir_packed_clobber_union_matches_fixed_operand_and_call_masks():
+def test_mir_fixed_operands_and_calls_take_registers_together():
     from pcc.backend import self_backend_x86_mir as planner
     source = TRIPLE + """declare void @callee(i64)
 define i64 @f(i64 %a, i64 %b, i64 %c) {
@@ -985,12 +956,8 @@ entry:
     func, plan = _prepare(source)
     mir = planner.build_x86_mir(func, plan)
     assert mir is not None
-    dense = planner.allocate_x86_mir(mir)
-    packed = planner.allocate_x86_mir(mir, force_packed=True)
-    assert packed.allowed == dense.allowed
-    assert packed.interference == dense.interference
-    assert packed.registers == dense.registers and packed.saved == dense.saved
-    assert packed.instruction_live_after == dense.instruction_live_after
+    _rows, allowed, _without = assert_colours_exactly(mir)
+    assert len(set(allowed)) > 2
 
 
 def test_mir_bits_exact_ascending_and_nonnegative():
@@ -1028,7 +995,7 @@ def test_mir_frame_overlap_is_that_of_some_range():
                     low < end and begin < high for begin, end in ranges), (ranges, low, high)
 
 
-def test_mir_sparse_csr_packed_iterator_preserves_dense_color_and_edges(monkeypatch):
+def test_mir_values_beyond_the_registers_are_those_with_no_room():
     from pcc.backend import self_backend_x86_mir as planner
     source = TRIPLE + "define i64 @f(i64 %a, i64 %b) {\nentry:\n"
     for i in range(300):
@@ -1039,19 +1006,8 @@ def test_mir_sparse_csr_packed_iterator_preserves_dense_color_and_edges(monkeypa
     func, plan = _prepare(source)
     mir = planner.build_x86_mir(func, plan)
     assert mir is not None
-    dense = planner.allocate_x86_mir(mir)
-    original = planner._bits
-    wide = []
-    def counted(mask):
-        if mask.bit_length() > 256:
-            wide.append(mask.bit_count())
-        yield from original(mask)
-    monkeypatch.setattr(planner, "_bits", counted)
-    packed = planner.allocate_x86_mir(mir, force_packed=True)
-    assert wide and packed.interference == dense.interference
-    assert packed.allowed == dense.allowed
-    assert packed.registers == dense.registers and packed.saved == dense.saved
-    assert packed.instruction_live_after == dense.instruction_live_after
+    rows, _allowed, without = assert_colours_exactly(mir)
+    assert max(map(len, rows)) > 256 and without > 256
 
 
 def _wide_retirement_lowerer():
@@ -1065,7 +1021,7 @@ def _wide_retirement_lowerer():
     values = tuple(X86MIRValue(i, 0, 8, i < 6, 16 if i in (5,7) else 8, False, True)
                    for i in range(count))
     mir = X86MIRFunction(values, (), (), {}, {}, (3,), {}, (), ())
-    allocation = X86MIRAllocation(tuple(registers), (), (), (), (), (), (), ())
+    allocation = X86MIRAllocation(tuple(registers), (), (), (), (), ())
     return Lowerer(func, plan, mir, allocation)
 
 
@@ -1137,8 +1093,7 @@ def test_mir_register_only_retirement_custom_allocation_field_observation():
             if name == 'registers':
                 reads.append(name)
             return super().__getattribute__(name)
-    lowerer.allocation = ObservedAllocation(original.registers, original.interference,
-        original.allowed, original.live_in, original.live_out, original.saved,
+    lowerer.allocation = ObservedAllocation(original.registers, original.live_in, original.live_out, original.saved,
         original.instruction_live_after, original.block_body_live)
     live = (1 << 6) | (1 << 2047)
     assert lowerer.retire((0,1,2,3,4,1), live, {15}) == ['  mov r13d, 0']

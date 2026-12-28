@@ -4596,17 +4596,15 @@ class _ClassificationProof:
     report = namespace["data_plane_class_contract_report"](ROOT / "pcc/backend")
     assert report["unclassified"] == report["stale_classifications"] == report["invalid_classifications"] == []
     assert report["discovered_class_count"] == report["classified_class_count"]
-    # The opt-in x64 MIR now owns explicit managed records and one native
-    # packed integer arena. Do not classify ordinary slotted records as raw
-    # value records or let a newly introduced class escape the broad scan.
+    # The opt-in x64 MIR now owns explicit managed records. Do not classify
+    # ordinary slotted records as raw value records or let a newly introduced
+    # class escape the broad scan.
     mir_classifications = {
         "self_backend_x86_mir.py:X86MIRValue": "semantic_record",
         "self_backend_x86_mir.py:X86MIRInstruction": "semantic_record",
         "self_backend_x86_mir.py:X86MIRBlock": "phase_shell",
         "self_backend_x86_mir.py:X86MIRFunction": "phase_shell",
         "self_backend_x86_mir.py:X86MIRAllocation": "phase_shell",
-        "self_backend_x86_mir.py:MIRAllocationBudgetExceeded": "target_control",
-        "self_backend_x86_mir.py:_PackedU32": "native_arena",
         "self_backend_x86_mir_emit.py:MIRUnsupported": "target_control",
         "self_backend_x86_mir_emit.py:Location": "semantic_record",
         "self_backend_x86_mir_emit.py:Lowerer": "phase_shell",

@@ -19,6 +19,7 @@ from pcc.backend.self_backend_x86_mir import (
 )
 from pcc.proof.error_exits import Define, Leave, before
 from tests.python.test_x86_inline_error_edges import _direct_module
+from tests.python.x86_mir_support import assert_colours_exactly
 
 _SOURCE = """
 def pick(items, key, other):
@@ -132,13 +133,12 @@ def _without_exits(mir):
         mir.pair_values, mir.root_offsets, mir.selection, mir.returned, mir.abi)
 
 
-@pytest.mark.parametrize("packed", [False, True])
 @pytest.mark.parametrize("triple", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
-def test_every_register_read_finds_its_value(tmp_path, monkeypatch, triple, packed):
+def test_every_register_read_finds_its_value(tmp_path, monkeypatch, triple):
     built = _machine_functions(tmp_path, monkeypatch, triple)
     assert sum(len(block.exits) for mir in built for block in mir.blocks) > 20
     for mir in built:
-        assert not _allocation_errors(mir, allocate_x86_mir(mir, force_packed=packed).registers)
+        assert not _allocation_errors(mir, allocate_x86_mir(mir).registers)
 
 
 def _steps(mir, live_in, block):
@@ -250,21 +250,21 @@ def _random_machine_function(seed):
     return X86MIRFunction(records, tuple(blocks), (), uses, copies, (), {}, (), ())
 
 
-@pytest.mark.parametrize("packed", [False, True])
-def test_random_runs_keep_what_a_cold_block_reads(packed):
+def test_random_runs_keep_what_a_cold_block_reads():
     unaware = 0
     for seed in range(300):
         mir = _random_machine_function(seed)
-        assert not _allocation_errors(mir, allocate_x86_mir(mir, force_packed=packed).registers), seed
+        assert not _allocation_errors(mir, allocate_x86_mir(mir).registers), seed
         # The check has to notice an allocator that forgets the edges.
         unaware += bool(_allocation_errors(
-            mir, allocate_x86_mir(_without_exits(mir), force_packed=packed).registers))
+            mir, allocate_x86_mir(_without_exits(mir)).registers))
     assert unaware > 100, unaware
 
 
-def test_both_interference_graphs_colour_edges_alike(tmp_path, monkeypatch):
+def test_a_value_is_without_a_register_only_when_its_neighbours_have_them(tmp_path, monkeypatch):
+    without = 0
     for mir in _machine_functions(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu"):
-        dense, packed = allocate_x86_mir(mir), allocate_x86_mir(mir, force_packed=True)
-        assert dense.registers == packed.registers
-        assert dense.interference == packed.interference
-        assert dense.exit_live == packed.exit_live
+        without += assert_colours_exactly(mir)[2]
+    assert without
+    for seed in range(300):
+        assert_colours_exactly(_random_machine_function(seed))

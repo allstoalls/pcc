@@ -133,8 +133,6 @@ DATA_PLANE_CLASS_CONTRACT = {
     "self_backend_x86_mir.py:X86MIRBlock": "phase_shell",
     "self_backend_x86_mir.py:X86MIRFunction": "phase_shell",
     "self_backend_x86_mir.py:X86MIRAllocation": "phase_shell",
-    "self_backend_x86_mir.py:_PackedU32": "native_arena",
-    "self_backend_x86_mir.py:MIRAllocationBudgetExceeded": "target_control",
     "self_backend_x86_mir_emit.py:MIRUnsupported": "target_control",
     "self_backend_x86_mir_emit.py:Location": "semantic_record",
     "self_backend_x86_mir_emit.py:Lowerer": "phase_shell",
