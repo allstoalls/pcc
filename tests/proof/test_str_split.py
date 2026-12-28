@@ -52,7 +52,7 @@ def _runtime():
         load_i64=word, load_i32=lambda s, at: 0, load_i8=lambda addr, at: span(add(addr, at), 1)[0],
         _memcmp=lambda a, b, size: int(span(a, size) != span(b, size)), _memchr=memchr,
         ptr_add=add, ptr_to_int=lambda addr: addr[1], ptr_is_null=lambda x: x is None,
-        ptr_eq=lambda x, y: x is y, py_list_new=lambda n: [], py_list_append=list.append,
+        ptr_eq=lambda x, y: x is y, py_list_new=lambda n: [], py_list_append=list.append, pcc_list_append_new=list.append,
         py_list_reverse=list.reverse, _str_from_range=span, py_decref=lambda obj: None,
         py_incref=lambda obj: None,
     )
