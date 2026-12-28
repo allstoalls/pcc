@@ -28,6 +28,7 @@ names bool. The compiled program must print exactly what CPython prints.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pytest
 
@@ -157,4 +158,118 @@ def test_number_type_members_match_cpython(tmp_path: Path):
     assert "repr True str '1'" in expected
     assert "bool literal TypeError int.bit_length() takes no arguments (1 given)" in expected
     assert "bool getattr TypeError bool.bit_length() takes no arguments (1 given)" in expected
+    assert _run_pcc(source, tmp_path) == expected
+
+
+UNBOUND = '''\
+def counts(value):
+    return int.bit_length(value), int.bit_count(value)
+
+def integral(value):
+    return float.is_integer(value)
+
+def literals():
+    return int.bit_length(0), float.is_integer(1.25), int.bit_count(True)
+
+class Number(int):
+    def bit_count(self):
+        return -1
+    def bit_length(self):
+        return -2
+
+class Real(float):
+    def is_integer(self):
+        return "custom"
+
+class Other:
+    def bit_count(self, value):
+        return "shadow int"
+    def is_integer(self, value):
+        return "shadow float"
+
+def shadow(int, float):
+    return int.bit_count(5), float.is_integer(1.25)
+
+events = []
+def once(value):
+    events.append("read")
+    return value
+
+def measured(value):
+    return int.bit_count(once(value))
+
+def binding(which):
+    if which == 0:
+        return int.bit_length()
+    if which == 1:
+        return int.bit_count(1, 2)
+    if which == 2:
+        return float.is_integer(self=1.0)
+    if which == 3:
+        return int.bit_count(*(31,))
+    if which == 4:
+        return measured(3.5)
+    return integral(1)
+
+print(literals())
+for value in (False, True, 0, -255, -(2 ** 257 + 3), Number(-255)):
+    a, b = counts(value)
+    print(a, b, type(a) is int, type(b) is int)
+for value in (-0.0, 1.25, 2.0, float("inf"), float("nan"), Real(9.0)):
+    answer = integral(value)
+    print(answer, type(answer) is bool)
+print(Number(7).bit_count(), Real(4.0).is_integer(), shadow(Other(), Other()))
+print(measured(Number(7)), measured(7))
+for which in range(6):
+    try:
+        print(binding(which))
+    except TypeError as error:
+        print(type(error).__name__, str(error))
+print(events)
+'''
+
+
+def test_numeric_descriptors_guard_exact_receivers_and_preserve_binding(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "queries.py"
+    source.write_text(UNBOUND, encoding="utf-8")
+    output = tmp_path / "queries.ll"
+    compile_python(str(source), str(output), emit_llvm_only=True, backend="self")
+    text = output.read_text()
+
+    def body(name):
+        match = re.search(r"^define [^\n]*@user_queries_" + name + r"\(.*?^}", text, re.M | re.S)
+        assert match is not None
+        return match.group()
+
+    for name, helpers in (("counts", ("py_int_bit_count", "py_int_bit_length")),
+                          ("integral", ("py_float_is_integer",))):
+        code = body(name)
+        assert code.count("@py_obj_type_tag(") == len(helpers)
+        assert code.count("@py_obj_call_vector_borrowed_roots(") == len(helpers)
+        for helper in helpers:
+            assert re.search(r"^numeric\.method\.native\.[^:]+:\n(?:  [^\n]*\n)*?  [^\n]*@" + helper + r"\(",
+                             code, re.M)
+        assert "@py_builtin_type_for_tag(" in code and "@py_obj_getattr(" in code
+        assert "@py_cpy_" not in code
+    literal = body("literals")
+    for helper in ("py_int_bit_length", "py_int_bit_count", "py_float_is_integer"):
+        assert "@" + helper + "(" in literal
+        for generic in ("shadow", "binding"):
+            assert "@" + helper + "(" not in body(generic)
+    assert "@py_obj_type_tag(" not in literal and "@py_obj_getattr(" not in literal
+    assert "@py_obj_call_" not in literal
+    assert body("measured").count("@user_queries_once(") == 1
+
+
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_numeric_descriptors_match_cpython(tmp_path):
+    source = tmp_path / "queries.py"
+    source.write_text(UNBOUND, encoding="utf-8")
+    expected = _run_cpython(source)
+    assert "258 3 True True" in expected
+    assert "-1 custom ('shadow int', 'shadow float')" in expected
+    assert "descriptor 'is_integer' for 'float' objects doesn't apply to a 'int' object" in expected
+    assert expected.endswith("['read', 'read', 'read']\n")
     assert _run_pcc(source, tmp_path) == expected

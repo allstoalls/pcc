@@ -2786,6 +2786,20 @@ class CallObjectLoweringMixin:
         self._slot_call_check_status(status, "keyword call", span)
         self._emit_post_call_err_check(span)
 
+    def _emit_borrowed_vector_call(self, callable_root, bound_self, operands, output, span, label):
+        """Invoke an already loaded callable without consuming any operand slot."""
+        sources = self._source_slot_array(operands, label + ".borrowed.sources")
+        receiver = self._as_gc_ptr(bound_self) if bound_self is not None else ir.Constant(_CSTR, None)
+        status = self.builder.call(
+            self.runtime["py_obj_call_vector_borrowed_roots"],
+            [self._as_gc_ptr(callable_root), receiver, sources,
+             ir.Constant(_I64, len(operands)), self._as_gc_ptr(output), ir.Constant(_I64, 0)],
+            name=self._fresh(label + ".invoke.borrowed.roots"),
+        )
+        self._slot_call_note_published(output)
+        self._slot_call_check_status(status, "borrowed object call", span)
+        self._emit_post_call_err_check(span)
+
     def _emit_slot_call_object(self, expr, label="object.call", module_name=None, attr_name=None,
                                receiver_slot=None, result_slot=None, *, loaded_positional_method=False):
         """Native callable dispatch with authoritative inputs and output."""
@@ -2882,17 +2896,9 @@ class CallObjectLoweringMixin:
                     callable_root, bound_self, method_snapshot,
                 )
             elif borrowed_sources is not None:
-                sources = self._source_slot_array(borrowed_sources, label + ".borrowed.sources")
-                receiver = self._as_gc_ptr(bound_self) if bound_self is not None else ir.Constant(_CSTR, None)
-                status = self.builder.call(
-                    self.runtime["py_obj_call_vector_borrowed_roots"],
-                    [self._as_gc_ptr(callable_root), receiver, sources,
-                     ir.Constant(_I64, len(borrowed_sources)), self._as_gc_ptr(output), ir.Constant(_I64, 0)],
-                    name=self._fresh(label + ".invoke.borrowed.roots"),
+                self._emit_borrowed_vector_call(
+                    callable_root, bound_self, borrowed_sources, output, expr.span, label,
                 )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "borrowed object call", expr.span)
-                self._emit_post_call_err_check(expr.span)
             elif (bound_self is None and not keywords
                     and len(positional) <= 8
                     and not getattr(self, "_generator_ctx_stack", ())

@@ -924,6 +924,15 @@ class UnaryCallLoweringMixin:
             if sink is not None:
                 return self.builder.load(output, name=self._fresh("dict.fromkeys.current"))
             return self._take_slot_call_root(output)
+        if (
+            (builtin_name == "int" and attr.name in ("bit_length", "bit_count")
+             or builtin_name == "float" and attr.name == "is_integer")
+            and len(expr.args) == 1 and not expr.kwargs
+            and not self._has_unpacked_operands(expr.args, expr.kwargs)
+            and self._native_builtin_value_for_name(builtin_name) == "builtins." + builtin_name
+            and not self._expr_returns_unsafe_raw_pointer(expr.args[0])
+        ):
+            return self._emit_guarded_dynamic_numeric_method(expr, attr, descriptor=builtin_name)
         if builtin_name == "int" and attr.name == "from_bytes":
             if self._has_unpacked_operands(expr.args, expr.kwargs):
                 return None

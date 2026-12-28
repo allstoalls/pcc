@@ -19,6 +19,7 @@ from pcc.frontends.python.py_ast import (
     ClassType,
     DictType,
     DynType,
+    FloatLit,
     FloatType,
     IntLit,
     IntType,
@@ -71,11 +72,12 @@ def _bytes_split_operands(expr: Call):
 
 
 class MethodCallFallbackLoweringMixin:
-    def _emit_guarded_dynamic_numeric_method(self, expr, attr):
+    def _emit_guarded_dynamic_numeric_method(self, expr, attr, descriptor=None):
         """Select numeric helpers by the receiver tag, never by name alone.
 
-        The shared object-call path owns custom lookup and argument binding.
-        Both branches borrow the same rooted receiver evaluated exactly once.
+        For x.method(), an unexpected receiver resolves its own method. For
+        int.method(x) or float.method(x), the immutable builtin descriptor
+        must check x, ignoring any override on x. Evaluate x just once.
         """
         previous = self._current_try_err_block()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -89,80 +91,75 @@ class MethodCallFallbackLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "numeric.method.receiver")
+            if descriptor is None:
+                receiver = self._emit_slot_call_operand(attr.obj, "numeric.method.receiver")
+            else:
+                receiver = self._emit_slot_call_read_operand(expr.args[0], "numeric.method.receiver")
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=expr.span)
             tags = (PY_TYPE_INT, PY_TYPE_BOOL)
-            if attr.name == "is_integer":
+            if descriptor == "float":
+                tags = (PY_TYPE_FLOAT,)
+            elif attr.name == "is_integer":
                 tags = (PY_TYPE_INT, PY_TYPE_BOOL, PY_TYPE_FLOAT)
-            matches = self.builder.icmp_signed("==", tag, ir.Constant(_I64, tags[0]))
-            for type_tag in tags[1:]:
-                matches = self.builder.or_(matches, self.builder.icmp_signed(
-                    "==", tag, ir.Constant(_I64, type_tag)))
-            function = self.current_function
-            native = function.append_basic_block(self._fresh("numeric.method.native"))
-            generic = function.append_basic_block(self._fresh("numeric.method.generic"))
-            done = function.append_basic_block(self._fresh("numeric.method.done"))
-            self.builder.cbranch(matches, native, generic)
+            literal = (descriptor == "int" and isinstance(expr.args[0], (IntLit, BoolLit))
+                       or descriptor == "float" and isinstance(expr.args[0], FloatLit))
+            tag = None
+            if not literal:
+                tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=expr.span)
+                matches = self.builder.icmp_signed("==", tag, ir.Constant(_I64, tags[0]))
+                for type_tag in tags[1:]:
+                    matches = self.builder.or_(matches, self.builder.icmp_signed(
+                        "==", tag, ir.Constant(_I64, type_tag)))
+                function = self.current_function
+                native = function.append_basic_block(self._fresh("numeric.method.native"))
+                generic = self._append_unlikely_block("numeric.method.generic")
+                done = function.append_basic_block(self._fresh("numeric.method.done"))
+                self.builder.cbranch(matches, native, generic)
 
-            self.builder.position_at_end(generic)
-            self._emit_slot_call_object(
-                expr, "numeric.method.custom", receiver_slot=receiver, result_slot=output,
-            )
-            self.builder.branch(done)
+                self.builder.position_at_end(generic)
+                if descriptor is None:
+                    self._emit_slot_call_object(
+                        expr, "numeric.method.custom", receiver_slot=receiver, result_slot=output,
+                    )
+                else:
+                    # Only canonical, unshadowed builtin descriptors arrive here.
+                    # The original receiver root also owns the fallback argument.
+                    callee = self._emit_slot_call_operand(attr, "numeric.descriptor")
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (callee,), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    self._emit_borrowed_vector_call(
+                        callee, None, (receiver,), output, expr.span, "numeric.descriptor",
+                    )
+                    self._release_slot_call_roots((callee,))
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                self.builder.branch(done)
+                self.builder.position_at_end(native)
 
-            self.builder.position_at_end(native)
             if attr.name == "to_bytes":
                 result = self._emit_int_to_bytes_method(expr, attr, receiver_slot=receiver)
                 self._publish_slot_call_owned(output, result, label="numeric.to_bytes")
             elif attr.name == "is_integer":
-                # All integers, including arbitrary-precision integers, are
-                # integral. Converting them to double could overflow or round.
-                floating = function.append_basic_block(self._fresh("numeric.float"))
-                integral = function.append_basic_block(self._fresh("numeric.integral"))
-                joined = function.append_basic_block(self._fresh("numeric.truth"))
-                self.builder.cbranch(self.builder.icmp_signed(
-                    "==", tag, ir.Constant(_I64, PY_TYPE_FLOAT)), floating, integral)
-                self.builder.position_at_end(floating)
-                value = self._slot_call_runtime_call("py_float_is_integer", (receiver,), span=expr.span)
-                bit = self.builder.trunc(value, _I32)
-                float_exit = self.builder.block
-                self.builder.branch(joined)
-                self.builder.position_at_end(integral)
-                self.builder.branch(joined)
-                self.builder.position_at_end(joined)
-                truth = self.builder.phi(_I32, name=self._fresh("numeric.is_integer"))
-                truth.add_incoming(bit, float_exit)
-                truth.add_incoming(ir.Constant(_I32, 1), integral)
+                if descriptor == "float":
+                    value = self._slot_call_runtime_call("py_float_is_integer", (receiver,), span=expr.span)
+                    truth = self.builder.trunc(value, _I32)
+                else:
+                    truth = self._emit_numeric_integrality(expr, receiver, tag)
                 self._slot_call_runtime_call(
                     "py_bool_from_bit", (), suffix_args=(truth,), result_slot=output, span=expr.span,
                 )
             else:
-                boolean = function.append_basic_block(self._fresh("numeric.boolean"))
-                integer = function.append_basic_block(self._fresh("numeric.integer"))
-                joined = function.append_basic_block(self._fresh("numeric.count"))
-                self.builder.cbranch(self.builder.icmp_signed(
-                    "==", tag, ir.Constant(_I64, PY_TYPE_BOOL)), boolean, integer)
-                self.builder.position_at_end(boolean)
-                bool_value = self._slot_call_runtime_call("py_obj_truthy", (receiver,), span=expr.span)
-                bool_exit = self.builder.block
-                self.builder.branch(joined)
-                self.builder.position_at_end(integer)
+                # The runtime handles bool as well as tagged and arbitrary-precision ints.
                 helper = "py_int_bit_length" if attr.name == "bit_length" else "py_int_bit_count"
-                int_value = self._slot_call_runtime_call(helper, (receiver,), span=expr.span)
-                int_exit = self.builder.block
-                self.builder.branch(joined)
-                self.builder.position_at_end(joined)
-                value = self.builder.phi(_I64, name=self._fresh("numeric.bit_count"))
-                value.add_incoming(bool_value, bool_exit)
-                value.add_incoming(int_value, int_exit)
+                value = self._slot_call_runtime_call(helper, (receiver,), span=expr.span)
                 self._slot_call_runtime_call(
                     "py_int_from_i64", (), suffix_args=(value,), result_slot=output, span=expr.span,
                 )
-            self.builder.branch(done)
-            self.builder.position_at_end(done)
+            if not literal:
+                self.builder.branch(done)
+                self.builder.position_at_end(done)
             self._release_slot_call_roots((receiver,))
         finally:
             self._try_err_block = previous
@@ -170,6 +167,28 @@ class MethodCallFallbackLoweringMixin:
         if sink is not None:
             return self.builder.load(output, name=self._fresh("numeric.method.current"))
         return self._take_slot_call_root(output, source_expr=expr)
+
+    def _emit_numeric_integrality(self, expr, receiver, tag):
+        # All integers, including arbitrary-precision integers, are integral.
+        # Converting them to double could overflow or round.
+        function = self.current_function
+        floating = function.append_basic_block(self._fresh("numeric.float"))
+        integral = function.append_basic_block(self._fresh("numeric.integral"))
+        joined = function.append_basic_block(self._fresh("numeric.truth"))
+        self.builder.cbranch(self.builder.icmp_signed(
+            "==", tag, ir.Constant(_I64, PY_TYPE_FLOAT)), floating, integral)
+        self.builder.position_at_end(floating)
+        value = self._slot_call_runtime_call("py_float_is_integer", (receiver,), span=expr.span)
+        bit = self.builder.trunc(value, _I32)
+        float_exit = self.builder.block
+        self.builder.branch(joined)
+        self.builder.position_at_end(integral)
+        self.builder.branch(joined)
+        self.builder.position_at_end(joined)
+        truth = self.builder.phi(_I32, name=self._fresh("numeric.is_integer"))
+        truth.add_incoming(bit, float_exit)
+        truth.add_incoming(ir.Constant(_I32, 1), integral)
+        return truth
 
     def _emit_method_call_fallback(self, expr: Call, attr: Attr) -> ir.Value:
         """Finish dispatch without repeating earlier receiver/operand checks."""
