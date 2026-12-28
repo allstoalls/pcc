@@ -1865,7 +1865,6 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
         'py_gc_collecting',
         'pcc_gc_backend0_subset_active',
         'py_gc_enabled',
-        'py_gc_freeze_count',
         'py_gc_threshold0',
         'py_gc_threshold1',
         'py_gc_threshold2',
@@ -2600,6 +2599,7 @@ def _cross_object_signatures_part_12():
     "pcc_gc_tracked_dematerialize": (("c_int64",), "c_void"),
     "pcc_gc_tracking_enter_flag_mode": ((), "c_void"),
     "pcc_gc_tracked_count_flush": ((), "c_void"),
+    "pcc_gc_fix_backend": ((), "c_void"),
     # Full collection of the fused collector in bounded stops.
     "pcc_allocator_object_cells_enumerate_slice": (
         ("c_ptr", "c_int64", "c_int64", "c_int64", "c_ptr", "c_int64"),

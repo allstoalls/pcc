@@ -1222,6 +1222,21 @@ being due. The only thread then drops the entries of objects that are gone:
 [`still_named`, `only_those` and `not_ahead`](../../pcc/proof/swept_log.py) say
 that every other entry stays and that the list is rewritten in place safely.
 
+#### What a program keeps for good
+
+`gc.freeze()` moves all tracked objects into the permanent generation, which no
+collection looks at.
+
+| Theorem | What it says |
+| --- | --- |
+| [`nothing_is_left`](../../pcc/proof/permanent_generation.py) | After a freeze no object is tracked but the tasks and the C extension's own |
+| [`still_asked`, `still_asked_after`](../../pcc/proof/permanent_generation.py) | `gc.is_tracked` answers as before the freeze and after the thaw |
+| [`given_back`](../../pcc/proof/permanent_generation.py) | A thaw tracks again what the freeze took |
+| [`freeze_counts`, `unfreeze_counts`](../../pcc/proof/permanent_generation.py) | The population changes by the number of objects that moved |
+
+A permanent object is an outside reference to what it holds, so a verdict on
+the others stays safe by the theorems above.
+
 #### One collection at a time
 
 [The heap's machine](../../pcc/proof/heap_safety.py) begins a collection only

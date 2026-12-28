@@ -55,8 +55,9 @@ def py_gc_is_tracked(o) -> i64:
         return 0
     if is_tagged_int(o):
         return 0
+    # Tracked, or in the permanent generation (freestanding_gc_permanent.py).
     flags: i64 = load_i32(o, 12)
-    if (flags & 2) != 0:
+    if (flags & (2 | 4096)) != 0:
         return 1
     return 0
 
@@ -122,22 +123,3 @@ def py_gc_set_threshold(gen0: i64, gen1: i64, gen2: i64) -> None:
         store_i32(global_addr("py_gc_threshold1"), 0, gen1)
     if gen2 >= 0:
         store_i32(global_addr("py_gc_threshold2"), 0, gen2)
-
-
-@c_abi_export("py_gc_freeze")
-def py_gc_freeze() -> None:
-    pcc_gc_tracked_count_flush()
-    tracked: i64 = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
-    if tracked <= 0:
-        tracked: i64 = 1
-    store_i32(global_addr("py_gc_freeze_count"), 0, tracked)
-
-
-@c_abi_export("py_gc_unfreeze")
-def py_gc_unfreeze() -> None:
-    store_i32(global_addr("py_gc_freeze_count"), 0, 0)
-
-
-@c_abi_export("py_gc_get_freeze_count")
-def py_gc_get_freeze_count() -> i64:
-    return load_i32(global_addr("py_gc_freeze_count"), 0)

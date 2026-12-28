@@ -27,7 +27,6 @@ define_global_i32("py_gc_enabled", 1)
 define_global_i32("py_gc_threshold0", 2000)
 define_global_i32("py_gc_threshold1", 10)
 define_global_i32("py_gc_threshold2", 10)
-define_global_i32("py_gc_freeze_count", 0)
 # Set by the first managed allocation (pcc_gc_fix_backend): from then on the
 # selected collector never changes (pcc_gc_set_backend refuses another).
 define_global_i32("pcc_gc_backend_frozen", 0)

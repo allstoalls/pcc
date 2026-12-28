@@ -94,7 +94,9 @@ int64_t pcc_platform_socket_peer_text(
 #define PY_FLAG_GC_REMEMBERED 0x200
 #define PY_FLAG_GC_SWEEP_CANDIDATE 0x400
 #define PY_FLAG_GC_RELOCATION_CANDIDATE 0x800
-#define PY_FLAG_GC_MINOR_ARENA 0x1000
+/* In place of the tracked flag: an object that gc.freeze() keeps out of
+ * collections (formerly PY_FLAG_GC_MINOR_ARENA of a removed collector). */
+#define PY_FLAG_GC_PERMANENT 0x1000
 #define PY_FLAG_GC_RELOCATION_TARGET 0x2000
 #define PY_FLAG_GC_FRESH_ALLOC 0x4000
 /* Set when a weakref to the object is created, never cleared: a death

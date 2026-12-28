@@ -31,9 +31,6 @@ PUBLIC_SYMBOLS = {
     "pcc_gc_note_generation",
     "py_gc_get_threshold",
     "py_gc_set_threshold",
-    "py_gc_freeze",
-    "py_gc_unfreeze",
-    "py_gc_get_freeze_count",
 }
 
 
@@ -121,10 +118,6 @@ int main(void) {
     printf("count:%lld,%lld\n",
            (long long)py_gc_get_count(0),
            (long long)py_gc_get_count(1));
-    py_gc_freeze();
-    printf("freeze:%lld\n", (long long)py_gc_get_freeze_count());
-    py_gc_unfreeze();
-    printf("unfreeze:%lld\n", (long long)py_gc_get_freeze_count());
 
     printf("tracked-null:%lld\n", (long long)py_gc_is_tracked(NULL));
     printf("tracked-tagged:%lld\n",
@@ -134,6 +127,9 @@ int main(void) {
            (long long)py_gc_is_tracked((PyObject *)object.bytes));
     *((int32_t *)(object.bytes + 12)) = 2;
     printf("tracked-set:%lld\n",
+           (long long)py_gc_is_tracked((PyObject *)object.bytes));
+    *((int32_t *)(object.bytes + 12)) = 4096;
+    printf("tracked-permanent:%lld\n",
            (long long)py_gc_is_tracked((PyObject *)object.bytes));
     return 0;
 }
@@ -182,7 +178,6 @@ def test_gc_control_object_has_exact_raw_cross_object_closure(
     assert expected_globals == {
         "pcc_gc_generation_stats",
         "py_gc_enabled",
-        "py_gc_freeze_count",
         "py_gc_threshold0",
         "py_gc_threshold1",
         "py_gc_threshold2",
@@ -225,12 +220,11 @@ CONTROL_EXPECTED = (
     "threshold-set:17,18,19\n"
     "threshold-negative-preserve:17,20,19\n"
     "count:0,0\n"
-    "freeze:1\n"
-    "unfreeze:0\n"
     "tracked-null:0\n"
     "tracked-tagged:0\n"
     "tracked-clear:0\n"
     "tracked-set:1\n"
+    "tracked-permanent:1\n"
 )
 
 

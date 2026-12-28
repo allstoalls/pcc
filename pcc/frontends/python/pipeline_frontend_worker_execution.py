@@ -122,8 +122,7 @@ def _freeze_worker_survivors() -> None:
     Exports for every module, the imported compiler and its caches survive
     each module; re-traversing them in each per-module ``gc.collect()`` was a
     quarter of a host worker's CPU.  Callers freeze only once no module-local
-    graph is referenced.  pcc's runtime records the call without changing
-    what it collects.
+    graph is referenced.
     """
     import gc
 
