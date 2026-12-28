@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "language": "typescript",
+  "specification": {
+    "title": "TypeScript handbook",
+    "version": "6",
+    "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+  },
+  "inventory": {
+    "chapters_complete": false,
+    "features_complete": false,
+    "notes": "Only the program entry is listed. Qualify the CLI and upstream project independently."
+  },
+  "chapters": [
+    {
+      "id": "program",
+      "title": "Modules",
+      "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+    }
+  ],
+  "features": [
+    {
+      "id": "typescript.cli.program-entry",
+      "title": "TypeScript program entry through the shared CLI",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Compile a program and its relative source imports with type erasure. Type checking and a Node environment are outside this entry.",
+      "tests": [
+        "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[TypeScript]",
+        "tests/typescript/test_execution.py::test_a_program_prints_what_node_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "05c75257ab355a05e0d5a48f058cc7aeab9c40bc",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_language_entry.py",
+            "sha256": "825957fdb4cfe28577429aba370a7a3c3ba32372a1799df414923f0e12f8fcae"
+          },
+          {
+            "path": "pcc/driver/cli_core.py",
+            "sha256": "5f9dc79d1e2b948711225158c099b444efb03591a9601c0fd3538a54707a4003"
+          },
+          {
+            "path": "pcc/driver/cli_functional_program.py",
+            "sha256": "27f3907cfcaaab3f67d830b9841a236e25753fb09d025105f98defbdc8b5e82a"
+          },
+          {
+            "path": "pcc/driver/cli_functional_link.py",
+            "sha256": "80d42852bdf1fa1a391bdb8f0290246424f39a275b847a7c8f0e4ef92e5e3683"
+          },
+          {
+            "path": "pcc/frontends/typescript/lowering.py",
+            "sha256": "d94de961e26c00a193de982e409819d99da5968d20caa6893463bc4b8e816077"
+          }
+        ]
+      },
+      "acceptance": []
+    }
+  ],
+  "diagnostics": {
+    "inventory_complete": false,
+    "notes": "Source diagnostics remain with the language frontend.",
+    "codes": [],
+    "message_only": []
+  },
+  "evidence": []
+}

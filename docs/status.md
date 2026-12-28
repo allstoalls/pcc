@@ -2,13 +2,13 @@
 
 ## Work order
 
-Use this page to choose an acceptance target. The issue in the owning
-repository carries the assignment, current blocker and next step. Update this
-page when the choice of work changes. Keep it within 200 lines. The
-[round procedure](../AGENTS.md#continuing-on-推进) applies to every host.
+Choose an acceptance target here. Track assignment, blocker and next step in its issue.
+Update this page when priorities change and keep it within 200 lines. All hosts follow the [round procedure](../AGENTS.md#continuing-on-推进).
 
 **P0 is replacing CPython.** Prioritize [ordinary Python performance](https://github.com/allstoalls/pcc/issues/237)
 and [Stage2 performance](https://github.com/allstoalls/pcc/issues/200) alongside both compilers building and running NumPy (item 5).
+Installed `python3`, packages and services must work without host Python or libpython.
+Keep all frontends in Stage1 to exercise PCC's Python implementation. Measure the cost on Python programs.
 For architecture work use the [outcome order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
 The CI owner reduces the failing baseline at its producer. Numbered targets retain
 their identities for requests such as “推进 3” or “推进 Go”.
@@ -107,7 +107,7 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    No Clang, prebuilt extensions or libpython. Only the pcc0 host and separate reference may use CPython.
    Both [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) generated the [private header](https://github.com/allstoalls/pcc/issues/278).
    The [source plan](https://github.com/allstoalls/pcc/issues/305) matches all 19 extensions and 177 objects.
-   Derive the remaining generator rules and compiler options, then repeat both builds and application checks.
+   Build from [generator rules](https://github.com/allstoalls/pcc/issues/308) and [Darwin options](https://github.com/allstoalls/pcc/issues/310) derived from source. Test [isolated installs](https://github.com/allstoalls/pcc/issues/315).
    Linux needs native [halffloat.cpp](https://github.com/allstoalls/pcc/issues/217),
    [generator](https://github.com/allstoalls/pcc/issues/216) and [shared library](https://github.com/allstoalls/pcc/issues/210) checks.
    Preserve [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182),
@@ -138,9 +138,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    across pcc, python -m pcc and pcc1. Use identical sources, workers and cache state. Compare Stage2
    time and peak RSS against Stage1 on the same host. Keep the shared 3,600-second integration budget
    and the M2 Max target of 500 seconds per stage including execution checks. GPU M2 and the proof
-   checker's P3 need current pcc1. [The Stage1 dict.pop fix](https://github.com/allstoalls/pcc/issues/306) passed a single worker replay.
-   [Self-host](https://github.com/allstoalls/pcc/issues/200) ·
-   [CLI parity](https://github.com/allstoalls/pcc/issues/199)
+   checker's P3 need current pcc1. After [the dict.pop fix](https://github.com/allstoalls/pcc/issues/306), cold macOS arm64
+   Stage1 and Stage2 at `665e51d34` produced identical images in 628.267 s and 862.767 s including execution checks.
+   Recheck the enlarged [self-host](https://github.com/allstoalls/pcc/issues/200) and [CLI parity](https://github.com/allstoalls/pcc/issues/199).
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and
    Stage2 wall time is at most Stage1, a bare “推进” reports that the
    maintainer review is due and stops. This trigger is still open.

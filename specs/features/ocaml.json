@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "language": "ocaml",
+  "specification": {
+    "title": "OCaml manual",
+    "version": "5.5",
+    "url": "https://ocaml.org/manual/5.5/compunit.html"
+  },
+  "inventory": {
+    "chapters_complete": false,
+    "features_complete": false,
+    "notes": "Only the program entry is listed. Qualify the CLI and upstream project independently."
+  },
+  "chapters": [
+    {
+      "id": "program",
+      "title": "Compilation units",
+      "url": "https://ocaml.org/manual/5.5/compunit.html"
+    }
+  ],
+  "features": [
+    {
+      "id": "ocaml.cli.program-entry",
+      "title": "OCaml program entry through the shared CLI",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Compile the definitions and initialization expressions of one implementation unit. An interface alone cannot be run.",
+      "tests": [
+        "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[OCaml]",
+        "tests/ocaml/test_execution.py::test_a_program_prints_what_ocaml_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "05c75257ab355a05e0d5a48f058cc7aeab9c40bc",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_language_entry.py",
+            "sha256": "825957fdb4cfe28577429aba370a7a3c3ba32372a1799df414923f0e12f8fcae"
+          },
+          {
+            "path": "pcc/driver/cli_core.py",
+            "sha256": "5f9dc79d1e2b948711225158c099b444efb03591a9601c0fd3538a54707a4003"
+          },
+          {
+            "path": "pcc/driver/cli_functional_program.py",
+            "sha256": "27f3907cfcaaab3f67d830b9841a236e25753fb09d025105f98defbdc8b5e82a"
+          },
+          {
+            "path": "pcc/driver/cli_functional_link.py",
+            "sha256": "80d42852bdf1fa1a391bdb8f0290246424f39a275b847a7c8f0e4ef92e5e3683"
+          },
+          {
+            "path": "pcc/frontends/ocaml/structures.py",
+            "sha256": "1eb55e79f66db8f7c6bcdb8b16f29afaac07253565a3f9474b542d9b3fedbb1d"
+          }
+        ]
+      },
+      "acceptance": []
+    }
+  ],
+  "diagnostics": {
+    "inventory_complete": false,
+    "notes": "Source diagnostics remain with the language frontend.",
+    "codes": [],
+    "message_only": []
+  },
+  "evidence": []
+}
