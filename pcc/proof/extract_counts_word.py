@@ -34,7 +34,7 @@ PUBLISH = ("freestanding_runtime_debug.py", "publish_counts_alone")
 STARTS = (("freestanding_linux_threads.py", "pthread_create"), ("freestanding_darwin_posix.py", "pcc_os_thread_create"))
 #: Where 1 is written: at the entry of a Linux process, and by the main of a Python program on macOS.
 ENTRY = "freestanding_c_linux_start.py"
-ALONE = ("freestanding_process_threads.py", "pcc_process_alone")
+ALONE = ("freestanding_runtime_debug.py", "pcc_process_alone")
 OFF = f"store_i32(global_addr('{WORD}'), 0, 0)"
 ASK = ("py_obj.py", "pcc_gc_counts_alone")
 OTHER_WORD = "_publish_store_root_plain()"
@@ -155,7 +155,7 @@ def one_is_said(trees):
     """Whether 1 is written where nothing has run, or the word is published at once."""
     places = [(name, block[index + 1:]) for name, tree in trees.items() for block in blocks(tree) for index, line in enumerate(block) if line == says(1)]
     return sorted(name for name, _ in places) == sorted((ENTRY, ALONE[0])) and all(
-        name == ENTRY or then == ["pcc_publish_counts_alone()"] for name, then in places)
+        name == ENTRY or then == ["publish_counts_alone()"] for name, then in places)
 
 
 def nobody_else(trees):

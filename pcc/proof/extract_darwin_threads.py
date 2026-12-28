@@ -25,7 +25,7 @@ import os
 import sys
 
 from pcc.proof.extract_counts_word import OFF
-from pcc.proof.extract_sole_thread import OWNER, PACKAGE, RUNTIME, WORD, plain, says, without_text
+from pcc.proof.extract_sole_thread import ALONE, OWNER, PACKAGE, RUNTIME, WORD, plain, says, without_text
 
 LIFECYCLE = os.path.join("frontends", "python", "codegen", "module_lifecycle_lowering.py")
 SPEAKER = os.path.join("frontends", "python", "codegen", "process_threads.py")
@@ -248,13 +248,14 @@ def modules_announce(lifecycle, speaker):
 def owner_says_no_more(trees):
     """Whether the two entries write 1 over 0 and -1 over anything, and no other place writes 1 on macOS."""
     entries = functions(trees[OWNER])
+    alone, name_of_it = ALONE
     ones = sum(
         isinstance(node, ast.Call) and plain(node) == says(1) for name, tree in trees.items() for node in ast.walk(tree)
     )
     return (
-        body_text(entries.get("pcc_process_alone")) == [f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    pcc_publish_counts_alone()"]
+        body_text(functions(trees[alone]).get(name_of_it)) == [f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    publish_counts_alone()"]
         and body_text(entries.get("pcc_process_foreign")) == [OFF, says(-1)] and ones == 1
-        and not any(isinstance(node, ast.Constant) and node.value == "pcc_process_alone" and name != OWNER
+        and not any(isinstance(node, ast.Constant) and node.value == name_of_it and name != alone
                     for name, tree in trees.items() for node in ast.walk(tree))
     )
 

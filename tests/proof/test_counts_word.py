@@ -77,7 +77,7 @@ def test_the_theorem_says_that_all_four_hold():
     ("freestanding_process_threads.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n',
      '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n'),
     # Main says that there is one thread, and the word is not published.
-    ("freestanding_process_threads.py", "        pcc_publish_counts_alone()\n", ""),
+    ("freestanding_runtime_debug.py", "        publish_counts_alone()\n", ""),
     # A log that is on makes no difference to the word.
     (DEBUG, '            and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0\n            and load_i32(global_addr("pcc_debug',
      '            and load_i32(global_addr("pcc_debug'),

@@ -25,7 +25,8 @@ nothing here, and a program that has compression modules keeps the short way.
 
 macOS enters a program itself, and its libraries start threads that this
 runtime does not see. Those run no code of pcc unless they were given some. So
-there the ``main`` of a Python program says 1 (pcc_process_alone), before any
+there the ``main`` of a Python program says 1 (pcc_process_alone in
+freestanding_runtime_debug.py, which a C program does without), before any
 module runs, and -1 comes before each step that could let another thread in:
 the runtime's one ``pthread_create``, the opening of a library that is not part
 of pcc, a linked extension, and a module of the program that can call foreign
@@ -34,8 +35,8 @@ whose ``main`` is not Python's stays at 0. pcc/proof/extract_darwin_threads.py
 reads these places.
 """
 
-from pcc.extern import c_abi_export, c_void, extern
-from pcc.unsafe import define_global_i32, global_addr, load_i32, store_i32
+from pcc.extern import c_abi_export
+from pcc.unsafe import define_global_i32, global_addr, store_i32
 
 __pcc_freestanding__ = True
 
@@ -44,17 +45,6 @@ define_global_i32("pcc_sole_thread", 0)
 # way of one thread asks first (pcc_gc_counts_alone), in one word. It is 0 before
 # pcc_sole_thread leaves 1 (freestanding_runtime_debug.publish_counts_alone).
 define_global_i32("pcc_counts_alone", 0)
-
-pcc_publish_counts_alone = extern("pcc_publish_counts_alone", (), c_void)
-
-
-@c_abi_export("pcc_process_alone")
-def pcc_process_alone() -> None:
-    """The process has one thread, unless somebody has said otherwise. What
-    pcc_counts_alone stands for may have its other values already."""
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 0:
-        store_i32(global_addr("pcc_sole_thread"), 0, 1)
-        pcc_publish_counts_alone()
 
 
 @c_abi_export("pcc_process_foreign")

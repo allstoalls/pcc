@@ -111,6 +111,15 @@ def publish_counts_alone() -> None:
     store_i32(global_addr("pcc_counts_alone"), 0, alone)
 
 
+@c_abi_export("pcc_process_alone")
+def pcc_process_alone() -> None:
+    """The process has one thread, unless somebody has said otherwise. What
+    pcc_counts_alone stands for may have its other values already."""
+    if load_i32(global_addr("pcc_sole_thread"), 0) == 0:
+        store_i32(global_addr("pcc_sole_thread"), 0, 1)
+        publish_counts_alone()
+
+
 @c_abi_export("pcc_debug_fatal_py")
 def _fatal(message) -> None:
     # Diagnostics stay allocation-free and async-safe enough for corruption

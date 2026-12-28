@@ -23,6 +23,8 @@ RUNTIME = os.path.join(PACKAGE, "runtime", "py")
 PUBLISHED = os.path.join(PACKAGE, "backend", "linux_c_library.py")
 WORD = "pcc_sole_thread"
 OWNER = "freestanding_process_threads.py"
+#: Where 1 is written for a program on macOS.
+ALONE = ("freestanding_runtime_debug.py", "pcc_process_alone")
 ENTRY = ("freestanding_c_linux_start.py", "pcc_c_linux_start")
 START = ("freestanding_linux_threads.py", "pthread_create")
 LOADER = "freestanding_linux_static_loader.py"
@@ -128,22 +130,23 @@ def translate(root=RUNTIME, published=PUBLISHED):
     # word to 1 after a thread has started. A program on macOS says it in
     # another way (extract_darwin_threads.py): its entry writes 1 over 0
     # alone, and here the word is never 0.
-    entered = f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    pcc_publish_counts_alone()"
+    entered = f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    publish_counts_alone()"
     owner = [plain(item) for item in without_text(trees[OWNER].body)] if OWNER in trees else []
     required = {
         ENTRY[0]: [says(1)],
         START[0]: [says(-1)],
-        OWNER: [f"define_global_i32('{WORD}', 0)", READS, says(1), says(-1)],
+        OWNER: [f"define_global_i32('{WORD}', 0)", says(-1)],
+        ALONE[0]: [READS, READS, says(1)],
     }
     others = (
-        uses == 1 and required.keys() <= trees.keys() and [plain(item) for item in body((OWNER, "pcc_process_alone"))] == [entered]
+        uses == 1 and required.keys() <= trees.keys() and [plain(item) for item in body(ALONE)] == [entered]
         and owner.count(f"define_global_i32('{WORD}', 0)") == 1
     )
     for name, tree in trees.items():
         mentions = sum(isinstance(node, ast.Constant) and node.value == WORD for node in ast.walk(tree))
         calls = [plain(node) for node in ast.walk(tree) if isinstance(node, ast.Call)]
         if name in required:
-            others = others and mentions == len(required[name]) and all(calls.count(site) == 1 for site in required[name])
+            others = others and mentions == len(required[name]) and all(calls.count(site) == required[name].count(site) for site in required[name])
         else:
             others = others and mentions == calls.count(READS) + calls.count(says(-1))
     parts = [HEADER]

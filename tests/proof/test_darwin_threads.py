@@ -73,7 +73,7 @@ STORE = 'store_i32(global_addr("pcc_sole_thread"), 0, -1)\n'
     ("py_http_runtime.py", 'cstr("/usr/lib/libcurl.4.dylib")', 'cstr("/usr/local/lib/libgo.dylib")', "runtime_announces_foreign_code"),
     ("freestanding_errno.py", 'darwin_libsystem_symbol(cstr("strerror_r"))', 'darwin_libsystem_symbol(cstr("pthread_create"))',
      "runtime_announces_foreign_code"),
-    ("freestanding_process_threads.py", '    if load_i32(global_addr("pcc_sole_thread"), 0) == 0:\n        store_i32', "    if True:\n        store_i32",
+    ("freestanding_runtime_debug.py", '    if load_i32(global_addr("pcc_sole_thread"), 0) == 0:\n        store_i32', "    if True:\n        store_i32",
      "nobody_else_says_one"),
     ("py_gc_backend.py", "__pcc_runtime_port__ = True\n",
      '__pcc_runtime_port__ = True\n\n\ndef again():\n    store_i32(global_addr("pcc_sole_thread"), 0, 1)\n', "nobody_else_says_one"),
