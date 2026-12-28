@@ -184,6 +184,7 @@ def test_source_replay_refusal_precedes_payload_allocation_and_closes_both_store
 
 @pytest.mark.parametrize("phase", [
     "Mach-O staged name validation", "Mach-O retained preparation owners",
+    "Mach-O staged numeric index construction",
 ])
 def test_staged_symbol_budget_rejects_before_allocation(monkeypatch, phase):
     budget = _factory_budget()
@@ -203,7 +204,15 @@ def test_staged_symbol_budget_rejects_before_allocation(monkeypatch, phase):
     monkeypatch.setattr(budget, "check_peak", refuse)
     if phase == "Mach-O staged name validation":
         monkeypatch.setattr(native, "_validate_source_section_names", unexpected)
-    monkeypatch.setattr(native, "_final_symbol_rows", unexpected)
+    if phase != "Mach-O staged numeric index construction":
+        monkeypatch.setattr(native, "_final_symbol_rows", unexpected)
+    else:
+        original = native._final_symbol_rows
+        def rows_built(*args):
+            result = original(*args)
+            assert result
+            return result
+        monkeypatch.setattr(native, "_final_symbol_rows", rows_built)
     with pytest.raises(maps.PreciseStackMapError, match=phase):
         _source(staged, budget)
     assert store.read_bytes == 0
@@ -287,6 +296,8 @@ def test_source_recounts_surviving_metadata_before_opening_payload_window(monkey
     try:
         construction, = [amount for label, amount in admissions
                          if label == "Mach-O retained preparation owners"]
+        index_construction, = [amount for label, amount in admissions
+                               if label == "Mach-O staged numeric index construction"]
         surviving, = [amount for label, amount in admissions
                       if label == "Mach-O staged source surviving metadata"]
         cache_admission, = [amount for label, amount in admissions
@@ -296,8 +307,9 @@ def test_source_recounts_surviving_metadata_before_opening_payload_window(monkey
         # The cache borrows the canonical strings but adds a tuple after the
         # surviving-metadata census. Size its pointer storage independently.
         cache_bytes = budget._rounded(sys.getsizeof((None,) * len(source.symbols())))
-        assert construction < budget.limit_bytes < construction + backing
-        assert surviving + cache_bytes <= cache_admission < construction
+        peak_construction = max(construction, index_construction)
+        assert peak_construction < budget.limit_bytes < peak_construction + backing
+        assert surviving + cache_bytes <= cache_admission < index_construction
         assert replay == surviving + cache_bytes + backing < budget.limit_bytes
         assert max(amount for _, amount in admissions) < budget.limit_bytes
         assert len(source.symbols()) == 400
@@ -718,3 +730,56 @@ def test_staged_bad_text_row_retains_reference_error(monkeypatch, field, value):
         patch.setattr(host, "_plain_text_rows", lambda *args: False)
         reference = failure()
     assert failure() == reference
+
+
+def test_staged_index_admission_retires_row_construction_allowance(monkeypatch):
+    """The old two-table check is larger than the real two-phase reservation."""
+    def section():
+        return replace(_data(), symbols=tuple(
+            obj.TextSymbol("_owned_" + str(i), 0, external=bool(i % 2))
+            for i in range(8192)
+        ))
+
+    def run(limit=None):
+        budget = _factory_budget()
+        staged = _stage((section,), budget)
+        if limit is not None:
+            budget.limit_bytes = limit
+        charges = {}
+        check = budget.check_peak
+
+        def observe(raw, *, records=0, entries=0, label="stack-map"):
+            charges[label] = max(charges.get(label, 0), raw + budget.retained_bytes)
+            if label == "Mach-O retained preparation owners":
+                # Actual production locals, not reconstructed fake symbol counts.
+                frame = sys._getframe(3).f_locals
+                if "symbol_table" in frame:
+                    charges["previous_two_table"] = (
+                        frame["metadata_bytes"] + 2 * frame["symbol_table"]
+                        + budget._set_bytes(len(frame["weak_undefined"])) + budget.retained_bytes
+                    )
+            if label == "Mach-O staged numeric index construction":
+                frame = sys._getframe(2).f_locals
+                assert "symbol_index" not in frame
+                assert len(frame["symbol_rows"]) == 8192
+                assert frame["weak_names"] is None
+            return check(raw, records=records, entries=entries, label=label)
+
+        # The cap is set only after real staging; the original reservations
+        # and read/replay/hash validation remain in force.
+        monkeypatch.setattr(budget, "check_peak", observe)
+        view = _source(staged, budget)
+        try:
+            rows = tuple(tuple(sorted(row.items())) for row in view.symbols())
+            return charges, rows
+        finally:
+            host.close_staged_source_rows(view)
+
+    first, expected = run()
+    previous = first.pop("previous_two_table")
+    peak = max(first.values())
+    assert peak < previous, (peak, previous)
+    second, actual = run(peak)
+    assert second["previous_two_table"] == previous
+    assert actual == expected
+    assert len(actual) == 8192

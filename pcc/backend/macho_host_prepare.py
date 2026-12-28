@@ -874,13 +874,14 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
         undefined_names = tuple(undefined)
         native._validate_source_undefined_names(undefined_names, seen)
         seen = seen_zerofill = None
-        # One full table allowance covers the row dictionaries and their sort
-        # scratch, the other the reusable index. Each allowance is several
-        # times what its phase allocates. The weak-name set is bounded by its
-        # own input. The subset check can build another set from
-        # undefined_names before any row or index exists, covered by one of
-        # those table allowances.
-        ledger.keep(metadata_bytes + 2 * symbol_table + budget._set_bytes(len(weak_undefined)))
+        # Admit row construction, including its sort scratch, before
+        # allocating the rows. The numeric index does not exist in this
+        # phase. The subset check can build another set from undefined_names
+        # before any row exists; one symbol-table allowance covers it.
+        section_scratch = (ledger.mapping(len(sections)) + 4 * ledger.sequence(len(sections))
+                           + ledger.integers(3 * len(sections)))
+        ledger.keep(metadata_bytes + symbol_table + budget._set_bytes(len(weak_undefined))
+                    + section_scratch)
         weak_names = set(weak_undefined)
         if not weak_names.issubset(undefined_names):
             raise native.NativeObjectError("weak references must name undefined symbols")
@@ -896,6 +897,16 @@ def _initialize_checked_payload_view(view, sections, undefined, weak_undefined, 
         )
         symbol_rows = native._final_symbol_rows(sections, undefined_names, weak_names, addrs)
         weak_names = None
+        # The row builder has returned: its temporary name set, sort arrays
+        # and external-row list are gone. Count the complete surviving rows
+        # (including their strings and integers) using the very same model
+        # as the final census. Reserve index growth *in addition* to these
+        # live owners, rather than the retired construction allowance.
+        ledger.retained = retained + sum(_model_bytes(owner, budget) for owner in (
+            undefined_names, addrs, sizes, counts, section_rows, symbol_rows,
+        )) + 8192
+        layout_scratch = 3 * ledger.mapping(len(sections)) + 4 * ledger.sequence(len(sections))
+        ledger.check(symbol_table + layout_scratch, label="Mach-O staged numeric index construction")
         symbol_index = {symbol["name"]: index for index, symbol in enumerate(symbol_rows)}
         section_by_name = {(section.segname, section.sectname): section for section in sections}
         section_index = {key: index for index, key in enumerate(section_by_name, 1)}
