@@ -480,18 +480,41 @@ class _RawPublicTagVisitor(ast.NodeVisitor):
         # The ELF dynamic table's d_tag is an independent numeric domain.
         # Exempt only this exact local binding in the ELF loader; a different
         # source, reassignment or actual object-header expression is audited.
-        if self.path.name != "freestanding_linux_static_loader.py" or node.name != "_link":
-            return False
         stores = [part for part in ast.walk(node) if isinstance(part, ast.Name)
                   and part.id == "tag" and isinstance(part.ctx, (ast.Store, ast.Del))]
-        if len(stores) != 1 or any(isinstance(part, ast.arg) and part.arg == "tag"
-                                  for part in ast.walk(node)):
+        if any(isinstance(part, ast.arg) and part.arg == "tag" for part in ast.walk(node)):
             return False
-        return any(isinstance(part, ast.AnnAssign) and part.target is stores[0]
-                   and ast.unparse(part.annotation) == "i64"
-                   and part.value is not None
-                   and ast.unparse(part.value) == "load_i64(int_to_ptr(position), 0)"
-                   for part in ast.walk(node))
+        if (self.path.name, node.name) == ("freestanding_linux_static_loader.py", "_link"):
+            return len(stores) == 1 and any(
+                isinstance(part, ast.AnnAssign) and part.target is stores[0]
+                and ast.unparse(part.annotation) == "i64"
+                and part.value is not None
+                and ast.unparse(part.value) == "load_i64(int_to_ptr(position), 0)"
+                for part in ast.walk(node))
+        if (self.path.name, node.name) != (
+                "freestanding_platform_time.py", "pcc_platform_find_kernel_clock"):
+            return False
+        # The vDSO resolver walks Elf64_Dyn records. Admit just its initial
+        # d_tag read and the reload after each 16-byte record advance.
+        if len(stores) != 2:
+            return False
+        for initial, loop in zip(node.body, node.body[1:]):
+            if not (isinstance(initial, ast.AnnAssign)
+                    and isinstance(initial.target, ast.Name)
+                    and initial.target.id == "tag"
+                    and ast.unparse(initial) == "tag: i64 = load_i64(dynamic, 0)"
+                    and isinstance(loop, ast.While)
+                    and ast.unparse(loop.test) == "tag != 0"
+                    and len(loop.body) >= 2):
+                continue
+            advance, reload = loop.body[-2:]
+            if (ast.unparse(advance) == "dynamic = ptr_add(dynamic, 16)"
+                    and isinstance(reload, ast.Assign)
+                    and len(reload.targets) == 1
+                    and ast.unparse(reload) == "tag = load_i64(dynamic, 0)"
+                    and {initial.target, reload.targets[0]} == set(stores)):
+                return True
+        return False
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
         prior = self.function
@@ -1109,3 +1132,46 @@ def test_elf_dynamic_tag_domain_does_not_exempt_object_header_tags(filename, fun
     visitor = _RawPublicTagVisitor(Path(filename), source)
     visitor.visit(ast.parse(source))
     assert [int(row.rsplit(' ', 1)[-1]) for row in visitor.violations] == expected
+
+
+@pytest.mark.parametrize("mutation,expected", [
+    (None, [12, 14, 4, 5]),
+    ("initial_header", [0, 4, 12, 14, 4, 5]),
+    ("reload_header", [0, 4, 12, 14, 4, 5]),
+    ("extra_store", [0, 4, 12, 14, 4, 5]),
+    ("wrong_stride", [0, 4, 12, 14, 4, 5]),
+    ("tag_argument", [0, 4, 12, 14, 4, 5]),
+    ("other_function", [0, 4, 12, 14, 4, 5]),
+    ("other_module", [0, 4, 12, 14, 4, 5]),
+])
+def test_clock_elf_tag_domain_preserves_actual_type_checks(mutation, expected):
+    filename = "freestanding_platform_time.py"
+    source = """def pcc_platform_find_kernel_clock(dynamic, obj, type_tag):
+    tag: i64 = load_i64(dynamic, 0)
+    while tag != 0:
+        if tag == 4:
+            pass
+        dynamic = ptr_add(dynamic, 16)
+        tag = load_i64(dynamic, 0)
+    a = load_i32(obj, 8) == 12
+    b = type_tag == 14
+    pcc_gc_alloc(32, 4)
+    store_i32(obj, 8, 5)
+"""
+    if mutation == "initial_header":
+        source = source.replace("tag: i64 = load_i64(dynamic, 0)", "tag: i64 = load_i32(obj, 8)")
+    elif mutation == "reload_header":
+        source = source.replace("tag = load_i64(dynamic, 0)", "tag = load_i32(obj, 8)")
+    elif mutation == "extra_store":
+        source = source.replace("    a =", "    tag = load_i64(dynamic, 0)\n    a =")
+    elif mutation == "wrong_stride":
+        source = source.replace("ptr_add(dynamic, 16)", "ptr_add(dynamic, 8)")
+    elif mutation == "tag_argument":
+        source = source.replace("obj, type_tag):", "obj, type_tag, tag):")
+    elif mutation == "other_function":
+        source = source.replace("pcc_platform_find_kernel_clock", "other")
+    elif mutation == "other_module":
+        filename = "other.py"
+    visitor = _RawPublicTagVisitor(Path(filename), source)
+    visitor.visit(ast.parse(source))
+    assert [int(row.rsplit(" ", 1)[-1]) for row in visitor.violations] == expected
