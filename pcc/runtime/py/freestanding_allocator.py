@@ -4,7 +4,9 @@ Small allocations use eight 64 KiB slab-backed size classes.  Freed slots are
 kept on locked LIFO lists and reused, so steady small-object churn stops issuing
 ``mmap``/``munmap`` calls.  Large and over-aligned allocations retain a direct
 page mapping whose base and extent live in the 48-byte header before the user
-pointer.  The only platform boundary is ``pcc.unsafe.page_alloc/page_free``.
+pointer.  Of the freed mappings up to 1 MiB, 8 MiB at most are kept for the next
+allocation of their size.  The only platform boundary is
+``pcc.unsafe.page_alloc/page_free``.
 """
 
 from pcc import i64
@@ -930,6 +932,14 @@ define_global_i32("pcc_allocator_double_free_reported", 0)
 # platform ABI: libSystem on Darwin, raw system calls on Linux) and stays an
 # object closed over that ABI.
 define_global_i32("pcc_allocator_double_free_audit", 0)
+# Freed mappings of 20 KiB to 1 MiB: a list for each of the 24 sizes of
+# _kept_mapping_size, linked by their first word, and the bytes of them all.
+define_global_i64_array(
+    "pcc_allocator_kept_mappings",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0,
+)
+define_global_i64("pcc_allocator_kept_bytes", 0)
 define_global_ptr_null("pcc_allocator_trim_queue")
 define_global_ptr_null("pcc_allocator_free_16")
 define_global_ptr_null("pcc_allocator_free_32")
@@ -1968,7 +1978,9 @@ def pcc_allocator_trim() -> i64:
     if ptr_is_null(state) == 0:
         _raw_magazine_drain_all_locked(state)
     reclaimed: i64 = _trim_locked()
+    kept = _detach_kept_mappings_locked()
     pcc_allocator_lock_release()
+    _unmap_kept_mappings(kept)
     return reclaimed
 
 
@@ -2475,6 +2487,142 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
     return first
 
 
+# The state word of a mapping: pages that the system has just made, which are
+# zero, GC_STATE_FREE; pages that had another owner; and a mapping that has none.
+MAPPING_USED_AGAIN = 5783538902897647430
+MAPPING_KEPT = 5783538902897647431
+KEPT_CLASSES = 24
+KEPT_BYTES_MOST = 8388608
+
+
+@c_abi_export("pcc_allocator_kept_mapping_size")
+def _kept_mapping_size(size: i64) -> i64:
+    """The size of the mapping for ``size`` bytes when it is one of those that
+    are kept: 5, 6, 7 or 8 times a power of two. Else 0."""
+    if size <= 16384 or size > 1048576:
+        return 0
+    quarter: i64 = 4096
+    while size > quarter * 8:
+        quarter = quarter * 2
+    return (size + quarter - 1) & (0 - quarter)
+
+
+@c_abi_export("pcc_allocator_kept_mapping_list")
+def _kept_mapping_list(mapping_size: i64) -> c_ptr:
+    """The head of the list of the kept mappings of this size."""
+    quarter: i64 = 4096
+    first: i64 = 0
+    while mapping_size > quarter * 8:
+        quarter = quarter * 2
+        first = first + 4
+    index: i64 = first - 5
+    while mapping_size > 0:
+        mapping_size = mapping_size - quarter
+        index = index + 1
+    return ptr_add(global_addr("pcc_allocator_kept_mappings"), index * 8)
+
+
+@c_abi_export("pcc_allocator_take_kept_mapping")
+def _take_kept_mapping(mapping_size: i64) -> c_ptr:
+    """A kept mapping of this size, which is the caller's from now on, or NULL."""
+    head = _kept_mapping_list(mapping_size)
+    if atomic_load_i64(head, 0, "relaxed") == 0:
+        return null()
+    pcc_allocator_lock_acquire()
+    user = load_ptr(head, 0)
+    if ptr_is_null(user) == 0:
+        store_ptr(head, 0, load_ptr(user, 0))
+        kept = global_addr("pcc_allocator_kept_bytes")
+        store_i64(kept, 0, load_i64(kept, 0) - mapping_size)
+        store_i64(user, GRANULE_STATE_OFFSET, MAPPING_USED_AGAIN)
+    pcc_allocator_lock_release()
+    return user
+
+
+@c_abi_export("pcc_allocator_detach_kept_mappings_locked")
+def _detach_kept_mappings_locked() -> c_ptr:
+    """All kept mappings in one list, for the caller to unmap; lock held."""
+    chain = null()
+    index: i64 = 0
+    while index < KEPT_CLASSES:
+        head = ptr_add(global_addr("pcc_allocator_kept_mappings"), index * 8)
+        user = load_ptr(head, 0)
+        store_ptr(head, 0, null())
+        while ptr_is_null(user) == 0:
+            following = load_ptr(user, 0)
+            store_ptr(user, 0, chain)
+            chain = user
+            user = following
+        index = index + 1
+    store_i64(global_addr("pcc_allocator_kept_bytes"), 0, 0)
+    return chain
+
+
+@c_abi_export("pcc_allocator_unmap")
+def _unmap(base, mapping_size: i64) -> None:
+    if page_free(base, mapping_size) == 0:
+        atomic_rmw_i64("sub", global_addr("pcc_allocator_mapped"), 0, mapping_size, "relaxed")
+
+
+@c_abi_export("pcc_allocator_unmap_kept_mappings")
+def _unmap_kept_mappings(chain) -> None:
+    """Give the mappings of a detached list back to the system; no lock held."""
+    while ptr_is_null(chain) == 0:
+        following = load_ptr(chain, 0)
+        _unmap(load_ptr(chain, GRANULE_BACKING_OFFSET), load_i64(chain, GRANULE_MAPPING_SIZE_OFFSET))
+        chain = following
+
+
+@c_abi_export("pcc_allocator_keep_mapping")
+def _keep_mapping(user, mapping_size: i64) -> i64:
+    """Keep the freed mapping of ``user`` for the next allocation of its size:
+    1, or 0 with nothing done when the caller has to unmap it.
+
+    When there is no room all others are given back to the system, so a size
+    that the program no longer asks for does not stay in the way of another.
+    An audit of double frees wants a use after free to fault: it keeps none.
+    """
+    if (mapping_size <= 16384 or _kept_mapping_size(mapping_size) != mapping_size
+            or ptr_diff(user, load_ptr(user, GRANULE_BACKING_OFFSET)) != 48
+            or load_i32(global_addr("pcc_allocator_double_free_audit"), 0) != 0):
+        return 0
+    kept = global_addr("pcc_allocator_kept_bytes")
+    chain = null()
+    pcc_allocator_lock_acquire()
+    if load_i64(user, GRANULE_STATE_OFFSET) == MAPPING_KEPT:
+        # It is in a list and would come there twice. free() has debited it
+        # another time, too.
+        counter = global_addr("pcc_allocator_double_frees")
+        store_i64(counter, 0, load_i64(counter, 0) + 1)
+        pcc_allocator_lock_release()
+        pcc_allocator_account_allocate(
+            load_i64(user, GRANULE_REQUESTED_SIZE_OFFSET), load_i64(user, GRANULE_USABLE_SIZE_OFFSET), 0)
+        return 1
+    if load_i64(kept, 0) + mapping_size > KEPT_BYTES_MOST:
+        chain = _detach_kept_mappings_locked()
+    head = _kept_mapping_list(mapping_size)
+    store_i64(user, GRANULE_STATE_OFFSET, MAPPING_KEPT)
+    store_ptr(user, 0, load_ptr(head, 0))
+    store_ptr(head, 0, user)
+    store_i64(kept, 0, load_i64(kept, 0) + mapping_size)
+    pcc_allocator_lock_release()
+    _unmap_kept_mappings(chain)
+    return 1
+
+
+@c_abi_export("pcc_allocator_map_pages")
+def _map_pages(mapping_size: i64) -> c_ptr:
+    """page_alloc, which gets the kept mappings back when it has no room."""
+    base = page_alloc(mapping_size)
+    if ptr_is_null(base) != 0 and atomic_load_i64(global_addr("pcc_allocator_kept_bytes"), 0, "relaxed") != 0:
+        pcc_allocator_lock_acquire()
+        chain = _detach_kept_mappings_locked()
+        pcc_allocator_lock_release()
+        _unmap_kept_mappings(chain)
+        base = page_alloc(mapping_size)
+    return base
+
+
 @c_abi_export("pcc_allocator_allocate_raw")
 def pcc_allocator_allocate_raw(size: i64, alignment: i64) -> c_ptr:
     if size < 0 or alignment < 8:
@@ -2489,7 +2637,18 @@ def pcc_allocator_allocate_raw(size: i64, alignment: i64) -> c_ptr:
         return null()
     total: i64 = payload + 48 + alignment - 1
     mapping_size: i64 = (total + 4095) & -4096
-    base = page_alloc(mapping_size)
+    if alignment <= 16:
+        kept_size: i64 = _kept_mapping_size(mapping_size)
+        if kept_size != 0:
+            mapping_size = kept_size
+            again = _take_kept_mapping(mapping_size)
+            if ptr_is_null(again) == 0:
+                store_i64(again, GRANULE_REQUESTED_SIZE_OFFSET, requested)
+                store_i64(again, GRANULE_ALIGNMENT_OFFSET, alignment)
+                pcc_allocator_account_allocate(requested, mapping_size - 48, 0)
+                _trace_block(global_load_ptr("pcc_allocator_trace"), again, requested)
+                return again
+    base = _map_pages(mapping_size)
     if ptr_is_null(base):
         return null()
 
@@ -4040,15 +4199,8 @@ def pcc_free(ptr) -> None:
                     )
         pcc_allocator_lock_release()
         return
-    base = load_ptr(ptr, GRANULE_BACKING_OFFSET)
-    if page_free(base, mapping_size) == 0:
-        atomic_rmw_i64(
-            "sub",
-            global_addr("pcc_allocator_mapped"),
-            0,
-            mapping_size,
-            "relaxed",
-        )
+    if _keep_mapping(ptr, mapping_size) == 0:
+        _unmap(load_ptr(ptr, GRANULE_BACKING_OFFSET), mapping_size)
 
 
 @c_abi_export("malloc_usable_size")
@@ -4068,6 +4220,9 @@ def pcc_calloc(count: i64, size: i64) -> c_ptr:
     ptr = pcc_malloc(total)
     if ptr_is_null(ptr):
         return null()
+    if load_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET) > 0 and load_i64(ptr, GRANULE_STATE_OFFSET) == GC_STATE_FREE:
+        # The pages have just been made and are zero.
+        return ptr
     # Zero eight bytes per iteration.  This loop is the single hottest
     # instruction stream in a `pcc1 -> pcc2` build (~19% of samples on its
     # own): every managed object is allocated through it.  The allocator hands
@@ -4110,7 +4265,7 @@ def pcc_realloc(ptr, size: i64) -> c_ptr:
     alignment: i64 = 16
     if load_i64(ptr, GRANULE_MAPPING_SIZE_OFFSET) != COMPACT_OBJECT_MARKER:
         alignment = load_i64(ptr, GRANULE_ALIGNMENT_OFFSET)
-    if alignment == 16 and size <= 2048:
+    if alignment == 16:
         replacement = pcc_malloc(size)
     else:
         replacement = pcc_allocator_allocate_raw(size, alignment)
@@ -4121,6 +4276,11 @@ def pcc_realloc(ptr, size: i64) -> c_ptr:
     if copy_size > size:
         copy_size = size
     i: i64 = 0
+    while i <= copy_size - 16:
+        word: i64 = load_i64(ptr, i)
+        store_i64(replacement, i + 8, load_i64(ptr, i + 8))
+        store_i64(replacement, i, word)
+        i = i + 16
     while i < copy_size:
         store_i8(replacement, i, load_i8(ptr, i))
         i = i + 1
