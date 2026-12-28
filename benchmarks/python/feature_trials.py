@@ -59,6 +59,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         paths.append(root / "runtime/libpy_runtime_pcc_py.a.provenance.json")
         paths.extend((root / "source/pcc").rglob("*.py"))
     inputs = {str(p): trials.sha(p) for p in paths}
+
     def source_files(arm):
         source = roots[arm] / "source"
         return {str(p.relative_to(source)): inputs[str(p)] for p in (source / "pcc").rglob("*.py")}
@@ -69,9 +70,14 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     commands = {"cpython": [sys.executable, "-s", "-S", "-B", str(program)]}
     for arm in ARMS:
         driver = [str(compilers[arm])] if native else [sys.executable, "-B", "-m", "pcc"]
+        # The compiler embeds the filenames of imported standard-library
+        # modules. Compile the control from the exact base path after checking
+        # the second snapshot. Still use its independent archive and compiler.
+        source = roots["base" if arm == "control" else arm] / "source"
         images[arm], builds[arm] = costs.compile_program(
-            out / arm, roots[arm] / "source", archives[arm], driver, program, timeout, host=not native,
+            out / arm, source, archives[arm], driver, program, timeout, host=not native,
         )
+        builds[arm]["source_root"] = str(source)
         commands[arm] = [str(images[arm])]
     digests = check_controls(images)
     if digests["base"] == digests["trial"]:
