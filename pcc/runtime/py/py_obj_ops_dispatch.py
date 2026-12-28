@@ -1145,10 +1145,19 @@ def py_obj_add(a, b):
     if ptr_is_null(a) != 0 or ptr_is_null(b) != 0:
         py_raise_owned(py_exc_new(3, cstr("unsupported operand type(s) for +")))
         return null()
-    if _plain_float_pair(a, b) != 0:
-        return py_float_from_f64(_plain_float_value(a) + _plain_float_value(b))
     at: int = _type_of(a)
     bt: int = _type_of(b)
+    if at == bt:
+        # Two of the same builtin sequence are what most calls join. No case
+        # below stands before theirs: pcc/proof/add_order.py.
+        if at == PY_TYPE_STR:
+            return py_str_concat(a, b)
+        if at == PY_TYPE_LIST:
+            return py_list_concat(a, b)
+        if at == PY_TYPE_TUPLE:
+            return py_tuple_concat(a, b)
+    if _plain_float_pair(a, b) != 0:
+        return py_float_from_f64(_plain_float_value(a) + _plain_float_value(b))
     # C-extension slots take precedence over builtin numeric fast paths for
     # mixed operands (for example ndarray + native float).
     if (
@@ -1205,14 +1214,8 @@ def py_obj_add(a, b):
     # below; py_float_add only coerces int, bool and float.
     if (at == PY_TYPE_FLOAT or at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_FLOAT or bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
         return py_float_add(a, b)
-    if at == PY_TYPE_STR and bt == PY_TYPE_STR:
-        return py_str_concat(a, b)
     if (at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY) and (bt == PY_TYPE_BYTES or bt == PY_TYPE_BYTEARRAY):
         return py_bytes_concat(a, b)
-    if at == PY_TYPE_LIST and bt == PY_TYPE_LIST:
-        return py_list_concat(a, b)
-    if at == PY_TYPE_TUPLE and bt == PY_TYPE_TUPLE:
-        return py_tuple_concat(a, b)
     if at == PY_TYPE_STR:
         # str has no nb_add; its sq_concat raises for the right operand.
         return py_str_concat_error(b)
