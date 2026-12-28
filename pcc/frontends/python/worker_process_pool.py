@@ -335,6 +335,7 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
         estimated_task_bytes, minimum_task_bytes, peak_reservation, read_tree_state,
         read_worker_resource, ready_resource_cohort, require_task_fits,
         resource_task_order, validate_handoff_slots, CompletedIndexedPriorCover, CompletedDeferredPriorCover,
+        ReadyWorkerHeads,
     )
 
     if stage2_checkpoint is not None and sys.implementation.name != "pcc":
@@ -351,7 +352,8 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
             if try_run(commands, tasks, width, tree_budget, observations, trace_path, diagnostics):
                 return
     validate_handoff_slots(tasks)
-    if observations is None:
+    owns_history = observations is None
+    if owns_history:
         observations = _default_resource_observations(tasks)
     specs = []
     for command, task in zip(commands, tasks):
@@ -418,6 +420,11 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                         for sample in observations)
         ),
     )
+    heads = None
+    if (tree_path and owns_history and execution_runtime.implementation.name == "pcc" and not bands
+            and indexed_cover is None and diagnostics is None and not worker_asm_enabled
+            and stage2_checkpoint is None):
+        heads = ReadyWorkerHeads.create(tasks, observations)
     active = []
     attempt_tokens = {}
     retries = [0 for _task in tasks]
@@ -511,6 +518,8 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
 
                         retire_sidecar_request(retired_sidecar)
                 observations.append(completed_task_observation(tasks[index], observed_peak))
+                if heads is not None:
+                    heads.completed(index, observations[-1])
                 if indexed_cover is not None:
                     indexed_cover.record(index, tasks[index], observed_peak)
                 if execution_runtime.implementation.name == "cpython" and host_completed_cover is not None:
@@ -691,6 +700,7 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                 # Any instability disables lowering for the whole invocation.
                 host_completed_cover = None
                 indexed_cover = None
+                heads = None
                 if observed_peak > 0:
                     tasks[index]["incomplete_peak_bytes"] = max(
                         int(tasks[index].get("incomplete_peak_bytes", 0)), observed_peak,
@@ -721,7 +731,10 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                 if any(item[3] for item in active):
                     break
                 ready = []
-                for item in pending:
+                # Each dependency in the ordered pool becomes ready once.
+                # Its result is sized and hashed here, just as in a full scan.
+                scan = pending if heads is None else sorted(heads.incoming)
+                for item in scan:
                     slot = tasks[item].get("handoff_slot", -1)
                     if (slot == item and slot not in handoff_slots
                             and len(handoff_slots) >= width):
@@ -751,9 +764,15 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                         tasks[item]["source_identity"] = file_sha256(input_path)
                         tasks[item]["input_ready"] = True
                     ready.append(item)
-                ready = ready_resource_cohort(
-                    ready, pending, [item[0] for item in active], bands,
-                )
+                covered_choice = None
+                if heads is not None:
+                    covered_choice = heads.fitting_head(tasks, available - sum(reservations))
+                    if covered_choice is None:
+                        ready = [item for item in pending if item in heads.ready]
+                else:
+                    ready = ready_resource_cohort(
+                        ready, pending, [item[0] for item in active], bands,
+                    )
                 # choose_task reads only these, the task records (changed by
                 # a cancel, which changes the reservations, or by preparing a
                 # newly ready task) and the observations, which only grow.
@@ -763,9 +782,8 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                 # coordinator about 120 s of CPU.
                 decision_inputs = (tuple(ready), tuple(reservations), available,
                                    len(observations), state is not None)
-                if decision_inputs == declined_inputs:
+                if covered_choice is None and decision_inputs == declined_inputs:
                     break
-                covered_choice = None
                 if (execution_runtime.implementation.name == "cpython"
                         and state is not None and host_completed_cover is not None):
                     covered_choice = host_completed_cover.choose(
@@ -840,6 +858,8 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                 if tasks[index].get("handoff_slot", -1) == index:
                     handoff_slots.add(index)
                 pending.remove(index)
+                if heads is not None:
+                    heads.ready.remove(index)
                 attempt_tokens[pid] = token
                 active.append((index, pid, demand, exclusive, 0))
                 admitted[pid] = demand

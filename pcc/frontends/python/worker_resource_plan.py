@@ -727,6 +727,106 @@ def _indexed_cover_digest(value):
     return type(value) is str and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
+class ReadyWorkerHeads:
+    """Avoid re-sorting a fresh pool of ordinary tasks for every launch.
+
+    For a class with one whole-prior model and no hard floors, demand is
+    max(p, ceil(p * r)) where r is common to the class. This is strictly
+    increasing for integer p, including when r exceeds one. The largest
+    prior, breaking ties by task index, stays first as workers retire.
+    """
+
+    def __init__(self):
+        self.heaps = {}
+        self.ratios = {}
+        self.ready = set()
+        self.following = {}
+        self.incoming = []
+
+    @classmethod
+    def create(cls, tasks, observations):
+        # Only the pool owns these plain records until it cancels a task.
+        # Calibrations, hard reservations, legacy observations and indexed
+        # handoffs retain the general scheduler.
+        if type(tasks) is not list or type(observations) is not list or observations:
+            return None
+        queue = cls()
+        models = {}
+        for index, task in enumerate(tasks):
+            if type(task) is not dict or any(type(key) is not str for key in task):
+                return None
+            model = task.get("startup_prior_model")
+            owner = task.get("class")
+            if (type(model) is not str or type(owner) is not str or not owner
+                    or task.get("restartable") is not True
+                    or type(task.get("estimate_bytes")) is not int or task["estimate_bytes"] != 0
+                    or "retry_calibration" in task or "incomplete_peak_bytes" in task
+                    or "handoff_slot" in task or "handoff_request" in task
+                    or "calibrate_before_peers" in task or "prior_input_bytes" in task
+                    or type(task.get("inputs")) is not list
+                    or any(type(n) is not int or n < 0 for n in task["inputs"])):
+                return None
+            if model == "input-cost-v1":
+                parent = task.get("depends_on")
+                cost = task.get("input_cost")
+                if (type(parent) is not int or not 0 <= parent < index
+                        or task["inputs"] != [0]
+                        or type(cost) is not list or len(cost) != 2
+                        or any(type(n) is not int or n < 0 for n in cost) or cost[0] <= 0
+                        or task.get("input_ready") is not False
+                        or type(task.get("input_path")) is not str or not task["input_path"]):
+                    return None
+                queue.following.setdefault(parent, []).append(index)
+            elif (model in ("host-codegen-module-v1", "host-export-v1", "host-summary-v1")
+                    and len(task["inputs"]) == 6
+                    and "depends_on" not in task and "input_path" not in task and "input_ready" not in task):
+                queue.ready.add(index)
+                queue.heaps.setdefault(owner, []).append((-task_startup_prior_bytes(task), index))
+            else:
+                return None
+            if models.setdefault(owner, model) != model:
+                return None
+        import heapq
+
+        for heap in queue.heaps.values():
+            heapq.heapify(heap)
+        return queue
+
+    def completed(self, index, observation):
+        owner, _, peak, fitted = observation
+        key = owner, fitted[0]
+        numerator, denominator = self.ratios.get(key, (0, 1))
+        padded = peak_reservation(peak)
+        if padded * denominator > numerator * fitted[1]:
+            self.ratios[key] = padded, fitted[1]
+        if index in self.following:
+            self.incoming.extend(self.following.pop(index))
+
+    def fitting_head(self, tasks, remaining):
+        """Return the normal largest-first choice or defer to the full scan."""
+        import heapq
+
+        for index in self.incoming:
+            task = tasks[index]
+            heap = self.heaps.setdefault(task["class"], [])
+            heapq.heappush(heap, (-task_startup_prior_bytes(task), index))
+            self.ready.add(index)
+        self.incoming = []
+        best = -1
+        largest = 0
+        for heap in self.heaps.values():
+            while heap and heap[0][1] not in self.ready:
+                heapq.heappop(heap)
+            if heap:
+                index = heap[0][1]
+                demand = _choose_task_estimate(tasks[index], (), self.ratios)
+                if demand > largest or demand == largest and index < best:
+                    best, largest = index, demand
+        if best >= 0 and largest <= remaining:
+            return best, largest, False
+        return None
+
+
 class CompletedDeferredPriorCover:
     """Narrow native forecasts only after two covering retirements per phase.
 
