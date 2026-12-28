@@ -527,6 +527,7 @@ define_thread_local_i32("pcc_tls_young_log_unbuffered", 0)
 # 0.4 s each). Other objects use pcc_gc_young_request_set/_requested: a
 # direct reference to another object's thread-local symbol is not portable.
 define_thread_local_i32("pcc_gc_backend0_young_request", 0)
+pcc_allocator_granule_object_slot = extern("pcc_allocator_granule_object_slot", (c_ptr,), c_ptr)
 _pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
 _pcc_gc_managed_pointer_index_contains = extern(
     "pcc_gc_managed_pointer_index_contains", (c_ptr,), c_int64
@@ -567,6 +568,53 @@ def _young_log_allocate() -> c_ptr:
     return null()
 
 
+@c_abi_export("pcc_gc_young_log_sweep")
+def _young_log_sweep(first: c_ptr) -> i64:
+    """Drop what the only thread logged about objects that are gone. Return 1
+    when that was at least half of it, so that looking pays for itself.
+
+    Temporary objects come and go while the tracked population stays, so no
+    collection is due and only their entries pile up. No other thread runs, so
+    a cell stays mapped while it is looked at. pcc/proof/swept_log.py: the
+    entries of all other objects stay, in order, and there is room again."""
+    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    wanted: i64 = _TRACKED | young
+    entries: i64 = 0
+    stay: i64 = 0
+    target = first
+    kept: i64 = 0
+    chunk = first
+    while ptr_is_null(chunk) == 0:
+        used: i64 = load_i64(chunk, _YOUNG_CHUNK_USED)
+        entries = entries + used
+        index: i64 = 0
+        while index < used:
+            obj = load_ptr(chunk, _YOUNG_CHUNK_ITEMS + index * 8)
+            index = index + 1
+            if _pcc_gc_granule_is_object_start(obj) == 1:
+                if (load_i32(obj, 12) & wanted) != wanted:
+                    continue
+            elif ptr_is_null(pcc_allocator_granule_object_slot(obj)) == 0:
+                # A cell without an object. What lives outside the cells
+                # stays: its memory may be gone.
+                continue
+            if kept == _YOUNG_CHUNK_CAPACITY:
+                store_i64(target, _YOUNG_CHUNK_USED, kept)
+                target = load_ptr(target, _YOUNG_CHUNK_OWNER_NEXT)
+                kept = 0
+            store_ptr(target, _YOUNG_CHUNK_ITEMS + kept * 8, obj)
+            kept = kept + 1
+            stay = stay + 1
+        chunk = load_ptr(chunk, _YOUNG_CHUNK_OWNER_NEXT)
+    store_i64(target, _YOUNG_CHUNK_USED, kept)
+    store_ptr(first, _YOUNG_CHUNK_OWNER_CURRENT, target)
+    chunk = load_ptr(target, _YOUNG_CHUNK_OWNER_NEXT)
+    while ptr_is_null(chunk) == 0:
+        store_i64(chunk, _YOUNG_CHUNK_USED, 0)
+        chunk = load_ptr(chunk, _YOUNG_CHUNK_OWNER_NEXT)
+    return 1 if stay * 2 <= entries else 0
+
+
 @c_abi_export("pcc_gc_young_log_note")
 def _young_log_note(obj: c_ptr) -> None:
     first = global_load_ptr("pcc_tls_young_log_chunk")
@@ -589,6 +637,11 @@ def _young_log_note(obj: c_ptr) -> None:
             return
     fresh = _young_log_allocate()
     if ptr_is_null(fresh):
+        if (ptr_is_null(first) == 0 and load_i32(global_addr("pcc_counts_alone"), 0) != 0
+                and atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire") == 0
+                and _young_log_sweep(first) != 0):
+            _young_log_note(obj)
+            return
         atomic_store_i32(global_addr("pcc_gc_young_log_lost"), 0, 1, "release")
         if ptr_is_null(chunk) == 0:
             # The incomplete log will not be consulted. Reuse this chunk so

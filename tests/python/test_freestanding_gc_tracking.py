@@ -45,6 +45,7 @@ INTERNAL_SYMBOLS = {
     # The middle generation (pcc/proof/generations.py).
     "pcc_gc_middle_note",
     "pcc_gc_young_kept_in_middle",
+    "pcc_gc_young_log_sweep",
     "pcc_gc_middle_drop",
     "pcc_gc_middle_rejoin",
     "pcc_gc_default_drain_deferred_nodes",
@@ -74,6 +75,7 @@ RAW_FUNCTION_IMPORTS = {
     # The young log keeps an entry only while its address is a live object.
     "pcc_gc_backend0_full_abort",
     "pcc_gc_young_sieve",
+    "pcc_allocator_granule_object_slot",
     "pcc_gc_granule_is_object_start",
     "pcc_gc_managed_pointer_index_contains",
     "free",
@@ -90,6 +92,8 @@ RAW_FUNCTION_IMPORTS = {
     "pcc_allocator_object_cells_enumerate",
     "pcc_gc_managed_pointer_index_enumerate",
 }
+# A full log is looked through while no other thread runs.
+RAW_PROCESS_IMPORTS = {"pcc_counts_alone"}
 RAW_GLOBAL_IMPORTS = {
     # Generational collection: the young bit, the young view and its log.
     "pcc_gc_tracking_young_bit",
@@ -373,7 +377,7 @@ def test_gc_tracking_object_has_exact_raw_closure_and_atomic_lock(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | RAW_IMAGE_IMPORTS
+    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS | RAW_PROCESS_IMPORTS | RAW_IMAGE_IMPORTS
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

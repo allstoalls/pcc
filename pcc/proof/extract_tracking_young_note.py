@@ -27,7 +27,7 @@ YOUNG = "pcc_gc_tracking_young_bit"
 SETTER = "pcc_gc_tracking_enter_flag_mode"
 COUNT_SHA256 = "84189bc7231d08e4f9240374672ede02d6ec5f4fc68e7619c0a95b2d33ec9c95"
 EXPECTED = {
-    LOG: "04fbe1d5a7ce081401dac3823f99edd293ac629a6327122ab86a367287adee1d",
+    LOG: "77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f",
     count.CALLER: count.EXPECTED[count.CALLER],
     count.NOTE: count.EXPECTED[count.NOTE],
     SETTER: "40461ccc114a958669608d173fb0c9653ec2d93e82ba2f39219a25e21d45200c",

@@ -1217,6 +1217,11 @@ That nothing else is freed needs no theorem here: the verdict is safe for any
 set of nodes. Assumed: the world stands, the walk over an object gives each of
 its references once, and no object has 2**62 of them.
 
+A program of temporaries fills the list of new objects without a collection
+being due. The only thread then drops the entries of objects that are gone:
+[`still_named`, `only_those` and `not_ahead`](../../pcc/proof/swept_log.py) say
+that every other entry stays and that the list is rewritten in place safely.
+
 #### One collection at a time
 
 [The heap's machine](../../pcc/proof/heap_safety.py) begins a collection only

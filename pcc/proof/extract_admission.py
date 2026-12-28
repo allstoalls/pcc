@@ -183,7 +183,7 @@ def translate(root=RUNTIME):
     noting = {key for key, body in runtime.bodies.items() if any(
         isinstance(call, ast.Call) and runtime.exported[NOTE][0] in runtime.named(key[0], getattr(call.func, "id", ""))
         for call in ast.walk(body)
-    )}
+    )} - {runtime.exported[NOTE][0]}  # it may call itself: that is the same thread
     if {name for _, name in noting} != {"py_gc_track"}:
         raise ValueError(f"objects are logged by {sorted(noting)}")
     for name, reads, known in (
