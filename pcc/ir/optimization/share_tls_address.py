@@ -23,10 +23,10 @@ from .ir_mutator import Function, Instruction, MutableModule
 from .mem2reg import _build_cfg, _immediate_dominators, _reverse_postorder
 from .text_tokens import global_name_counts, replace_local_names
 
-_LOOKUP = "llvm.threadlocal.address.p0"
+LOOKUP = "llvm.threadlocal.address.p0"
 
 
-def _thread_local_names(module: MutableModule) -> list[str]:
+def thread_local_names(module: MutableModule) -> list[str]:
     names: list[str] = []
     for line in module.globals_:
         name, separator, rest = line.partition(" = ")
@@ -35,7 +35,7 @@ def _thread_local_names(module: MutableModule) -> list[str]:
     return names
 
 
-def _variables_named(inst: Instruction, variables: list[str]) -> list[str]:
+def variables_named(inst: Instruction, variables: list[str]) -> list[str]:
     """The thread-local variables ``inst`` names, in ``variables`` order."""
     if "@" not in inst.text:
         return []
@@ -43,12 +43,12 @@ def _variables_named(inst: Instruction, variables: list[str]) -> list[str]:
     return [name for name in variables if name in counts]
 
 
-def _is_lookup(inst: Instruction) -> bool:
+def is_lookup(inst: Instruction) -> bool:
     return (inst.opcode == "call" and inst.result_name is not None
-            and "@" + _LOOKUP + "(" in inst.text)
+            and "@" + LOOKUP + "(" in inst.text)
 
 
-def _replace_global(text: str, name: str, replacement: str) -> str:
+def replace_global(text: str, name: str, replacement: str) -> str:
     """``text`` with each complete ``@name`` replaced."""
     token = "@" + name
     pieces: list[str] = []
@@ -71,7 +71,7 @@ def _share_in_function(fn: Function, variables: list[str]) -> bool:
     for block in fn.blocks:
         for inst in block.instructions:
             if inst.opcode != "phi":
-                for name in _variables_named(inst, variables):
+                for name in variables_named(inst, variables):
                     counts[name] = counts.get(name, 0) + 1
     repeated = [name for name in variables if counts.get(name, 0) > 1]
     if not repeated:
@@ -101,8 +101,8 @@ def _share_in_function(fn: Function, variables: list[str]) -> bool:
         kept: list[Instruction] = []
         block = by_name[block_name]
         for inst in block.instructions:
-            names = [] if inst.opcode == "phi" else _variables_named(inst, repeated)
-            if names and _is_lookup(inst):
+            names = [] if inst.opcode == "phi" else variables_named(inst, repeated)
+            if names and is_lookup(inst):
                 address = known.get(names[0])
                 if address is None:
                     known[names[0]] = "%" + str(inst.result_name)
@@ -119,10 +119,10 @@ def _share_in_function(fn: Function, variables: list[str]) -> bool:
                         fresh += 1
                     result = "%tls.address." + str(fresh)
                     kept.append(Instruction.from_text(
-                        "  " + result + " = call ptr (ptr) @" + _LOOKUP + "(ptr @" + name + ")\n"))
+                        "  " + result + " = call ptr (ptr) @" + LOOKUP + "(ptr @" + name + ")\n"))
                     known[name] = result
                     address = result
-                inst.text = _replace_global(inst.text, name, address)
+                inst.text = replace_global(inst.text, name, address)
                 changed = True
             kept.append(inst)
         block.instructions = kept
@@ -134,15 +134,20 @@ def _share_in_function(fn: Function, variables: list[str]) -> bool:
     return changed
 
 
+def is_darwin_module(ir_text: str) -> bool:
+    """Whether ``ir_text`` is for Darwin and has thread-local variables."""
+    if " thread_local" not in ir_text:
+        return False
+    triple = ir_text.find("target triple = ")
+    return triple >= 0 and "apple" in ir_text[triple:ir_text.find("\n", triple)]
+
+
 def share_tls_address_text(ir_text: str) -> tuple[str, bool]:
     """Drop thread-local lookups that an equal lookup dominates."""
-    if " thread_local" not in ir_text:
-        return ir_text, False
-    triple = ir_text.find("target triple = ")
-    if triple < 0 or "apple" not in ir_text[triple:ir_text.find("\n", triple)]:
+    if not is_darwin_module(ir_text):
         return ir_text, False
     module = MutableModule.parse(ir_text)
-    variables = _thread_local_names(module)
+    variables = thread_local_names(module)
     changed = False
     for fn in module.functions:
         if _share_in_function(fn, variables):
@@ -151,8 +156,8 @@ def share_tls_address_text(ir_text: str) -> tuple[str, bool]:
         return ir_text, False
     declared = False
     for line in module.declarations:
-        if "@" + _LOOKUP + "(" in line:
+        if "@" + LOOKUP + "(" in line:
             declared = True
     if not declared:
-        module.declarations.append("declare ptr @" + _LOOKUP + "(ptr)\n")
+        module.declarations.append("declare ptr @" + LOOKUP + "(ptr)\n")
     return module.serialize(), True

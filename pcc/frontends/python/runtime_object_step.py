@@ -54,6 +54,9 @@ def keeps_importable_definitions(target: str) -> bool:
 OUTLINE_PASS = "outline-slow-paths"
 #: The same in the object phase, where small definitions have been copied already.
 OUTLINE_LAST_PASS = "outline-slow-paths-last"
+# Virtual threads run on threads of their own, so what this module does is
+# never done by the only thread.
+SEVERAL_THREADS = "py_virtual_thread_runtime"
 
 
 def _without_pass(passes: str, pass_name: str) -> str:
@@ -218,8 +221,18 @@ def without_module_initializer(ir_text: str) -> str:
 
 def link_time_ir(ir_text: str, name: str, imports_definitions: bool, deferred: bool,
                  inline_table: dict | None) -> str:
-    """``ir_text`` without its initializer, after the cross-module import and
-    the outlining it defers."""
+    """``ir_text`` without its initializer, after the cross-module import, the
+    outlining it defers and the last step for thread-local addresses."""
+    from pcc.ir.optimization.lone_tls_address import lone_tls_address_text
+
+    ir_text = _imported_ir(ir_text, name, imports_definitions, deferred, inline_table)
+    if name != SEVERAL_THREADS:
+        ir_text, _changed = lone_tls_address_text(ir_text)
+    return ir_text
+
+
+def _imported_ir(ir_text: str, name: str, imports_definitions: bool, deferred: bool,
+                 inline_table: dict | None) -> str:
     from pcc.ir.optimization.driver import optimize_ir
 
     ir_text = without_module_initializer(ir_text)
