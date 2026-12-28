@@ -1002,6 +1002,7 @@ def _runtime_signatures_part_22():
     "py_coroutine_send": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_await_iterator": (_PYOBJ, [_PYOBJ], False),
     "py_await_step": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_await_step_direct": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PTR], False),
     "py_yield_from_step": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PTR], False),
     "py_coroutine_run": (_PYOBJ, [_PYOBJ], False),
     "py_coroutine_close": (_PYOBJ, [_PYOBJ], False),

@@ -415,3 +415,42 @@ def test_failed_exception_constructor_restores_fresh_coroutine():
     assert runtime.error is marker and coro.fields[60] == -1
     assert runtime.method(coro,'send',runtime.none) == 'pause'
     assert runtime.method(coro,'close') is runtime.none
+
+
+@pytest.mark.parametrize("inline_frame", (False, True))
+def test_compiled_await_distinguishes_yield_return_and_public_send(inline_frame):
+    runtime = Runtime(inline_frame)
+    payload = object()
+
+    def child():
+        yield payload
+        return payload
+
+    def next_direct(gen, returned):
+        try:
+            value = next(gen.value)
+            gen.fields[32] = 1
+            return value
+        except StopIteration as stop:
+            runtime.store(returned, 0, 1)
+            return stop.value
+
+    runtime.ns["py_gen_next_direct"] = next_direct
+    step = runtime.ns["py_await_step_direct"]
+    coro = runtime.coro(child)
+    flag = Memory()
+    assert step(coro, None, None, flag) is payload
+    assert runtime.load(flag, 0) == 0 and runtime.error is None
+    assert step(coro, runtime.none, None, flag) is payload
+    assert runtime.load(flag, 0) == 1 and runtime.error is None
+    assert runtime.ns["py_coroutine_get_result"](coro) is payload
+    assert step(coro, None, None, flag) is None
+    assert runtime.load(flag, 0) == 0
+    assert isinstance(runtime.error, RuntimeError)
+    assert not runtime.frames
+
+    other = runtime.coro(child)
+    assert runtime.method(other, "send", runtime.none) is payload
+    assert runtime.method(other, "send", runtime.none) is None
+    assert isinstance(runtime.error, StopIteration)
+    assert runtime.error.value is payload

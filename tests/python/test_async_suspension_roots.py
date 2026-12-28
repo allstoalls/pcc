@@ -86,7 +86,7 @@ def _assert_yield_handoff_contract(module, blocks, function_name):
 
     await_cells = set()
     for block, index, ins in roots.rows:
-        if not roots.called(ins, "py_await_step"):
+        if not (roots.called(ins, "py_await_step") or roots.called(ins, "py_await_step_direct")):
             continue
         following = block.instructions[index + 1:index + 2]
         assert following, "await result must be published immediately"
@@ -171,7 +171,7 @@ def test_awaited_operand_has_persistent_roots_and_valid_resume_edges(expression)
     assert_group_restore_contract(blocks, module.globals_)
     assert "@py_tls_exc_swap_slot(" in body
     _assert_yield_handoff_contract(module, blocks, "user_slot_operand_probe__gen_resume")
-    step = re.search(r"(%[^ ]+) = call ptr[^\n]*@py_await_step[^\n]*\n([^\n]*)", body)
+    step = re.search(r"(%[^ ]+) = call ptr[^\n]*@py_await_step_direct\([^\n]*\n([^\n]*)", body)
     assert step is not None
     assert "store ptr " + step.group(1) in step.group(2)
 
@@ -189,7 +189,7 @@ def test_shared_park_selects_the_owner_of_each_await(monkeypatch):
     roots = RootSlotContract(blocks, module.globals_)
     published = []
     for block, index, call in roots.rows:
-        if roots.called(call, "py_await_step"):
+        if roots.called(call, "py_await_step_direct"):
             store = block.instructions[index + 1]
             assert store.kind == "store" and store.data[1] == call.data[0]
             cell = roots.slot(store.data[3])

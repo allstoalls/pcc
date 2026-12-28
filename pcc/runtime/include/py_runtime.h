@@ -1842,6 +1842,9 @@ PyObject *py_coroutine_take_throw_arguments(PyObject *gen);
 PyObject *py_await_throw_arguments(PyObject *iterator, PyObject *args);
 PyObject *py_await_iterator(PyObject *awaitable);
 PyObject *py_await_step(PyObject *iterator, PyObject *value, PyObject *error);
+/* A compiled await may consume an owned return value with *returned = 1.
+ * A yielded owner or an exception has *returned = 0. */
+PyObject *py_await_step_direct(PyObject *iterator, PyObject *value, PyObject *error, int64_t *returned);
 /* py_await_step with the waits of py_gen_step. */
 PyObject *py_yield_from_step(PyObject *iterator, PyObject *value, PyObject *error, int64_t *waits);
 PyObject *py_coroutine_run(PyObject *coro);

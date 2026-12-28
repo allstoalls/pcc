@@ -80,6 +80,7 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_gen_code = extern("py_gen_code", (c_ptr,), c_ptr)
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
+py_gen_next_direct = extern("py_gen_next_direct", (c_ptr, c_ptr), c_ptr)
 py_gen_throw = extern("py_gen_throw", (c_ptr, c_ptr), c_ptr)
 py_gen_step = extern("py_gen_step", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_gen_close = extern("py_gen_close", (c_ptr,), c_ptr)
@@ -380,7 +381,7 @@ _GEN_SEND_OFFSET = 48
 _GEN_INITIAL_STATE = 0
 
 
-def _coroutine_resume(coro, value, error, slots, scratch):
+def _coroutine_resume(coro, value, error, slots, scratch, returned):
     state: int = load_i32(coro, _CORO_STATE_OFFSET)
     if state == _CORO_DONE_STATE or load_i32(coro, _CORO_CLOSED_OFFSET) != 0:
         _raise_runtimeerror(cstr("cannot reuse already awaited coroutine"))
@@ -428,7 +429,14 @@ def _coroutine_resume(coro, value, error, slots, scratch):
     iterator = load_ptr(slots, _CORO_ARGS)
     store_i32(coro, _CORO_STATE_OFFSET, _CORO_EXECUTING_STATE)
     result = null()
-    if ptr_is_null(error):
+    if ptr_is_null(returned) == 0:
+        # Only an ordinary next step from a compiled await reaches this
+        # path. The generator owns the result until the driver takes it.
+        result = py_gen_next_direct(iterator, returned)
+        if load_i64(returned, 0) != 0:
+            store_i32(coro, _CORO_STATE_OFFSET, _CORO_DONE_STATE)
+            return result
+    elif ptr_is_null(error):
         result = py_gen_send(iterator, value)
     else:
         result = py_gen_throw(iterator, error)
@@ -510,12 +518,17 @@ def _coroutine_release_completed(slots, scratch, keep_result: int) -> None:
     # Save the original outcome before frame destruction can invoke finalizers.
     _coroutine_keep_error(slots, scratch)
     _coroutine_slot_drop(slots, scratch, _CORO_TEMP)
+    completed = null()
     if keep_result != 0:
-        error = load_ptr(slots, _CORO_ERROR)
-        if py_exc_matches(error, py_exc_builtin_class(8)) != 0:
-            if _type_of(load_ptr(slots, _CORO_ERROR)) == PY_TYPE_EXC:
-                _coroutine_slot_borrow(slots, scratch, _CORO_TEMP, ptr_add(load_ptr(slots, _CORO_ERROR), _CORO_EXCEPTION_VALUE_OFFSET))
-    completed = load_ptr(slots, _CORO_TEMP)
+        # A direct completion already has its own rooted value. The public
+        # send/throw protocol delivers it through StopIteration instead.
+        completed = load_ptr(slots, _CORO_RESULT)
+        if ptr_is_null(completed):
+            error = load_ptr(slots, _CORO_ERROR)
+            if py_exc_matches(error, py_exc_builtin_class(8)) != 0:
+                if _type_of(load_ptr(slots, _CORO_ERROR)) == PY_TYPE_EXC:
+                    _coroutine_slot_borrow(slots, scratch, _CORO_TEMP, ptr_add(load_ptr(slots, _CORO_ERROR), _CORO_EXCEPTION_VALUE_OFFSET))
+                    completed = load_ptr(slots, _CORO_TEMP)
     if ptr_is_null(completed):
         completed = global_load_ptr("py_None")
     coro = load_ptr(slots, _CORO_RECEIVER)
@@ -527,6 +540,10 @@ def _coroutine_release_completed(slots, scratch, keep_result: int) -> None:
 
 @c_abi_export("py_coroutine_send")
 def py_coroutine_send(coro, value, error):
+    return _coroutine_send(coro, value, error, null())
+
+
+def _coroutine_send(coro, value, error, returned):
     borrowed = stack_alloc(24)
     store_ptr(borrowed, 0, coro)
     store_ptr(borrowed, 8, value)
@@ -545,7 +562,10 @@ def py_coroutine_send(coro, value, error):
         return _coroutine_finish(slots, scratch)
     if ptr_is_null(_checked_coroutine(load_ptr(slots, _CORO_RECEIVER))):
         return _coroutine_finish(slots, scratch)
-    store_ptr(slots, _CORO_RESULT, _coroutine_resume(load_ptr(slots, _CORO_RECEIVER), load_ptr(slots, _CORO_OPERAND), load_ptr(slots, _CORO_AUX), slots, scratch))
+    store_ptr(slots, _CORO_RESULT, _coroutine_resume(
+        load_ptr(slots, _CORO_RECEIVER), load_ptr(slots, _CORO_OPERAND),
+        load_ptr(slots, _CORO_AUX), slots, scratch, returned,
+    ))
     if load_i32(load_ptr(slots, _CORO_RECEIVER), _CORO_STATE_OFFSET) == _CORO_DONE_STATE:
         _coroutine_release_completed(slots, scratch, 1)
     return _coroutine_finish(slots, scratch)
@@ -1011,6 +1031,21 @@ def _awaits_as_coroutine(generator) -> int:
     if ptr_is_null(descriptor):
         return 0
     return 1 if (load_i64(descriptor, 56) & 0x100) != 0 else 0
+
+
+@c_abi_export("py_await_step_direct")
+def py_await_step_direct(iterator, value, error, returned):
+    """Give compiled await its child's normal return without an exception.
+
+    A suspension still yields an owner with returned=0. Foreign iterators,
+    non-None sends and throws retain the full public protocol.
+    """
+    store_i64(returned, 0, 0)
+    if (ptr_is_null(iterator) == 0 and _type_of(iterator) == PY_TYPE_COROUTINE
+            and ptr_is_null(error) != 0
+            and (ptr_is_null(value) != 0 or ptr_eq(value, global_load_ptr("py_None")) != 0)):
+        return _coroutine_send(iterator, value, error, returned)
+    return py_await_step(iterator, value, error)
 
 
 @c_abi_export("py_await_step")

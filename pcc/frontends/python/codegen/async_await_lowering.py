@@ -61,6 +61,10 @@ def emit_resumable_delegation(host, expr, start):
         completed = fn.append_basic_block(host._fresh("await.completed"))
         failed = fn.append_basic_block(host._fresh("await.failed"))
         thrown = fn.append_basic_block(host._fresh("await.throw"))
+        direct = None
+        if not waits and start == "py_await_iterator":
+            direct = fn.append_basic_block(host._fresh("await.returned"))
+            returned = host._alloca_in_entry(_I64, name=host._fresh("await.returned.flag"))
         passed = None
         if start == "py_obj_iter" and delegation_passes(host):
             passed = fn.append_basic_block(host._fresh("await.passed"))
@@ -74,12 +78,23 @@ def emit_resumable_delegation(host, expr, start):
                 exception_slot=exception, span=expr.span,
             )
             finish_waiting_step(host, waiting_step, child, host._try_err_block, step_value)
+        elif direct is not None:
+            host._slot_call_runtime_call(
+                "py_await_step_direct", (child, send, error), result_slot=step_value,
+                suffix_args=(host._as_gc_ptr(returned),), exception_slot=exception, span=expr.span,
+            )
         else:
             host._slot_call_runtime_call(
                 "py_await_step", (child, send, error), result_slot=step_value,
                 exception_slot=exception, span=expr.span,
             )
-        host.builder.branch(step_done)
+        if direct is not None:
+            # Only this call writes the flag. A throw that resumes the
+            # delegate bypasses this branch, even after a suspension.
+            finished = host.builder.icmp_signed("!=", host.builder.load(returned), ir.Constant(_I64, 0))
+            host.builder.cbranch(finished, direct, step_done)
+        else:
+            host.builder.branch(step_done)
         host.builder.position_at_end(step_done)
         host._release_slot_call_roots((send, error))
         result = host.builder.load(step_value)
@@ -153,6 +168,15 @@ def emit_resumable_delegation(host, expr, start):
         host.builder.store(owned, output)
         host._slot_call_note_published(output)
         host.builder.call(host.runtime["pcc_py_gc_minor_graph_unlock"], [])
+        if direct is not None:
+            ready = fn.append_basic_block(host._fresh("await.ready"))
+            host.builder.branch(ready)
+            host.builder.position_at_end(direct)
+            status = host._emit_root_slot_move(output, step_value, label="await.return.move")
+            host._slot_call_check_status(status, "await return", expr.span)
+            host._slot_call_note_published(output)
+            host.builder.branch(ready)
+            host.builder.position_at_end(ready)
         host._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
         if sink is None:
             return host._take_slot_call_root(output)
