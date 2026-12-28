@@ -1915,36 +1915,36 @@
         "expressions.dictionary-displays",
         "datamodel.emulating-container-types"
       ],
-      "scope": "A dictionary display evaluates ** operands in order and accepts mappings with arbitrary hashable keys. Later entries replace earlier values. An ordinary keys lookup occurs once per mapping and its results are materialized before item access. An iterable of pairs alone is rejected. The separate keyword argument protocol is outside this scope.",
+      "scope": "A dictionary display evaluates ** operands in order and accepts mappings with arbitrary hashable keys. Later entries replace earlier values. An ordinary keys lookup occurs once per mapping and its results are materialized before item access. An iterable of pairs alone is rejected. For exact dictionaries, a merge observes changed values across comparisons and finalizers, and checks the source size after each callback. The separate keyword argument protocol is outside this scope.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/literal_lowering.py",
-            "sha256": "783de2db844b7e1fbd2ba88b35d3ba7203b78d5645851868ab12854c02b54838"
+            "sha256": "18d58eec5fc22a02078294ed7cc04fa46f1344fde482c409480b57065c873395"
           },
           {
             "path": "pcc/frontends/python/codegen/call_object_lowering.py",
-            "sha256": "b9b00e1b040bda5f2c6a746edfc6b36861037bc2b0795d949565063f5b5dc8c7"
+            "sha256": "44c1a75c64df9f9256efd5e7e3b2924ef7c8f3a7e873ce2c1fd4e2ebaf5dd3bd"
           },
           {
             "path": "pcc/frontends/python/codegen/runtime_abi.py",
-            "sha256": "3045cb894ef8611801fd3202855b198f2b721b04522e842357a29d7bf3510ff9"
+            "sha256": "832cdcc5fb51a89789ed8f41b19fc943c44e2813424e0fb443e614784aa18fca"
           },
           {
             "path": "pcc/runtime/include/py_runtime.h",
-            "sha256": "a9aea49533db989f4e31b6dad41ac96fbdc0b84a82b0f83211aaab654144ce06"
+            "sha256": "4db79a2a24c70feb163f99826948ecf2724cfe59fec0342c3fdfeda06e25d256"
           },
           {
             "path": "pcc/runtime/py/py_dict.py",
-            "sha256": "d0b775c9f87e214f572923fb147a3deebf853203c9f2a402e8611355e030ee51"
+            "sha256": "52a6ebec2ba9ccdbaf23f3d22d6d47ab71f86088409fd82d37ea016eb291c133"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "63f95b9a3551af520312984cf6cf636f17a6690ce5dd466155b34c2c9440afd6"
+            "sha256": "614d9b1ebac54e973a0e686eb3ea2883513b7638da8f13e87cf4bfb2c4f50c8a"
           }
         ],
-        "source_revision": "sha256:ca74c6d2dbc4ff4a34ccaebbd571418bd2e0214792982702a7392a527d121ad2"
+        "source_revision": "sha256:840ba76858188b5af30fa86660f220d2d424a926c4fc6bd5239db02ca9c2af96"
       },
       "acceptance": [],
       "tests": [
@@ -1952,7 +1952,10 @@
         "tests/python/test_dict_super_slot_roots.py::test_mapping_keys_lookup_and_materialization_order",
         "tests/python/test_dict_super_slot_roots.py::test_invalid_keys_result_stays_rooted_during_error_reporting",
         "tests/python/test_native_dict_merge_splat.py::test_dict_merge_splat_no_libpython",
-        "tests/python/test_native_dict_merge_splat.py::test_mapping_only_display_matches_cpython"
+        "tests/python/test_native_dict_merge_splat.py::test_mapping_only_display_matches_cpython",
+        "tests/python/test_whole_dict_copies.py::test_whole_dict_copies_match_cpython",
+        "tests/python/test_dict_update_root_snapshot.py::test_equality_that_clears_source_keeps_the_current_pair_and_stops",
+        "tests/proof/test_dict_words.py::test_the_theorems_check"
       ],
       "diagnostics": [],
       "evidence": []
@@ -2715,30 +2718,30 @@
       "chapter_ids": [
         "capi.dict-update"
       ],
-      "scope": "Merge dictionaries and mapping objects with PyDict_Update. Retain values across mapping callbacks, require keys() and propagate failures. Validate string keys including str subclasses. The extension also checks that the current interpreter and its identifier are stable on the same thread.",
+      "scope": "Merge dictionaries and mapping objects with PyDict_Update. Retain values across mapping callbacks, require keys() and propagate failures. Observe changes to later values when a displaced value runs its finalizer. Validate string keys including str subclasses. The extension also checks that the current interpreter and its identifier are stable on the same thread.",
       "implementation": {
         "status": "supported",
-        "source_revision": "d2b861855fadb1aa0dd423336e2221bfe6a50775",
+        "source_revision": "sha256:23ad16b6db7ab147b2a887b7bf7cf94dbd4a2c764e87fecc37daeaf69aff7681",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_dict_runtime.py",
-            "sha256": "966af92d2da5bc98688c883220754c5ba4d5969b7e67223a6c2edb127159cf67"
+            "sha256": "c7d6e0476d3a218452fdd64a44653c03a656b81d4fb7edf6b40f3868e19464f8"
           },
           {
             "path": "pcc/runtime/py/py_capi_arg_runtime.py",
-            "sha256": "6b8128322ccd05586436575be76b01f017e37e0b4f65bfda173f9a502cb80797"
+            "sha256": "29c473f552d6c205747c4e739a4985fd094c99763e6643a97872ebbfc49cd43a"
           },
           {
             "path": "pcc/runtime/py/py_dict.py",
-            "sha256": "72832a548dc3b2467177a1e19fe1786aceeb1ab15a0e05ec8b43311f04fbb8a7"
+            "sha256": "52a6ebec2ba9ccdbaf23f3d22d6d47ab71f86088409fd82d37ea016eb291c133"
           },
           {
             "path": "pcc/runtime/py/py_capi_misc_runtime.py",
-            "sha256": "dcec93a8c7b674eab003612ea5d1267fc85e67eb5c18d94d8f1935cb2a41c17e"
+            "sha256": "6dd7a2cb391aef63bfca321b6bbf55b638b8ba98c51afa4b077a49518fcb49c7"
           },
           {
             "path": "utils/fake_libc_include/Python.h",
-            "sha256": "a193375a7533ef368d261bd6de461ad230d3a0ab802d6c6db357de874a36c0f9"
+            "sha256": "b1b373936f371668b48dcbdf7777822af4f738775601531ab6001f602f4aeb15"
           }
         ]
       },

@@ -31,9 +31,11 @@ READ = '''            word = ptr_add(words, index * DICTENTRY_SIZE)
             key = load_ptr(word, DICTENTRY_KEY_OFFSET)
             hash_value: int = load_i64(word, DICTENTRY_HASH_OFFSET)
 '''
+WALK = '''            entry = ptr_add(entries, position * DICTENTRY_SIZE)
+            position = position + 1
+'''
 SWAP = '''                store_ptr(field, 0, load_ptr(word, DICTENTRY_VALUE_OFFSET))
                 store_ptr(word, DICTENTRY_VALUE_OFFSET, old)
-                quiet = _dict_release_is_quiet(old)
                 index = index + 1
 '''
 MOVE = '''                store_ptr(word, DICTENTRY_KEY_OFFSET, null())
@@ -81,6 +83,8 @@ def test_the_theorems_check():
     (VALUES, VALUES.replace('(entries, index *', '(entries, 0 *')),
     (VALUES, VALUES.replace('index = index + 1', 'index = index + 2')),
     (READ, READ.replace('index * DICT', '(index + 1) * DICT')),
+    (WALK, WALK.replace('position * DICT', '(position + 1) * DICT')),
+    (WALK, WALK.replace('position = position + 1', 'position = position + 2')),
     (SWAP, SWAP.replace('index = index + 1', 'index = index + 2')),
     (MOVED, MOVED.replace('index = index + 1', 'index = index + 2')),
     (DROP, DROP.replace('index * DICT', '0 * DICT')),
@@ -101,7 +105,12 @@ def test_a_wrong_word_has_no_proof(old, new):
     (KEYS, KEYS.replace('count * 16, load', '(count + 1) * 16, load')),
     (VALUES, VALUES.replace('        py_incref(value)\n', '')),
     (SWAP, SWAP.replace('                store_ptr(word, DICTENTRY_VALUE_OFFSET, old)\n', '')),
-    (SWAP, SWAP.replace('                quiet = ', '                py_decref(old)\n                quiet = ')),
+    (SWAP, SWAP.replace('                index = ', '                py_decref(old)\n                index = ')),
+    ('if _dict_release_is_quiet(old) == 0 and', 'if _dict_release_is_quiet(old) != 0 and'),
+    ('        if size != expected:\n', '        if size < expected:\n'),
+    ('                skip = skip - 1\n', '                skip = skip - 2\n'),
+    ('1, 0, done, count)', '1, 0, 0, count)'),
+    ('                if merging != 0:\n                    return index', '                if merging != 0:\n                    return count'),
     (MOVE, MOVE.replace('                store_ptr(word, DICTENTRY_VALUE_OFFSET, null())\n', '')),
     (DROP, DROP.replace('        store_ptr(word, DICTENTRY_KEY_OFFSET, null())\n', '')),
     (DROP, DROP.replace('        py_decref(value)\n', '')),

@@ -46,11 +46,11 @@ from pcc.runtime.py.py_abi_constants import (
     PYSTROBJECT_DATA_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
-    PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
+    PY_TYPE_BOOL,
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
@@ -3001,175 +3001,75 @@ def _dict_slot_update_protocol(slots, tokens, mapping_only: int) -> int:
     return 0
 
 
-# Exact update uses the same sixteen-cell operation frame as the mapping
-# protocol. Between the input owners and the error cell are twelve spare
-# owning roots. Store pairs in tuple element order so close's reverse walk
-# retires the same owners in the same order as the heap snapshot tuple.
+# The mapping protocol and exact merges use the same operation frame.
+# Only the current pair can outlive the source lock during an exact merge.
 _DICT_SLOT_UPDATE_COUNT = 16
 _DICT_SLOT_UPDATE_DESTINATION = 1
 _DICT_SLOT_UPDATE_SOURCE = 2
-_DICT_SLOT_UPDATE_SNAPSHOT_FIRST_KEY = 3
-_DICT_SLOT_UPDATE_SNAPSHOT_PAIR_STRIDE = 2
-_DICT_SLOT_UPDATE_SNAPSHOT_PAIRS = 6
+_DICT_SLOT_UPDATE_KEY = 3
+_DICT_SLOT_UPDATE_VALUE = 4
 
 
-def _dict_slot_update_root_snapshot(slots, tokens, count: int) -> int:
-    hashes = stack_alloc(_DICT_SLOT_UPDATE_SNAPSHOT_PAIRS * C_POINTER_SIZE)
+def _dict_slot_update_exact(slots, tokens, skip: int, expected: int) -> int:
+    """Resume after ``skip`` live entries, then follow the physical cursor.
+
+    The prefix used cached hashes and ran no Python. Once a comparison or
+    release can run Python, fetch each later pair from the source as it is
+    then. An overwrite can change a future value without changing the size.
+    Check the size after the last store too. No table address crosses a call.
+    """
+    target = ptr_add(slots, _DICT_SLOT_UPDATE_DESTINATION * C_POINTER_SIZE)
+    key_slot = ptr_add(slots, _DICT_SLOT_UPDATE_KEY * C_POINTER_SIZE)
+    value_slot = ptr_add(slots, _DICT_SLOT_UPDATE_VALUE * C_POINTER_SIZE)
     key_plan = stack_alloc(256)
     value_plan = stack_alloc(256)
-    status: int = 0
-    index: int = 0
-    output: int = 0
-    while status == 0 and output < count:
-        key_index: int = _DICT_SLOT_UPDATE_SNAPSHOT_FIRST_KEY + output * _DICT_SLOT_UPDATE_SNAPSHOT_PAIR_STRIDE
-        value_index: int = key_index + 1
-        prepared: int = 0
+    position: int = 0
+    while True:
         key_token: int = 0
         value_token: int = 0
+        hash_value: int = 0
+        prepared: int = 0
         source = load_ptr(slots, _DICT_SLOT_UPDATE_SOURCE * C_POINTER_SIZE)
         _dict_graph_table_lock(source)
+        size: int = load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET)
+        if expected < 0:
+            expected = size
         used: int = load_i64(source, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-        if index >= used:
-            status = -1
-        else:
-            entries = load_ptr(source, PYDICTOBJECT_ENTRIES_OFFSET)
-            offset: int = index * DICTENTRY_SIZE
-            if ptr_is_null(load_ptr(entries, offset + DICTENTRY_KEY_OFFSET)) == 0:
-                key_token = pcc_gc_root_copy_lease_prepare_locked(
-                    ptr_add(slots, key_index * C_POINTER_SIZE),
-                    ptr_add(entries, offset + DICTENTRY_KEY_OFFSET), 0, key_plan)
-                value_token = pcc_gc_root_copy_lease_prepare_locked(
-                    ptr_add(slots, value_index * C_POINTER_SIZE),
-                    ptr_add(entries, offset + DICTENTRY_VALUE_OFFSET), 0, value_plan)
-                prepared = 1
-                if key_token >= 0:
-                    store_i64(tokens, key_index * C_POINTER_SIZE, key_token)
-                if value_token >= 0:
-                    store_i64(tokens, value_index * C_POINTER_SIZE, value_token)
-                store_i64(hashes, output * C_POINTER_SIZE, load_i64(entries, offset + DICTENTRY_HASH_OFFSET))
+        entries = load_ptr(source, PYDICTOBJECT_ENTRIES_OFFSET)
+        while size == expected and position < used:
+            entry = ptr_add(entries, position * DICTENTRY_SIZE)
+            position = position + 1
+            if ptr_is_null(load_ptr(entry, DICTENTRY_KEY_OFFSET)) != 0:
+                continue
+            if skip > 0:
+                skip = skip - 1
+                continue
+            hash_value = load_i64(entry, DICTENTRY_HASH_OFFSET)
+            key_token = pcc_gc_root_copy_lease_prepare_locked(
+                key_slot, ptr_add(entry, DICTENTRY_KEY_OFFSET), 0, key_plan)
+            value_token = pcc_gc_root_copy_lease_prepare_locked(
+                value_slot, ptr_add(entry, DICTENTRY_VALUE_OFFSET), 0, value_plan)
+            if key_token >= 0:
+                store_i64(tokens, _DICT_SLOT_UPDATE_KEY * C_POINTER_SIZE, key_token)
+            if value_token >= 0:
+                store_i64(tokens, _DICT_SLOT_UPDATE_VALUE * C_POINTER_SIZE, value_token)
+            prepared = 1
+            break
         _dict_graph_table_unlock(source)
-        if prepared != 0:
-            pcc_gc_root_copy_lease_finish(key_plan)
-            pcc_gc_root_copy_lease_finish(value_plan)
-            if key_token < 0 or value_token < 0:
-                status = -1
-            else:
-                output = output + 1
-            # Keep the owners in registered roots, but do not pin all
-            # children across the destination's callbacks. Later readers
-            # copy from these authoritative cells after any relocation.
-            release_index: int = value_index
-            while release_index >= key_index:
-                if pcc_gc_foreign_lease_release(
-                    ptr_add(slots, release_index * C_POINTER_SIZE),
-                    load_i64(tokens, release_index * C_POINTER_SIZE),
-                ) != 0:
-                    pcc_platform_abort()
-                    return -1
-                store_i64(tokens, release_index * C_POINTER_SIZE, 0)
-                release_index = release_index - 1
-        index = index + 1
-    index = 0
-    while status == 0 and index < output:
-        key_index: int = _DICT_SLOT_UPDATE_SNAPSHOT_FIRST_KEY + index * _DICT_SLOT_UPDATE_SNAPSHOT_PAIR_STRIDE
-        status = _dict_slot_set_bound(
-            ptr_add(slots, _DICT_SLOT_UPDATE_DESTINATION * C_POINTER_SIZE),
-            ptr_add(slots, key_index * C_POINTER_SIZE),
-            ptr_add(slots, (key_index + 1) * C_POINTER_SIZE),
-            1, load_i64(hashes, index * C_POINTER_SIZE), 0, null())
-        index = index + 1
-    # The enclosing close owns retirement, preserving its pending-exception
-    # protocol and keeping every snapshot value alive through all callbacks.
-    if status != 0:
-        return _dict_slot_error(cstr("dictionary changed during snapshot or snapshot transfer failed"))
-    return 0
-
-
-def _dict_slot_update_exact(slots, tokens) -> int:
-    # Snapshot owning entries and their cached hashes before any destination
-    # equality callbacks. This also handles updating a dictionary from itself.
-    if ptr_eq(load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE)) != 0:
-        return 0
-    count_source = load_ptr(slots, 2 * C_POINTER_SIZE)
-    _dict_graph_table_lock(count_source)
-    count: int = load_i64(count_source, PYDICTOBJECT_ITEM_COUNT_OFFSET)
-    _dict_graph_table_unlock(count_source)
-    if count == 0:
-        return 0
-    if count > 0 and count <= _DICT_SLOT_UPDATE_SNAPSHOT_PAIRS:
-        return _dict_slot_update_root_snapshot(slots, tokens, count)
-    hashes = malloc(count * 8)
-    if ptr_is_null(hashes) != 0:
-        py_raise_owned(py_exc_new(19, cstr("dictionary update snapshot allocation failed")))
-        return -1
-    store_ptr(slots, 9 * C_POINTER_SIZE, py_tuple_new(count * 2))
-    status: int = _dict_slot_adopt(slots, tokens, 9)
-    index: int = 0
-    output: int = 0
-    key_plan = stack_alloc(256)
-    value_plan = stack_alloc(256)
-    while status == 0 and output < count:
-        prepared: int = 0
-        key_token: int = 0
-        value_token: int = 0
-        source = load_ptr(slots, 2 * C_POINTER_SIZE)
-        _dict_graph_table_lock(source)
-        used: int = load_i64(source, PYDICTOBJECT_ENTRIES_USED_OFFSET)
-        if index >= used:
-            status = -1
-        else:
-            entries = load_ptr(source, PYDICTOBJECT_ENTRIES_OFFSET)
-            offset: int = index * DICTENTRY_SIZE
-            if ptr_is_null(load_ptr(entries, offset + DICTENTRY_KEY_OFFSET)) == 0:
-                key_token = pcc_gc_root_copy_lease_prepare_locked(
-                    ptr_add(slots, 5 * C_POINTER_SIZE),
-                    ptr_add(entries, offset + DICTENTRY_KEY_OFFSET), 0, key_plan)
-                value_token = pcc_gc_root_copy_lease_prepare_locked(
-                    ptr_add(slots, 6 * C_POINTER_SIZE),
-                    ptr_add(entries, offset + DICTENTRY_VALUE_OFFSET), 0, value_plan)
-                prepared = 1
-                if key_token >= 0:
-                    store_i64(tokens, 5 * C_POINTER_SIZE, key_token)
-                if value_token >= 0:
-                    store_i64(tokens, 6 * C_POINTER_SIZE, value_token)
-                store_i64(hashes, output * 8, load_i64(entries, offset + DICTENTRY_HASH_OFFSET))
-        _dict_graph_table_unlock(source)
-        if prepared != 0:
-            pcc_gc_root_copy_lease_finish(key_plan)
-            pcc_gc_root_copy_lease_finish(value_plan)
-            if key_token < 0 or value_token < 0:
-                status = -1
-            else:
-                py_tuple_set_item(load_ptr(slots, 9 * C_POINTER_SIZE), output * 2,
-                                  load_ptr(slots, 5 * C_POINTER_SIZE))
-                py_tuple_set_item(load_ptr(slots, 9 * C_POINTER_SIZE), output * 2 + 1,
-                                  load_ptr(slots, 6 * C_POINTER_SIZE))
-                if py_err_occurred() != 0:
-                    status = -1
-                output = output + 1
-            _dict_slot_drop(slots, tokens, 6)
-            _dict_slot_drop(slots, tokens, 5)
-        index = index + 1
-    index = 0
-    while status == 0 and index < output:
-        snapshot = load_ptr(slots, 9 * C_POINTER_SIZE)
-        status = _dict_slot_copy(slots, tokens, 5,
-            ptr_add(snapshot, PYTUPLEOBJECT_ITEMS_OFFSET + index * 2 * C_POINTER_SIZE))
-        if status == 0:
-            snapshot = load_ptr(slots, 9 * C_POINTER_SIZE)
-            status = _dict_slot_copy(slots, tokens, 6,
-                ptr_add(snapshot, PYTUPLEOBJECT_ITEMS_OFFSET + (index * 2 + 1) * C_POINTER_SIZE))
-        if status == 0:
-            status = _dict_slot_set_bound(ptr_add(slots, C_POINTER_SIZE),
-                ptr_add(slots, 5 * C_POINTER_SIZE), ptr_add(slots, 6 * C_POINTER_SIZE),
-                1, load_i64(hashes, index * 8), 0, null())
-        _dict_slot_drop(slots, tokens, 6)
-        _dict_slot_drop(slots, tokens, 5)
-        index = index + 1
-    free(hashes)
-    if status != 0:
-        return _dict_slot_error(cstr("dictionary changed during snapshot or snapshot transfer failed"))
-    return 0
+        if size != expected:
+            py_raise_owned(py_exc_new(7, cstr("dict mutated during update")))
+            return -1
+        if prepared == 0:
+            return 0
+        pcc_gc_root_copy_lease_finish(key_plan)
+        pcc_gc_root_copy_lease_finish(value_plan)
+        if key_token < 0 or value_token < 0:
+            return _dict_slot_error(cstr("dictionary update entry transfer failed"))
+        if _dict_slot_set_bound(target, key_slot, value_slot, 1, hash_value, 0, null()) != 0:
+            # Close the frame with the original exception still pending.
+            return -1
+        _dict_slot_drop(slots, tokens, _DICT_SLOT_UPDATE_VALUE)
+        _dict_slot_drop(slots, tokens, _DICT_SLOT_UPDATE_KEY)
 
 
 # How a source's entries are kept (_dict_keep_entries): words of ``kept``.
@@ -3321,10 +3221,10 @@ def _dict_fromkeys_plain(d, source, value) -> int:
             if _dict_take_tables(d, kept) != 0:
                 return 1
             free(indices)
-    done: int = _dict_put_words(d, entries, count)
+    done: int = _dict_put_words(d, entries, count, 0)
     _dict_drop_run(entries, 0, count)
     free(entries)
-    return 1 if done != 0 else -1
+    return 1 if done == count else -1
 
 
 def _dict_index_entries(indices, capacity: int, entries, count: int) -> None:
@@ -3390,14 +3290,17 @@ def _dict_fill_alone(d, source) -> int:
 
 
 def _dict_release_is_quiet(value) -> int:
-    """Whether the release of a table's owner of ``value`` runs no code of
-    the program: another owner is left, or the value holds no object."""
+    """Can the displaced owner wait until the end of the transaction?
+
+    A count above one is insufficient. Other entries in this very batch
+    may hold all the remaining references to the same finalizable object.
+    """
     if is_tagged_int(value) != 0:
         return 1
-    if atomic_load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, "relaxed") > 1:
-        return 1
     tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    return 1 if tag == PY_TYPE_STR or tag == PY_TYPE_FLOAT or tag == PY_TYPE_INT or tag == PY_TYPE_BYTES else 0
+    if tag == PY_TYPE_STR or tag == PY_TYPE_FLOAT or tag == PY_TYPE_INT or tag == PY_TYPE_BYTES:
+        return 1
+    return 1 if tag == PY_TYPE_BOOL or ptr_eq(value, global_load_ptr("py_None")) != 0 else 0
 
 
 def _dict_put_run(d, words, first: int, last: int) -> int:
@@ -3405,10 +3308,9 @@ def _dict_put_run(d, words, first: int, last: int) -> int:
     ``d``. The entry of a key that ``d`` has keeps the owner of its key, and
     gets that of the value it replaces.
 
-    Answers the entry it came to: before ``last`` when the tables must grow,
-    when only an ``__eq__`` can tell, or after a replaced value whose release
-    may run code, which must find the dict as this entry left it. One
-    transaction on the tables.
+    Return the first uncommitted entry. Stop before an equality callback
+    or a replacement that could run a finalizer, while the remaining
+    entries still hold their original owners.
     """
     index: int = first
     insert_slot = stack_alloc(8)
@@ -3420,8 +3322,7 @@ def _dict_put_run(d, words, first: int, last: int) -> int:
         limit: int = (load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) * 2) // 3
         used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
         place: int = 0
-        quiet: int = 1
-        while index < last and used <= limit and place != -3 and quiet != 0:
+        while index < last and used <= limit and place != -3:
             word = ptr_add(words, index * DICTENTRY_SIZE)
             key = load_ptr(word, DICTENTRY_KEY_OFFSET)
             hash_value: int = load_i64(word, DICTENTRY_HASH_OFFSET)
@@ -3429,9 +3330,10 @@ def _dict_put_run(d, words, first: int, last: int) -> int:
             if place >= 0:
                 field = ptr_add(entries, place * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
                 old = load_ptr(field, 0)
+                if _dict_release_is_quiet(old) == 0 and ptr_eq(old, load_ptr(word, DICTENTRY_VALUE_OFFSET)) == 0:
+                    break
                 store_ptr(field, 0, load_ptr(word, DICTENTRY_VALUE_OFFSET))
                 store_ptr(word, DICTENTRY_VALUE_OFFSET, old)
-                quiet = _dict_release_is_quiet(old)
                 index = index + 1
             elif place == -1 and load_i64(insert_slot, 0) >= 0:
                 entry = ptr_add(entries, used * DICTENTRY_SIZE)
@@ -3451,9 +3353,13 @@ def _dict_put_run(d, words, first: int, last: int) -> int:
     return index
 
 
-def _dict_put_words(d, words, count: int) -> int:
-    """Store ``count`` kept entries in ``d``: 1, or 0 with an exception. The
-    owners that the words still have are the caller's to drop."""
+def _dict_put_words(d, words, count: int, merging: int) -> int:
+    """Return the committed prefix length, or -1 on a fromkeys error.
+
+    A merge must release the unconsumed snapshot before a callback. The
+    caller resumes from that prefix with the live source. For fromkeys
+    the kept keys are the input and the value is fixed.
+    """
     capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
     wanted: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) + count
     if count > capacity // 3 and wanted > (capacity * 2) // 3:
@@ -3470,18 +3376,19 @@ def _dict_put_words(d, words, count: int) -> int:
         if reached < last:
             _maybe_grow(d)
             if reached == index:
-                # The tables may have grown by now, or the key has an __eq__.
+                if merging != 0:
+                    return index
                 word = ptr_add(words, index * DICTENTRY_SIZE)
                 _dict_rooted_attempts(
                     d, load_ptr(word, DICTENTRY_KEY_OFFSET), load_ptr(word, DICTENTRY_VALUE_OFFSET),
                     _DICT_OP_SET, null(), 0, load_i64(word, DICTENTRY_HASH_OFFSET))
                 if py_err_occurred() != 0:
-                    return 0
+                    return -1
                 reached = index + 1
         index = reached
     # As one insert does: the last ones may have crossed the threshold.
     _maybe_grow(d)
-    return 1
+    return count
 
 
 def _dict_drop_run(words, first: int, last: int) -> None:
@@ -3513,15 +3420,24 @@ def _dict_update_plain(d, source) -> int:
     if _dict_take_tables(d, kept) != 0:
         return 1
     free(load_ptr(kept, _KEPT_INDICES * 8))
-    # An __eq__ may drop the caller's owner of the target.
+    # Either operand can lose the caller's reference during a callback.
     py_incref(d)
+    py_incref(source)
     words = load_ptr(kept, _KEPT_ENTRIES * 8)
     count: int = load_i64(kept, _KEPT_COUNT * 8)
-    done: int = _dict_put_words(d, words, count)
+    done: int = _dict_put_words(d, words, count, 1)
     _dict_drop_run(words, 0, count)
     free(words)
+    status: int = 0
+    if done < count:
+        destination_slot = stack_alloc(C_POINTER_SIZE)
+        source_slot = stack_alloc(C_POINTER_SIZE)
+        store_ptr(destination_slot, 0, d)
+        store_ptr(source_slot, 0, source)
+        status = _dict_slot_update_rooted(destination_slot, source_slot, 1, 0, done, count)
+    py_decref(source)
     py_decref(d)
-    return 1 if done != 0 else -1
+    return 1 if status == 0 else -1
 
 
 def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only: int) -> int:
@@ -3529,6 +3445,12 @@ def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only:
         done: int = _dict_update_plain(load_ptr(dict_slot, 0), load_ptr(source_slot, 0))
         if done != 0:
             return 0 if done > 0 else -1
+    return _dict_slot_update_rooted(dict_slot, source_slot, borrowed, mapping_only, 0, -1)
+
+
+def _dict_slot_update_rooted(
+    dict_slot, source_slot, borrowed: int, mapping_only: int, skip: int, expected: int,
+) -> int:
     slots = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
     tokens = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
     handles = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
@@ -3555,7 +3477,10 @@ def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only:
                 py_raise_owned(py_exc_new(3, cstr("dictionary update destination must be a dict")))
                 status = -1
             elif _ptr_is_dict(load_ptr(slots, 2 * C_POINTER_SIZE)):
-                status = _dict_slot_update_exact(slots, tokens)
+                if ptr_eq(load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE)) != 0:
+                    status = 0
+                else:
+                    status = _dict_slot_update_exact(slots, tokens, skip, expected)
             else:
                 status = _dict_slot_update_protocol(slots, tokens, mapping_only)
     if status != 0:

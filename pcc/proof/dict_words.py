@@ -18,6 +18,10 @@ once. ``each_value_ends_once``: a kept value and a replaced value are, each
 once. So no owner is lost, and none is released that a dict has.
 ``runs_go_on``: releasing after each run is what one release of all does.
 
+``resume_after_prefix`` uses the occupancy at the handoff, before a callback
+can change the source. It does not assume that the table stays the same
+across a callback. The runtime must acquire each later pair anew.
+
 The terms come from the source of the functions, where a digest pins what
 else they do. That ``_dict_probe_fast0`` gives a free place for a new key and
 the entry of a held one, that tables are changed only under the lock of their
@@ -26,9 +30,10 @@ dict, and that py_decref does nothing for a cleared word are premises.
 from __future__ import annotations
 
 from pcc.proof.dict_words_source import (
-    Fate, Held, Left, New, kept, kept_keys, released_keys, released_values, replaced, table_keys, table_values, valued_from,
-    valued_to,
+    Fate, Held, Left, New, kept, kept_keys, released_keys, released_values, remaining, replaced,
+    table_keys, table_values, valued_from, valued_to,
 )
+from pcc.proof.lists import dropped
 from pcc.proof.prelude import Eq, Refl, cong, decided, trans
 from pcc.proof.runtime import Bool, Nat, linear, rewrite, suc
 from pcc.proof.set_words import both, once, times, upto, wanted
@@ -40,6 +45,39 @@ def size(fates: list[Fate]) -> Nat:
             return 0
         case [_, *rest]:
             return suc(size(rest))
+
+
+def live_rows(takes: list[Bool], index: Nat) -> list[Nat]:
+    """Positions of occupied entries, including every hole in the numbering."""
+    match takes:
+        case []:
+            return []
+        case [first, *rest]:
+            if first:
+                return [index, *live_rows(rest, index + 1)]
+            return live_rows(rest, index + 1)
+
+
+def resume_after_prefix(takes: list[Bool], index: Nat, skip: Nat) -> Eq[
+    remaining(takes, index, skip), dropped(live_rows(takes, index), skip)]:
+    """Resume after exactly the committed live entries, even across holes."""
+    match takes:
+        case []:
+            match skip:
+                case 0:
+                    return Refl()
+                case _:
+                    return Refl()
+        case [first, *rest]:
+            match skip:
+                case 0:
+                    return decided(first,
+                        lambda yes: rewrite(yes, cong(lambda xs: [index, *xs], resume_after_prefix(rest, index + 1, 0))),
+                        lambda no: rewrite(no, resume_after_prefix(rest, index + 1, 0)))
+                case _:
+                    return decided(first,
+                        lambda yes: rewrite(yes, resume_after_prefix(rest, index + 1, skip - 1)),
+                        lambda no: rewrite(no, resume_after_prefix(rest, index + 1, skip)))
 
 
 def kept_words_follow(takes: list[Bool], index: Nat) -> Eq[kept(takes, index), upto(index, wanted(takes))]:

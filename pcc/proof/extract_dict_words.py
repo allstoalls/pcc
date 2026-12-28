@@ -6,6 +6,8 @@ alone, and ``_dict_value_words`` gives each of those an owner of one value.
 ``_dict_put_run`` moves the owners of a new key's word into the tables of a
 dict and clears the word. For a key that the dict has it swaps the word's
 value with the table's. ``_dict_drop_run`` releases what the words still have.
+The exact merge's cursor counts physical positions, skipping as many live
+entries as the fast path has already committed.
 
 This translator reads from the source which word each loop reads and writes
 and how it steps, and requires that all fields of an entry go through that one
@@ -25,7 +27,8 @@ from pcc.proof.extract_set_words import inside, one_loop, spot, stepped, term
 SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_dict.py'
 LOOPS = ('_dict_keep_run', '_dict_keep_keys', '_dict_value_words', '_dict_put_run', '_dict_drop_run')
 CALLERS = ('_dict_keep_entries', '_dict_index_entries', '_dict_take_tables', '_dict_fill_alone', '_dict_release_is_quiet',
-           '_dict_put_words', '_dict_fromkeys_plain', '_dict_update_plain')
+           '_dict_put_words', '_dict_fromkeys_plain', '_dict_update_plain',
+           '_dict_slot_update_rooted', '_dict_slot_update_exact')
 KEY, VALUE, HASH = 'DICTENTRY_KEY_OFFSET', 'DICTENTRY_VALUE_OFFSET', 'DICTENTRY_HASH_OFFSET'
 
 
@@ -90,8 +93,9 @@ def project(text=None):
     walk = one_loop(functions['_dict_put_run'])
     says(walk.body[1:2], f'key = load_ptr(word, {KEY})')
     held = inside(walk, 'place >= 0')
-    says(held[1:-1], 'old = load_ptr(field, 0)', f'store_ptr(field, 0, load_ptr(word, {VALUE}))',
-         f'store_ptr(word, {VALUE}, old)', 'quiet = _dict_release_is_quiet(old)')
+    says(held[1:-1], 'old = load_ptr(field, 0)',
+         f'if _dict_release_is_quiet(old) == 0 and ptr_eq(old, load_ptr(word, {VALUE})) == 0:\n    break',
+         f'store_ptr(field, 0, load_ptr(word, {VALUE}))', f'store_ptr(word, {VALUE}, old)')
     new = inside(walk, '!place >= 0', 'place == -1 and load_i64(insert_slot, 0) >= 0')
     says(new[2:6], f'store_ptr(entry, {KEY}, key)', f'store_ptr(entry, {VALUE}, load_ptr(word, {VALUE}))',
          f'store_ptr(word, {KEY}, null())', f'store_ptr(word, {VALUE}, null())')
@@ -101,6 +105,13 @@ def project(text=None):
     says(walk.body[1:-1], f'key = load_ptr(word, {KEY})', f'value = load_ptr(word, {VALUE})',
          f'store_ptr(word, {KEY}, null())', f'store_ptr(word, {VALUE}, null())', 'py_decref(value)', 'py_decref(key)')
     terms['drop'] = (word_of(walk.body[0], 'word', 'words', 'index'), stepped(walk.body[-1], 'index'))
+    loops = [n for n in ast.walk(functions['_dict_slot_update_exact']) if isinstance(n, ast.While)]
+    require(len(loops) == 2 and ast.unparse(loops[1].test) == 'size == expected and position < used',
+            'live merge cursor')
+    scan = loops[1].body
+    says(scan[2:5], f'if ptr_is_null(load_ptr(entry, {KEY})) != 0:\n    continue',
+         'if skip > 0:\n    skip = skip - 1\n    continue', f'hash_value = load_i64(entry, {HASH})')
+    terms['resume'] = (word_of(scan[0], 'entry', 'entries', 'position'), stepped(scan[1], 'position'))
     return terms, {name: digest(node) for name, node in functions.items()}
 
 
@@ -109,15 +120,17 @@ LOCKS = {
     '_dict_keep_entries': '3bf5aeba9b43d4c37e9e1e898042d8368cc80867b842e9ada236866b97f32fa2',
     '_dict_keep_keys': 'ed84711d0a3666a49c05cc46c3e9843ed5331096c24dc3b08f77de64e33e9a50',
     '_dict_value_words': '016e3d1b5c06a43f46c242ddbfa588a1c0c4f5988532b43d5c10aa763378cc25',
-    '_dict_fromkeys_plain': 'b0e1f3948b347f113732cab903e95cc5913ac1c2bf348f940da372bd0a64144c',
+    '_dict_fromkeys_plain': '859f7a0298b822cf465b2f7c5976812f0c562995830df35a059e2ed6f43bffea',
     '_dict_index_entries': 'db06c349378d331a1cd50637ed9ae9fa7a838761d8053c72eb20410e2d7059bf',
     '_dict_take_tables': '5d4f4ab79d59879bc205fdb6f9acdb3181a88ca4818a6675e4756366e8c900dc',
     '_dict_fill_alone': '1fb2c2a6463c24dcad809c02645720d74eb6e49d6a8900088123511226a6cf71',
-    '_dict_release_is_quiet': '6f203552f53b2b11ab74563e1a02ca2e04007bb05f62eb0fb0d4af058f304836',
-    '_dict_put_run': '988cb7a846844ddc7696cb43b651f338b2fef14de6acc33d84b7b12133fc51f5',
-    '_dict_put_words': '65f8b70d12bc90e126a73625b8b56314acc9c832813ced986f8e808bbd2cf977',
+    '_dict_release_is_quiet': '6fce9edf409f88667263c0fda8b3705d582037449fd56170262dc8a3769f8408',
+    '_dict_put_run': 'd251d84ef223d03b6fd5470ec2837ff555f810420ee2d40e301e64d78bdf66e3',
+    '_dict_put_words': 'a756d39f072f072df262a898b4a32aa88a321b14241a157bf95836af98df05ac',
     '_dict_drop_run': '3aa9b9cf1a4d50021ae6a2ce2cc969b9ab02ea8dd02cbd1b921fb646c87f0120',
-    '_dict_update_plain': '8cbdc13b0c114a6632e9cb56c927884b58bf65328d51ab5b62585274d59f21b3',
+    '_dict_update_plain': '7cdc930ed2f359381f74e48538df80b0c2405d1e8684fca0157beef96be20fcc',
+    '_dict_slot_update_exact': 'd83c7e9d668cd5b9d1ae96000e909fc2c8a70cbca6f197e15762cba987507c4f',
+    '_dict_slot_update_rooted': '3c5285e26f0d1517c0170eca4531a065f930e759e0d62a50cbcb92e85033ea5f',
 }
 
 TEMPLATE = '''"""The words of a whole-dict copy or merge, projected from py_dict.py.
@@ -148,6 +161,21 @@ class Held(Fate):
 @dataclass(frozen=True)
 class Left(Fate):
     """The run did not come to it, or only an ``__eq__`` can tell."""
+
+
+def remaining(takes: list[Bool], index: Nat, skip: Nat) -> list[Nat]:
+    """Physical positions the live cursor reads for a fixed occupancy."""
+    match takes:
+        case []:
+            return []
+        case [first, *rest]:
+            if first:
+                match skip:
+                    case 0:
+                        return [{resume[0]}, *remaining(rest, {resume[1]}, 0)]
+                    case _:
+                        return remaining(rest, {resume[1]}, skip - 1)
+            return remaining(rest, {resume[1]}, skip)
 
 
 def kept(takes: list[Bool], index: Nat) -> list[Nat]:

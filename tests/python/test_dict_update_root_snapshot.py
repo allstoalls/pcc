@@ -1,4 +1,4 @@
-"""Small exact-dict updates keep their snapshot in the existing root frame."""
+"""An exact-dict merge roots just the live source pair across each possible callback."""
 
 import os
 import subprocess
@@ -11,7 +11,7 @@ from tests.python.test_dict_super_slot_roots import DictMemory
 
 @pytest.mark.parametrize("size", (0, 1, 2, 6, 7, 12))
 @pytest.mark.parametrize("phase", ("never", "register", "copy", "acquire", "release", "callback"))
-def test_snapshot_uses_registered_cells_without_a_temporary_tuple(size, phase):
+def test_each_size_uses_registered_cells_without_a_temporary_tuple(size, phase):
     memory = DictMemory(phase)
     expected = {"key" + str(index): "value" + str(index) for index in range(size)}
     destination = memory.wrap({"existing": -1})
@@ -27,11 +27,11 @@ def test_snapshot_uses_registered_cells_without_a_temporary_tuple(size, phase):
     assert memory.error is None
     assert memory.unwrap(memory.read(caller, 0)) == {"existing": -1, **expected}
     assert memory.unwrap(memory.read(caller, 8)) == expected
-    assert allocations == ([] if size <= 6 else [size * 2])
+    assert allocations == []
     assert all(obj.leases == 0 for obj in memory.objects if obj.alive and obj is not memory.none)
 
 
-def test_root_snapshot_retires_entries_in_reverse_tuple_order():
+def test_the_frame_retires_the_value_then_the_key_before_the_next_pair():
     memory = DictMemory("release")
     pairs = [("first", "one"), ("second", "two"), ("third", "three")]
     caller = memory.input_roots((memory.wrap({}), memory.wrap(dict(pairs))))
@@ -52,11 +52,11 @@ def test_root_snapshot_retires_entries_in_reverse_tuple_order():
     memory.ns["_dict_slot_open"] = open_frame
     memory.ns["_dict_slot_drop"] = drop
     assert memory.ns["py_dict_update_slots"](caller, memory.add(caller, 8)) == 0
-    assert retired == [item for pair in pairs for item in pair][::-1]
+    assert retired == [item for pair in pairs for item in reversed(pair)]
 
 
 @pytest.mark.parametrize("failure", range(1, 9))
-def test_partial_snapshot_copy_failure_preserves_error_and_releases_leases(failure):
+def test_partial_entry_copy_failure_preserves_error_and_releases_leases(failure):
     memory = DictMemory("release", fail_copy=failure)
     caller = memory.input_roots((memory.wrap({}), memory.wrap({"a": "one", "b": "two", "c": "three"})))
     assert memory.ns["py_dict_update_slots"](caller, memory.add(caller, 8)) == -1
@@ -66,7 +66,7 @@ def test_partial_snapshot_copy_failure_preserves_error_and_releases_leases(failu
 
 @pytest.mark.parametrize("size", (2, 6, 7))
 @pytest.mark.parametrize("fail", (False, True))
-def test_snapshot_keeps_source_values_when_equality_clears_source(size, fail):
+def test_equality_that_clears_source_keeps_the_current_pair_and_stops(size, fail):
     from pcc.runtime.py import py_abi_constants as abi
     from tests.python.test_set_call_slot_roots import Object
 
@@ -95,9 +95,12 @@ def test_snapshot_keeps_source_values_when_equality_clears_source(size, fail):
             memory.error = (2, "comparison failed")
     memory.on_equal = clear_source
     status = memory.ns["py_dict_update_slots"](caller, memory.add(caller, 8))
-    assert status == (-1 if fail else 0)
-    assert memory.error == ((2, "comparison failed") if fail else None)
-    assert memory.unwrap(memory.read(caller, 0)) == (original if fail else expected)
+    assert status == -1
+    assert memory.error == ((2, "comparison failed") if fail else (7, "dict mutated during update"))
+    # A failing comparison leaves its entry untouched. Otherwise the
+    # current pair commits before update notices the size change.
+    committed = original if fail else {**original, "key0": "value0"}
+    assert memory.unwrap(memory.read(caller, 0)) == committed
     assert memory.unwrap(memory.read(caller, 8)) == {}
     assert all(obj.leases == 0 for obj in memory.objects if obj.alive and obj is not memory.none)
 

@@ -28,6 +28,21 @@ class Left(Fate):
     """The run did not come to it, or only an ``__eq__`` can tell."""
 
 
+def remaining(takes: list[Bool], index: Nat, skip: Nat) -> list[Nat]:
+    """Physical positions the live cursor reads for a fixed occupancy."""
+    match takes:
+        case []:
+            return []
+        case [first, *rest]:
+            if first:
+                match skip:
+                    case 0:
+                        return [index, *remaining(rest, index + 1, 0)]
+                    case _:
+                        return remaining(rest, index + 1, skip - 1)
+            return remaining(rest, index + 1, skip)
+
+
 def kept(takes: list[Bool], index: Nat) -> list[Nat]:
     match takes:
         case []:

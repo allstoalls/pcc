@@ -60,6 +60,14 @@ result = {"one": 0}
 print(cyoptions.identity(), cyoptions.update(result, {"one": 1}) is result, result["one"])
 print(cyoptions.update(result, Mapping()) is result, result["one"], result["two"])
 print(cyoptions.update({}, {Word("name"): 42})["name"])
+class Displaced:
+    def __del__(self):
+        options["later"] = 99
+
+options = {"first": 1, "later": 2}
+target = {"first": Displaced()}
+print(cyoptions.update(target, options)["later"])
+
 for value in ([("key", 1)], Broken(), {4: "bad"}):
     try:
         cyoptions.update({}, value)
@@ -69,6 +77,7 @@ for value in ([("key", 1)], Broken(), {4: "bad"}):
 EXPECTED = """1 True 1
 True 3 3
 42
+99
 AttributeError 'list' object has no attribute 'keys'
 ValueError keys
 TypeError keywords must be strings

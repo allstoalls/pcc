@@ -3,7 +3,8 @@
 WHOLE_PROGRAM compares every way to copy a dict, for tables with holes and of
 each size, then merges that replace, release or fail in the middle, and the
 end of every owner. In ONCE_PROGRAM no copy calls ``__hash__``, and copies
-that other threads write to meanwhile are whole.
+that other threads write to meanwhile are whole. MUTATION_PROGRAM changes the
+source inside equality and the last release of a displaced object.
 """
 
 from __future__ import annotations
@@ -332,10 +333,133 @@ print("threads", problems[:5])
 '''
 
 
+MUTATION_PROGRAM = r'''
+source = {}
+action = ""
+calls = []
+trigger = 2
+
+
+def change():
+    calls.append(action)
+    if action == "replace":
+        source[3] = 99
+    elif action == "add":
+        source[4] = 40
+    elif action == "remove":
+        del source[3]
+    elif action == "clear":
+        source.clear()
+    elif action == "refill":
+        source.clear()
+        source.update({6: 60, 7: 70, 8: 80})
+    elif action == "swap":
+        del source[3]
+        source[4] = 40
+    elif action == "fail":
+        source.clear()
+        raise ValueError("comparison failed")
+
+
+class Clash:
+    def __hash__(self):
+        return trigger
+
+    def __eq__(self, other):
+        change()
+        return False
+
+
+class Old:
+    def __del__(self):
+        change()
+
+
+def merge(how, hole):
+    global source
+    if hole:
+        source = {0: 0, 1: 10, 2: 20, 3: 30}
+        del source[0]
+    else:
+        source = {1: 10, 2: 20, 3: 30}
+    if how == "compare":
+        target = {Clash(): 0}
+    elif how == "release":
+        target = {trigger: Old()}
+    else:
+        target = {1: Old()}
+        target[trigger] = target[1]
+    calls.clear()
+    try:
+        target.update(source)
+    except (RuntimeError, ValueError) as error:
+        print(type(error).__name__, str(error))
+    print(how, action, hole, list(target.values()), list(source.values()), calls)
+
+
+for how in ("compare", "release", "shared"):
+    for action in ("replace", "add", "remove", "clear", "refill", "swap"):
+        merge(how, False)
+    action = "replace"
+    merge(how, True)
+
+action = "fail"
+merge("compare", False)
+trigger = 3
+action = "add"
+merge("compare", False)
+merge("release", False)
+
+# The same merge primitive also handles a mapping in a display and unions.
+trigger = 2
+action = "replace"
+for operation in ("display", "union", "in place"):
+    source = {1: 10, 2: 20, 3: 30}
+    target = {Clash(): 0}
+    calls.clear()
+    if operation == "display":
+        merged = {**target, **source}
+    elif operation == "union":
+        merged = target | source
+    else:
+        target |= source
+        merged = target
+    print(operation, list(merged.values()), calls)
+
+# More than one batch and a hole before the comparison. The callback
+# changes the final value. The live source must not be hashed again.
+class Last:
+    def __hash__(self):
+        calls.append("hash")
+        return 10001
+
+
+class Late:
+    def __hash__(self):
+        return 270
+
+    def __eq__(self, other):
+        calls.append("eq")
+        source[271] = 1234
+        return False
+
+
+last = Last()
+source = {i: i for i in range(272)}
+source[last] = 10001
+del source[11]
+target = {Late(): -1}
+calls.clear()
+target.update(source)
+print(len(target), target[271], calls)
+'''
+
+
 @pytest.mark.parametrize("program,settings", (
     (WHOLE_PROGRAM, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
     (ONCE_PROGRAM, ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
-), ids=("whole", "once"))
+    (MUTATION_PROGRAM, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
+), ids=("whole", "once", "mutation"))
 def test_whole_dict_copies_match_cpython(tmp_path, pcc_runtime_archive, program, settings):
     from pcc.frontends.python.pipeline import compile_python
 
