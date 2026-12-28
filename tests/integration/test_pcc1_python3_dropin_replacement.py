@@ -87,13 +87,23 @@ def _reference(script):
     return result
 
 
-def test_installed_python3_reports_the_language_and_implementation(installed_role, tmp_path):
+def test_installed_python3_reports_the_language_and_implementation(
+    installed_role, installed_distribution, tmp_path,
+):
     from pcc.driver.python_target import PYTHON_RUNTIME_VERSION, PYTHON_TARGET_FULL_VERSION
+
+    import tomllib
 
     assert "CPython " + PYTHON_TARGET_FULL_VERSION == ORACLE_BASELINE
 
     env, log = _guarded_hostless_env(tmp_path, installed_role.parent.parent)
     env["PATH"] = os.pathsep.join((str(installed_role.parent), str(tmp_path / "host-command-guard")))
+    _, _, compiler = installed_distribution
+    project = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    version = tomllib.loads(project.read_text())["project"]["version"]
+    result = subprocess.run([str(compiler), "-V"], cwd=tmp_path, env=env,
+                            capture_output=True, text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "pcc " + version + "\n", "")
     for args in (["-V"], ["--version"], ["-VV"]):
         result = subprocess.run(["python3", *args], cwd=tmp_path, env=env,
                                 capture_output=True, text=True, timeout=20)

@@ -106,6 +106,9 @@ runs the native compiler. That implementation distinction must not change
 defaults, input interpretation, supported options, diagnostics or exit status.
 
 - The production default is the owned self backend.
+- On all three compiler commands, `-V` and `--version` identify pcc and its
+  distribution version. `-VV` adds the Python compatibility target. Only an
+  explicit native `python` or `python3` launcher uses Python's version format.
 - C files and projects enter the full pcc-owned C compilation pipeline;
   native C frontend gaps are unfinished capabilities, not permission to
   delegate to host Python, cc or LLVM.

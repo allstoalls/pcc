@@ -29,12 +29,14 @@ _INPUT_VALUE_OPTIONS = (
 )
 
 
-def python_version_request(argv) -> str:
-    """Read leading Python version flags, leaving application arguments alone."""
-    if not argv or not (argv[0] == "--version" or argv[0].startswith("-V")):
-        return ""
-    from pcc.driver.python_target import PYTHON_RUNTIME_VERSION, PYTHON_TARGET_FULL_VERSION
+# Compiled into standalone images. The package contract checks pyproject.toml.
+PCC_VERSION = "0.1.8"
 
+
+def version_request(argv) -> int:
+    """Count only leading version options. Leave application arguments alone."""
+    if not argv or not (argv[0] == "--version" or argv[0].startswith("-V")):
+        return 0
     count = 0
     for word in argv:
         if word == "--version":
@@ -44,8 +46,19 @@ def python_version_request(argv) -> str:
         elif word in ("-", "--", "-m", "-c") or not word.startswith("-"):
             break
         else:
-            return ""
-    return "Python " + (PYTHON_RUNTIME_VERSION if count > 1 else PYTHON_TARGET_FULL_VERSION)
+            return 0
+    return count
+
+
+def version_banner(count: int, python_launcher: bool = False) -> str:
+    from pcc.driver.python_target import PYTHON_RUNTIME_VERSION, PYTHON_TARGET_FULL_VERSION
+
+    if python_launcher:
+        return "Python " + (PYTHON_RUNTIME_VERSION if count > 1 else PYTHON_TARGET_FULL_VERSION)
+    product = "pcc " + PCC_VERSION
+    if count > 1:
+        return product + " (Python target " + PYTHON_TARGET_FULL_VERSION + ")"
+    return product
 
 
 def cli_input_path(argv: list[str]) -> str:
