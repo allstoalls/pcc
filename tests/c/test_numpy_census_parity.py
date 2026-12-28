@@ -59,6 +59,8 @@ def _fixture(tmp_path, monkeypatch):
     ]).encode())
     _write(build / "build.ninja", f"build {target}: link {output}\n".encode())
     monkeypatch.setattr(parity.modules, "source_plan", lambda _: {"numpy/_sample": ()})
+    plan = parity.plans.ObjectPlan({target: ("_sample", (output,), ())}, {output: (True, generated)})
+    monkeypatch.setattr(parity.plans, "configured_plan", lambda _: plan)
     src = "numpy/_core/src/common/example.h.src"
     out = "numpy/_core/example.h"
     jobs = {out: src}
@@ -177,7 +179,7 @@ def _fixture(tmp_path, monkeypatch):
                       private_abi=private_evidence(build, directory, [], driver, cpu),
                       public_abi=parity.abi.evidence(build, directory, cpu),
                       units=[row], links={target: link},
-                      extension_plan=parity.modules.evidence({target: ("_sample", (output,), ())}))
+                      extension_plan=parity.plans.evidence(plan))
         values, expected = parity.info.configuration(directory, build.parents[2], record)
         record["build_info"] = dict(
             template_sha256=parity.info.TEMPLATE_SHA256, renderer_sha256=cpu["renderer_sha256"],
@@ -268,6 +270,8 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("info-copy", "reused output"), ("info-replaced", "build information differs"),
     ("link", "invalid extension link"), ("link-owner", "invalid extension link"),
     ("plan", "source extension plan"), ("plan-absent", "source extension plan"),
+    ("source-map", "source extension plan"), ("foreign-object", "objects differ from Ninja"),
+    ("foreign-source", "wrong NumPy source"),
     ("redirected-dependency", "link inputs differ"),
     ("foreign", "libpython"), ("omitted", "extension inventory"),
 ])
@@ -428,6 +432,16 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         data["extension_plan"]["links_sha256"] = "f" * 64
     elif fault == "plan-absent":
         del data["extension_plan"]
+    elif fault == "source-map":
+        data["extension_plan"]["inputs_sha256"] = "f" * 64
+    elif fault == "foreign-object":
+        path = build / "build.ninja"
+        path.write_text(path.read_text().replace("input.o", "other.o"))
+    elif fault == "foreign-source":
+        path = build / "compile_commands.json"
+        commands = json.loads(path.read_text())
+        commands[1]["file"] = "numpy/foreign.pyx.c"
+        path.write_text(json.dumps(commands))
     elif fault == "redirected-dependency":
         path = build / "meson-info/intro-targets.json"
         targets = json.loads(path.read_bytes())

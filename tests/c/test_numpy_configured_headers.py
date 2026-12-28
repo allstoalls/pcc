@@ -8,7 +8,7 @@ from scripts import numpy_compile_census as census, numpy_configured_headers as 
 def test_complete_link_ignores_all_configured_headers(tmp_path, monkeypatch, prior_cpu):
     from pcc.backend import macho_shared
     from pcc.frontends.python import owned_runtime_build
-    from scripts import numpy_head_gate as head, numpy_meson_renderer as meson
+    from scripts import numpy_head_gate as head, numpy_meson_objects as plans, numpy_meson_renderer as meson
     from scripts import numpy_source_templates as templates
 
     build = tmp_path.resolve() / "numpy/build/pcc-package/meson-build"
@@ -67,7 +67,7 @@ def test_complete_link_ignores_all_configured_headers(tmp_path, monkeypatch, pri
     monkeypatch.setattr("scripts.numpy_private_abi.generate", generate_private)
     monkeypatch.setattr(head, "build_plan", lambda source, *, source_links: {})
     monkeypatch.setattr(head, "validate_plan", lambda _: None)
-    monkeypatch.setattr("scripts.numpy_meson_extensions.link_plan", lambda _: {})
+    monkeypatch.setattr(plans, "configured_plan", lambda _: plans.ObjectPlan({}, {}))
     monkeypatch.setattr(census, "require_implicit_diagnostics", lambda *_: None)
     monkeypatch.setattr(owned_runtime_build, "ensure_target_runtime", lambda *a, **k: runtime)
     monkeypatch.setattr(templates, "destinations", lambda _: {"code.c": "code.c.src"})

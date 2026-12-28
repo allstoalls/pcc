@@ -397,10 +397,10 @@ covering [static objects](https://github.com/allstoalls/pcc/issues/243)
 and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
 That run used a configured target inventory. The
 [census](../scripts/numpy_compile_census.py) now derives the installed extension
-names and dependencies from source. The object graph, compiler metadata and
-options still come from an existing Meson build. Derive those inputs from
-source, compare the generated files and repeat the application checks on
-both sites. The full upstream suite remains open.
+names and ordered object inputs from source. Generator edges, compiler
+metadata and options still come from an existing Meson build. Derive those
+inputs from source, compare the generated files and repeat the application
+checks on both sites. The full upstream suite remains open.
 
 On Linux x86-64, the independent source check covers stock inputs, translation
 unit flags, public configuration, API and template outputs. The private
@@ -561,13 +561,15 @@ order and the full generated file inventory. Partial compilation checks
 can still use the configured tree's generated files.
 
 The complete Darwin replay [expands the extension declarations](../scripts/numpy_meson_extensions.py)
-in source order, including the two Meson foreach tables. It takes the ABI
-suffix and ordered object edges from Ninja. Only modules that depend on
-BLAS or LAPACK get the Accelerate framework. Their direct objects must
-select the matching interface. The [tests](../tests/c/test_numpy_meson_extensions.py)
-cover all 19 installed targets and reject changed rules, redirected links
-and inconsistent compiler definitions. The independent comparison still
-reads Meson's `intro-targets.json` and checks both builds against it.
+in source order, including the two Meson foreach tables. The
+[object plan](../scripts/numpy_meson_objects.py) expands ordinary and
+generated sources, static archives and the arm64 dispatch groups. The
+configured Python dependency supplies the reference ABI suffix. Only
+modules that depend on BLAS or LAPACK get the Accelerate framework. Their
+direct objects must select the matching interface. The
+[tests](../tests/c/test_numpy_meson_extensions.py) cover 177 distinct
+objects and their 236 ordered uses across 19 extensions. The independent
+comparison checks both builds against Ninja and Meson's target inventory.
 
 For the [private header](../scripts/numpy_private_abi.py) each driver runs
 NumPy's checks and the conditional C99 macro and `Python.h` queries.

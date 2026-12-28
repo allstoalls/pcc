@@ -7,6 +7,7 @@ always uses its own extension ABI.
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -17,8 +18,12 @@ from scripts.numpy_source_frontier import inventory_digest
 RULES = (
     "meson.build", "numpy/meson.build", "numpy/_core/meson.build",
     "numpy/fft/meson.build", "numpy/linalg/meson.build", "numpy/random/meson.build",
+    "meson.options", "meson_cpu/meson.build", "meson_cpu/arm/meson.build",
+    "vendored-meson/meson/mesonbuild/backend/backends.py",
+    "vendored-meson/meson/mesonbuild/backend/ninjabackend.py",
+    "vendored-meson/meson/mesonbuild/modules/features/module.py",
 )
-RULES_SHA256 = "89ad6a47d1cbcec69f71eca17383ed240447d3647d198496cc5f5766c549880d"
+RULES_SHA256 = "81137225518cd66bf589c2c6c6e4d72bf1f0fe9351267b977f3403d5b221fc4b"
 ACCELERATE = ("-framework", "Accelerate")
 _PROVIDER_FLAGS = {"-DACCELERATE_NEW_LAPACK", "-DHAVE_CBLAS", "-DBLAS_SYMBOL_SUFFIX=$NEWLAPACK"}
 _EXTENSION = re.compile(
@@ -27,11 +32,18 @@ _EXTENSION = re.compile(
 )
 
 
-def _names(text, call):
-    """Read a literal name or the name column of the enclosing foreach table."""
+@dataclass(frozen=True)
+class Declaration:
+    dependencies: tuple[str, ...]
+    body: str
+    row: tuple[ast.expr, ...]
+
+
+def _rows(text, call):
+    """Read a literal name or the enclosing foreach table without executing it."""
     expression = call["name"]
     if not call["indent"]:
-        return [ast.literal_eval(expression)]
+        return [(ast.literal_eval(expression), ())]
     header = text[:call.start()].splitlines()[-1]
     loop = re.fullmatch(r"foreach (\w+): (\w+)", header)
     if not loop or expression != loop[1] + "[0]":
@@ -39,14 +51,12 @@ def _names(text, call):
     table = re.search(r"^" + loop[2] + r" = (\[.*?^\])$", text[:call.start()], re.M | re.S)
     if not table:
         raise ValueError("missing NumPy extension table")
-    # Stock rows also contain Meson calls such as fs.copyfile(). Only the
-    # first element is a name. Never evaluate source or execute a generator.
     rows = ast.parse(table[1], mode="eval").body
-    return [ast.literal_eval(row.elts[0]) for row in rows.elts]
+    return [(ast.literal_eval(row.elts[0]), tuple(row.elts)) for row in rows.elts]
 
 
-def source_plan(source):
-    """Return installed module paths and dependencies in source order."""
+def source_rules(source):
+    """Pin NumPy's input files and the Meson ordering and naming rules."""
     rules = {}
     for name in RULES:
         path = source / name
@@ -55,11 +65,15 @@ def source_plan(source):
         rules[name] = path.read_bytes()
     if inventory_digest({n: hashlib.sha256(b).hexdigest() for n, b in rules.items()}) != RULES_SHA256:
         raise ValueError("changed NumPy extension rules")
+    return {name: content.decode() for name, content in rules.items() if not name.endswith(".py")}
+
+
+def declarations(rules):
     modules = {}
-    subdirs = re.findall(r"^subdir\('(\w+)'\)$", rules["numpy/meson.build"].decode(), re.M)
+    subdirs = re.findall(r"^subdir\('(\w+)'\)$", rules["numpy/meson.build"], re.M)
     for directory in subdirs:
         package = "numpy/" + directory
-        text = rules[package + "/meson.build"].decode()
+        text = rules[package + "/meson.build"]
         calls = list(_EXTENSION.finditer(text))
         if not calls or len(calls) != text.count("py.extension_module("):
             raise ValueError(f"incomplete NumPy extension declarations: {package}")
@@ -69,16 +83,21 @@ def source_plan(source):
                 raise ValueError(f"unexpected NumPy installation directory: {package}")
             dependencies, = re.findall(r"^ +dependencies: (.+),$", body, re.M)
             libraries = re.findall(r"\b(?:blas|lapack)_dep\b", dependencies)
-            for name in _names(text, call):
+            for name, row in _rows(text, call):
                 module = f"{package}/{name}"
                 if not re.fullmatch(r"\w+", name) or module in modules:
                     raise ValueError(f"invalid or duplicate NumPy extension: {module}")
-                modules[module] = tuple(libraries)
+                modules[module] = Declaration(tuple(libraries), body, row)
     return modules
 
 
-def link_plan(build):
-    """Combine the source inventory with the configured suffix and object edges."""
+def source_plan(source):
+    """Return installed module paths and dependencies in source order."""
+    return {path: decl.dependencies for path, decl in declarations(source_rules(source)).items()}
+
+
+def ninja_plan(build):
+    """Read the configured object edges for the independent comparison."""
     from scripts.numpy_head_gate import _collect_object_closure, _ninja_edges
 
     modules = source_plan(build.parents[2])

@@ -25,10 +25,10 @@ Two choices make the numbers comparable between machines:
   follows C89 there and assumes ``int``, which loses a floating or pointer
   result, so such a unit is listed as ``implicit``.
 
-The build directory supplies object edges, compiler flags and build options.
-A Darwin link with Cython replay derives extension targets from the original
-Meson declarations and generates the CPU, public and private configuration
-headers in an empty tree using the selected compiler.
+The build directory supplies compiler flags, platform options and generator edges.
+A Darwin link with Cython replay derives the ordered extension objects from
+the original Meson declarations and generates the CPU, public and private
+configuration headers in an empty tree using the selected compiler.
 Partial probes still require the configured tree's generated files.
 """
 from __future__ import annotations
@@ -515,9 +515,10 @@ def main(argv=None):
             parser.error("--link-runtime requires the entire census without --only")
         validate_target(target)
         if fresh:
-            from scripts import numpy_meson_extensions as modules
+            from scripts import numpy_meson_objects as objects
 
-            extensions = modules.link_plan(build)
+            object_plan = objects.configured_plan(build)
+            extensions = object_plan.links
             validate_plan(build_plan(source, source_links=extensions))
         else:
             validate_plan(build_plan(source))
@@ -567,6 +568,8 @@ def main(argv=None):
         configuration = private.generate(build, out, python_includes, compiler, archive, renderer)
     units = [unit for unit in read_units(build, generated, options.define)
              if not options.only or any(text in unit["output"] for text in options.only)]
+    if fresh:
+        objects.check_sources(object_plan, source, generated, units)
     if options.link_runtime:
         dispatch_headers = dispatch.render(source, generated, units, compiler=compiler, archive=archive)
     if expand_templates:
@@ -590,7 +593,6 @@ def main(argv=None):
                 unit["defines"].append("-DPy_LIMITED_API=" + options.cython_limited_api)
     if fresh:
         platform_headers.check_consumers(source, generated, units, python_includes)
-        modules.check_consumers(extensions, units)
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
@@ -659,9 +661,9 @@ def main(argv=None):
 
             report["build_info"] = render(out, source, report)
     if fresh:
-        if modules.link_plan(build) != extensions:
+        if objects.configured_plan(build) != object_plan:
             raise ValueError("NumPy extension plan changed during compilation")
-        report["extension_plan"] = modules.evidence(extensions)
+        report["extension_plan"] = objects.evidence(object_plan)
         if public != abi.evidence(build, out, renderer):
             raise ValueError("NumPy public ABI changed during compilation")
         report["public_abi"] = public

@@ -6,7 +6,7 @@ import shutil
 import pytest
 
 from scripts import numpy_compile_census as census, numpy_head_gate as head
-from scripts import numpy_meson_extensions as modules
+from scripts import numpy_meson_extensions as modules, numpy_meson_objects as plans
 
 STOCK = Path(__file__).resolve().parents[2] / "projects/numpy-2.4.4"
 SUFFIX = ".cpython-314-darwin.so"
@@ -43,6 +43,19 @@ def test_all_installed_extensions_and_foreach_rows_come_from_source(source):
     assert {name: deps for name, deps in plan.items() if deps} == LIBRARIES
 
 
+def test_stock_darwin_object_plan_without_a_configured_tree(source):
+    assert not (source / "build").exists()
+    plan = plans.source_plan(source, SUFFIX)
+    assert list(plan.links) == [name + SUFFIX for name in PATHS]
+    assert len(plan.inputs) == 177
+    assert sum(len(objects) for _, objects, _ in plan.links.values()) == 236
+    # Independent reference: all ordered Ninja closures and the matching
+    # compile_commands paths, relative to their source or generated root.
+    evidence = plans.evidence(plan)
+    assert evidence["links_sha256"] == "ea72f4ec7c70458e7a02299874725ebaa495c4d3ce8e1da1dac65fa06ed34e27"
+    assert evidence["inputs_sha256"] == "5b10a9ffe475c8a19380f532c4ef3e60e365df78a130a83ffcf2f9e2de1613c8"
+
+
 @pytest.mark.parametrize("change", ["changed", "indirect"])
 def test_extension_rules_must_be_the_original_files(source, change):
     path = source / "numpy/random/meson.build"
@@ -77,9 +90,9 @@ def graph(source):
     return build
 
 
-def test_complete_plan_does_not_need_introspection_targets(graph):
+def test_ninja_reference_does_not_need_introspection_targets(graph):
     assert not (graph / "meson-info").exists()
-    links = modules.link_plan(graph)
+    links = modules.ninja_plan(graph)
     assert list(links) == [name + SUFFIX for name in PATHS]
     for target, (name, objects, args) in links.items():
         module = target.removesuffix(SUFFIX)
@@ -108,12 +121,12 @@ def test_source_rules_set_the_extension_inventory(graph, fault):
         lines[-1] = lines[-1].replace("314", "315")
     ninja.write_text("\n".join(lines))
     with pytest.raises((head.GateError, ValueError), match="duplicate Ninja|extension (suffix|targets)"):
-        modules.link_plan(graph)
+        modules.ninja_plan(graph)
 
 
 @pytest.mark.parametrize("fault", ["missing", "duplicate", "misplaced", "missing-provider", "extra-provider"])
 def test_every_direct_object_belongs_to_its_link_and_uses_its_provider(graph, fault):
-    links = modules.link_plan(graph)
+    links = modules.ninja_plan(graph)
     units = census.read_units(graph, graph)
     if fault == "missing":
         units.pop()

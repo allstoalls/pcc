@@ -301,8 +301,12 @@ def _source_digest(
     source_root: Path,
     scaffold_paths: Iterable[Path],
     actions: Sequence[CompileAction],
+    source_links=None,
 ) -> str:
     digest = hashlib.sha256()
+    if source_links is not None:
+        digest.update(json.dumps(list(source_links.items()), separators=(",", ":")).encode())
+        digest.update(b"\0")
     paths = set(scaffold_paths)
     paths.update(action.source for action in actions)
     for path in sorted(paths, key=lambda item: str(item)):
@@ -324,7 +328,6 @@ def build_plan(source_root: Path, *, source_links=None) -> GatePlan:
     source_root = source_root.resolve()
     meson_build = source_root / "build" / "pcc-package" / "meson-build"
     compile_commands = meson_build / "compile_commands.json"
-    build_ninja = meson_build / "build.ninja"
     entries = _read_json(compile_commands)
     if not isinstance(entries, list):
         raise GateError(f"compile_commands root is not an array: {compile_commands}")
@@ -350,7 +353,7 @@ def build_plan(source_root: Path, *, source_links=None) -> GatePlan:
 
     if source_links is None:
         target, link_outputs = module_link_inputs(meson_build, MODULE_NAME)
-        target_inputs = (meson_build / "meson-info" / "intro-targets.json",)
+        target_inputs = (meson_build / "meson-info" / "intro-targets.json", meson_build / "build.ninja")
     else:
         from scripts.numpy_meson_extensions import RULES
 
@@ -365,8 +368,9 @@ def build_plan(source_root: Path, *, source_links=None) -> GatePlan:
     name, version = _metadata_identity(source_root / "PKG-INFO")
     source_sha256 = _source_digest(
         source_root,
-        (source_root / "PKG-INFO", compile_commands, *target_inputs, build_ninja),
+        (source_root / "PKG-INFO", compile_commands, *target_inputs),
         actions,
+        source_links,
     )
     return GatePlan(
         source_root=source_root,
