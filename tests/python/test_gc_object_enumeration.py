@@ -17,6 +17,7 @@ import subprocess
 import pytest
 
 from tests.owned_c_execution import compile_owned_c_with_runtime
+from tests.python.gc_proof_witness import NATIVE_PROOF_UNAVAILABLE, run_witness
 
 
 C_PROGRAM = r"""
@@ -267,3 +268,76 @@ def test_tracked_object_walk_reports_exactly_flagged_live_objects(tmp_path, pcc_
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
                          env=dict(os.environ, PATH="/nonexistent"))
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, "1 1 0 1 1\n", "")
+
+
+INSERT_PROGRAM = r"""
+#include "py_runtime.h"
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t pcc_py_gc_managed_pointer_cap;
+extern int64_t pcc_py_gc_managed_pointer_count;
+extern PyObject **pcc_py_gc_managed_pointer_slots;
+extern int64_t pcc_gc_managed_pointer_index_contains(void *);
+extern int64_t pcc_gc_managed_pointer_index_insert(void *);
+extern int64_t pcc_gc_managed_pointer_rehash(int64_t);
+extern int64_t pcc_gc_managed_pointer_find_slot(void *, int64_t, void *);
+
+int main(void) {
+    py_gc_init();
+    py_gc_disable();
+    int32_t map=3;
+    PyObject *roots[3]={NULL,NULL,NULL};
+    pcc_gc_frame_enter(&map,roots);
+    int64_t before=pcc_py_gc_managed_pointer_count;
+    pcc_gc_store_root_take(&roots[0],py_tuple_new(4096));
+    if(!roots[0] || py_err_occurred() || pcc_py_gc_managed_pointer_count!=before+1) return 10;
+    pcc_gc_store_root_take(&roots[1],py_tuple_new(4096));
+    if(!roots[1] || py_err_occurred() || roots[0]==roots[1] || pcc_py_gc_managed_pointer_count!=before+2) return 11;
+    if(pcc_stop_the_world()!=0) return 12;
+    pcc_py_gc_minor_graph_lock();
+    int64_t cap=pcc_py_gc_managed_pointer_cap;
+    PyObject **table=pcc_py_gc_managed_pointer_slots;
+    int64_t slot=pcc_gc_managed_pointer_find_slot(table,cap,roots[0]);
+    if(slot<0 || slot>=cap || table[slot]!=roots[0]) return 13;
+    if(pcc_gc_managed_pointer_index_insert(roots[0])!=0 ||
+       pcc_gc_managed_pointer_index_insert(NULL)!=-1 ||
+       pcc_gc_managed_pointer_index_insert((void *)(uintptr_t)3)!=-1 ||
+       pcc_py_gc_managed_pointer_slots!=table || pcc_py_gc_managed_pointer_count!=before+2 ||
+       pcc_gc_managed_pointer_find_slot(table,cap,roots[0])!=slot) return 14;
+    if(cap<8 || cap>65536 || pcc_gc_managed_pointer_rehash(cap*2)!=0 ||
+       pcc_py_gc_managed_pointer_cap!=cap*2 || pcc_py_gc_managed_pointer_slots==table ||
+       pcc_py_gc_managed_pointer_count!=before+2 ||
+       !pcc_gc_managed_pointer_index_contains(roots[0]) ||
+       !pcc_gc_managed_pointer_index_contains(roots[1])) return 15;
+    pcc_py_gc_minor_graph_unlock();
+    if(pcc_resume_world()!=0) return 16;
+    pcc_gc_store_root_take(&roots[2],py_tuple_new(4096));
+    if(!roots[2] || py_err_occurred() || pcc_py_gc_managed_pointer_count!=before+3) return 17;
+    if(pcc_stop_the_world()!=0) return 18;
+    pcc_py_gc_minor_graph_lock();
+    for(int i=0;i<3;++i) {
+        int64_t found=pcc_gc_managed_pointer_find_slot(pcc_py_gc_managed_pointer_slots,
+                      pcc_py_gc_managed_pointer_cap,roots[i]);
+        if(found<0 || found>=pcc_py_gc_managed_pointer_cap ||
+           pcc_py_gc_managed_pointer_slots[found]!=roots[i]) return 19;
+    }
+    if(pcc_gc_managed_pointer_index_insert(roots[2])!=0 || pcc_py_gc_managed_pointer_count!=before+3) return 20;
+    pcc_py_gc_minor_graph_unlock();
+    if(pcc_resume_world()!=0) return 21;
+    for(int i=0;i<3;++i) pcc_gc_store_root(&roots[i],NULL);
+    pcc_gc_frame_leave(roots);
+    printf("managed insert %lld %lld\n", (long long)cap, (long long)(before+3));
+    return 42;
+}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
+def test_actual_managed_pointer_insert_and_duplicate_after_growth(tmp_path,pcc_runtime_archive):
+    result=run_witness(tmp_path,"managed-insert",INSERT_PROGRAM,pcc_runtime_archive)
+    fields=result.split()
+    assert fields[:2]==[b"managed",b"insert"] and len(fields)==4
+    assert int(fields[2])>=8 and int(fields[3])>=3
+    print(result.decode().strip())
