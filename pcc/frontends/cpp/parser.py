@@ -234,9 +234,12 @@ class CppParser:
 
     def parse(self, text, filename=""):
         from pcc.backend.self_backend_target_match import is_aarch64_linux_triple
-        from pcc.frontends.cpp.driver import CPP20_MARK
+        from pcc.frontends.cpp.driver import CPP20_MARK, CPP23_MARK
         self.scope = Scope()
-        self.cpp20 = self.scope.cpp20 = text.startswith(CPP20_MARK)
+        marker = CPP23_MARK if text.startswith(CPP23_MARK) else CPP20_MARK
+        self.cpp20 = self.scope.cpp20 = text.startswith(marker)
+        if self.cpp20:
+            text = text[len(marker):]
         self.scope.empty_byte = is_aarch64_linux_triple(self.types.target_triple)
         self.has_class_result_plans = False
         # The class temporaries of the statement being read, and the statements
@@ -344,7 +347,7 @@ class CppParser:
         self.position_used = False
         self.condition_end = None  # The token that ends the declaration of a condition.
         self.language_linkage = None
-        tokens = without_hints(self._tokenize(text[len(CPP20_MARK):] if self.cpp20 else text, filename))
+        tokens = without_hints(self._tokenize(text, filename))
         self.projection_names = {token.value for token in tokens if token.kind == "ID"}
         if "__pcc_cpp_assert_fail" in self.projection_names:
             # The assertion projection calls the target C runtime, not a

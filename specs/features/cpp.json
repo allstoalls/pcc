@@ -92,6 +92,11 @@
   },
   "chapters": [
     {
+      "id": "cpp23.string.contains",
+      "title": "C++23 [cpp.predefined], [version.syn], [string.view.ops] and [string.ops]",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4950.pdf"
+    },
+    {
       "id": "class.mfct",
       "title": "12.2.1 Member functions",
       "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf#page=259"
@@ -528,6 +533,45 @@
     }
   ],
   "features": [
+    {
+      "id": "cpp.dialect.cxx23",
+      "title": "C++23 mode and string containment",
+      "chapter_ids": [
+        "cpp23.string.contains"
+      ],
+      "scope": "Select -std=c++23 with __cplusplus equal to 202302L, preserve a distinct preprocessed cache identity, retain the C++20 parser rules and expose the string and string_view contains overloads for characters, views and C strings. The remaining C++23 language and library are outside this entry.",
+      "tests": [
+        "tests/cpp/test_cpp23_dialect.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a25815394a7a6ab38f478136240eda1102ffaa09dd3184ccdaae9038148d5aab",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/driver.py",
+            "sha256": "b433d2ee444395977491c8cb50215c55d28bdfea695a6fa6e914287efc0b2508"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "a2a9cb5fdb7f1c09a4d4d56b38ee91cc33547eef440652a8e73c040e790246f8"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_string_view.h",
+            "sha256": "81c64c30de8e3c7d7ca1a70fb12021e83b3ccd55976a06362547e3ab6865d8ab"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_string.h",
+            "sha256": "6589efb22a1c4ba003b73beee70955be4bdaac0d04d7655800b12ae4969a7d94"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/version",
+            "sha256": "13c35751f947a958bb89e05dbcf1fa60867c5889bd10f858761f9b80c48309ae"
+          }
+        ]
+      }
+    },
     {
       "id": "cpp.member-functions.pointer-receiver",
       "title": "Non-inline non-static member functions through pointer receivers",

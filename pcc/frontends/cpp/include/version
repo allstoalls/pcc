@@ -9,6 +9,9 @@
 #define __cpp_lib_optional 201606L
 #define __cpp_lib_string_view 201606L
 #define __cpp_lib_void_t 201411L
+#if __cplusplus >= 202302L
+#define __cpp_lib_string_contains 202011L
+#endif
 #if __cplusplus >= 202002L
 #define __cpp_lib_integer_comparison_functions 202002L
 #define __cpp_lib_remove_cvref 201711L

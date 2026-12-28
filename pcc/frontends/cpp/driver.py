@@ -5,9 +5,14 @@ external C++ tool. Unsupported language and library features remain diagnostics.
 """
 
 
-# The first line of a preprocessed C++20 unit. It tells the parser the language, and
-# every cache that is keyed by the text keeps the two languages apart.
+# Keep the selected mode in the text consumed by both parser and caches.
 CPP20_MARK = "#pragma pcc c++20\n"
+CPP23_MARK = "#pragma pcc c++23\n"
+_DIALECTS = {
+    "-std=c++17": ("201703L", ""),
+    "-std=c++20": ("202002L", CPP20_MARK),
+    "-std=c++23": ("202302L", CPP23_MARK),
+}
 
 
 def is_cpp_path(path):
@@ -46,11 +51,11 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     values = list(cpp_args or ())
     standards = [argument for argument in values if argument.startswith("-std=") or argument == "-ansi"]
     for argument in standards:
-        if argument not in ("-std=c++17", "-std=c++20"):
-            raise ValueError("owned C++ frontend requires -std=c++17 or -std=c++20: " + argument)
-    cpp20 = bool(standards) and standards[-1] == "-std=c++20"
+        if argument not in _DIALECTS:
+            raise ValueError("owned C++ frontend requires -std=c++17, -std=c++20 or -std=c++23: " + argument)
+    version, marker = _DIALECTS[standards[-1] if standards else "-std=c++17"]
     arguments = ["-U__STDC__",
-                 "-U__STDC_VERSION__", "-D__cplusplus=" + ("202002L" if cpp20 else "201703L"),
+                 "-U__STDC_VERSION__", "-D__cplusplus=" + version,
                  # [cpp.predefined]: malloc of each target aligns to 16 bytes.
                  "-D__STDCPP_DEFAULT_NEW_ALIGNMENT__=16" + ("ULL" if is_x86_64_windows_triple(target) else "UL")]
     # C++ headers select GNU extension spellings for attributes, builtins
@@ -85,4 +90,4 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
                       cpp_args=arguments, target_triple=target_triple, language="c++17",
                       line_markers=line_markers, source_name=source_name, default_system_dirs=defaults,
                       dependencies=dependencies)
-    return CPP20_MARK + text if cpp20 else text
+    return marker + text

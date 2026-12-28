@@ -1,4 +1,4 @@
-// C++17 [string.view], with starts_with and ends_with of C++20.
+// C++17 [string.view], with C++20 prefix and suffix tests and C++23 contains.
 #ifndef _PCC_CXX_STRING_VIEW_CLASS
 #define _PCC_CXX_STRING_VIEW_CLASS
 
@@ -11,6 +11,9 @@
 #include <type_traits>
 #if __cplusplus >= 202002L
 #include <compare>
+#endif
+#if __cplusplus >= 202302L
+#define __cpp_lib_string_contains 202011L
 #endif
 
 namespace std {
