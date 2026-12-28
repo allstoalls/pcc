@@ -97,6 +97,49 @@ def test_native_identity_model_retains_path_resolution(tmp_path, monkeypatch, ki
     assert cli_bootstrap._native_bootstrap_executable() == expected
 
 
+def test_windows_python_alias_restarts_the_launched_compiler(tmp_path, monkeypatch):
+    bindir = tmp_path / "Installed Tools"
+    bindir.mkdir()
+    launcher = bindir / "Python3.EXE"
+    launcher.write_bytes(b"MZ")
+    # A same-named command in cwd must never displace the current image.
+    (tmp_path / "python3").write_bytes(b"#!/bin/sh\n")
+    monkeypatch.chdir(tmp_path)
+    runtime = SimpleNamespace(implementation=SimpleNamespace(name="pcc"), platform="win32",
+                              argv=["python3"], executable=str(launcher))
+    monkeypatch.setattr(cli_bootstrap, "sys", runtime)
+    calls = []
+    monkeypatch.setattr(cli_bootstrap, "_become_program", lambda argv: calls.append(argv) or 7)
+    args = ["-m", "pip", "install", "a package"]
+    for spelling in ("python3", "PYTHON3.exe", "Installed Tools/python3", str(launcher)):
+        runtime.argv[0] = spelling
+        assert cli_bootstrap._restart_with_locked_environment_defaults(args, ["limit"]) == 7
+        assert calls.pop() == [str(launcher), *args]
+        assert cli_bootstrap._restart_with_locked_environment_defaults(args, []) is None
+        assert not calls
+
+
+@pytest.mark.parametrize("owner, platform, argv0, image", [
+    ("cpython", "win32", "python3", "python3.exe"),
+    ("pcc", "win32", "python3", "python.exe"),
+    ("pcc", "win32", "elsewhere/python3.exe", "python3.exe"),
+    ("pcc", "win32", "python3.py", "python3.py"),
+    ("pcc", "win32", "python3.pyw", "python3.pyw"),
+    ("pcc", "win32", "python3.cmd", "python3.cmd"),
+    ("pcc", "win32", "python3.exe.exe", "python3.exe.exe"),
+    ("pcc", "linux", "python3", "python3.exe"),
+    ("pcc", "linux", "python3", "python3"),
+])
+def test_python_alias_rejects_a_different_owner_path_or_script(tmp_path, monkeypatch, owner, platform, argv0, image):
+    launcher = tmp_path / image
+    launcher.write_bytes(b"#!/bin/sh\n" if image == "python3" else b"MZ")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli_bootstrap, "sys", SimpleNamespace(
+        implementation=SimpleNamespace(name=owner), platform=platform, argv=[argv0], executable=str(launcher),
+    ))
+    assert cli_bootstrap._native_bootstrap_executable() == ""
+
+
 @pytest.mark.parametrize("entry", ["console", "module"])
 def test_public_host_entry_rejects_owned_meson_before_child_process(tmp_path, entry):
     assert sys.implementation.name == "cpython"

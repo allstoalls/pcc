@@ -321,6 +321,14 @@ def pcc_dir_has_source_files(path: str) -> bool:
     )
 
 
+def native_executable(runtime) -> str:
+    """The running PCC image as launched, before following any installer link."""
+    if runtime.implementation.name != "pcc":
+        return ""
+    launched = str(getattr(runtime, "executable", "") or "")
+    return launched if launched and os.path.isfile(launched) else ""
+
+
 def native_executable_paths() -> list[str]:
     """The files this native compiler was started from; empty on CPython.
 
@@ -328,10 +336,8 @@ def native_executable_paths() -> list[str]:
     beside the real file, so report the started path and then its target.
     """
     paths: list[str] = []
-    if sys.implementation.name != "pcc":
-        return paths
-    launched = str(sys.executable or "")
-    if launched and os.path.isfile(launched):
+    launched = native_executable(sys)
+    if launched:
         bootstrap_append_unique_path(paths, launched)
         bootstrap_append_unique_path(paths, os.path.realpath(launched))
     return paths
@@ -465,6 +471,7 @@ __all__ = [
     "pcc_dir_has_source_files",
     "pcc_source_root_for_host_subprocess",
     "host_python_command",
+    "native_executable",
     "native_executable_paths",
     "resolve_pcc_dir_from_environment",
     "resolve_runtime_paths",

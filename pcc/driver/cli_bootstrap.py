@@ -7,7 +7,7 @@ from pcc.driver.cli_shared_paths import (
     _iter_py_sources_under,
     run_cache_identity,
 )
-from pcc.driver.paths import resolve_pcc_dir_from_environment
+from pcc.driver.paths import native_executable, resolve_pcc_dir_from_environment
 from pcc.driver.python_program import (
     _PYTHON_ARGV0_MARKER,
     become as _become_program,
@@ -141,22 +141,49 @@ def _end_compiler_workers() -> None:
             workers.close_server()
 
 
+def _native_python_launcher(argv0: str) -> str:
+    """Keep the current native python alias, never a replacement from PATH or cwd."""
+    launched = native_executable(sys)
+    if not launched or not os.path.isabs(launched):
+        return ""
+    if os.path.dirname(argv0):
+        expected = os.path.abspath(launched)
+        argv0 = os.path.abspath(argv0)
+    else:
+        expected = os.path.basename(launched)
+    if getattr(sys, "platform", "") == "win32":
+        # The native process resolver adds .exe to a suffixless command.
+        # Preserve the original spelling in the path the caller executes.
+        expected = expected.replace("\\", "/").lower()
+        argv0 = argv0.replace("\\", "/").lower()
+        if expected.endswith(".exe"):
+            expected = expected[:-4]
+            if argv0.endswith(".exe"):
+                argv0 = argv0[:-4]
+    if argv0 != expected:
+        return ""
+    name = os.path.basename(argv0)
+    if name not in ("python", "python3") and not (name.startswith("python3.") and name[8:].isdigit()):
+        return ""
+    try:
+        with open(launched, "rb") as stream:
+            if stream.read(2) == b"#!":
+                return ""
+    except OSError:
+        return ""
+    return launched
+
+
 def _native_bootstrap_executable() -> str:
     # Recognize this native runtime, not an explicitly selected compiler.
     # Installed CPython console scripts are also named ``pcc``; a filename
     # or PATH match alone does not establish the current execution owner.
     if sys.implementation.name != "pcc":
         return ""
-    argv0 = str(sys.argv[0] if len(sys.argv) > 0 else "" or "").strip()
+    argv0 = str(sys.argv[0] if len(sys.argv) > 0 else "")
     base = os.path.basename(argv0).lower()
     if base.startswith("python"):
-        # Only the running PCC image may act as python3. A same-named
-        # interpreter found beside the user's program is not a compiler.
-        launched = str(getattr(sys, "executable", "") or "")
-        if (os.path.basename(launched).lower() == base and not base.endswith(".py")
-                and os.path.isabs(launched) and os.path.isfile(launched)):
-            return launched
-        return ""
+        return _native_python_launcher(argv0)
     if not argv0 or not base.startswith("pcc") or argv0.endswith(".py"):
         return ""
     if os.path.isfile(argv0):
