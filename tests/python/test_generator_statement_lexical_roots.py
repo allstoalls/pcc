@@ -131,7 +131,9 @@ def _emit(source, *, diagnostic=False):
 
 
 def _frame_sizes(text):
-    return [int(value) for value in re.findall(r'\bcall [^\n]*@py_gen_(?:inline_)?frame_new\(i64 (\d+)\)', text)]
+    # py_gen_make has the number of cells in the top bits of the frame's shape.
+    return [int(cells) if cells else int(shape) >> 40 for cells, shape in re.findall(
+        r'\bcall [^\n]*@py_gen_(?:(?:inline_)?frame_new\(i64 (\d+)\)|make\(ptr [^,]+, i64 (\d+),)', text)]
 
 
 def test_diagnostic_statement_policy_reduces_actual_heap_frame():

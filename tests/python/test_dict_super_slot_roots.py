@@ -95,7 +95,6 @@ class DictMemory(Memory):
             # (test_dict_pairs_match_cpython).
             "_dict_store_pair": lambda *_: 0,
             "py_iter_adapter_kind": lambda _: -1,
-            "py_obj_iter_next": self.ns["py_obj_next"],
             "pcc_list_lock": lambda _: None, "pcc_list_unlock": lambda _: None,
             "pcc_gc_share_run": self.share_run,
             "pcc_platform_abort": lambda: (_ for _ in ()).throw(AssertionError("lease invariant")),

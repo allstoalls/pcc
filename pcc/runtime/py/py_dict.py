@@ -164,7 +164,6 @@ py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
 pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
 py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_iter_adapter_kind = extern("py_iter_adapter_kind", (c_ptr,), c_int64)
 pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
@@ -1965,28 +1964,18 @@ def py_dict_fromkeys(iterable, value):
         return null()
     done: int = 0
     while done == 0:
-        k = py_obj_next(it)
+        k = py_obj_iter_next(it)
         if ptr_is_null(k) != 0:
             if py_err_occurred() != 0:
                 cur = py_current_exception()
                 stop = py_exc_builtin_class(8)  # PY_EXC_STOPITERATION
                 if py_exc_matches(cur, stop) != 0:
                     py_clear_exception()
-                    done = 1
                 else:
                     py_decref(it)
                     py_decref(d)
                     return null()
-            else:
-                py_runtime_error_if_unset(
-                    cstr("py_obj_next"),
-                    cstr(
-                        "dict.fromkeys iterator returned NULL without an exception"
-                    ),
-                )
-                py_decref(it)
-                py_decref(d)
-                return null()
+            done = 1
         else:
             py_dict_set(d, k, value)
             if py_err_occurred() != 0:

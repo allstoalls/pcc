@@ -216,7 +216,7 @@ py_obj_sorted_slots = extern(
     "py_obj_sorted_slots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_tuple_from_list = extern("py_tuple_from_list", (c_ptr,), c_ptr)
 py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 py_tuple_iter_new = extern("py_tuple_iter_new", (c_ptr,), c_ptr)
@@ -3094,7 +3094,7 @@ def _tuple_new_collect(slots, tokens) -> int:
         return _special_error(cstr("tuple accumulation allocation failed"))
     while True:
         store_ptr(slots, _TUPLE_NEW_ITEM * C_POINTER_SIZE,
-            py_obj_next(load_ptr(slots, _TUPLE_NEW_ITERATOR * C_POINTER_SIZE)))
+            py_obj_iter_next(load_ptr(slots, _TUPLE_NEW_ITERATOR * C_POINTER_SIZE)))
         if _special_adopt(slots, tokens, _TUPLE_NEW_ITEM) != 0:
             return -1
         if ptr_is_null(load_ptr(slots, _TUPLE_NEW_ITEM * C_POINTER_SIZE)) != 0:

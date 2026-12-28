@@ -104,7 +104,7 @@ py_str_hash          = extern("py_str_hash",          (c_ptr,),                 
 py_obj_eq            = extern("py_obj_eq",            (c_ptr, c_ptr),               c_int32)
 py_err_occurred      = extern("py_err_occurred",      (),                           c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -915,17 +915,16 @@ def _set_predicate_iterable(a, b, superset: int) -> int:
             ok = 0
     result: int = 0
     while ok != 0:
-        item = py_obj_next(_set_predicate_load(slots, 2))
+        item = py_obj_iter_next(_set_predicate_load(slots, 2))
         if ptr_is_null(item) != 0:
             if py_err_occurred() != 0:
-                if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
-                    py_clear_exception()
-                    if superset != 0:
-                        result = 1
-                    elif py_set_len(_set_predicate_load(slots, 3)) == py_set_len(_set_predicate_load(slots, 0)):
-                        result = 1
-            else:
-                py_raise_owned(py_exc_new(7, cstr("set predicate iterator returned NULL without an exception")))
+                if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) == 0:
+                    break
+                py_clear_exception()
+            if superset != 0:
+                result = 1
+            elif py_set_len(_set_predicate_load(slots, 3)) == py_set_len(_set_predicate_load(slots, 0)):
+                result = 1
             break
         ok = _set_predicate_hold(slots, 4, item)
         if ok != 0:
@@ -1615,13 +1614,11 @@ def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: i
             if _set_call_copy_finish(item_plan, token) == 0:
                 break
         else:
-            store_ptr(slots, 56, py_obj_next(_set_call_load(slots, 6)))
+            store_ptr(slots, 56, py_obj_iter_next(_set_call_load(slots, 6)))
             if ptr_is_null(load_ptr(slots, 56)) != 0:
                 if py_err_occurred() != 0:
                     if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
                         py_clear_exception()
-                else:
-                    _set_call_error(7, cstr("set iterator returned NULL without an exception"))
                 break
             if _set_call_lease(slots, tokens, 7) == 0:
                 break

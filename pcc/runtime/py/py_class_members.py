@@ -205,7 +205,7 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_fromkeys = extern("py_dict_fromkeys", (c_ptr, c_ptr), c_ptr)
 py_obj_issubclass_real = extern("py_obj_issubclass_real", (c_ptr, c_ptr), c_int64)
@@ -3202,12 +3202,14 @@ def _dict_fromkeys_fill(target, source, value) -> int:
         return -1
     status: int = 1
     while status == 1:
-        key = py_obj_next(iterator)
+        key = py_obj_iter_next(iterator)
         if ptr_is_null(key) != 0:
-            status = -1
-            if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
-                py_clear_exception()
-                status = 0
+            status = 0
+            if py_err_occurred() != 0:
+                if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) != 0:
+                    py_clear_exception()
+                else:
+                    status = -1
         else:
             py_obj_setitem(target, key, value)
             py_decref(key)

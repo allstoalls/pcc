@@ -486,8 +486,13 @@ def test_callable_roles_in_actual_threaded_ir(tmp_path, monkeypatch, case):
     target_name = 'user_factory_Gate_choose' if case == 'factory' else 'user_' + case + '_target'
     target = re.search(r'^define[^\n]*@' + target_name + r'\([^\n]*\)[^\n]*\{\n(.*?)^\}', text, re.M | re.S)
     assert target is not None, (case, target_name)
-    has_source = bool(re.search(r'atomicrmw or[^\n]*i32 33554432', target.group(1)))
-    has_parking = bool(re.search(r'call[^\n]*@py_gen_set_may_park\(', target.group(1)))
+    # py_gen_make gives a new generator the flags of its header, any other
+    # factory sets them after it has made the object.
+    made = [int(value) for value in re.findall(r'call[^\n]*@py_gen_make\([^\n]*, i64 (\d+)\)', target.group(1))]
+    has_source = bool(re.search(r'atomicrmw or[^\n]*i32 33554432', target.group(1))) or any(
+        value & 33554432 for value in made)
+    has_parking = bool(re.search(r'call[^\n]*@py_gen_set_may_park\(', target.group(1))) or any(
+        value & 1048576 for value in made)
     assert has_source == source, (case, 'SOURCE', has_source, source)
     assert has_parking == parking, (case, 'MAY_PARK', has_parking, parking)
     (tmp_path / (case + '.o')).write_bytes(emit_owned_object(text, 'arm64-apple-darwin'))

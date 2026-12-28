@@ -134,7 +134,7 @@ class Memory:
             "py_clear_exception": self.clear_error,
             "py_dict_len": lambda obj: len(obj.value),
             "py_set_new": self.new_set, "py_obj_iter": self.iterate,
-            "py_obj_next": self.next, "py_obj_hash": self.hash,
+            "py_obj_iter_next": self.next, "py_obj_hash": self.hash,
             "py_obj_eq": self.equal, "pcc_gc_backend": lambda: 0,
             "_alloc_entries": lambda _capacity: Block(),
             "_maybe_grow": lambda owner: None,

@@ -67,7 +67,8 @@ def test_inline_factory_is_default_and_legacy_bulk_control_wins(tmp_path, monkey
         compile_python(str(source), str(output), backend="self",
                        ir_scaffold_mode="on", emit_llvm_only=True)
         calls = [line for line in output.read_text().splitlines() if "call " in line]
-        assert any("@py_gen_inline_frame_new(" in line for line in calls) == expected
+        assert any("@py_gen_make(" in line for line in calls) == expected
+        assert not any("@py_gen_inline_frame_new(" in line for line in calls)
         emitted[enabled, legacy] = output.read_text()
     assert emitted[None, "0"] == emitted["1", "0"]
 

@@ -1667,6 +1667,7 @@ def _runtime_signatures_part_36():
     "py_range_stepping": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_range_bound_i64": (_I64, [_PYOBJ], False),
     "py_range_check_step": (_I64, [_I64], False),
+    "py_gen_make": (_PYOBJ, [_PTR, _I64, _PTR, _PTR, _I64], False),
     }
 
 

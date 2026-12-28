@@ -77,6 +77,7 @@ py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
 pcc_refcount_decref = extern("pcc_refcount_decref", (c_ptr,), c_int64)
 pcc_gc_alloc         = extern("pcc_gc_alloc",         (c_int64, c_int32, c_int32), c_ptr)
+pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr), c_ptr)
 
 
@@ -169,7 +170,10 @@ def py_gen_frame_move(frame, index: int, slot, owned: int) -> None:
         old = load_ptr(cell, 0)
         store_ptr(cell, 0, value)
         store_ptr(slot, 0, null())
-        if ptr_eq(old, value) == 0 or ptr_is_null(old) != 0:
+        if ptr_is_null(old) != 0:
+            # The resumption took what the cell had.
+            return
+        if ptr_eq(old, value) == 0:
             pcc_gc_release_known(old)
         else:
             # The cell already named this object with its own reference:
@@ -507,6 +511,47 @@ def py_gen_frame_save(frame, slot_addresses, slot_count: int) -> int:
     return 1
 
 
+@c_abi_export("py_gen_make")
+def py_gen_make(arguments, shape: int, resume, descriptor, flags: int):
+    """A NEW generator of a function whose parameters are all objects.
+
+    ``shape`` has three numbers: in bits 0 to 19 how many ``arguments`` there
+    are, which fill the first cells of the frame, in bits 20 to 39 the cell
+    before which the others have None, an unbound local, and above that the
+    number of cells. The last ones are operands, which are NULL while they have
+    no value. The caller keeps the arguments: each cell gets an owner of its
+    own. Nobody else has the new object yet. pcc/proof/frame_cells.py.
+    """
+    given: int = shape & 0xFFFFF
+    bound: int = (shape >> 20) & 0xFFFFF
+    count: int = shape >> 40
+    gen = pcc_gc_alloc(PYINLINEGENOBJECT_ITEMS_OFFSET + count * C_POINTER_SIZE, PY_TYPE_GEN, PY_FLAG_GEN_INLINE_FRAME | flags)
+    if ptr_is_null(gen) != 0:
+        if ptr_is_null(py_current_exception()) != 0:
+            py_raise_owned(py_exc_new(19, cstr("generator allocation failed")))
+        return null()
+    none = global_load_ptr("py_None")
+    store_ptr(gen, 16, resume)
+    store_ptr(gen, 24, null())
+    store_i64(gen, 32, 0)
+    store_i64(gen, 40, 0)
+    store_ptr(gen, 48, none)
+    store_ptr(gen, PYGENOBJECT_CODE_OFFSET, descriptor)
+    store_i64(gen, PYINLINEGENOBJECT_LENGTH_OFFSET, 0)
+    cells = ptr_add(gen, PYINLINEGENOBJECT_ITEMS_OFFSET)
+    pcc_gc_share_run(arguments, given, 1, cells)
+    index: int = given
+    while index < bound:
+        store_ptr(cells, index * C_POINTER_SIZE, none)
+        index = index + 1
+    while index < count:
+        store_ptr(cells, index * C_POINTER_SIZE, null())
+        index = index + 1
+    store_i64(gen, PYINLINEGENOBJECT_LENGTH_OFFSET, count)
+    py_gc_track(gen)
+    return gen
+
+
 @c_abi_export("py_gen_from_inline_frame")
 def py_gen_from_inline_frame(resume, frame):
     """Finish the compiler's private inline-frame construction, never arbitrary data."""
@@ -720,8 +765,8 @@ def _set_send_value(gen, value) -> None:
 
 @c_abi_export("py_gen_state")
 def py_gen_state(gen) -> int:
-    gen = _checked_gen(gen)
-    if ptr_is_null(gen):
+    if ptr_is_null(gen) != 0 or is_tagged_int(gen) != 0 or load_i32(gen, 8) != PY_TYPE_GEN:
+        _refuse_non_gen()
         return -1
     state: int = load_i64(gen, 32)
     # A suspended coroutine may temporarily own raw throw arguments in its
@@ -757,8 +802,8 @@ def py_gen_delegate(gen):
 
 @c_abi_export("py_gen_set_state")
 def py_gen_set_state(gen, state: int) -> None:
-    gen = _checked_gen(gen)
-    if ptr_is_null(gen):
+    if ptr_is_null(gen) != 0 or is_tagged_int(gen) != 0 or load_i32(gen, 8) != PY_TYPE_GEN:
+        _refuse_non_gen()
         return
     store_i64(gen, 32, state)
 
@@ -819,10 +864,16 @@ _DIRECT_BYTES = 16
 # (py_gen_unwind); its cleanup may suspend, and its end is always GeneratorExit
 # or the error the cleanup raised, never a value.
 #
+# Bit 3 accompanies the running bit during a step of a loop (py_gen_iter_next),
+# which only asks whether there is another item. The end of the body then
+# raises nothing. The step that set the bit clears it with the running bit, and
+# only the body it runs reads it.
+#
 # A generator whose body waits in a virtual thread keeps the running bit. The
 # function that steps it waits with it and resumes it later (py_gen_step), and
 # to everyone else it is executing, as it would be while an OS thread waits.
 _GEN_UNWINDING: i64 = 4
+_GEN_ENDS_QUIETLY: i64 = 8
 
 
 def _gen_waits(gen) -> int:
@@ -860,6 +911,8 @@ def py_gen_finish(gen, value):
         # Its owner is being cancelled: as with close(), a body that caught
         # GeneratorExit and returned does not stop the unwinding.
         py_raise_owned(py_exc_new(55, null()))
+        return null()
+    if (before & _GEN_ENDS_QUIETLY) != 0:
         return null()
     request = _direct_request_for(gen)
     if ptr_is_null(request) == 0:
@@ -1021,8 +1074,9 @@ def _gen_enter(gen) -> int:
 
 
 def _gen_leave(gen) -> None:
-    """Clear the running bit _gen_enter set; the other bits stay."""
-    atomic_rmw_i64("and", gen, 40, -3, "release")
+    """Clear the running bit _gen_enter set, and that of a quiet end; the
+    other bits stay."""
+    atomic_rmw_i64("and", gen, 40, -11, "release")
 
 
 @c_abi_export("py_gen_next")
@@ -1043,6 +1097,21 @@ def py_gen_next(gen):
         request = _direct_request_for(gen)
         if ptr_is_null(request) != 0 or load_i64(request, _DIRECT_DELIVERED) == 0:
             py_runtime_error_if_unset(cstr("py_gen_next"), cstr("generator resume returned NULL without StopIteration or an exception"))
+    return result
+
+
+@c_abi_export("py_gen_iter_next")
+def py_gen_iter_next(gen):
+    """py_gen_next for a loop: the end of the body gives NULL without an
+    exception, and its value is dropped. No StopIteration is made that the
+    loop would only take away again."""
+    if i64(atomic_cas_i64(gen, 40, 0, _GEN_ENDS_QUIETLY | 2, "acquire", "relaxed")) != 0:
+        return py_gen_next(gen)
+    result = _gen_resume(gen, null())
+    if ptr_is_null(result) == 0 and _gen_waits(gen) != 0:
+        _gen_refuse_wait(gen)
+        return null()
+    _gen_leave(gen)
     return result
 
 
@@ -1467,9 +1536,8 @@ def py_gen_close_preserving_exception(gen) -> int:
 
 @c_abi_export("py_gen_take_send")
 def py_gen_take_send(gen):
-    gen = _checked_gen(gen)
-    if ptr_is_null(gen):
-        return null()
+    if ptr_is_null(gen) != 0 or is_tagged_int(gen) != 0 or load_i32(gen, 8) != PY_TYPE_GEN:
+        return _refuse_non_gen()
     none = global_load_ptr("py_None")
     value = pcc_gc_load_ptr(gen, ptr_add(gen, 48))
     if ptr_eq(value, none) != 0:

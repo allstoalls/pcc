@@ -335,6 +335,173 @@ def _inline_generator_frames(host) -> bool:
     )
 
 
+_SOURCE_GENERATOR = 33554432  # PY_FLAG_GEN_SOURCE
+_MAY_PARK = 1048576
+
+
+def _generator_role_flags(host, fd) -> int:
+    """What the header of a new generator of ``fd`` says besides its frame.
+
+    Source generators preserve their parking effect marker, but a
+    virtual-thread call must return them as data instead of delegating.
+    Explicit continuation factories keep their established protocol.
+    """
+    flags = 0
+    if funcdef_has_source_yield(fd) and not host._funcdef_is_continuation_factory(fd):
+        flags |= _SOURCE_GENERATOR
+    if (id(fd) in getattr(host, "_vthread_may_park_func_ids", set())
+            or id(fd) in getattr(host, "_vthread_may_park_method_ids", set())):
+        flags |= _MAY_PARK
+    return flags
+
+
+def _arguments_fill_the_frame(host, fn, parameters, frame_names, boxed) -> bool:
+    """Whether the arguments of ``fn`` are objects that are the first cells of
+    its generator's frame as they are, so that py_gen_make can put them there."""
+    if not _inline_generator_frames(host) or host._generator_frame_helper("set").name != "py_gen_frame_set":
+        return False
+    names = [parameter.name for parameter in parameters]
+    if TCP_ARGUMENTS[0] in frame_names or names != frame_names[:len(names)] or len(fn.args) != len(names):
+        return False
+    if len(frame_names) >= 1 << 20:
+        return False
+    for argument, parameter in zip(fn.args, parameters):
+        if not isinstance(argument.type, ir.PointerType) or isinstance(parameter.annotation, RawPointerType):
+            return False
+        if parameter.name in boxed:
+            return False
+    return True
+
+
+def _emit_generator_from_frame(
+    host, fd, fn, runtime_args, argument_roots, argument_slots, frame_names, source_frame_count,
+    boxed_param_names, resume_fn, descriptor, role_flags,
+) -> None:
+    """Make the generator in steps: its frame, each argument as the object that
+    the frame holds, and then the object with its code."""
+    bulk_frame_init = str(
+        os.environ.get("PCC_DISABLE_BULK_GENERATOR_FRAME_INIT", "0") or "0"
+    ).strip().lower() not in ("1", "true", "yes", "on")
+    if TCP_ARGUMENTS[0] in frame_names:
+        frame = host.builder.call(
+            host.runtime["py_gen_inline_frame_new_sized"],
+            [ir.Constant(_I64, len(frame_names)), ir.Constant(_I64, len(TCP_FIELDS))],
+            name=host._fresh("gen.frame"),
+        )
+    elif bulk_frame_init:
+        frame = host.builder.call(
+            host.runtime["py_gen_inline_frame_new" if _inline_generator_frames(host) else "py_gen_frame_new"],
+            [ir.Constant(_I64, len(frame_names))],
+            name=host._fresh("gen.frame"),
+        )
+    else:
+        frame = host.builder.call(
+            host.runtime["py_list_new"],
+            [ir.Constant(_I64, 0)],
+            name=host._fresh("gen.frame"),
+        )
+    # The private frame is an owned construction temporary until gen_new
+    # retains it. Root and pin only this construction lease.
+    frame_slot = host._alloca_in_entry(_CSTR, name=host._fresh("gen.wrapper.frame"), init_null=True)
+    host.builder.call(host.runtime["pcc_gc_store_root_take"], [frame_slot, frame])
+    host._emit_current_gc_frame_enter_lifo(host._gc_one_slot_frame_map(), frame_slot)
+    arg_by_name = {
+        ast_arg.name: (ir_arg, ast_arg)
+        for ir_arg, ast_arg in zip(fn.args, runtime_args)
+    }
+    none_gv = declare_runtime_global(host.module, "py_None")
+    none_obj = host.builder.load(none_gv, name=host._fresh("gen.none"))
+    empties_operands = bulk_frame_init and host._generator_frame_helper("set").name == "py_gen_frame_set"
+    if empties_operands and len(frame_names) > source_frame_count:
+        host.builder.call(
+            host.runtime["py_gen_frame_empty_from"],
+            [frame, ir.Constant(_I64, source_frame_count)],
+        )
+    for frame_index, name in enumerate(frame_names):
+        arg_entry = arg_by_name.get(name)
+        cell = None
+        if arg_entry is None:
+            if frame_index >= source_frame_count:
+                # An unpublished call result is NULL, not the Python None
+                # object. The slot-call ABI requires an actually empty
+                # destination on first entry and after suspension.
+                if empties_operands:
+                    continue
+                obj = ir.Constant(_CSTR, None)
+            elif bulk_frame_init:
+                continue
+            else:
+                obj = none_obj
+        else:
+            ir_arg, ast_arg = arg_entry
+            if name in argument_slots:
+                ir_arg = host.builder.load(
+                    argument_slots[name], name=host._fresh("gen.argument.current")
+                )
+            obj = marshal.marshal_to_object(
+                host.builder,
+                host.module,
+                host.runtime,
+                ir_arg,
+                ast_arg.annotation or DynType(name="dyn"),
+            )
+            if name in boxed_param_names:
+                cell = host.builder.call(
+                    host.runtime["py_list_new"],
+                    [ir.Constant(_I64, 0)],
+                    name=host._fresh(f"{name}.cell"),
+                )
+                host.builder.call(host.runtime["py_list_append"], [cell, obj])
+                obj = cell
+        if bulk_frame_init:
+            host.builder.call(
+                host._generator_frame_helper("set"),
+                [frame, ir.Constant(_I64, frame_index), obj],
+            )
+        else:
+            host.builder.call(host.runtime["py_list_append"], [frame, obj])
+        if cell is not None:
+            host._gc_release(cell)
+
+    resume_ptr = host.builder.bitcast(
+        resume_fn,
+        _CSTR,
+        name=host._fresh(f"{fd.name}.resume.ptr"),
+    )
+    gen = host.builder.call(
+        host.runtime["py_gen_from_inline_frame" if _inline_generator_frames(host) else "py_gen_new"],
+        [resume_ptr, frame],
+        name=host._fresh(f"{fd.name}.gen"),
+    )
+    host.builder.call(host.runtime["py_gen_set_code"], [gen, descriptor])
+    if role_flags & _SOURCE_GENERATOR:
+        source_gen_bb = host.current_function.append_basic_block(name=host._fresh("gen.source.role"))
+        source_done_bb = host.current_function.append_basic_block(name=host._fresh("gen.source.done"))
+        host.builder.cbranch(
+            host.builder.icmp_unsigned("!=", gen, ir.Constant(_CSTR, None)),
+            source_gen_bb, source_done_bb,
+        )
+        host.builder.position_at_end(source_gen_bb)
+        flags_addr = host.builder.gep(gen, [ir.Constant(_I64, 12)])
+        flags_ptr = host.builder.bitcast(flags_addr, _I32.as_pointer())
+        host.builder.atomic_rmw("or", flags_ptr, ir.Constant(_I32, _SOURCE_GENERATOR), "monotonic")
+        host.builder.branch(source_done_bb)
+        host.builder.position_at_end(source_done_bb)
+    if role_flags & _MAY_PARK:
+        host.builder.call(host.runtime["py_gen_set_may_park"], [gen])
+    # No unrooted result may survive the construction-owner cleanup.
+    host._emit_gc_frame_leave_lifo_for_slot(frame_slot)
+    owned_frame = host.builder.call(
+        host.runtime["pcc_gc_take_slot"],
+        [frame_slot],
+        name=host._fresh("gen.wrapper.frame.take"),
+    )
+    host._gc_release(owned_frame)
+    if argument_roots is not None:
+        host._emit_gc_frame_leave_lifo_for_slot(argument_roots)
+    host.builder.ret(gen)
+
+
 def function_qualname(host, fd, class_info) -> str:
     """The ``__qualname__`` of ``fd``: ``outer.<locals>.inner`` for a
     hoisted nested def, ``Class.method`` for a method of ``class_info``, else
@@ -3251,36 +3418,6 @@ class GeneratorLoweringMixin:
             )
         self._emit_application_safepoint()
 
-        bulk_frame_init = str(
-            os.environ.get("PCC_DISABLE_BULK_GENERATOR_FRAME_INIT", "0") or "0"
-        ).strip().lower() not in ("1", "true", "yes", "on")
-        if TCP_ARGUMENTS[0] in frame_names:
-            frame = self.builder.call(
-                self.runtime["py_gen_inline_frame_new_sized"],
-                [ir.Constant(_I64, len(frame_names)), ir.Constant(_I64, len(TCP_FIELDS))],
-                name=self._fresh("gen.frame"),
-            )
-        elif bulk_frame_init:
-            frame = self.builder.call(
-                self.runtime["py_gen_inline_frame_new" if _inline_generator_frames(self) else "py_gen_frame_new"],
-                [ir.Constant(_I64, len(frame_names))],
-                name=self._fresh("gen.frame"),
-            )
-        else:
-            frame = self.builder.call(
-                self.runtime["py_list_new"],
-                [ir.Constant(_I64, 0)],
-                name=self._fresh("gen.frame"),
-            )
-        # The private frame is an owned construction temporary until gen_new
-        # retains it. Root and pin only this construction lease.
-        frame_slot = self._alloca_in_entry(_CSTR, name=self._fresh("gen.wrapper.frame"), init_null=True)
-        self.builder.call(self.runtime["pcc_gc_store_root_take"], [frame_slot, frame])
-        self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), frame_slot)
-        arg_by_name = {
-            ast_arg.name: (ir_arg, ast_arg)
-            for ir_arg, ast_arg in zip(fn.args, runtime_args)
-        }
         # A parameter a returned closure captures is a list cell for the whole
         # body (hoisting rewrote its reads to ``name[0]``).  Ordinary functions
         # box it in their prologue; a generator's body starts in the resume
@@ -3292,107 +3429,33 @@ class GeneratorLoweringMixin:
                 f"{owner_class_name}.{fd.name}",
                 boxed_param_names,
             )
-        none_gv = declare_runtime_global(self.module, "py_None")
-        none_obj = self.builder.load(none_gv, name=self._fresh("gen.none"))
-        empties_operands = bulk_frame_init and self._generator_frame_helper("set").name == "py_gen_frame_set"
-        if empties_operands and len(frame_names) > source_frame_count:
-            self.builder.call(
-                self.runtime["py_gen_frame_empty_from"],
-                [frame, ir.Constant(_I64, source_frame_count)],
-            )
-        for frame_index, name in enumerate(frame_names):
-            arg_entry = arg_by_name.get(name)
-            cell = None
-            if arg_entry is None:
-                if frame_index >= source_frame_count:
-                    # An unpublished call result is NULL, not the Python None
-                    # object. The slot-call ABI requires an actually empty
-                    # destination on first entry and after suspension.
-                    if empties_operands:
-                        continue
-                    obj = ir.Constant(_CSTR, None)
-                elif bulk_frame_init:
-                    continue
-                else:
-                    obj = none_obj
-            else:
-                ir_arg, ast_arg = arg_entry
-                if name in argument_slots:
-                    ir_arg = self.builder.load(
-                        argument_slots[name], name=self._fresh("gen.argument.current")
-                    )
-                obj = marshal.marshal_to_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    ir_arg,
-                    ast_arg.annotation or DynType(name="dyn"),
-                )
-                if name in boxed_param_names:
-                    cell = self.builder.call(
-                        self.runtime["py_list_new"],
-                        [ir.Constant(_I64, 0)],
-                        name=self._fresh(f"{name}.cell"),
-                    )
-                    self.builder.call(self.runtime["py_list_append"], [cell, obj])
-                    obj = cell
-            if bulk_frame_init:
-                self.builder.call(
-                    self._generator_frame_helper("set"),
-                    [frame, ir.Constant(_I64, frame_index), obj],
-                )
-            else:
-                self.builder.call(self.runtime["py_list_append"], [frame, obj])
-            if cell is not None:
-                self._gc_release(cell)
-
-        resume_ptr = self.builder.bitcast(
-            resume_fn,
-            _CSTR,
-            name=self._fresh(f"{fd.name}.resume.ptr"),
-        )
-        gen = self.builder.call(
-            self.runtime["py_gen_from_inline_frame" if _inline_generator_frames(self) else "py_gen_new"],
-            [resume_ptr, frame],
-            name=self._fresh(f"{fd.name}.gen"),
-        )
         # The generator has its function's code object and shows its
         # __qualname__ (and __name__, the last dotted part).
-        self.builder.call(
-            self.runtime["py_gen_set_code"],
-            [gen, code_descriptor_pointer(
-                self, fd, function_qualname(self, fd, class_info), _generator_captures(self, fd, class_info))],
-        )
-        # Source generators preserve their parking effect marker, but a
-        # virtual-thread call must return them as data instead of delegating.
-        # Explicit continuation factories keep their established protocol.
-        if funcdef_has_source_yield(fd) and not self._funcdef_is_continuation_factory(fd):
-            source_gen_bb = self.current_function.append_basic_block(name=self._fresh("gen.source.role"))
-            source_done_bb = self.current_function.append_basic_block(name=self._fresh("gen.source.done"))
-            self.builder.cbranch(
-                self.builder.icmp_unsigned("!=", gen, ir.Constant(_CSTR, None)),
-                source_gen_bb, source_done_bb,
+        descriptor = code_descriptor_pointer(
+            self, fd, function_qualname(self, fd, class_info), _generator_captures(self, fd, class_info))
+        role_flags = _generator_role_flags(self, fd)
+        at_once = _arguments_fill_the_frame(self, fn, runtime_args, frame_names, boxed_param_names)
+        if at_once:
+            shape = len(runtime_args) | source_frame_count << 20 | len(frame_names) << 40
+            made = self.builder.call(
+                self.runtime["py_gen_make"],
+                [
+                    self.builder.bitcast(argument_roots, _CSTR) if argument_roots is not None else ir.Constant(_CSTR, None),
+                    ir.Constant(_I64, shape),
+                    self.builder.bitcast(resume_fn, _CSTR, name=self._fresh(f"{fd.name}.resume.ptr")),
+                    descriptor,
+                    ir.Constant(_I64, role_flags),
+                ],
+                name=self._fresh(f"{fd.name}.gen"),
             )
-            self.builder.position_at_end(source_gen_bb)
-            flags_addr = self.builder.gep(gen, [ir.Constant(_I64, 12)])
-            flags_ptr = self.builder.bitcast(flags_addr, _I32.as_pointer())
-            self.builder.atomic_rmw("or", flags_ptr, ir.Constant(_I32, 33554432), "monotonic")
-            self.builder.branch(source_done_bb)
-            self.builder.position_at_end(source_done_bb)
-        if (id(fd) in getattr(self, "_vthread_may_park_func_ids", set())
-                or id(fd) in getattr(self, "_vthread_may_park_method_ids", set())):
-            self.builder.call(self.runtime["py_gen_set_may_park"], [gen])
-        # No unrooted result may survive the construction-owner cleanup.
-        self._emit_gc_frame_leave_lifo_for_slot(frame_slot)
-        owned_frame = self.builder.call(
-            self.runtime["pcc_gc_take_slot"],
-            [frame_slot],
-            name=self._fresh("gen.wrapper.frame.take"),
-        )
-        self._gc_release(owned_frame)
-        if argument_roots is not None:
-            self._emit_gc_frame_leave_lifo_for_slot(argument_roots)
-        self.builder.ret(gen)
+            if argument_roots is not None:
+                self._emit_gc_frame_leave_lifo_for_slot(argument_roots)
+            self.builder.ret(made)
+        else:
+            _emit_generator_from_frame(
+                self, fd, fn, runtime_args, argument_roots, argument_slots, frame_names, source_frame_count,
+                boxed_param_names, resume_fn, descriptor, role_flags,
+            )
 
         self._strict_stub_user_function_with_cpy_fallback(resume_fn, fd)
 

@@ -110,7 +110,7 @@ py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_extend_items = extern("py_list_extend_items", (c_ptr, c_ptr), c_void)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -380,7 +380,7 @@ def _tuple_collect_iterator(slots) -> int:
         py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
         return 0
     while True:
-        item = py_obj_next(pcc_gc_load_ptr(null(), ptr_add(slots, 8)))
+        item = py_obj_iter_next(pcc_gc_load_ptr(null(), ptr_add(slots, 8)))
         if ptr_is_null(item):
             if py_err_occurred() != 0:
                 if py_exc_matches(py_current_exception(), py_exc_builtin_class(8)) == 0:

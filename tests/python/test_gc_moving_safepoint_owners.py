@@ -89,9 +89,13 @@ def test_generator_wrapper_roots_inputs_before_poll_and_reloads_them(shapes_ir):
     body = _body(shapes_ir, "user_moving_owners_values")
     assert body.index("@pcc_gc_frame_enter_lifo") < body.index("@pcc_thread_safepoint")
     assert "gen.arguments.borrowed" in body
-    assert re.search(r"%gen.argument.current[^\n]* = load ptr, ptr %gen.argument.slot", body)
+    # The runtime reads the arguments from their rooted slots, after the poll,
+    # and no argument is given to it by value.
+    made = re.search(r"@py_gen_make\(ptr (%[-\w.]+), i64 \d+, ptr [^\n]*, i64 \d+\)", body)
+    assert made is not None and body.index("@pcc_thread_safepoint") < made.start()
+    assert "gen.arguments.borrowed" in made[1] or re.search(
+        re.escape(made[1]) + r" = bitcast [^\n]*%gen\.arguments\.borrowed", body)
     assert body.count("@pcc_gc_frame_enter_lifo") == body.count("@pcc_gc_frame_leave_lifo")
-    assert "@pcc_gc_take_slot" in body
 
 
 def test_generator_resume_roots_both_owners_and_uses_root_derived_ssa(shapes_ir):

@@ -23,7 +23,7 @@ py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
@@ -582,7 +582,7 @@ def py_call_merge_kwargs_for_call(base_kwargs, star_kwargs, callable_obj):
         py_decref(out)
         return null()
     while True:
-        key = py_obj_next(it)
+        key = py_obj_iter_next(it)
         if ptr_is_null(key):
             py_decref(it)
             if py_err_occurred() != 0:

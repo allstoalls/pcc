@@ -67,7 +67,7 @@ def test_default_bulk_factory_and_explicit_legacy_control_emit_distinct_ir(tmp_p
         output = tmp_path / ('factory-' + str(disabled) + '.ll')
         compile_python(str(source), str(output), backend='self',
                        ir_scaffold_mode='on', emit_llvm_only=True)
-        observed.append(len(re.findall(r'call[^\n]*@py_gen_(?:inline_)?frame_new\(', output.read_text())))
+        observed.append(len(re.findall(r'call[^\n]*@py_gen_(?:make|(?:inline_)?frame_new)\(', output.read_text())))
     assert observed[0] > 0 and observed[0] == observed[2]
     assert observed[1] == 0
 

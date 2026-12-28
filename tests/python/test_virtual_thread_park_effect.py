@@ -403,10 +403,12 @@ def test_dynamic_callback_ir_uses_distinct_may_park_generator_marker(
     _assert_dynamic_callback_continuation_ir(ir_text)
     ordinary = _dynamic_callback_function_body(ir_text, "ordinary_generator")
     parked = _dynamic_callback_function_body(ir_text, "parked_callback")
-    assert "i32 33554432" in ordinary  # PY_FLAG_GEN_SOURCE
-    assert "@py_gen_set_may_park(" not in ordinary
-    assert "@py_gen_set_may_park(" in parked
-    assert "i32 33554432" not in parked
+    # The flags of the header that py_gen_make gives the new generator.
+    flags = {
+        name: [int(value) for value in re.findall(r"@py_gen_make\([^\n]*, i64 (\d+)\)", body)]
+        for name, body in (("ordinary", ordinary), ("parked", parked))
+    }
+    assert flags == {"ordinary": [33554432], "parked": [1048576]}  # PY_FLAG_GEN_SOURCE, may park
 
     # Declarations and unrelated functions must not satisfy the call checks.
     resume = _dynamic_callback_function_body(ir_text, "dispatch_callback__gen_resume")

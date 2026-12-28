@@ -119,7 +119,7 @@ py_obj_len           = extern("py_obj_len",           (c_ptr,),                 
 py_err_occurred      = extern("py_err_occurred",      (),                          c_int64)
 py_clear_exception   = extern("py_clear_exception",   (),                          c_void)
 py_obj_iter          = extern("py_obj_iter",          (c_ptr,),                    c_ptr)
-py_obj_next          = extern("py_obj_next",          (c_ptr,),                    c_ptr)
+py_obj_iter_next          = extern("py_obj_iter_next",          (c_ptr,),                    c_ptr)
 py_current_exception = extern("py_current_exception", (),                          c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,),                  c_ptr)
 py_exc_matches       = extern("py_exc_matches",       (c_ptr, c_ptr),              c_int64)
@@ -1652,7 +1652,7 @@ def py_builtin_any_all(iterable, want_all: int) -> int:
     while done == 0:
         if ptr_is_null(it_handle) == 0:
             it = pcc_gc_load_ptr(null(), it_slot)
-        item = py_obj_next(it)
+        item = py_obj_iter_next(it)
         if ptr_is_null(item) != 0:
             done = 1
             if py_err_occurred() != 0:
@@ -1691,7 +1691,7 @@ def py_obj_min_max(iterable, want_max: int):
     store_ptr(it_slot, 0, it)
     it_handle = null()
 
-    best = py_obj_next(it)
+    best = py_obj_iter_next(it)
     if ptr_is_null(it_handle) == 0:
         it = pcc_gc_load_ptr(null(), it_slot)
     if ptr_is_null(best) != 0:
@@ -1725,7 +1725,7 @@ def py_obj_min_max(iterable, want_max: int):
     while done == 0:
         if ptr_is_null(it_handle) == 0:
             it = pcc_gc_load_ptr(null(), it_slot)
-        element = py_obj_next(it)
+        element = py_obj_iter_next(it)
         if ptr_is_null(it_handle) == 0:
             it = pcc_gc_load_ptr(null(), it_slot)
         if ptr_is_null(best_handle) == 0:
@@ -3280,7 +3280,7 @@ def py_obj_sorted(x):
             while it_done == 0:
                 if ptr_is_null(it_handle) == 0:
                     it = pcc_gc_load_ptr(null(), it_slot)
-                el = py_obj_next(it)
+                el = py_obj_iter_next(it)
                 if ptr_is_null(it_handle) == 0:
                     it = pcc_gc_load_ptr(null(), it_slot)
                 if ptr_is_null(el) != 0:
@@ -3379,7 +3379,7 @@ def _iterated_contains(container, item) -> int:
     found: int = 0
     done: int = 0
     while done == 0:
-        element = py_obj_next(iterator)
+        element = py_obj_iter_next(iterator)
         if ptr_is_null(element) != 0:
             done = 1
             if py_err_occurred() != 0:

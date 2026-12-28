@@ -98,6 +98,5 @@ def test_dict_fromkeys_mirrors_reject_iterator_errors_before_returning_dict():
     for body in (py_body,):
         assert "py_runtime_error_if_unset" in body
         assert "dict.fromkeys could not create an iterator" in body
-        assert "dict.fromkeys iterator returned NULL without an exception" in body
         assert body.count("py_err_occurred()") >= 2
         assert body.index("py_runtime_error_if_unset") < body.index("py_decref(d)")

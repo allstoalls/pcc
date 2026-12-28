@@ -161,7 +161,10 @@ def test_public_import_emits_owned_continuation_ir(tmp_path, statement, alias, l
         + f"    {alias}.yield_now()\n"
     )
     emitted = _compile_ir(tmp_path, source)
-    has_continuation_marker = bool(re.search(r"call [^\n]*@py_gen_set_may_park\(", emitted))
+    # py_gen_make gets the flags of the new generator's header as a constant;
+    # 1048576 says that it may park.
+    flags = [int(value) for value in re.findall(r"call [^\n]*@py_gen_make\([^\n]*, i64 (\d+)\)", emitted)]
+    has_continuation_marker = any(value & 1048576 for value in flags)
     states = re.findall(r"call [^\n]*@py_gen_set_state\([^\n]*i64 (\d+)\)", emitted)
     assert has_continuation_marker
     # The low 22 bits are the resume index, bits 42 and up the line it waits at.

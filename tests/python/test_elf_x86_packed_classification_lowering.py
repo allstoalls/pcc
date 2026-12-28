@@ -129,31 +129,29 @@ def test_exact_packed_generator_and_consumer_lower_with_owned_struct(tmp_path, m
     helper = _body(defining, prefix + "_x86_packed_classification_rows")
     resume = _body(defining, prefix + "_x86_packed_classification_rows__gen_resume")
     consumer = _body(defining, prefix + "probe")
-    frame_factory = "py_gen_inline_frame_new" if inline_frames else "py_gen_frame_new"
-    generator_factory = "py_gen_from_inline_frame" if inline_frames else "py_gen_new"
-    other_frame_factory = "py_gen_frame_new" if inline_frames else "py_gen_inline_frame_new"
-    other_generator_factory = "py_gen_new" if inline_frames else "py_gen_from_inline_frame"
+    factories = {"py_gen_make"} if inline_frames else {"py_gen_frame_new", "py_gen_new"}
     # Bind the selected factory to this helper's actual allocated frame and
     # exact decoder resume function. Merely accepting either constructor name
     # would miss an unused frame or a generator bound to another continuation.
     value = r"(%[-a-zA-Z$._0-9]+)"
-    frames = re.findall(
-        value + r" = call ptr \(i64\) @" + frame_factory + r"\(i64 [1-9][0-9]*\)",
-        helper,
-    )
     resumes = re.findall(
         value + " = bitcast ptr @" + re.escape(prefix + "_x86_packed_classification_rows__gen_resume")
         + " to ptr",
         helper,
     )
-    assert len(frames) == len(resumes) == 1
-    constructors = re.findall(
-        r"\bcall [^\n]*@" + generator_factory + r"\(ptr " + value + r", ptr " + value + r"\)",
-        helper,
-    )
-    assert constructors == [(resumes[0], frames[0])]
-    for forbidden in (other_frame_factory, other_generator_factory):
-        assert not re.search(r"\bcall [^\n]*@" + forbidden + r"\(", helper)
+    assert len(resumes) == 1
+    if inline_frames:
+        # One call makes the frame and the generator.
+        constructors = re.findall(
+            r"\bcall [^\n]*@py_gen_make\(ptr [^,\n]+, i64 ([1-9][0-9]*), ptr " + value + ", ", helper)
+        assert len(constructors) == 1 and constructors[0][1] == resumes[0]
+        assert int(constructors[0][0]) >> 40 > 0
+    else:
+        frames = re.findall(value + r" = call ptr \(i64\) @py_gen_frame_new\(i64 [1-9][0-9]*\)", helper)
+        constructors = re.findall(r"\bcall [^\n]*@py_gen_new\(ptr " + value + r", ptr " + value + r"\)", helper)
+        assert len(frames) == 1 and constructors == [(resumes[0], frames[0])]
+    called = set(re.findall(r"\bcall [^\n]*@(py_gen_(?:make|new|frame_new|inline_frame_new|from_inline_frame))\(", helper))
+    assert called == factories
     assert re.search(r"\bcall [^\n]*@py_tuple_new\(", resume)
     assert re.search(r"\bcall [^\n]*@py_gen_set_state\(", resume)
     assert "@" + prefix + "_x86_packed_classification_rows(" in consumer
