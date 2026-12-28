@@ -224,6 +224,17 @@ _PY_BUILTINS_NS = (
 )
 
 
+def _is_module_variable(host, name: str) -> bool:
+    """Whether the binding of ``name`` in scope is the module's variable.
+
+    A lambda reads such a name when it runs. The statements of the module, and
+    of a function that declares it ``global``, may bind it again until then.
+    """
+    entry = host.env.get(name)
+    variable = getattr(host, "_module_globals", {}).get(name)
+    return entry is not None and variable is not None and entry[0] is variable[0]
+
+
 class LambdaHelperLoweringMixin:
     def _lambda_free_vars(
         self,
@@ -377,7 +388,7 @@ class LambdaHelperLoweringMixin:
                 # ``http_accept(self, reply): return lambda writer:
                 # reply(...)``.  The lambda must capture the ``reply``
                 # parameter, not resolve the older hoisted ``__nested_reply``.
-                if e.ident in self.env or e.ident in lexical_shadow_names:
+                if e.ident in lexical_shadow_names or e.ident in self.env and not _is_module_variable(self, e.ident):
                     acc.add(e.ident)
                     return
                 if (
@@ -539,7 +550,10 @@ class LambdaHelperLoweringMixin:
                     and not self._lambda_name_is_global(fv)):
                 _record_native_lambda_rejection(rejection, "free-variable")
                 return None
-        free_var_names = tuple(sorted(fv for fv in free_vars if fv in capture_env))
+        free_var_names = tuple(sorted(
+            fv for fv in free_vars
+            if fv in capture_env and not (capture_env is self.env and _is_module_variable(self, fv))
+        ))
         legacy_adapter = any(
             self._cpy_env_flags.get(name, False)
             or self._is_valueclass_payload_type(capture_env[name][2])
