@@ -50,8 +50,10 @@ from .text_tokens import SAFEPOINT_POLL_LOAD_ORDERING, global_name_counts, repla
 # Largest definition body (instructions) include_definitions inlines.
 DEFINITION_LIMIT = 32
 # Largest definition that joins pointers, if it calls nothing. One with a call
-# stays one: what error paths ask has hundreds of callers.
+# stays one: what error paths ask has hundreds of callers. A definition that
+# the module calls from one place has the general limit.
 JOINED_POINTER_LIMIT = 32
+_CALLED_RE = re.compile(r"\bcall [^\n]*?@([\w.$-]+)\(")
 # Largest definition that another module of an archive can take a copy of
 # (pcc.frontends.python.runtime_cross_module_inline).
 IMPORT_LIMIT = 24
@@ -77,6 +79,10 @@ def inline_module(
     attr_groups = _parse_attr_groups(ir_text)
     semantic_interposition = "SemanticInterposition" in ir_text
     addressed = set(re.findall(r"\bblockaddress\s*\(\s*@([\w.$-]+)\s*,", ir_text))
+    calls: dict[str, int] = {}
+    if include_definitions:
+        for target in _CALLED_RE.findall(ir_text):
+            calls[target] = calls.get(target, 0) + 1
     # Find candidate internal single-block callees.
     candidates: dict[str, dict] = {}
     for fn in module.functions:
@@ -112,6 +118,7 @@ def inline_module(
                 continue
         blocks = list(fn.blocks)
         body_text = "".join(block.serialize() for block in blocks)
+        joins_word = False
         if fn.name in addressed or any(word in body_text for word in (
             "indirectbr ", "callbr ", "invoke ", "landingpad ",
             "catchswitch ", "catchpad ", "cleanuppad ", "blockaddress(",
@@ -121,16 +128,23 @@ def inline_module(
             instruction_count = sum(len(block.instructions) for block in blocks)
             if instruction_count > definition_limit and not is_alwaysinline:
                 continue
-            if len(blocks) > 1 and (
-                "phi ptr " in body_text or header.split("@", 1)[0].split()[-1] == "ptr"
-            ) and (not is_alwaysinline and (instruction_count > JOINED_POINTER_LIMIT or " call " in body_text) or _merges_roots(fn)):
+            gives_pointer = header.split("@", 1)[0].split()[-1] == "ptr"
+            if len(blocks) > 1 and ("phi ptr " in body_text or gives_pointer):
                 # Splicing a multi-block callee joins its exits in a new
                 # continuation and clones the PHIs it already had.  A merged
                 # managed pointer loses the single root the precise stack map
                 # needs, which ``ir_to_obj`` reports as ambiguous root
                 # provenance.  Single-block callees substitute their result
                 # textually and create no merge, so they stay eligible.
-                continue
+                if not is_alwaysinline and (
+                    instruction_count > JOINED_POINTER_LIMIT or " call " in body_text
+                ) and calls.get(fn.name) != 1:
+                    continue
+                if _merges_roots(fn, returned=False):
+                    continue
+                # What a call gives has no root either: the exits then join
+                # the pointer as a word, and the caller sees what it saw.
+                joins_word = gives_pointer and _merges_roots(fn, returned=True)
             if any(word in body_text for word in (
                 "alloca ", "musttail ", "invoke ", "callbr ", "blockaddress(",
                 "@llvm.returnaddress", "@llvm.frameaddress", "@llvm.va_start",
@@ -209,6 +223,7 @@ def inline_module(
             "ret_void": ret_void,
             "internal": is_internal,
             "single_block": len(blocks) == 1,
+            "joins_word": joins_word,
         }
 
     if not candidates:
@@ -239,8 +254,9 @@ def _incoming_values(text: str) -> list[str]:
     return [part.split(",", 1)[0].strip() for part in text.split("[")[1:]]
 
 
-def _merges_roots(fn) -> bool:
-    """Whether a splice of ``fn`` can merge pointers of two origins.
+def _merges_roots(fn, returned: bool) -> bool:
+    """Whether a splice of ``fn`` can merge pointers of two origins: at its
+    exits if ``returned``, else in the PHIs of its own.
 
     The caller may have loaded an argument from a root of its frame, and what
     is loaded from an address inside an argument may be such a root. Any other
@@ -250,16 +266,17 @@ def _merges_roots(fn) -> bool:
     """
     defined: dict = {}
     merges: list[list[str]] = []
-    returned: list[str] = []
+    exits: list[str] = []
     for block in fn.blocks:
         for instruction in block.instructions:
             if instruction.result_name is not None:
                 defined["%" + instruction.result_name] = instruction
-                if instruction.opcode == "phi" and "phi ptr " in instruction.text:
+                if not returned and instruction.opcode == "phi" and "phi ptr " in instruction.text:
                     merges.append(_incoming_values(instruction.text))
-            elif instruction.opcode == "ret" and "ret ptr " in instruction.text:
-                returned.append(instruction.text.split()[2])
-    merges.append(returned)
+            elif returned and instruction.opcode == "ret" and "ret ptr " in instruction.text:
+                exits.append(instruction.text.split()[2])
+    if returned:
+        merges.append(exits)
 
     def loaded(address: str) -> bool:
         """Whether the address is in memory that a global or a loaded pointer points to."""
@@ -619,6 +636,9 @@ def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict], kep
             continuation_name = _fresh_inline_name(continuation_name, prefix, occupied)
             remap = {arg: actual for arg, actual in zip(info["args"], call_info["actuals"], strict=True)}
             incoming = []
+            word = ""
+            if info["joins_word"] and call_info["kind"] == "used":
+                word = _fresh_inline_name(prefix + ".word", prefix, occupied)
             for clone in cloned:
                 # ``cloned`` rather than ``inst``: a comprehension binds its
                 # variable in the CPython domain, and the enclosing function's
@@ -628,12 +648,23 @@ def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict], kep
                 ]
                 term = clone.terminator
                 if term.opcode == "ret":
+                    clone.instructions.pop()
                     if info["return_type"] != "void":
                         value = term.text.strip().split(None, 2)[2]
+                        if word:
+                            if value == "null":
+                                value = "0"
+                            else:
+                                exit_word = _fresh_inline_name(prefix + ".word", prefix, occupied)
+                                clone.instructions.append(llvm_line("  %" + exit_word + " = ptrtoint ptr " + value + " to i64\n"))
+                                value = "%" + exit_word
                         incoming.append("[ " + value + ", %" + clone.name + " ]")
-                    clone.instructions[-1] = llvm_line("  br label %" + continuation_name + "\n")
+                    clone.instructions.append(llvm_line("  br label %" + continuation_name + "\n"))
             tail = list(block.instructions[call_index + 1:])
-            if call_info["kind"] == "used":
+            if word:
+                tail.insert(0, llvm_line("  %" + call.result_name + " = inttoptr i64 %" + word + " to ptr\n"))
+                tail.insert(0, llvm_line("  %" + word + " = phi i64 " + ", ".join(incoming) + "\n"))
+            elif call_info["kind"] == "used":
                 tail.insert(0, llvm_line("  %" + call.result_name + " = phi "
                     + info["return_type"] + " " + ", ".join(incoming) + "\n"))
             continuation = BasicBlock(continuation_name, continuation_name + ":\n", tail)

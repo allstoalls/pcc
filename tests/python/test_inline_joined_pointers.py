@@ -4,7 +4,9 @@ The precise stack map names one root for a managed pointer. A pointer that is
 one of two, of which a root of the frame holds one, has none, and the compiler
 refuses it. The caller may have loaded an argument from such a root, so only
 pointers of the callee that no root holds may meet after it is inlined, or one
-pointer with itself.
+pointer with itself. What a call gives has no root for the compiler either, so
+the other exits of a definition meet as words, and the result is a pointer made
+of that.
 """
 
 from __future__ import annotations
@@ -72,16 +74,24 @@ def test_pointers_without_a_root_may_meet(callee):
     look("%items", "null", ITEMS),
     look("%inside", "null", "", "  %inside = getelementptr i8, ptr %object, i64 8\n"),
 ], ids=["the argument", "loaded from the argument", "inside the argument"])
-def test_a_pointer_that_a_root_may_hold_meets_no_other(callee):
-    assert not inlined(callee)
+def test_a_pointer_that_a_root_may_hold_meets_others_as_a_word(callee):
+    text, _changed = inline_module(HEAD + callee + CALLER, include_definitions=True)
+    body = text.split("define ptr @caller", 1)[1]
+    assert "call ptr @look" not in body and "phi ptr" not in body
+    assert "phi i64" in body and "%found = inttoptr i64" in body
 
 
-def test_a_definition_that_calls_or_is_large_stays_a_call():
-    assert not inlined(look("%made", "null", "", "  %made = call ptr @make(i64 %n)\n"))
+def test_a_definition_that_calls_or_is_large_is_inlined_if_one_place_calls_it():
+    calls = look("%made", "null", "", "  %made = call ptr @make(i64 %n)\n")
     more = "".join(f"  %w{index} = add i64 %n, {index}\n" for index in range(JOINED_POINTER_LIMIT))
-    assert not inlined(look("%item", "null", ITEMS + more, LOADED))
-    assert inlined(look("%item", "null", ITEMS + more, LOADED).replace("i64 %n) {", "i64 %n) alwaysinline {", 1))
-    assert not inlined(look("%object", "null").replace("i64 %n) {", "i64 %n) alwaysinline {", 1))
+    large = look("%item", "null", ITEMS + more, LOADED)
+    twice = CALLER.replace("@caller", "@other")
+    for callee in (calls, large):
+        assert not inlined(callee + twice)
+    assert inlined(calls)
+    assert not inlined(large)  # over the general limit
+    assert "call ptr @look" not in inline_module(HEAD + large + CALLER, include_definitions=True, definition_limit=96)[0]
+    assert inlined((large + twice).replace("i64 %n) {", "i64 %n) alwaysinline {", 1))
 
 
 def test_a_phi_of_the_callee_follows_the_same_rule():
