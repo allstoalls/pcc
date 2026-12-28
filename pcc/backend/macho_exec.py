@@ -1062,8 +1062,15 @@ def _link_shared_template(objects, *, entry, identifier, host_import_symbols=(),
     A public executable cannot import undefined names from another main
     executable. The temporary image is therefore never returned by that API.
     """
+    # Apple's updated LAPACK interface first shipped in macOS 13.3.
+    # Traditional Accelerate imports still use the chained-fixups floor.
+    minos = _MIN_CHAINED_FIXUPS_VERSION
+    for symbol in accelerate_symbols:
+        if "$NEWLAPACK" in symbol:
+            minos = (13, 3)
+            break
     plan, _image_started = _prepare_executable_inputs(
-        objects, (), entry, (12, 0), identifier, None, False, False,
+        objects, (), entry, minos, identifier, None, False, False,
         host_import_symbols=host_import_symbols, accelerate_symbols=accelerate_symbols,
     )
     return _finish_executable_image(plan, identifier, None)

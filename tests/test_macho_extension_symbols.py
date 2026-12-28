@@ -414,6 +414,20 @@ class ExtensionSymbolTests(unittest.TestCase):
         self.assertTrue(all(flags == 0 for flags, _ in _exports(image).values()))
         self.assertSignature(image)
 
+    def test_shared_deployment_target_tracks_the_accelerate_interface(self):
+        for symbol, target in (("_cblas_dgemm", (12, 0)), ("_dgesv$NEWLAPACK", (13, 3)),
+                               ("_dgesv$NEWLAPACK$ILP64", (13, 3))):
+            with self.subTest(symbol=symbol), patch.object(
+                macho_shared, "framework_imports", return_value={symbol},
+            ):
+                image = _shared_image([_unit("_run", symbol)], link_args=("-framework", "Accelerate"))
+                commands = spec.parse_object(image).commands
+                build, = (row for row in commands if row.cmd == spec.LC_BUILD_VERSION)
+                self.assertEqual(struct.unpack_from("<I", build.raw, 12)[0],
+                                 (target[0] << 16) + (target[1] << 8))
+                self.assertIn(symbol, _imports(image))
+                self.assertSignature(image)
+
     def test_shared_host_bindings_use_main_ordinal_for_function_data_and_weak_imports(self):
         inventory = ("_host_api", "_host_data", "_host_optional")
         image = _shared_image([_shared_object()], host_import_symbols=inventory)
