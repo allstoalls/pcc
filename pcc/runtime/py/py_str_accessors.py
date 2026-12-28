@@ -533,6 +533,113 @@ def _stringlike_len(o) -> int:
     return 0
 
 
+def _name_block_start(offsets, index: int) -> int:
+    # scripts/generate_unicode_name_data.py packs little-endian 24-bit offsets.
+    pos: int = index * 3
+    return ((load_i8(offsets, pos) & 255)
+            | ((load_i8(offsets, pos + 1) & 255) << 8)
+            | ((load_i8(offsets, pos + 2) & 255) << 16))
+
+
+def _name_code(data, pos: int, end: int) -> int:
+    """One hexadecimal scalar. Leave sequences and malformed records to the caller."""
+    point: int = 0
+    first: int = pos
+    while pos < end:
+        digit: int = load_i8(data, pos) & 255
+        if digit == 59:
+            if pos > first and point <= 1114111:
+                return point
+            return -2
+        if pos - first >= 6:
+            return -2
+        if digit >= 48 and digit <= 57:
+            point = point * 16 + digit - 48
+        elif digit >= 65 and digit <= 70:
+            point = point * 16 + digit - 55
+        else:
+            return -2
+        pos = pos + 1
+    return -2
+
+
+def _name_block_search(key, length: int, offsets, blocks: int, data, size: int) -> int:
+    """Search sorted front-coded Unicode names without building intermediate bytes."""
+    lo: int = 0
+    hi: int = blocks
+    while lo < hi:
+        mid: int = (lo + hi) // 2
+        start: int = _name_block_start(offsets, mid) + 1
+        if start >= size:
+            return -2
+        head = ptr_add(data, start)
+        separator = _memchr(head, 58, size - start)
+        if ptr_is_null(separator):
+            return -2
+        width: int = ptr_to_int(separator) - ptr_to_int(head)
+        order: int = _memcmp(head, key, width if width < length else length)
+        if order < 0 or (order == 0 and width <= length):
+            lo = mid + 1
+        else:
+            hi = mid
+    if lo == 0:
+        return -1
+    pos: int = _name_block_start(offsets, lo - 1)
+    if lo < blocks:
+        limit: int = _name_block_start(offsets, lo)
+        if limit > size or limit <= pos:
+            return -2
+        size = limit
+    # Earlier names compare below key. If this name shares more than the
+    # matched prefix, it inherits that mismatch. If it shares less, the
+    # first differing byte has already passed the key in sorted order.
+    matched: int = 0
+    while pos < size:
+        shared: int = (load_i8(data, pos) & 255) - 32
+        if shared < 0:
+            return -2
+        if shared < matched:
+            return -1
+        pos = pos + 1
+        if shared == matched:
+            while pos < size:
+                ch: int = load_i8(data, pos) & 255
+                if ch == 58:
+                    if matched == length:
+                        return _name_code(data, pos + 1, size)
+                    break
+                if matched == length:
+                    return -1
+                wanted: int = load_i8(key, matched) & 255
+                if ch > wanted:
+                    return -1
+                if ch < wanted:
+                    break
+                matched = matched + 1
+                pos = pos + 1
+        stop = _memchr(ptr_add(data, pos), 59, size - pos)
+        if ptr_is_null(stop):
+            return -2
+        pos = ptr_to_int(stop) - ptr_to_int(data) + 1
+    return -1
+
+
+@c_abi_export("pcc_unicode_name_code")
+def pcc_unicode_name_code(key, offsets, data) -> int:
+    """Exact bytes only. -1 means absent, -2 asks for the general decoder."""
+    if (ptr_is_null(key) or ptr_is_null(offsets) or ptr_is_null(data)
+            or _type_of(key) != PY_TYPE_BYTES or _type_of(offsets) != PY_TYPE_BYTES
+            or _type_of(data) != PY_TYPE_BYTES):
+        return -2
+    byte_count: int = _stringlike_len(offsets)
+    if byte_count % 3 != 0:
+        return -2
+    return _name_block_search(
+        _stringlike_data(key), _stringlike_len(key), _stringlike_data(offsets), byte_count // 3,
+        _stringlike_data(data), _stringlike_len(data),
+    )
+
+
 def _byte_offset_to_cp_offset(s, byte_off: int) -> int:
     if byte_off <= 0:
         return 0

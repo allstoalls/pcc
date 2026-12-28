@@ -8,7 +8,13 @@ properties, grapheme clusters' among them, and what Unicode 3.2.0 said
 """
 from __future__ import annotations
 
+import sys as _sys
+
 import _unicodedata_properties as _properties
+from pcc.extern import c_int64, c_obj, extern
+
+_NATIVE = _sys.implementation.name == "pcc"
+_name_code = extern("pcc_unicode_name_code", (c_obj, c_obj, c_obj), c_int64)
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
@@ -9658,6 +9664,12 @@ def decomposition(chr, /):
 
 
 def _lookup_name_block(key):
+    if _NATIVE:
+        codepoint = _name_code(key, _NAME_OFFSETS, _NAME_DATA)
+        if codepoint >= 0:
+            return chr(codepoint)
+        if codepoint == -1:
+            return None
     # Each sorted block starts with a full name. Subsequent entries keep
     # the common prefix length (biased by 32) and only store the suffix.
     lo = 0
