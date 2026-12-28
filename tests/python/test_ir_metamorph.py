@@ -638,6 +638,25 @@ def test_every_backend_encodes_one_bit_and_narrow_operations(target):
 
 
 @pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
+def test_high_bit_multiply_immediates_preserve_declared_width(tmp_path, monkeypatch):
+    text, checks = "", []
+    for width in (16, 32, 64):
+        mask = (1 << width) - 1
+        for index, k in enumerate((32768, 65535) if width == 16 else (
+            2147483648, 2654435761, 4294967295, -2147483648, -1,
+        )):
+            name = f"mul{width}_{index}"
+            text += (f"define i{width} @{name}(i{width} %x, i{width} %y, i1 %n) {{\nentry:\n"
+                     f"  %r = mul i{width} %x, {k}\n  %s = add i{width} %r, %y\n"
+                     f"  ret i{width} %s\n}}\n")
+            for x, y in ((2, 0), (3, 7), (0, 1), (mask, 5), (mask // 2, mask)):
+                checks.append((name, width, (x, y, 0), (x * k + y) & mask))
+    for tag, passes in (("written", []), ("default", _default_passes()), ("runtime", _runtime_passes())):
+        output = _optimize(passes)(text) if passes else text
+        assert _link_and_run(_native_matches(output, checks), tmp_path, tag, monkeypatch) == len(checks)
+
+
+@pytest.mark.pcc_gate(probe=lambda: HOST_TARGET is not None)
 @pytest.mark.parametrize("seed", range(3))
 def test_generated_programs_match_reference_execution(seed, tmp_path, monkeypatch):
     """Native code, before and after the default passes, against ``execute_ir``."""

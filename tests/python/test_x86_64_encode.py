@@ -48,6 +48,33 @@ def test_memory_immediate_mov_rejects_unencodable_64bit_constant():
         encode_instruction("mov QWORD PTR [r11], 2147483648", pc=0, labels={}, section_name=".text")
 
 
+@pytest.mark.parametrize("instruction,expected", [
+    ("imul ax, cx, 32768", "6669c10080"),
+    ("imul ax, cx, 65535", "6669c1ffff"),
+    ("imul eax, ecx, 2654435761", "69c1b179379e"),
+    ("imul eax, ecx, 4294967295", "69c1ffffffff"),
+    ("imul r10d, DWORD PTR [r11], 2147483648", "45691300000080"),
+    ("imul rax, rcx, -2147483648", "4869c100000080"),
+    ("imul rax, rcx, 2147483647", "4869c1ffffff7f"),
+    ("imul rax, rcx, -1", "486bc1ff"),
+])
+def test_imul_immediate_admits_only_representable_product_bits(instruction, expected):
+    encoded = encode_instruction(instruction, pc=0, labels={}, section_name=".text")
+    assert encoded.code.hex() == expected
+    assert not encoded.relocations
+
+
+@pytest.mark.parametrize("instruction", [
+    "imul ax, cx, 65536", "imul ax, cx, -32769",
+    "imul eax, ecx, 4294967296", "imul eax, ecx, -2147483649",
+    "imul rax, rcx, 2147483648", "imul rax, rcx, 2654435761",
+    "imul rax, rcx, 4294967295", "imul rax, rcx, -2147483649",
+])
+def test_imul_immediate_rejects_out_of_range_or_wrong_sign_extension(instruction):
+    with pytest.raises(X86EncodeError, match="immediate"):
+        encode_instruction(instruction, pc=0, labels={}, section_name=".text")
+
+
 def test_cpuid_takes_no_explicit_operands():
     bare = encode_instruction("cpuid", pc=37, labels={}, section_name=".text")
     assert bare.code == bytes.fromhex("0fa2") and not bare.relocations
@@ -252,6 +279,8 @@ _EMITTER_SHAPES = (
     "or DWORD PTR [r12 + 12], 256",
     "imul r10, r11",
     "imul r10, r11, 257",
+    "imul r10d, r11d, 2654435761",
+    "imul r10w, r11w, 32768",
     "neg r10",
     "shl r10, 9",
     "shr r10, cl",

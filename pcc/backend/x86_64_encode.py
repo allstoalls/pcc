@@ -995,7 +995,10 @@ def _encode_imul(operands: list, pc: int) -> EncodedInstruction:
             immediate.value,
             immediate_width,
             owner="imul",
-            signed_only=True,
+            # For r16/r32 the full-width immediate supplies the product's
+            # low bits, independent of signed interpretation. Only r64
+            # sign-extends the encoded imm32 to a wider operand.
+            signed_only=width == 64,
         )
         tail = _int_bytes(immediate.value, immediate_width)
     base = _modrm_instruction(
