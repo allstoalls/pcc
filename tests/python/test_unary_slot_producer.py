@@ -3,7 +3,6 @@ import re
 
 import pytest
 
-from pcc.frontends.python.codegen.errors import L1CodegenError
 from tests.python.test_lambda_constructor_roots import (
     emit,
     immediate_store,
@@ -27,9 +26,9 @@ def test_dynamic_unary_result_is_published_before_cleanup(operator, runtime, con
     assert produced >= 1, (operator, context)
 
 
-def test_known_bool_inversion_remains_an_explicit_unsupported_boundary():
-    with pytest.raises(L1CodegenError, match='literal-derived integer tree'):
-        emit('def take(*, value, **extras):\n    return value\ndef probe():\n    return take(value=~True)\n')
+def test_known_bool_inversion_goes_through_the_runtime_that_warns():
+    text = emit('def take(*, value, **extras):\n    return value\ndef probe():\n    return take(value=~True)\n')
+    assert immediate_store(text, 'py_obj_invert') == 1
 
 
 def test_explicit_machine_projection_keeps_its_scalar_unary_route():

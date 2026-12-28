@@ -1170,9 +1170,10 @@ def test_literal_bool_integer_leaves_preserve_kernel_preconditions():
         assert produced is not None
         assert produced.group(2).lstrip().startswith("store ptr " + produced.group(1) + ",")
     for expression in ("~True", "(~False) + 1", "~(True & False)"):
-        # Direct bool inversion still requires the qualified 3.15 warning.
-        with pytest.raises(L1CodegenError, match="proven literal-derived integer tree"):
-            _emit("def probe():\n    return slot_operand_probe(" + expression + ")\n")
+        # The runtime warns of it (3.12), so no integer primitive does it.
+        text = _probe_function(_emit("def probe():\n    return slot_operand_probe(" + expression + ")\n"))
+        assert _calls(text, "py_obj_invert")
+        assert not _calls(text, "py_int_xor")
 
 
 

@@ -113,6 +113,8 @@ py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, 
 py_builtin_generic_alias = extern("py_builtin_generic_alias", (c_ptr, c_ptr), c_ptr)
 py_class_getitem = extern("py_class_getitem", (c_ptr, c_ptr), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
@@ -1262,6 +1264,28 @@ def _unary_operand_error(value, op: int):
     return null()
 
 
+def _warn_of_inverted_bool() -> int:
+    """-1 when a filter makes an error of the warning. A program that may
+    invert a bool holds the module (pipeline_dependency_closure)."""
+    module = py_linked_module_import(cstr("_pcc_warn"))
+    if ptr_is_null(module) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    function = py_obj_getattr(module, cstr("inverted_bool"))
+    py_decref(module)
+    if ptr_is_null(function) != 0:
+        return -1
+    result = null()
+    args = py_tuple_new(0)
+    if ptr_is_null(args) == 0:
+        result = py_obj_call(function, args, null())
+        py_decref(args)
+    py_decref(function)
+    if ptr_is_null(result) != 0:
+        return -1
+    py_decref(result)
+    return 0
+
+
 def _py_obj_unary(value, op: int):
     # ``-x`` / ``+x`` / ``~x`` (op '-', '+', '~') with CPython's dispatch.
     # The frontend used to lower a dynamically-typed operand through the i64
@@ -1288,6 +1312,8 @@ def _py_obj_unary(value, op: int):
         if op == 45:
             return py_int_from_i64(0 - bit)
         if op == 126:
+            if _warn_of_inverted_bool() < 0:
+                return null()
             return py_int_from_i64(-1 - bit)
         return py_int_from_i64(bit)
     if tag == PY_TYPE_FLOAT and op != 126:

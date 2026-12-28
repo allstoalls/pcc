@@ -2884,6 +2884,12 @@ def _named_provider_edges(module_name, source):
     return found
 
 
+def _may_invert_a_bool(source):
+    """Whether a ``~`` in the code stands before something that is no number."""
+    code = _source_import_discovery_text(source) if "~" in source else ""
+    return any(part.lstrip()[:1] not in "0123456789" for part in code.split("~")[1:])
+
+
 def _names_module(source, module):
     package, _dot, name = module.rpartition(".")
     return _has_word(source, module) or (
@@ -2962,7 +2968,11 @@ class _ScannedModule:
         return list(eager), list(lazy)
 
     def named_edges(self):
-        return self._kept("named links", lambda: _named_provider_edges(self.name, self._code()))
+        edges = self._kept("named links", lambda: _named_provider_edges(self.name, self._code()))
+        if not self.library and not self.compiler and _may_invert_a_bool(self.text()):
+            # py_obj_invert warns through it.
+            edges = [*edges, "_pcc_warn"]
+        return edges
 
     def _code(self):
         """The text that names what the module uses. The compiler's tables

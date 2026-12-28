@@ -106,10 +106,6 @@ class UnaryCallLoweringMixin:
                 return None
             if self._is_valueclass_payload_type(ty):
                 return None
-        # The existing runtime does not emit Python 3.15's ~bool warning.
-        # Preserve the prior explicit boundary for statically known booleans.
-        if expr.op == "~" and isinstance(expr.operand.ty, BoolType):
-            return None
         if self._expr_looks_cpython(expr):
             return None
         if (self._expr_returns_unsafe_raw_pointer(expr)
@@ -267,8 +263,13 @@ class UnaryCallLoweringMixin:
             ival = self._to_int64(operand, ty)
             return self.builder.neg(ival, name=self._fresh("neg"))
         if expr.op == "~":
-            if (self._int_exprs_are_boxed() and isinstance(ty, (IntType, BoolType))
-                    and not (isinstance(ty, IntType) and ty.name in ("pcc.i64", "pcc.u64"))):
+            if isinstance(ty, BoolType):
+                # The runtime warns of it, and a filter may make that an error.
+                result = self._emit_dynamic_unary(
+                    expr, marshal.marshal_to_object(self.builder, self.module, self.runtime, operand, ty))
+                return result if self._int_exprs_are_boxed() else self._to_int64(result, IntType(name="int"))
+            if (self._int_exprs_are_boxed() and isinstance(ty, IntType)
+                    and ty.name not in ("pcc.i64", "pcc.u64")):
                 operand_obj = marshal.marshal_to_object(
                     self.builder,
                     self.module,

@@ -1049,6 +1049,12 @@ class ExactIntLoweringMixin:
             and expr.op in ("-", "~")
             and isinstance(expr.operand.ty, (IntType, BoolType))
         ):
+            if expr.op == "~" and isinstance(expr.operand.ty, BoolType):
+                # The runtime warns of it.
+                result = self._emit_dynamic_unary(expr, marshal.marshal_to_object(
+                    self.builder, self.module, self.runtime, self._emit_expr(expr.operand), expr.operand.ty))
+                self._note_owned_object_value(result)
+                return result
             operand = self._emit_exact_int_operand_object(expr.operand)
             operand_owned = (
                 isinstance(operand.type, ir.PointerType)
