@@ -385,3 +385,11 @@ def test_annotation_reads_execute_like_cpython(tmp_path, pcc_runtime_archive, na
                    runtime_archive=str(pcc_runtime_archive))
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
     assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, "")
+
+
+def test_annotation_text_outside_the_printer_is_reported():
+    from pcc.frontends.python.function_annotations import unparse_annotation
+    from pcc.frontends.python.py_ast import IfExpr
+
+    with pytest.raises(NotImplementedError, match="PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED"):
+        unparse_annotation(IfExpr(None, None, None, None, None))

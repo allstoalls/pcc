@@ -209,6 +209,20 @@ def abcmeta_values(count: int) -> int:
     return total
 
 
+def pending(value):
+    return value + 2
+
+
+def abstract_decorator(count: int) -> int:
+    total = 0
+    mark = abstractmethod
+    for i in range(count):
+        method = mark(pending)
+        if method is pending and method.__isabstractmethod__:
+            total += method(i)
+    return total
+
+
 def subscripted_bases(count: int) -> int:
     total = 0
     for i in range(count):
@@ -407,6 +421,7 @@ CASES = {
     "python.dataclasses.eq-repr-hash-options": (dataclass_options, 2464),
     "python.classes.abstract-base-classes": (abstract_classes, 2336),
     "python.abc.abcmeta-values": (abcmeta_values, 2144),
+    "python.abc.decorator-values": (abstract_decorator, 2144),
     "python.classes.subscripted-bases": (subscripted_bases, 2144),
     "python.classes.init-subclass-and-class-getitem": (class_hooks, 4736),
     "python.classes.namespace-special-methods": (namespace_methods, 6592),

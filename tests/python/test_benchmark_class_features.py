@@ -20,6 +20,7 @@ ROUND = {
     "python.dataclasses.eq-repr-hash-options": lambda i: i + 1 + 6,
     "python.classes.abstract-base-classes": lambda i: i + 5,
     "python.abc.abcmeta-values": lambda i: i + 2,
+    "python.abc.decorator-values": lambda i: i + 2,
     "python.classes.subscripted-bases": lambda i: i + 2,
     "python.classes.init-subclass-and-class-getitem": lambda i: (i + 5) + (i + 6),
     "python.classes.namespace-special-methods": lambda i: (i + 1 + i % 2) + (i + 3) + (i + 4),

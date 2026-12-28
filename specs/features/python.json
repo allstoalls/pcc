@@ -9,7 +9,7 @@
   "inventory": {
     "chapters_complete": false,
     "features_complete": false,
-    "notes": "Initial bounded Python feature row. This is not an inventory of all Python capabilities or a claim of native pcc1 qualification."
+    "notes": "The ledger records bounded implementations and remaining diagnostics. Full-feature acceptance and coverage of the entire language require separate evidence."
   },
   "chapters": [
     {
@@ -421,8 +421,25 @@
         "lexical.identifiers",
         "pep3131"
       ],
-      "scope": "Implementation includes owned Unicode 17 XID and NFKC data, UTF-8 source offsets, raw soft-keyword spelling, and compiler-owned symbol encoding. Host unit/object checks and pcc0/self native name and owned-lexer programs match CPython across GC0-4. Six affected Lib/test modules pass the old lexical boundary but still yield 0/1389 native successes. Missing means final qualification and normalized immutable evidence rows are incomplete; native pcc1 and whole-Python gates remain pending. No complete Python language claim is made.",
-      "status": "missing",
+      "scope": "Unicode 17 XID classification, NFKC identifier normalization, UTF-8 offsets and the original spelling of soft keywords. Library modules using these names still require their own qualification.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:18e6b254352bf42393247358052ddc9557c8a8a43bf7903c39dcc3d24cb0624e",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/_unicode_identifier_data.py",
+            "sha256": "310b157c97d47b5e5590d3921b0abe82477b7709786dad33d4e6aa6bf0d86dcf"
+          },
+          {
+            "path": "pcc/frontends/python/py_lex.py",
+            "sha256": "6da3b373ed707e4ec9703aced9401a2bfa516a2db4c516637e3cde1ba8065a68"
+          },
+          {
+            "path": "pcc/frontends/python/unicode_identifiers.py",
+            "sha256": "7e54c8afc36a95446a7467592845102980b087c012cec0e33b274bece05a0f2b"
+          }
+        ]
+      },
       "tests": [
         "tests/python/test_dynamic_attribute_symbols.py",
         "tests/python/test_unicode_identifiers.py::test_identifier_tokens_match_cpython_ast_normalization",
@@ -432,7 +449,8 @@
         "tests/python/test_unicode_identifiers.py::test_unicode_identifier_programs_match_cpython_on_five_collectors"
       ],
       "diagnostics": [],
-      "evidence": []
+      "evidence": [],
+      "acceptance": []
     },
     {
       "id": "python.sys.script-executable",
@@ -474,17 +492,49 @@
       "chapter_ids": [
         "typing.parameters"
       ],
-      "scope": "Raw syntax preserves names, parameter kinds, bounds and defaults. Runtime annotation scopes and lazy alias evaluation are not implemented; lowering rejects these declarations explicitly rather than erasing them. Parser-only progress does not claim runtime support.",
-      "status": "explicitly_unimplemented",
+      "scope": "Lower the type parameters of generic functions, classes and aliases. Resolve bounds, constraints and defaults on demand. The declaration cases read TypeVar, TypeVarTuple and ParamSpec metadata. The lifter still diagnoses an unreduced declaration that reaches it without this rewrite.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f14bb1e35873d3f91dfe1899f66a0e1b2f05b0ac9684316b0ad2934d6f4e166f",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "ef85b383bce120d2c1b5c8fc326a75fb566fa71b557f86434702320411771a50"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+          },
+          {
+            "path": "pcc/frontends/python/type_parameter_names.py",
+            "sha256": "406c2800df2e677edb65744f6263cb108a69e1065a9cc3c959a2977d38d46acc"
+          },
+          {
+            "path": "pcc/frontends/python/type_parameters.py",
+            "sha256": "c9e46a0f146236f6571c9d8387347aa0f2cbadc4e2fca4a8adbb90985fdbe8c4"
+          },
+          {
+            "path": "pcc/stdlib/_typing.py",
+            "sha256": "0510a060b7f044f8cd01f405d043d3ba6e9a20c55734e34dae8dda1f48e56bdd"
+          },
+          {
+            "path": "pcc/stdlib/_typing_params.py",
+            "sha256": "b0263511ff5d8e176e4818b049bde964e4c394d1467cac4dfec1a20eeb850500"
+          }
+        ]
+      },
       "tests": [
         "tests/python/test_type_parameter_syntax.py::test_type_parameter_syntax_preserves_cpython_ast_inputs",
-        "tests/python/test_type_parameter_syntax.py::test_lowering_does_not_silently_erase_annotation_scopes",
-        "tests/python/test_type_parameter_syntax.py::test_native_parser_preserves_type_parameter_records"
+        "tests/python/test_type_parameter_syntax.py::test_native_parser_preserves_type_parameter_records",
+        "tests/python/test_native_type_parameters.py::test_programs_agree_with_cpython",
+        "tests/python/test_native_type_parameters.py::test_class_scope_alias_has_an_evaluator_and_a_namespace_cell",
+        "tests/python/test_native_type_parameters.py::test_class_scope_evaluation_matches_cpython"
       ],
       "diagnostics": [
         "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED"
       ],
-      "evidence": []
+      "evidence": [],
+      "acceptance": []
     },
     {
       "id": "python.typing.lazy-aliases",
@@ -492,17 +542,49 @@
       "chapter_ids": [
         "typing.aliases"
       ],
-      "scope": "Raw syntax preserves names, parameter kinds, bounds and defaults. Runtime annotation scopes and lazy alias evaluation are not implemented; lowering rejects these declarations explicitly rather than erasing them. Parser-only progress does not claim runtime support.",
-      "status": "explicitly_unimplemented",
+      "scope": "Type statements construct a TypeAliasType with a delayed evaluator and cache a successful value. The class-scope path retains the class namespace. The lifter still diagnoses a raw alias reaching it without the rewrite.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ba047d26aca856b771c0635b6ebf23971da73372c2ad7d94959000f708198538",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "ef85b383bce120d2c1b5c8fc326a75fb566fa71b557f86434702320411771a50"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
+            "sha256": "086ec6c5b9a714887f87b11b774a705b5b1bb6a6696e55b894815d67f8a1a461"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+          },
+          {
+            "path": "pcc/frontends/python/type_parameters.py",
+            "sha256": "c9e46a0f146236f6571c9d8387347aa0f2cbadc4e2fca4a8adbb90985fdbe8c4"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "4c12dbfd942bde599ec03686268f8b192f83001e4d41f8f4938c46be47f7562f"
+          },
+          {
+            "path": "pcc/stdlib/_typing.py",
+            "sha256": "0510a060b7f044f8cd01f405d043d3ba6e9a20c55734e34dae8dda1f48e56bdd"
+          }
+        ]
+      },
       "tests": [
         "tests/python/test_type_parameter_syntax.py::test_type_parameter_syntax_preserves_cpython_ast_inputs",
-        "tests/python/test_type_parameter_syntax.py::test_lowering_does_not_silently_erase_annotation_scopes",
-        "tests/python/test_type_parameter_syntax.py::test_native_parser_preserves_type_parameter_records"
+        "tests/python/test_type_parameter_syntax.py::test_native_parser_preserves_type_parameter_records",
+        "tests/python/test_native_type_parameters.py::test_programs_agree_with_cpython",
+        "tests/python/test_native_type_parameters.py::test_class_scope_alias_has_an_evaluator_and_a_namespace_cell",
+        "tests/python/test_native_type_parameters.py::test_class_scope_evaluation_matches_cpython"
       ],
       "diagnostics": [
         "PCC-PY-TYPE-ALIAS-UNIMPLEMENTED"
       ],
-      "evidence": []
+      "evidence": [],
+      "acceptance": []
     },
     {
       "id": "python.imports.lazy",
@@ -510,15 +592,34 @@
       "chapter_ids": [
         "statements.lazy-imports"
       ],
-      "scope": "The parser reads lazy import and lazy from-import as CPython does. Deferred loading is not implemented; lowering rejects the statement rather than importing at once.",
-      "status": "explicitly_unimplemented",
+      "scope": "Defer local module and from-import bindings until the first use, including relative imports in packages. The hot benchmark exercises repeated access after resolution. First use and invalid locations have separate tests.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ba19619320a7321f788fce1b48087af24dfb874e23bcb50c2e935f657e249dba",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/lazy_import_lowering.py",
+            "sha256": "6b9f29f544143c332f1c33ecd81260fbb639eb276484c1b8a09c3b8fb66af265"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+          },
+          {
+            "path": "pcc/frontends/python/py_parse.py",
+            "sha256": "f2bff2e3a8cb59e6310f5f346466998606a22a8baf20dd9219159cf7d7995d1b"
+          }
+        ]
+      },
       "tests": [
-        "tests/python/test_py_parse_cpython_parity.py::test_parsed_but_unimplemented_syntax_has_its_own_diagnostic"
+        "tests/python/test_native_lazy_imports.py::test_refused_places_have_cpythons_message",
+        "tests/python/test_native_lazy_imports.py::test_lazy_names_bind_on_first_use",
+        "tests/python/test_native_lazy_imports.py::test_a_module_runs_at_the_first_use_of_its_name",
+        "tests/python/test_native_lazy_imports.py::test_lazy_relative_imports_of_a_package"
       ],
-      "diagnostics": [
-        "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED"
-      ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "acceptance": []
     },
     {
       "id": "python.lexical.template-strings",
@@ -526,16 +627,37 @@
       "chapter_ids": [
         "lexical.tstrings"
       ],
-      "scope": "The parser keeps each field's expression, source text, conversion and format spec. string.templatelib objects are not implemented; lowering rejects the literal.",
-      "status": "explicitly_unimplemented",
+      "scope": "Build a Template with source-preserving Interpolation values, conversions and format specifications. Compare parsed fields and dynamic evaluation separately from ordinary compiled literals.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:eba35a510133a2827c25db374a4b7de39d77f593b126181e4fa3590d0d5be892",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+          },
+          {
+            "path": "pcc/frontends/python/py_parse.py",
+            "sha256": "f2bff2e3a8cb59e6310f5f346466998606a22a8baf20dd9219159cf7d7995d1b"
+          },
+          {
+            "path": "pcc/stdlib/_templatelib.py",
+            "sha256": "589b05995206fe7ea79fcbc058385016d4b79000b4587d5586e32219096d1269"
+          },
+          {
+            "path": "pcc/stdlib/string/templatelib.py",
+            "sha256": "cafa8b20e15ffc8839a93aacd64f9e28b6596055a04e0ece4d789575ab36b057"
+          }
+        ]
+      },
       "tests": [
         "tests/python/test_py_parse_cpython_parity.py::test_template_string_fields_keep_their_source",
-        "tests/python/test_py_parse_cpython_parity.py::test_parsed_but_unimplemented_syntax_has_its_own_diagnostic"
+        "tests/python/test_py_parse_cpython_parity.py::test_a_template_string_is_compiled_and_run_from_source_text",
+        "tests/python/test_native_library_ports.py::test_library_program_matches_cpython"
       ],
-      "diagnostics": [
-        "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED"
-      ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "acceptance": []
     },
     {
       "id": "python.pcc.observed-fd-wait",
@@ -1046,15 +1168,28 @@
       "chapter_ids": [
         "library.abc"
       ],
-      "scope": "Reading a directly imported abstractmethod as a value outside a class method decoration is rejected. No support is claimed for general first-class abstract decorators.",
-      "status": "explicitly_unimplemented",
+      "scope": "Read abc.abstractmethod as a first-class value, call it and retain the marked callable's identity.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:277f56d2440c2f874ae0a932d92301ed61adb6701c95bb13aeb02d3b953bfe30",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/name_lowering.py",
+            "sha256": "4ce5f7c64b911f694f4c44eebe38de01aa10c95a8e2e4777d947178231108272"
+          },
+          {
+            "path": "pcc/runtime/py/py_abc_runtime.py",
+            "sha256": "4a175a61c9f76cfe562c72a00a6721adc6f083b9fcd289b3398b0921d78350e1"
+          }
+        ]
+      },
       "tests": [
-        "tests/python/test_abc_abstract_classes.py::test_abstract_decorator_as_a_value_is_still_unsupported"
+        "tests/python/test_abc_abstract_classes.py::test_abstract_decorator_is_a_value",
+        "tests/python/test_abc_abstract_classes.py::test_native_abstract_decorator_as_a_value"
       ],
-      "diagnostics": [
-        "PCC-PY-ABC-VALUE-UNIMPLEMENTED"
-      ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "acceptance": []
     },
     {
       "id": "python.classes.subscripted-bases",
@@ -1093,11 +1228,10 @@
         "datamodel.mro-entries",
         "compound.class-definitions"
       ],
-      "scope": "A subscripted class base pcc does not lower is rejected explicitly instead of dropped from the native class: a subscript of a computed value (make()[int]); a class of this module that defines or inherits __class_getitem__, whose result and its __mro_entries__ are not modelled; and a class of this module or a builtin type that is not subscriptable, for which CPython raises TypeError when the class statement runs. No runtime support is claimed.",
+      "scope": "Subscripts of statically known non-subscriptable class bases such as int[str] still stop lowering instead of raising TypeError at execution time. Computed bases and custom __class_getitem__ are exercised by tests/python/test_computed_class_bases.py.",
       "status": "explicitly_unimplemented",
       "tests": [
-        "tests/python/test_subscripted_class_bases.py::test_unlowered_subscripted_base_is_rejected",
-        "tests/python/test_subscripted_class_bases.py::test_inherited_custom_class_getitem_is_rejected"
+        "tests/python/test_subscripted_class_bases.py::test_unlowered_subscripted_base_is_rejected"
       ],
       "diagnostics": [
         "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED"
@@ -3457,18 +3591,66 @@
       ],
       "diagnostics": [],
       "evidence": []
+    },
+    {
+      "id": "python.classes.other-builtin-bases",
+      "title": "Other builtin instance layouts",
+      "chapter_ids": [
+        "compound.class-definitions"
+      ],
+      "scope": "The ordinary class layout cannot yet represent subclasses of complex, enumerate, filter, map, reversed, super or zip.",
+      "status": "explicitly_unimplemented",
+      "tests": [
+        "tests/python/test_builtin_container_bases.py::test_other_missing_builtin_layouts_keep_an_explicit_diagnostic"
+      ],
+      "diagnostics": [
+        "PCC-PY-BUILTIN-BASE-UNIMPLEMENTED"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "python.imports.private-dotted",
+      "title": "Private dotted imports without an alias in a class",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "A dotted import with a mangled leading segment must keep the original module path while binding the private class name.",
+      "status": "explicitly_unimplemented",
+      "tests": [
+        "tests/python/test_contextual_diagnostic_lifetimes.py::test_context_real_frontend_failure_preserves_error_and_stops"
+      ],
+      "diagnostics": [
+        "PCC-PY-PRIVATE-DOTTED-IMPORT-UNIMPLEMENTED"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "python.functions.future-annotation-expressions",
+      "title": "Source text for complex postponed annotations",
+      "chapter_ids": [
+        "executionmodel.resolution-of-names"
+      ],
+      "scope": "The source printer for postponed function annotations rejects expressions outside its implemented subset, including conditional expressions.",
+      "status": "explicitly_unimplemented",
+      "tests": [
+        "tests/python/test_function_annotations_runtime.py::test_annotation_text_outside_the_printer_is_reported"
+      ],
+      "diagnostics": [
+        "PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED"
+      ],
+      "evidence": []
     }
   ],
   "diagnostics": {
     "inventory_complete": false,
-    "notes": "The existing Python diagnostic inventory is not yet migrated here. The new lexer errors reject invalid source characters and UTF-8; they are not unimplemented-feature diagnostics.",
+    "notes": "The frontend audit enumerates PCC-PY-*-UNIMPLEMENTED codes. Other unsupported behavior may still lack a dedicated diagnostic.",
     "codes": [
       {
         "code": "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED",
         "feature_id": "python.typing.annotation-scopes",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
+          "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
         }
       },
       {
@@ -3476,23 +3658,7 @@
         "feature_id": "python.typing.lazy-aliases",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
-        }
-      },
-      {
-        "code": "PCC-PY-LAZY-IMPORT-UNIMPLEMENTED",
-        "feature_id": "python.imports.lazy",
-        "source": {
-          "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
-        }
-      },
-      {
-        "code": "PCC-PY-TEMPLATE-STRING-UNIMPLEMENTED",
-        "feature_id": "python.lexical.template-strings",
-        "source": {
-          "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "c2725b6b300fd40b21a2cb2606ec5905b37c5683f7b1e98b0b153c3fe251f713"
+          "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
         }
       },
       {
@@ -3500,7 +3666,7 @@
         "feature_id": "python.classes.builtin-container-bases",
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
+          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
         }
       },
       {
@@ -3508,15 +3674,7 @@
         "feature_id": "python.classes.owned-module-bases",
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
-        }
-      },
-      {
-        "code": "PCC-PY-ABC-VALUE-UNIMPLEMENTED",
-        "feature_id": "python.abc.decorator-values",
-        "source": {
-          "path": "pcc/frontends/python/codegen/name_lowering.py",
-          "sha256": "6abfef0887dfc7af9eb5d9a90cd8907fc35f3e2fac60896c048ace12a5e49209"
+          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
         }
       },
       {
@@ -3524,7 +3682,31 @@
         "feature_id": "python.classes.subscripted-bases-unlowered",
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
+          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
+        }
+      },
+      {
+        "code": "PCC-PY-BUILTIN-BASE-UNIMPLEMENTED",
+        "feature_id": "python.classes.other-builtin-bases",
+        "source": {
+          "path": "pcc/frontends/python/codegen/class_gen.py",
+          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
+        }
+      },
+      {
+        "code": "PCC-PY-PRIVATE-DOTTED-IMPORT-UNIMPLEMENTED",
+        "feature_id": "python.imports.private-dotted",
+        "source": {
+          "path": "pcc/frontends/python/private_names.py",
+          "sha256": "2eece0c8f14471925bf756bc2ac4de7332beb3c77f12be07df34ec628c940b37"
+        }
+      },
+      {
+        "code": "PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED",
+        "feature_id": "python.functions.future-annotation-expressions",
+        "source": {
+          "path": "pcc/frontends/python/function_annotations.py",
+          "sha256": "1b16ad7741a9ef81716c31bf85f95b900701fae4adaca7d2a8b5a621c3875821"
         }
       }
     ],

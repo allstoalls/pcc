@@ -40,3 +40,12 @@ def test_user_class_named_like_a_container_and_dict_bases_still_lower():
                      "class Mapping(dict):\n    pass\n\n\nclass Items(list):\n    pass\n\n\n"
                      "values = Derived(), Mapping(), Items()\n")
     assert "PCC-PY-BUILTIN-CONTAINER-BASE-UNIMPLEMENTED" not in text
+
+
+@pytest.mark.parametrize("name", ["complex", "enumerate", "filter", "map", "reversed", "super", "zip"])
+def test_other_missing_builtin_layouts_keep_an_explicit_diagnostic(name):
+    from pcc.frontends.python.codegen.class_gen import ClassLoweringError
+
+    with pytest.raises(ClassLoweringError, match="PCC-PY-BUILTIN-BASE-UNIMPLEMENTED") as error:
+        _generate("class Child(" + name + "):\n    pass\n")
+    assert repr(name) in str(error.value)

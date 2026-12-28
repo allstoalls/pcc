@@ -12,6 +12,8 @@ PROGRAM = ROOT / "benchmarks" / "python" / "features" / "annotations.py"
 # Each round i contributes slope * i + offset.
 CONTRIBUTIONS = {
     "python.typing.static-declarations": (3, 2),
+    "python.typing.annotation-scopes": (0, 3),
+    "python.typing.lazy-aliases": (0, 2),
     "python.typing.protocol-annotations": (3, 5),
     "python.types.generic-alias-and-union": (1, 6),
     "python.typing.abc-alias-bases": (1, 3),
@@ -26,14 +28,18 @@ def workload():
     return runpy.run_path(str(PROGRAM))
 
 
-def test_annotation_cases_match_the_supported_inventory(workload, capsys):
+def test_annotation_cases_match_the_supported_inventory(workload, capsys, monkeypatch):
     inventory = json.loads((ROOT / "specs/features/python.json").read_text())
     supported = {
         row["id"] for row in inventory["features"]
         if row.get("implementation", {}).get("status", row.get("status")) == "supported"
         and (row["id"].startswith("python.typing.") or row["id"] == "python.types.generic-alias-and-union")
     }
-    cases = workload["CASES"]
+    monkeypatch.syspath_prepend(str(PROGRAM.parent))
+    declarations = runpy.run_path(str(PROGRAM.with_name("declarations.py")))["CASES"]
+    cases = dict(workload["CASES"])
+    assert cases.keys().isdisjoint(declarations)
+    cases.update((key, value) for key, value in declarations.items() if key.startswith("python.typing."))
     assert set(cases) == set(CONTRIBUTIONS) == supported
     assert len({op for op, expected in cases.values()}) == len(cases)
     for feature, (operation, expected) in cases.items():

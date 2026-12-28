@@ -175,6 +175,20 @@ def test_actual_diagnostic_scan_catches_new_codes_and_resolves_finite_helper(tmp
     assert not result["code_inventory_complete"]
 
 
+def test_python_diagnostic_codes_exclude_message_arguments_and_other_errors(tmp_path):
+    frontend = tmp_path / "pcc" / "frontends" / "python"
+    frontend.mkdir(parents=True)
+    (frontend / "syntax.py").write_text(
+        'raise Error("PCC-PY-BUILTIN-BASE-UNIMPLEMENTED: class " + repr(name))\n'
+        'raise Error(f"PCC-PY-OTHER-UNIMPLEMENTED: {text}")\n'
+        'raise Error("PCC-PY-IMPORT-COMPILER-MODULE: " + module)\n'
+        'raise Error("PCC-PY-" + expression + "-UNIMPLEMENTED: detail")\n'
+    )
+    result = ledger.scan_unsupported_codes(tmp_path, "python")
+    assert result["codes"] == ["PCC-PY-BUILTIN-BASE-UNIMPLEMENTED", "PCC-PY-OTHER-UNIMPLEMENTED"]
+    assert [row["line"] for row in result["unresolved_dynamic_sites"]] == [4]
+
+
 def test_dynamic_diagnostic_cannot_claim_complete_inventory(tmp_path):
     frontend = tmp_path / "pcc/frontends/go"
     frontend.mkdir(parents=True)

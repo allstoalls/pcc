@@ -364,6 +364,24 @@ def scan_unsupported_codes(root, language):
                 node = parents.get(node)
             return node
 
+        bindings = {}
+
+        def local_bindings(owner):
+            # One scope may contain thousands of string expressions. Keep
+            # the existing conservative treatment of nested mutations.
+            if owner not in bindings:
+                changes = set()
+                assigned = defaultdict(list)
+                for item in ast.walk(owner):
+                    if isinstance(item, (ast.AugAssign, ast.NamedExpr)) and isinstance(item.target, ast.Name):
+                        changes.add(item.target.id)
+                    if isinstance(item, ast.Assign) and scope(item) is owner:
+                        for target in item.targets:
+                            if isinstance(target, ast.Name):
+                                assigned[target.id].append(item.value)
+                bindings[owner] = changes, assigned
+            return bindings[owner]
+
         def strings(node, seen=frozenset()):
             if id(node) in seen:
                 return None
@@ -376,17 +394,13 @@ def scan_unsupported_codes(root, language):
                     if node.id in {arg.arg for arg in (*owner.args.posonlyargs, *owner.args.args,
                                                         *owner.args.kwonlyargs)}:
                         return None
-                    if any(isinstance(item, (ast.AugAssign, ast.NamedExpr))
-                           and isinstance(item.target, ast.Name) and item.target.id == node.id
-                           for item in ast.walk(owner)):
+                    changes, assigned = local_bindings(owner)
+                    if node.id in changes:
                         return None
                 if isinstance(constants.get(node.id), str) and owner is None:
                     return {constants[node.id]}
                 if owner is not None:
-                    assignments = [item.value for item in ast.walk(owner)
-                                   if isinstance(item, ast.Assign) and scope(item) is owner
-                                   and any(isinstance(target, ast.Name) and target.id == node.id
-                                           for target in item.targets)]
+                    assignments = assigned.get(node.id, ())
                     values = [strings(item, seen) for item in assignments]
                     if values and all(value is not None for value in values):
                         return set().union(*values)
@@ -459,6 +473,15 @@ def scan_unsupported_codes(root, language):
                 continue
             values = strings(expression)
             known_prefix = constant_prefix(expression)
+            if language == "python" and known_prefix.startswith("PCC-PY-"):
+                # PCC's Python diagnostics include the stable code before
+                # the variable part of the message, e.g. the class name.
+                code = known_prefix.partition(":")[0]
+                if re.fullmatch(r"PCC-PY-[A-Z0-9-]+-UNIMPLEMENTED", code):
+                    found.add(code)
+                elif ":" not in known_prefix and values is None:
+                    unresolved.append({"path": relative, "line": expression.lineno, "prefix": known_prefix})
+                continue
             relevant = (known_prefix.startswith(prefix) or values is not None
                         and any(value.startswith(prefix) for value in values))
             if not relevant:
