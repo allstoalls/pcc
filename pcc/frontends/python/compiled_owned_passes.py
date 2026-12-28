@@ -19,7 +19,7 @@ from pcc.ir.optimization.instcombine import instcombine_text
 from pcc.ir.optimization.dce import dce_module_text
 from pcc.ir.optimization.inline import inline_module
 from pcc.ir.optimization.jump_thread import jump_thread_text
-from pcc.ir.optimization.outline_slow_paths import outline_slow_paths_text
+from pcc.ir.optimization.outline_slow_paths import outline_last_slow_paths_text, outline_slow_paths_text
 from pcc.ir.optimization.share_tls_address import share_tls_address_text
 
 from pcc.frontends.python.compiled_default_passes import _has_py_cpy_call, _mem2reg_function, _sroa_function, run_compiled_default_tier
@@ -191,6 +191,8 @@ def run_owned_passes(text: str, names: list[str], decisions=None, observe=None) 
                 current, changed = jump_thread_text(current)
             elif name == "outline-slow-paths":
                 current, changed = outline_slow_paths_text(current)
+            elif name == "outline-slow-paths-last":
+                current, changed = outline_last_slow_paths_text(current)
             elif name == "share-tls-address":
                 current, changed = share_tls_address_text(current)
             elif name == "inline":

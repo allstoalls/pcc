@@ -2939,6 +2939,11 @@ def pcc_gc_release_known(o) -> None:
     if pcc_gc_counts_alone() != 0:
         _let_go_alone(o)
         return
+    _release_known_counted(o)
+
+
+def _release_known_counted(o) -> None:
+    """pcc_gc_release_known with other threads, moving objects or a log."""
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
     if _known_ref_checks() != 0:

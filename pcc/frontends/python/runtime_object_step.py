@@ -52,6 +52,8 @@ def keeps_importable_definitions(target: str) -> bool:
 
 
 OUTLINE_PASS = "outline-slow-paths"
+#: The same in the object phase, where small definitions have been copied already.
+OUTLINE_LAST_PASS = "outline-slow-paths-last"
 
 
 def _without_pass(passes: str, pass_name: str) -> str:
@@ -228,9 +230,9 @@ def link_time_ir(ir_text: str, name: str, imports_definitions: bool, deferred: b
         )
         imported, copies = import_cross_module_definitions(ir_text, inline_table, name)
         if copies:
-            return optimize_ir(imported, IMPORT_PASSES if deferred else _without_pass(IMPORT_PASSES, OUTLINE_PASS))
+            return optimize_ir(imported, IMPORT_PASSES if deferred else _without_pass(IMPORT_PASSES, OUTLINE_LAST_PASS))
     if deferred:
-        return optimize_ir(ir_text, OUTLINE_PASS + ",share-tls-address,dce")
+        return optimize_ir(ir_text, OUTLINE_LAST_PASS + ",share-tls-address,dce")
     return ir_text
 
 

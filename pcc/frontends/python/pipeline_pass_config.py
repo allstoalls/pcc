@@ -40,7 +40,7 @@ PYTHON_IR_PASS_PRESETS = {
 OWNED_PASS_NAMES = (
     "mem2reg", "sroa", "instsimplify", "simplifycfg", "fold-two-entry-phi",
     "instcombine", "dce", "inline", "inline-defined", "inline-defined-wide", "inline-defined-keep",
-    "jump-thread", "outline-slow-paths", "share-tls-address",
+    "jump-thread", "outline-slow-paths", "outline-slow-paths-last", "share-tls-address",
 )
 
 

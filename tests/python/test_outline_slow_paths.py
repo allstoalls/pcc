@@ -299,6 +299,14 @@ def test_small_functions_stay_cross_module_inline_candidates():
     assert outline_slow_paths_text(SIMPLE) == (SIMPLE, False)
 
 
+def test_small_functions_are_outlined_once_nothing_copies_them():
+    from pcc.frontends.python.compiled_owned_passes import run_owned_passes
+
+    text = run_owned_passes(SIMPLE, ["outline-slow-paths-last"])
+    assert text == _outline(SIMPLE)[0] != SIMPLE
+    assert run_owned_passes(SIMPLE, ["outline-slow-paths"]) == SIMPLE
+
+
 # The slow path rejoins kept code: the rejoined block is copied into the
 # slow function, and the kept copy keeps only its kept predecessors.
 REJOIN = HEADER + '''

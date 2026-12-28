@@ -44,8 +44,10 @@ atomics, arithmetic and tail calls, which the backend emits without a frame
 * Only AArch64 and x86-64 modules are outlined: their backends emit a
   function whose calls are all sibling calls without a frame. On x86-64
   that is the typed MIR route, which the runtime archive uses.
-* The function must have more than 64 instructions (smaller ones are
-  cross-module inline candidates, which an internal reference would end),
+* The function must have more than 64 instructions: smaller ones are
+  cross-module inline candidates, which an internal reference would end.
+  ``outline-slow-paths-last`` runs once other modules have taken their
+  copies and takes functions of any size. All need
   a return type of ``void``, ``ptr``, ``i32`` or ``i64``, and each slow
   path no more parameters than the target has argument registers. At most
   four slow paths and 4000 copied instructions are made per function.
@@ -683,6 +685,11 @@ def _stub_block(fn: Function, callee: str, return_type: str, seed: str, source: 
 def outline_slow_paths_text(ir_text: str) -> tuple[str, bool]:
     """Outline frame-forcing slow paths of every eligible definition."""
     return outline_slow_paths_sized(ir_text, _MIN_INSTRUCTIONS)
+
+
+def outline_last_slow_paths_text(ir_text: str) -> tuple[str, bool]:
+    """The same for definitions of any size: nothing copies them any more."""
+    return outline_slow_paths_sized(ir_text, 0)
 
 
 _TRIPLE_RE = re.compile(r'^target triple = "(?P<triple>[^"]*)"', re.M)
