@@ -355,9 +355,14 @@ def test_keys_sort_through_words_as_cpython_does():
         shapes.append([(1.5, first % 3, second % 5, text) for first, second, text in zip(shapes[0], shapes[4], texts[2])])
         shapes.append(["same" * chooser.randrange(9) + chooser.choice(letters) for _ in range(size)])
         shapes.append(["x" * chooser.randrange(300) for _ in range(size)])
+        # Sorted already, or each below the one before it; and almost so.
+        for step in (1, 3):
+            up = [float(index // step) for index in range(size)]
+            texts = ["%05d" % (index // step) for index in range(size)]
+            shapes += [up, up[::-1], up[1:] + [-1.0], up[:0:-1] + [9e9], [9e9] + up[1:], texts, texts[::-1]]
         for keys in shapes:
             for reverse in (False, True):
-                expected = sorted(range(size), key=keys.__getitem__, reverse=reverse)
+                expected = sorted(range(len(keys)), key=keys.__getitem__, reverse=reverse)
                 assert _ported_permutation(keys, reverse, "list", 0) == expected, (size, keys[:3], reverse)
 
 

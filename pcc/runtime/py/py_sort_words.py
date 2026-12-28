@@ -89,6 +89,36 @@ def _lowest_bit_read(span: int, count: int) -> int:
     return width - read if width > read else 0
 
 
+def _turn_round(words, count: int) -> None:
+    low: int = 0
+    high: int = count - 1
+    while low < high:
+        held: int = load_i64(words, low * 8)
+        store_i64(words, low * 8, load_i64(words, high * 8))
+        store_i64(words, high * 8, held)
+        low = low + 1
+        high = high - 1
+
+
+def _in_one_run(words, order, count: int) -> int:
+    """1 when the words are sorted already, or now because each one was below
+    the one before it: no two of these are equal, so turned round they are
+    sorted. Else 0, with nothing moved."""
+    index: int = 1
+    if load_i64(words, 0) <= load_i64(words, 8):
+        while index < count and load_i64(words, index * 8 - 8) <= load_i64(words, index * 8):
+            index = index + 1
+        return 1 if index == count else 0
+    while index < count and load_i64(words, index * 8 - 8) > load_i64(words, index * 8):
+        index = index + 1
+    if index < count:
+        return 0
+    _turn_round(words, count)
+    if ptr_is_null(order) == 0:
+        _turn_round(order, count)
+    return 1
+
+
 @c_abi_export("pcc_sort_words")
 def pcc_sort_words(words, order, spare_words, spare_order, count: int) -> None:
     """Sort signed words upwards, and with them the words of ``order`` if
@@ -96,6 +126,8 @@ def pcc_sort_words(words, order, spare_words, spare_order, count: int) -> None:
     room for ``count`` words each."""
     if count <= _FEW:
         _insert_each(words, order, count)
+        return
+    if _in_one_run(words, order, count) != 0:
         return
     low: int = load_i64(words, 0)
     high: int = low
@@ -179,12 +211,5 @@ def pcc_sort_tagged_items(items, spare, count: int, reverse: int) -> int:
             pcc_sort_words(items, null(), spare, null(), count)
             if reverse == 0:
                 return 1
-    low: int = 0
-    high: int = count - 1
-    while low < high:
-        held: int = load_i64(items, low * 8)
-        store_i64(items, low * 8, load_i64(items, high * 8))
-        store_i64(items, high * 8, held)
-        low = low + 1
-        high = high - 1
+    _turn_round(items, count)
     return 1
