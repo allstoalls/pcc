@@ -35,7 +35,7 @@ entry:
     "[ptr null]", "[i64 0, ptr null]",
 ))
 def test_tls_pointer_array_does_not_admit_addresses_or_unproved_literals(literal):
-    with pytest.raises(BackendUnavailable, match="zero aggregates"):
+    with pytest.raises(BackendUnavailable, match="ELF TLS lowering supports numbers, null pointers and records of these") as rejected:
         emit_x86_64_linux_asm(HEADER + '''
 @live = global i32 1
 @cache = thread_local global [2 x ptr] ''' + literal + ''', align 8
@@ -44,3 +44,5 @@ entry:
   ret ptr @cache
 }
 ''')
+    assert "for 'cache'" in str(rejected.value)
+    assert repr(literal) in str(rejected.value)

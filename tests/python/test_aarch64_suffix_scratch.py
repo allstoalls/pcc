@@ -189,12 +189,11 @@ def test_suffix_scratch_is_per_invocation_and_preserves_route_order(monkeypatch,
 
 
 def _owned_reload_case(*, nonempty=(), plan_type=None, incomplete=False, target="aarch64-darwin"):
-    from pcc.backend.self_backend_aarch64_fragments import AArch64EmissionFragments
+    from pcc.backend.self_backend_aarch64_darwin_mem import begin_direct_instruction_capture, end_direct_instruction_capture
     from pcc.backend.self_backend_precise_stackmaps import (
         FunctionStackMapPlan,
         PackedPlannedSafepoints,
     )
-    from pcc.backend.self_backend_value_arena import CompilerIntArena
 
     records = PackedPlannedSafepoints(block_names=["entry", "next"])
     for record in range(15):
@@ -211,19 +210,16 @@ def _owned_reload_case(*, nonempty=(), plan_type=None, incomplete=False, target=
         records.spans.truncate(59)
     cls = plan_type or FunctionStackMapPlan
     plan = cls("owned", 1, 32, "L_end", (), (), (), (), target, records)
-    sink = object.__new__(emitter._NativeAArch64Emission)
-    sink.fragments = AArch64EmissionFragments()
-    sink.direct_records = CompilerIntArena()
-    sink.direct_index = 0
-    sink.barrier_depth = 0
-    sink.structured_count = sink.direct_count = 0
-    sink.move_count = sink.unscaled_count = sink.fragment_record_count = 0
-    sink.call_count = 0
-    # Unoptimized emission publishes each fragment as it is produced, as
-    # _NativeAArch64Emission.__init__ sets for optimize=False.
-    sink.collecting_optimized = False
-    # Only the optimized module route binds the shared direct capture.
-    sink._shared_direct_capture = False
+    # Use the real ownership/initializer path. Only the final builder's
+    # observable label/word events are substituted, not its scratch arenas.
+    begin_direct_instruction_capture()
+    try:
+        sink = emitter._NativeAArch64Emission(optimize=False)
+    except BaseException:
+        end_direct_instruction_capture()
+        records.close()
+        raise
+    sink.fixture_builder = sink.builder
     sink.events = []
 
     class Builder:
@@ -238,9 +234,14 @@ def _owned_reload_case(*, nonempty=(), plan_type=None, incomplete=False, target=
 
 
 def _release_reload_case(plan, sink):
-    plan.packed_records.close()
-    sink.fragments.close()
-    sink.direct_records.close()
+    from pcc.backend.self_backend_aarch64_darwin_mem import end_direct_instruction_capture
+
+    sink.builder = sink.fixture_builder
+    try:
+        sink.close()
+    finally:
+        end_direct_instruction_capture()
+        plan.packed_records.close()
 
 
 def _record_sink_lines(monkeypatch):
