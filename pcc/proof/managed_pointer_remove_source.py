@@ -8,21 +8,79 @@ occupied until overwritten/cleared). The unchosen branch writes nothing.
 At the first physical zero the loop clears the final logical hole and
 decrements the count once. The cyclic mask is interpreted at admitted
 power-of-two capacity with bounded physical addresses. This projection
-does not yet prove scan termination, lookup reachability after removal,
-or concurrent read safety. For a finite list of selected moves with
+does not yet prove lookup reachability after removal or concurrent
+read safety. For a finite list of selected moves with
 distinct in-bounds hole/probe and nonzero moved keys, the proof establishes
 identity multiplicity and occupied count after clearing the final hole.
-The actual scan must still be proved to produce such a finite trace.
+The bounded scan below reads the next cyclic slot from the evolving
+physical table, moves the old hole only when the source condition holds,
+and stops on the first physical zero. The bound is a proof device, not
+a runtime fallback; exhaustion is inadmissible for a nonfull table.
 """
 from __future__ import annotations
-from pcc.proof.runtime import Fn, Nat, Bool
+from dataclasses import dataclass
+from pcc.proof.runtime import Fn, Nat, Bool, Data
 from pcc.proof.allocator_rehash_source import word
-from pcc.proof.allocator_probe_roster_source import distance
+from pcc.proof.allocator_probe_roster_source import distance, power_two, physical_index
 from pcc.proof.prelude import monus
 
 
 def move_selected(cap: Nat,home: Nat,hole: Nat,probe: Nat,key: Nat) -> Bool:
     return not (key==0) and distance(cap,home,probe)>=distance(cap,hole,probe)
+
+
+class Scan(Data):
+    pass
+
+
+@dataclass(frozen=True)
+class ReachedEmpty(Scan):
+    moves: list[Nat]
+
+
+@dataclass(frozen=True)
+class ScanExhausted(Scan):
+    moves: list[Nat]
+
+
+def scan_moves(result: Scan) -> list[Nat]:
+    match result:
+        case ReachedEmpty(moves):
+            return moves
+        case ScanExhausted(moves):
+            return moves
+
+
+def scan_completed(result: Scan) -> Bool:
+    match result:
+        case ReachedEmpty(_):
+            return True
+        case ScanExhausted(_):
+            return False
+
+
+def prepend_move(probe: Nat,result: Scan) -> Scan:
+    match result:
+        case ReachedEmpty(moves):
+            return ReachedEmpty([probe,*moves])
+        case ScanExhausted(moves):
+            return ScanExhausted([probe,*moves])
+
+
+def scan(bits: Nat,origin: Nat,t: Nat,n: Nat,read: Fn[Nat,Nat],home: Fn[Nat,Nat],hole_at: Nat) -> Scan:
+    match n:
+        case 0:
+            return ScanExhausted([])
+        case _:
+            probe=physical_index(bits,origin,t)
+            hole=physical_index(bits,origin,hole_at)
+            key=read(probe)
+            if key==0:
+                return ReachedEmpty([])
+            if move_selected(power_two(bits),home(key),hole,probe,key):
+                return prepend_move(probe,scan(bits,origin,t+1,n-1,
+                    lambda q:word(read,hole,key,q),home,t))
+            return scan(bits,origin,t+1,n-1,read,home,hole_at)
 
 
 def logical_word(read: Fn[Nat,Nat],hole: Nat,q: Nat) -> Nat:

@@ -101,6 +101,12 @@ class RemoveTable(Table):
         assert self.events[-1]==("count",sum(self.residents.values()))
         assert Counter(x for x in self.tables[self.slots] if x)==self.residents
         assert all(self.tables[self.slots][self.probe(x).index]==x for x in self.residents)
+        bits=self.cap.bit_length()-1
+        hashptr=self.env["pcc_gc_index_py_hash_ptr"]
+        scanned=model.scan(bits,hit.index,1,self.cap-1,lambda i:before[i],
+                           lambda key:hashptr(key)&(self.cap-1),0)
+        assert model.scan_completed(scanned)
+        assert model.scan_moves(scanned)==self.trace
         assert model.valid_moves(hit.index,self.trace,self.cap)
         assert model.live_moves(lambda i:before[i],hit.index,self.trace)
         assert [model.final_words(lambda i:before[i],hit.index,self.trace,i) for i in range(self.cap)]==self.tables[self.slots]
@@ -136,3 +142,28 @@ def test_actual_wrapped_cluster_moves_all_residents_and_misses_do_not_write():
     assert [t.probe(k).index for k in keys[1:]]==[7,0,1]
     for key in (keys[0],0,3):
         assert t.remove(key)==0 and t.events==[]
+
+
+
+def test_scan_kernel_and_independent_certificate(tmp_path):
+    cert=tmp_path/"scan.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_remove_scan.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_scan_cannot_claim_completion_without_capacity():
+    source=(PROOF/"managed_pointer_remove_scan.py").read_text()
+    old="scan_completed(scan(bits,origin,1,monus(power_two(bits),1),read,home,0)),True]"
+    assert source.count(old)>=1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false scan bound>","pcc.proof.managed_pointer_remove_scan",
+                                source.replace(old,"scan_completed(scan(bits,origin,1,0,read,home,0)),True]",1))
+
+
+def test_full_table_scan_exhaustion_is_not_a_success():
+    rows=[8,16,24,32]
+    result=model.scan(2,0,1,3,rows.__getitem__,lambda _:0,0)
+    assert not model.scan_completed(result)
+    assert model.scan_moves(result)==[1,2,3]
