@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import sys
 
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
@@ -44,7 +45,10 @@ if kind == _ATTR_RES_FIELD:
     field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE)
     if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
         return field
-    return null()
+    if ptr_is_null(field) == 0 or load_i32(entry, 36) & 4 == 0 or ptr_is_null(fallback) != 0 or (ptr_is_null(_instance_dict_of(inst, cls)) == 0):
+        return null()
+    py_incref(fallback)
+    return fallback
 if kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and (kind != _ATTR_RES_CLASS_ATTR) and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0):
     return null()
 own = _instance_dict_of(inst, cls)
@@ -214,9 +218,28 @@ elif tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TY
     entry = _attr_res_find_any(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name)
 else:
     return
-if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_ABSENT:
+if ptr_is_null(entry) == 0 and (load_i32(entry, 12) == _ATTR_RES_ABSENT or _nothing_behind_field(entry, name) != 0):
     store_i32(entry, 36, load_i32(entry, 36) | 4)
 '''
+#: What an empty field asks after itself and the instance's dict has to be nothing for the class: the questions of the whole lookup.
+BEHIND_FIELD = '''
+cls = load_ptr(entry, 0)
+if (load_i32(entry, 12) != _ATTR_RES_FIELD or (load_i8(name, 0) == 95 and load_i8(name, 1) == 95)
+        or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_CLASS_DICT_SUBCLASS | _EXCEPTION_SUBCLASS_CLASS_FLAG)) != 0
+        or _class_is_module(cls) != 0 or ptr_is_null(_class_lookup_in_mro(cls, cstr("__getattr__"))) == 0
+        or ptr_is_null(_class_lookup_in_mro(cls, name)) == 0):
+    return 0
+value = _class_attr_lookup_in_mro(cls, name)
+if ptr_is_null(value) == 0:
+    py_decref(value)
+    return 0
+return 1 if py_err_occurred() == 0 else 0
+'''
+#: Where the whole lookup asks each of them, after the field and the dict.
+BEHIND_ASKED = {
+    "_class_attr_lookup_in_mro", "_class_lookup_in_mro", "py_dict_subclass_getattr", "_builtin_mro_member", "_object_namespace_get", "py_weakref_first",
+    "_module_getattr", "_lookup_field_index", "_instance_dynamic_dict", "_instance_materialize_dict", "_cstr_is_dunder_dict",
+}
 NOTE_CLASS = '''
 if pcc_gc_counts_alone() == 0:
     return
@@ -467,6 +490,14 @@ def full_lookup(functions):
     )
 
 
+def behind_field(functions):
+    """The whole lookup asks nothing after a record but what ``_nothing_behind_field`` knows of."""
+    body = functions["_instance_getattr_default_body"].body
+    first = next(index for index, line in enumerate(body) if ast.unparse(line) == "outcome_epoch: int = _class_attr_cache_epoch()")
+    asked = {ast.unparse(node.func) for line in body[first:] for node in ast.walk(line) if isinstance(node, ast.Call)}
+    return {name for name in asked if re.search("lookup_in_mro|getattr$|member$|namespace_get|weakref|field_index|_dict$", name)} == BEHIND_ASKED
+
+
 def callers(functions, name):
     return {here for here, function in functions.items() for node in ast.walk(function) if isinstance(node, ast.Call) and ast.unparse(node.func) == name}
 
@@ -557,6 +588,8 @@ def translate(root=RUNTIME):
             "_own_place_note",
         }
         and lines(functions["pcc_class_attr_res_note_missing"].body) == texts(NOTE_MISSING)
+        and lines(functions["_nothing_behind_field"].body) == texts(BEHIND_FIELD)
+        and callers(functions, "_nothing_behind_field") == {"pcc_class_attr_res_note_missing"} and behind_field(functions)
         and lines(functions["pcc_class_attr_res_note_class_read"].body) == texts(NOTE_CLASS)
         and [ast.unparse(node) for node in ast.walk(functions["pcc_class_attr_res_note_store"])
              if isinstance(node, ast.Expr) and "store_" in ast.unparse(node) and not isinstance(node.value, ast.Constant)] == [NOTE_STORE]
@@ -633,7 +666,12 @@ class Has(Own):
 
 @dataclass(frozen=True)
 class Lacks(Own):
-    """It has no such name, or there is no dict."""
+    """It has no such name."""
+
+
+@dataclass(frozen=True)
+class NoDict(Own):
+    pass
 
 
 @dataclass(frozen=True)
@@ -680,8 +718,14 @@ class SomethingElse(Answer):
     pass
 
 
-def of_field(bound: Bool, counted: Bool) -> Answer:
-    return FieldValue() if bound and counted else Undecided()
+def of_field(bound: Bool, counted: Bool, own: Own, missing: Bool, default: Bool) -> Answer:
+    if bound:
+        return FieldValue() if counted else Undecided()
+    match own:
+        case NoDict():
+            return Default() if missing and default else Undecided()
+        case _:
+            return Undecided()
 
 
 def of_own(own: Own, last: Answer) -> Answer:
@@ -690,6 +734,8 @@ def of_own(own: Own, last: Answer) -> Answer:
             return OwnValue()
         case Lacks():
             return last
+        case NoDict():
+            return last
         case Unsure():
             return Undecided()
 
@@ -697,7 +743,7 @@ def of_own(own: Own, last: Answer) -> Answer:
 def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool) -> Answer:
     match kind:
         case Field():
-            return of_field(bound, counted)
+            return of_field(bound, counted, own, missing, default)
         case Method():
             return of_own(own, Function() if counted else Undecided()) if called else Undecided()
         case Absent():

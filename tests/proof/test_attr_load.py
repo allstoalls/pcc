@@ -39,7 +39,7 @@ def test_the_translation_is_that_of_the_source():
 CLAIMS = '''
 from pcc.proof.attr_load import begins, class_whole, decided, finds_the_name, no_zero, same_answer, same_class_answer, same_value_answer, value_whole, whole
 from pcc.proof.attr_load_source import (
-    Absent, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, Own, OwnValue, SomethingElse, ValueOfClass,
+    Absent, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, NoDict, Own, OwnValue, SomethingElse, ValueOfClass,
     from_class_record, from_record, from_value_record,
 )
 from pcc.proof.lists import append, same
@@ -49,15 +49,17 @@ from pcc.proof.runtime import Bool, Nat, Pi
 
 def answers(
     ready: Bool, found: Bool, asked: Bool, member: Bool, exception: Bool, hook: Bool,
-    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, special: Bool,
+    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, behind: Bool, special: Bool,
     nothing: Pi[Eq[asked, True], lambda _: And[Eq[member, False], And[Eq[exception, False], Eq[hook, False]]]],
-    quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
+    clear: Pi[Eq[missing, True], lambda _: Eq[behind, False]], quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
     yes: Eq[decided(from_record(ready, found, asked, kind, bound, counted, own, called, missing, default)), True],
 ) -> Eq[
     from_record(ready, found, asked, kind, bound, counted, own, called, missing, default),
-    whole(member, exception, hook, kind, bound, own, called, special, default),
+    whole(member, exception, hook, kind, bound, own, called, behind, special, default),
 ]:
-    return same_answer(ready, found, asked, member, exception, hook, kind, bound, counted, own, called, missing, default, special, nothing, quiet, yes)
+    return same_answer(
+        ready, found, asked, member, exception, hook, kind, bound, counted, own, called, missing, default, behind, special, nothing, clear, quiet, yes
+    )
 
 
 def class_answers(
@@ -92,21 +94,34 @@ def names(record: list[Nat], name: list[Nat], beyond: list[Nat], a: Eq[no_zero(r
 
 def python_order(kind: Kind, own: Own, absent: Bool) -> And[
     And[
-        Eq[whole(False, False, False, Field(), True, own, False, False, False), FieldValue()],
-        Eq[whole(True, False, False, kind, True, own, False, False, True), SomethingElse()],
+        Eq[whole(False, False, False, Field(), True, own, False, False, False, False), FieldValue()],
+        Eq[whole(True, False, False, kind, True, own, False, False, False, True), SomethingElse()],
     ],
     And[
         And[
-            Eq[whole(False, False, False, Method(), True, Has(), True, False, False), OwnValue()],
-            Eq[whole(False, False, False, Method(), True, Lacks(), True, False, False), Function()],
+            Eq[whole(False, False, False, Method(), True, Has(), True, False, False, False), OwnValue()],
+            Eq[whole(False, False, False, Method(), True, Lacks(), True, False, False, False), Function()],
         ],
         And[
-            Eq[whole(False, False, False, Absent(), True, Lacks(), False, False, True), Default()],
+            Eq[whole(False, False, False, Absent(), True, Lacks(), False, False, False, True), Default()],
             Eq[class_whole(True, False, absent, False, True), SomethingElse()],
         ],
     ],
 ]:
     return Both(Both(Refl(), Refl()), Both(Both(Refl(), Refl()), Both(Refl(), Refl())))
+
+
+def empty_field() -> And[
+    And[
+        Eq[whole(False, False, False, Field(), False, NoDict(), False, True, False, True), SomethingElse()],
+        Eq[whole(False, False, False, Field(), False, Has(), False, True, False, True), OwnValue()],
+    ],
+    And[
+        Eq[whole(False, False, False, Field(), False, NoDict(), False, False, False, True), Default()],
+        Eq[from_record(True, True, True, Field(), False, False, NoDict(), False, True, True), Default()],
+    ],
+]:
+    return Both(Both(Refl(), Refl()), Both(Refl(), Refl()))
 
 
 def it_answers() -> And[
@@ -139,6 +154,8 @@ def test_the_theorems_say_that_both_lookups_agree():
 @pytest.mark.parametrize("function, old, new", [
     ("_attr_res_slot", "slot * _ATTR_RES_ENTRY_SIZE", "slot * 64"),
     ("_attr_load_at", "name, site, 1)", "name, site, 0)"),
+    ("_attr_load_at", " or (load_i32(entry, 36) & 4) == 0 or ptr_is_null(fallback) != 0\n                or", " or ptr_is_null(fallback) != 0\n                or"),
+    ("_attr_load_at", "\n                or ptr_is_null(_instance_dict_of(inst, cls)) == 0):", "):"),
     ("_attr_load_at", "        if found != 0:\n            return null()\n", ""),
     # A value of the program's own class can have a __get__.
     ("_attr_load_at", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),
@@ -175,6 +192,9 @@ def test_another_lookup_is_refused(tmp_path, function, old, new):
     ("pcc_class_attr_res_note_store", "| 2)", "| 3)", "asked_is_noted_last"),
     ("pcc_class_attr_res_note_missing", "store_i32(missed, 36, 4)", "store_i32(missed, 36, 5)", "asked_is_noted_last"),
     ("_no_getattribute_store", "    table = global_load_ptr(", "    key = _value_key(cls)\n    table = global_load_ptr(", "value_misses_as_modelled"),
+    ("_nothing_behind_field", "ptr_is_null(_class_lookup_in_mro(cls, name)) == 0", "0 != 0", "asked_is_noted_last"),
+    ("_nothing_behind_field", "(load_i8(name, 0) == 95 and load_i8(name, 1) == 95)", "0 != 0", "asked_is_noted_last"),
+    ("_instance_getattr_default_body", "        first_ref = py_weakref_first(inst)\n", "        first_ref = py_other_member(inst)\n", "asked_is_noted_last"),
     ("_instance_getattr_default_body", "            return _instance_dict_attr(inst, cls, name)\n", "            return null()\n", "full_lookup_as_modelled"),
 ])
 def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, function, old, new, fact):
@@ -230,7 +250,10 @@ def test_a_shorter_record_cannot_hold_the_checked_flag(tmp_path):
 
 def test_a_wrong_model_has_no_proof():
     text = (PROOF / "attr_load.py").read_text("utf-8")
-    right = "return FieldValue() if bound else SomethingElse()"
-    assert text.count(right) == 1
-    with pytest.raises(CheckError):
-        Session()._check_source("<wrong>", "wrong", text.replace(right, "return SomethingElse()"))
+    for right, wrong in (
+        ("return FieldValue() if bound else of_own_whole(own, SomethingElse() if behind else of_miss(special, default))", "return SomethingElse()"),
+        ("SomethingElse() if behind else of_miss(special, default)", "of_miss(True, default)"),
+    ):
+        assert text.count(right) >= 1
+        with pytest.raises(CheckError):
+            Session()._check_source("<wrong>", "wrong", text.replace(right, wrong, 1))

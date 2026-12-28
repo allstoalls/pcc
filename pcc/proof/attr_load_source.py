@@ -57,7 +57,12 @@ class Has(Own):
 
 @dataclass(frozen=True)
 class Lacks(Own):
-    """It has no such name, or there is no dict."""
+    """It has no such name."""
+
+
+@dataclass(frozen=True)
+class NoDict(Own):
+    pass
 
 
 @dataclass(frozen=True)
@@ -104,8 +109,14 @@ class SomethingElse(Answer):
     pass
 
 
-def of_field(bound: Bool, counted: Bool) -> Answer:
-    return FieldValue() if bound and counted else Undecided()
+def of_field(bound: Bool, counted: Bool, own: Own, missing: Bool, default: Bool) -> Answer:
+    if bound:
+        return FieldValue() if counted else Undecided()
+    match own:
+        case NoDict():
+            return Default() if missing and default else Undecided()
+        case _:
+            return Undecided()
 
 
 def of_own(own: Own, last: Answer) -> Answer:
@@ -114,6 +125,8 @@ def of_own(own: Own, last: Answer) -> Answer:
             return OwnValue()
         case Lacks():
             return last
+        case NoDict():
+            return last
         case Unsure():
             return Undecided()
 
@@ -121,7 +134,7 @@ def of_own(own: Own, last: Answer) -> Answer:
 def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool) -> Answer:
     match kind:
         case Field():
-            return of_field(bound, counted)
+            return of_field(bound, counted, own, missing, default)
         case Method():
             return of_own(own, Function() if counted else Undecided()) if called else Undecided()
         case Absent():

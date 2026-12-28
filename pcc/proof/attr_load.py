@@ -7,7 +7,7 @@ member, an exception member and ``__getattribute__`` first, and then does what
 the record says. ``asked`` in the record says that those three gave nothing.
 Their answers depend on the class and the name only and hold until the epoch
 changes, which retires the record. ``missing`` says the same of what a miss asks
-last, for a getattr with a default. ``same_class_answer``: a read of a class
+last, for a getattr with a default, and of what the class has behind a field. ``same_class_answer``: a read of a class
 object from its own record gives what the whole read gives.
 ``same_value_answer``: so does a getattr with a default of None, a bool, an int,
 a float or a str. What these types have never changes.
@@ -23,9 +23,9 @@ from __future__ import annotations
 
 from pcc.proof.arithmetic import band_right, nat_eq_of_eq, nat_eq_true
 from pcc.proof.attr_load_source import (
-    Absent, Answer, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, OtherKind, Own, OwnValue,
+    Absent, Answer, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, NoDict, OtherKind, Own, OwnValue,
     SomethingElse, Undecided, Unsure, ValueOfClass, asked_is_noted_last, class_reads_as_modelled, from_class_record, from_record,
-    from_value_record, full_lookup_as_modelled, new_records_are_not_asked, of_kind, of_own, old_records_are_not_found, value_misses_as_modelled,
+    from_value_record, full_lookup_as_modelled, new_records_are_not_asked, of_field, of_kind, of_own, old_records_are_not_found, value_misses_as_modelled,
 )
 from pcc.proof.collector_refinement import look
 from pcc.proof.lists import append, length, same
@@ -42,14 +42,20 @@ def of_own_whole(own: Own, last: Answer) -> Answer:
             return OwnValue()
         case Lacks():
             return last
+        case NoDict():
+            return last
         case Unsure():
             return SomethingElse()
 
 
-def whole_record(kind: Kind, bound: Bool, own: Own, called: Bool, special: Bool, default: Bool) -> Answer:
+def of_miss(special: Bool, default: Bool) -> Answer:
+    return SomethingElse() if special else Default() if default else SomethingElse()
+
+
+def whole_record(kind: Kind, bound: Bool, own: Own, called: Bool, behind: Bool, special: Bool, default: Bool) -> Answer:
     match kind:
         case Field():
-            return FieldValue() if bound else SomethingElse()
+            return FieldValue() if bound else of_own_whole(own, SomethingElse() if behind else of_miss(special, default))
         case Method():
             return of_own_whole(own, Function() if called else SomethingElse())
         case Absent():
@@ -63,12 +69,13 @@ def whole_record(kind: Kind, bound: Bool, own: Own, called: Bool, special: Bool,
 
 
 def whole(
-    member: Bool, exception: Bool, hook: Bool, kind: Kind, bound: Bool, own: Own, called: Bool, special: Bool, default: Bool,
+    member: Bool, exception: Bool, hook: Bool, kind: Kind, bound: Bool, own: Own, called: Bool, behind: Bool, special: Bool, default: Bool,
 ) -> Answer:
     """py_obj_getattr, with a ``default`` py_obj_getattr_with_default, and py_instance_getattr_for_call where ``called``.
-    ``special``: the type of a builtin object has the name, which a miss asks last."""
+    ``behind``: the class or its ``__getattr__`` answers for an empty field. ``special``: the type of a builtin object
+    has the name, which a miss asks last."""
     return SomethingElse() if member else SomethingElse() if exception else SomethingElse() if hook else whole_record(
-        kind, bound, own, called, special, default
+        kind, bound, own, called, behind, special, default
     )
 
 
@@ -101,6 +108,8 @@ def of_own_same(own: Own, last: Answer, end: Answer, same: Pi[Eq[decided(last), 
         case Has():
             return Refl()
         case Lacks():
+            return same(yes)
+        case NoDict():
             return same(yes)
         case Unsure():
             return not_both(False, yes, Refl())
@@ -138,15 +147,39 @@ def class_value_same(plain: Bool, counted: Bool, yes: Eq[decided(ValueOfClass() 
             return not_both(False, yes, Refl())
 
 
+def empty_same(own: Own, counted: Bool, missing: Bool, default: Bool, behind: Bool, special: Bool, clear: Pi[Eq[missing, True], lambda _: Eq[behind, False]],
+               quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]], yes: Eq[decided(of_field(False, counted, own, missing, default)), True]) -> Eq[
+    of_field(False, counted, own, missing, default), of_own_whole(own, SomethingElse() if behind else of_miss(special, default))
+]:
+    """An empty field of an instance without a dict: the default, when a getattr with one has missed the name."""
+    match own:
+        case NoDict():
+            match missing, default:
+                case (True, True):
+                    match clear(Refl()), quiet(Refl()):
+                        case Refl(), Refl():
+                            return Refl()
+                case (False, _):
+                    return not_both(False, yes, Refl())
+                case (True, False):
+                    return not_both(False, yes, Refl())
+        case Has():
+            return not_both(False, yes, Refl())
+        case Lacks():
+            return not_both(False, yes, Refl())
+        case Unsure():
+            return not_both(False, yes, Refl())
+
+
 def nothing_same(end: Answer, yes: Eq[False, True]) -> Eq[Undecided(), end]:
     return not_both(False, yes, Refl())
 
 
 def of_kind_same(
-    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, special: Bool,
-    quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
+    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, behind: Bool, special: Bool,
+    clear: Pi[Eq[missing, True], lambda _: Eq[behind, False]], quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
     yes: Eq[decided(of_kind(kind, bound, counted, own, called, missing, default)), True],
-) -> Eq[of_kind(kind, bound, counted, own, called, missing, default), whole_record(kind, bound, own, called, special, default)]:
+) -> Eq[of_kind(kind, bound, counted, own, called, missing, default), whole_record(kind, bound, own, called, behind, special, default)]:
     match kind:
         case Field():
             match bound, counted:
@@ -155,7 +188,7 @@ def of_kind_same(
                 case (True, False):
                     return not_both(False, yes, Refl())
                 case (False, _):
-                    return not_both(False, yes, Refl())
+                    return empty_same(own, counted, missing, default, behind, special, clear, quiet, yes)
         case Method():
             if called:
                 return of_own_same(own, Function() if counted else Undecided(), Function(), lambda e: function_same(counted, e), yes)
@@ -178,20 +211,20 @@ def of_kind_same(
 
 def same_answer(
     ready: Bool, found: Bool, asked: Bool, member: Bool, exception: Bool, hook: Bool,
-    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, special: Bool,
+    kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool, behind: Bool, special: Bool,
     nothing: Pi[Eq[asked, True], lambda _: And[Eq[member, False], And[Eq[exception, False], Eq[hook, False]]]],
-    quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
+    clear: Pi[Eq[missing, True], lambda _: Eq[behind, False]], quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]],
     yes: Eq[decided(from_record(ready, found, asked, kind, bound, counted, own, called, missing, default)), True],
 ) -> Eq[
     from_record(ready, found, asked, kind, bound, counted, own, called, missing, default),
-    whole(member, exception, hook, kind, bound, own, called, special, default),
+    whole(member, exception, hook, kind, bound, own, called, behind, special, default),
 ]:
     """If the record's lookup answers, the whole lookup gives the same answer."""
     match ready, found, asked:
         case (True, True, True):
             match nothing(Refl()):
                 case Both(Refl(), Both(Refl(), Refl())):
-                    return of_kind_same(kind, bound, counted, own, called, missing, default, special, quiet, yes)
+                    return of_kind_same(kind, bound, counted, own, called, missing, default, behind, special, clear, quiet, yes)
         case (False, _, _):
             return not_both(False, yes, Refl())
         case (_, False, _):
@@ -259,7 +292,7 @@ def as_modelled() -> And[
         Eq[full_lookup_as_modelled(), True], And[Eq[class_reads_as_modelled(), True], Eq[value_misses_as_modelled(), True]],
     ]],
 ]:
-    """The runtime does what ``whole``, ``class_whole``, ``value_whole``, ``nothing`` and ``quiet`` say."""
+    """The runtime does what ``whole``, ``class_whole``, ``value_whole``, ``nothing``, ``clear`` and ``quiet`` say."""
     return Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Both(Refl(), Refl()))))
 
 

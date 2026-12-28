@@ -2030,12 +2030,30 @@ def pcc_class_attr_res_note_store(cls, name) -> None:
         store_i32(entry, 36, load_i32(entry, 36) | 2)
 
 
+def _nothing_behind_field(entry, name) -> int:
+    """Whether the record is of a field, and an instance without a dict whose
+    field is empty has no attribute `name` at all: `_instance_getattr_default_body`
+    asks the class, `object` and `__getattr__` after the field. `object` has
+    only names that begin with two underscores."""
+    cls = load_ptr(entry, 0)
+    if (load_i32(entry, 12) != _ATTR_RES_FIELD or (load_i8(name, 0) == 95 and load_i8(name, 1) == 95)
+            or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_CLASS_DICT_SUBCLASS | _EXCEPTION_SUBCLASS_CLASS_FLAG)) != 0
+            or _class_is_module(cls) != 0 or ptr_is_null(_class_lookup_in_mro(cls, cstr("__getattr__"))) == 0
+            or ptr_is_null(_class_lookup_in_mro(cls, name)) == 0):
+        return 0
+    value = _class_attr_lookup_in_mro(cls, name)
+    if ptr_is_null(value) == 0:
+        py_decref(value)
+        return 0
+    return 1 if py_err_occurred() == 0 else 0
+
+
 @c_abi_export("pcc_class_attr_res_note_missing")
 def pcc_class_attr_res_note_missing(o, name) -> None:
     """A getattr with a default found nothing at all for `o.name` and gives
     the default. While the epoch lasts, so does the next one for a class
-    object, for an instance whose own dict lacks the name, and for None, a
-    bool, an int, a float or a str."""
+    object, for an instance whose own dict lacks the name or whose field is
+    empty, and for None, a bool, an int, a float or a str."""
     if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0:
         return
     key = _value_key(o)
@@ -2055,7 +2073,7 @@ def pcc_class_attr_res_note_missing(o, name) -> None:
         entry = _attr_res_find_any(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name)
     else:
         return
-    if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_ABSENT:
+    if ptr_is_null(entry) == 0 and (load_i32(entry, 12) == _ATTR_RES_ABSENT or _nothing_behind_field(entry, name) != 0):
         store_i32(entry, 36, load_i32(entry, 36) | 4)
 
 
@@ -2112,7 +2130,7 @@ def _attr_load_at(inst, name, out_self, fallback, site):
     Only a field that is bound, a name that the instance's own dict has, a
     plain value of the class, with `out_self` a plain method: it is the
     function, and `inst` goes to `out_self`. With `fallback` also the default
-    of a getattr that finds nothing. pcc/proof/attr_load.py.
+    of a getattr that finds nothing, for an empty field too. pcc/proof/attr_load.py.
     """
     if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or ptr_is_null(name) != 0:
         return null()
@@ -2134,7 +2152,11 @@ def _attr_load_at(inst, name, out_self, fallback, site):
         field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE)
         if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
             return field
-        return null()
+        if (ptr_is_null(field) == 0 or (load_i32(entry, 36) & 4) == 0 or ptr_is_null(fallback) != 0
+                or ptr_is_null(_instance_dict_of(inst, cls)) == 0):
+            return null()
+        py_incref(fallback)
+        return fallback
     if (kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and kind != _ATTR_RES_CLASS_ATTR
             and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0)):
         return null()
