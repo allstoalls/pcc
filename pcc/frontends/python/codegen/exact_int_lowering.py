@@ -16,7 +16,9 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegat
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.codegen.operand_owner import own_operand
-from pcc.frontends.python.py_ast import Lambda, assignment_storage_annotation, augmented_scalar_changes_type
+from pcc.frontends.python.py_ast import (
+    ClassDef, Lambda, NoneLit, assignment_storage_annotation, augmented_scalar_changes_type,
+)
 
 
 _I1 = ir.IntType(1)
@@ -334,6 +336,56 @@ def collect_function_bindings(host, fd: FuncDef):
     return local_names, bindings, first_write
 
 
+def _observed_float_locals(body, floats):
+    """Locals whose object address is observed, including simple copies.
+
+    A float stored only as a double gets a different object each time it
+    crosses an object boundary. A comparison to None needs no address.
+    Scope headers execute in the enclosing scope, their bodies do not.
+    """
+    pending = [body]
+    observed = set()
+    copies = []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if isinstance(node, Compare) and node.op in ("is", "is not"):
+            if not isinstance(node.lhs, NoneLit) and not isinstance(node.rhs, NoneLit):
+                for side in (node.lhs, node.rhs):
+                    if isinstance(side, Name) and side.ident in floats:
+                        observed.add(side.ident)
+        elif isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident == "id":
+            if len(node.args) == 1 and isinstance(node.args[0], Name) and node.args[0].ident in floats:
+                observed.add(node.args[0].ident)
+        elif isinstance(node, Assign) and isinstance(node.value, Name) and node.value.ident in floats:
+            for target in node.targets:
+                if isinstance(target, Name) and target.ident in floats:
+                    copies.append((target.ident, node.value.ident))
+        if isinstance(node, (FuncDef, Lambda, ClassDef)):
+            if not isinstance(node, Lambda):
+                pending.append(node.decorators)
+            if isinstance(node, ClassDef):
+                pending.extend((node.bases, node.keywords))
+            else:
+                for arg in node.params if isinstance(node, Lambda) else node.args:
+                    pending.append(arg.default)
+            continue
+        for field in _dataclass_field_names(node):
+            if field not in ("span", "ty", "annotation", "return_ty"):
+                pending.append(_dataclass_field_value(node, field, None))
+    changed = True
+    while changed and copies:
+        before = len(observed)
+        for left, right in copies:
+            if left in observed or right in observed:
+                observed.add(left)
+                observed.add(right)
+        changed = len(observed) != before
+    return observed
+
+
 def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_types=None) -> tuple[str, ...]:
     """Locals written through both an unboxed float and an object.
 
@@ -366,6 +418,7 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_typ
         binding_types = collect_function_bindings(host, fd)[1]
 
     scalar_bindings = set()
+    float_bindings = None
     object_bindings = set()
     order = []
     seen = set()
@@ -377,6 +430,10 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_typ
             order.append(name)
         if isinstance(binding_ty, (FloatType, BoolType)):
             scalar_bindings.add(name)
+            if isinstance(binding_ty, FloatType):
+                if float_bindings is None:
+                    float_bindings = set()
+                float_bindings.add(name)
         elif isinstance(binding_ty, IntType):
             # An int binding is an object only when ints are boxed; either way
             # the int planner owns that name.
@@ -384,6 +441,9 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_typ
         elif host._is_object(binding_ty):
             object_bindings.add(name)
 
+    if (float_bindings and not getattr(host, "_runtime_port_module", False)
+            and not getattr(host, "_module_has_c_abi_export", False)):
+        object_bindings.update(_observed_float_locals(fd.body, float_bindings))
     out = []
     for name in order:
         if name in scalar_bindings and name in object_bindings:

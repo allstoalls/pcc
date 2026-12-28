@@ -275,3 +275,50 @@ def test_mixed_bool_object_replacement_releases_once_and_preserves_error_owner(t
     compile_python(str(source), str(binary), backend='self', ir_scaffold_mode='on')
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
     assert (result.returncode, result.stdout, result.stderr) == (0, 'BOOL_OBJECT_REPLACEMENT_OK\n', '')
+
+
+_FLOAT_ALIASES = """
+def observe(text):
+    original = float(text)
+    through = original
+    alias = through
+    saved = [original]
+    same = id(alias) == id(original)
+    again = float(text)
+    alias = again
+    print(same, through is original, saved[0] is through,
+          original is not again, alias is again)
+
+def arithmetic(text):
+    number = float(text)
+    return number * number
+
+observe("-0.0")
+observe("1.25")
+print(arithmetic("3.5"))
+"""
+
+
+def test_float_identity_follows_aliases_without_boxing_numeric_only_locals(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source = tmp_path / "float_alias.py"
+    source.write_text(_FLOAT_ALIASES)
+    path = tmp_path / "float_alias.ll"
+    compile_python(str(source), str(path), emit_llvm_only=True, ir_scaffold_mode="on")
+    text = path.read_text()
+    for name in ("original", "through", "alias", "again"):
+        assert re.search(r"%" + name + r"\.addr[^ ]* = alloca ptr", text)
+    assert not re.search(r"%number\.addr[^ ]* = alloca ptr", text)
+
+
+@pytest.mark.integration
+def test_float_local_aliases_match_cpython(tmp_path, python_program_compiler, pcc_runtime_archive):
+    source = tmp_path / "float_alias.py"
+    source.write_text(_FLOAT_ALIASES)
+    binary = tmp_path / "float_alias"
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    reference = subprocess.run([sys.executable, "-B", str(source)], text=True, capture_output=True,
+                               timeout=30, check=True)
+    run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=30, check=True)
+    assert (run.stdout, run.stderr) == (reference.stdout, "")
