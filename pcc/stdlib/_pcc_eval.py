@@ -196,6 +196,16 @@ class _Frame:
         self.is_suspended = False
         self.generator = None               # a weak reference, once it has one
         self.view = None                    # what a traceback or a debugger needs
+        self.module_at_entry = None
+        self.function_ref = None
+
+    @property
+    def module_name(self):
+        if self.function_ref is not None:
+            function = self.function_ref()
+            if function is not None:
+                return function.__module__
+        return self.module_at_entry
 
     @property
     def shown(self):
@@ -840,7 +850,9 @@ def _entered(record: _Function, args, kwargs):
     for slot in code._cells:
         fast[slot] = [fast[slot]]
     fast.extend(record.cells)
-    return _Frame(code, record.global_names, None, record.builtin_names, fast)
+    frame = _Frame(code, record.global_names, None, record.builtin_names, fast)
+    frame.function_ref = record.reference
+    return frame
 
 
 def _plain_function(record):
@@ -2429,6 +2441,9 @@ def eval_code(code, global_names, local_names, closure=()):
     if code._flags & 1:
         local_names = None
     frame = _Frame(code, global_names, local_names, _builtin_names(global_names), fast)
+    module = _direct(global_names, "__name__")
+    if module is not _END:
+        frame.module_at_entry = module
     kind = code._flags & (_GENERATOR | _COROUTINE | _ASYNC_GENERATOR)
     if kind == _COROUTINE:
         return _described(_await(frame), frame)

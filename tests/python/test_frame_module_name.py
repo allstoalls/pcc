@@ -1,4 +1,4 @@
-"""PEP 661 and sys._getframemodulename read the caller's current globals."""
+"""PEP 661 and sys._getframemodulename read the defining function's module."""
 
 from pathlib import Path
 import subprocess
@@ -7,13 +7,13 @@ import sys
 from tests.python.runtime_body_model import load_functions
 
 
-def test_direct_globals_borrow_the_right_record_and_return_an_owned_value():
+def test_direct_module_query_checks_definition_and_returns_an_owned_value():
     events = []
-    module = {"__name__": "caller"}
-    source = {"__name__": 17}
-    state = {"global_names": source}
+    desc = {0: "caller", 8: "make", 40: 0, 48: "public"}
+    function = {"__module__": "changed"}
+    state = {"module_name": 17}
     other = {8: None, 16: "source", 24: state}
-    frame = {8: other, 16: {0: "caller"}}
+    frame = {8: other, 16: desc}
     none = object()
 
     def read(record, offset):
@@ -21,28 +21,28 @@ def test_direct_globals_borrow_the_right_record_and_return_an_owned_value():
         return record[offset]
 
     def get_attr(owner, key):
-        assert owner is state
         events.append(("new", key))
         return owner[key]
 
-    env = dict(py_frame_top=lambda: frame, load_ptr=read, _FRAME_RECORD_DESC=16,
+    env = dict(py_frame_top=lambda: frame, load_ptr=read, load_i64=read, _FRAME_RECORD_DESC=16,
                _FRAME_RECORD_BACK=8, _FRAME_RECORD_STATE=24, _FRAME_DESC_MODULE=0,
+               _FRAME_DESC_NAME=8, _FRAME_DESC_IS_MODULE=40, _FRAME_DESC_PUBLIC_MODULE=48,
                global_addr=lambda key: "source", ptr_eq=lambda a, b: a == b,
                ptr_is_null=lambda obj: obj is None, cstr=str, null=lambda: None,
-               py_module_attrs_dict=lambda name, create: module if name == "caller" else None,
+               py_module_attr_get=lambda module, name: function, py_func_definition=lambda fn: desc,
                global_load_ptr=lambda key: none, py_obj_getattr=get_attr,
                py_incref=lambda obj: events.append(("retain", obj)),
-               _tb_error=lambda text: events.append(("error", text)))
+               py_decref=lambda obj: events.append(("drop", obj)), pcc_cached_name_key=str)
     path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_exc_traceback.py"
-    load_functions(path, {"_active_record", "py_frame_globals_at", "_is_source_record"},
+    load_functions(path, {"_active_record", "py_frame_module_name_at", "_is_source_record"},
                    env, local_helpers=False)
-    lookup = env["py_frame_globals_at"]
-    assert lookup(-1) is module and lookup(0) is module
-    assert lookup(1) is source and lookup(50) is none
-    frame[16][0] = "unavailable"
-    assert lookup(0) is None
-    assert events == [("retain", module), ("retain", module), ("new", "global_names"),
-                      ("retain", none), ("error", "frame module namespace unavailable")]
+    lookup = env["py_frame_module_name_at"]
+    assert lookup(-1) == "changed"
+    env["py_func_definition"] = lambda fn: None
+    assert lookup(0) == "public"
+    assert lookup(1) == 17 and lookup(50) is none
+    assert events == [("new", "__module__"), ("drop", function), ("drop", function),
+                      ("retain", "public"), ("new", "module_name"), ("retain", none)]
 
 
 MODULE = """
@@ -63,10 +63,12 @@ def main():
     print(caller.make())
     caller.__name__ = "changed"
     print(caller.make())
+    caller.make.__module__ = "explicit"
+    print(caller.make())
     print(sys._getframemodulename(-1), sys._getframemodulename(99))
     print(sys._getframe().f_code.co_name, sys._getframe().f_back.f_code.co_name)
     ns = {"__name__": 17}
-    exec("import sys\\nprint(sys._getframemodulename())", ns)
+    exec("import sys\\n__name__ = 23\\nprint(sys._getframemodulename())", ns)
 
 main()
 """

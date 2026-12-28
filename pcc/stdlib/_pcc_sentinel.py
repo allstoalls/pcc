@@ -7,7 +7,7 @@ here (pcc.frontends.python.builtin_function_values).
 from pcc.extern import c_int64, c_obj, extern
 
 _finish_type = extern("py_builtin_type_init", (c_obj,), c_int64)
-_frame_globals_at = extern("py_frame_globals_at", (c_int64,), c_obj)
+_frame_module_name_at = extern("py_frame_module_name_at", (c_int64,), c_obj)
 
 
 class sentinel:
@@ -31,8 +31,7 @@ class sentinel:
         self = object.__new__(cls)
         self.__name = name
         self.__shown = name if repr is None else repr
-        namespace = _frame_globals_at(1)
-        self.__defined_in = None if namespace is None else dict.get(namespace, "__name__")
+        self.__defined_in = _frame_module_name_at(1)
         return self
 
     def __init_subclass__(cls, **kwargs):

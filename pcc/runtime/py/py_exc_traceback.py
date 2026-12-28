@@ -173,6 +173,9 @@ pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
 py_frame_top = extern("py_frame_top", (), c_ptr)
+py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
+py_func_definition = extern("py_func_definition", (c_ptr,), c_ptr)
+pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 py_gen_shown = extern("py_gen_shown", (c_ptr,), c_ptr)
 py_module_attrs_dict = extern("py_module_attrs_dict", (c_ptr, c_int64), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
@@ -2047,6 +2050,7 @@ _FRAME_DESC_NAME = 8
 _FRAME_DESC_FILENAME = 24
 _FRAME_DESC_FIRSTLINENO = 32
 _FRAME_DESC_IS_MODULE = 40
+_FRAME_DESC_PUBLIC_MODULE = 48
 _FRAME_DESC_FLAGS = 56
 _CO_ANY_GENERATOR = 0x2A0  # CO_GENERATOR, CO_COROUTINE, CO_ASYNC_GENERATOR
 
@@ -2167,27 +2171,38 @@ def _active_record(depth: int):
     return record
 
 
-@c_abi_export("py_frame_globals_at")
-def py_frame_globals_at(depth: int):
-    """NEW live globals dict, or None beyond the outermost activation.
+@c_abi_export("py_frame_module_name_at")
+def py_frame_module_name_at(depth: int):
+    """NEW defining module name, or None beyond the outermost activation.
 
-    The evaluator owns its globals in the active state. A compiled frame
-    uses the same registered module namespace as _frame_set_namespaces.
-    Neither needs to allocate frame objects or traverse older records.
+    Renaming a module does not rename functions it already defined. A
+    published function can have its own __module__ replaced. Check its
+    definition before consulting it, as the global may since have changed.
     """
     record = _active_record(depth)
     if ptr_is_null(record):
-        namespace = global_load_ptr("py_None")
-    elif _is_source_record(record) != 0:
-        return py_obj_getattr(load_ptr(record, _FRAME_RECORD_STATE), cstr("global_names"))
-    else:
-        desc = load_ptr(record, _FRAME_RECORD_DESC)
-        namespace = py_module_attrs_dict(load_ptr(desc, _FRAME_DESC_MODULE), 1)
-        if ptr_is_null(namespace):
-            _tb_error(cstr("frame module namespace unavailable"))
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    if _is_source_record(record) != 0:
+        return py_obj_getattr(load_ptr(record, _FRAME_RECORD_STATE), cstr("module_name"))
+    desc = load_ptr(record, _FRAME_RECORD_DESC)
+    if load_i64(desc, _FRAME_DESC_IS_MODULE) == 0:
+        function = py_module_attr_get(load_ptr(desc, _FRAME_DESC_MODULE), load_ptr(desc, _FRAME_DESC_NAME))
+        if ptr_is_null(function) == 0:
+            if ptr_eq(py_func_definition(function), desc) != 0:
+                result = py_obj_getattr(function, cstr("__module__"))
+                py_decref(function)
+                return result
+            py_decref(function)
+        elif py_err_occurred() != 0:
             return null()
-    py_incref(namespace)
-    return namespace
+    text = load_ptr(desc, _FRAME_DESC_PUBLIC_MODULE)
+    cached = pcc_cached_name_key(text)
+    if ptr_is_null(cached):
+        return py_str_new(text, strlen(text))
+    py_incref(cached)
+    return cached
 
 
 @c_abi_export("py_sys_getframe")
