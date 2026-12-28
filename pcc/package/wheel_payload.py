@@ -96,15 +96,19 @@ def install_wheel_payload(source: str, site: str, name: str):
     return root, paths, files
 
 
-def installed_payloads_live(manifest, name: str, digest: str, abi: str) -> bool:
-    """Reuse only an exact artifact with its import layout still present."""
+def installed_payloads_live(manifest, name: str, digest: str, abi: str, root: str) -> bool:
+    """Only the site containing this receipt can satisfy the install."""
     if not isinstance(manifest, dict) or not digest:
         return False
     if (manifest.get("artifact_sha256") != digest or manifest.get("name") != name
             or manifest.get("abi_mode") != abi or manifest.get("install_success") is not True):
         return False
-    if not os.path.isdir(str(manifest.get("installed_path") or "")):
+    # A copied environment may still point at an intact original. The
+    # import roots and wheel members must live in the selected site, even
+    # when a distribution spans several top-level namespace packages.
+    if manifest.get("installed_path") != root or not os.path.isdir(root):
         return False
+    site = os.path.join(os.path.dirname(root), "")
     # Older wheel receipts may describe a wrapped module or omit the metadata.
     source = str(manifest.get("source_path") or "")
     if source.lower().endswith(".whl"):
@@ -112,13 +116,15 @@ def installed_payloads_live(manifest, name: str, digest: str, abi: str) -> bool:
         if manifest.get("wheel_layout") != "site" or not isinstance(files, list) or not files:
             return False
         for filename in files:
-            if not isinstance(filename, str) or not os.path.isfile(filename):
+            if (not isinstance(filename, str) or not os.path.abspath(filename).startswith(site)
+                    or not os.path.isfile(filename)):
                 return False
     paths = manifest.get("installed_payloads")
     if not isinstance(paths, list) or not paths:
         return False
     for path in paths:
-        if not isinstance(path, str) or not os.path.exists(path):
+        if (not isinstance(path, str) or not os.path.abspath(path).startswith(site)
+                or not os.path.exists(path)):
             return False
         if path.endswith(".dist-info") and not os.path.isfile(os.path.join(path, "METADATA")):
             return False

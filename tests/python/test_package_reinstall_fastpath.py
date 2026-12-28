@@ -124,6 +124,32 @@ def test_deleted_payload_is_not_satisfied(tmp_path):
     assert second["install_action"] == "installed", second
 
 
+@pytest.mark.parametrize("copied", ["all", "installed_payloads", "wheel_files"])
+def test_a_live_original_does_not_satisfy_a_copied_environment(tmp_path, copied):
+    wheel = _write_wheel(tmp_path / "demo_pkg-0.1-py3-none-any.whl")
+    original = tmp_path / "site-old"
+    old = _install(wheel, original)
+    site = tmp_path / "site"
+    if copied == "all":
+        shutil.copytree(original / "site", site)
+        manifest = site / Path(old["installed_path"]).name / "pcc-package.json"
+    else:
+        local = _install(wheel, tmp_path)
+        manifest = Path(local["manifest_path"])
+        receipt = json.loads(manifest.read_bytes())
+        receipt[copied] = old[copied]
+        manifest.write_text(json.dumps(receipt), encoding="utf-8")
+    assert cli_bootstrap._native_already_satisfied_manifest_json(
+        str(site), old["name"], old["artifact_sha256"], old["abi_mode"]
+    ) is None
+    current = _install(wheel, tmp_path)
+    assert current["install_action"] == "installed"
+    assert Path(current["installed_path"]) == manifest.parent
+    assert all(Path(path).is_relative_to(site) for path in current["wheel_files"])
+    assert _install(wheel, tmp_path)["install_action"] == "already-satisfied"
+    assert _install(wheel, original)["install_action"] == "already-satisfied"
+
+
 def test_directory_sources_never_take_the_fast_path(tmp_path):
     """A source tree has no cheap exact digest, so it always reinstalls."""
     src = tmp_path / "demo_pkg_src"

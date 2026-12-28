@@ -8153,7 +8153,7 @@ def _native_already_satisfied_manifest_json(
                     manifest = json.loads(stream.read())
             except (OSError, ValueError):
                 continue
-            if installed_payloads_live(manifest, name, digest, abi):
+            if installed_payloads_live(manifest, name, digest, abi, os.path.dirname(path)):
                 manifest["manifest_path"] = path
                 manifest["install_action"] = "already-satisfied"
                 return json.dumps(manifest, sort_keys=True)

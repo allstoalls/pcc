@@ -1058,7 +1058,8 @@ def _already_satisfied(site: Path, name: str, digest: str | None, abi: str):
     if not digest:
         return None
     for manifest in _installed_manifests(site):
-        if installed_payloads_live(manifest, name, digest, abi):
+        root = os.path.dirname(manifest["manifest_path"])
+        if installed_payloads_live(manifest, name, digest, abi, root):
             return manifest
     return None
 
