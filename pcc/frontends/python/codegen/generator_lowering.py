@@ -2799,10 +2799,19 @@ class GeneratorLoweringMixin:
                 for tuple_name in (hidden, hidden + "_item"):
                     if tuple_name not in names:
                         names.append(tuple_name)
+            # Augmented assignment builds its BinOp during emission, after
+            # the frame layout is fixed. It keeps the statement's span, so
+            # reserve its operand under that same key before the first yield.
             if (
                 isinstance(node, BinOp)
                 and isinstance(node.lhs.ty, (IntType, BoolType))
                 and isinstance(node.rhs.ty, (IntType, BoolType))
+            ) or (
+                isinstance(node, AugAssign)
+                and isinstance(node.target, (Name, Attr))
+                and isinstance(node.target.ty, IntType)
+                and isinstance(node.value.ty, (IntType, BoolType))
+                and node.op not in ("/=", "@=")
             ):
                 hidden = vthread_delegate_frame_name(
                     node,

@@ -26,6 +26,11 @@ PROGRAM = '''class Mask:
     def next(self):
         self.bits += 1
 
+    def steps(self):
+        yield self.bits
+        self.bits += 1
+        yield self.bits
+
 def main():
     m = Mask()
     m.slots = {1 << 63: 1, 1 << 94: 0, 1 << 122: 2}
@@ -34,6 +39,7 @@ def main():
     m.merge(1 << 135)
     m.next()
     print(m.bits)
+    print(list(m.steps()))
     try:
         m.merge(None)
     except TypeError:
@@ -49,6 +55,8 @@ RAW = "from pcc.unsafe import null\n" + PROGRAM
 @pytest.mark.parametrize("source", [PROGRAM, RAW], ids=["ordinary", "scaffold"])
 def test_int_field_update_keeps_boxed_operands_and_the_receiver_layout(source):
     ir = _emit(source)
+    assert "__pcc_vthread_delegate_pcc_exact_int_lhs" in ir
+    assert "exact.int.lhs.frame.err" in ir
     for name in ("gather", "merge", "next"):
         body = _function(ir, "user_binding_Mask_" + name)
         assert "@py_instance_get_field(" in body
