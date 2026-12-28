@@ -76,25 +76,28 @@ CASES = {
 NAMES = ["arena.append4", "arena.get", "arena.get4"]
 
 
-def prepare(module, folder):
+def prepare(module, folder, work=WORK):
     folder.mkdir()
     program = folder / "run.py"
     shutil.copyfile(costs.FEATURES / "_run.py", program)
-    (folder / "subject.py").write_bytes(module.read_bytes() + b"\n" + WORK.encode())
+    (folder / "subject.py").write_bytes(module.read_bytes() + b"\n" + work.encode())
     return program
 
 
-def compare(base, trial, root, archive, compiler, out, *, repeats=7, batches=512, size=64, timeout=300):
+def compare(base, trial, root, archive, compiler, out, *, repeats=7, batches=512, size=64,
+            timeout=300, suite="arena", work=WORK, names=NAMES, inputs=()):
+    """Compile and compare two projections of a compiler component."""
     if repeats < 5 or batches <= 0 or size <= 0 or size % 16:
         raise ValueError("need five or more pairs, positive batches and a multiple of 16 for size")
     if trials.sha(base) == trials.sha(trial):
-        raise ValueError("unchanged arena implementation")
+        raise ValueError(f"unchanged {suite} implementation")
     costs.check_native_linkage(compiler)
     out.mkdir()
-    programs = dict(base=prepare(base, out / "before"), trial=prepare(trial, out / "after"))
+    programs = dict(base=prepare(base, out / "before", work), trial=prepare(trial, out / "after", work))
     programs["control"] = programs["base"]
     files = {base, trial, compiler, Path(sys.executable), archive, Path(str(archive) + ".provenance.json"),
              Path(__file__), Path(costs.__file__), Path(pairs.__file__), Path(user.__file__), Path(trials.__file__)}
+    files.update(inputs)
     files.update((root / "pcc").rglob("*.py"))
     for program in programs.values():
         files.update(program.parent.glob("*.py"))
@@ -109,9 +112,9 @@ def compare(base, trial, root, archive, compiler, out, *, repeats=7, batches=512
         raise ValueError("the implementation change did not reach the executable")
     inputs.update({str(images[k]): v for k, v in digests.items()})
     commands = {arm: [str(path)] for arm, path in images.items()}
-    commands["cpython"] = costs.reference_command("arena", programs["base"])
-    orders = [trials.order("compiler-arena", i) for i in range(-1, repeats)]
-    plan = dict(schema="pcc.arena-pairs.v1", commands=commands, builds=builds, inputs=inputs,
+    commands["cpython"] = costs.reference_command(suite, programs["base"])
+    orders = [trials.order("compiler-" + suite, i) for i in range(-1, repeats)]
+    plan = dict(schema=f"pcc.{suite}-pairs.v1", commands=commands, builds=builds, inputs=inputs,
                 size=size, batches=batches, pairs=repeats, orders=orders)
     trials._save(out / "plan.json", plan)
     native = user._program_environment(out)
@@ -123,10 +126,10 @@ def compare(base, trial, root, archive, compiler, out, *, repeats=7, batches=512
             arm = "cpython" if label == "reference" else label
             command = [*commands[arm], str(size), str(batches)]
             text, _ = costs.invoke(command, host if arm == "cpython" else native, out, timeout)
-            row[arm] = costs.parse_output(text, NAMES, size)
+            row[arm] = costs.parse_output(text, names, size)
         samples.append(row)
     if any(trials.sha(path) != digest for path, digest in inputs.items()):
-        raise ValueError("arena trial input changed")
+        raise ValueError(f"{suite} trial input changed")
     results = pairs.score(samples, batches)
     trials._save(out / "report.json", dict(plan, results=results))
     return results
