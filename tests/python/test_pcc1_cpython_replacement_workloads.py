@@ -167,6 +167,42 @@ def test_level_two_gate_is_one_hostless_owned_build_and_one_measured_run():
     assert "bounded_sample_only" in source
 
 
+def test_generic_package_gate_rejects_repacked_sources(tmp_path, monkeypatch):
+    from tests.integration import test_pcc1_generic_package_abi_matrix as gate
+
+    repacked = tmp_path / "simplejson-4.1.1.tar.gz"
+    repacked.write_bytes(b"unverified input")
+    monkeypatch.setenv("PCC_SIMPLEJSON_411_SDIST", str(repacked))
+    with pytest.raises(AssertionError):
+        gate.pinned_simplejson_sdist()
+
+
+def test_generic_package_gate_uses_only_the_installed_site(tmp_path, monkeypatch):
+    from tests.integration import numpy_native_import as loader
+    from tests.integration import test_pcc1_generic_package_abi_matrix as gate
+
+    site = tmp_path / "installed"
+    package = site / "numpy"
+    package.mkdir(parents=True)
+    (package / "__init__.py").touch()
+    (package / "__config__.py").touch()
+    (package / "pcc-package.json").write_text(json.dumps({
+        "manifest_schema": "pcc.package-manifest.v1",
+        "capability_profile": {"execution_mode": "pcc-native"},
+        "uses_cpython_extension_abi": False,
+    }))
+    compiler = tmp_path / "pcc1"
+    monkeypatch.setenv("PCC1_BINARY", str(compiler))
+    monkeypatch.setenv("PCC_NUMPY_SITE", str(site))
+    monkeypatch.setattr(loader, "_extension", lambda root, group, name: root / group / name)
+    monkeypatch.setattr(loader, "_configured_sources", lambda root, *_: root)
+    calls = []
+    monkeypatch.setattr(loader, "compile_run_assert_no_libpython",
+                        lambda image, work, **kw: calls.append((image, kw["compile_site"])))
+    gate.test_numpy_uses_same_pcc_native_loader_and_gc_contract(tmp_path)
+    assert calls == [(compiler, str(site.resolve()))]
+
+
 def test_level_two_oracle_cannot_supply_missing_native_files(tmp_path):
     from tests.integration import test_pcc1_scientific_build_replacement as gate
 

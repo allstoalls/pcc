@@ -88,6 +88,18 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def pinned_simplejson_sdist() -> Path:
+    simplejson_text = os.environ.get("PCC_SIMPLEJSON_411_SDIST", "").strip()
+    assert simplejson_text, (
+        "PCC_SIMPLEJSON_411_SDIST must name the offline canonical "
+        "simplejson-4.1.1 sdist"
+    )
+    simplejson_sdist = Path(simplejson_text).expanduser().resolve()
+    assert simplejson_sdist.is_file(), simplejson_sdist
+    assert _file_sha256(simplejson_sdist) == SIMPLEJSON_SDIST_SHA256
+    return simplejson_sdist
+
+
 def _copy_clean_tree(source: Path, destination: Path) -> None:
     shutil.copytree(
         source,
@@ -594,14 +606,7 @@ def test_current_pcc1_replaces_cpython_for_frozen_scientific_build_corpus(
 ) -> None:
     assert NUMPY_SOURCE.is_dir(), f"missing pinned NumPy source: {NUMPY_SOURCE}"
     assert _tree_sha256(NUMPY_SOURCE) == NUMPY_TREE_SHA256
-    simplejson_text = os.environ.get("PCC_SIMPLEJSON_411_SDIST", "").strip()
-    assert simplejson_text, (
-        "PCC_SIMPLEJSON_411_SDIST must name the offline canonical "
-        "simplejson-4.1.1 sdist"
-    )
-    simplejson_sdist = Path(simplejson_text).expanduser().resolve()
-    assert simplejson_sdist.is_file(), simplejson_sdist
-    assert _file_sha256(simplejson_sdist) == SIMPLEJSON_SDIST_SHA256
+    simplejson_sdist = pinned_simplejson_sdist()
     _assert_no_package_name_mechanism_branch()
 
     pcc1 = find_current_pcc1(ROOT)

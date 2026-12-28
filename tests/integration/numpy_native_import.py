@@ -76,14 +76,20 @@ def _configured_sources(
     return site if installed else site.parent / "generated"
 
 
+def numpy_package_site() -> Path:
+    """Select the same package site for the loader and the ABI checks."""
+    return Path(
+        os.environ.get("PCC_NUMPY_SITE") or REPO / "build" / "head-truth" / "numpy-core" / "site"
+    ).resolve(strict=True)
+
+
 def check_numpy_program(
     tmp_path: Path, compiler: str, source: str, expected: str, *,
     modules: tuple[tuple[str, str], ...] = (), compile_timeout: int = 600,
 ) -> None:
     # PCC_NUMPY_SITE names extensions built elsewhere, such as the site that
     # scripts/numpy_compile_census.py --link-runtime writes.
-    site = Path(os.environ.get("PCC_NUMPY_SITE") or REPO / "build" / "head-truth" / "numpy-core" / "site")
-    site = site.resolve(strict=True)
+    site = numpy_package_site()
     root = REPO / "projects" / "numpy-2.4.4"
     extensions = tuple(
         _extension(site, package, module)

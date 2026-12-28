@@ -148,10 +148,9 @@ def compile_run_assert_no_libpython(
             assert any(line.endswith(" " + str(extension)) for line in loaded), result.stderr
         assert not any("libpython" in line.lower() or "/python.framework/" in line.lower()
                        for line in loaded), loaded
-    if expected_extensions:
-        diagnostics = [line for line in result.stderr.splitlines()
-                       if not (trace_loads and line.startswith("dyld["))]
-        assert not diagnostics, diagnostics
+    diagnostics = [line for line in result.stderr.splitlines()
+                   if not (trace_loads and line.startswith("dyld["))]
+    assert not diagnostics, diagnostics
     return {"app": app}
 
 
