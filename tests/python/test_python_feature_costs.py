@@ -66,3 +66,41 @@ def test_every_size_must_have_one_valid_observation():
     for text in (good + good, good.replace("op 64 3 4\n", ""), good.replace("8 11", "8 0")):
         with pytest.raises(ValueError):
             costs.parse_output(text, ["op"], 64)
+
+
+
+def test_feature_pairs_compare_each_size_and_withhold_noisy_wins():
+    from benchmarks.python.feature_trials import score
+
+    samples = []
+    for i in range(6):
+        row = {}
+        for arm, elapsed in (("cpython", 800), ("base", 1000), ("control", 1010), ("trial", 600)):
+            row[arm] = {("core.test", size): (size * 2, elapsed * size) for size in (64, 256, 1024)}
+        samples.append(row)
+    # A single noisy control pair disqualifies this size, not the whole run.
+    samples[2]["control"]["core.test", 256] = 512, 1500 * 256
+    results = score(samples, 2)
+    assert [r["comparison"]["verdict"] for r in results] == ["gain", "inconclusive", "gain"]
+    assert results[0]["comparison"]["wins"] == 5
+    assert results[0]["ns_per_iteration"]["trial"] == 300
+    with pytest.raises(ValueError, match="five complete"):
+        score(samples[:-1], 2)
+    samples[0]["trial"]["core.test", 1024] = 17, 300
+    with pytest.raises(ValueError, match="returned 17"):
+        score(samples, 2)
+
+
+def test_feature_pairs_require_an_independent_byte_identical_control(tmp_path):
+    from benchmarks.python.feature_trials import check_controls
+
+    paths = {name: tmp_path / name for name in ("base", "trial", "control")}
+    for name, path in paths.items():
+        path.write_bytes(b"new" if name == "trial" else b"base")
+    digests = check_controls(paths)
+    assert digests["base"] == digests["control"] != digests["trial"]
+    with pytest.raises(ValueError, match="independently"):
+        check_controls(dict(paths, control=paths["base"]))
+    paths["control"].write_bytes(b"different")
+    with pytest.raises(ValueError, match="differs"):
+        check_controls(paths)

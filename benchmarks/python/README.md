@@ -70,3 +70,27 @@ The timing command verifies both images against the receipts, checks the
 loaded file in every process and exercises the same Python operation.
 Compilation and linking contracts, initialization-only symbols and deliberate
 sleeps have separate checks. They never enter the operation ranking.
+
+## Paired feature trials
+
+Run under the same guard. Use separate frozen directories for the base, a
+fresh independent build of that revision, and the candidate. Each must
+contain a `revision` file, its compiler sources at `source/pcc`, and its
+verified runtime archive and provenance at `runtime/libpy_runtime_pcc_py.a`
+and `runtime/libpy_runtime_pcc_py.a.provenance.json`. Add `--native` to use
+the corresponding `images/pcc1` in each directory. The default uses pcc0.
+
+```sh
+uv run --frozen python -m benchmarks.python.feature_trials \
+  --base "$BASE" --control "$CONTROL" --trial "$TRIAL" \
+  --out "$OUT" --group operations --pairs 5 --batches 128
+```
+
+The programs share one input directory. The two base builds must have
+identical source, archive and executable bytes. Every launch checks each
+answer against CPython. The first launch warms up the programs. Later
+launches alternate the base and trial and rotate the control and CPython.
+The [shared scoring rule](../../scripts/pcc_optimization_trials.py)
+compares each operation at each size with the no-change control. Keep
+the compiler identity with the report. A pcc0 result qualifies only the
+output of that driver.

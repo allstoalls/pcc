@@ -1,0 +1,126 @@
+"""Paired Python feature trials, run under the shared performance guard."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from benchmarks import bench_pcc_user as user
+from benchmarks.python import feature_costs as costs
+from scripts import pcc_optimization_trials as trials
+
+ARMS = trials.ARMS
+
+
+def check_controls(paths):
+    """Require separate builds and a byte-identical repetition of the base."""
+    if len({(p.stat().st_dev, p.stat().st_ino) for p in paths.values()}) != len(ARMS):
+        raise ValueError("need independently built files for all three arms")
+    digests = {arm: trials.sha(paths[arm]) for arm in ARMS}
+    if digests["base"] != digests["control"]:
+        raise ValueError("control differs from base: " + str(paths["control"]))
+    return digests
+
+
+def score(samples, batches):
+    """Check all answers, including warmups, before calculating any gain."""
+    if len(samples) < 6 or any(set(row) != {"cpython", *ARMS} for row in samples):
+        raise ValueError("need a warmup and five complete pairs with CPython")
+    results = costs.summarize(samples, batches)
+    for result in results:
+        key = result["feature"], result["count"]
+        rows = [{arm: {"elapsed_ns": row[arm][key][1]} for arm in ARMS} for row in samples[1:]]
+        result["comparison"] = trials._score(rows, "elapsed_ns")
+    return results
+
+
+def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420):
+    if pairs < 5 or min(size, batches, timeout) < 1 or size % 16:
+        raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
+    out.mkdir()
+    program = costs.prepare(group, out / "src")
+    names = costs.groups()[group]
+    archives = {arm: root / "runtime/libpy_runtime_pcc_py.a" for arm, root in roots.items()}
+    revisions = {arm: (root / "revision").read_text().strip() for arm, root in roots.items()}
+    if revisions["base"] != revisions["control"] or revisions["base"] == revisions["trial"]:
+        raise ValueError("need two base builds and a distinct candidate revision")
+    check_controls(archives)
+    compilers = {arm: root / "images/pcc1" for arm, root in roots.items()} if native else {}
+    if native:
+        check_controls(compilers)
+        for compiler in compilers.values():
+            costs.check_native_linkage(compiler)
+    paths = [*program.parent.glob("*.py"), Path(sys.executable), Path(__file__),
+             Path(costs.__file__), *archives.values(), *compilers.values()]
+    for root in roots.values():
+        paths.append(root / "revision")
+        paths.append(root / "runtime/libpy_runtime_pcc_py.a.provenance.json")
+        paths.extend((root / "source/pcc").rglob("*.py"))
+    inputs = {str(p): trials.sha(p) for p in paths}
+    def source_files(arm):
+        source = roots[arm] / "source"
+        return {str(p.relative_to(source)): inputs[str(p)] for p in (source / "pcc").rglob("*.py")}
+
+    if source_files("base") != source_files("control"):
+        raise ValueError("control compiler sources differ from base")
+    builds, images = {}, {}
+    commands = {"cpython": [sys.executable, "-s", "-S", "-B", str(program)]}
+    for arm in ARMS:
+        driver = [str(compilers[arm])] if native else [sys.executable, "-B", "-m", "pcc"]
+        images[arm], builds[arm] = costs.compile_program(
+            out / arm, roots[arm] / "source", archives[arm], driver, program, timeout, host=not native,
+        )
+        commands[arm] = [str(images[arm])]
+    digests = check_controls(images)
+    if digests["base"] == digests["trial"]:
+        raise ValueError("the candidate did not change the program")
+    inputs.update({str(images[arm]): digests[arm] for arm in ARMS})
+    orders = [trials.order("python-features", i) for i in range(-1, pairs)]
+    plan = dict(orders=orders, schema="pcc.python-feature-pairs.v1", group=group, revisions=revisions,
+                driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
+                commands=commands, size=size, batches=batches, pairs=pairs)
+    trials._save(out / "plan.json", plan)
+    env = user._program_environment(out)
+    samples, launches = [], []
+    for order in orders:
+        row, launch = {}, {}
+        for label in order:
+            arm = "cpython" if label == "reference" else label
+            command = [*commands[arm], str(size), str(batches)]
+            stdout, launch[arm] = costs.invoke(command, env, out, timeout)
+            row[arm] = costs.parse_output(stdout, names, size)
+        samples.append(row)
+        launches.append(launch)
+    if any(trials.sha(path) != digest for path, digest in inputs.items()):
+        raise ValueError("feature trial input changed")
+    report = dict(plan, launches_ns=launches, results=score(samples, batches))
+    trials._save(out / "report.json", report)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arm in ARMS:
+        parser.add_argument("--" + arm, type=Path, required=True)
+    parser.add_argument("--group", choices=costs.groups(), required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--native", action="store_true")
+    parser.add_argument("--pairs", type=int, default=5)
+    parser.add_argument("--batches", type=int, default=128)
+    parser.add_argument("--size", type=int, default=64)
+    args = parser.parse_args()
+    roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
+    report = compare(roots, args.out.resolve(), args.group, native=args.native,
+                     pairs=args.pairs, size=args.size, batches=args.batches)
+    for row in report["results"]:
+        if row["count"] == args.size * 16:
+            comparison = row["comparison"]
+            print(row["feature"], comparison["verdict"],
+                  f"{comparison['change_pct']:+.1f}% control {comparison['control_noise_pct']:.1f}% "
+                  f"wins {comparison['wins']}/{args.pairs}")
+
+
+if __name__ == "__main__":
+    main()

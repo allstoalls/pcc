@@ -140,6 +140,20 @@ def invoke(command, env, directory, timeout):
     return run.stdout, wall
 
 
+def compile_program(directory, root, archive, driver, program, timeout, *, host, libraries=()):
+    """Compile the same input without borrowing a module or executable cache."""
+    env = user.environment(directory, root, archive, host=host)
+    env.update(PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
+               PCC_RUNTIME_LINK_CACHE_DIR="off", PCC_HOST_PYTHON="/nonexistent",
+               PCC_HOST_PCC="/nonexistent")
+    if libraries:
+        env["PCC_PACKAGE_SITE"] = str(libraries[1].parent)
+    image = directory / "program"
+    command = [*driver, "--backend=self", "--no-cache", str(program), "-o", str(image)]
+    _, elapsed = invoke(command, env, directory.parent, timeout)
+    return image, dict(command=command, elapsed_ns=elapsed, libraries=check_native_linkage(image))
+
+
 def compare(group, names, out, root, archive, drivers, *, size, batches, repeats, timeout,
             extension_dirs=None):
     out.mkdir()
@@ -160,16 +174,10 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
     paths.extend(Path(driver[0]) for driver in drivers.values())
     inputs = {str(p): sha256_path(p) for p in paths}
     for label, driver in drivers.items():
-        env = user.environment(out / label, root, archive, host=label == "pcc0")
-        env.update(PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
-                   PCC_RUNTIME_LINK_CACHE_DIR="off", PCC_HOST_PYTHON="/nonexistent",
-                   PCC_HOST_PCC="/nonexistent")
-        if libraries:
-            env["PCC_PACKAGE_SITE"] = str(libraries[1].parent)
-        image = out / label / "program"
-        command = [*driver, "--backend=self", "--no-cache", str(program), "-o", str(image)]
-        _, elapsed = invoke(command, env, out, timeout)
-        build[label] = dict(command=command, elapsed_ns=elapsed, libraries=check_native_linkage(image))
+        image, build[label] = compile_program(
+            out / label, root, archive, driver, program, timeout,
+            host=label == "pcc0", libraries=libraries,
+        )
         inputs[str(image)] = sha256_path(image)
         commands[label] = [str(image)]
     order = list(commands)
