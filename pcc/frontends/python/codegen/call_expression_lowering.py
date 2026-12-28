@@ -61,7 +61,7 @@ from pcc.frontends.python.codegen.call_object_lowering import (
 )
 from pcc.frontends.python.codegen.method_call_expression_lowering import _operands_can_lower_twice
 from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_provenance
-from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
+from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS, ITERATOR_MAKERS
 from pcc.frontends.python.codegen.builtin_exceptions import (
     BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG,
     builtin_call_is_rebound,
@@ -1116,14 +1116,18 @@ class CallExpressionLoweringMixin:
         self._note_owned_dynamic_call_value(result)
         return result
 
+    def _has_plain_arguments(self, expr: Call) -> bool:
+        """Whether a call gives nothing but positional arguments, none starred."""
+        return (not expr.kwargs and self._split_starstar_kwargs_unpack(expr.args) is None
+                and not any(self._is_starred_unpack_expr(argument) for argument in expr.args))
+
     def _emit_range_object_call(self, expr: Call) -> ir.Value:
         """range(...) as a value: the range class called with the call's
         arguments, a lazy range object (loops over range(...) keep their
         native induction lowering and never come here). A call with one to
         three plain arguments makes the range without the class's call."""
         maker = {1: "py_range_to", 2: "py_range_between", 3: "py_range_stepping"}.get(len(expr.args))
-        if (maker is not None and not expr.kwargs and self._split_starstar_kwargs_unpack(expr.args) is None
-                and not any(self._is_starred_unpack_expr(argument) for argument in expr.args)):
+        if maker is not None and self._has_plain_arguments(expr):
             return self._emit_owned_operand_runtime_call(expr, maker, len(expr.args))
         return self._emit_builtin_class_call(
             expr, "py_iter_adapter_type",
@@ -1823,7 +1827,11 @@ class CallExpressionLoweringMixin:
             return self._maybe_emit_tuple_builtin(expr)
         if name in BUILTIN_CLASS_KINDS:
             # map, filter, zip, enumerate and reversed make lazy iterators:
-            # the runtime class checks the arguments as CPython does.
+            # the runtime class checks the arguments as CPython does. The
+            # usual arguments make the iterator without the class's call.
+            maker = ITERATOR_MAKERS.get((name, len(expr.args)))
+            if maker is not None and self._has_plain_arguments(expr):
+                return self._emit_owned_operand_runtime_call(expr, maker, len(expr.args))
             return self._emit_builtin_class_call(
                 expr, "py_iter_adapter_type",
                 (ir.Constant(_I64, BUILTIN_CLASS_KINDS[name]),), name,

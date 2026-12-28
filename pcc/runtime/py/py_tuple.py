@@ -232,6 +232,22 @@ def _tuple_track_if_needed(out, count: int) -> None:
         index = index + 1
 
 
+@c_abi_export("pcc_tuple_of_two")
+def pcc_tuple_of_two(first, second):
+    """A NEW tuple of two items, which takes the caller's reference to each,
+    or NULL with an error, which has released them."""
+    pair = py_tuple_new(2)
+    if ptr_is_null(pair) != 0:
+        py_decref(first)
+        py_decref(second)
+        return null()
+    # Nobody else has the new tuple.
+    store_ptr(pair, PYTUPLEOBJECT_ITEMS_OFFSET, first)
+    store_ptr(pair, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE, second)
+    _tuple_track_if_needed(pair, 2)
+    return pair
+
+
 # Stable image storage for the canonical zero-length immutable tuple.
 # Header: refcount, packed little-endian type/flags, then signed length.
 # It is never uniquely referenced, even through the C API.

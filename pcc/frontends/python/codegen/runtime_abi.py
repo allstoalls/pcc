@@ -699,12 +699,6 @@ def _runtime_signatures_part_16():
     "py_staticmethod_new": (_PYOBJ, [_PYOBJ], False),
     "py_slice_new": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_slice_type": (_PYOBJ, [], False),
-    "py_iter_adapter_type": (_PYOBJ, [_I64], False),
-    "py_range_to": (_PYOBJ, [_PYOBJ], False),
-    "py_range_between": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
-    "py_range_stepping": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
-    "py_range_bound_i64": (_I64, [_PYOBJ], False),
-    "py_range_check_step": (_I64, [_I64], False),
     # ---- Set -------------------------------------------------------
     "py_set_new": (_PYOBJ, [], False),
     "py_set_from_iterable": (_PYOBJ, [_PYOBJ], False),
@@ -1659,6 +1653,18 @@ def _runtime_signatures_part_36():
     'pcc_gc_frame_enter_lifo_local_mapped': (_VOID, [_PTR, _PTR], False),
     'pcc_gc_frame_leave_lifo_local_mapped': (_VOID, [_PTR], False),
     'py_class_mark_builtin_container_subclass': (_VOID, [_PYOBJ], False),
+    # ---- Iterator and range objects ---------------------------------
+    "py_iter_adapter_type": (_PYOBJ, [_I64], False),
+    "py_enumerate_of": (_PYOBJ, [_PYOBJ], False),
+    "py_obj_reversed": (_PYOBJ, [_PYOBJ], False),
+    "py_zip_of_two": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_map_of": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_filter_of": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_range_to": (_PYOBJ, [_PYOBJ], False),
+    "py_range_between": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_range_stepping": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_range_bound_i64": (_I64, [_PYOBJ], False),
+    "py_range_check_step": (_I64, [_I64], False),
     }
 
 

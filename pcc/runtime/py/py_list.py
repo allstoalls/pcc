@@ -110,7 +110,7 @@ py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_iterable_ask_length = extern("py_iterable_ask_length", (c_ptr,), c_int64)
 py_range_small_numbers = extern("py_range_small_numbers", (c_ptr, c_ptr), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
-py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -2020,6 +2020,23 @@ def _list_extend_bind_range(frame_map: c_ptr, slots: c_ptr) -> c_ptr:
     return pcc_gc_native_root_bind_range(slots, count)
 
 
+def _list_take(lst, item_slot) -> int:
+    """Move the reference in the slot behind the items of ``lst``: 1, or 0 with
+    nothing done where append() has to decide. pcc/proof/moved_owners.py."""
+    if load_i32(lst, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST:
+        return 0
+    taken: int = 0
+    _list_lock(lst)
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if length < load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) and (load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) == 0:
+        store_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), length * C_POINTER_SIZE, load_ptr(item_slot, 0))
+        store_ptr(item_slot, 0, null())
+        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
+        taken = 1
+    _list_unlock(lst)
+    return taken
+
+
 def _list_extend_iterable(destination, source, asks: int) -> None:
     borrowed = stack_alloc(2 * _LIST_EXTEND_SLOT_BYTES)
     store_ptr(borrowed, 0, destination)
@@ -2062,7 +2079,7 @@ def _list_extend_iterable(destination, source, asks: int) -> None:
     while ok != 0:
         # Each actual NEW value reaches its pre-registered owner before any
         # call, error inspection, or iterator disposal.
-        store_ptr(item_slot, 0, py_obj_next(load_ptr(iterator_slot, 0)))
+        store_ptr(item_slot, 0, py_obj_iter_next(load_ptr(iterator_slot, 0)))
         if ptr_is_null(load_ptr(item_slot, 0)) != 0:
             if py_err_occurred() != 0:
                 py_tls_exc_swap_slot(error_slot)
@@ -2071,11 +2088,12 @@ def _list_extend_iterable(destination, source, asks: int) -> None:
                 else:
                     ok = 0
             break
-        py_list_append(load_ptr(destination_slot, 0), load_ptr(item_slot, 0))
-        if py_err_occurred() != 0:
-            ok = 0
-        if ok != 0:
-            _list_extend_drop(slots, _LIST_EXTEND_ITEM)
+        if _list_take(load_ptr(destination_slot, 0), item_slot) == 0:
+            py_list_append(load_ptr(destination_slot, 0), load_ptr(item_slot, 0))
+            if py_err_occurred() != 0:
+                ok = 0
+            if ok != 0:
+                _list_extend_drop(slots, _LIST_EXTEND_ITEM)
     if ptr_is_null(load_ptr(error_slot, 0)) != 0:
         py_tls_exc_swap_slot(error_slot)
     store_ptr(borrowed, 0, null())

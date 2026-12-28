@@ -1,0 +1,190 @@
+"""Project where a reference goes that a builtin iterator hands over.
+
+``pcc_tuple_of_two`` takes the caller's references to two items into a new
+tuple, ``_list_take`` moves one behind the items of a list, and the makers of
+map, filter, zip, enumerate and reversed move theirs into the fields of a new
+iterator. Nothing is counted on these ways. This translator reads from the
+source the places that they write, the new length and the references that are
+released without a tuple.
+
+A digest covers everything else, such as the lock of the list, the room in it,
+and that nobody else has the new object yet. After a change there, review the
+projection and run this module with ``--locks``.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+import sys
+
+from pcc.proof.extract_keyword_words import digest, require
+
+RUNTIME = Path(__file__).resolve().parents[1] / 'runtime/py'
+FUNCTIONS = {
+    'py_tuple.py': ('pcc_tuple_of_two',),
+    'py_list.py': ('_list_take',),
+    'py_iter.py': ('_state_give', '_state_set_int', '_adapter_new', '_map_or_zip_new', '_enumerate_new', 'py_filter_of', '_reversed_of'),
+}
+ITEMS = 'PYTUPLEOBJECT_ITEMS_OFFSET'
+
+
+def calls(node, name):
+    return [found for found in ast.walk(node) if isinstance(found, ast.Call) and ast.unparse(found.func) == name]
+
+
+def number(value):
+    """An expression over ``length``, which the digest leaves out."""
+    if isinstance(value, ast.Name) and value.id == 'length':
+        return 'length'
+    if isinstance(value, ast.Constant) and type(value.value) is int and value.value >= 0:
+        return str(value.value)
+    require(isinstance(value, ast.BinOp) and isinstance(value.op, ast.Add), 'number ' + ast.unparse(value))
+    return number(value.left) + ' + ' + number(value.right)
+
+
+def hide(call, index):
+    call.args[index] = ast.Constant(0)
+
+
+def place(offset):
+    text = ast.unparse(offset)
+    if text == ITEMS:
+        return '0'
+    require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Add) and ast.unparse(offset.left) == ITEMS, 'place ' + text)
+    right = ast.unparse(offset.right)
+    if right == 'C_POINTER_SIZE':
+        return '1'
+    require(right.endswith(' * C_POINTER_SIZE') and right.split(' ')[0].isdigit(), 'place ' + text)
+    return right.split(' ')[0]
+
+
+def fields(node, numbers):
+    """The fields that a maker writes, in order."""
+    found = []
+    written = sorted(calls(node, '_state_give') + calls(node, '_state_set_int') + calls(node, '_adapter_store'),
+                     key=lambda call: (call.lineno, call.col_offset))
+    for call in written:
+        require(ast.unparse(call.args[0]) == 'made', 'new iterator')
+        name = ast.unparse(call.args[1])
+        require(name in numbers, 'field ' + name)
+        found.append(str(numbers[name]))
+        hide(call, 1)
+    require(found, 'fields of ' + node.name)
+    return '[' + ', '.join(found) + ']'
+
+
+def project(texts=None):
+    functions, numbers = {}, {}
+    for file, names in FUNCTIONS.items():
+        text = (texts or {}).get(file)
+        tree = ast.parse((RUNTIME / file).read_text(encoding='utf-8') if text is None else text)
+        found = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names}
+        require(len(found) == len(names), 'functions of ' + file)
+        functions.update(found)
+        if file == 'py_iter.py':
+            for node in tree.body:
+                if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]).startswith('_STATE_') and isinstance(node.value, ast.Constant):
+                    numbers[ast.unparse(node.targets[0])] = node.value.value
+    for node in functions.values():
+        if ast.get_docstring(node) is not None:
+            node.body = node.body[1:]
+    terms = {'fields': str(numbers['_STATE_FIELDS'])}
+    pair = functions['pcc_tuple_of_two']
+    owners = {'first': '0', 'second': '1'}
+    stores = [call for call in calls(pair, 'store_ptr')]
+    require([ast.unparse(call.args[2]) for call in stores] == ['first', 'second'] and all(ast.unparse(call.args[0]) == 'pair' for call in stores),
+            'items of a pair')
+    terms['pair'] = '[' + ', '.join(place(call.args[1]) for call in stores) + ']'
+    terms['lost'] = '[' + ', '.join(owners[ast.unparse(call.args[0])] for call in calls(pair, 'py_decref')) + ']'
+    for call in stores:
+        hide(call, 1)
+    for call in calls(pair, 'py_decref'):
+        hide(call, 0)
+    take = functions['_list_take']
+    into = [call for call in calls(take, 'store_ptr') if ast.unparse(call.args[2]) == 'load_ptr(item_slot, 0)']
+    grown = [call for call in calls(take, 'store_i64') if ast.unparse(call.args[1]) == 'PYLISTOBJECT_LENGTH_OFFSET']
+    require(len(into) == 1 and len(grown) == 1, 'taken item')
+    offset = into[0].args[1]
+    require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Mult) and ast.unparse(offset.right) == 'C_POINTER_SIZE', 'taken place')
+    terms['take_to'], terms['take_length'] = number(offset.left), number(grown[0].args[2])
+    hide(into[0], 1)
+    hide(grown[0], 2)
+    for name, maker in (('zip_or_map', '_map_or_zip_new'), ('enumerate', '_enumerate_new'), ('filter', 'py_filter_of'), ('reversed', '_reversed_of')):
+        terms[name] = fields(functions[maker], numbers)
+    return terms, {name: digest(node) for name, node in functions.items()}
+
+
+LOCKS = {
+    'pcc_tuple_of_two': '3c3444fda47d8c1dd9ce8d48957462f237a79c8a0f713de6c61810add48e0f1c',
+    '_list_take': '86647ba348368c345efb74172c2e3da784c29f8a4d66b9c92d1c262d2707b152',
+    '_state_set_int': 'dc2e1ced1545555c8fbe2bba3cf7c9c50a06723f460a04d528e355c4037aec2f',
+    '_adapter_new': 'e7e80d0ffe455efe0a903b8b6a3a3ea5d5e8f22ad791521aa6248d29a2c50582',
+    '_state_give': 'c645de37186793a0e5909198ae9f46b8b5de106df5657187f55eb087e4509066',
+    '_map_or_zip_new': '25e0e7a6cb551195c9f26ec7519d7d10621df45d41283f7877477ea6137f98e8',
+    'py_filter_of': '364eea95ab8834ffee52615e1dd32fc88cd3e552745b766f3a72667f8f1f7a46',
+    '_enumerate_new': '0e9d0325a3f555aa91962afe9697fcf6fc0d215e792ad00b26f7a02675ee9a13',
+    '_reversed_of': 'df4056f05de712a3f738aad522d2a96922b593bbd651d560d5754a30d325853f',
+}
+
+TEMPLATE = '''"""The places of the references that a builtin iterator hands over.
+
+Generated by python -m pcc.proof.extract_moved_owners. Do not edit.
+"""
+from __future__ import annotations
+from pcc.proof.runtime import Nat
+
+
+def pair_places() -> list[Nat]:
+    """Where pcc_tuple_of_two puts the first and the second item."""
+    return {pair}
+
+
+def pair_lost() -> list[Nat]:
+    """Which of the two it releases when there is no tuple."""
+    return {lost}
+
+
+def take_to(length: Nat) -> Nat:
+    """The place of a list that _list_take writes."""
+    return {take_to}
+
+
+def take_length(length: Nat) -> Nat:
+    return {take_length}
+
+
+def fields() -> Nat:
+    """How many fields an iterator has."""
+    return {fields}
+
+
+def zip_or_map_fields() -> list[Nat]:
+    return {zip_or_map}
+
+
+def enumerate_fields() -> list[Nat]:
+    return {enumerate}
+
+
+def filter_fields() -> list[Nat]:
+    return {filter}
+
+
+def reversed_fields() -> list[Nat]:
+    return {reversed}
+'''
+
+
+def translate(texts=None):
+    terms, digests = project(texts)
+    changed = [name for name, value in digests.items() if LOCKS.get(name) != value]
+    require(not changed, 'changed since the review: ' + ', '.join(changed))
+    return TEMPLATE.format(**terms)
+
+
+if __name__ == '__main__':
+    if '--locks' in sys.argv[1:]:
+        for name, value in project()[1].items():
+            print(f'    {name!r}: {value!r},')
+    else:
+        print(translate(), end='')

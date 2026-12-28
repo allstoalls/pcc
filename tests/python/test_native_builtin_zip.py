@@ -39,23 +39,26 @@ def _function_body(ir_text: str, fn_name_suffix: str) -> str | None:
 
 
 def test_value_position_zip_calls_the_native_zip_class():
-    # zip is pcc's own lazy class: a value-position call makes a zip object
-    # through py_obj_call, never through libpython, and no eager list of
-    # tuples is built at the call site.
+    # zip is pcc's own lazy class: a value-position call makes a zip object,
+    # of two iterables directly and else through py_obj_call, never through
+    # libpython, and no eager list of tuples is built at the call site.
     program = textwrap.dedent(
         """
         def f():
             return list(zip([1, 2], [3, 4]))
+        def g():
+            return list(zip([1, 2], [3, 4], [5, 6]))
         """
     )
     ir = _compile_to_ll(program, "native_builtin_zip_ir", mode="on")
-    body = _function_body(ir, "f")
-    assert body is not None
-    assert "@py_iter_adapter_type(i64 2)" in body, body
-    assert "@py_obj_call(" in body, body
-    assert "@py_zip_star(" not in body, body
-    assert "cpy.builtin.zip" not in body, body
-    assert "cpy.call2.zip" not in body, body
+    body, longer = _function_body(ir, "f"), _function_body(ir, "g")
+    assert body is not None and longer is not None
+    assert "@py_zip_of_two(" in body and "@py_obj_call(" not in body, body
+    assert "@py_iter_adapter_type(i64 2)" in longer and "@py_obj_call(" in longer, longer
+    for text in (body, longer):
+        assert "@py_zip_star(" not in text, text
+        assert "cpy.builtin.zip" not in text, text
+        assert "cpy.call2.zip" not in text, text
 
 
 def test_native_zip_runtime_round_trip(tmp_path):

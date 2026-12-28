@@ -1,7 +1,8 @@
 """Zip call publication, rooted loop operands, and exception-edge balance.
 
-``zip(...)`` calls the runtime's zip class: the lazy iterator the call
-returns reaches a consumer's operand root on the instruction after the call.
+``zip(first, second)`` makes the runtime's lazy iterator directly, and any other
+call goes through its class. The iterator reaches a consumer's operand root on
+the instruction after the call.
 Host lowering and CFG checks do not qualify the runtime iterator itself or
 replace native execution under all five collectors.
 """
@@ -20,11 +21,12 @@ _EAGER_MARKERS = ('@py_zip_star(', 'zip.strict.bad', 'zip.scalar.bad',
 
 
 def _zip_calls(text):
-    """Each zip call: the class value, the py_obj_call result, and the line
-    after the call."""
+    """Each zip call: the class value or None for a direct call, the result,
+    and the line after the call."""
     classes = set(re.findall(r'^  (%zip\.type[^ ]*) = call ptr \(i64\) @py_iter_adapter_type\(i64 '
                              + str(_ZIP_KIND) + r'\)$', text, re.M))
-    calls = []
+    calls = [(None, match.group(1), text[match.end():].splitlines()[0]) for match in
+             re.finditer(r'^  (%[^ ]+) = call ptr \(ptr, ptr\) @py_zip_of_two\([^\n]*\)\n', text, re.M)]
     for match in re.finditer(r'^  (%[^ ]+) = call ptr \(ptr, ptr, ptr\) @py_obj_call\((ptr (%[^ ,]+)), [^\n]*\)\n',
                              text, re.M):
         if match.group(3) in classes:
@@ -66,7 +68,8 @@ def test_zip_publication_contexts(expression, site):
     _assert_no_eager_producer(function)
     calls = _zip_calls(function)
     assert len(calls) == 1, calls
-    _cls, result, following = calls[0]
+    cls, result, following = calls[0]
+    assert (cls is None) == ('strict=' not in expression and '*rows' not in expression)
     if 'strict=' in expression:
         # The keyword reaches the class: no positional-only call.
         assert not re.search(r'@py_obj_call\(ptr %zip\.type[^,]*, ptr [^,]+, ptr %none', function)
@@ -77,7 +80,7 @@ def test_zip_publication_contexts(expression, site):
     if expression.startswith('dict('):
         root = r'%dict\.constructor\.source\.operand'
     elif site in ('return', 'discard'):
-        root = r'%zip\.value\.operand'
+        root = r'%zip\.value\.operand' if cls is not None else r'%py_zip_of_two\.result\.operand'
     else:
         root = None
     if root is not None:
@@ -113,7 +116,7 @@ def test_zip_call_result_is_published_once_into_the_consumer_sink(monkeypatch):
     monkeypatch.setattr(L1CodeGen, '_publish_slot_call_owned', publish)
     _emit('def take(*, value, **extras):\n    return value\n'
           'def probe(first: dict, second):\n    return take(value=zip(first, second))\n')
-    assert labels.count('zip call') == 1
+    assert labels.count('py_zip_of_two') == 1 and 'zip call' not in labels
     labels.clear()
     _emit('def take(*, value, **extras):\n    return value\n'
           'def probe(rows):\n    return take(value=zip(*rows))\n')

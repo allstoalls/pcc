@@ -104,6 +104,7 @@ py_gen_next      = extern("py_gen_next",      (c_ptr,),                 c_ptr)
 py_gen_step      = extern("py_gen_step",      (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_file_readline = extern("py_file_readline", (c_ptr, c_int64),         c_ptr)
 py_tuple_new     = extern("py_tuple_new",     (c_int64,),               c_ptr)
+pcc_tuple_of_two = extern("pcc_tuple_of_two", (c_ptr, c_ptr),           c_ptr)
 py_tuple_set_item= extern("py_tuple_set_item",(c_ptr, c_int64, c_ptr),  c_void)
 py_tuple_get     = extern("py_tuple_get",     (c_ptr, c_int64),         c_ptr)
 py_obj_call      = extern("py_obj_call",      (c_ptr, c_ptr, c_ptr),    c_ptr)
@@ -970,6 +971,13 @@ def _obj_next_body(it_obj, quiet_exhaustion: i64):
     if not ptr_is_null(it_obj):
         if is_tagged_int(it_obj) == 0:
             tag: int = load_i32(it_obj, 8)
+            if tag == PY_TYPE_ITER and load_i64(it_obj, 24) >= 0 and (load_i32(it_obj, 12) & (PY_FLAG_ITER_DICT | PY_FLAG_ITER_SET)) == 0:
+                # A list iterator owns its list, of which an item comes with
+                # a reference of its own.
+                found = pcc_list_item_alone(load_ptr(it_obj, 16), load_i64(it_obj, 24))
+                if ptr_is_null(found) == 0:
+                    store_i64(it_obj, 24, load_i64(it_obj, 24) + 1)
+                    return found
             if tag == PY_TYPE_GEN:      # PY_TYPE_GEN
                 return _require_result(
                     py_gen_next(it_obj),
@@ -1407,6 +1415,7 @@ _STATE_STEP = 2
 _STATE_SIZE = 3
 _STATE_LEFT = 3
 _STATE_FIELDS = 4
+_SMALL_INT_MOST = 2305843009213693951
 
 # Slot _RANGE_CLASS holds the class range, which is not an iterator.
 
@@ -1499,11 +1508,13 @@ def py_iter_adapter_class_kind(cls) -> int:
     no instances, so comparing with the classes made so far suffices."""
     if ptr_is_null(cls) != 0 or is_tagged_int(cls) != 0:
         return -1
+    # An entry is written once, before anybody has an instance of its class,
+    # and nothing is read through it here.
     classes = global_addr("pcc_iter_adapter_classes")
     address: int = ptr_to_int(cls)
     kind: int = 0
     while kind < _ADAPTER_KINDS:
-        if atomic_load_i64(classes, kind * 8, "acquire") == address:
+        if load_i64(classes, kind * 8) == address:
             return kind
         kind = kind + 1
     return -1
@@ -1603,6 +1614,20 @@ def _adapter_items(o, owner, its, quiet: i64):
     """One item from each iterator of ``its``, as a NEW tuple; NULL when
     one ran out (the end, after the strict check) or failed."""
     count: int = py_tuple_len(its)
+    if count == 2:
+        # The tuple of iterators never changes.
+        first = _adapter_step(load_ptr(its, PYTUPLEOBJECT_ITEMS_OFFSET))
+        if ptr_is_null(first) != 0:
+            if py_err_occurred() == 0:
+                _adapter_end(o, owner, its, 0, quiet)
+            return null()
+        second = _adapter_step(load_ptr(its, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE))
+        if ptr_is_null(second) != 0:
+            py_decref(first)
+            if py_err_occurred() == 0:
+                _adapter_end(o, owner, its, 1, quiet)
+            return null()
+        return pcc_tuple_of_two(first, second)
     items = py_tuple_new(count)
     if ptr_is_null(items) != 0:
         return null()
@@ -1698,16 +1723,14 @@ def _state_set_int(o, field: int, value: int) -> None:
 
 
 def _zip_next(o, quiet: i64):
-    its = py_instance_get_field(o, _STATE_SOURCE)
+    # The caller keeps ``o``, which never changes its tuple of iterators.
+    its = _state_word(o, _STATE_SOURCE)
     if ptr_is_null(its) != 0:
         return null()
     if py_tuple_len(its) == 0:
-        py_decref(its)
         _iter_exhausted(quiet)
         return null()
-    items = _adapter_items(o, cstr("zip()"), its, quiet)
-    py_decref(its)
-    return items
+    return _adapter_items(o, cstr("zip()"), its, quiet)
 
 
 def _zip_unpack(o, roots, count: int, owned: int) -> int:
@@ -1779,15 +1802,19 @@ def _filter_next(o, quiet: i64):
 
 
 def _enumerate_next(o, quiet: i64):
-    it = py_instance_get_field(o, _STATE_SOURCE)
+    # The caller keeps ``o``, which never changes its iterator.
+    it = _state_word(o, _STATE_SOURCE)
     if ptr_is_null(it) != 0:
         return null()
     item = _adapter_step(it)
-    py_decref(it)
     if ptr_is_null(item) != 0:
         if py_err_occurred() == 0:
             _iter_exhausted(quiet)
         return null()
+    number = _state_word(o, _STATE_AT)
+    if is_tagged_int(number) != 0 and untag_int(number) < _SMALL_INT_MOST:
+        _state_set_int(o, _STATE_AT, untag_int(number) + 1)
+        return pcc_tuple_of_two(number, item)
     at = py_instance_get_field(o, _STATE_AT)
     if ptr_is_null(at) != 0:
         py_decref(item)
@@ -1814,6 +1841,14 @@ def _enumerate_next(o, quiet: i64):
 
 
 def _reversed_next(o, kind: int, quiet: i64):
+    if kind == _ADAPTER_LIST_REVERSE:
+        source = _state_word(o, _STATE_SOURCE)
+        word = _state_word(o, _STATE_AT)
+        if is_tagged_int(word) != 0 and untag_int(word) >= 0 and _type_of(source) == PY_TYPE_LIST:
+            last = pcc_list_item_alone(source, untag_int(word))
+            if ptr_is_null(last) == 0:
+                _state_set_int(o, _STATE_AT, untag_int(word) - 1)
+                return last
     seq = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(seq) != 0:
         return null()
@@ -1923,6 +1958,12 @@ def _adapter_new(kind: int):
     if ptr_is_null(cls) != 0:
         return null()
     return py_instance_new(cls)
+
+
+def _state_give(o, field: int, value) -> None:
+    """Move the caller's reference to ``value`` into a state field of ``o``,
+    which is new, holds nothing there and that nobody else has."""
+    store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, value)
 
 
 def _adapter_store(o, field: int, value) -> int:
@@ -2047,28 +2088,62 @@ def _map_or_zip_call(kind: int, args, kwargs):
         py_raise_owned(py_exc_new(3, cstr("map() must have at least two arguments.")))
         return null()
     its = _adapter_iterators(args, first)
-    if ptr_is_null(its) != 0:
-        return null()
-    made = _adapter_new(kind)
+    fn = null()
+    if kind == _ADAPTER_MAP:
+        fn = py_tuple_get(args, 0)
+    return _map_or_zip_new(kind, fn, its, strict)
+
+
+def _map_or_zip_new(kind: int, fn, its, strict: int):
+    """The iterator over the tuple ``its`` of iterators; takes the references
+    to ``fn`` (NULL for zip) and ``its``. NULL with the error for its NULL."""
+    made = null()
+    if ptr_is_null(its) == 0:
+        made = _adapter_new(kind)
     if ptr_is_null(made) != 0:
-        py_decref(its)
-        return null()
-    status: int = _adapter_store(made, _STATE_SOURCE, its)
-    py_decref(its)
-    if status != 0:
+        if ptr_is_null(fn) == 0:
+            py_decref(fn)
+        if ptr_is_null(its) == 0:
+            py_decref(its)
         return null()
     flag = global_load_ptr("py_False")
     if strict != 0:
         flag = global_load_ptr("py_True")
-    if _adapter_store(made, _STATE_STRICT, flag) != 0:
-        return null()
+    py_incref(flag)
+    _state_give(made, _STATE_SOURCE, its)
+    _state_give(made, _STATE_STRICT, flag)
     if kind == _ADAPTER_MAP:
-        fn = py_tuple_get(args, 0)
-        status = _adapter_store(made, _STATE_FN, fn)
-        py_decref(fn)
-        if status != 0:
-            return null()
+        _state_give(made, _STATE_FN, fn)
     return made
+
+
+@c_abi_export("py_zip_of_two")
+def py_zip_of_two(a, b):
+    """zip(a, b)."""
+    first = py_obj_iter(a)
+    if ptr_is_null(first) != 0:
+        return null()
+    second = py_obj_iter(b)
+    if ptr_is_null(second) != 0:
+        py_decref(first)
+        return null()
+    return _map_or_zip_new(_ADAPTER_ZIP, null(), pcc_tuple_of_two(first, second), 0)
+
+
+@c_abi_export("py_map_of")
+def py_map_of(fn, iterable):
+    """map(fn, iterable)."""
+    it = py_obj_iter(iterable)
+    if ptr_is_null(it) != 0:
+        return null()
+    its = py_tuple_new(1)
+    if ptr_is_null(its) != 0:
+        py_decref(it)
+        return null()
+    py_tuple_set_item(its, 0, it)
+    py_decref(it)
+    py_incref(fn)
+    return _map_or_zip_new(_ADAPTER_MAP, fn, its, 0)
 
 
 def _filter_call(args, kwargs):
@@ -2083,24 +2158,27 @@ def _filter_call(args, kwargs):
         store_i8(message, length, 0)
         py_raise_owned(py_exc_new(3, message))
         return null()
+    fn = py_tuple_get(args, 0)
     source = py_tuple_get(args, 1)
-    it = py_obj_iter(source)
+    made = py_filter_of(fn, source)
     py_decref(source)
+    py_decref(fn)
+    return made
+
+
+@c_abi_export("py_filter_of")
+def py_filter_of(fn, iterable):
+    """filter(fn, iterable)."""
+    it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return null()
     made = _adapter_new(_ADAPTER_FILTER)
     if ptr_is_null(made) != 0:
         py_decref(it)
         return null()
-    status: int = _adapter_store(made, _STATE_SOURCE, it)
-    py_decref(it)
-    if status != 0:
-        return null()
-    fn = py_tuple_get(args, 0)
-    status = _adapter_store(made, _STATE_FN, fn)
-    py_decref(fn)
-    if status != 0:
-        return null()
+    py_incref(fn)
+    _state_give(made, _STATE_SOURCE, it)
+    _state_give(made, _STATE_FN, fn)
     return made
 
 
@@ -2208,21 +2286,31 @@ def _enumerate_call(args, kwargs):
     if ptr_is_null(count) != 0:
         py_decref(iterable)
         return null()
-    it = py_obj_iter(iterable)
+    made = _enumerate_new(iterable, count)
     py_decref(iterable)
-    if ptr_is_null(it) != 0:
+    return made
+
+
+def _enumerate_new(iterable, count):
+    """enumerate(iterable, count); takes the reference to the int ``count``."""
+    it = py_obj_iter(iterable)
+    made = null()
+    if ptr_is_null(it) == 0:
+        made = _adapter_new(_ADAPTER_ENUMERATE)
+        if ptr_is_null(made) != 0:
+            py_decref(it)
+    if ptr_is_null(made) != 0:
         py_decref(count)
         return null()
-    made = _adapter_new(_ADAPTER_ENUMERATE)
-    if ptr_is_null(made) == 0:
-        if _adapter_store(made, _STATE_SOURCE, it) != 0:
-            made = null()
-    py_decref(it)
-    if ptr_is_null(made) == 0:
-        if _adapter_store(made, _STATE_AT, count) != 0:
-            made = null()
-    py_decref(count)
+    _state_give(made, _STATE_SOURCE, it)
+    _state_give(made, _STATE_AT, count)
     return made
+
+
+@c_abi_export("py_enumerate_of")
+def py_enumerate_of(iterable):
+    """enumerate(iterable)."""
+    return _enumerate_new(iterable, tag_int(0))
 
 
 @c_abi_export("py_obj_reversed")
@@ -2297,20 +2385,11 @@ def _reversed_of(seq):
         py_decref(source)
         return null()
     made = _adapter_new(kind)
-    if ptr_is_null(made) == 0:
-        if _adapter_store(made, _STATE_SOURCE, source) != 0:
-            made = null()
-    py_decref(source)
     if ptr_is_null(made) != 0:
+        py_decref(source)
         return null()
-    at = py_int_from_i64(count - 1)
-    if ptr_is_null(at) != 0:
-        py_decref(made)
-        return null()
-    status: int = _adapter_store(made, _STATE_AT, at)
-    py_decref(at)
-    if status != 0:
-        return null()
+    _state_give(made, _STATE_SOURCE, source)
+    _state_set_int(made, _STATE_AT, count - 1)
     if kind == _ADAPTER_DICT_REVERSE:
         # The dict and its size at the start: each step checks it.
         if _adapter_store(made, _STATE_DICT, seq) != 0:

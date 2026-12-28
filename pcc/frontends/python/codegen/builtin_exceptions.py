@@ -14,6 +14,16 @@ ITERATOR_ADAPTER_KINDS = {"map": 0, "filter": 1, "zip": 2, "enumerate": 3, "reve
 # the lazy iterators above and range, whose slot is 8.
 BUILTIN_CLASS_KINDS = dict(ITERATOR_ADAPTER_KINDS, range=8)
 
+# What makes a lazy iterator from that many positional arguments and no
+# keyword, without a call of its class.
+ITERATOR_MAKERS = {
+    ("map", 2): "py_map_of",
+    ("filter", 2): "py_filter_of",
+    ("zip", 2): "py_zip_of_two",
+    ("enumerate", 1): "py_enumerate_of",
+    ("reversed", 1): "py_obj_reversed",
+}
+
 BUILTIN_EXC_TAG = {
     "BaseException": 0,
     "Exception": 1,

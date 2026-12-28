@@ -54,9 +54,9 @@ class _ExtensionModel:
             'pcc_gc_root_copy_borrowed': self.copy,
             'pcc_gc_note_slot_write_barrier': self.barrier,
             'pcc_gc_store_root': self.clear,
-            'py_obj_iter': self.iterator, 'py_obj_next': self.next,
+            'py_obj_iter': self.iterator, 'py_obj_iter_next': self.next,
             'py_iterable_ask_length': self.ask_length,
-            'py_list_append': self.append,
+            '_list_take': self.take, 'py_list_append': self.append,
             'py_err_occurred': lambda: self.pending is not None,
             'py_exc_builtin_class': self.stop_class,
             'py_exc_matches': self.matches,
@@ -194,8 +194,20 @@ class _ExtensionModel:
         self.next_count += 1
         if self.next_count == 1:
             return self.new('item')
+        if self.failure == 'quiet':
+            return None
         self.pending = self.new('next-error' if self.failure == 'next' else 'StopIteration', fresh=False)
         return None
+
+    def take(self, destination, slot):
+        # The reference moves; nothing is counted and nothing runs meanwhile.
+        self.check(destination)
+        item = self.check(self.load(slot, 0))
+        if self.failure in ('append', 'full'):
+            return 0
+        self.items.append(item)
+        self.store(slot, 0, None)
+        return 1
 
     def append(self, destination, item):
         self.boundary()
@@ -235,7 +247,7 @@ class _ExtensionModel:
 @pytest.mark.parametrize('relocate', (False, True))
 @pytest.mark.parametrize('alias', (False, True))
 @pytest.mark.parametrize('failure', (
-    None, 'copy-1', 'copy-2', 'iter', 'length', 'next', 'append',
+    None, 'quiet', 'full', 'copy-1', 'copy-2', 'iter', 'length', 'next', 'append',
 ))
 def test_list_extend_iteration_owns_every_live_value(failure, relocate, alias):
     model = _ExtensionModel(failure, relocate, alias)
@@ -243,7 +255,7 @@ def test_list_extend_iteration_owns_every_live_value(failure, relocate, alias):
     assert model.collections > 0 if relocate else model.collections == 0
     assert model.frames == {} and model.range_tickets == {} and model.fresh is None
     assert model.destination[0].refs == model.source[0].refs == 1
-    if failure is None:
+    if failure in (None, 'quiet', 'full'):
         assert model.pending is None
         assert len(model.items) == 1 and model.items[0][0].refs == 1
         assert 'dispose-iterator' in model.events
