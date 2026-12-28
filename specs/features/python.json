@@ -495,15 +495,15 @@
       "scope": "Lower the type parameters of generic functions, classes and aliases. Resolve bounds, constraints and defaults on demand. The declaration cases read TypeVar, TypeVarTuple and ParamSpec metadata. The lifter still diagnoses an unreduced declaration that reaches it without this rewrite.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:26af2480ea2f1a6795f34c20e2b3f830e479cd91d9e4021310bb9607c196047c",
+        "source_revision": "sha256:254ddc318295795d56b374e8ee96d8c28fd6fc2e538f468b6a88a7c4540fb635",
         "sources": [
           {
             "path": "pcc/frontends/python/class_annotations.py",
-            "sha256": "ef85b383bce120d2c1b5c8fc326a75fb566fa71b557f86434702320411771a50"
+            "sha256": "616eb3549dc55a397750351f416ec8eaa66fba902015d1037b461dffc7e9f26f"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+            "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
           },
           {
             "path": "pcc/frontends/python/type_parameter_names.py",
@@ -545,11 +545,11 @@
       "scope": "Type statements construct a TypeAliasType with a delayed evaluator and cache a successful value. The class-scope path retains the class namespace. The lifter still diagnoses a raw alias reaching it without the rewrite.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:330ac56a1ffffa56c996f1972eb4a6f4ab457acc2d1e48faef7a2d4c6d419192",
+        "source_revision": "sha256:37aa86d05ec80f6b8861792e98352fd1c9d4e4b09a4741ea2ead8038a7705d25",
         "sources": [
           {
             "path": "pcc/frontends/python/class_annotations.py",
-            "sha256": "ef85b383bce120d2c1b5c8fc326a75fb566fa71b557f86434702320411771a50"
+            "sha256": "616eb3549dc55a397750351f416ec8eaa66fba902015d1037b461dffc7e9f26f"
           },
           {
             "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
@@ -557,7 +557,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+            "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
           },
           {
             "path": "pcc/frontends/python/type_parameters.py",
@@ -595,7 +595,7 @@
       "scope": "Defer local module and from-import bindings until the first use, including relative imports in packages. The hot benchmark exercises repeated access after resolution. First use and invalid locations have separate tests.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:957ab122926634f4038dc84da30590a142a047fbbd78da0f36ebd57696d6ffed",
+        "source_revision": "sha256:e818e7607cb98c08e9c90c3c927ac5feebe6ab189d735829c5b552f88b299260",
         "sources": [
           {
             "path": "pcc/frontends/python/lazy_import_lowering.py",
@@ -603,7 +603,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+            "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
@@ -630,11 +630,11 @@
       "scope": "Build a Template with source-preserving Interpolation values, conversions and format specifications. Compare parsed fields and dynamic evaluation separately from ordinary compiled literals.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0f9ff9e004ee7d2d52bf15f9f0d5313d0ff4d1d1a638cd57e4c620759a9b3b3a",
+        "source_revision": "sha256:1220052fa6d2fcffed49851f39c0d00104d07e44614887ea89477e60065d36c0",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+            "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
@@ -3659,8 +3659,12 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:d275e3e379aa67b68469ac8e5f9b8968d93dbf4c2e2cd0d8fad55d870c0aadce",
+        "source_revision": "sha256:fa6a3565eff72a8a6f440265627a24fc35ba99f923d8edb3c43c4eb4c11fc34b",
         "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "616eb3549dc55a397750351f416ec8eaa66fba902015d1037b461dffc7e9f26f"
+          },
           {
             "path": "pcc/frontends/python/function_annotations.py",
             "sha256": "77c80b1abb7098cb7d1f820096c8ec62b9aa91bebf8488068d3d22b36d42a1fb"
@@ -3671,7 +3675,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+            "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
           },
           {
             "path": "pcc/frontends/python/type_parameters.py",
@@ -3695,7 +3699,7 @@
         "feature_id": "python.typing.annotation-scopes",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+          "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
         }
       },
       {
@@ -3703,7 +3707,7 @@
         "feature_id": "python.typing.lazy-aliases",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+          "sha256": "8bb5af78eb347c128b2be2cca446f6beb4973b741ed3fe51a5b27166fe1ac07f"
         }
       },
       {

@@ -5,7 +5,8 @@ reads them (PEP 649; Language Reference 8.8), in the class's own scope. The
 lifter writes that function into the class body as a static method with
 CPython's name, ``__annotate_func__``, when the module mentions a reader of
 annotations (py_parse.reads_annotations). So does a module with annotated
-names of its own: there it is the global ``__annotate__``. Other classes with annotations hold
+names of its own. A future-annotations module instead writes strings into
+its globals at the original statements. Other classes with annotations hold
 ``NotImplemented`` there, so a read from another module says that they were
 not compiled (py_class_annotations.py). A protocol holds a tuple of the names:
 its annotated names are members (typing._get_protocol_attrs).
@@ -34,7 +35,7 @@ def annotated_statements(body) -> list:
     parsed. ``order`` numbers those inside a compound statement; it is -1 for
     a statement of the body itself."""
     out: list = []
-    _collect(body, False, [0], out, False)
+    _collect(body, False, [0], out, None)
     return out
 
 
@@ -43,7 +44,7 @@ def note_conditional_annotations(body, line) -> None:
     namespace which of its annotated statements ran. ``line`` is the class's: a
     body runs in the order of its lines."""
     out: list = []
-    _collect(body, False, [0], out, True)
+    _collect(body, False, [0], out, _note)
     if not out:
         return
     made = pp._Call(func=_name("set", line), args=[], line=line)
@@ -75,11 +76,13 @@ def _collect(body, nested, count, out, note) -> None:
             if nested:
                 order = count[0]
                 count[0] = order + 1
-                if note:
-                    body.insert(index, _note(order, statement.line))
-                    index += 1
-            if nested or not note:
-                out.append((statement, order))
+            if note is not None:
+                extra = note(statement, order)
+                if extra is None:
+                    continue
+                body.insert(index, extra)
+                index += 1
+            out.append((statement, order))
         elif isinstance(statement, (pp._If, pp._While, pp._For)):
             _collect(statement.body, True, count, out, note)
             _collect(statement.else_body, True, count, out, note)
@@ -93,7 +96,27 @@ def _collect(body, nested, count, out, note) -> None:
             _collect(statement.finally_body, True, count, out, note)
 
 
-def _note(order, line):
+def store_module_annotations(body, line, render) -> None:
+    """SETUP_ANNOTATIONS and STORE_SUBSCR for postponed module annotations.
+
+    An initializer can fail, a branch may not run and code can replace the
+    mapping between stores. Resolve the current mapping after each statement.
+    """
+    def write(statement, order):
+        at = statement.line
+        item = pp._Subscript(obj=_name("__annotations__", at),
+                             idx=_text(statement.target.ident, at), line=at)
+        return _store(item, _text(render(statement.annotation), at), at)
+
+    _collect(body, False, [0], [], write)
+    body.insert(first_statement(body), _store(
+        _name("__annotations__", line), pp._Dict(keys=[], values=[], line=line), line))
+
+
+def _note(statement, order):
+    if order < 0:
+        return None
+    line = statement.line
     add = pp._Attr(obj=_name(CONDITIONAL, line), name="add", line=line)
     return pp._Expr(expr=pp._Call(func=add, args=[_number(order, line)], line=line), line=line)
 
@@ -121,17 +144,15 @@ def annotate_function(node, statements, bound, texts):
         [_name("staticmethod", line)], line)
 
 
-def module_annotate_function(statements, texts):
+def module_annotate_function(statements):
     """``__annotate__`` of a module for its annotated ``statements``."""
     line = statements[0][0].line
     keys = [statement.target.ident for statement, _order in statements]
     ran = _name(CONDITIONAL, line)
-    values = _annotation_values(statements, texts, line)
-    before = []
-    if texts is None:
-        before = with_fake_globals(
-            values, lambda name: _name(name, line),
-            lambda shown: _returned(statements, keys, shown, ran, line), line)
+    values = [statement.annotation for statement, _order in statements]
+    before = with_fake_globals(
+        values, lambda name: _name(name, line),
+        lambda shown: _returned(statements, keys, shown, ran, line), line)
     return _annotate_definition("__annotate__", before + _returned(statements, keys, values, ran, line), [], line)
 
 

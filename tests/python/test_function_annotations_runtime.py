@@ -402,7 +402,17 @@ def fail(*args, **kwargs):
     raise AssertionError("postponed annotations must not execute")
 
 
+empty = len(__annotations__)
 module_item: tuple[left if enabled else right, fail()]
+snapshot = list(__annotations__)
+if empty:
+    absent: NotRun = 1
+else:
+    active: NotEvaluated = 3
+try:
+    abandoned: Broken = fail()
+except AssertionError:
+    recovered: "Problem"
 
 
 class Holder:
@@ -441,6 +451,7 @@ def generic[T](item: list[T]) -> T | None:
 
 def main():
     print(generic.__annotations__["item"], generic.__annotations__["return"])
+    print(empty, snapshot, list(__annotations__.items()))
     print(__annotations__["module_item"])
     print(Holder.__annotations__["item"])
     for name, value in annotated.__annotations__.items():

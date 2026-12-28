@@ -72,6 +72,7 @@ from pcc.frontends.python.class_annotations import (
     first_statement,
     module_annotate_function,
     note_conditional_annotations,
+    store_module_annotations,
 )
 from pcc.frontends.python.function_annotations import (
     unparse_annotation,
@@ -796,8 +797,7 @@ class _Lifter:
         )
 
     def annotate_module(self, body) -> None:
-        """Add ``__annotate__`` for the annotated names of the parsed module,
-        or NotImplemented if the module mentions no reader of annotations."""
+        """Publish strings for future annotations, otherwise a lazy accessor."""
         statements = annotated_statements(body)
         if not statements:
             return
@@ -809,7 +809,10 @@ class _Lifter:
                 value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
             ))
             return
-        body.insert(at, module_annotate_function(statements, self._annotation_texts(statements)))
+        if self.dataclass_imports.future:
+            store_module_annotations(body, statements[0][0].line, unparse_annotation)
+            return
+        body.insert(at, module_annotate_function(statements))
         note_conditional_annotations(body, statements[0][0].line)
 
     def _annotation_texts(self, statements):
