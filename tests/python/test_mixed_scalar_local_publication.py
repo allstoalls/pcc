@@ -111,7 +111,8 @@ def test_class_method_mixed_scalars_publish_into_owning_roots(module_name):
     for call in calls:
         following = text[call.end():].splitlines()[0].strip()
         assert following.startswith('store ptr ' + call.group(1) + ','), following
-        assert '.scalar.box' in following, following
+        # A name's new value, or the sum that is returned.
+        assert '.scalar.box' in following or '.binary.result' in following, following
     assert text.count('.scalar.move') >= 3
     assert '@pcc_gc_root_move(' in text
     assert '@py_obj_add(' in text
@@ -179,7 +180,8 @@ class Allocator:
             match.group(0), re.M | re.S,
         )
     }
-    boxing = [name for name, body in blocks.items() if '@py_float_from_f64(' in body]
+    boxing = [name for name, body in blocks.items()
+              if re.search(r'(%[-\w.]+) = call [^\n]*@py_float_from_f64\([^\n]*\n\s+store ptr \1, ptr %[^\n]*\.scalar\.box', body)]
     assert len(boxing) == 1
     name = boxing[0]
     body = blocks[name].split('@py_float_from_f64(', 1)[1]

@@ -1,6 +1,7 @@
 """Temporary string padding publishes before retiring its receiver/width roots."""
 import pytest
 from tests.python.test_shared_call_binding import _emit, _function
+from tests.python.test_slot_call_padding_producers import _assert_loaded_method_publication
 from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
 
 @pytest.mark.parametrize("expression", (
@@ -10,8 +11,14 @@ from tests.python.test_slot_call_subscript_producers import _assert_immediate_pu
 ))
 def test_temporary_zfill_result_is_published_before_operand_cleanup(expression):
     text = _emit("def width():\n    return 3\ndef take(value):\n    return value\ndef probe(value):\n    return " + expression + "\n")
-    _assert_immediate_publication(text, "py_str_zfill")
-    assert "@py_index_i64_checked_slots(" in text
+    if "width()" in expression:
+        # A width that nothing proves an int binds the str's own member, which
+        # publishes its result into the root passed after the operands.
+        assert "@py_str_zfill(" not in _function(text)
+        _assert_loaded_method_publication(_function(text))
+    else:
+        _assert_immediate_publication(text, "py_str_zfill")
+        assert "@py_index_i64_checked_slots(" in text
     if "strict.nolib.stub" in text:
         pytest.fail("unexpected no-libpython stub")
 

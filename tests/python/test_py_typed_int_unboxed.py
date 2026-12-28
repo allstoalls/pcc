@@ -523,10 +523,7 @@ def test_exact_int_branch_slot_is_owned_rooted_and_balanced_on_error(tmp_path):
     assert "@pcc_gc_frame_enter" in body, body
     assert "@pcc_gc_store_root" in body, body
     assert "@pcc_gc_store_root_take" in body, body
-    assert re.search(
-        r"@pcc_gc_store_root\(ptr %value\.err\.active\.slot[\w.]*, ptr null\)",
-        body,
-    ), body
+    assert re.search(r"@pcc_gc_clear_owned_root\(ptr %value\.addr[\w.]*, i64 ", body), body
     assert "@pcc_gc_frame_leave" in body, body
     assert "err.exit" in body, body
 

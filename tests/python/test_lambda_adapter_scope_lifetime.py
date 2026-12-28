@@ -157,7 +157,12 @@ def test_actual_adapter_gets_publish_before_calls_and_frames_balance_on_every_ex
                 if re.search(r'@user_lambda_owned__native_lambda_\d+\(', body.splitlines()[0])]
     assert adapters, case
     for body in adapters:
-        assert immediate_store(body, 'py_tuple_get') >= 1
+        # An argument comes from the caller's array of borrowed values, or
+        # from the tuple of a call that has defaults to add.
+        read = re.search(
+            r'(%[-\w.]+) = load ptr, ptr %[-\w.]*\.arg\.slot[-\w.]*\n\s+(%[-\w.]+) = call ptr[^\n]*@pcc_gc_retain\(ptr \1\)\n'
+            r'\s+store ptr \2, ptr %lambda\.parameter\.', body)
+        assert read or immediate_store(body, 'py_tuple_get') >= 1
         check_frames(body)
 
 

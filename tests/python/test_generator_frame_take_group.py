@@ -164,7 +164,7 @@ def test_import_nongroup_cell_splits_batch_without_reordering_or_losing_cleanup(
     module, blocks = _parsed_function(str(host.module), "resume")
     batches = assert_group_restore_contract(blocks, module.globals_, "restore", "dispatch", frame_offset=0)
     assert [tuple(index for index, _ in run) for run in batches.values()] == [(0, 1), (3, 4)]
-    assert call_count(body_text(host._fn_err_exit_blocks["resume"]), "pcc_gc_store_root") == 5
+    assert call_count(body_text(host._fn_err_exit_blocks["resume"]), "pcc_gc_clear_owned_root") == 5
 
 
 def test_frontend_emitter_probe_covers_registered_consumer_and_all_exits(source_generator_group_ir):

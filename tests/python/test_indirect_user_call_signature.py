@@ -125,9 +125,11 @@ def _instruction_after_call(record):
     return instructions[index + 1].text
 
 
-def test_super_init_keyword_only_argument_uses_real_indirect_signature(monkeypatch):
+def test_super_init_keyword_only_argument_uses_real_signature(monkeypatch):
+    # The class of super() is known, and its method is called itself once the
+    # lookup at run time has found that one.
     records = _capture_calls(
-        monkeypatch, caller="user_binding_Child___init__", declaration=None,
+        monkeypatch, caller="user_binding_Child___init__", declaration="user_binding_Base___init__",
     )
     _emit_clean("""class Base:
     def __init__(self, *, loop=None) -> None:
@@ -141,11 +143,7 @@ def probe():
 """)
     record = _single_boundary(records)
     callee = record["callee"]
-    declared = record["codegen"].class_lowering.classes["Base"].methods["__init__"]
-    assert type(callee) is ir.Value
-    assert not hasattr(callee, "function_type") and not hasattr(callee, "name")
-    assert callee.type is declared.type
-    assert callee.type.pointee is declared.function_type
+    assert callee is record["codegen"].class_lowering.classes["Base"].methods["__init__"]
     assert isinstance(callee.type.pointee.return_type, ir.VoidType)
     assert len(callee.type.pointee.args) == 2
     assert isinstance(record["options"]["aggregate_result_ty"], NoneType)
