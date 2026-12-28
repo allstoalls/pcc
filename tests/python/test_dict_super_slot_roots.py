@@ -91,10 +91,17 @@ class DictMemory(Memory):
             # (test_whole_dict_copies, tests/proof/test_dict_words). This
             # model runs the path of every other pair.
             "_dict_update_plain": lambda *_: 0,
+            # So has a tuple of a plain key and a value
+            # (test_dict_pairs_match_cpython).
+            "_dict_store_pair": lambda *_: 0,
+            "py_iter_adapter_kind": lambda _: -1,
+            "py_obj_iter_next": self.ns["py_obj_next"],
+            "pcc_list_lock": lambda _: None, "pcc_list_unlock": lambda _: None,
+            "pcc_gc_share_run": self.share_run,
             "pcc_platform_abort": lambda: (_ for _ in ()).throw(AssertionError("lease invariant")),
         })
         for filename, prefix, additional in (
-            ("py_dict.py", "_dict_slot_", {"_ptr_is_dict", "_ptr_can_have_header", "_dict_insert_rooted_slot", "_dict_same_tables_locked", "_dict_table_lock", "_dict_table_unlock", "_dict_graph_table_lock", "_dict_graph_table_unlock", "_dict_read_lock", "_dict_read_unlock", "_perturb_shift5", "_dict_raise_sequence_element", "_dict_decimal_append", "_dict_text_append", "py_dict_set_slots", "py_dict_setdefault_slots", "py_dict_update_slots", "py_dict_merge_mapping_slots"}),
+            ("py_dict.py", "_dict_slot_", {"_ptr_is_dict", "_ptr_can_have_header", "_dict_insert_rooted_slot", "_dict_same_tables_locked", "_dict_table_lock", "_dict_table_unlock", "_dict_graph_table_lock", "_dict_graph_table_unlock", "_dict_read_lock", "_dict_read_unlock", "_perturb_shift5", "_dict_source_has_no_keys", "_dict_note_sequence_element", "_dict_raise_sequence_element", "_dict_decimal_append", "_dict_text_append", "py_dict_set_slots", "py_dict_setdefault_slots", "py_dict_update_slots", "py_dict_merge_mapping_slots"}),
             ("py_protocol_runtime.py", "_builtin_init_", {"_type_of", "_is_user_instance", "_cstr_equal", "py_dict_subclass_init_slots", "py_exception_subclass_init_slots", "py_builtin_super_validate_slots"}),
         ):
             path = ROOT / filename
@@ -184,7 +191,14 @@ class DictMemory(Memory):
             for index, item in enumerate(value):
                 self.set_tuple(obj, index, self.wrap(item))
             return obj
-        return self.make(value, abi.PY_TYPE_STR if isinstance(value, str) else abi.PY_TYPE_LIST)
+        if isinstance(value, list):
+            obj = self.new_list(0)
+            for index, item in enumerate(value):
+                item = self.wrap(item)
+                self.write(obj.fields[abi.PYLISTOBJECT_ITEMS_OFFSET], index * 8, item)
+                obj.fields[abi.PYLISTOBJECT_LENGTH_OFFSET] += 1
+            return obj
+        return self.make(value, abi.PY_TYPE_STR if isinstance(value, str) else abi.PY_TYPE_INSTANCE)
 
     def new_dict(self):
         obj = self.make({}, abi.PY_TYPE_DICT)
@@ -232,6 +246,18 @@ class DictMemory(Memory):
         if isinstance(value, Object):
             assert value.alive and value.leases > 0
             value.refs += 1
+
+    def share_run(self, items, count, times, out):
+        # Each place gets an owner of its own; no callback runs and no
+        # collection starts meanwhile.
+        assert times == 1
+        for index in range(count):
+            assert self.read(out, index * 8) is None
+            value = self.read(items, index * 8)
+            self.write(out, index * 8, value)
+            if isinstance(value, Object):
+                assert value.alive
+                value.refs += 1
 
     def new_tuple(self, size):
         obj = self.make((), abi.PY_TYPE_TUPLE)

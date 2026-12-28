@@ -54,7 +54,9 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
+    PY_TYPE_GEN,
     PY_TYPE_INT,
+    PY_TYPE_ITER,
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
@@ -159,7 +161,12 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # caller reference in one step, matching the C runtime.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
+pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
+py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_iter_adapter_kind = extern("py_iter_adapter_kind", (c_ptr,), c_int64)
+pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_conversion_result_error = extern(
@@ -2792,9 +2799,9 @@ def py_dict_namespace_del_slots(dict_slot, key_slot, commit_context) -> int:
 
 
 def _dict_slot_next(slots, tokens, iterator_index: int, output_index: int) -> int:
-    # 1 item, 0 exhausted, -1 failed. NULL without StopIteration is failure.
+    # 1 item, 0 exhausted, -1 failed.
     store_ptr(slots, output_index * C_POINTER_SIZE,
-              py_obj_next(load_ptr(slots, iterator_index * C_POINTER_SIZE)))
+              py_obj_iter_next(load_ptr(slots, iterator_index * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(slots, output_index * C_POINTER_SIZE)) == 0:
         return 1 if _dict_slot_adopt(slots, tokens, output_index) == 0 else -1
     if py_err_occurred() != 0:
@@ -2802,7 +2809,7 @@ def _dict_slot_next(slots, tokens, iterator_index: int, output_index: int) -> in
             py_clear_exception()
             return 0
         return -1
-    return _dict_slot_error(cstr("dictionary iterator returned NULL without StopIteration"))
+    return 0
 
 
 def _dict_decimal_append(buf, pos: int, value: int) -> int:
@@ -2829,28 +2836,42 @@ def _dict_text_append(buf, pos: int, text) -> int:
     return pos
 
 
+def _dict_note_sequence_element(error, element: int) -> None:
+    """Add CPython's note about sequence element ``element`` to ``error``.
+    No exception is set when this is called."""
+    buf = stack_alloc(128)
+    pos: int = _dict_text_append(buf, 0, cstr("Cannot convert dictionary update sequence element #"))
+    pos = _dict_decimal_append(buf, pos, element)
+    pos = _dict_text_append(buf, pos, cstr(" to a sequence"))
+    note = py_str_new(buf, pos)
+    notes = py_obj_getattr(error, cstr("__notes__"))
+    fresh: int = 0
+    if ptr_is_null(notes) != 0:
+        py_clear_exception()
+        notes = py_list_new(0)
+        fresh = 1
+    if ptr_is_null(notes) == 0 and ptr_is_null(note) == 0 and load_i32(notes, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST:
+        py_list_append(notes, note)
+        if fresh != 0:
+            py_obj_setattr(error, cstr("__notes__"), notes)
+    py_decref(note)
+    py_decref(notes)
+
+
 def _dict_raise_sequence_element(element: int, length: int) -> int:
     """CPython's dict_merge_from_seq2 errors for sequence element ``element``.
 
     A negative ``length`` is an element that is not iterable: a TypeError
     with a note that tells which one.
     """
+    if length < 0:
+        error = py_exc_new(3, cstr("object is not iterable"))  # TypeError
+        if ptr_is_null(error) == 0:
+            _dict_note_sequence_element(error, element)
+            py_raise_owned(error)
+        return -1
     buf = stack_alloc(128)
     pos: int = 0
-    if length < 0:
-        pos = _dict_text_append(buf, pos, cstr("Cannot convert dictionary update sequence element #"))
-        pos = _dict_decimal_append(buf, pos, element)
-        pos = _dict_text_append(buf, pos, cstr(" to a sequence"))
-        error = py_exc_new(3, cstr("object is not iterable"))  # TypeError
-        notes = py_list_new(0)
-        note = py_str_new(buf, pos)
-        if ptr_is_null(error) == 0 and ptr_is_null(notes) == 0 and ptr_is_null(note) == 0:
-            py_list_append(notes, note)
-            py_obj_setattr(error, cstr("__notes__"), notes)
-        py_decref(note)
-        py_decref(notes)
-        py_raise_owned(error)
-        return -1
     pos = _dict_text_append(buf, pos, cstr("dictionary update sequence element #"))
     pos = _dict_decimal_append(buf, pos, element)
     pos = _dict_text_append(buf, pos, cstr(" has length "))
@@ -2861,7 +2882,59 @@ def _dict_raise_sequence_element(element: int, length: int) -> int:
     return -1
 
 
+def _dict_slot_plain_pair(slots, pair) -> int:
+    """The length of a list or tuple, whose two items the empty slots 5 and 6
+    then own; -1 for any other object. The caller keeps ``pair`` alive."""
+    if is_tagged_int(pair) != 0:
+        return -1
+    tag: int = load_i32(pair, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    length: int = -1
+    if tag == PY_TYPE_TUPLE:
+        length = load_i64(pair, PYTUPLEOBJECT_LEN_OFFSET)
+        if length == 2:
+            pcc_gc_share_run(ptr_add(pair, PYTUPLEOBJECT_ITEMS_OFFSET), 2, 1, ptr_add(slots, 5 * C_POINTER_SIZE))
+    elif tag == PY_TYPE_LIST:
+        pcc_list_lock(pair)
+        length = load_i64(pair, PYLISTOBJECT_LENGTH_OFFSET)
+        if length == 2:
+            pcc_gc_share_run(load_ptr(pair, PYLISTOBJECT_ITEMS_OFFSET), 2, 1, ptr_add(slots, 5 * C_POINTER_SIZE))
+        pcc_list_unlock(pair)
+    return length
+
+
+def _dict_store_pair(d, pair) -> int:
+    """d[pair[0]] = pair[1] for a tuple of two whose key is a small int or a
+    str: 1, or 0 with nothing done. The caller keeps ``pair`` alive, and its
+    items never change."""
+    if (is_tagged_int(pair) != 0 or load_i32(pair, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE
+            or load_i64(pair, PYTUPLEOBJECT_LEN_OFFSET) != 2):
+        return 0
+    key = load_ptr(pair, PYTUPLEOBJECT_ITEMS_OFFSET)
+    kind: int = _dict_fast0_key_kind(key)
+    if kind == 0:
+        return 0
+    return _dict_set_gc0_locked(d, key, load_ptr(pair, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE), kind, null())
+
+
+def _dict_source_has_no_keys(source) -> int:
+    """1 for a builtin iterable that has no attribute ``keys``."""
+    if is_tagged_int(source) != 0:
+        return 0
+    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
+        return 1
+    return 1 if py_iter_adapter_kind(source) >= 0 else 0
+
+
 def _dict_slot_pair(slots, tokens, element: int) -> int:
+    # CPython takes the items of a list or tuple as they are.
+    length: int = _dict_slot_plain_pair(slots, load_ptr(slots, 8 * C_POINTER_SIZE))
+    if length == 2:
+        if _dict_slot_adopt(slots, tokens, 5) != 0:
+            return -1
+        return _dict_slot_adopt(slots, tokens, 6)
+    if length >= 0:
+        return _dict_raise_sequence_element(element, length)
     # Keep every yielded object until conversion completes, including third
     # and later values. Early decref can run a finalizer while the iterator
     # is still producing values and change its behavior or exception.
@@ -2878,6 +2951,12 @@ def _dict_slot_pair(slots, tokens, element: int) -> int:
     while True:
         state: int = _dict_slot_next(slots, tokens, 11, 12)
         if state < 0:
+            if py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0:
+                error_slot = ptr_add(slots, 14 * C_POINTER_SIZE)
+                py_tls_exc_swap_slot(error_slot)
+                _dict_note_sequence_element(load_ptr(error_slot, 0), element)
+                py_clear_exception()
+                py_tls_exc_swap_slot(error_slot)
             return -1
         if state == 0:
             break
@@ -2886,7 +2965,7 @@ def _dict_slot_pair(slots, tokens, element: int) -> int:
             return -1
         _dict_slot_drop(slots, tokens, 12)
     _dict_slot_drop(slots, tokens, 11)
-    length: int = py_list_len(load_ptr(slots, 13 * C_POINTER_SIZE))
+    length = py_list_len(load_ptr(slots, 13 * C_POINTER_SIZE))
     if length != 2:
         return _dict_raise_sequence_element(element, length)
     items = load_ptr(load_ptr(slots, 13 * C_POINTER_SIZE), PYLISTOBJECT_ITEMS_OFFSET)
@@ -2905,10 +2984,16 @@ _DICT_SLOT_CAPI_MAPPING = 2
 def _dict_slot_update_protocol(slots, tokens, mapping_only: int) -> int:
     # Ordinary keys attribute lookup intentionally honors properties,
     # instance attributes and __getattr__; it is not special-method lookup.
-    store_ptr(slots, 3 * C_POINTER_SIZE,
-              py_obj_getattr(load_ptr(slots, 2 * C_POINTER_SIZE), cstr("keys")))
     mapping: int = 0
-    if ptr_is_null(load_ptr(slots, 3 * C_POINTER_SIZE)) != 0:
+    plain: int = 0
+    if mapping_only == 0:
+        plain = _dict_source_has_no_keys(load_ptr(slots, 2 * C_POINTER_SIZE))
+    if plain == 0:
+        store_ptr(slots, 3 * C_POINTER_SIZE,
+                  py_obj_getattr(load_ptr(slots, 2 * C_POINTER_SIZE), cstr("keys")))
+    if plain != 0:
+        mapping = 0
+    elif ptr_is_null(load_ptr(slots, 3 * C_POINTER_SIZE)) != 0:
         # PyDict_Update requires a mapping and propagates the lookup's
         # AttributeError. The Python display and update protocols differ.
         if mapping_only == _DICT_SLOT_CAPI_MAPPING:
@@ -2990,6 +3075,10 @@ def _dict_slot_update_protocol(slots, tokens, mapping_only: int) -> int:
         state: int = _dict_slot_next(slots, tokens, 7, 8)
         if state <= 0:
             return state
+        if mapping == 0 and _dict_store_pair(load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 8 * C_POINTER_SIZE)) != 0:
+            _dict_slot_drop(slots, tokens, 8)
+            element = element + 1
+            continue
         if mapping != 0:
             if _dict_slot_copy(slots, tokens, 5, ptr_add(slots, 8 * C_POINTER_SIZE)) != 0:
                 return -1

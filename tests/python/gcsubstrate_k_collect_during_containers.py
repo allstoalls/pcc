@@ -830,6 +830,12 @@ def test_collect_during_update_and_delete_keeps_container_consistent(
                 if (k0_root == NULL || k1_root == NULL) return 6;
                 py_dict_set(src_root, k0_root, py_int_from_i64(100));
                 py_dict_set(src_root, k1_root, py_int_from_i64(101));
+                /* An empty dict takes the whole table and compares nothing,
+                 * as in CPython. */
+                PyObject *own = py_str_new("own", 3);
+                if (own == NULL) return 6;
+                py_dict_set(dst_root, own, py_int_from_i64(1));
+                py_decref(own);
 
                 void *dst_h = pcc_gc_scheduler_root_register_handle(&dst_root);
                 void *src_h = pcc_gc_scheduler_root_register_handle(&src_root);
@@ -866,8 +872,8 @@ def test_collect_during_update_and_delete_keeps_container_consistent(
                            (long long)update_collects);
                     return 9;
                 }
-                if (py_dict_len(dst_root) != 2) {
-                    printf("update lost entries: len=%lld (expected 2)\n",
+                if (py_dict_len(dst_root) != 3) {
+                    printf("update lost entries: len=%lld (expected 3)\n",
                            (long long)py_dict_len(dst_root));
                     return 10;
                 }
