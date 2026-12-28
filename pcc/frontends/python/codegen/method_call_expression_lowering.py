@@ -1895,6 +1895,15 @@ class MethodCallExpressionLoweringMixin:
         # its value: a receiver-type guess keyed on the method name
         # (``super().count()`` as ``str.count``) would evaluate builtin super.
         super_receiver = self._is_method_super_call(attr.obj)
+        if (self.current_class is None and isinstance(attr.obj, Call)
+                and isinstance(attr.obj.func, Name) and attr.obj.func.ident == "super"
+                and len(attr.obj.args) == 2 and not attr.obj.kwargs
+                and not builtin_call_is_rebound(self, attr.obj)
+                and not self._iterator_builtin_is_shadowed("super")
+                and self._can_vector_super_call(expr, attr.obj.args)):
+            # An explicit super(T, obj) also works outside a method. Read both
+            # live operands rather than inferring a parent from the name T.
+            return self._emit_vector_super_call(expr, None, attr.obj.args)
         if isinstance(attr.obj, Call) and not super_receiver:
             # A method call on a CPython-call RESULT (e.g.
             # ``numpy.arange(10).sum()``): the result is a real CPython object,
@@ -3166,6 +3175,82 @@ class MethodCallExpressionLoweringMixin:
         self._note_owned_dynamic_call_value(bound)
         return bound
 
+    def _can_vector_super_call(self, expr, super_args):
+        """Whether the positional call can consume the loaded method in slots."""
+        # super_getattro answers these attributes on the proxy itself.
+        if (expr.func.name in ("__class__", "__thisclass__", "__self__", "__self_class__")
+                or expr.kwargs or len(expr.args) > 8
+                or getattr(self, "_generator_ctx_stack", ()) or getattr(self, "_async_body_depth", 0)
+                or self._has_unpacked_operands(super_args, ())
+                or self._has_unpacked_operands(expr.args, ())):
+            return False
+        return not any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
+                       for item in super_args + expr.args)
+
+    def _emit_vector_super_call(self, expr, from_class, super_args):
+        """Look up the live MRO entry before evaluating any call argument.
+
+        py_super_method returns a NEW function and NEW self, or just a NEW
+        callable for class, static and descriptor results. A null code pointer
+        requests the actual callable even for a known parent.
+        """
+        attr = expr.func
+        if not super_args:
+            param = self._super_receiver_param(from_class)
+            if param is None:
+                self._emit_builtin_exception_and_branch("RuntimeError", "super(): no arguments", expr.span)
+                return self._emit_none_literal()
+            receiver_expr = Name(span=expr.span, ty=DynType(name="dyn"), ident=param.name)
+        else:
+            receiver_expr = super_args[1]
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root("super.result")
+            roots.append(output)
+        method = self._new_slot_call_root("super.method")
+        bound = self._new_slot_call_root("super.self")
+        roots.extend((method, bound))
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            if super_args:
+                origin = self._emit_slot_call_operand(super_args[0], "super.origin", later=(receiver_expr,))
+            else:
+                origin = self._new_slot_call_root("super.origin")
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (origin,), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            if not super_args:
+                self._emit_defining_class_into(origin, from_class, attr.obj.span)
+            receiver = self._emit_slot_call_read_operand(receiver_expr, "super.receiver")
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (origin, receiver), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            self._slot_call_runtime_call(
+                "py_super_method", (origin, receiver), result_slot=method,
+                suffix_args=(self._super_attr_name_ptr(attr.name), ir.Constant(_CSTR, None), self._as_gc_ptr(bound)),
+                span=attr.span,
+            )
+            self._slot_call_note_published(bound)
+            self._release_slot_call_roots((origin, receiver))
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            has_self = self.builder.zext(self.builder.icmp_unsigned(
+                "!=", self.builder.load(bound), ir.Constant(_CSTR, None)), _I64)
+            self._emit_vector_loaded_method_call(
+                expr.args, roots, target, "super", method, bound, has_self, output, expr.span,
+            )
+            self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        if sink is not None:
+            return self.builder.load(output, name=self._fresh("super.call.current"))
+        return self._take_slot_call_root(output, source_expr=expr)
+
     def _emit_dynamic_super_call(self, expr, attr_name, from_class, super_args, declared=None):
         """``super(...).name(args)`` resolved when it runs, as in CPython.
 
@@ -3178,6 +3263,8 @@ class MethodCallExpressionLoweringMixin:
         ``declared`` is the known parent's ``(function, FuncDef)``: its scalar
         result is unboxed as the direct call would return it.
         """
+        if declared is None and self._can_vector_super_call(expr, super_args):
+            return self._emit_vector_super_call(expr, from_class, super_args)
         span = getattr(expr, "span", None)
         looked_up = self._emit_super_method_operands(super_args, attr_name, from_class, None, span)
         if looked_up is None:

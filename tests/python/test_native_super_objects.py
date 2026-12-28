@@ -14,12 +14,99 @@ Each program prints the same in CPython and compiled with pcc's self backend.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 
 import pytest
 
 _PROGRAMS = {
+    'explicit_lookup': '''\
+events = []
+
+def record(label, value):
+    events.append(label)
+    return value
+
+class Field:
+    def __get__(self, obj, owner):
+        events.append("get " + owner.__name__)
+        return obj.read
+
+class Fails:
+    def __get__(self, obj, owner):
+        raise LookupError("descriptor")
+
+class Base:
+    field = Field()
+    fails = Fails()
+
+    def read(self, n):
+        return n + 1
+
+    def identity(self):
+        return self
+
+    @staticmethod
+    def multiply(n):
+        return 2 * n
+
+    @classmethod
+    def owner(cls):
+        return cls.__name__
+
+class Row(Base):
+    def read(self, n):
+        return n + 10
+
+class Next(Base):
+    def read(self, n):
+        return n + 100
+
+class Both(Row, Next):
+    pass
+
+def read_after(start, obj, value):
+    return super(start, obj).read(value)
+
+def as_value(obj):
+    proxy = super(Row, obj)
+    return proxy.__self__ is obj and proxy.__thisclass__ is Row
+
+def shadow(super, obj):
+    return super(Row, obj).read(4)
+
+def changed(self, n):
+    return n + 1000
+
+def rebind():
+    Base.read = changed
+    return record("arg", 3)
+
+def mutate(row):
+    return super(record("class", Row), record("object", row)).read(rebind())
+
+row = Row()
+both = Both()
+print(read_after(Row, row, 2), read_after(Row, both, 2), read_after(Next, both, 2))
+print(super(Row, row).identity() is row, as_value(row), shadow(lambda cls, obj: obj, row))
+print(super(Row, both).owner(), super(Row, Both).owner(), super(Row, both).multiply(4))
+print(super(Row, row).field(record("bound", 1)), events)
+print(mutate(row), read_after(Row, row, 3), events)
+try:
+    super(Row, row).fails(record("unexpected", 1))
+except LookupError as error:
+    print(str(error))
+try:
+    super(Row, Base()).read(record("unexpected", 2))
+except TypeError:
+    print("wrong receiver")
+try:
+    super(Row, both).missing(record("unexpected", 3))
+except AttributeError:
+    print("missing")
+print(events)
+''',
     'super_calls': '''\
 import gc
 class A:
@@ -765,6 +852,49 @@ gc.collect()
 print(message, Token.live)
 ''',
 }
+
+
+def test_explicit_super_uses_the_live_mro_without_allocating_a_proxy(tmp_path):
+    from pcc.frontends.python.pipeline import compile_python
+    from tests.owned_ir_validation import verify_ir_text
+
+    source = tmp_path / "lookup.py"
+    source.write_text(_PROGRAMS["explicit_lookup"], encoding="utf-8")
+    expected = subprocess.run([sys.executable, "-I", str(source)], text=True, capture_output=True, timeout=15)
+    assert expected.returncode == 0, expected.stderr
+    assert expected.stdout.splitlines() == [
+        "3 102 3",
+        "True True 14",
+        "Both Both 8",
+        "11 ['get Row', 'bound']",
+        "4 1003 ['get Row', 'bound', 'class', 'object', 'arg']",
+        "descriptor",
+        "wrong receiver",
+        "missing",
+        "['get Row', 'bound', 'class', 'object', 'arg']",
+    ]
+    output = tmp_path / "lookup.ll"
+    compile_python(str(source), str(output), backend="self", emit_llvm_only=True)
+    text = output.read_text()
+    verify_ir_text(text)
+
+    def body(name):
+        match = re.search(r"^define [^\n]*@user_lookup_" + name + r"\(.*?^}", text, re.M | re.S)
+        assert match is not None
+        return match.group()
+
+    plain = body("read_after")
+    assert plain.count("@py_super_method(") == 1
+    assert plain.count("@py_obj_call_vector_borrowed_roots(") == 1
+    for allocation in ("py_super_new", "py_obj_load_method", "py_tuple_new", "py_tuple_from_owned_roots"):
+        assert "@" + allocation + "(" not in plain
+    assert "@py_super_new(" in body("as_value")
+    assert "@py_super_method(" not in body("shadow")
+    mutation = body("mutate")
+    assert mutation.count("@user_lookup_record(") == 2
+    assert mutation.rindex("@user_lookup_record(") < mutation.index("@py_super_method(")
+    assert mutation.index("@py_super_method(") < mutation.index("@user_lookup_rebind(")
+    assert mutation.index("@user_lookup_rebind(") < mutation.index("@py_obj_call_vector_borrowed_roots(")
 
 
 @pytest.mark.parametrize("name", sorted(_PROGRAMS))
