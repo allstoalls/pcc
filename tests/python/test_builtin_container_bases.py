@@ -33,7 +33,9 @@ def test_user_class_named_like_a_container_and_dict_bases_still_lower():
     text = _generate("class bytearray:\n    pass\n\n\nclass Derived(bytearray):\n    pass\n\n\n"
                      "class Mapping(dict):\n    pass\n\n\nclass Items(list):\n    pass\n\n\n"
                      "values = Derived(), Mapping(), Items()\n")
-    assert "PCC-PY-BUILTIN-CONTAINER-BASE-UNIMPLEMENTED" not in text
+    from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY
+
+    assert f"@py_builtin_type_for_tag(i64 {PY_TYPE_BYTEARRAY})" not in text
 
 
 @pytest.mark.parametrize("name", ["complex", "enumerate", "filter", "map", "reversed", "super", "zip"])
@@ -51,6 +53,10 @@ import gc
 
 class Data(bytearray):
     pass
+
+class Hashed(Data):
+    def __hash__(self):
+        return 37
 
 class Packet(Data):
     def __init__(self, values):
@@ -97,6 +103,7 @@ def main():
         hash(item)
     except TypeError as error:
         print(type(error).__name__, str(error))
+    print(Data.__hash__ is None, hash(Hashed(b"abc")))
     check_views(item)
     item.note = ["tag"]
     independent = copy.copy(item)

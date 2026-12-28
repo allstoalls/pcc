@@ -817,18 +817,25 @@ def _bytes_type_install_member(slots, tokens, operation: int, tag: int) -> int:
         return -1
     if binding == 0:
         # A classmethod or staticmethod is a namespace entry only.
-        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-        before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
-        py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
-        cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
-        if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
-            return _special_error(cstr("bytes member table publication failed"))
+        if _bytes_type_publish_method(slots, name) != 0:
+            return -1
     _special_drop(slots, tokens, _NUMBER_TYPE_DESCRIPTOR)
     _special_drop(slots, tokens, _STR_TYPE_FUNCTION)
     _special_drop(slots, tokens, _STR_TYPE_WRAPPER)
     _special_drop(slots, tokens, _STR_TYPE_SIGNATURE)
     _special_drop(slots, tokens, _STR_TYPE_CAPTURES)
     return -1 if py_err_occurred() != 0 else 0
+
+
+def _bytes_type_publish_method(slots, name) -> int:
+    """Keep the method lookup alias in sync with the builtin namespace."""
+    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+    before: int = load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET)
+    py_class_add_method(cls, name, load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE))
+    cls = load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)
+    if load_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET) != before + 1:
+        return _special_error(cstr("bytes member table publication failed"))
+    return 0
 
 
 def _bytes_type_root(tag: int):
@@ -862,6 +869,10 @@ def _bytes_type_fill(slots, tokens, tag: int) -> int:
             return -1
         if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), cstr("__hash__"),
                 ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
+            return -1
+        # Inherited __hash__ = None is a slot marker. Publish its alias as
+        # for a user class defining __eq__ without a hash method.
+        if _bytes_type_publish_method(slots, cstr("__hash__")) != 0:
             return -1
         _special_drop(slots, tokens, _STR_TYPE_FUNCTION)
     # Failed construction never publishes a half-populated type.
