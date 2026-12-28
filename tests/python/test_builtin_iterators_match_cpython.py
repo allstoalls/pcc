@@ -189,6 +189,21 @@ print(results)
 '''
 
 
+def test_reverse_index_allocation_failure_is_not_exhaustion():
+    from tests.python.runtime_body_model import RUNTIME, load_functions
+
+    errors = []
+    model = dict(py_int_from_i64=lambda index: None, ptr_is_null=lambda obj: obj is None,
+                 py_err_occurred=lambda: bool(errors), null=lambda: None,
+                 py_exc_new=lambda kind, message: kind, py_raise_owned=errors.append)
+    load_functions(RUNTIME / "py_iter.py", {"_reverse_index"}, model)
+    assert model["_reverse_index"](2**62) is None
+    assert errors == [19]  # MemoryError
+    errors[:] = [15]  # Preserve an existing OverflowError.
+    assert model["_reverse_index"](2**62) is None
+    assert errors == [15]
+
+
 def test_builtin_iterators_match_cpython(tmp_path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 

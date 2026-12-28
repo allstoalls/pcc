@@ -19,7 +19,7 @@ COUNT = '    _state_give(made, _STATE_AT, count)\n'
 FLAG = '    _state_give(made, _STATE_STRICT, flag)\n'
 KEPT = '    _state_give(made, _STATE_SOURCE, it)\n    _state_give(made, _STATE_FN, fn)\n'
 LAST = '    _state_give(made, _STATE_AT, at)\n'
-INDEX = '    at = py_int_from_i64(count - 1)\n    if ptr_is_null(at) != 0:\n        py_decref(made)\n'
+INDEX = '    at = _reverse_index(count - 1)\n    if ptr_is_null(at) != 0:\n        py_decref(made)\n'
 
 
 def altered(file, old, new):
@@ -87,7 +87,7 @@ def test_a_wrong_place_has_no_proof(file, old, new):
     ('py_iter.py', '    py_incref(fn)\n' + KEPT, KEPT),
     ('py_iter.py', '    py_incref(flag)\n', ''),
     ('py_iter.py', INDEX, INDEX.replace('        py_decref(made)\n', '')),
-    ('py_iter.py', INDEX, INDEX.replace('py_int_from_i64', 'tag_int')),
+    ('py_iter.py', '    number = py_int_from_i64(index)\n', '    number = tag_int(index)\n'),
     ('py_tuple.py', SECOND + '    _tuple_track_if_needed(pair, 2)\n', SECOND),
 ])
 def test_another_change_asks_for_a_review(file, old, new):

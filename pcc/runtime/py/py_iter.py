@@ -1840,6 +1840,14 @@ def _enumerate_next(o, quiet: i64):
     return pair
 
 
+def _reverse_index(index: int):
+    """A full sequence index, with allocation failure distinct from exhaustion."""
+    number = py_int_from_i64(index)
+    if ptr_is_null(number) != 0 and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(19, null()))  # MemoryError
+    return number
+
+
 def _reversed_next(o, kind: int, quiet: i64):
     if kind == _ADAPTER_LIST_REVERSE:
         source = _state_word(o, _STATE_SOURCE)
@@ -1881,7 +1889,7 @@ def _reversed_next(o, kind: int, quiet: i64):
         if index >= 0 and index < py_list_len(seq):
             item = py_list_get(seq, index)
     elif index >= 0:
-        position = py_int_from_i64(index)
+        position = _reverse_index(index)
         if ptr_is_null(position) == 0:
             item = py_obj_getitem(seq, position)
             py_decref(position)
@@ -1892,7 +1900,7 @@ def _reversed_next(o, kind: int, quiet: i64):
                     py_clear_exception()
     py_decref(seq)
     if ptr_is_null(item) == 0:
-        following = py_int_from_i64(index - 1)
+        following = _reverse_index(index - 1)
         if ptr_is_null(following) != 0:
             py_decref(item)
             return null()
@@ -2391,7 +2399,7 @@ def _reversed_of(seq):
     _state_give(made, _STATE_SOURCE, source)
     # A sequence length may fit Py_ssize_t while its last index needs a
     # heap integer. Use the same representation as _reversed_next.
-    at = py_int_from_i64(count - 1)
+    at = _reverse_index(count - 1)
     if ptr_is_null(at) != 0:
         py_decref(made)
         return null()
