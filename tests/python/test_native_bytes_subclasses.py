@@ -64,6 +64,16 @@ _PROGRAM = r'''
     x = B2(b"q")
     print(x, x.extra, type(x).__name__, bytes(x), type(bytes(x)).__name__, str(x), repr(x))
     print(bytes.__new__(B2, b"w"), type(bytes.__new__(B2, b"w")).__name__)
+    data = bytes([65, 66, 67, 68])
+    first, second = B2(data), B2(data)
+    first.extra = 9
+    print(bytes.__new__(bytes, data) is data, first is not data, second is not first, second.extra)
+
+    class Override(bytes):
+        def __bytes__(self):
+            return b"changed"
+
+    print(B2(Override(data)), bytes.__new__(B2, "text", encoding="utf8"))
     try:
         b + "s"
     except TypeError as e:

@@ -2574,12 +2574,15 @@ def py_class_is_tuple_subclass(cls) -> int:
 def py_class_is_bytes_subclass(cls) -> int:
     if not _ptr_is_class(cls):
         return 0
+    base = global_load_ptr("pcc_type_cls_bytes")
+    if ptr_is_null(base) != 0:
+        return 0
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
     while index < n_mro:
         owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
-        if py_builtin_type_class_tag(owner) == PY_TYPE_BYTES:
+        if ptr_eq(owner, base) != 0:
             return 1
         index = index + 1
     return 0
@@ -2627,16 +2630,22 @@ def py_class_number_base(cls) -> int:
     from one (bool through int), else 0."""
     if not _ptr_is_class(cls):
         return 0
+    # Classify just the two possible payload owners. Resolve them once per
+    # query and walk the current MRO, including int as bool's base.
+    integer = global_load_ptr("pcc_type_cls_int")
+    floating = global_load_ptr("pcc_type_cls_float")
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
-    found: int = 0
     index: int = 0
-    while found == 0 and index < n_mro:
-        tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
-        if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT:
-            found = tag
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(owner) == 0:
+            if ptr_eq(owner, integer) != 0:
+                return PY_TYPE_INT
+            if ptr_eq(owner, floating) != 0:
+                return PY_TYPE_FLOAT
         index = index + 1
-    return found
+    return 0
 
 
 @c_abi_export("pcc_class_reserve_payload")

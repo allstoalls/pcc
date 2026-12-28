@@ -6,7 +6,7 @@ Split off py_class.py; see py_class_members.py for the shared helpers.
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_bool
+from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_bool, c_double
 from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
     PY_FLAG_CLASS_SLOTS_ONLY,
@@ -86,6 +86,8 @@ py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
 py_dict_storage_slots = extern("py_dict_storage_slots", (c_ptr, c_ptr), c_int64)
 py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int32)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
+py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_raise_argument_error = extern("py_raise_argument_error", (c_ptr, c_ptr), c_ptr)
@@ -1079,6 +1081,27 @@ def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
     return _super_raise_message(3, parts, 7)
 
 
+def _number_new_value(tag: int, positional, keywords, exact: int):
+    """NEW immutable value for a validated int, float or bytes allocator.
+
+    With one argument of the exact builtin type there is no conversion
+    protocol to invoke. The positional tuple owns the value during the
+    check. A float subclass needs a distinct backing float, as in the
+    general constructor. Keep arbitrary precision ints intact.
+    """
+    if ((tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_BYTES)
+            and py_tuple_len(positional) == 1
+            and (ptr_eq(keywords, global_load_ptr("py_None")) != 0
+                 or (_member_tag(keywords) == PY_TYPE_DICT and py_dict_len(keywords) == 0))):
+        value = pcc_gc_load_ptr(positional, ptr_add(positional, PYTUPLEOBJECT_ITEMS_OFFSET))
+        if _member_tag(value) == tag:
+            if tag == PY_TYPE_FLOAT and exact == 0:
+                return py_float_from_f64(py_float_to_f64(value))
+            py_incref(value)
+            return value
+    return py_builtin_type_construct(tag, positional, keywords)
+
+
 def _number_new(tag: int, args: c_ptr) -> c_ptr:
     """``int.__new__(cls, *args, **kwargs)`` (or float's or bytes's): the
     value ``int(*args, **kwargs)`` computes, held by a new ``cls`` instance
@@ -1088,13 +1111,15 @@ def _number_new(tag: int, args: c_ptr) -> c_ptr:
     keywords = py_tuple_get(args, 2)
     result = null()
     if ptr_is_null(cls) == 0 and ptr_is_null(positional) == 0 and ptr_is_null(keywords) == 0:
+        root = _bytes_type_root(tag) if tag == PY_TYPE_BYTES else _number_type_root(tag)
+        exact: int = ptr_eq(cls, pcc_gc_load_ptr(null(), root))
         if not _ptr_is_class(cls):
             _number_new_type_error(tag, cls, 0)
-        elif tag == PY_TYPE_BYTES and py_class_is_bytes_subclass(cls) == 0:
+        elif exact == 0 and tag == PY_TYPE_BYTES and py_class_is_bytes_subclass(cls) == 0:
             _number_new_type_error(tag, cls, 1)
-        elif tag == PY_TYPE_MEMORYVIEW and py_builtin_type_class_tag(cls) != tag:
+        elif exact == 0 and tag == PY_TYPE_MEMORYVIEW:
             _number_new_type_error(tag, cls, 1)
-        elif tag != PY_TYPE_BYTES and tag != PY_TYPE_MEMORYVIEW and py_class_number_base(cls) != tag:
+        elif exact == 0 and tag != PY_TYPE_BYTES and py_class_number_base(cls) != tag:
             _number_new_type_error(tag, cls, 1)
         elif tag == PY_TYPE_INT and py_tuple_len(positional) > 2:
             # A subtype reaches long_new's clinic, not int()'s vectorcall
@@ -1109,9 +1134,9 @@ def _number_new(tag: int, args: c_ptr) -> c_ptr:
             store_i8(message, at, 0)
             py_raise_owned(py_exc_new(3, message))
         else:
-            value = py_builtin_type_construct(tag, positional, keywords)
+            value = _number_new_value(tag, positional, keywords, exact)
             if ptr_is_null(value) == 0:
-                if py_builtin_type_class_tag(cls) == tag:
+                if exact != 0:
                     result = value
                 else:
                     instance = py_instance_new(cls)

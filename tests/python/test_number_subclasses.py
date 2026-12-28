@@ -102,6 +102,24 @@ class Twice(float):
         return super().__new__(cls, value * 2)
 
 
+class Conversion:
+    def __int__(self):
+        return 71
+
+    def __float__(self):
+        return -2.25
+
+
+def construct():
+    whole = (1 << 155) + 3
+    real = float("-0.0")
+    print("exact inputs", int.__new__(int, whole) is whole, float.__new__(float, real) is real)
+    left, right = Pos(whole), Pos(whole)
+    print("independent", left is not right, left is not whole, left + 3, type(right).__name__)
+    print("real", Celsius(real), type(Celsius(real)).__name__)
+    print("convert", I(Conversion()), F(Conversion()), I(True), I("12", base=8))
+
+
 def half(x: float) -> float:
     return x / 2
 
@@ -132,6 +150,7 @@ class MyInt(int):
 
 
 
+construct()
 i = I(5)
 f = F(1.5)
 show("mro", lambda: [c.__name__ for c in I.__mro__])
