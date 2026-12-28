@@ -29,6 +29,8 @@ extern void py_gc_track(PyObject *o);
 extern void py_gc_untrack(PyObject *o);
 extern int64_t pcc_allocator_object_cells_enumerate(PyObject **out, int64_t capacity, int64_t required_flags);
 extern int64_t pcc_gc_managed_pointer_index_enumerate(PyObject **out, int64_t capacity, int64_t required_flags);
+extern int64_t pcc_gc_managed_pointer_index_enumerate_slice(PyObject **out, int64_t capacity,
+    int64_t required_flags, int64_t excluded_flags, int64_t *cursor, int64_t budget);
 
 #define TRACKED 2
 
@@ -66,6 +68,43 @@ static int walk_stream(int64_t (*enumerate)(PyObject **, int64_t, int64_t),
     return 0;
 }
 
+/* All reads stay in the same stopped-world epoch. Compare the actual
+ * bounded scan with the stable full scan, including output canaries. */
+static int walk_large_slices(PyObject *canary) {
+    int64_t count = pcc_gc_managed_pointer_index_enumerate(large_found, LIMIT, TRACKED);
+    if (count < 0 || count > LIMIT) return -11;
+    for (int mode = 0; mode < 3; ++mode) {
+        int64_t cursor[3] = {0, 0, 0};
+        int64_t expected = 0;
+        int64_t budget = mode == 0 ? 1 : (mode == 1 ? 7 : 512);
+        int64_t capacity = mode == 0 ? 1 : 3;
+        for (int step = 0; !cursor[2]; ++step) {
+            if (step > 100000) return -12;
+            PyObject *out[4] = {canary, canary, canary, canary};
+            int64_t prior = cursor[1];
+            int64_t n = pcc_gc_managed_pointer_index_enumerate_slice(
+                out, capacity, TRACKED, 0, cursor, budget);
+            if (n < 0 || n > capacity || cursor[1] < prior ||
+                cursor[1] - prior > budget || (!cursor[2] && cursor[1] == prior)) return -13;
+            for (int64_t k = 0; k < n; ++k) {
+                if (expected >= count || out[k] != large_found[expected++]) return -14;
+            }
+            for (int64_t k = n; k < 4; ++k) if (out[k] != canary) return -15;
+        }
+        if (expected != count) return -16;
+    }
+    /* An excluded bit identical to the required bit admits no object. */
+    int64_t cursor[3] = {0, 0, 0};
+    for (int step = 0; !cursor[2]; ++step) {
+        if (step > 100000) return -17;
+        PyObject *out = canary;
+        if (pcc_gc_managed_pointer_index_enumerate_slice(&out, 1, TRACKED, TRACKED, cursor, 7) ||
+            out != canary) return -18;
+    }
+    for (int64_t k = 0; k < count; ++k) large_found[k] = NULL;
+    return 0;
+}
+
 static int walk(const uintptr_t *objects, int n, int *seen, int *small_seen,
                 int *large_seen, PyObject *canary) {
     if (pcc_stop_the_world() != 0) return -7;
@@ -78,6 +117,8 @@ static int walk(const uintptr_t *objects, int n, int *seen, int *small_seen,
         if (status == 0)
             status = walk_stream(pcc_gc_managed_pointer_index_enumerate,
                                  large_found, objects, n, large_seen, canary);
+        if (status == 0)
+            status = walk_large_slices(canary);
         if (status == 0)
             for (int i = 0; i < n; i++) seen[i] = small_seen[i] + large_seen[i];
         if (pcc_thread_world_stop_epoch_held() != epoch) status = -9;
