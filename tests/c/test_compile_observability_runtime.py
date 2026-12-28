@@ -51,7 +51,7 @@ def test_diagnostic_formatter_process_control_exception_is_not_swallowed(monkeyp
 
 
 @pytest.mark.parametrize('fmt', ['text', 'json', 'sarif'])
-def test_emit_asm_invalid_python_reports_compiler_error_when_formatter_breaks(tmp_path, fmt):
+def test_emit_llvm_invalid_python_reports_compiler_error_when_formatter_breaks(tmp_path, fmt):
     import subprocess
     import sys
     source = tmp_path / 'invalid.py'
@@ -67,13 +67,13 @@ raise SystemExit(cli_main(sys.argv[1:]))
 '''
     run = subprocess.run(
         [sys.executable, '-c', script, str(source), '--backend', 'self',
-         '--emit-asm', str(tmp_path / 'output.s'), '--diagnostic-format', fmt],
+         '--emit-llvm', str(tmp_path / 'output.ll'), '--diagnostic-format', fmt],
         capture_output=True, text=True, timeout=20,
     )
     assert run.returncode == 1, (run.stdout, run.stderr)
     assert 'diagnostic formatting failed: AttributeError' in run.stderr
     assert 'Traceback' not in run.stderr
-    assert not (tmp_path / 'output.s').exists()
+    assert not (tmp_path / 'output.ll').exists()
     if fmt != 'text':
         # The CLI adds its normal error prefix; the diagnostic payload remains
         # machine-readable, including the original input location.

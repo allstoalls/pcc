@@ -541,8 +541,16 @@ def test_public_runtime_routes_validate_real_archive_config(runtime_root, monkey
     monkeypatch.setattr(provenance, "codegen_checksum", lambda: "0" * 64)
     archive = _write_real_archive(runtime_root, target)
     host = "arm64-apple-darwin" if entry.endswith("cross") else target
-    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: host)
-    monkeypatch.setattr(selection, "sys", SimpleNamespace(platform="win32" if "windows" in host else "linux"))
+    host_platform = "win32" if "windows" in host else "darwin" if "darwin" in host else "linux"
+    host_machine = host.split("-", 1)[0]
+    # The target finder and wheel-stamp validator must observe the same
+    # synthetic host, including the Windows architecture-only provider.
+    monkeypatch.setattr(pipeline_targets, "sys", SimpleNamespace(platform=host_platform))
+    monkeypatch.setattr(selection, "sys", SimpleNamespace(platform=host_platform))
+    monkeypatch.setattr(pipeline_targets.platform, "machine", lambda: host_machine)
+    monkeypatch.setattr(pipeline_targets.platform, "_get_machine_win32", lambda: host_machine)
+    assert pipeline_targets.host_target_triple() == host
+    assert pipeline._runtime_archive_target_id() == f"{host_platform}:{host_machine}:{host}"
     monkeypatch.setattr(pipeline, "_PY_RUNTIME_DIR", str(runtime_root))
     monkeypatch.setattr(owned, "build_runtime_archive", _forbidden)
     if entry.startswith("argument"):
