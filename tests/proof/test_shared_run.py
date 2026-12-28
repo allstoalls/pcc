@@ -16,6 +16,8 @@ FIRST = '        place: int = index\n'
 STORED = 'store_ptr(out, place * C_POINTER_SIZE, value)'
 NEXT = '            place = place + count\n'
 STEP = '            filled = filled + 1\n        index = index + 1\n'
+TAKEN = 'value = load_ptr(items, index * step * C_POINTER_SIZE)'
+GIVEN = 'store_ptr(out, index * out_step * C_POINTER_SIZE, value)'
 OWNED = '''                while owned < times:
                     py_incref(value)
                     owned = owned + 1
@@ -49,6 +51,8 @@ def test_the_theorems_check():
     (NEXT, NEXT.replace('+ count', '+ 1')),
     (NEXT, NEXT.replace('+ count', '+ times')),
     (STEP, STEP.replace('index + 1', 'index + 2')),
+    (TAKEN, TAKEN.replace('index * step', 'index')),
+    (GIVEN, GIVEN.replace('index * out_step', '(index + out_step)')),
 ])
 def test_a_wrong_place_or_count_has_no_proof(old, new):
     generated = extract.translate(altered('py_obj.py', old, new))
@@ -65,6 +69,8 @@ def test_a_wrong_place_or_count_has_no_proof(old, new):
     ('py_obj.py', OWNED, OWNED.replace('while', 'if')),
     ('py_obj.py', STEP, STEP.replace('filled + 1', 'filled + 2')),
     ('py_obj.py', 'if alone == 0 or _count_more_alone(value, times) == 0:', 'if _count_more_alone(value, times) == 0:'),
+    ('py_obj.py', 'if alone == 0 or _count_more_alone(value, 1) == 0:', 'if alone == 0 or _count_more_alone(value, 2) == 0:'),
+    ('py_list.py', 'pcc_gc_share_steps(items, step_v, count, out_items, 1)', 'pcc_gc_share_steps(items, step_v, want, out_items, 1)'),
     ('py_list.py', '            if length + count <= load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):\n', '            if count > 0:\n'),
     ('py_list.py', 'store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)', 'store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, count)'),
     ('py_tuple.py', '    out = _tuple_new_or_raise(left + right)\n', '    out = _tuple_new_or_raise(left)\n'),

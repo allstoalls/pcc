@@ -76,6 +76,8 @@ py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_hold_alone = extern("pcc_gc_hold_alone", (c_ptr,), c_int64)
 pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_gc_release_nonterminal_tail = extern("pcc_gc_release_nonterminal_tail", (c_ptr, c_int64), c_int64)
+pcc_gc_share_steps = extern("pcc_gc_share_steps", (c_ptr, c_int64, c_int64, c_ptr, c_int64), c_void)
 pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
 pcc_plain_key_eq_locked = extern("pcc_plain_key_eq_locked", (c_ptr, c_ptr, c_int64), c_int64)
 py_list_concat = extern("py_list_concat", (c_ptr, c_ptr), c_ptr)
@@ -162,7 +164,6 @@ pcc_gc_store_ptr_plan_commit_locked = extern(
 pcc_gc_store_ptr_plan_finish = extern(
     "pcc_gc_store_ptr_plan_finish", (c_ptr,), c_void
 )
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -1634,7 +1635,69 @@ def _seq_get_borrowed(seq, i: int):
     return null()
 
 
-@c_abi_export("pcc_slice_count")
+@c_abi_export("py_raise_zero_slice_step")
+def py_raise_zero_slice_step() -> None:
+    """ValueError for a zero slice step, as CPython's PySlice_Unpack raises."""
+    if py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(2, cstr("slice step cannot be zero")))
+
+
+# What pcc_slice_numbers writes: whether a bound is None, the bounds, the step.
+# The most items of a list, as _list_shape_ok allows them.
+_LIST_MOST_ITEMS = 134217728
+_SLICE_NO_LOW = 0
+_SLICE_NO_HIGH = 1
+_SLICE_LOW = 2
+_SLICE_HIGH = 3
+_SLICE_STEP = 4
+_SLICE_NUMBERS = 5
+
+
+@c_abi_export("pcc_slice_numbers")
+def pcc_slice_numbers(lo, hi, step, numbers) -> int:
+    """Convert the parts of a slice, in CPython's order; -1 with an exception.
+
+    __index__ may run code that changes the sequence, so nothing about it is
+    read before: pcc_slice_places adjusts the numbers to its length later.
+    """
+    step_v: int = 1
+    if _is_none_or_null(step) == 0:
+        step_v = py_method_bound_i64(step, 0)
+        if py_err_occurred() != 0:
+            return -1
+        if step_v == 0:
+            py_raise_zero_slice_step()
+            return -1
+    store_i64(numbers, _SLICE_STEP * 8, step_v)
+    bound: int = 0
+    if _is_none_or_null(lo) == 0:
+        bound = py_method_bound_i64(lo, 0)
+        if py_err_occurred() != 0:
+            return -1
+    store_i64(numbers, _SLICE_NO_LOW * 8, _is_none_or_null(lo))
+    store_i64(numbers, _SLICE_LOW * 8, bound)
+    bound = 0
+    if _is_none_or_null(hi) == 0:
+        bound = py_method_bound_i64(hi, 0)
+        if py_err_occurred() != 0:
+            return -1
+    store_i64(numbers, _SLICE_NO_HIGH * 8, _is_none_or_null(hi))
+    store_i64(numbers, _SLICE_HIGH * 8, bound)
+    return 0
+
+
+def _slice_bound(bound: int, length: int, before: int, behind: int) -> int:
+    """A bound within ``length`` items: a negative one counts from the end,
+    and one outside is the place ``before`` the first or ``behind`` the last."""
+    if bound < 0:
+        bound = bound + length
+        if bound < 0:
+            return before
+    if bound > behind:
+        return behind
+    return bound
+
+
 def _slice_count(lo: int, hi: int, step: int) -> int:
     """How many places a slice has: from ``lo`` in steps up to ``hi``, or down
     to it, where a place before the first one ends it as well."""
@@ -1654,106 +1717,43 @@ def _slice_count(lo: int, hi: int, step: int) -> int:
     return 1 + apart // (down + 1)
 
 
-def _normalize_delete_slice_scalars(
-    lo_none: int,
-    hi_none: int,
-    raw_lo: int,
-    raw_hi: int,
-    step: int,
-    length: int,
-    lo_out,
-    hi_out,
-) -> None:
-    lo: int = raw_lo
-    hi: int = raw_hi
-    if lo_none != 0:
-        if step > 0:
-            lo = 0
-        else:
-            lo = length - 1
-    if hi_none != 0:
-        if step > 0:
-            hi = length
-        else:
-            hi = -1
-    if step > 0:
-        if lo < 0:
-            lo = lo + length
-            if lo < 0:
-                lo = 0
-        if lo > length:
-            lo = length
-        if hi < 0:
-            hi = hi + length
-            if hi < 0:
-                hi = 0
-        if hi > length:
-            hi = length
-    else:
-        if lo < 0:
-            lo = lo + length
-            if lo < 0:
-                lo = -1
-        if lo >= length:
-            lo = length - 1
-        if hi < 0:
-            if hi_none != 0:
-                hi = -1
-            else:
-                hi = hi + length
-                if hi < 0:
-                    hi = -1
-        if hi >= length:
-            hi = length - 1
-    store_i64(lo_out, 0, lo)
-    store_i64(hi_out, 0, hi)
-
-
-@c_abi_export("py_raise_zero_slice_step")
-def py_raise_zero_slice_step() -> None:
-    """ValueError for a zero slice step, as CPython's PySlice_Unpack raises."""
-    if py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(2, cstr("slice step cannot be zero")))
+@c_abi_export("pcc_slice_places")
+def pcc_slice_places(numbers, length: int, first) -> int:
+    """How many of ``length`` items a slice has; ``first`` gets the place of
+    the first one and the step."""
+    step: int = load_i64(numbers, _SLICE_STEP * 8)
+    before: int = 0
+    behind: int = length
+    if step < 0:
+        before = -1
+        behind = length - 1
+    lo: int = before if step > 0 else behind
+    hi: int = behind if step > 0 else before
+    if load_i64(numbers, _SLICE_NO_LOW * 8) == 0:
+        lo = _slice_bound(load_i64(numbers, _SLICE_LOW * 8), length, before, behind)
+    if load_i64(numbers, _SLICE_NO_HIGH * 8) == 0:
+        hi = _slice_bound(load_i64(numbers, _SLICE_HIGH * 8), length, before, behind)
+    store_i64(first, 0, lo)
+    store_i64(first, 8, step)
+    return _slice_count(lo, hi, step)
 
 
 def _list_slice_gc0(lst, lo, hi, step):
-    """lst[lo:hi:step] as one transaction on the source (GC0).
+    """lst[lo:hi:step] as one transaction on the source.
 
-    The bounds are converted first, since __index__ may run Python code that
-    changes the list; under the lock they are adjusted to the length the
-    copy sees, as CPython adjusts them to the size after conversion. The new
-    list is private: its room is allocated before locking and rechecked
+    The bounds are converted first and adjusted under the lock to the length
+    the copy sees, as CPython adjusts them to the size after conversion. The
+    new list is private: its room is allocated before locking and rechecked
     under the lock.
     """
-    step_v: int = 1
-    if _is_none_or_null(step) == 0:
-        step_v = py_method_bound_i64(step, 0)
-        if py_err_occurred() != 0:
-            return null()
-        if step_v == 0:
-            py_raise_zero_slice_step()
-            return null()
-    lo_none: int = _is_none_or_null(lo)
-    hi_none: int = _is_none_or_null(hi)
-    raw_lo: int = 0
-    raw_hi: int = 0
-    if lo_none == 0:
-        raw_lo = py_method_bound_i64(lo, 0)
-        if py_err_occurred() != 0:
-            return null()
-    if hi_none == 0:
-        raw_hi = py_method_bound_i64(hi, 0)
-        if py_err_occurred() != 0:
-            return null()
-    bounds = stack_alloc(16)
+    numbers = stack_alloc(_SLICE_NUMBERS * 8)
+    first = stack_alloc(16)
+    if pcc_slice_numbers(lo, hi, step, numbers) != 0:
+        return null()
     # The room to allocate, by the length at this moment. The list may change
     # before the copy, which checks the room again.
-    _normalize_delete_slice_scalars(
-        lo_none, hi_none, raw_lo, raw_hi, step_v,
-        atomic_load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, "relaxed"),
-        bounds, ptr_add(bounds, 8),
-    )
-    want: int = _slice_count(load_i64(bounds, 0), load_i64(bounds, 8), step_v)
+    want: int = pcc_slice_places(numbers, atomic_load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, "relaxed"), first)
+    step_v: int = load_i64(first, 8)
     out = null()
     done: int = 0
     while done == 0:
@@ -1768,26 +1768,14 @@ def _list_slice_gc0(lst, lo, hi, step):
             _list_unlock(locked)
             py_decref(out)
             return null()
-        length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        _normalize_delete_slice_scalars(
-            lo_none, hi_none, raw_lo, raw_hi, step_v, length,
-            bounds, ptr_add(bounds, 8),
-        )
-        index: int = load_i64(bounds, 0)
-        count: int = _slice_count(index, load_i64(bounds, 8), step_v)
+        count: int = pcc_slice_places(numbers, load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET), first)
         if count <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
-            items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+            items = ptr_add(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), load_i64(first, 0) * C_POINTER_SIZE)
             out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-            n: int = 0
             if step_v == 1:
-                pcc_gc_share_run(ptr_add(items, index * C_POINTER_SIZE), count, 1, out_items)
-                n = count
-            while n < count:
-                value = pcc_gc_load_ptr(lst, ptr_add(items, index * 8))
-                py_incref(value)
-                store_ptr(out_items, n * 8, value)
-                index = index + step_v
-                n = n + 1
+                pcc_gc_share_run(items, count, 1, out_items)
+            else:
+                pcc_gc_share_steps(items, step_v, count, out_items, 1)
             store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, count)
             done = 1
         want = count
@@ -1808,6 +1796,174 @@ def _native_body_py_list_slice(_native_inputs):
     return _list_slice_gc0(lst, lo, hi, step)
 
 
+def _slice_owners_out(items, length: int, lo: int, count: int, step: int, fresh: int, gone) -> int:
+    """Move the owners of a slice to ``gone``, and those behind it to where
+    they are with ``fresh`` items in its place. The new length of the list.
+
+    An extended slice, whose step is positive here, closes its gaps one after
+    the other: what is behind one of its places up to the next one moves down
+    by the number of places before it and itself. The caller has the list's
+    lock, and there is room for the result. pcc/proof/slice_owners.py.
+    """
+    if step == 1:
+        memmove(gone, ptr_add(items, lo * C_POINTER_SIZE), count * C_POINTER_SIZE)
+        if fresh != count:
+            memmove(
+                ptr_add(items, (lo + fresh) * C_POINTER_SIZE), ptr_add(items, (lo + count) * C_POINTER_SIZE),
+                (length - lo - count) * C_POINTER_SIZE)
+        return length - count + fresh
+    index: int = 0
+    while index < count:
+        place: int = lo + index * step
+        store_ptr(gone, index * C_POINTER_SIZE, load_ptr(items, place * C_POINTER_SIZE))
+        behind: int = step - 1
+        if index == count - 1:
+            behind = length - place - 1
+        memmove(ptr_add(items, (place - index) * C_POINTER_SIZE), ptr_add(items, (place + 1) * C_POINTER_SIZE), behind * C_POINTER_SIZE)
+        index = index + 1
+    return length - count
+
+
+def _slice_owners_swap(items, lo: int, count: int, step: int, fresh_items, gone) -> None:
+    """Give each place of an extended slice another item, with an owner of its
+    own, and move the owner that it had to ``gone``."""
+    first = ptr_add(items, lo * C_POINTER_SIZE)
+    index: int = 0
+    while index < count:
+        store_ptr(gone, index * C_POINTER_SIZE, load_ptr(first, index * step * C_POINTER_SIZE))
+        index = index + 1
+    pcc_gc_share_steps(fresh_items, 1, count, first, step)
+
+
+def _release_run_backwards(words, count: int) -> None:
+    """Release the owners in private memory, the last one first, as
+    py_dealloc_list does."""
+    while count > 0:
+        left: int = pcc_gc_release_nonterminal_tail(words, count)
+        if left == count:
+            count = count - 1
+            py_decref(load_ptr(words, count * C_POINTER_SIZE))
+        else:
+            count = left
+
+
+@c_abi_export("pcc_list_replace_slice")
+def pcc_list_replace_slice(lst, numbers, source, sizes) -> int:
+    """lst[lo:hi:step] = source, or ``del lst[lo:hi:step]`` when it is NULL.
+
+    ``numbers`` are those of pcc_slice_numbers, and ``source`` is another list
+    or a tuple. One transaction on both adjusts the bounds, moves the owners
+    and gives the new items theirs. A list that loses all its many items gives
+    the array away with them. The transaction starts again when it needs an
+    array: that is made without the locks, as an allocation can collect.
+    What the slice had is released after unlocking, in CPython's order, and
+    any code may run then.
+
+    0, -1 after an allocation failure or for a list that is not sane, or -2
+    when an extended slice gets another number of items; ``sizes`` then has
+    that number and the size of the slice.
+    """
+    few = stack_alloc(8 * C_POINTER_SIZE)
+    first = stack_alloc(16)
+    gone = few
+    room: int = 8
+    empty = null()
+    taken = null()
+    step: int = load_i64(numbers, _SLICE_STEP * 8)
+    gives: int = 0
+    tag: int = PY_TYPE_LIST
+    other = lst
+    if ptr_is_null(source) == 0:
+        gives = 1
+        tag = _type_of(source)
+        if tag == PY_TYPE_LIST:
+            other = source
+    count: int = 0
+    wanted: int = 0
+    # 1: again, 2: the list needs room, 3: the owners that go need room, 4: an
+    # empty array is needed.
+    status: int = 1
+    while status == 1:
+        _list_lock_pair(lst, other)
+        if not _list_shape_ok(lst, -111) or not _list_shape_ok(other, -111):
+            status = -1
+        else:
+            length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+            items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+            fresh: int = 0
+            if gives != 0:
+                fresh = _list_extend_source_length(source, tag)
+            count = pcc_slice_places(numbers, length, first)
+            wanted = length - count + fresh
+            if step != 1 and gives != 0 and fresh != count:
+                store_i64(sizes, 0, fresh)
+                store_i64(sizes, 8, count)
+                status = -2
+            elif wanted > load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET):
+                status = 2
+            elif wanted == 0 and count > 8 and step == 1:
+                status = 4
+                if ptr_is_null(empty) == 0:
+                    # Items inside the list are never so many.
+                    taken = items
+                    store_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET, empty)
+                    store_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET, 4)
+                    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, 0)
+                    empty = null()
+                    status = 0
+            elif count > room:
+                status = 3
+            else:
+                lo: int = load_i64(first, 0)
+                if step != 1 and gives != 0:
+                    _slice_owners_swap(items, lo, count, step, _list_extend_source_items(source, tag), gone)
+                elif step < 0:
+                    # The same places, from the other end.
+                    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, _slice_owners_out(items, length, lo + (count - 1) * step, count, -step, 0, gone))
+                else:
+                    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, _slice_owners_out(items, length, lo, count, step, fresh, gone))
+                    if fresh > 0:
+                        pcc_gc_share_run(_list_extend_source_items(source, tag), fresh, 1, ptr_add(items, lo * C_POINTER_SIZE))
+                if wanted < length:
+                    # The free places of a list hold nothing.
+                    memset(ptr_add(items, wanted * C_POINTER_SIZE), 0, (length - wanted) * C_POINTER_SIZE)
+                status = 0
+        _list_unlock_pair(lst, other)
+        if status == 2:
+            status = 1
+            if wanted > _LIST_MOST_ITEMS or ptr_is_null(_grow_if_needed(lst, wanted)) != 0:
+                status = -1
+        elif status == 3:
+            if room > 8:
+                free(gone)
+            gone = malloc(count * C_POINTER_SIZE)
+            room = count
+            status = 1
+            if ptr_is_null(gone) != 0:
+                status = -1
+        elif status == 4:
+            empty = malloc(4 * C_POINTER_SIZE)
+            status = -1
+            if ptr_is_null(empty) == 0:
+                memset(empty, 0, 4 * C_POINTER_SIZE)
+                status = 1
+    if ptr_is_null(taken) == 0:
+        _release_run_backwards(taken, count)
+        free(taken)
+    elif status == 0 and step == 1:
+        _release_run_backwards(gone, count)
+    elif status == 0:
+        index: int = 0
+        while index < count:
+            py_decref(load_ptr(gone, index * C_POINTER_SIZE))
+            index = index + 1
+    if room > 8:
+        free(gone)
+    if ptr_is_null(empty) == 0:
+        free(empty)
+    return status
+
+
 @c_abi_export("pcc_list_body_py_list_del_slice")
 def _native_body_py_list_del_slice(_native_inputs) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
@@ -1816,173 +1972,13 @@ def _native_body_py_list_del_slice(_native_inputs) -> int:
     step = load_ptr(_native_inputs, 3 * 8)
     if not _list_type_ok(lst, -112):
         return py_obj_del_slice(lst, lo, hi, step)
-    list_slot = stack_alloc(8)
-    lo_slot = stack_alloc(8)
-    hi_slot = stack_alloc(8)
-    step_slot = stack_alloc(8)
-    store_ptr(list_slot, 0, lst)
-    store_ptr(lo_slot, 0, lo)
-    store_ptr(hi_slot, 0, hi)
-    store_ptr(step_slot, 0, step)
-
-    step = load_ptr(step_slot, 0)
-    step_none: int = _is_none_or_null(step)
-    step_v: int = 1
-    if step_none == 0:
-        step_v = py_method_bound_i64(step, 0)
-        if py_err_occurred() != 0 or step_v == 0:
-            if py_err_occurred() == 0:
-                py_raise_zero_slice_step()
-            return -1
-    lo = load_ptr(lo_slot, 0)
-    lo_none: int = _is_none_or_null(lo)
-    raw_lo: int = 0
-    if lo_none == 0:
-        raw_lo = py_method_bound_i64(lo, 0)
-        if py_err_occurred() != 0:
-            return -1
-    hi = load_ptr(hi_slot, 0)
-    hi_none: int = _is_none_or_null(hi)
-    raw_hi: int = 0
-    if hi_none == 0:
-        raw_hi = py_method_bound_i64(hi, 0)
-        if py_err_occurred() != 0:
-            return -1
-
-    backend: int = pcc_gc_backend()
-    lo_out = stack_alloc(8)
-    hi_out = stack_alloc(8)
-
-    attempt: int = 0
-    while attempt < 8:
-        attempt = attempt + 1
-        locked = load_ptr(list_slot, 0)
-        _list_lock(locked)
-        lst = load_ptr(list_slot, 0)
-        sane: int = 1 if _list_shape_ok(lst, -112) else 0
-        length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        capacity: int = load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET)
-        _list_unlock(locked)
-        if sane == 0:
-            return -1
-        _normalize_delete_slice_scalars(
-            lo_none,
-            hi_none,
-            raw_lo,
-            raw_hi,
-            step_v,
-            length,
-            lo_out,
-            hi_out,
-        )
-        lo_v = load_i64(lo_out, 0)
-        hi_v = load_i64(hi_out, 0)
-        count = _slice_count(lo_v, hi_v, step_v)
-        if count <= 0:
-            return 0
-        if length <= 0 or count > length:
-            return -1
-        if length > 576460752303423487 or count > 72057594037927935:
-            return -1
-        remove_mask = malloc(length)
-        plans = malloc(count * 128)
-        slot_pairs = malloc(length * 16)
-        if (
-            ptr_is_null(remove_mask) != 0
-            or ptr_is_null(plans) != 0
-            or ptr_is_null(slot_pairs) != 0
-        ):
-            free(slot_pairs)
-            free(plans)
-            free(remove_mask)
-            return -1
-        memset(remove_mask, 0, length)
-        memset(plans, 0, count * 128)
-        memset(slot_pairs, 0, length * 16)
-        idx = lo_v
-        i: int = 0
-        while i < count:
-            if idx >= 0 and idx < length:
-                store_i8(remove_mask, idx, 1)
-            idx = idx + step_v
-            i = i + 1
-        i = 0
-        while i < count:
-            pcc_gc_store_ptr_plan_init(
-                ptr_add(plans, i * 128), load_ptr(list_slot, 0), backend
-            )
-            i = i + 1
-
-        locked = load_ptr(list_slot, 0)
-        _list_lock(locked)
-        lst = load_ptr(list_slot, 0)
-        if (
-            load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) != length or load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) != capacity
-        ):
-            _list_unlock(locked)
-            i = 0
-            while i < count:
-                pcc_gc_store_ptr_plan_finish(ptr_add(plans, i * 128))
-                i = i + 1
-            free(slot_pairs)
-            free(plans)
-            free(remove_mask)
-            continue
-        items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        dst: int = 0
-        pair_count: int = 0
-        src: int = 0
-        while src < length:
-            if load_i8(remove_mask, src) == 0:
-                if dst != src:
-                    store_ptr(slot_pairs, pair_count * 16, ptr_add(items, src * 8))
-                    store_ptr(
-                        slot_pairs, pair_count * 16 + 8, ptr_add(items, dst * 8)
-                    )
-                    pair_count = pair_count + 1
-                dst = dst + 1
-            src = src + 1
-        plan_i: int = 0
-        src = 0
-        while src < length:
-            if load_i8(remove_mask, src) != 0:
-                committed: int = pcc_gc_store_ptr_plan_commit_locked(
-                    ptr_add(plans, plan_i * 128),
-                    lst,
-                    ptr_add(items, src * 8),
-                    null(),
-                )
-                if committed == 0:
-                    _list_unlock(locked)
-                    pcc_platform_abort()
-                    return -1
-                plan_i = plan_i + 1
-            src = src + 1
-        dst = 0
-        src = 0
-        while src < length:
-            if load_i8(remove_mask, src) == 0:
-                if dst != src:
-                    value = pcc_gc_load_ptr(lst, ptr_add(items, src * 8))
-                    store_ptr(items, dst * 8, value)
-                dst = dst + 1
-            src = src + 1
-        i = dst
-        while i < length:
-            store_ptr(items, i * 8, null())
-            i = i + 1
-        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, dst)
-        _list_unlock(locked)
-
-        i = 0
-        while i < count:
-            pcc_gc_store_ptr_plan_finish(ptr_add(plans, i * 128))
-            i = i + 1
-        free(slot_pairs)
-        free(plans)
-        free(remove_mask)
-        return 0
-    return -1
+    numbers = stack_alloc(_SLICE_NUMBERS * 8)
+    if pcc_slice_numbers(lo, hi, step, numbers) != 0:
+        return -1
+    status: int = pcc_list_replace_slice(lst, numbers, null(), null())
+    if status != 0 and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(19, cstr("list slice deletion: out of memory")))  # PY_EXC_MEMORYERROR
+    return status
 
 
 # Iterator-extension frame: independent destination/source owners, iterator,
@@ -2471,68 +2467,14 @@ def _native_body_py_list_clear(_native_inputs) -> None:
         py_typed_method_run(lst, cstr("clear"), 0, null(), null())
         return
 
-    list_slot = stack_alloc(8)
-    store_ptr(list_slot, 0, lst)
-    backend: int = pcc_gc_backend()
-    attempt: int = 0
-    while attempt < 8:
-        attempt = attempt + 1
-        locked = load_ptr(list_slot, 0)
-        _list_lock(locked)
-        lst = load_ptr(list_slot, 0)
-        length: int = -1
-        if _list_shape_ok(lst, -122):
-            length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-        _list_unlock(locked)
-        if length <= 0:
-            return
-        if length > 72057594037927935:
-            return
-        plans = malloc(length * 128)
-        if ptr_is_null(plans) != 0:
-            return
-        memset(plans, 0, length * 128)
-        plan_i: int = 0
-        while plan_i < length:
-            pcc_gc_store_ptr_plan_init(
-                ptr_add(plans, plan_i * 128), load_ptr(list_slot, 0), backend
-            )
-            plan_i = plan_i + 1
-
-        locked = load_ptr(list_slot, 0)
-        _list_lock(locked)
-        lst = load_ptr(list_slot, 0)
-        if load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET) != length:
-            _list_unlock(locked)
-            plan_i = 0
-            while plan_i < length:
-                pcc_gc_store_ptr_plan_finish(ptr_add(plans, plan_i * 128))
-                plan_i = plan_i + 1
-            free(plans)
-            continue
-        items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-        plan_i = 0
-        while plan_i < length:
-            committed: int = pcc_gc_store_ptr_plan_commit_locked(
-                ptr_add(plans, plan_i * 128),
-                lst,
-                ptr_add(items, plan_i * 8),
-                null(),
-            )
-            if committed == 0:
-                _list_unlock(locked)
-                pcc_platform_abort()
-                return
-            plan_i = plan_i + 1
-        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, 0)
-        _list_unlock(locked)
-
-        plan_i = 0
-        while plan_i < length:
-            pcc_gc_store_ptr_plan_finish(ptr_add(plans, plan_i * 128))
-            plan_i = plan_i + 1
-        free(plans)
-        return
+    # The slice of all items.
+    numbers = stack_alloc(_SLICE_NUMBERS * 8)
+    memset(numbers, 0, _SLICE_NUMBERS * 8)
+    store_i64(numbers, _SLICE_NO_LOW * 8, 1)
+    store_i64(numbers, _SLICE_NO_HIGH * 8, 1)
+    store_i64(numbers, _SLICE_STEP * 8, 1)
+    if pcc_list_replace_slice(lst, numbers, null(), null()) != 0 and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(19, cstr("list clear: out of memory")))  # PY_EXC_MEMORYERROR
 
 
 @c_abi_export("py_obj_clear")

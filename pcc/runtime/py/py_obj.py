@@ -2473,6 +2473,21 @@ def pcc_gc_share_run(items, count: int, times: int, out) -> None:
         index = index + 1
 
 
+@c_abi_export("pcc_gc_share_steps")
+def pcc_gc_share_steps(items, step: int, count: int, out, out_step: int) -> None:
+    """pcc_gc_share_run for every ``step``-th word of ``items``, one time, into
+    every ``out_step``-th word of ``out``."""
+    alone: int = pcc_gc_counts_alone()
+    index: int = 0
+    while index < count:
+        value = load_ptr(items, index * step * C_POINTER_SIZE)
+        if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
+            if alone == 0 or _count_more_alone(value, 1) == 0:
+                py_incref(value)
+        store_ptr(out, index * out_step * C_POINTER_SIZE, value)
+        index = index + 1
+
+
 @c_abi_export("pcc_gc_hold_alone")
 def pcc_gc_hold_alone(value) -> int:
     """Count one more reference to ``value``, an object that a container has

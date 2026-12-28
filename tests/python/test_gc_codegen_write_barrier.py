@@ -5,6 +5,8 @@ import os
 import subprocess
 import textwrap
 
+import pytest
+
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
 RUNTIME_SRC = REPO_ROOT / "pcc" / "runtime" / "src"
@@ -134,20 +136,19 @@ def test_list_equality_callbacks_run_unlocked_and_remove_reloads_current_index()
            "_list_unlock(locked)", "py_decref(candidate)")
 
 
-def test_list_clear_publishes_empty_before_split_decref_tails():
-    _order(_body("py_list.py","_native_body_py_list_clear"),
-           "_list_lock(", "pcc_gc_store_ptr_plan_commit_locked(", "store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, 0)",
-           "_list_unlock(", "pcc_gc_store_ptr_plan_finish(")
+def test_list_slice_change_moves_owners_locked_and_releases_them_unlocked():
+    body = _body("py_list.py","pcc_list_replace_slice")
+    _order(body, "_list_lock_pair(", "pcc_slice_places(", "store_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET, empty)",
+           "_slice_owners_out(", "pcc_gc_share_run(", "_list_unlock_pair(",
+           "_grow_if_needed(", "malloc(", "_release_run_backwards(", "py_decref(")
+    locked = body[body.index("_list_lock_pair("):body.index("_list_unlock_pair(")]
+    assert "malloc(" not in locked and "free(" not in locked and "py_decref(" not in locked
 
 
-def test_list_delete_slice_converts_bounds_before_locked_compaction_and_decref_tails():
-    _order(_body("py_list.py","_native_body_py_list_del_slice"), "step_v = py_method_bound_i64(step, 0)",
-           "_list_lock(locked)", "pcc_gc_store_ptr_plan_commit_locked(", "store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, dst)",
-           "_list_unlock(locked)", "pcc_gc_store_ptr_plan_finish(")
-
-
-def test_list_set_slice_snapshots_then_publishes_whole_payload_before_decref_tails():
-    _order(_body("py_list_set_slice.py","_set_slice_transaction"), "step_v = py_method_bound_i64(step, 0)",
-           "_snapshot_set_slice_replacement(replacement)", "_list_lock(locked)", "pcc_gc_retain_plan_prepare_locked(",
-           "pcc_gc_store_ptr_plan_commit_locked(", "store_ptr(lst, 32, new_items)", "_list_unlock(locked)",
-           "pcc_gc_retain_plan_finish(", "pcc_gc_store_ptr_plan_finish(")
+@pytest.mark.parametrize("name,function,listed", [
+    ("py_list.py", "_native_body_py_list_del_slice", "pcc_slice_numbers("),
+    ("py_list_set_slice.py", "py_list_set_slice", "_iterable_items(replacement)"),
+])
+def test_list_slice_change_runs_user_code_before_the_transaction(name, function, listed):
+    _order(_body(name, function), "pcc_slice_numbers(", "pcc_list_replace_slice(")
+    _order(_body(name, function), listed, "pcc_list_replace_slice(")

@@ -9,16 +9,19 @@ exactly the ``count * times`` places of the room are written, each once, and
 and none is written over. ``next_to_each_other`` is for the callers that put
 one run behind another one or behind the items of a list.
 
+``pcc_gc_share_steps`` takes every so many-th item, or fills every so many-th
+place: ``one_after_the_other`` says that with steps of one word it fills a run.
+
 The terms come from the source of the function, where a digest pins what else
 it and its callers do.
 """
 from __future__ import annotations
 
-from pcc.proof.arithmetic import add_assoc, add_comm, nat_eq_true, suc_add, zero_add
-from pcc.proof.prelude import Eq, Refl, decided, sym, trans
+from pcc.proof.arithmetic import add_assoc, add_comm, nat_eq_true, suc_add, suc_mul, zero_add
+from pcc.proof.prelude import Eq, Refl, cong, decided, sym, trans
 from pcc.proof.runtime import Bool, Nat, impossible, linear, rewrite
 from pcc.proof.set_words import never, once, times, upto
-from pcc.proof.shared_run_source import both, copies, item_of, more_at_once, one_more, places
+from pcc.proof.shared_run_source import both, copies, item_of, more_at_once, one_more, places, step_from, step_to
 
 
 # -- owners ---------------------------------------------------------------------
@@ -46,6 +49,31 @@ def counted_at_once(immortal: Bool, count: Nat, more: Nat) -> Eq[more_at_once(im
                     return counted_at_once(True, count, more - 1)
                 case False:
                     return rewrite(sym(counted_at_once(False, count, more - 1)), Refl())
+
+
+# -- steps ----------------------------------------------------------------------
+
+def stepped(index: Nat, rounds: Nat, out_step: Nat) -> list[Nat]:
+    """The places that the rounds of pcc_gc_share_steps write."""
+    match rounds:
+        case 0:
+            return []
+        case _:
+            return [step_to(index, out_step), *stepped(index + 1, rounds - 1, out_step)]
+
+
+def one_after_the_other(index: Nat, rounds: Nat) -> Eq[stepped(index, rounds, 1), upto(index, rounds)]:
+    """With steps of one word they are those of a run, for which ``once`` stands."""
+    match rounds:
+        case 0:
+            return Refl()
+        case _:
+            here: Eq[step_to(index, 1), index] = linear()
+            return rewrite(here, cong(lambda rest: [index, *rest], one_after_the_other(index + 1, rounds - 1)))
+
+
+def the_next_item(index: Nat, step: Nat) -> Eq[step_from(index + 1, step), step_from(index, step) + step]:
+    return linear(suc_mul(index, step))
 
 
 # -- places ---------------------------------------------------------------------

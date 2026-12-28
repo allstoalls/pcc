@@ -24,6 +24,16 @@ def item_of(index: Nat) -> Nat:
     return index
 
 
+def step_from(index: Nat, step: Nat) -> Nat:
+    """The word that a round of pcc_gc_share_steps reads."""
+    return index * step
+
+
+def step_to(index: Nat, out_step: Nat) -> Nat:
+    """And the one that it writes."""
+    return index * out_step
+
+
 def copies(place: Nat, count: Nat, times: Nat) -> list[Nat]:
     """The places that get one item, from the first one on."""
     match times:

@@ -4,7 +4,8 @@ Copies of whole lists and tuples go through this function: ``count`` items,
 ``times`` times one after the other, into new room. This translator reads from
 the source which item each round takes, at which place it starts, how it steps
 from one copy to the next, and how many references are counted for them at
-once. ``_count_more_alone`` has to ask what ``pcc_gc_retain_alone`` asks, in
+once. ``pcc_gc_share_steps`` does it one time, with steps between the items or
+between their places. ``_count_more_alone`` has to ask what ``pcc_gc_retain_alone`` asks, in
 the same order, for which ``lone_reader.py`` stands.
 
 A digest covers everything else in these functions and in those that call
@@ -23,14 +24,14 @@ from pcc.proof.extract_keyword_words import digest, require
 
 RUNTIME = Path(__file__).resolve().parents[1] / 'runtime/py'
 FUNCTIONS = {
-    'py_obj.py': ('pcc_gc_retain_alone', '_count_more_alone', 'pcc_gc_share_run'),
+    'py_obj.py': ('pcc_gc_retain_alone', '_count_more_alone', 'pcc_gc_share_run', 'pcc_gc_share_steps'),
     'py_list.py': ('_list_concat_gc0', '_list_snapshot_gc0', '_list_slice_gc0', '_list_extend_locked'),
     'py_tuple.py': ('_tuple_from_list', 'py_tuple_from_splat', 'py_tuple_concat', 'py_tuple_repeat', '_tuple_new_or_raise',
                     '_tuple_track_if_needed'),
     'py_tuple_slice.py': ('py_tuple_slice',),
 }
 #: What the names of the source are in the terms.
-NAMES = {'index': 'index', 'place': 'place', 'count': 'count', 'times': 'times', 'more': 'more'}
+NAMES = {'index': 'index', 'place': 'place', 'count': 'count', 'times': 'times', 'more': 'more', 'step': 'step', 'out_step': 'out_step'}
 
 
 def term(parent, field):
@@ -40,7 +41,10 @@ def term(parent, field):
             return str(node.value)
         if isinstance(node, ast.Name) and node.id in NAMES:
             return NAMES[node.id]
-        require(isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add), 'term ' + ast.unparse(node))
+        require(isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mult)), 'term ' + ast.unparse(node))
+        if isinstance(node.op, ast.Mult):
+            require(isinstance(node.left, ast.Name) and isinstance(node.right, ast.Name), 'product ' + ast.unparse(node))
+            return read(node.left) + ' * ' + read(node.right)
         return read(node.left) + ' + ' + read(node.right)
     found = read(getattr(parent, field))
     setattr(parent, field, ast.Constant(0))
@@ -100,6 +104,15 @@ def project(texts=None):
     terms['next'] = term(assigned(fill.body, 'place'), 'value')
     count = the((node for node in ast.walk(walk) if isinstance(node, ast.While) and node is not walk and node is not fill), 'owners')
     require(ast.unparse(count) == 'while owned < times:\n    py_incref(value)\n    owned = owned + 1', 'one count for each copy')
+    steps = functions['pcc_gc_share_steps']
+    walk = the((node for node in steps.body if isinstance(node, ast.While)), 'steps')
+    require(ast.unparse(steps.body[steps.body.index(walk) - 1]) == 'index: int = 0' and ast.unparse(walk.test) == 'index < count'
+            and ast.unparse(assigned(walk.body, 'index')) == 'index = index + 1', 'each step')
+    require(ast.unparse(walk.body[0]).startswith('value = load_ptr(items, '), 'item of a step')
+    terms['step_from'] = term(offset(walk.body[0].value, 1), 'left')
+    store = walk.body[-2]
+    require(ast.unparse(store).startswith('store_ptr(out, ') and ast.unparse(store.value.args[2]) == 'value', 'place of a step')
+    terms['step_to'] = term(offset(store.value, 1), 'left')
     return terms, {name: digest(node) for name, node in functions.items()}
 
 
@@ -114,9 +127,10 @@ LOCKS = {
     'pcc_gc_retain_alone': '2716f62c8e45ad27fc9845b6187a1c12c51f8236692b2adcf4fc771a3f28f466',
     '_count_more_alone': 'd3bac12cad170a6c4cf25b12d032ea56fd0af9f10085cd16a7ac0874cf051487',
     'pcc_gc_share_run': '6d7aaebe60b74b631da66d74f4c1748fa5050c87f969f31cd1c8bbc523f30ca6',
+    'pcc_gc_share_steps': 'e086d05f4a62c617f05c18894f02ea916fb50678f6777af6070137dbd0bc3f67',
     '_list_concat_gc0': '128a76eed66ef253d39c0e17031c1ed9854709832e7b18413033e416f74547da',
     '_list_snapshot_gc0': 'ffde3307c8aa204de1a3cb5fca23763bb4c45585a5b71e9112587b5d94bdf946',
-    '_list_slice_gc0': '4f39005802f9849c66bb75bb259918e96280775a6a2d9fda16499117c2d57127',
+    '_list_slice_gc0': 'd5f1c46452151d8eccea5e8c6995d2396fe37cca99099b48615e8fad0f2d0dca',
     '_list_extend_locked': '91c64f1e117ae510fd3b123e7c9703311cb5f310e6331eb98b0d0ac22336cd84',
     '_tuple_track_if_needed': 'dfcf32956dece01092a761f21f832ea320f763ac5d1a64da4a2869b15a77d494',
     'py_tuple_from_splat': '302d0d99109638d790b9cfaba4cc20667e90991bb84f140c3a7f8844cd037411',
@@ -124,7 +138,7 @@ LOCKS = {
     'py_tuple_concat': '8d97e53d1ac16acb14425cb6ade9737634673e6ad46da5dc15e2c97276c37685',
     '_tuple_new_or_raise': '7a08b8a6c49bd22c62f601f9e66ce86f5e04db4d3305a60e7bf5d3d678832d07',
     'py_tuple_repeat': 'c63f337805b9c408c00bd9062d61e6acfe46a5a8d385ddbd69862014297160e7',
-    'py_tuple_slice': '2528c7b0aed59abc958718e23cdb6f97b9a50d9e8950e767626443ff2d238fd6',
+    'py_tuple_slice': '5fdc00d7b311da6f55f9f402a0284b51333939c8ffd481f418b2c3528efbfa35',
 }
 
 TEMPLATE = '''"""The places and owners of a shared run, projected from py_obj.py.
@@ -151,6 +165,16 @@ def more_at_once(immortal: Bool, count: Nat, more: Nat) -> Nat:
 
 def item_of(index: Nat) -> Nat:
     return {item}
+
+
+def step_from(index: Nat, step: Nat) -> Nat:
+    """The word that a round of pcc_gc_share_steps reads."""
+    return {step_from}
+
+
+def step_to(index: Nat, out_step: Nat) -> Nat:
+    """And the one that it writes."""
+    return {step_to}
 
 
 def copies(place: Nat, count: Nat, times: Nat) -> list[Nat]:
