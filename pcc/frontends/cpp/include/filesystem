@@ -1,0 +1,107 @@
+// C++17 [fs.path] and the POSIX operations of [fs.op.funcs].
+#ifndef _PCC_CXX_FILESYSTEM
+#define _PCC_CXX_FILESYSTEM
+#pragma GCC system_header
+
+#if !defined(__APPLE__) && !(defined(__linux__) && defined(__LP64__))
+#error owned C++ <filesystem> requires a supported POSIX file ABI
+#endif
+
+#include <__pcc_filesystem_path.h>
+#include <system_error>
+#include <sys/stat.h>
+#include <cstdio>
+
+namespace std {
+namespace filesystem {
+class filesystem_error : public system_error {
+    path __one, __two;
+public:
+    filesystem_error(const std::string &__message, error_code __ec) : system_error(__ec, __message) {}
+    filesystem_error(const std::string &__message, const path &__a, error_code __ec)
+        : system_error(__ec, __message), __one(__a) {}
+    filesystem_error(const std::string &__message, const path &__a, const path &__b, error_code __ec)
+        : system_error(__ec, __message), __one(__a), __two(__b) {}
+    const path &path1() const noexcept { return __one; }
+    const path &path2() const noexcept { return __two; }
+};
+
+inline int __pcc_file_mode(const path &__p, error_code &__ec) noexcept {
+    struct stat __info;
+    if (::stat(__p.c_str(), &__info) != 0) {
+        const int __failure = errno;
+        __ec.assign(__failure, generic_category());
+        return 0;
+    }
+    __ec.clear();
+    return __info.st_mode;
+}
+inline bool is_regular_file(const path &__p, error_code &__ec) noexcept {
+    return S_ISREG(__pcc_file_mode(__p, __ec));
+}
+inline bool is_directory(const path &__p, error_code &__ec) noexcept {
+    return S_ISDIR(__pcc_file_mode(__p, __ec));
+}
+inline int __pcc_checked_mode(const path &__p) {
+    error_code __ec;
+    const int __mode = __pcc_file_mode(__p, __ec);
+    if (__ec && __ec.value() != ENOENT && __ec.value() != ENOTDIR)
+        throw filesystem_error("stat", __p, __ec);
+    return __mode;
+}
+inline bool is_regular_file(const path &__p) { return S_ISREG(__pcc_checked_mode(__p)); }
+inline bool is_directory(const path &__p) { return S_ISDIR(__pcc_checked_mode(__p)); }
+
+inline bool create_directory(const path &__p, error_code &__ec) noexcept {
+    if (::mkdir(__p.c_str(), 0777) == 0) {
+        __ec.clear();
+        return true;
+    }
+    const int __failure = errno;
+    if (__failure == EEXIST && is_directory(__p, __ec)) return false;
+    __ec.assign(__failure, generic_category());
+    return false;
+}
+inline bool create_directory(const path &__p) {
+    error_code __ec;
+    const bool __made = create_directory(__p, __ec);
+    if (__ec) throw filesystem_error("create_directory", __p, __ec);
+    return __made;
+}
+inline bool create_directories(const path &__p, error_code &__ec) {
+    // Create each missing prefix in spelling order. Do not normalize ".."
+    // away: the system may follow a symlink in the preceding component.
+    const std::string &__name = __p.native();
+    bool __made = false;
+    size_t __i = 0;
+    while (__i < __name.size() && __name[__i] == '/') ++__i;
+    if (__i == __name.size()) return create_directory(__p, __ec);
+    while (__i < __name.size()) {
+        while (__i < __name.size() && __name[__i] != '/') ++__i;
+        __made = create_directory(path(__name.substr(0, __i)), __ec);
+        if (__ec) return false;
+        while (__i < __name.size() && __name[__i] == '/') ++__i;
+    }
+    return __made;
+}
+inline bool create_directories(const path &__p) {
+    error_code __ec;
+    const bool __made = create_directories(__p, __ec);
+    if (__ec) throw filesystem_error("create_directories", __p, __ec);
+    return __made;
+}
+
+inline void rename(const path &__from, const path &__to, error_code &__ec) noexcept {
+    if (::rename(__from.c_str(), __to.c_str()) != 0) {
+        const int __failure = errno;
+        __ec.assign(__failure, generic_category());
+    } else __ec.clear();
+}
+inline void rename(const path &__from, const path &__to) {
+    error_code __ec;
+    filesystem::rename(__from, __to, __ec);
+    if (__ec) throw filesystem_error("rename", __from, __to, __ec);
+}
+}
+}
+#endif

@@ -92,6 +92,11 @@
   },
   "chapters": [
     {
+      "id": "fs.path",
+      "title": "C++17 [fs.class.path], [fs.path.gen] and [fs.op.funcs]",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
       "id": "cpp23.string.contains",
       "title": "C++23 [cpp.predefined], [version.syn], [string.view.ops] and [string.ops]",
       "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2023/n4950.pdf"
@@ -533,6 +538,34 @@
     }
   ],
   "features": [
+    {
+      "id": "cpp.filesystem.posix-paths",
+      "title": "POSIX path values, file predicates, directory creation and rename",
+      "chapter_ids": [
+        "fs.path"
+      ],
+      "scope": "Narrow POSIX path spelling, joining, filename and parent lookup, component comparison and lexically_relative. On supported Unix targets the stat, mkdir and rename interfaces back is_regular_file, is_directory, create_directory, create_directories and rename with error_code and throwing overloads. File streams accept the narrow string conversion. This entry excludes Windows paths, encodings, other path APIs and traversal.",
+      "tests": [
+        "tests/cpp/test_cpp_filesystem.py",
+        "tests/cpp/test_cpp23_dialect.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7e3be26390e89213e95e8a110fff70bbf97af7ee6575525cf44391d8ff88391a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_filesystem_path.h",
+            "sha256": "d546dabcab473d27b8ff2a8882524bc02397cce632da1a61132709dcb7e28a1a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/filesystem",
+            "sha256": "0acb530c627a779170efe57407bd39b396983e738cb82461b5fcce7b990e9ad1"
+          }
+        ]
+      }
+    },
     {
       "id": "cpp.dialect.cxx23",
       "title": "C++23 mode and string containment",

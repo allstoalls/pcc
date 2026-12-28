@@ -66,16 +66,21 @@ def test_cpp23_string_contains_reference(tmp_path):
     assert run_reference_cpp([("contains.cpp", PROGRAM)], tmp_path, "c++23") == 42
 
 
-def test_ftlc_embedded_runtime_generator_reaches_filesystem():
+@pytest.mark.parametrize("target, reason", [
+    (TARGET, "ftlc runs on x86-64 and arm64 Linux"),
+    ("x86_64-unknown-linux-gnu", "ftlc builds with GCC 14\\+ or Clang 18\\+ only"),
+    ("aarch64-unknown-linux-gnu", "ftlc builds with GCC 14\\+ or Clang 18\\+ only"),
+])
+def test_ftlc_embedded_runtime_generator_reaches_platform_checks(target, reason):
     name = "ftlc-0.4.28"
     root = Path(__file__).resolve().parents[2] / "projects" / name
     blobs = indexed_blobs(name)
     assert digest(blobs) == load_lock(name)["digest"]
-    for rel in ("src/tools/mkembed.cpp", "src/tools/embed.h"):
+    for rel in ("src/tools/mkembed.cpp", "src/tools/embed.h", "src/support/sanity.h"):
         assert blob_id((root / rel).read_bytes()) == blobs[rel]
     source = root / "src/tools/mkembed.cpp"
     # Record the first actual library gap. Replace this assertion when
     # the generator advances to the next dependency or to execution.
-    with pytest.raises(RuntimeError, match="header not found: filesystem"):
+    with pytest.raises(RuntimeError, match=reason):
         preprocess_cpp(source.read_text(), base_dir=str(source.parent), cpp_args=["-std=c++23"],
-                       source_name=str(source), target_triple=TARGET)
+                       source_name=str(source), target_triple=target)

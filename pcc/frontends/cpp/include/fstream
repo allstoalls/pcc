@@ -1,4 +1,5 @@
-// C++17 [file.streams], without locales and std::filesystem paths. The characters of a wide file are bytes.
+// C++17 [file.streams], without locales. POSIX paths convert to string.
+// The characters of a wide file are bytes.
 #ifndef _PCC_CXX_FSTREAM
 #define _PCC_CXX_FSTREAM
 
