@@ -447,7 +447,7 @@ def test_generator_cleanup_clears_flags_but_retains_function_root_frames():
 
 
 def assert_dict_copy_error_cleanup(body):
-    """Check the keys-only and per-item CFG edges, owner sets and TLS scope."""
+    """Check the edge of the copying call, its owner set and TLS scope."""
     aliases = dict(re.findall(r"(%[\w.]+) = bitcast ptr (%[\w.]+) to ptr", body))
 
     def original(slot):
@@ -486,20 +486,16 @@ def assert_dict_copy_error_cleanup(body):
         assert "err.exit" in reachable(name), block
         cleanup_by_owners.setdefault(owners, set()).add(name)
 
-    shared = {"dict.constructor.result", "dict.constructor.source", "dict.copy.keys"}
-    keys_cleanup = cleanup_by_owners[frozenset(shared)]
-    item_cleanup = cleanup_by_owners[frozenset(shared | {"dict.copy.key", "dict.copy.value"})]
-    for helper, targets in (("py_obj_len", keys_cleanup), ("py_dict_get", item_cleanup),
-                            ("py_dict_set_slots", item_cleanup)):
-        calls = [name for name, block in blocks.items() if "@" + helper + "(" in block]
-        assert calls and all(reachable(name) & targets for name in calls), helper
+    cleanup = cleanup_by_owners[frozenset({"dict.constructor.result", "dict.constructor.source"})]
+    calls = [name for name, block in blocks.items() if "@py_dict_update_slots(" in block]
+    assert calls and all(reachable(name) & cleanup for name in calls)
 
 
 def test_cleanup_scopes_do_not_enroll_function_owners():
     from tests.python.test_slot_call_lexical_roots import _emit
 
-    codegen, text = _emit("def probe(source: dict):\n    return dict(source)\n")
-    # Three plain owners take the runtime helper; no cleanup-local exception
+    codegen, text = _emit("def probe(source: dict, value):\n    return dict(source, name=value)\n")
+    # Plain owners take the runtime helpers; no cleanup-local exception
     # owner exists, inline or not, among the function's owners.
     assert "@py_cleanup_three_roots_preserving_exception(" in text
     assert not any("call.slot.exception" in name for name in codegen._owned_local_names)

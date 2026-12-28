@@ -21,6 +21,7 @@ from pcc.proof.extract_keyword_words import digest, require
 SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_set.py'
 LOOPS = ('_set_keep_run', '_set_keep_array', '_set_put_run', '_set_drop_words')
 CALLERS = ('_set_plain_find', '_set_keep_keys', '_set_keep_items', '_set_put_words', '_set_of_words', '_set_binary_plain',
+           '_set_source_length', '_set_keep_room',
            '_set_keep_source', '_set_of_plain', 'py_set_from_static_items', '_set_update_plain', '_set_call_plain', '_set_snapshot_plain')
 
 
@@ -148,8 +149,10 @@ LOCKS = {
     '_set_drop_words': 'f99675104b3a0f94d81268a425d2dacde3da8f3b8ba70e4bcae8f58d3ffb1828',
     '_set_of_words': '3880af2c22397b181a6752040fabac37ca907f843a46cfc514c4719a5053c8fa',
     '_set_binary_plain': '79bdce0f1f148f2b90efe0e5a194808ef659aaed9baeeeec177a028773c5084a',
-    '_set_keep_source': '5fc6621cb835f39f3fc41174064ccb79d3fc081d71560f6dd1112dcaa4a789d6',
-    '_set_of_plain': 'eead1ba9d90c5fde0cac369be1ab41ff170fd17974e096a04ddc3f1ec4b41e6b',
+    '_set_source_length': '6df01ac7b88f37b2edb9b8e9ee3fc36e39ef150e287babe542dcbef2f4c2b394',
+    '_set_keep_room': '1c0c010b300cd2feae66511df68ca6c2d7b306fd5bf4d9c64f6b7aa38b9c96f3',
+    '_set_keep_source': 'adb1a3cd42f0b158c68e2c4d82856bb217df0823c0595e86a0145f7506316a2a',
+    '_set_of_plain': '608a4bf3b2cf41006013c86d58ac2f809cd4c29e33095f30f6d50669cc968106',
     'py_set_from_static_items': '03218b35f85185edeccb788c1d3f63232573505d6c8c76c72a933fdc62f7897e',
     '_set_update_plain': 'b0d8f9cd77ed9c6f9d8551cc8c7595698f685ebe78476bb4b9946488d9a4bd60',
     '_set_call_plain': '59e48076e55446b015bb5912dc494e9870aab2834ba87809a2849d156cd9e45c',

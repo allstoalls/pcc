@@ -46,6 +46,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYSTROBJECT_DATA_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
+    PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
@@ -53,6 +54,8 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
+    PY_TYPE_INT,
+    PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
     PY_TYPE_LIST,
@@ -131,6 +134,8 @@ py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int32)
 py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_str_hash = extern("py_str_hash", (c_ptr,), c_int64)
 _memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
+_memcpy = extern("memcpy", (c_ptr, c_ptr, c_int64), c_ptr)
+pcc_set_keep_source = extern("pcc_set_keep_source", (c_ptr, c_ptr), c_ptr)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -299,6 +304,8 @@ def _entry_value(d, entries, entry_off: int):
 # such a key, and an equality that _dict_plain_key_eq_locked cannot tell, can
 # run code of the program.
 _KEY_HASHED = 4
+# How many entries _dict_put_words stores in one transaction.
+_PUT_ENTRIES = 256
 
 
 def _dict_fast0_key_kind(key) -> int:
@@ -1236,7 +1243,9 @@ def _rehash_find_empty_slot(indices, capacity: int, hash_val: int) -> int:
     return -1
 
 
-def _rehash(d, new_capacity: int) -> int:
+def _rehash(d, new_capacity: int, more: int) -> int:
+    """Give ``d`` tables of ``new_capacity``, unless the present ones have
+    room for ``more`` entries."""
     if ptr_is_null(d) != 0 or new_capacity <= 0:
         return -1
     owner_slot = stack_alloc(8)
@@ -1264,9 +1273,8 @@ def _rehash(d, new_capacity: int) -> int:
             break
         if old_capacity <= 0:
             break
-        if new_capacity < old_capacity or old_entries_used <= (old_capacity * 2) // 3:
-            # Another grower already replaced the tables (_maybe_grow, the
-            # only caller, asks only above two thirds of the entries).
+        if new_capacity < old_capacity or old_entries_used + more <= (old_capacity * 2) // 3:
+            # Another grower already replaced the tables.
             return 0
         if old_entries_used < 0 or old_entries_used > old_capacity:
             break
@@ -1275,21 +1283,11 @@ def _rehash(d, new_capacity: int) -> int:
 
         new_indices = _alloc_indices(new_capacity, 0)
         new_entries = malloc(new_capacity * DICTENTRY_SIZE)
-        slot_pairs = null()
-        if old_entries_used > 0:
-            slot_pairs = malloc(old_entries_used * 4 * 8)
-        if (
-            ptr_is_null(new_indices) != 0
-            or ptr_is_null(new_entries) != 0
-            or (old_entries_used > 0 and ptr_is_null(slot_pairs) != 0)
-        ):
-            free(slot_pairs)
+        if ptr_is_null(new_indices) != 0 or ptr_is_null(new_entries) != 0:
             free(new_entries)
             free(new_indices)
             break
         memset(new_entries, 0, new_capacity * DICTENTRY_SIZE)
-        if old_entries_used > 0:
-            memset(slot_pairs, 0, old_entries_used * 4 * 8)
 
         pcc_py_gc_minor_graph_lock()
         # The copy and the installation are one table transaction: a set
@@ -1304,14 +1302,11 @@ def _rehash(d, new_capacity: int) -> int:
             or load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) != old_size
         ):
             _dict_graph_table_unlock(d)
-            free(slot_pairs)
             free(new_entries)
             free(new_indices)
             continue
 
         new_entries_used: int = 0
-        new_size: int = 0
-        pair_count: int = 0
         copy_valid: int = 1
         old_index: int = 0
         while old_index < old_entries_used:
@@ -1337,52 +1332,21 @@ def _rehash(d, new_capacity: int) -> int:
                 store_ptr(new_entries, new_off + DICTENTRY_KEY_OFFSET, key)
                 store_ptr(new_entries, new_off + DICTENTRY_VALUE_OFFSET, value)
                 store_i64(new_indices, target_slot * 8, new_entries_used)
-                store_ptr(
-                    slot_pairs,
-                    pair_count * 16,
-                    ptr_add(old_entries, old_off + DICTENTRY_KEY_OFFSET),
-                )
-                store_ptr(
-                    slot_pairs,
-                    pair_count * 16 + 8,
-                    ptr_add(new_entries, new_off + DICTENTRY_KEY_OFFSET),
-                )
-                pair_count = pair_count + 1
-                store_ptr(
-                    slot_pairs,
-                    pair_count * 16,
-                    ptr_add(old_entries, old_off + DICTENTRY_VALUE_OFFSET),
-                )
-                store_ptr(
-                    slot_pairs,
-                    pair_count * 16 + 8,
-                    ptr_add(new_entries, new_off + DICTENTRY_VALUE_OFFSET),
-                )
-                pair_count = pair_count + 1
                 new_entries_used = new_entries_used + 1
-                new_size = new_size + 1
             old_index = old_index + 1
 
-        retargeted: int = 0
-        if copy_valid != 0:
-            retargeted = 1
-        if copy_valid == 0 or retargeted == 0:
+        if copy_valid == 0:
             _dict_graph_table_unlock(d)
-            free(slot_pairs)
             free(new_entries)
             free(new_indices)
             break
-        pair_index: int = 0
-        while pair_index < pair_count:
-            new_slot = load_ptr(slot_pairs, pair_index * 16 + 8)
-            pair_index = pair_index + 1
         # A reader under the container lock sees the old tables or the new
         # ones; the old ones are freed below, after it has left.
         store_i64(new_indices, new_capacity * 8, load_i64(old_indices, old_capacity * 8) + 1)
         store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, new_indices)
         store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, new_entries)
         store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, new_capacity)
-        store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, new_size)
+        store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, new_entries_used)
         store_i64(
             d, PYDICTOBJECT_ENTRIES_USED_OFFSET, new_entries_used
         )
@@ -1390,7 +1354,6 @@ def _rehash(d, new_capacity: int) -> int:
         pcc_py_gc_minor_graph_unlock()
         free(old_indices)
         free(old_entries)
-        free(slot_pairs)
         return 0
 
     return -1
@@ -1406,7 +1369,7 @@ def _maybe_grow(d) -> int:
     size: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET)
     if size > threshold // 2:
         new_cap = capacity * 2
-    return _rehash(d, new_cap)
+    return _rehash(d, new_cap, 0)
 
 
 def _dict_new_with_capacity(capacity: int):
@@ -1956,6 +1919,12 @@ def py_dict_fromkeys(iterable, value):
     d = py_dict_new()
     if ptr_is_null(d) != 0:
         return null()
+    plain: int = _dict_fromkeys_plain(d, iterable, value)
+    if plain != 0:
+        if plain < 0:
+            py_decref(d)
+            return null()
+        return d
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         py_runtime_error_if_unset(
@@ -3203,7 +3172,363 @@ def _dict_slot_update_exact(slots, tokens) -> int:
     return 0
 
 
+# How a source's entries are kept (_dict_keep_entries): words of ``kept``.
+_KEPT_ENTRIES = 0
+_KEPT_COUNT = 1
+_KEPT_CAPACITY = 2
+_KEPT_INDICES = 3
+_KEPT_WORDS = 4
+
+
+def _dict_keep_run(entries, used: int, out) -> int:
+    """Copy the entries that have a key to ``out``, one after the other, each
+    key and each value with an owner of its own: how many. The caller holds
+    the lock of the dict."""
+    index: int = 0
+    count: int = 0
+    while index < used:
+        entry = ptr_add(entries, index * DICTENTRY_SIZE)
+        key = load_ptr(entry, DICTENTRY_KEY_OFFSET)
+        value = load_ptr(entry, DICTENTRY_VALUE_OFFSET)
+        if ptr_is_null(key) == 0 and ptr_is_null(value) == 0:
+            py_incref(key)
+            py_incref(value)
+            word = ptr_add(out, count * DICTENTRY_SIZE)
+            store_i64(word, DICTENTRY_HASH_OFFSET, load_i64(entry, DICTENTRY_HASH_OFFSET))
+            store_ptr(word, DICTENTRY_KEY_OFFSET, key)
+            store_ptr(word, DICTENTRY_VALUE_OFFSET, value)
+            count = count + 1
+        index = index + 1
+    return count
+
+
+def _dict_keep_entries(source, kept) -> int:
+    """Keep the entries of ``source`` as tables that another dict can take:
+    1, or 0 with nothing kept. One transaction on ``source`` reads all."""
+    attempt: int = 0
+    while attempt < _DICT_OPERATION_ATTEMPT_LIMIT:
+        attempt = attempt + 1
+        size: int = atomic_load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET, "relaxed")
+        capacity: int = 8
+        while size > (capacity * 2) // 3:
+            capacity = capacity * 2
+        out = malloc(capacity * DICTENTRY_SIZE)
+        indices = malloc(capacity * 8 + 8)
+        if ptr_is_null(out) != 0 or ptr_is_null(indices) != 0:
+            free(out)
+            free(indices)
+            return 0
+        status: int = 0
+        count: int = 0
+        whole: int = 0
+        _dict_read_lock(source)
+        if _dict_gc0_admitted_locked() != 0:
+            entries = load_ptr(source, PYDICTOBJECT_ENTRIES_OFFSET)
+            used: int = load_i64(source, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+            status = 2
+            if load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET) == size:
+                count = _dict_keep_run(entries, used, out)
+                status = 1
+                if count == used and capacity == load_i64(source, PYDICTOBJECT_CAPACITY_OFFSET):
+                    _memcpy(indices, load_ptr(source, PYDICTOBJECT_INDICES_OFFSET), capacity * 8)
+                    whole = 1
+        _dict_read_unlock(source)
+        if status == 1:
+            if whole == 0:
+                _dict_index_entries(indices, capacity, out, count)
+            store_ptr(kept, _KEPT_ENTRIES * 8, out)
+            store_i64(kept, _KEPT_COUNT * 8, count)
+            store_i64(kept, _KEPT_CAPACITY * 8, capacity)
+            store_ptr(kept, _KEPT_INDICES * 8, indices)
+            return 1
+        free(out)
+        free(indices)
+        if status == 0:
+            return 0
+    return 0
+
+
+@c_abi_export("pcc_dict_keep_keys")
+def _dict_keep_keys(source, words, room: int) -> int:
+    """Write the keys of ``source`` with their hashes to ``room`` words, each
+    with an owner of its own: 1, 2 with nothing kept when it has another
+    number of keys by now, or 0 when the keys must be read one by one. One
+    transaction reads them all."""
+    status: int = 0
+    count: int = 0
+    _dict_read_lock(source)
+    if _dict_gc0_admitted_locked() != 0:
+        status = 1 if load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET) == room else 2
+        entries = load_ptr(source, PYDICTOBJECT_ENTRIES_OFFSET)
+        index: int = 0
+        while status == 1 and count < room:
+            entry = ptr_add(entries, index * DICTENTRY_SIZE)
+            key = load_ptr(entry, DICTENTRY_KEY_OFFSET)
+            if ptr_is_null(key) == 0:
+                py_incref(key)
+                store_i64(words, count * 16, load_i64(entry, DICTENTRY_HASH_OFFSET))
+                store_ptr(words, count * 16 + 8, key)
+                count = count + 1
+            index = index + 1
+    _dict_read_unlock(source)
+    return status
+
+
+def _dict_value_words(keys, count: int, value, entries) -> None:
+    """Move the owners of ``count`` kept keys to entries that each have an
+    owner of ``value``."""
+    index: int = 0
+    while index < count:
+        entry = ptr_add(entries, index * DICTENTRY_SIZE)
+        py_incref(value)
+        store_i64(entry, DICTENTRY_HASH_OFFSET, load_i64(keys, index * 16))
+        store_ptr(entry, DICTENTRY_KEY_OFFSET, load_ptr(keys, index * 16 + 8))
+        store_ptr(entry, DICTENTRY_VALUE_OFFSET, value)
+        index = index + 1
+
+
+def _dict_fromkeys_plain(d, source, value) -> int:
+    """Fill the new dict ``d`` for dict.fromkeys(source, value): 1, -1 with an
+    exception, or 0 with nothing changed for a source that must be iterated."""
+    counted = stack_alloc(8)
+    keys = pcc_set_keep_source(source, counted)
+    if ptr_is_null(keys) != 0:
+        return 0
+    count: int = load_i64(counted, 0)
+    capacity: int = 8
+    while count > (capacity * 2) // 3:
+        capacity = capacity * 2
+    entries = malloc(capacity * DICTENTRY_SIZE)
+    if ptr_is_null(entries) != 0:
+        while count > 0:
+            count = count - 1
+            py_decref(load_ptr(keys, count * 16 + 8))
+        free(keys)
+        return 0
+    _dict_value_words(keys, count, value, entries)
+    free(keys)
+    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
+        # The keys are known to be different.
+        indices = malloc(capacity * 8 + 8)
+        if ptr_is_null(indices) == 0:
+            _dict_index_entries(indices, capacity, entries, count)
+            kept = stack_alloc(_KEPT_WORDS * 8)
+            store_ptr(kept, _KEPT_ENTRIES * 8, entries)
+            store_i64(kept, _KEPT_COUNT * 8, count)
+            store_i64(kept, _KEPT_CAPACITY * 8, capacity)
+            store_ptr(kept, _KEPT_INDICES * 8, indices)
+            if _dict_take_tables(d, kept) != 0:
+                return 1
+            free(indices)
+    done: int = _dict_put_words(d, entries, count)
+    _dict_drop_run(entries, 0, count)
+    free(entries)
+    return 1 if done != 0 else -1
+
+
+def _dict_index_entries(indices, capacity: int, entries, count: int) -> None:
+    """Fill the index of ``count`` entries with different keys."""
+    index: int = 0
+    while index < capacity:
+        store_i64(indices, index * 8, -1)
+        index = index + 1
+    index = 0
+    while index < count:
+        hash_value: int = load_i64(entries, index * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET)
+        slot: int = hash_value & (capacity - 1)
+        if load_i64(indices, slot * 8) != -1:
+            slot = _rehash_find_empty_slot(indices, capacity, hash_value)
+        store_i64(indices, slot * 8, index)
+        index = index + 1
+
+
+def _dict_take_tables(d, kept) -> int:
+    """Give ``d`` the kept tables with all their owners when it never had an
+    entry: 1, or 0 with nothing changed."""
+    taken: int = 0
+    indices = load_ptr(kept, _KEPT_INDICES * 8)
+    capacity: int = load_i64(kept, _KEPT_CAPACITY * 8)
+    count: int = load_i64(kept, _KEPT_COUNT * 8)
+    _dict_graph_table_lock(d)
+    old_entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    old_indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+    if load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) == 0 and ptr_is_null(old_indices) == 0:
+        generation: int = load_i64(old_indices, load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) * 8)
+        store_i64(indices, capacity * 8, generation + 1)
+        store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
+        store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, load_ptr(kept, _KEPT_ENTRIES * 8))
+        store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
+        store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, count)
+        store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, count)
+        taken = 1
+    _dict_graph_table_unlock(d)
+    if taken != 0:
+        # No reader has them any more, as in _rehash.
+        free(old_indices)
+        free(old_entries)
+    return taken
+
+
+def _dict_fill_alone(d, source) -> int:
+    """Copy the entries of ``source`` to the first tables of ``d``, which has
+    no entry, for the only thread: 1, or 0 with nothing changed. Nothing runs
+    in between, so there is no lock and there are no words."""
+    if pcc_gc_counts_alone() == 0:
+        return 0
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) != 8 or load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) != 0:
+        return 0
+    if load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET) > 5:
+        return 0
+    entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+    count: int = _dict_keep_run(
+        load_ptr(source, PYDICTOBJECT_ENTRIES_OFFSET), load_i64(source, PYDICTOBJECT_ENTRIES_USED_OFFSET), entries)
+    _dict_index_entries(load_ptr(d, PYDICTOBJECT_INDICES_OFFSET), 8, entries, count)
+    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, count)
+    store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, count)
+    return 1
+
+
+def _dict_release_is_quiet(value) -> int:
+    """Whether the release of a table's owner of ``value`` runs no code of
+    the program: another owner is left, or the value holds no object."""
+    if is_tagged_int(value) != 0:
+        return 1
+    if atomic_load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, "relaxed") > 1:
+        return 1
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    return 1 if tag == PY_TYPE_STR or tag == PY_TYPE_FLOAT or tag == PY_TYPE_INT or tag == PY_TYPE_BYTES else 0
+
+
+def _dict_put_run(d, words, first: int, last: int) -> int:
+    """Move the owners in the entries ``first`` to ``last`` into the tables of
+    ``d``. The entry of a key that ``d`` has keeps the owner of its key, and
+    gets that of the value it replaces.
+
+    Answers the entry it came to: before ``last`` when the tables must grow,
+    when only an ``__eq__`` can tell, or after a replaced value whose release
+    may run code, which must find the dict as this entry left it. One
+    transaction on the tables.
+    """
+    index: int = first
+    insert_slot = stack_alloc(8)
+    graph: int = _dict_set_needs_graph_lock(d)
+    _dict_probe_lock(d, graph)
+    if _dict_gc0_admitted_locked() != 0:
+        entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
+        indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
+        limit: int = (load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) * 2) // 3
+        used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+        place: int = 0
+        quiet: int = 1
+        while index < last and used <= limit and place != -3 and quiet != 0:
+            word = ptr_add(words, index * DICTENTRY_SIZE)
+            key = load_ptr(word, DICTENTRY_KEY_OFFSET)
+            hash_value: int = load_i64(word, DICTENTRY_HASH_OFFSET)
+            place = _dict_probe_fast0(d, key, _KEY_HASHED, hash_value, insert_slot, 0)
+            if place >= 0:
+                field = ptr_add(entries, place * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)
+                old = load_ptr(field, 0)
+                store_ptr(field, 0, load_ptr(word, DICTENTRY_VALUE_OFFSET))
+                store_ptr(word, DICTENTRY_VALUE_OFFSET, old)
+                quiet = _dict_release_is_quiet(old)
+                index = index + 1
+            elif place == -1 and load_i64(insert_slot, 0) >= 0:
+                entry = ptr_add(entries, used * DICTENTRY_SIZE)
+                store_i64(entry, DICTENTRY_HASH_OFFSET, hash_value)
+                store_ptr(entry, DICTENTRY_KEY_OFFSET, key)
+                store_ptr(entry, DICTENTRY_VALUE_OFFSET, load_ptr(word, DICTENTRY_VALUE_OFFSET))
+                store_ptr(word, DICTENTRY_KEY_OFFSET, null())
+                store_ptr(word, DICTENTRY_VALUE_OFFSET, null())
+                store_i64(indices, load_i64(insert_slot, 0) * 8, used)
+                used = used + 1
+                store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, used)
+                store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) + 1)
+                index = index + 1
+            else:
+                place = -3
+    _dict_probe_unlock(d, graph)
+    return index
+
+
+def _dict_put_words(d, words, count: int) -> int:
+    """Store ``count`` kept entries in ``d``: 1, or 0 with an exception. The
+    owners that the words still have are the caller's to drop."""
+    capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+    wanted: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) + count
+    if count > capacity // 3 and wanted > (capacity * 2) // 3:
+        while wanted > (capacity * 2) // 3:
+            capacity = capacity * 2
+        _rehash(d, capacity, count)
+    index: int = 0
+    while index < count:
+        last: int = index + _PUT_ENTRIES
+        if last > count:
+            last = count
+        reached: int = _dict_put_run(d, words, index, last)
+        _dict_drop_run(words, index, reached)
+        if reached < last:
+            _maybe_grow(d)
+            if reached == index:
+                # The tables may have grown by now, or the key has an __eq__.
+                word = ptr_add(words, index * DICTENTRY_SIZE)
+                _dict_rooted_attempts(
+                    d, load_ptr(word, DICTENTRY_KEY_OFFSET), load_ptr(word, DICTENTRY_VALUE_OFFSET),
+                    _DICT_OP_SET, null(), 0, load_i64(word, DICTENTRY_HASH_OFFSET))
+                if py_err_occurred() != 0:
+                    return 0
+                reached = index + 1
+        index = reached
+    # As one insert does: the last ones may have crossed the threshold.
+    _maybe_grow(d)
+    return 1
+
+
+def _dict_drop_run(words, first: int, last: int) -> None:
+    """Release the owners that the kept entries ``first`` to ``last`` have."""
+    index: int = first
+    while index < last:
+        word = ptr_add(words, index * DICTENTRY_SIZE)
+        key = load_ptr(word, DICTENTRY_KEY_OFFSET)
+        value = load_ptr(word, DICTENTRY_VALUE_OFFSET)
+        store_ptr(word, DICTENTRY_KEY_OFFSET, null())
+        store_ptr(word, DICTENTRY_VALUE_OFFSET, null())
+        py_decref(value)
+        py_decref(key)
+        index = index + 1
+
+
+def _dict_update_plain(d, source) -> int:
+    """d.update(source) of two dicts: 1 when it is done, -1 with an
+    exception, 0 with nothing changed."""
+    if ptr_eq(d, source) != 0:
+        return 1
+    if py_err_occurred() != 0 or (atomic_load_i32(d, PYOBJECTHEADER_FLAGS_OFFSET, "acquire") & _DICT_CLASS_NAMESPACE_FLAG) != 0:
+        return 0
+    if _dict_fill_alone(d, source) != 0:
+        return 1
+    kept = stack_alloc(_KEPT_WORDS * 8)
+    if _dict_keep_entries(source, kept) == 0:
+        return 0
+    if _dict_take_tables(d, kept) != 0:
+        return 1
+    free(load_ptr(kept, _KEPT_INDICES * 8))
+    # An __eq__ may drop the caller's owner of the target.
+    py_incref(d)
+    words = load_ptr(kept, _KEPT_ENTRIES * 8)
+    count: int = load_i64(kept, _KEPT_COUNT * 8)
+    done: int = _dict_put_words(d, words, count)
+    _dict_drop_run(words, 0, count)
+    free(words)
+    py_decref(d)
+    return 1 if done != 0 else -1
+
+
 def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only: int) -> int:
+    if _ptr_is_dict(load_ptr(dict_slot, 0)) and _ptr_is_dict(load_ptr(source_slot, 0)):
+        done: int = _dict_update_plain(load_ptr(dict_slot, 0), load_ptr(source_slot, 0))
+        if done != 0:
+            return 0 if done > 0 else -1
     slots = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
     tokens = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)
     handles = stack_alloc(_DICT_SLOT_UPDATE_COUNT * C_POINTER_SIZE)

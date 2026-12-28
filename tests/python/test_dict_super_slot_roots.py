@@ -87,6 +87,10 @@ class DictMemory(Memory):
             "py_obj_getattr": self.getattr, "py_obj_getitem": self.getitem,
             "py_obj_call_slots": self.call_slots,
             "_maybe_grow": lambda _: 0,
+            # Two plain dicts merge in transactions of their own
+            # (test_whole_dict_copies, tests/proof/test_dict_words). This
+            # model runs the path of every other pair.
+            "_dict_update_plain": lambda *_: 0,
             "pcc_platform_abort": lambda: (_ for _ in ()).throw(AssertionError("lease invariant")),
         })
         for filename, prefix, additional in (

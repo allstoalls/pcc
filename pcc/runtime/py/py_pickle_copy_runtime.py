@@ -79,6 +79,7 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
+py_dict_update_object = extern("py_dict_update_object", (c_ptr, c_ptr), c_int64)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
 py_obj_generic_setattr = extern("py_obj_generic_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_void)
@@ -408,23 +409,23 @@ def _copy_deep_tuple(obj, memo):
     return out
 
 
-def _fill_dict(out, source, memo, deep: int) -> int:
-    """Store the entries of dict ``source`` in dict ``out``; -1 on failure."""
+def _fill_dict(out, source, memo) -> int:
+    """Store deep copies of the entries of dict ``source`` in dict ``out``;
+    -1 on failure."""
     i: int = 0
     while i < py_dict_entries_used(source):
         key = py_dict_entry_key_at(source, i)
         if ptr_is_null(key) == 0:
             value = py_dict_entry_value_at(source, i)
-            if deep != 0:
-                old_key = key
-                old_value = value
-                key = _copy_object_deep(old_key, memo)
-                value = null()
-                if ptr_is_null(key) == 0:
-                    value = _copy_object_deep(old_value, memo)
-                py_decref(old_key)
-                if ptr_is_null(old_value) == 0:
-                    py_decref(old_value)
+            old_key = key
+            old_value = value
+            key = _copy_object_deep(old_key, memo)
+            value = null()
+            if ptr_is_null(key) == 0:
+                value = _copy_object_deep(old_value, memo)
+            py_decref(old_key)
+            if ptr_is_null(old_value) == 0:
+                py_decref(old_value)
             if ptr_is_null(key) == 0 and ptr_is_null(value) == 0:
                 py_dict_set(out, key, value)
             else:
@@ -443,7 +444,12 @@ def _copy_dict(obj, memo, deep: int):
     out = py_dict_new()
     if ptr_is_null(out) != 0:
         return null()
-    if (deep != 0 and _memo_set(memo, obj, out) != 0) or _fill_dict(out, obj, memo, deep) != 0:
+    failed: int = 0
+    if deep == 0:
+        failed = py_dict_update_object(out, obj)
+    elif _memo_set(memo, obj, out) != 0 or _fill_dict(out, obj, memo) != 0:
+        failed = 1
+    if failed != 0:
         py_decref(out)
         return null()
     return out
@@ -970,7 +976,9 @@ def _copy_held_items(obj, out, memo, deep: int) -> int:
         return 0
     if py_class_keeps_builtin_items(_instance_class(obj), pairs) != 0:
         if pairs != 0:
-            return _fill_dict(py_dict_payload(out), source, memo, deep)
+            if deep == 0:
+                return py_dict_update_object(py_dict_payload(out), source)
+            return _fill_dict(py_dict_payload(out), source, memo)
         return _fill_list(py_list_payload(out), source, memo, deep)
     if pairs == 0:
         return _add_items(out, obj, memo, deep, 0)

@@ -15,7 +15,7 @@ from pcc.backend.self_backend_x86_64_linux import _aggregate_returned_indirect
 def test_dynamic_protocol_dispatch_uses_existing_slot_transaction(annotation, expression):
     source = 'def probe(source' + annotation + '):\n    return ' + expression + '\n'
     body = _function(_emit(source))
-    assert 'dict.constructor.protocol.status' in body
+    assert 'dict.constructor.update.status' in body
     assert 'dict() argument is not iterable' not in body
     assert 'dict.constructor.notiterable' not in body
     calls = re.findall(r'call i64[^\n]*@py_dict_update_slots\(ptr (%[\w.]+), ptr (%[\w.]+)\)', body)
@@ -23,7 +23,7 @@ def test_dynamic_protocol_dispatch_uses_existing_slot_transaction(annotation, ex
     aliases = dict(re.findall(r'(%[\w.]+) = bitcast ptr (%[\w.]+) to ptr', body))
     assert 'dict.constructor.result.operand' in aliases.get(calls[0][0], calls[0][0])
     assert 'dict.constructor.source.operand' in aliases.get(calls[0][1], calls[0][1])
-    assert '@py_dict_keys(' in body and '@py_dict_set_slots(' in body
+    assert '@py_dict_keys(' not in body and ('@py_dict_set_slots(' in body) == ('extra' in expression)
     assert not re.search(r'call void @py_dict_update\(', body)
     codegen, text = emit_roots(source)
     prepared = prepare_module_for_target(text, aggregate_returned_indirect=_aggregate_returned_indirect)

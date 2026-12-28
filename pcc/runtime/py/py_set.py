@@ -34,6 +34,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYLISTOBJECT_CAPACITY_OFFSET,
+    PY_TYPE_DICT,
     PY_TYPE_LIST,
     PY_TYPE_SET,
     PY_TYPE_STR,
@@ -138,6 +139,7 @@ py_list_append       = extern("py_list_append",       (c_ptr, c_ptr),           
 py_list_get          = extern("py_list_get",          (c_ptr, c_int64),             c_ptr)
 py_list_len          = extern("py_list_len",          (c_ptr,),                     c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+pcc_dict_keep_keys = extern("pcc_dict_keep_keys", (c_ptr, c_ptr, c_int64), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_copy_lease_prepare_locked = extern(
@@ -1840,6 +1842,8 @@ def _set_hold_binary_operands(slots, tokens, borrowed) -> int:
 #
 # One transaction walks at most this many slots or words.
 _KEEP_SLOTS = 2048
+# How often a source that changes its length is read again.
+_KEEP_ATTEMPTS = 64
 
 
 def _set_keep_run(entries, first: int, last: int, looked, looked_capacity: int, wanted: int, words, room: int, kept) -> int:
@@ -2092,40 +2096,65 @@ def _set_binary_plain(a, b, operation: int):
     return _set_of_words(words, load_i64(kept, 0), 1 if operation != 0 else 0)
 
 
-def _set_keep_source(source, count):
-    """The keys of a set, or of a list or tuple of small ints and strs, in
-    new words, or NULL for any other source. ``count`` gets how many."""
-    if is_tagged_int(source) != 0:
-        return null()
-    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    room: int = 0
+def _set_source_length(source, tag: int) -> int:
+    """How many keys a source of _set_keep_source has now, or -1."""
     if tag == PY_TYPE_SET:
-        room = py_set_len(source)
-    elif tag == PY_TYPE_LIST:
-        room = atomic_load_i64(source, PYLISTOBJECT_LENGTH_OFFSET, "relaxed")
-    elif tag == PY_TYPE_TUPLE:
-        room = load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
-    else:
-        return null()
-    words = malloc(room * 16 + 16)
-    if ptr_is_null(words) != 0:
-        return null()
-    store_i64(count, 0, 0)
+        return py_set_len(source)
+    if tag == PY_TYPE_DICT:
+        return py_dict_len(source)
+    if tag == PY_TYPE_LIST:
+        return atomic_load_i64(source, PYLISTOBJECT_LENGTH_OFFSET, "relaxed")
+    if tag == PY_TYPE_TUPLE:
+        return load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
+    return -1
+
+
+def _set_keep_room(source, tag: int, words, room: int, count) -> int:
+    """Keep the ``room`` keys of a source: 1, 2 when it has another number of
+    keys by now, or 0 when it must be read another way."""
     status: int = 1
     if tag == PY_TYPE_SET:
         seen = stack_alloc(32)
         store_ptr(seen, 0, null())
         status = _set_keep_keys(source, source, 2, seen, words, room, count)
+        if status == 3:
+            status = 2
+    elif tag == PY_TYPE_DICT:
+        status = pcc_dict_keep_keys(source, words, room)
+        store_i64(count, 0, room if status == 1 else 0)
     else:
         items: int = _set_keep_items(source, words, room)
         if items < 0:
             status = 0
             items = -1 - items
         store_i64(count, 0, items)
-    if status != 1:
-        _set_drop_words(words, load_i64(count, 0))
+    return status
+
+
+@c_abi_export("pcc_set_keep_source")
+def _set_keep_source(source, count):
+    """The keys of a set or dict, or of a list or tuple of small ints and
+    strs, in new words, or NULL for any other source. ``count`` gets how
+    many. The words of a set or dict have the hashes that it keeps."""
+    if is_tagged_int(source) != 0:
         return null()
-    return words
+    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    status: int = 2
+    attempt: int = 0
+    while status == 2 and attempt < _KEEP_ATTEMPTS:
+        attempt = attempt + 1
+        room: int = _set_source_length(source, tag)
+        if room < 0:
+            return null()
+        words = malloc(room * 16 + 16)
+        if ptr_is_null(words) != 0:
+            return null()
+        store_i64(count, 0, 0)
+        status = _set_keep_room(source, tag, words, room, count)
+        if status == 1:
+            return words
+        _set_drop_words(words, load_i64(count, 0))
+    return null()
 
 
 def _set_of_plain(source):
@@ -2135,7 +2164,8 @@ def _set_of_plain(source):
     words = _set_keep_source(source, count)
     if ptr_is_null(words) != 0:
         return null()
-    return _set_of_words(words, load_i64(count, 0), 1 if _ptr_is_set(source) else 0)
+    differ: int = 1 if _ptr_is_set(source) or load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT else 0
+    return _set_of_words(words, load_i64(count, 0), differ)
 
 
 @c_abi_export("py_set_from_static_items")

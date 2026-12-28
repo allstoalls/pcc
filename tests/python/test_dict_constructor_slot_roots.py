@@ -41,9 +41,10 @@ def test_dict_producer_contexts_publish_immediately(expression, site):
     runtime = 'py_dict_fromkeys' if '.fromkeys' in expression else 'py_dict_new'
     _assert_immediate_publication(function, runtime)
     if 'source' in expression and '.fromkeys' not in expression:
+        # One runtime call copies the source into the published dict.
+        assert re.search(r'call i64[^\n]*@py_dict_update_slots\(', function)
         for helper in ('py_dict_keys', 'py_list_get', 'py_dict_get'):
-            _assert_immediate_publication(function, helper)
-        assert '@py_dict_set_slots(' in function
+            assert '@' + helper + '(' not in function
     if site in ('argument', 'default', 'later-error'):
         assert 'dict.constructor.result.operand' not in function
         assert 'dict.fromkeys.result.operand' not in function
@@ -73,7 +74,7 @@ def test_copy_roots_operands_and_publishes_before_checks(monkeypatch):
     original = L1CodeGen._slot_call_runtime_call
     observed = []
     def runtime_call(self, name, roots, **kwargs):
-        if name in ('py_dict_new', 'py_dict_keys', 'py_list_get', 'py_dict_get'):
+        if name == 'py_dict_new':
             for root in roots:
                 self._slot_call_root_record(root)
             output = kwargs.get('result_slot')
@@ -83,11 +84,11 @@ def test_copy_roots_operands_and_publishes_before_checks(monkeypatch):
         return original(self, name, roots, **kwargs)
     monkeypatch.setattr(L1CodeGen, '_slot_call_runtime_call', runtime_call)
     text = _emit('def probe(source):\n    return dict(source)\n')
-    assert observed == ['py_dict_new', 'py_dict_keys', 'py_list_get', 'py_dict_get']
+    assert observed == ['py_dict_new']
     function = _function(text)
-    assert 'dict.copy.notmapping' in function
-    assert re.search(r'call i64[^\n]*@py_dict_set_slots\(', function)
-    assert not re.search(r'call void[^\n]*@py_dict_set\(', function)
+    update = re.search(r'call i64[^\n]*@py_dict_update_slots\(', function)
+    assert update and function.index('@py_dict_new(') < update.start()
+    assert not re.search(r'@py_dict_set(_slots)?\(', function)
 
 
 class _Root:

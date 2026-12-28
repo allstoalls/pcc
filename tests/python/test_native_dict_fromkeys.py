@@ -93,7 +93,7 @@ def test_dict_fromkeys_mirrors_reject_iterator_errors_before_returning_dict():
 
     py_body = py_source.split("def py_dict_fromkeys", 1)[1].split(
         "def py_dict_take", 1
-    )[0]
+    )[0].split("it = py_obj_iter(iterable)", 1)[1]
 
     for body in (py_body,):
         assert "py_runtime_error_if_unset" in body

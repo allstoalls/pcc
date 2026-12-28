@@ -619,11 +619,6 @@ class DictLoweringMixin:
         # separate iterable/unpack lowering owns forms outside this helper.
         if len(expr.args) > 1 or self._has_unpacked_operands(expr.args, expr.kwargs):
             return None
-        # A source that is not statically a dict or dynamic -- a list or
-        # tuple of pairs, an instance with keys(), any iterable -- goes
-        # through the owned update transaction, which resolves the mapping
-        # protocol or iterates pairs as dict(x) does.
-        protocol_source = bool(expr.args) and not isinstance(expr.args[0].ty, (DictType, DynType))
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -657,7 +652,10 @@ class DictLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call("py_dict_new", (), result_slot=output, span=expr.span)
-            if source is not None and protocol_source:
+            if source is not None:
+                # One transaction copies a dict. Any other source - a mapping
+                # with keys(), an iterable of pairs - is resolved by the same
+                # runtime call, as dict(x) does.
                 status = self.builder.call(
                     self.runtime["py_dict_update_slots"],
                     [self._as_gc_ptr(output), self._as_gc_ptr(source)],
@@ -665,75 +663,6 @@ class DictLoweringMixin:
                 )
                 self._slot_call_check_status(status, "dictionary protocol insertion", expr.span)
                 self._emit_post_call_err_check(expr.span)
-            elif source is not None:
-                keys = self._new_slot_call_root("dict.copy.keys")
-                roots.append(keys)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call("py_dict_keys", (source,), result_slot=keys, span=expr.span)
-                fn = self.current_function
-                end_bb = fn.append_basic_block(name=self._fresh("dict.copy.end"))
-                if isinstance(expr.args[0].ty, (DictType, DynType)):
-                    # Only an exact dict has the native key list. Any other
-                    # source returns NULL without setting exception TLS.
-                    current_keys = self.builder.load(keys, name=self._fresh("dict.copy.keys.current"))
-                    missing = self.builder.icmp_unsigned("==", current_keys, ir.Constant(_CSTR, None))
-                    bad_bb = fn.append_basic_block(self._fresh("dict.copy.notmapping"))
-                    ready_bb = fn.append_basic_block(self._fresh("dict.copy.keys.ok"))
-                    self.builder.cbranch(missing, bad_bb, ready_bb)
-                    self.builder.position_at_end(bad_bb)
-                    # A dynamic source can implement the mapping protocol or
-                    # yield pairs without being an exact list/tuple. Let the
-                    # owned update transaction resolve keys()/__getitem__ or
-                    # iteration, retaining its roots and exception semantics.
-                    status = self.builder.call(
-                        self.runtime["py_dict_update_slots"],
-                        [self._as_gc_ptr(output), self._as_gc_ptr(source)],
-                        name=self._fresh("dict.constructor.protocol.status"),
-                    )
-                    self._slot_call_check_status(status, "dictionary protocol insertion", expr.span)
-                    self._emit_post_call_err_check(expr.span)
-                    self.builder.branch(end_bb)
-                    self.builder.position_at_end(ready_bb)
-                count = self._slot_call_runtime_call("py_obj_len", (keys,), span=expr.span)
-                index = self._alloca_in_entry(_I64, name="dict.copy.idx.addr")
-                self.builder.store(ir.Constant(_I64, 0), index)
-                cond_bb = fn.append_basic_block(self._fresh("dict.copy.cond"))
-                body_bb = fn.append_basic_block(self._fresh("dict.copy.body"))
-                self.builder.branch(cond_bb)
-                self.builder.position_at_end(cond_bb)
-                current = self.builder.load(index, name=self._fresh("dict.copy.index"))
-                self.builder.cbranch(self.builder.icmp_signed("<", current, count), body_bb, end_bb)
-                self.builder.position_at_end(body_bb)
-                key = self._new_slot_call_root("dict.copy.key")
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (key,), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_list_get", (keys,), result_slot=key, suffix_args=(current,), span=expr.span,
-                )
-                value = self._new_slot_call_root("dict.copy.value")
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (key, value), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._slot_call_runtime_call(
-                    "py_dict_get", (source, key), result_slot=value, span=expr.span,
-                )
-                status = self.builder.call(
-                    self.runtime["py_dict_set_slots"],
-                    [self._as_gc_ptr(output), self._as_gc_ptr(key), self._as_gc_ptr(value)],
-                    name=self._fresh("dict.copy.set.status"),
-                )
-                self._slot_call_check_status(status, "dictionary copy insertion", expr.span)
-                self._emit_post_call_err_check(expr.span)
-                self._release_slot_call_roots((key, value))
-                self.builder.store(self.builder.add(current, ir.Constant(_I64, 1)), index)
-                self.builder.branch(cond_bb)
-                self.builder.position_at_end(end_bb)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                self._release_slot_call_roots((keys,))
-                roots.pop()
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
             for key, value in operands:
                 status = self.builder.call(
                     self.runtime["py_dict_set_slots"],
