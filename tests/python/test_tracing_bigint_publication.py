@@ -43,9 +43,11 @@ class BigintMemory:
             pcc_gc_pointer_register=self.register,
             pcc_gc_config_ensure=self.configure,
             c_abi_export=lambda name: lambda fn: fn,
+            ptr_add=lambda obj, offset: obj + offset,
+            memset=self.fill,
         )
         names = {
-            "py_bigint_alloc", "py_bigint_from_i64", "py_bigint_to_pyobject",
+            "py_bigint_alloc", "py_bigint_room", "py_bigint_from_i64", "py_bigint_to_pyobject",
             "py_int_new_heap", "_publish_heap_bigint", "_bigint_fits_tagged",
             "_bigint_tagged_fit_value", "_bigint_write_i64", "_load_u32", "_store_u32",
         }
@@ -58,6 +60,10 @@ class BigintMemory:
 
     def store(self, obj, offset, value):
         self.memory[obj + offset] = value
+
+    def fill(self, obj, value, size):
+        for offset in range(0, size, 4):
+            self.store(obj, offset, value)
 
     def scratch(self, size):
         obj = self.next_address

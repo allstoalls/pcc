@@ -129,15 +129,15 @@ def test_exact_int_loop_protocol_ratchet(tmp_path):
     assert cyclic, "the tagged-loop CFG must contain its actual backedge"
     for name, block in blocks.items():
         for line in block.splitlines():
-            if "@pcc_gc_store_root(" not in line:
+            if not re.search(r"@pcc_gc_(store_root|clear_root|clear_owned_root)\(", line):
                 continue
             assert name not in cyclic, block
-            assert re.search(r"@pcc_gc_store_root\([^\n]*, ptr null\)", line), line
+            assert "@pcc_gc_store_root(" not in line or re.search(r"@pcc_gc_store_root\([^\n]*, ptr null\)", line), line
             leave = block.find("@pcc_gc_frame_leave")
             assert leave < 0 or block.index(line) < leave, block
     error = blocks.get("err.exit", "")
     finish = blocks.get("err.finish", "")
-    assert "@pcc_gc_store_root(" in error and "br label %err.finish" in error
+    assert "@pcc_gc_clear_owned_root(" in error and "br label %err.finish" in error
     assert "@pcc_gc_frame_leave" not in error
     assert "@pcc_gc_frame_leave" in finish
     assert counts["pcc_gc_store_root_take"] <= 4, counts

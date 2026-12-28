@@ -4,10 +4,11 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_int64, c_ptr
 from pcc.runtime.py.py_abi_constants import PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET
-from pcc.unsafe import load_i32, load_i64, logical_shift_right_i64, ptr_is_null, store_i32, store_i64
+from pcc.unsafe import load_i32, load_i64, logical_shift_right_i64, memcpy, ptr_add, ptr_is_null, store_i32, store_i64
 
 
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+py_bigint_room = extern("py_bigint_room", (c_int64,), c_ptr)
 
 
 _LIMB_MASK = 4294967295
@@ -33,14 +34,11 @@ def _normalize(b) -> None:
 
 def _bigint_copy(a):
     ndigits: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    r = py_bigint_alloc(ndigits)
+    r = py_bigint_room(ndigits)
     if ptr_is_null(r):
         return r
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, load_i32(a, PYINTOBJECT_SIGN_OFFSET))
-    i: int = 0
-    while i < ndigits:
-        store_i32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, load_i32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4))
-        i = i + 1
+    memcpy(ptr_add(r, PYINTOBJECT_DIGITS_OFFSET), ptr_add(a, PYINTOBJECT_DIGITS_OFFSET), ndigits * 4)
     return r
 
 
@@ -68,7 +66,7 @@ def _abs_add(a, b, sign_if_nonzero: int):
     lb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
     if la < lb:
         return _abs_add(b, a, sign_if_nonzero)
-    r = py_bigint_alloc(la + 1)
+    r = py_bigint_room(la + 1)
     if ptr_is_null(r):
         return r
     carry: int = 0
@@ -107,7 +105,7 @@ def _abs_sub(a, b, sign_if_nonzero: int):
     """|a| - |b| for |a| >= |b|."""
     la: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
     lb: int = load_i32(b, PYINTOBJECT_NDIGITS_OFFSET)
-    r = py_bigint_alloc(la)
+    r = py_bigint_room(la)
     if ptr_is_null(r):
         return r
     borrow: int = 0

@@ -8,15 +8,21 @@ from pcc.unsafe import (
     cstr,
     free,
     load_i32,
+    load_i64,
     logical_shift_left_i64,
     logical_shift_right_i64,
+    memcpy,
+    memset,
     null,
+    ptr_add,
     ptr_is_null,
     store_i32,
+    store_i64,
 )
 
 
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
+py_bigint_room = extern("py_bigint_room", (c_int64,), c_ptr)
 py_bigint_from_i64 = extern("py_bigint_from_i64", (c_int64,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -46,14 +52,11 @@ def _normalize(b) -> None:
 
 def _bigint_copy(a):
     ndigits: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    r = py_bigint_alloc(ndigits)
+    r = py_bigint_room(ndigits)
     if ptr_is_null(r):
         return r
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, load_i32(a, PYINTOBJECT_SIGN_OFFSET))
-    i: int = 0
-    while i < ndigits:
-        store_i32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, load_i32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4))
-        i = i + 1
+    memcpy(ptr_add(r, PYINTOBJECT_DIGITS_OFFSET), ptr_add(a, PYINTOBJECT_DIGITS_OFFSET), ndigits * 4)
     return r
 
 
@@ -61,18 +64,25 @@ def _shl_digits_and_bits(a, ndigits_shift: int, bit_shift: int):
     if load_i32(a, PYINTOBJECT_SIGN_OFFSET) == 0:
         return py_bigint_alloc(0)
     src_len: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    r = py_bigint_alloc(src_len + ndigits_shift + 1)
+    r = py_bigint_room(src_len + ndigits_shift + 1)
     if ptr_is_null(r):
         return r
+    memset(ptr_add(r, PYINTOBJECT_DIGITS_OFFSET), 0, ndigits_shift * 4)
+    # ``bit_shift`` is from 1 to 31: a word gives that many bits to the next.
+    into = ptr_add(r, ndigits_shift * 4)
     carry: int = 0
     offset: int = PYINTOBJECT_DIGITS_OFFSET
     end: int = PYINTOBJECT_DIGITS_OFFSET + src_len * 4
-    while offset < end:
-        cur: int = logical_shift_left_i64(load_i32(a, offset) & 4294967295, bit_shift) | carry
-        store_i32(r, offset + ndigits_shift * 4, cur)
-        carry = cur >> 32
-        offset = offset + 4
-    _store_u32(r, PYINTOBJECT_DIGITS_OFFSET + (src_len + ndigits_shift) * 4, carry)
+    while offset + 4 < end:
+        word: int = load_i64(a, offset)
+        store_i64(into, offset, logical_shift_left_i64(word, bit_shift) | carry)
+        carry = logical_shift_right_i64(word, 64 - bit_shift)
+        offset = offset + 8
+    if offset < end:
+        carry = logical_shift_left_i64(load_i32(a, offset) & 4294967295, bit_shift) | carry
+        store_i64(into, offset, carry)
+    else:
+        store_i32(into, offset, carry)
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, load_i32(a, PYINTOBJECT_SIGN_OFFSET))
     _normalize(r)
     return r
@@ -99,10 +109,7 @@ def py_bigint_shl(a, bits: int):
         r = py_bigint_alloc(src_len + nd)
         if ptr_is_null(r):
             return r
-        i: int = 0
-        while i < src_len:
-            store_i32(r, PYINTOBJECT_DIGITS_OFFSET + (i + nd) * 4, load_i32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4))
-            i = i + 1
+        memcpy(ptr_add(r, PYINTOBJECT_DIGITS_OFFSET + nd * 4), ptr_add(a, PYINTOBJECT_DIGITS_OFFSET), src_len * 4)
         store_i32(r, PYINTOBJECT_SIGN_OFFSET, load_i32(a, PYINTOBJECT_SIGN_OFFSET))
         _normalize(r)
         return r
@@ -123,18 +130,23 @@ def py_bigint_shr(a, bits: int):
         return py_bigint_alloc(0)
 
     new_len: int = src_len - nd
-    mag = py_bigint_alloc(new_len)
+    mag = py_bigint_room(new_len)
     if ptr_is_null(mag):
         return mag
 
-    # From the top down, so that each limb is loaded once.
-    high: int = 0
-    offset: int = PYINTOBJECT_DIGITS_OFFSET + (new_len - 1) * 4
-    while offset >= PYINTOBJECT_DIGITS_OFFSET:
-        cur: int = logical_shift_left_i64(high, 32) | (load_i32(a, offset + nd * 4) & 4294967295)
-        store_i32(mag, offset, logical_shift_right_i64(cur, nb) & 4294967295)
-        high = cur & 4294967295
-        offset = offset - 4
+    whole = ptr_add(a, nd * 4)
+    offset: int = PYINTOBJECT_DIGITS_OFFSET
+    end: int = PYINTOBJECT_DIGITS_OFFSET + new_len * 4
+    while offset + 8 < end:
+        # The low bits of the limb above go into the top of the word. For no
+        # bits at all, the limb goes out at the top in two shifts.
+        above: int = logical_shift_left_i64(load_i32(whole, offset + 8), 63 - nb)
+        store_i64(mag, offset, logical_shift_right_i64(load_i64(whole, offset), nb) | logical_shift_left_i64(above, 1))
+        offset = offset + 8
+    if offset + 4 < end:
+        store_i64(mag, offset, logical_shift_right_i64(load_i64(whole, offset), nb))
+    else:
+        store_i32(mag, offset, logical_shift_right_i64(load_i32(whole, offset) & 4294967295, nb))
     i: int = 0
     store_i32(mag, PYINTOBJECT_SIGN_OFFSET, 1)
     _normalize(mag)

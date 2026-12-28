@@ -69,7 +69,7 @@ class _IntTextModel:
             "null": lambda: None, "ptr_is_null": lambda value: value is None,
             "malloc": self.allocate, "free": self.free, "stack_alloc": _Pointer,
             "cstr": lambda value: _Pointer(owner=bytearray(value.encode() + b"\0")),
-            "strlen": self.strlen, "ptr_add": self.add,
+            "strlen": self.strlen, "ptr_add": self.add, "memset": self.fill,
             "load_i8": self.byte, "store_i8": self.set_byte,
             "load_i32": lambda p, o: self.integer(p, o, "i"),
             "store_i32": lambda p, o, v: self.set_integer(p, o, v, "i"),
@@ -118,7 +118,7 @@ class _IntTextModel:
         # object and invokes the core conversion/publication entry. Load those
         # production bodies as well; only the allocation and publication
         # primitives are modeled.
-        core_names = {"py_bigint_alloc", "py_bigint_to_pyobject", "_publish_heap_bigint",
+        core_names = {"py_bigint_alloc", "py_bigint_room", "py_bigint_to_pyobject", "_publish_heap_bigint",
                       "_bigint_fits_tagged", "_bigint_tagged_fit_value", "_load_u32"}
         core = ast.parse(INT_CORE.read_text(), filename=str(INT_CORE))
         bodies = [node for node in core.body if isinstance(node, ast.FunctionDef)
@@ -143,6 +143,11 @@ class _IntTextModel:
         result = _Pointer(owner=bytearray(b"\xa5" * size))
         self.bigints[id(result.owner)] = [result, "private"]
         return result
+
+    def fill(self, pointer, value, size):
+        start = pointer.offset
+        assert 0 <= start and start + size <= len(pointer.owner)
+        pointer.owner[start:start + size] = bytes([value]) * size
 
     def bigint_value(self, value):
         pointer, state = self.bigints[id(value.owner)]

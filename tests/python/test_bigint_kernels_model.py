@@ -214,6 +214,20 @@ def test_binary_kernels(runtime, name, operation):
         assert _binary(runtime, name, x, y) == operation(x, y), (x, y)
 
 
+def test_length_and_set_bits(runtime):
+    tagged = [value for bit in range(62) for value in (1 << bit, (1 << bit) - 1, -(1 << bit))]
+    for x in tagged + [random.Random(8).getrandbits(61) >> shift for shift in range(60)]:
+        o = _signed(x << 1 | 1)
+        assert runtime.call.py_int_bit_length(o) == x.bit_length(), x
+        assert runtime.call.py_int_bit_count(o) == x.bit_count(), x
+    for x, y in _pairs("bits", 600):
+        for value in (x, y):
+            a = _put(runtime, value)
+            assert runtime.call.py_int_bit_length(a) == value.bit_length(), value
+            assert runtime.call.py_int_bit_count(a) == value.bit_count(), value
+            runtime.memory.free(a)
+
+
 def test_a_square_of_one_operand(runtime):
     for x, _ in _pairs("square", 600):
         a = _put(runtime, x)

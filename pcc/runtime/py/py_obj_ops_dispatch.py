@@ -1867,8 +1867,8 @@ def _bitwise_unsupported(op: int) -> int:
 
 
 def _py_obj_bitwise_dispatch(a, b, op: int):
-    if is_tagged_int(a) != 0 and is_tagged_int(b) != 0:
-        # Two small ints own nothing and run no code of the program.
+    if ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and _type_of(a) == PY_TYPE_INT and _type_of(b) == PY_TYPE_INT:
+        # Two ints run no code of the program, and the caller keeps them.
         if op == 0:
             return py_int_and(a, b)
         if op == 1:

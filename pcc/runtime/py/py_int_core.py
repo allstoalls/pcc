@@ -25,6 +25,10 @@ from pcc.unsafe import (
     is_tagged_int,
     load_f64,
     load_i32,
+    load_i64,
+    logical_shift_right_i64,
+    memcpy,
+    memset,
     null,
     ptr_add,
     ptr_eq,
@@ -67,14 +71,11 @@ def _store_u32(obj, offset: int, value: int) -> None:
 
 def _bigint_copy(a):
     ndigits: int = load_i32(a, PYINTOBJECT_NDIGITS_OFFSET)
-    r = py_bigint_alloc(ndigits)
+    r = py_bigint_room(ndigits)
     if ptr_is_null(r):
         return r
     store_i32(r, PYINTOBJECT_SIGN_OFFSET, load_i32(a, PYINTOBJECT_SIGN_OFFSET))
-    i: int = 0
-    while i < ndigits:
-        store_i32(r, PYINTOBJECT_DIGITS_OFFSET + i * 4, load_i32(a, PYINTOBJECT_DIGITS_OFFSET + i * 4))
-        i = i + 1
+    memcpy(ptr_add(r, PYINTOBJECT_DIGITS_OFFSET), ptr_add(a, PYINTOBJECT_DIGITS_OFFSET), ndigits * 4)
     return r
 
 
@@ -126,6 +127,43 @@ def _bigint_tagged_fit_value(b) -> int:
     return 0 - (high * 4294967296 + low)
 
 
+def _word_bit_length(value: int) -> int:
+    """The bits of a word that is not negative. Half of the bits that may be
+    needed are asked about in each step (pcc/proof/word_bits.py)."""
+    bits: int = 0
+    if value >= 4294967296:
+        value = value >> 32
+        bits = 32
+    if value >= 65536:
+        value = value >> 16
+        bits = bits + 16
+    if value >= 256:
+        value = value >> 8
+        bits = bits + 8
+    if value >= 16:
+        value = value >> 4
+        bits = bits + 4
+    if value >= 4:
+        value = value >> 2
+        bits = bits + 2
+    if value >= 2:
+        value = value >> 1
+        bits = bits + 1
+    return bits + value
+
+
+def _word_bit_count(value: int) -> int:
+    """The set bits of a word. Each step adds neighbours: of single bits, of
+    the counts of pairs, and so on (pcc/proof/word_bits.py)."""
+    value = (value & 6148914691236517205) + (logical_shift_right_i64(value, 1) & 6148914691236517205)
+    value = (value & 3689348814741910323) + (logical_shift_right_i64(value, 2) & 3689348814741910323)
+    value = (value & 1085102592571150095) + (logical_shift_right_i64(value, 4) & 1085102592571150095)
+    value = value + (value >> 8)
+    value = value + (value >> 16)
+    value = value + (value >> 32)
+    return value & 127
+
+
 @c_abi_export("py_int_bit_length")
 def py_int_bit_length(n) -> int:
     # int.bit_length(): bits to represent abs(value), 0 for 0. Exact for bignums:
@@ -137,11 +175,7 @@ def py_int_bit_length(n) -> int:
         a: int = untag_int(n)
         if a < 0:
             a = 0 - a
-        bits: int = 0
-        while a > 0:
-            bits = bits + 1
-            a = a >> 1
-        return bits
+        return _word_bit_length(a)
     tag: int = load_i32(n, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_BOOL:
         return 1 if ptr_eq(n, global_load_ptr("py_True")) != 0 else 0
@@ -154,11 +188,7 @@ def py_int_bit_length(n) -> int:
         if ndigits <= 0:
             return 0
         top: int = _load_u32(n, PYINTOBJECT_DIGITS_OFFSET + (ndigits - 1) * 4)
-        top_bits: int = 0
-        while top > 0:
-            top_bits = top_bits + 1
-            top = top >> 1
-        return (ndigits - 1) * 32 + top_bits
+        return (ndigits - 1) * 32 + _word_bit_length(top)
     return 0
 
 
@@ -175,11 +205,7 @@ def py_int_bit_count(n) -> int:
         a: int = untag_int(n)
         if a < 0:
             a = 0 - a
-        bits: int = 0
-        while a > 0:
-            bits = bits + (a & 1)
-            a = a >> 1
-        return bits
+        return _word_bit_count(a)
     tag: int = load_i32(n, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_BOOL:
         return 1 if ptr_eq(n, global_load_ptr("py_True")) != 0 else 0
@@ -190,13 +216,13 @@ def py_int_bit_count(n) -> int:
     if tag == PY_TYPE_INT:                            # PY_TYPE_INT bignum
         ndigits: int = load_i32(n, PYINTOBJECT_NDIGITS_OFFSET)
         total: int = 0
-        i: int = 0
-        while i < ndigits:
-            d: int = _load_u32(n, PYINTOBJECT_DIGITS_OFFSET + i * 4)
-            while d > 0:
-                total = total + (d & 1)
-                d = d >> 1
-            i = i + 1
+        offset: int = PYINTOBJECT_DIGITS_OFFSET
+        end: int = PYINTOBJECT_DIGITS_OFFSET + ndigits * 4
+        while offset + 4 < end:
+            total = total + _word_bit_count(load_i64(n, offset))
+            offset = offset + 8
+        if offset < end:
+            total = total + _word_bit_count(_load_u32(n, offset))
         return total
     return 0
 
@@ -282,8 +308,9 @@ def _bigint_low_bits_nonzero(b, count: int) -> int:
     return 0
 
 
-@c_abi_export("py_bigint_alloc")
-def py_bigint_alloc(ndigits: int):
+@c_abi_export("py_bigint_room")
+def py_bigint_room(ndigits: int):
+    """An int of ``ndigits`` limbs, which the caller has still to write."""
     if ndigits < 0:
         ndigits = 0
     # An object cell, private until _publish_heap_bigint: free() takes it
@@ -297,10 +324,15 @@ def py_bigint_alloc(ndigits: int):
     store_i32(b, PYOBJECTHEADER_FLAGS_OFFSET, 0)
     store_i32(b, PYINTOBJECT_SIGN_OFFSET, 0)
     store_i32(b, PYINTOBJECT_NDIGITS_OFFSET, ndigits)
-    i: int = 0
-    while i < ndigits:
-        store_i32(b, PYINTOBJECT_DIGITS_OFFSET + i * 4, 0)
-        i = i + 1
+    return b
+
+
+@c_abi_export("py_bigint_alloc")
+def py_bigint_alloc(ndigits: int):
+    """An int of ``ndigits`` limbs that are 0."""
+    b = py_bigint_room(ndigits)
+    if ptr_is_null(b) == 0 and ndigits > 0:
+        memset(ptr_add(b, PYINTOBJECT_DIGITS_OFFSET), 0, ndigits * 4)
     return b
 
 

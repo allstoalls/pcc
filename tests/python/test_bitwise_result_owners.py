@@ -255,8 +255,8 @@ def test_union_tuple_members_are_balanced_across_publication_and_disposal(side, 
 @pytest.mark.parametrize('copy_failure,lease_failure,failure', [(1, None, None), (2, None, None), (None, 'result', None), (None, 'input', None), (None, None, 'callback')])
 def test_partial_owners_and_callback_exception_survive_cleanup(copy_failure, lease_failure, failure):
     model = BitwiseMemory(copy_failure=copy_failure, lease_failure=lease_failure, failure=failure)
-    tag = ABI['PY_TYPE_INSTANCE'] if failure == 'callback' else ABI['PY_TYPE_INT']
-    a, b = model.new(tag, 6), model.new(tag, 3)
+    tag = ABI['PY_TYPE_INSTANCE'] if failure == 'callback' else ABI['PY_TYPE_SET']
+    a, b = model.new(tag, {6}), model.new(tag, {3})
     baseline = {identity: obj['refs'] for identity, obj in model.objects.items()}
     result = model.env['_py_obj_bitwise_dispatch'](a, b, 0)
     assert result is None

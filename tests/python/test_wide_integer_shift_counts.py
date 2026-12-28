@@ -39,6 +39,13 @@ class _Heap:
         self.freed = False
 
 
+class _Place:
+    """An address inside an object, in bytes."""
+
+    def __init__(self, owner, offset):
+        self.owner, self.offset = owner, offset
+
+
 class _ShiftMemory:
     def __init__(self, fail_allocation=None):
         self.error = None
@@ -55,12 +62,14 @@ class _ShiftMemory:
             "is_tagged_int": lambda p: type(p) is int,
             "untag_int": lambda p: p,
             "load_i32": self.load, "store_i32": self.store,
+            "load_i64": self.load_word, "store_i64": self.store_word,
+            "memcpy": self.copy, "memset": self.fill,
             "logical_shift_left_i64": lambda n, shift: n << shift,
             "logical_shift_right_i64": lambda n, shift: (n & (1 << 64) - 1) >> shift,
-            "stack_alloc": lambda size: size, "ptr_add": lambda p, offset: p,
+            "stack_alloc": lambda size: size, "ptr_add": lambda p, offset: _Place(p, offset) if isinstance(p, _Heap) else p,
             "py_int_from_i64": self.obj,
             "py_int_bit_length": lambda p: abs(self.value(p)).bit_length(),
-            "py_bigint_alloc": self.allocate,
+            "py_bigint_alloc": self.allocate, "py_bigint_room": self.allocate,
             "py_bigint_from_i64": lambda n: _Heap(n),
             "py_bigint_view": self.view,
             "py_bigint_to_pyobject": self.wrap,
@@ -103,6 +112,8 @@ class _ShiftMemory:
 
     @staticmethod
     def load(obj, offset):
+        if isinstance(obj, _Place):
+            obj, offset = obj.owner, obj.offset + offset
         assert not obj.freed
         # bool has no integer payload; detecting such a read is important.
         if obj.fields[abi.PYOBJECTHEADER_TYPE_TAG_OFFSET] == abi.PY_TYPE_BOOL:
@@ -112,8 +123,27 @@ class _ShiftMemory:
 
     @staticmethod
     def store(obj, offset, value):
+        if isinstance(obj, _Place):
+            obj, offset = obj.owner, obj.offset + offset
         assert not obj.freed
         obj.fields[offset] = value & 0xffffffff if value >= (1 << 31) else value
+
+    def load_word(self, obj, offset):
+        return self.load(obj, offset + 4) << 32 | self.load(obj, offset) & 0xffffffff
+
+    def store_word(self, obj, offset, value):
+        self.store(obj, offset, value & 0xffffffff)
+        self.store(obj, offset + 4, value >> 32 & 0xffffffff)
+
+    def copy(self, to, source, size):
+        assert size % 4 == 0
+        for offset in range(0, size, 4):
+            self.store(to, offset, self.load(source, offset))
+
+    def fill(self, to, byte, size):
+        assert byte == 0 and size % 4 == 0
+        for offset in range(0, size, 4):
+            self.store(to, offset, 0)
 
     def allocate(self, digits):
         assert 0 <= digits <= 1000, "unbounded shift reached bigint allocation"
@@ -247,7 +277,7 @@ def test_bigint_shift_capacity_guard_does_not_reject_fitting_layout(bits):
         requested.append(digits)
         return None
 
-    memory.shift["py_bigint_alloc"] = refuse_allocation
+    memory.shift["py_bigint_alloc"] = memory.shift["py_bigint_room"] = refuse_allocation
     result = memory.shift["py_bigint_shl"](_Heap(1), bits)
     assert result is None and memory.error is None
     assert requested == [2147483647]
