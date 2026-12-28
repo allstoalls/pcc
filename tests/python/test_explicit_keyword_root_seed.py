@@ -171,6 +171,12 @@ def main():
         capture(**invalid, last=later())
     except TypeError as error:
         print(str(error), events)
+    invalid.update({str(i): i for i in range(10)})
+    events.clear()
+    try:
+        capture(**{}, **invalid, last=later())
+    except TypeError as error:
+        print(str(error), events)
 
 main()
 """

@@ -17,6 +17,7 @@ py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_dict_keys = extern("py_dict_keys", (c_ptr,), c_ptr)
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
@@ -547,8 +548,11 @@ def py_call_merge_kwargs_for_call(base_kwargs, star_kwargs, callable_obj):
     # The first exact dict has no preceding keywords to collide with.
     # Copy its entries and cached hashes as one snapshot. Keep non-string
     # keys until binding, after the remaining operands have been evaluated.
-    if _is_none(base_kwargs) and _type_of(star_kwargs) == PY_TYPE_DICT:
-        return _dict_clone(star_kwargs)
+    if _type_of(star_kwargs) == PY_TYPE_DICT:
+        # A rooted caller may already have an empty accumulator, including
+        # after an earlier **{} that contributed no arguments.
+        if _is_none(base_kwargs) or (_type_of(base_kwargs) == PY_TYPE_DICT and py_dict_len(base_kwargs) == 0):
+            return _dict_clone(star_kwargs)
     out = _dict_clone(base_kwargs)
     if ptr_is_null(out):
         return null()
