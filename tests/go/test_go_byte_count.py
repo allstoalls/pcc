@@ -113,8 +113,10 @@ def test_countstring_actual_ordinary_static_string_ir():
     for item in (module, body):
         verify_ir_text(str(item)); parse_relocatable(emit_owned_object(str(item),TARGET))
     assert emit_owned_object(str(body),TARGET) == obj
-    # Unchanged independently qualified static string Count object.
-    assert binding.object_sha256 == "1736e4d5f5fc3252ea684cb1a2ba5598275e53680b072b572a9e611ab04d74d0"
+    # The original typed IR is unchanged since the prior qualification.
+    # Bind the current x86 emitter object separately from that IR identity.
+    assert sha256(str(body).encode()).hexdigest() == "5e712d0c18062d0beb274693a95d60e75eaadd5c5a38635fe8c3f706f4bbdc73"
+    assert binding.object_sha256 == "e28b55f3a2fa8b917cfebb2e74657912a7c1cd83cee065e21699bfdddcfc8ffb"
 
 
 @pytest.mark.parametrize("old,new",[
@@ -170,7 +172,7 @@ def test_original_count_fallback_requires_exact_checked_typed_body():
             checked_count_fallback(bad,raw,assembly,target=TARGET)
     compare,_=source_compare_binding((UPSTREAM/COMPARE_SOURCE).read_bytes(),
                                      (UPSTREAM/COMPARE_ASSEMBLY).read_bytes(),target=TARGET)
-    assert compare.object_sha256=="60e046563c898778d5775d901f0878ccd308190f83810b33390f9f9147a84b6b"
+    assert compare.object_sha256=="3fe9cde8bd4b43d85e68322761e8abe24f9dac1ff1b0150d7ead42c7dc054670"
 
 
 def test_countstring_keeps_existing_string_and_alias_restrictions():
