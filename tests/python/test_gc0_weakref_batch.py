@@ -99,7 +99,7 @@ class WeakBatch:
         )
         names = {"_py_none", "_unlink", "py_weakref_new", "py_dealloc_weakref",
                  "_weakref_run_callback", "py_weakref_invalidate_gc0_candidates",
-                 "py_weakref_clear_gc0_candidates",
+                 "py_weakref_clear_gc0_candidates", "py_weakref_refs_of",
                  "py_weakref_invalidate", "py_weakref_call", "py_weakref_callback", "_incref_unless_dying"}
         # Model targets are bare addresses without a type header.
         ns["_weakref_target_refused"] = lambda target: 0
@@ -664,7 +664,8 @@ class ModelIndex:
         if row < 0:
             return 0
         self.keys[base][row] = None
-        return self.model.words.get(base + 16 * row + 8, 0)
+        self.model.words[base + 16 * row] = 0
+        return self.model.words.pop(base + 16 * row + 8, 0)
 
     def live(self, name):
         base = self.model.heads[name]
@@ -679,8 +680,10 @@ def directory_model():
     model = WeakBatch()
     model.stopped = False
     model.words[0xE028] = 0
-    model.heads["pcc_weak_target_slots"] = model.malloc(16 * 64)
-    model.heads["pcc_weak_reverse_slots"] = model.malloc(16 * 64)
+    for name in ("pcc_weak_target", "pcc_weak_reverse"):
+        model.heads[name + "_slots"] = model.malloc(16 * 64)
+        # Retirement scans the real slots and capacity, bypassing ModelIndex.
+        model.words[model.window_addr(name + "_cap")] = 64
     index = ModelIndex(model, {0xE038: "pcc_weak_target_slots",
                                0xE058: "pcc_weak_reverse_slots"})
     model.ns.update(
@@ -830,6 +833,112 @@ def test_batch_and_late_clear_leave_only_records_a_later_death_retires():
     assert chain(model, target) == []
     assert model.index.live("pcc_weak_reverse_slots") == {}
     assert_directory_exact(model)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("during", [False, True])
+def test_finalizer_refs_precede_older_callbacks_across_the_weak_window(directory, during):
+    """The live target is unrelated to the cycle whose finalizer creates refs."""
+    model = directory_model() if directory else WeakBatch()
+    target = target_object(model)
+    proxy = target_object(model)
+    shown = []
+    model.ns["py_list_append"] = lambda out, ref: shown.append(ref)
+    model.ns["py_weakref_is_proxy"] = lambda owner: int(owner == proxy)
+    new = model.ns["py_weakref_new"]
+    old = new(target, 0x8000)
+    plain = new(target, 0)
+    model.stopped = True
+    assert model.batch() == 0
+    model.stopped = False
+    first = new(target, 0x8100)
+    proxy_ref = model.ns["_weakref_create"](target, 0, proxy)
+    second = new(target, 0x8200)
+
+    def check_visible():
+        counts = dict(model.refcounts)
+        shown.clear()
+        assert model.ns["py_weakref_refs_of"](target, 0xA000) == 5
+        assert shown == [plain, proxy, second, first, old]
+        assert model.refcounts == counts
+
+    check_visible()
+    if during:
+        model.ns["py_weakref_invalidate"](target)
+    model.stopped = True
+    assert model.ns["py_weakref_clear_gc0_candidates"]() == 0
+    assert model.late == model.windows == model.lock_depth == 0
+    model.stopped = False
+    if not during:
+        check_visible()
+        if directory:
+            assert_directory_exact(model)
+            assert chain(model, target) == [plain, proxy_ref, second, first, old]
+        model.ns["py_weakref_invalidate"](target)
+    assert model.calls == [second, first, old]
+    assert all(model.load(ref, 16) == 0 for ref in (plain, proxy_ref, second, first, old))
+    if directory:
+        assert_directory_exact(model)
+
+
+@pytest.mark.parametrize("directory", [False, True])
+def test_callback_free_subclasses_keep_their_order_through_resurrection(directory):
+    model = directory_model() if directory else WeakBatch()
+    load_functions(SOURCE, {"py_weakref_queue_gc0_batch"}, model.ns)
+    target = target_object(model)
+    shown = []
+    model.ns["py_list_append"] = lambda out, ref: shown.append(ref)
+    model.ns["py_weakref_is_proxy"] = lambda owner: 0
+
+    def subclass_ref():
+        owner = target_object(model)
+        model.ns["_weakref_create"](target, 0, owner)
+        return owner
+
+    old = subclass_ref()
+    recent = subclass_ref()
+    nodes = model.stack_alloc(8)
+    node = model.stack_alloc(8)
+    model.store(nodes, 0, node)
+    model.store(node, 0, target)
+    model.stopped = True
+    model.candidates.add(target)
+    assert model.ns["py_weakref_queue_gc0_batch"](model.stack_alloc(16), nodes, 1) == 0
+    model.stopped = False
+    assert model.ns["py_weakref_refs_of"](target, 0xA000) == 2
+    assert shown == [recent, old]
+    late = subclass_ref()
+    model.candidates.clear()
+    model.stopped = True
+    assert model.ns["py_weakref_clear_gc0_candidates"]() == 0
+    model.stopped = False
+    shown.clear()
+    assert model.ns["py_weakref_refs_of"](target, 0xA000) == 3
+    assert shown == [late, recent, old]
+    assert model.calls == []
+    if directory:
+        assert_directory_exact(model)
+
+
+def test_directory_retirement_during_late_restore_keeps_the_whole_chain_ordered():
+    model = directory_model()
+    target = target_object(model)
+    new = model.ns["py_weakref_new"]
+    old = new(target, 0x8000)
+    model.stopped = True
+    assert model.batch() == 0
+    model.stopped = False
+    first = new(target, 0x8100)
+    second = new(target, 0x8200)
+    model.stopped = True
+    model.fail_at = model.malloc_calls + 2
+    assert model.ns["py_weakref_clear_gc0_candidates"]() == 0
+    assert model.ns["_target_directory_available"]() == 0
+    assert sorted(model.allocated) == sorted(model.raw_freed)
+    assert model.load(old, 32) == first and model.load(first, 32) == second
+    model.stopped = False
+    model.ns["py_weakref_invalidate"](target)
+    assert model.calls == [second, first, old]
 
 
 def _batch_scenario(model):

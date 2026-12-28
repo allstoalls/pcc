@@ -766,12 +766,33 @@ def _take_ref(wr, target, items, count: int) -> int:
         return count + 1 if load_i64(shown, 0) > 0 else count
     if _retain_live(shown) == 0:
         return count
-    store_ptr(items, count * 8, shown)
+    # The late list and directory fallback are newest first. Only the two
+    # shared basic records precede that order in getweakrefs(). A proxy or
+    # subclass is shown as its owner, so never read its weakref fields.
+    slot: int = count
+    if count > 0 and ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
+        kind: int = _weakref_kind(wr)
+        if kind != _OTHER_REF:
+            slot = 0
+            first = load_ptr(items, 0)
+            if (kind == _BASIC_PROXY
+                    and load_i32(first, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_WEAKREF
+                    and _weakref_kind(first) == _BASIC_REF):
+                slot = 1
+            index: int = count
+            while index > slot:
+                store_ptr(items, index * 8, load_ptr(items, (index - 1) * 8))
+                index -= 1
+    store_ptr(items, slot * 8, shown)
     return count + 1
 
 
 def _take_refs_locked(target, items) -> int:
     count: int = 0
+    late = global_load_ptr("py_weakref_late_head")
+    while ptr_is_null(late) == 0:
+        count = _take_ref(late, target, items, count)
+        late = load_ptr(late, _WEAKREF_NEXT)
     if _target_directory_available() != 0:
         entry = _target_directory_head(target)
         while ptr_is_null(entry) == 0:
@@ -782,10 +803,6 @@ def _take_refs_locked(target, items) -> int:
         while ptr_is_null(wr) == 0:
             count = _take_ref(wr, target, items, count)
             wr = load_ptr(wr, _WEAKREF_NEXT)
-    late = global_load_ptr("py_weakref_late_head")
-    while ptr_is_null(late) == 0:
-        count = _take_ref(late, target, items, count)
-        late = load_ptr(late, _WEAKREF_NEXT)
     return count
 
 
@@ -1036,9 +1053,35 @@ def _callback_can_run(wr) -> int:
     return 1 if load_i64(shown, 0) > 0 else 0
 
 
-def _open_late_window() -> None:
+def _open_late_window():
+    """Return the tail after which the stopped collector can defer old refs."""
     windows: int = load_i32(global_addr("pcc_weakref_late_windows"), 0)
     store_i32(global_addr("pcc_weakref_late_windows"), 0, windows + 1)
+    tail = null()
+    wr = global_load_ptr("py_weakref_late_head")
+    while ptr_is_null(wr) == 0:
+        tail = wr
+        wr = load_ptr(wr, _WEAKREF_NEXT)
+    return tail
+
+
+def _defer_weakref(wr, tail):
+    """Append a callback-free ref in scan order and return the new tail.
+
+    Distinct ReferenceType subclass instances may have no callbacks. Both
+    early scans encounter them newest first. The stopped world keeps the
+    tail live until this pass ends. New refs later enter at the head.
+    """
+    pcc_py_gc_minor_graph_lock()
+    _target_directory_unlink_locked(wr)
+    _unlink_raw(wr)
+    if ptr_is_null(tail) != 0:
+        global_store_ptr("py_weakref_late_head", wr)
+    else:
+        store_ptr(tail, _WEAKREF_NEXT, wr)
+        store_ptr(wr, _WEAKREF_PREV, tail)
+    pcc_py_gc_minor_graph_unlock()
+    return wr
 
 
 def _close_late_window() -> None:
@@ -1092,7 +1135,7 @@ def py_weakref_queue_gc0_candidates(pending_cell) -> int:
     if pcc_thread_owns_stopped_world() == 0:
         pcc_platform_abort()
         return -1
-    _open_late_window()
+    tail = _open_late_window()
     count: int = 0
     wr = global_load_ptr("py_weakref_head")
     while ptr_is_null(wr) == 0:
@@ -1101,8 +1144,7 @@ def py_weakref_queue_gc0_candidates(pending_cell) -> int:
         if (ptr_is_null(target) == 0 and is_tagged_int(target) == 0
                 and pcc_gc_backend0_is_weak_candidate(target) != 0):
             if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
-                _unlink(wr)
-                _link_late(wr)
+                tail = _defer_weakref(wr, tail)
             elif (pcc_gc_backend0_is_weak_candidate(_stands_for(wr)) == 0
                     and _callback_can_run(wr) != 0):
                 if _queue_callback_hold(wr, pending_cell) != 0:
@@ -1138,7 +1180,7 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
     if pcc_thread_owns_stopped_world() == 0:
         pcc_platform_abort()
         return -1
-    _open_late_window()
+    tail = _open_late_window()
     queued: int = 0
     i: int = 0
     while i < count:
@@ -1153,12 +1195,11 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
             continue
         entry = _target_directory_head(target)
         while ptr_is_null(entry) == 0:
-            nxt = load_ptr(entry, _DIR_NEXT)  # _unlink frees this record
+            nxt = load_ptr(entry, _DIR_NEXT)  # Deferring frees this record.
             wr = load_ptr(entry, _DIR_REF)
             if ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0:
                 if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
-                    _unlink(wr)
-                    _link_late(wr)
+                    tail = _defer_weakref(wr, tail)
                 elif (pcc_gc_backend0_is_weak_candidate(_stands_for(wr)) == 0
                         and _callback_can_run(wr) != 0):
                     if _queue_callback_hold(wr, pending_cell) != 0:
@@ -1181,6 +1222,28 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
     return queued
 
 
+def _restore_late_refs(head, tail) -> None:
+    """Prepend the intact late chain and restore its directory records.
+
+    Insert directory records oldest first because each insertion prepends.
+    If the directory retires, the list already has the same callback order.
+    """
+    pcc_py_gc_minor_graph_lock()
+    _invalidate_layer_snapshot()
+    old = global_load_ptr("py_weakref_head")
+    store_ptr(tail, _WEAKREF_NEXT, old)
+    if ptr_is_null(old) == 0:
+        store_ptr(old, _WEAKREF_PREV, tail)
+    global_store_ptr("py_weakref_head", head)
+    global_store_ptr("py_weakref_late_head", null())
+    if _target_directory_available() != 0:
+        wr = tail
+        while ptr_is_null(wr) == 0:
+            _target_directory_link_locked(wr)
+            wr = load_ptr(wr, _WEAKREF_PREV)
+    pcc_py_gc_minor_graph_unlock()
+
+
 @c_abi_export("py_weakref_clear_gc0_candidates")
 def py_weakref_clear_gc0_candidates() -> int:
     """GC0's late clear: settle the late list and close the weak window.
@@ -1194,18 +1257,20 @@ def py_weakref_clear_gc0_candidates() -> int:
         pcc_platform_abort()
         return -1
     count: int = 0
-    wr = global_load_ptr("py_weakref_late_head")
+    head = global_load_ptr("py_weakref_late_head")
+    tail = null()
+    wr = head
     while ptr_is_null(wr) == 0:
-        nxt = load_ptr(wr, _WEAKREF_NEXT)
         target = load_ptr(wr, _WEAKREF_TARGET)
         if (ptr_is_null(target) == 0 and is_tagged_int(target) == 0
                 and pcc_gc_backend0_is_weak_candidate(target) != 0):
             store_ptr(wr, _WEAKREF_TARGET, null())
             pcc_diagnostics_runtime_log_event_code(4, 2, 0, load_i32(target, 8), target)
             count += 1
-        _unlink(wr)
-        _link_main(wr)
-        wr = nxt
+        tail = wr
+        wr = load_ptr(wr, _WEAKREF_NEXT)
+    if ptr_is_null(head) == 0:
+        _restore_late_refs(head, tail)
     _close_late_window()
     return count
 
@@ -1262,18 +1327,18 @@ def _weakref_invalidate_gc0_target(target) -> None:
     store_ptr(pending_cell, 8, null())
     pcc_py_gc_minor_graph_lock()
     late = global_load_ptr("py_weakref_late_head")
+    # Only callback-free refs can move to the late list. All callbacks
+    # found there were registered more recently than the ordinary ones.
+    _gc0_hold_target_callbacks(late, target, pending_cell)
     if _target_directory_available() != 0:
         entry = _target_directory_head(target)
         _gc0_hold_entry_callbacks(entry, target, pending_cell)
-        _gc0_hold_target_callbacks(late, target, pending_cell)
         _gc0_clear_entries(entry, target)
-        _gc0_clear_target(late, target)
         _target_directory_drop_locked(target)
     else:
         _gc0_hold_target_callbacks(global_load_ptr("py_weakref_head"), target, pending_cell)
-        _gc0_hold_target_callbacks(late, target, pending_cell)
         _gc0_clear_target(global_load_ptr("py_weakref_head"), target)
-        _gc0_clear_target(late, target)
+    _gc0_clear_target(late, target)
     pending = load_ptr(pending_cell, 0)
     _detach_terminal_callbacks(pending)
     pcc_py_gc_minor_graph_unlock()

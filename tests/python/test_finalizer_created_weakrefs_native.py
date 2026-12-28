@@ -6,6 +6,9 @@ preserves them until a later true death. Its callback sees its own reference
 cleared and the callback-free one still live: the collector clears references
 without callbacks only after the callbacks and finalizers have run.
 Producer/consumer thread exit removes conservative target aliases.
+Callbacks registered by a cyclic finalizer on another live target run newest
+first, whether that target dies inside the finalizer or after collection.
+Reference: Python 3.15 library/weakref.html#weakref.ref.
 
 The reference lane is separately selected with PCC_RUN_CPYTHON_REFERENCE=1
 and requires CPython 3.15.3 exactly. Owned pcc0/pcc1 lanes execute the same
@@ -79,6 +82,75 @@ PROGRAM = textwrap.dedent("""\
         worker.start()
         worker.join()
 
+    calls = []
+    order = []
+
+    class Peer:
+        pass
+
+    def record_order():
+        visible = weakref.getweakrefs(saved[0])
+        order.append(len(visible) == 5 and visible[0] is refs[1]
+                     and visible[1] is refs[3] and visible[2] is refs[4]
+                     and visible[3] is refs[2] and visible[4] is refs[0]
+                     and saved[0].__weakref__ is refs[1])
+
+    class Creator:
+        def __init__(self, during):
+            self.cycle = self
+            self.during = during
+
+        def __del__(self):
+            refs.append(weakref.ref(saved[0], lambda ref: calls.append(1)))
+            refs.append(weakref.proxy(saved[0]))
+            refs.append(weakref.ref(saved[0], lambda ref: calls.append(2)))
+            record_order()
+            if self.during:
+                saved.clear()
+
+    def check_callback_order(during):
+        refs.clear()
+        calls.clear()
+        order.clear()
+        saved.append(Peer())
+        refs.append(weakref.ref(saved[0], lambda ref: calls.append(0)))
+        refs.append(weakref.ref(saved[0]))
+        Creator(during)
+        gc.collect()
+        assert order == [True], order
+        if not during:
+            assert calls == [], calls
+            record_order()
+            assert order == [True, True], order
+            saved.clear()
+        assert calls == [2, 1, 0], calls
+
+    class Reference(weakref.ref):
+        pass
+
+    class Revived:
+        def __del__(self):
+            visible = weakref.getweakrefs(self)
+            order.append(len(visible) == 2 and visible[0] is refs[1] and visible[1] is refs[0])
+            refs.append(Reference(self))
+            saved.append(self)
+
+    def check_subclass_order():
+        refs.clear()
+        order.clear()
+        item = Revived()
+        item.cycle = item
+        refs.append(Reference(item))
+        refs.append(Reference(item))
+        del item
+        gc.collect()
+        assert order == [True], order
+        visible = weakref.getweakrefs(saved[0])
+        assert len(visible) == 3 and visible[0] is refs[2]
+        assert visible[1] is refs[1] and visible[2] is refs[0]
+        saved[0].cycle = None
+        saved.clear()
+
     def main():
         gc.disable()
         run_worker(produce_dead)
@@ -112,6 +184,9 @@ PROGRAM = textwrap.dedent("""\
         assert observations == [True, False], observations
         assert finalized == [False, True], finalized
         assert refs[0]() is None and refs[1]() is None
+        check_callback_order(True)
+        check_callback_order(False)
+        check_subclass_order()
         print('FINALIZER_CREATED_WEAKREFS_OK')
 
     main()
