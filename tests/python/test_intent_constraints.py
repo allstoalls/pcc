@@ -991,13 +991,13 @@ def test_the_source_languages_are_the_closed_list_of_the_project_intent(request)
     assert [row[0] for row in rows] == ["Python", "C", "C++", "Rust", "Go", "Java", "Scala", "TypeScript",
                                         "Scheme", "OCaml", "Prolog", "Haskell"]
     compiled = {"Python": "python", "C": "c", "C++": "cpp", "Rust": "rust", "Go": "go", "Java": "java"}
-    unwired = {name: name.lower() for name in ("TypeScript", "Scheme", "OCaml", "Prolog", "Haskell")}
+    functional = {name: name.lower() for name in ("TypeScript", "Scheme", "OCaml", "Prolog", "Haskell")}
+    compiled.update(functional)
+    compiled["Scala"] = "scala"
     frontends = {path.name for path in (root / "pcc/frontends").iterdir() if (path / "__init__.py").is_file()}
-    assert frontends == {*compiled.values(), *unwired.values()}
+    assert frontends == set(compiled.values())
     assert {row[0] for row in rows if row[2] == "yes"} == set(compiled)
-    assert {row[0] for row in rows if row[2] == "library only"} == set(unwired)
-    assert {row[0] for row in rows if row[2] == "no"} == {"Scala"}
-    assert {language for _, language, _ in _PENDING} == {"Scala", *unwired}
+    assert {suffix for suffix, _, _ in _PENDING} == {".mli"}
 
     # The shared backend check must keep every route, including negative
     # controls. Pytest resolves the exact node IDs when it reads this file.
@@ -1010,10 +1010,10 @@ def test_the_source_languages_are_the_closed_list_of_the_project_intent(request)
         assert not missing, f"shared backend checks require PCC1 and a supported native host: {sorted(missing)}"
     cli = "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language"
     assert {node for node in nodes if node.startswith(cli)} == {f"{cli}[{name}]" for name in compiled}
-    for directory in unwired.values():
+    for directory in functional.values():
         assert any(node.startswith(f"tests/{directory}/test_execution.py::test_") for node in nodes), directory
-    assert "tests/java/test_source_spark_project.py::test_the_cli_reports_that_scala_has_no_frontend" in nodes
-    assert "tests/python/test_native_scala_cli_boundary.py::test_pcc1_reports_that_scala_has_no_frontend" in nodes
+    assert "tests/java/test_source_spark_project.py::test_the_cli_rejects_a_scala_library_without_main" in nodes
+    assert "tests/python/test_native_scala_cli_boundary.py::test_pcc1_rejects_a_scala_library_without_main" in nodes
 
 
 # =========================================================================== #

@@ -3,8 +3,7 @@
 `parse_source(text, filename)` reads a Scheme file into data nodes.
 `programs.elaborate(text, filename)` turns it into a program of the functional
 layer, which `pcc.ir.functional.compile_program` compiles to machine code. The
-command line does not use this yet: `pcc FILE.ss` still reports that Scheme
-cannot be compiled.
+command `pcc FILE.ss -o OUT` accepts a program in `.ss` or `.scm` form.
 
 - `reader.py`: the R6RS lexical syntax and the Chez Scheme extensions: brackets,
   boxes, sized vectors, `#vfx`, `#vfl` and stencil vectors, gensyms, records,

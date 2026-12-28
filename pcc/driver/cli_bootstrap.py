@@ -224,6 +224,8 @@ Shared pcc command interface (CPython-hosted or native pcc1).
 
 Python scripts and modules compile to native code before execution.
 C/project requests enter the full C frontend in the current process.
+Use FILE -o OUT for C++, Go, Java, Rust, Scala, TypeScript, Scheme, OCaml,
+Prolog and Haskell programs. Supported constructs depend on the frontend.
 The default backend is self. Native capability gaps fail explicitly.
 
 Options:
@@ -243,7 +245,7 @@ Options:
   --ir-scaffold MODE        on (default), off, or auto. Enables Path A
                             closed-world IR-builder lowering (Issue 1).
   --emit-llvm[=PATH]        Emit LLVM IR instead of linking a native binary.
-  -o PATH                   Output path for the compiled Python input.
+  -o PATH                   Output path for the compiled input.
   --pass NAME               Accept optimizer pass selection for host CLI parity.
   --disable-pass NAME       Accept optimizer pass disabling for host CLI parity.
   --diagnostic-format FMT   text (default), json, or sarif for hard errors.

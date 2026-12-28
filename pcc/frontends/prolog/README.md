@@ -1,7 +1,7 @@
 # Prolog
 
 `lowering.compile_source(text, filename, target)` compiles one Prolog file to an
-IR module with the entry `run`. [Execution](#execution) says what compiles.
+IR module with the entry `run`. Use `pcc FILE.pl -o OUT` to run its directives. [Execution](#execution) says what compiles.
 
 `parse_source(text, filename, libraries=None)` reads a Prolog file and returns a
 tree of `Node`s. It reads clauses, directives and terms, and resolves no names.

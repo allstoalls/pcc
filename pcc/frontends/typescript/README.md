@@ -6,7 +6,7 @@ the tree or raises `SourceError` at its position. The classes `Node`, `Position`
 
 `lowering.compile_source(text, filename, target, load=None)` compiles a program to machine code through the
 functional layer (`pcc/ir/functional`). It removes the types and checks none of them, as `node` does: a program
-with a type error compiles and runs. No command of pcc reaches it yet; the tests do.
+with a type error compiles and runs. Use `pcc FILE.ts -o OUT` with the relative import loader.
 
 | Module | Content |
 | --- | --- |

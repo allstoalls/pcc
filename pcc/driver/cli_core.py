@@ -23,7 +23,9 @@ _HELP_TEXT = """Usage: pcc [OPTIONS] PATH [PROG_ARGS...]
 
 Pcc - an owned C and Python compiler.
 
-PATH can be a .c file, a .py file, or a directory containing .c files.
+PATH can be a Python or C source file or a directory of C files.
+Use FILE -o OUT for C++, Go, Java, Rust, Scala, TypeScript, Scheme, OCaml,
+Prolog and Haskell programs. Supported constructs depend on the frontend.
 Any arguments after PATH (or after --) are passed to the compiled program.
 
 Options:
@@ -60,7 +62,7 @@ Options:
   --emit-asm PATH           Emit assembly instead of running.
   --emit-shared PATH        Link C/C++ sources or owned objects into a shared library.
   --emit-llvm[=PATH]        Emit LLVM IR instead of running.
-  -o PATH                   Output path for Python inputs.
+  -o PATH                   Output path for the compiled input.
   --backend BACKEND         self (default).
   --gpu-backend BACKEND     none (default) or metal for annotated GPU kernels.
   --diagnostic-format FMT   text (default), json, or sarif for hard errors.
@@ -150,7 +152,7 @@ from pcc.driver.cli_shared_paths import (
     run_cache_identity,
 )
 from pcc.driver.cli_language_entry import (
-    is_go_program, is_java_program, is_rust_program,
+    functional_language, is_go_program, is_java_program, is_rust_program, is_scala_program,
     pending_language_message,
 )
 
@@ -1577,12 +1579,32 @@ def _cli_main_impl(argv=None) -> int:
         # reads this in ``debug_info_lowering``; the C frontend takes
         # ``emit_debug`` through its own evaluator argument.
         os.environ["PCC_PY_DEBUG_INFO"] = "1"
-    # Rust, Go and Java sources have no program entry yet: fail explicitly
-    # instead of letting the C path report a C syntax error.
-    pending_entry = pending_language_message(path)
-    if pending_entry:
-        _write_text(pending_entry, err=True)
-        return 1
+    if not path.endswith(".py"):
+        language = functional_language(path)
+        scala = is_scala_program(path)
+        if language or scala:
+            if (emit_obj_raw or emit_asm_raw or emit_shared_raw or system_link_raw
+                    or python_library_raw or freestanding_libc_raw or cpp_args_raw or link_args_raw
+                    or backend_raw != "self"):
+                _write_text("Error: " + (language or "Scala") + " programs support owned executables and --emit-llvm", err=True)
+                return 1
+            if emit_llvm and emit_llvm != _DEFAULT_EMIT_LL and not output_path:
+                output_path = emit_llvm
+            if scala:
+                from pcc.driver.cli_java_program import compile_scala_program
+                return compile_scala_program(
+                    path, output_path, lambda text: _write_text(text, err=True),
+                    emit_ir=emit_llvm is not None, target=target_triple_raw,
+                )
+            from pcc.driver.cli_functional_program import compile_functional_program
+            return compile_functional_program(
+                language, path, output_path, lambda text: _write_text(text, err=True),
+                emit_ir=emit_llvm is not None, target=target_triple_raw,
+            )
+        pending_entry = pending_language_message(path)
+        if pending_entry:
+            _write_text(pending_entry, err=True)
+            return 1
     # The Go, Rust and Java program routes are imported on use, like the C++
     # route, and are part of native pcc1's closure.
     if is_go_program(path):

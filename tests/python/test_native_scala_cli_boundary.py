@@ -1,4 +1,4 @@
-"""Native CLI's missing Scala frontend belongs to the admitted Stage1 shared lane.
+"""The native CLI must recognize a Scala trait without inventing a program entry.
 
 The host Spark frontier and its exact pinned Scala source observer live in
 the Java source lane. This separate shared-native node exercises the same
@@ -19,7 +19,7 @@ def _native_boundary_requested():
 
 
 @pytest.mark.pcc_gate(probe=_native_boundary_requested)
-def test_pcc1_reports_that_scala_has_no_frontend(tmp_path):
+def test_pcc1_rejects_a_scala_library_without_main(tmp_path):
     # Hosted source/complete pytest admission explicitly sets CURRENT_PCC1.
     # Preserve the existing shared_backend.txt manual invocation's PCC1
     # contract only when no current artifact was supplied.

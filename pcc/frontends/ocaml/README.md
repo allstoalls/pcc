@@ -6,7 +6,7 @@ an implementation. The grammar is that of OCaml 5.5.
 
 `structures.elaborate(text, filename)` checks one implementation file and gives a
 program of the shared functional layer (`pcc/ir/functional`), which compiles it to
-machine code. No command of pcc reaches it yet; the tests do.
+machine code. Use `pcc FILE.ml -o OUT` for an implementation file.
 
 - `lexer.py`: characters to tokens.
 - `cursor.py`: the token cursor, names and paths, attributes and extension nodes.

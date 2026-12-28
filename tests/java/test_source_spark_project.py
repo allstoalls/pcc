@@ -75,7 +75,7 @@ def test_each_sketch_unit_stops_at_its_recorded_first_blocker(name):
         "java.unsupported." + code, True), str(caught.value)
 
 
-def test_the_cli_reports_that_scala_has_no_frontend(tmp_path):
+def test_the_cli_rejects_a_scala_library_without_main(tmp_path):
     _check_scala_boundary([sys.executable, "-m", "pcc"], tmp_path)
 
 
@@ -86,4 +86,4 @@ def _check_scala_boundary(driver, tmp_path):
     result = subprocess.run([*driver, str(PROJECT / name), "-o", str(output)],
                             capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert result.returncode == 1 and not output.exists()
-    assert result.stderr.startswith("Error: Scala source ") and "no Scala frontend" in result.stderr
+    assert result.stderr.strip() == "Error: Scala source declares no object with def main(args: Array[String]): Unit"

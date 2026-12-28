@@ -4,8 +4,8 @@
 returns it in the terms of the functional layer, `pcc/ir/functional`, which
 `compile_program` turns into machine code. `sources` maps the names of further
 modules to `(text, filename)`, with an `Options` when a build description says how
-to read them, and `headers` those of included files to their texts. No command
-of pcc reaches this yet; the tests do.
+to read them, and `headers` those of included files to their texts. Use
+`pcc Main.hs -o OUT` for a single program with the built-in libraries.
 
 `packages.read_package(path, system, machine, flags)` reads the library of a
 `.cabal` file. Its `sources()` go to `elaborate`, and its `c_code()` gives the C

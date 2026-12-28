@@ -14,6 +14,19 @@ from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 _PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v53"
 
 
+def publish_program_output(destination, image, *, executable):
+    """Publish a complete image without rewriting a mapped executable in place."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(destination))) as work:
+        temporary = os.path.join(work, "output")
+        with open(temporary, "wb") as stream:
+            stream.write(image)
+        if executable:
+            os.chmod(temporary, 0o755)
+        os.replace(temporary, destination)
+
+
 def _is_object_link_input(argument):
     argument = str(argument)
     return (not argument.startswith(("-", "@"))

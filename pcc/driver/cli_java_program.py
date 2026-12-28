@@ -1,4 +1,4 @@
-"""`pcc FILE.java -o OUT`: one Java source file with a main method to an executable.
+"""`pcc FILE.java -o OUT`: a Java or Scala source program with a main method.
 
 Step 5 of "Command-line entry" in docs/multilanguage-roadmap.md. The first
 top-level class must declare `public static void main(String[] args)` (JLS
@@ -59,6 +59,35 @@ def _has_startup_main(source, filename):
         return False
     return any(method.token.text == "main" and method.startup_arguments is not None
                for method in programs[0].methods)
+
+
+def compile_scala_program(path, output, write_error, *, emit_ir=False, target=""):
+    """Use the same startup and native linker as a Java static main."""
+    from pcc.frontends.scala.source import compile_source
+
+    host = host_go_target()
+    target = target or host
+    try:
+        if not emit_ir and (target != host or target not in (DARWIN, LINUX)):
+            raise ValueError("Scala programs require macOS arm64 or Linux x86_64")
+        with open(path, encoding="utf-8") as stream:
+            source = stream.read()
+        compilation = compile_source(source, filename=path, target=target)
+        if emit_ir:
+            image = str(compilation.module).encode("utf-8")
+        else:
+            if compilation.managed_runtime:
+                raise ValueError("Scala program requires a managed startup")
+            image = link_java_program(compilation, target)
+        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else "")
+        if os.path.realpath(destination) == os.path.realpath(path):
+            raise ValueError("output would overwrite the source file: " + path)
+        from pcc.driver.cli_shared_paths import publish_program_output
+        publish_program_output(destination, image, executable=not emit_ir)
+    except (OSError, ValueError, RuntimeError) as error:
+        write_error("Error: " + str(error))
+        return 1
+    return 0
 
 
 def compile_java_program(path, output, write_error):

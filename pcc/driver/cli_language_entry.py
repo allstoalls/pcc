@@ -1,28 +1,24 @@
-"""Source languages without a command-line program entry yet.
-
-`pcc FILE`, `python -m pcc FILE` and `pcc1 FILE` share this table (all three
-reach cli_core in process). A file of a listed language fails here with an
-explicit boundary instead of being parsed as C. These are the languages of the
-final list in docs/project-intent.md that no command compiles yet: Scala has no
-frontend, and only tests reach the others. Go, Rust and Java have program routes
-(pcc/driver/cli_go_program.py, cli_rust_program.py, cli_java_program.py), which
-cli_core imports on use and native pcc1 contains. The plan that removes the
-rows is "Command-line entry" in docs/multilanguage-roadmap.md.
-"""
+"""Program file types shared by pcc, python -m pcc and pcc1."""
 
 ROADMAP = "docs/multilanguage-roadmap.md, Command-line entry"
 
 # (suffix, language, what the program entry still needs)
 _PENDING = (
-    (".scala", "Scala", "pcc has no Scala frontend; projects/spark-4.3.0 is its target"),
-    (".ts", "TypeScript", "no command uses the TypeScript frontend yet; the pcc-node runtime sources are its target"),
-    (".tsx", "TypeScript", "no command uses the TypeScript frontend yet; the pcc-node runtime sources are its target"),
-    (".ss", "Scheme", "no command uses the Scheme frontend yet; projects/ChezScheme-10.4.1 is its target"),
-    (".ml", "OCaml", "no command uses the OCaml frontend yet; projects/ocaml-5.5.2 is its target"),
-    (".mli", "OCaml", "no command uses the OCaml frontend yet; projects/ocaml-5.5.2 is its target"),
-    (".pl", "Prolog", "no command uses the Prolog frontend yet; projects/scryer-prolog-0.10.0 is its target"),
-    (".hs", "Haskell", "no command uses the Haskell frontend yet; projects/ghc-9.14.2 is its target"),
+    (".mli", "OCaml", "an interface declares a signature. Compile its .ml implementation as the program"),
 )
+
+
+_FUNCTIONAL = {
+    ".ts": "typescript", ".tsx": "typescript",
+    ".ss": "scheme", ".scm": "scheme",
+    ".ml": "ocaml", ".pl": "prolog", ".hs": "haskell",
+}
+
+
+def functional_language(path: str) -> str:
+    """Choose only known frontends, never derive an import from a file name."""
+    dot = path.rfind(".")
+    return _FUNCTIONAL.get(path[dot:].lower(), "") if dot >= 0 else ""
 
 
 def pending_language_entry(path: str):
@@ -47,6 +43,10 @@ def is_go_program(path: str) -> bool:
 
 def is_rust_program(path: str) -> bool:
     return (path or "").lower().endswith(RUST_SUFFIX)
+
+
+def is_scala_program(path: str) -> bool:
+    return (path or "").lower().endswith(".scala")
 
 
 def is_java_program(path: str) -> bool:

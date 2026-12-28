@@ -12,8 +12,8 @@ import sys
 import pytest
 
 from pcc.driver.cli_language_entry import (
-    is_go_program, is_java_program, is_rust_program, pending_language_entry,
-    pending_language_message,
+    functional_language, is_go_program, is_java_program, is_rust_program,
+    is_scala_program, pending_language_entry, pending_language_message,
 )
 
 
@@ -23,19 +23,24 @@ def test_languages_with_a_frontend_are_not_pending(name):
 
 
 @pytest.mark.parametrize("name", ["Main.scala", "dir/MAIN.SCALA"])
-def test_scala_is_named_as_a_missing_frontend(name):
-    assert pending_language_entry(name)[0] == "Scala"
-    message = pending_language_message(name)
-    assert message.startswith("Error: Scala source " + name + " ") and "no Scala frontend" in message
+def test_scala_uses_the_program_entry(name):
+    assert is_scala_program(name)
+    assert pending_language_entry(name) is None
 
 
 @pytest.mark.parametrize("name,language", [
-    ("a.ts", "TypeScript"), ("a.tsx", "TypeScript"), ("a.ss", "Scheme"), ("a.ml", "OCaml"), ("a.mli", "OCaml"),
-    ("a.pl", "Prolog"), ("A.HS", "Haskell"),
+    ("a.ts", "typescript"), ("a.tsx", "typescript"), ("a.ss", "scheme"),
+    ("a.scm", "scheme"), ("a.ml", "ocaml"), ("a.pl", "prolog"), ("A.HS", "haskell"),
 ])
-def test_the_other_listed_languages_are_named_as_out_of_reach(name, language):
-    assert pending_language_entry(name)[0] == language
-    assert "no command uses the " + language + " frontend yet" in pending_language_message(name)
+def test_functional_inputs_select_only_the_named_frontend(name, language):
+    assert functional_language(name) == language
+    assert not functional_language(name + ".txt")
+    assert not pending_language_message(name)
+
+
+def test_ocaml_interface_is_not_an_implementation():
+    assert not functional_language("x.mli")
+    assert "interface declares a signature" in pending_language_message("x.mli")
 
 
 @pytest.mark.parametrize("name,predicate", [
@@ -56,6 +61,12 @@ PROGRAMS = {
     "C++": ("hello.cpp", '#include <cstdio>\nint main() { std::printf("%d\\n", 42); return 0; }\n'),
     "Rust": ("hello.rs", 'fn main() { let x = 42; println!("{x}"); }\n'),
     "Go": ("hello.go", "package main\n\nfunc main() { println(42) }\n"),
+    "Scala": ("Main.scala", "object Main { def main(args: Array[String]): Unit = { println(6 * 7) } }\n"),
+    "TypeScript": ("hello.ts", "function f(x: number) { return x * 7; }\nconsole.log(f(6));\n"),
+    "Scheme": ("hello.ss", "(define (f x) (* x 7))\n(display (f 6)) (newline)\n"),
+    "OCaml": ("hello.ml", "let f x = x * 7\nlet () = print_int (f 6); print_newline ()\n"),
+    "Prolog": ("hello.pl", "f(X, Y) :- Y is X * 7.\n:- initialization((f(6, N), write(N), nl)).\n"),
+    "Haskell": ("Main.hs", "f :: Int -> Int\nf x = x * 7\nmain = print (f 6)\n"),
     "Java": ("Main.java", "public class Main { public static void main(String[] a) { System.out.println(42); } }\n"),
 }
 
@@ -68,7 +79,8 @@ def test_pcc1_compiles_and_runs_each_language(language, tmp_path):
     name, text = PROGRAMS[language]
     source = tmp_path / name
     source.write_text(text)
-    env = dict(os.environ, PATH=str(tmp_path), CC="/nonexistent", CXX="/nonexistent")
+    env = dict(os.environ, PATH=str(tmp_path), CC="/nonexistent", CXX="/nonexistent",
+               PCC_HOST_PCC="/nonexistent", PCC_HOST_PYTHON="/nonexistent")
     for tag, driver in (("pcc0", [sys.executable, "-m", "pcc"]), ("pcc1", [PCC1])):
         binary = tmp_path / tag / ("out.exe" if os.name == "nt" else "out")
         binary.parent.mkdir()

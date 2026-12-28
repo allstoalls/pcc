@@ -99,8 +99,9 @@ These steps serve all five:
 
 1. Run the layer on the managed runtime on Linux x86-64. On macOS its programs do,
    and the collector frees the cycles that they drop.
-2. Measure the time of Stage1 and Stage2 with and without these frontends. Then
-   give `pcc FILE` a route for each language.
+2. Measure Stage1, Stage2 and ordinary Python costs with and without the five
+   [source routes](../pcc/driver/cli_functional_program.py). Test the same
+   programs through host pcc0 and the newly compiled pcc1.
 3. Write a new object over one of the same size that ends just before it. Then
    measure on real Python programs whether pcc's Python gains from this and from
    keeping dead objects by size.

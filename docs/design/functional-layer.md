@@ -4,8 +4,9 @@ Status 2026-12-25: built, and used by OCaml, Scheme, Prolog, TypeScript and
 Haskell. Their test programs run on macOS arm64 twice: with an
 [observer](../../tests/java/object_execution.py) that counts every object, and on
 pcc's managed runtime with its collector. Those of Haskell that need no C library
-also ran on x86-64 Linux, with the observer only. No command of pcc reaches the
-layer. "What is missing" below lists the rest.
+also ran on x86-64 Linux, with the observer only. All five enter through the shared
+[program driver](../../pcc/driver/cli_functional_program.py). Native compiler
+qualification and upstream project results are recorded separately.
 
 ## Why it exists
 
@@ -146,9 +147,9 @@ is not a tail call needs a stack that grows, which is separate work.
 
 ## What is missing
 
-- **A command.** No command compiles or links these languages. Before one does, the
-  time of Stage1 and Stage2 with and without them has to be measured. The tests
-  have not linked the layer with the real runtime on Linux.
+- **Native qualification.** Measure Stage1 and Stage2 with and without the
+  frontends. Run the command tests with the production collector on Linux
+  x86-64 as well as macOS arm64.
 - **Speed.** Allocation no longer dominates. The table below shows where three
   programs of `nofib` stand. The rest of the distance to `ghc -O0` is mostly
   calls of functions that are known only at run time, such as the methods of a
