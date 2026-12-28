@@ -12,7 +12,8 @@ one run behind another one or behind the items of a list.
 ``pcc_gc_share_steps`` takes every so many-th item, or fills every so many-th
 place: ``one_after_the_other`` says that with steps of one word it fills a run.
 
-``_list_extend_numbers`` gives a list the small ints of a range, which own
+``_list_extend_numbers`` gives a list the small ints of a range, or the
+bytes of a bytes object at the same places, ``bytes_like_numbers``; they own
 nothing. ``each_number_once`` says that each of the places behind the items is
 written once, and ``the_items_stay`` that none of an item is.
 
@@ -25,7 +26,7 @@ from pcc.proof.arithmetic import add_assoc, add_comm, nat_eq_true, suc_add, suc_
 from pcc.proof.prelude import Eq, Refl, cong, decided, sym, trans
 from pcc.proof.runtime import Bool, Nat, impossible, linear, rewrite
 from pcc.proof.set_words import later, never, once, times, upto
-from pcc.proof.shared_run_source import both, copies, item_of, more_at_once, number_to, one_more, places, step_from, step_to
+from pcc.proof.shared_run_source import both, byte_to, copies, item_of, more_at_once, number_to, one_more, places, step_from, step_to
 
 
 # -- owners ---------------------------------------------------------------------
@@ -233,6 +234,10 @@ def numbers_follow(length: Nat, index: Nat, rounds: Nat) -> Eq[numbered(length, 
             return Refl()
         case _:
             return cong(lambda rest: [length + index, *rest], numbers_follow(length, index + 1, rounds - 1))
+
+
+def bytes_like_numbers(length: Nat, index: Nat) -> Eq[byte_to(length, index), number_to(length, index)]:
+    return linear()
 
 
 def each_number_once(place: Nat, length: Nat, count: Nat, behind: Eq[length <= place, True], within: Eq[place < length + count, True]) -> Eq[

@@ -116,6 +116,7 @@ py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_loop_source = extern("py_list_loop_source", (c_ptr,), c_ptr)
 py_list_items_source = extern("py_list_items_source", (c_ptr,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+pcc_list_append_new = extern("pcc_list_append_new", (c_ptr, c_ptr), c_void)
 py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
@@ -608,6 +609,32 @@ def pcc_hex_digits(target, data, count: int) -> None:
         store_i8(target, at + at, 48 + high if high < 10 else 87 + high)
         store_i8(target, at + at + 1, 48 + low if low < 10 else 87 + low)
         at = at + 1
+
+
+@c_abi_export("pcc_hex_run")
+def pcc_hex_run(target, data, count: int) -> int:
+    """Store the bytes of the hexadecimal digits at ``data``, eight digits at
+    a time up to a group that has another character; how many were read."""
+    end: i64 = i64(count)
+    at: i64 = 0
+    while at + 8 <= end:
+        word: i64 = i64(load_i64(data, at))
+        if (word & -9187201950435737472) != 0:
+            break
+        # The top bit of a byte from 48 to 57, and of one from 97 to 102 once
+        # an upper case letter is a lower case one.
+        digits: i64 = (word + 5787213827046133840) & ~(word + 5063812098665367110)
+        lower: i64 = word | 2314885530818453536
+        letters: i64 = (lower + 2242545357980376863) & ~(lower + 1808504320951916825) & -9187201950435737472
+        if ((digits | letters) & -9187201950435737472) != -9187201950435737472:
+            break
+        halves: i64 = (word & 1085102592571150095) + ((letters >> 7) & 72340172838076673) * 9
+        pairs: i64 = ((halves << 4) | (halves >> 8)) & 71777214294589695
+        pairs = (pairs | (pairs >> 8)) & 281470681808895
+        pairs = pairs | (pairs >> 16)
+        store_i32(target, at >> 1, pairs & 4294967295)
+        at = at + 8
+    return int(at)
 
 
 @c_abi_export("pcc_byte_occurrences")
@@ -3847,8 +3874,7 @@ def _list_append_str_range(lst, data, start: int, n: int) -> int:
     if ptr_is_null(part) != 0:
         py_decref(lst)
         return -1
-    py_list_append(lst, part)
-    py_decref(part)
+    pcc_list_append_new(lst, part)
     return 0
 
 

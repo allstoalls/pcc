@@ -34,6 +34,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYLISTOBJECT_ITEMS_OFFSET,
     PYLISTOBJECT_LENGTH_OFFSET,
     PYLISTOBJECT_CAPACITY_OFFSET,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PYBYTESOBJECT_DATA_OFFSET,
+    PY_TYPE_BYTES,
     PY_TYPE_DICT,
     PY_TYPE_LIST,
     PY_TYPE_SET,
@@ -52,6 +55,7 @@ from pcc.unsafe import (
     untag_int,
     load_i32,
     load_i64,
+    load_i8,
     load_ptr,
     logical_shift_left_i64,
     logical_shift_right_i64,
@@ -66,6 +70,7 @@ from pcc.unsafe import (
     atomic_store_i64,
     store_i32,
     store_i64,
+    store_i8,
     store_ptr,
     wrapping_mul_i64,
     tag_int,
@@ -2171,9 +2176,29 @@ def _set_of_plain(source):
     return _set_of_words(words, load_i64(count, 0), differ)
 
 
+def _set_of_bytes(source):
+    """set(source) for a bytes object: each byte where it is first."""
+    seen = stack_alloc(256)
+    memset(seen, 0, 256)
+    items = stack_alloc(256 * 8)
+    length: int = load_i64(source, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    index: int = 0
+    count: int = 0
+    while index < length and count < 256:
+        byte: int = load_i8(source, PYBYTESOBJECT_DATA_OFFSET + index) & 255
+        if load_i8(seen, byte) == 0:
+            store_i8(seen, byte, 1)
+            store_ptr(items, count * 8, tag_int(byte))
+            count = count + 1
+        index = index + 1
+    return py_set_from_static_items(items, count)
+
+
 def _set_of_range(source):
-    """set(source) for a range of small ints; NULL without an exception for
-    any other source."""
+    """set(source) for a range of small ints or a bytes object; NULL without
+    an exception for any other source."""
+    if is_tagged_int(source) == 0 and load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES:
+        return _set_of_bytes(source)
     numbers = stack_alloc(3 * 8)
     if py_range_small_numbers(source, numbers) == 0:
         return null()

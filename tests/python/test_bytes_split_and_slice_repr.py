@@ -106,6 +106,7 @@ def _split_body(allocated, errors):
         "load_i8": lambda ptr, offset: ptr[0][ptr[1] + offset],
         "ptr_add": lambda ptr, offset: (ptr[0], ptr[1] + offset),
         "py_list_new": lambda capacity: new([]), "py_list_append": append,
+        "pcc_list_append_new": lambda sequence, item: sequence.value.append(item),
         "py_list_reverse": reverse, "py_decref": decref,
         "_bytes_new_same_family": lambda src, ptr, size: new(
             type(src.value)(ptr[0][ptr[1]:ptr[1] + size])),

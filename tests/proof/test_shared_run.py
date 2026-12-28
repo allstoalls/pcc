@@ -29,6 +29,7 @@ LONGER = '''                store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + co
                 status = 0
 '''
 NUMBER = 'store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(start + index * step))'
+BYTE = 'store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(load_i8(data, index) & 255))'
 
 
 def altered(name, old, new):
@@ -71,13 +72,10 @@ def test_a_wrong_place_or_count_has_no_proof(old, new):
     assert Path(error.value.path).name == 'shared_run.py'
 
 
-@pytest.mark.parametrize('new', [
-    NUMBER.replace('(length + index)', 'index'),
-    NUMBER.replace('(length + index)', '(length + index + 1)'),
-    NUMBER.replace('(length + index)', 'length'),
-])
-def test_a_small_int_at_a_wrong_place_has_no_proof(new):
-    generated = extract.translate(altered('py_list.py', NUMBER, new))
+@pytest.mark.parametrize('place', ['index', '(length + index + 1)', 'length'])
+@pytest.mark.parametrize('store', [NUMBER, BYTE])
+def test_a_small_int_at_a_wrong_place_has_no_proof(store, place):
+    generated = extract.translate(altered('py_list.py', store, store.replace('(length + index)', place)))
     session = Session()
     session._check_source('<altered shared run>', 'pcc.proof.shared_run_source', generated)
     with pytest.raises(CheckError) as error:

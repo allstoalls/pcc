@@ -5,6 +5,8 @@ new tuple, each once, and ``pair_lets_go``: without a tuple each is released
 once. ``taken_behind_the_items``: a list that takes an item has each of its
 places once, the items before it stay, ``taken_and_counted``: the new length
 has the item, and ``taken_in_the_room``: the place is one that the list has.
+``given_once``: a new reference that
+is appended is the list's, or the list counts one and the caller's is released.
 ``fields_apart``: a new iterator gets each of its
 references into a field of its own.
 
@@ -14,7 +16,7 @@ way. ``moved_owners_source.py`` has the places from the runtime.
 from __future__ import annotations
 
 from pcc.proof.moved_owners_source import (
-    enumerate_fields, fields, filter_fields, pair_lost, pair_places, reversed_fields, take_length, take_to, zip_or_map_fields,
+    enumerate_fields, fields, filter_fields, given_added, given_released, pair_lost, pair_places, reversed_fields, take_length, take_to, zip_or_map_fields,
 )
 from pcc.proof.prelude import And, Both, Eq, Refl, trans
 from pcc.proof.runtime import Bool, Nat, linear
@@ -44,6 +46,13 @@ def taken_and_counted(length: Nat) -> Eq[take_to(length) < take_length(length), 
 
 def taken_in_the_room(length: Nat, capacity: Nat, room: Eq[length < capacity, True]) -> Eq[take_to(length) < capacity, True]:
     return linear(room)
+
+
+def given_once(taken: Bool) -> Eq[given_released(taken), given_added(taken)]:
+    if taken:
+        return Refl()
+    else:
+        return Refl()
 
 
 def apart(words: list[Nat], most: Nat) -> Bool:

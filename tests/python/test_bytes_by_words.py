@@ -151,8 +151,54 @@ def conversions(seen):
                        row.translate(None), bytearray(row).translate(table), b"".translate(table)), seen)
 
 
+class Backwards(bytes):
+    def __iter__(self):
+        return iter([3, 2, 1])
+
+
+def items(seen):
+    for length in list(range(0, 20)) + [255, 256, 257, 511, 512, 513, 1500]:
+        row = bytes([(i * 91 + 7) % 256 for i in range(length)])
+        few = bytes([i * i % 7 for i in range(length)])
+        for data in (row, few):
+            grown = [-1]
+            grown.extend(data)
+            grown += data
+            note("items", (list(data), tuple(data), grown, [*data, *data], sorted(set(data)),
+                           len(frozenset(data)), list(set(data)) == list(set(list(data)))), seen)
+            note("sums", (sum(data), sum(data, 5), sum(data, 2 ** 62 - 3), sum(data, 2 ** 80), sum(data, True),
+                          int(sum(data, 0.5) * 2), sum(bytearray(data)), sum(iter(data[1:]), -4)), seen)
+            if data:
+                note("extremes", (max(data), min(data), max(bytearray(data)), max(data, key=lambda b: -b)), seen)
+        steps = iter(row)
+        next(steps, None)
+        note("sums", (sum(steps), sum(steps), list(steps)), seen)
+        steps = iter(row)
+        next(steps, None)
+        note("items", (list(steps), list(steps)), seen)
+    own = Backwards(b"abc")
+    note("items", (list(own), tuple(own), sorted(set(own)), sum(own), max(own)), seen)
+    note("extremes", (attempt(lambda: max(b"")), attempt(lambda: min(b"")), sum(b""), list(b""), list(set(b""))), seen)
+
+
+def digits_of(seen):
+    good = b"0123456789abcdefABCDEF"
+    for length in range(0, 36):
+        text = bytes([good[(i * 5 + length) % 22] for i in range(length)])
+        note("fromhex", (attempt(lambda: bytes.fromhex(text.decode())), attempt(lambda: bytearray.fromhex(text.decode()))), seen)
+        spaced = text[:2] + b" " + text[2:12] + b"\t\n" + text[12:]
+        note("fromhex", attempt(lambda: bytes.fromhex(spaced.decode())), seen)
+    for place in range(17):
+        for other in range(256):
+            text = b"0a1B2c3D4e5F6789ab"
+            text = text[:place] + bytes([other]) + text[place + 1:]
+            note("fromhex", attempt(lambda: bytes.fromhex(text.decode("latin-1"))), seen)
+
+
 def main():
     seen = {}
+    items(seen)
+    digits_of(seen)
     searches(seen)
     orders(seen)
     pieces(seen)

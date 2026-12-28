@@ -39,6 +39,11 @@ def number_to(length: Nat, index: Nat) -> Nat:
     return length + index
 
 
+def byte_to(length: Nat, index: Nat) -> Nat:
+    """The same for the bytes of a bytes object."""
+    return length + index
+
+
 def copies(place: Nat, count: Nat, times: Nat) -> list[Nat]:
     """The places that get one item, from the first one on."""
     match times:

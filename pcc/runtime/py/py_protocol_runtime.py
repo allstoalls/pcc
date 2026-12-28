@@ -10,6 +10,8 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYBYTESOBJECT_BYTE_LEN_OFFSET,
+    PYBYTESOBJECT_DATA_OFFSET,
     PY_TYPE_DICT,
     PYCLASSOBJECT_FIELD_NAMES_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
@@ -2581,13 +2583,15 @@ def _sum_set(roots, offset: int, value) -> int:
 
 # Bound both the locked list scan and the speculative immutable tuple scan.
 _SUM_RUN = 512
+# So many bytes add to a small int without overflow.
+_SUM_BYTES_RUN = 1048576
 _SUM_SMALL_MIN = -4611686018427387904
 _SUM_SMALL_MAX = 4611686018427387903
 
 
 def _sum_sequence(roots):
-    """The list or tuple that the iterator reads by index, borrowed, or NULL
-    for any other iterator and while runtime calls are logged."""
+    """The list, tuple or bytes that the iterator reads by index, borrowed, or
+    NULL for any other iterator and while runtime calls are logged."""
     it = load_ptr(roots, 0)
     if (is_tagged_int(it) != 0 or load_i32(it, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_ITER
             or load_i64(it, 24) < 0
@@ -2598,7 +2602,29 @@ def _sum_sequence(roots):
     if ptr_is_null(seq) != 0 or is_tagged_int(seq) != 0:
         return null()
     tag: int = load_i32(seq, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    return seq if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE else null()
+    return seq if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_BYTES else null()
+
+
+def _sum_bytes_run(roots, seq) -> int:
+    """_sum_sequence_run for the next bytes of ``seq`` and an int result."""
+    result = load_ptr(roots, 8)
+    if is_tagged_int(result) == 0:
+        return 0
+    it = load_ptr(roots, 0)
+    first: int = load_i64(it, 24)
+    count: int = load_i64(seq, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    if count > first + _SUM_BYTES_RUN:
+        count = first + _SUM_BYTES_RUN
+    if count <= first:
+        return 0
+    total: int = untag_int(result)
+    index: int = first
+    while index < count:
+        total = total + (load_i8(seq, PYBYTESOBJECT_DATA_OFFSET + index) & 255)
+        index = index + 1
+    store_i64(it, 24, index)
+    _sum_set(roots, 8, py_int_from_i64(total))
+    return index - first
 
 
 def _sum_sequence_run(roots, sums) -> int:
@@ -2613,6 +2639,8 @@ def _sum_sequence_run(roots, sums) -> int:
     if ptr_is_null(seq) != 0:
         return 0
     floats: int = 1 if ptr_is_null(sums) == 0 else 0
+    if load_i32(seq, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES:
+        return 0 if floats != 0 else _sum_bytes_run(roots, seq)
     result = load_ptr(roots, 8)
     if floats == 0 and is_tagged_int(result) == 0:
         return 0

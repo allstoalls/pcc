@@ -15,6 +15,7 @@ SECOND = '    store_ptr(pair, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE, secon
 LOST = '    if ptr_is_null(pair) != 0:\n        py_decref(first)\n        py_decref(second)\n'
 TAKE = 'length * C_POINTER_SIZE, load_ptr(item_slot, 0))\n'
 GROWN = '        store_ptr(item_slot, 0, null())\n        store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)\n'
+GIVEN = '        py_list_append(lst, item)\n        py_decref(item)\n'
 COUNT = '    _state_give(made, _STATE_AT, count)\n'
 FLAG = '    _state_give(made, _STATE_STRICT, flag)\n'
 KEPT = '    _state_give(made, _STATE_SOURCE, it)\n    _state_give(made, _STATE_FN, fn)\n'
@@ -64,6 +65,9 @@ def test_the_theorems_check():
     ('py_list.py', TAKE, TAKE.replace('length *', '(length + 1) *')),
     ('py_list.py', GROWN, GROWN.replace('length + 1', 'length + 2')),
     ('py_list.py', GROWN, GROWN.replace('length + 1', 'length')),
+    ('py_list.py', GIVEN, GIVEN.replace('        py_decref(item)\n', '')),
+    ('py_list.py', GIVEN, GIVEN + '        py_decref(item)\n'),
+    ('py_list.py', GIVEN, GIVEN + '    py_decref(item)\n'),
     ('py_iter.py', COUNT, COUNT.replace('_STATE_AT', '_STATE_SOURCE')),
     ('py_iter.py', FLAG, FLAG.replace('_STATE_STRICT', '_STATE_FN')),
     ('py_iter.py', KEPT, KEPT.replace('_STATE_FN', '_STATE_SOURCE')),
@@ -84,6 +88,8 @@ def test_a_wrong_place_has_no_proof(file, old, new):
     ('py_list.py', 'if length < load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) and (load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) == 0:',
      'if length <= load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET) and (load_i32(lst, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) == 0:'),
     ('py_list.py', GROWN, GROWN.replace('        store_ptr(item_slot, 0, null())\n', '')),
+    ('py_list.py', GIVEN, '        py_decref(item)\n        py_list_append(lst, item)\n'),
+    ('py_list.py', '    if _list_take(lst, given) == 0:\n', '    if _list_take(lst, given) != 0:\n'),
     ('py_iter.py', '    py_incref(fn)\n' + KEPT, KEPT),
     ('py_iter.py', '    py_incref(flag)\n', ''),
     ('py_iter.py', INDEX, INDEX.replace('        py_decref(made)\n', '')),

@@ -154,6 +154,7 @@ def test_actual_bytes_split_body_returns_owned_list_and_owned_same_family_parts(
         'load_i8': lambda ptr, offset: ptr[0][ptr[1] + offset],
         'ptr_add': lambda ptr, offset: (ptr[0], ptr[1] + offset),
         'py_list_new': lambda capacity: new([]), 'py_list_append': append, 'py_decref': decref,
+        'pcc_list_append_new': lambda sequence, item: sequence.value.append(item),
         '_bytes_new_same_family': lambda src, ptr, size: new(type(src.value)(ptr[0][ptr[1]:ptr[1] + size])),
         'py_int_value_i64': lambda value: value,
         'cstr': lambda text: text, 'py_exc_new': lambda tag, message: (tag, message),

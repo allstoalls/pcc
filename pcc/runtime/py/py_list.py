@@ -23,7 +23,8 @@ __pcc_runtime_port__ = True
 from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import PYLISTOBJECT_CAPACITY_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYLISTOBJECT_LENGTH_OFFSET, PYLISTOBJECT_SIZE, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_TUPLE
-from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_DICT, PY_TYPE_SET, PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET
+from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_SET, PY_TYPE_STR
 from pcc.runtime.py.py_abi_constants import PYFLOATOBJECT_VALUE_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PY_TYPE_FLOAT
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
@@ -834,18 +835,39 @@ def pcc_list_item_alone(lst, i: int):
     return item
 
 
+def _bytes_extreme(source, want_max: int):
+    """max() or min() of a bytes object, NULL when it is empty."""
+    length: int = load_i64(source, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    if length == 0:
+        return null()
+    most: int = load_i8(source, PYBYTESOBJECT_DATA_OFFSET) & 255
+    end: int = 255 if want_max != 0 else 0
+    index: int = 1
+    while index < length and most != end:
+        byte: int = load_i8(source, PYBYTESOBJECT_DATA_OFFSET + index) & 255
+        if want_max != 0:
+            if byte > most:
+                most = byte
+        elif byte < most:
+            most = byte
+        index = index + 1
+    return tag_int(most)
+
+
 @c_abi_export("pcc_numbers_extreme_alone")
 def pcc_numbers_extreme_alone(source, want_max: int):
-    """min() or max() of a tuple, or of a list while the process has one
-    thread, that has only small ints or only floats: a new reference to the
-    first item that no other one is below or above. NULL when the ordinary way
-    has to decide. No code of the program runs, so nothing changes meanwhile."""
+    """min() or max() of a bytes object, a tuple, or a list while the process
+    has one thread, that has only small ints or only floats: a new reference to
+    the first item that no other one is below or above. NULL when the ordinary
+    way has to decide. No code of the program runs, so nothing changes meanwhile."""
     if ptr_is_null(source) != 0 or is_tagged_int(source) != 0:
         return null()
     items = ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET)
     length: int = 0
     if load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
         length = load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
+    elif load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES:
+        return _bytes_extreme(source, want_max)
     elif _is_list_alone(source) != 0:
         length = load_i64(source, PYLISTOBJECT_LENGTH_OFFSET)
         items = load_ptr(source, PYLISTOBJECT_ITEMS_OFFSET)
@@ -2119,6 +2141,16 @@ def _list_take(lst, item_slot) -> int:
     return taken
 
 
+@c_abi_export("pcc_list_append_new")
+def pcc_list_append_new(lst, item) -> None:
+    """``lst.append(item)`` of a new reference, which is the list's from now on."""
+    given = stack_alloc(8)
+    store_ptr(given, 0, item)
+    if _list_take(lst, given) == 0:
+        py_list_append(lst, item)
+        py_decref(item)
+
+
 def _list_extend_iterable(destination, source, asks: int) -> None:
     borrowed = stack_alloc(2 * _LIST_EXTEND_SLOT_BYTES)
     store_ptr(borrowed, 0, destination)
@@ -2242,10 +2274,10 @@ def _list_extend_locked(list_slot, source_slot, tag: int) -> int:
     return status
 
 
-def _list_extend_numbers(list_slot, numbers) -> int:
+def _list_extend_numbers(list_slot, numbers, data) -> int:
     """Append the small ints of a range, given by its start, step and length,
-    in one transaction. They are words without an owner. Returns what
-    _list_extend_locked does."""
+    or as many bytes at ``data`` in one transaction. They are words without an
+    owner. Returns what _list_extend_locked does."""
     start: int = load_i64(numbers, 0)
     step: int = load_i64(numbers, 8)
     count: int = load_i64(numbers, 16)
@@ -2262,9 +2294,14 @@ def _list_extend_numbers(list_slot, numbers) -> int:
             if length + count <= load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):
                 items = load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET)
                 index: int = 0
-                while index < count:
-                    store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(start + index * step))
-                    index = index + 1
+                if ptr_is_null(data) == 0:
+                    while index < count:
+                        store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(load_i8(data, index) & 255))
+                        index = index + 1
+                else:
+                    while index < count:
+                        store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(start + index * step))
+                        index = index + 1
                 store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)
                 status = 0
         _list_unlock(a)
@@ -2305,8 +2342,12 @@ def _native_body_py_list_extend(_native_inputs) -> None:
     a = load_ptr(list_slot, 0)
     b = load_ptr(source_slot, 0)
     numbers = stack_alloc(3 * 8)
-    if py_range_small_numbers(b, numbers) != 0:
-        if _list_extend_numbers(list_slot, numbers) == -1:
+    data = null()
+    if btag == PY_TYPE_BYTES:
+        store_i64(numbers, 16, load_i64(b, PYBYTESOBJECT_BYTE_LEN_OFFSET))
+        data = ptr_add(b, PYBYTESOBJECT_DATA_OFFSET)
+    if ptr_is_null(data) == 0 or py_range_small_numbers(b, numbers) != 0:
+        if _list_extend_numbers(list_slot, numbers, data) == -1:
             py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
         return
     # CPython copies the items of a set, a dict or a dict view in one step,

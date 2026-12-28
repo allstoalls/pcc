@@ -116,6 +116,7 @@ pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int6
 pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_count = extern("pcc_byte_count", (c_ptr, c_int64, c_int64), c_int64)
 pcc_hex_digits = extern("pcc_hex_digits", (c_ptr, c_ptr, c_int64), c_void)
+pcc_hex_run = extern("pcc_hex_run", (c_ptr, c_ptr, c_int64), c_int64)
 pcc_byte_occurrences = extern("pcc_byte_occurrences", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
 pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
@@ -125,6 +126,7 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+pcc_list_append_new = extern("pcc_list_append_new", (c_ptr, c_ptr), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_exc_get_message = extern("py_exc_get_message", (c_ptr,), c_ptr)
@@ -2360,8 +2362,7 @@ def _bytes_split_piece(out, src, data, start: int, end: int) -> int:
     part = _bytes_new_same_family(src, ptr_add(data, start), end - start)
     if ptr_is_null(part):
         return -1
-    py_list_append(out, part)
-    py_decref(part)
+    pcc_list_append_new(out, part)
     return 0
 
 
@@ -4038,10 +4039,18 @@ def py_bytes_fromhex(text):
         return null()
     out_n: int = 0
     i: int = 0
+    runs: int = 1
     while i < n:
+        if runs != 0:
+            run: int = pcc_hex_run(ptr_add(tmp, out_n), ptr_add(data, i), n - i)
+            out_n = out_n + (run >> 1)
+            i = i + run
+            runs = 0
+            continue
         c: int = load_i8(data, i) & 255
         if _hex_space(c) != 0:
             i = i + 1
+            runs = 1
             continue
         # The two digits of a byte are adjacent.
         high: int = _hex_value(c)

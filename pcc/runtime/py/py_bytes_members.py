@@ -112,6 +112,7 @@ py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+pcc_list_append_new = extern("pcc_list_append_new", (c_ptr, c_ptr), c_void)
 py_join_items = extern("py_join_items", (c_ptr,), c_ptr)
 pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
@@ -1331,8 +1332,7 @@ def py_bytes_join_buffers(receiver, items):
         total = total + py_bytes_len(item)
         if index > 0:
             total = total + separator_length
-        py_list_append(members, item)
-        py_decref(item)
+        pcc_list_append_new(members, item)
         index = index + 1
     out = py_bytes_family_new(receiver, null(), total)
     if ptr_is_null(out) == 0:
@@ -1404,8 +1404,7 @@ def _splitlines_member(receiver, args):
         if ptr_is_null(line) != 0:
             py_decref(result)
             return null()
-        py_list_append(result, line)
-        py_decref(line)
+        pcc_list_append_new(result, line)
         start = following
     return result
 

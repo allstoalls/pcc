@@ -5,9 +5,10 @@ Copies of whole lists and tuples go through this function: ``count`` items,
 the source which item each round takes, at which place it starts, how it steps
 from one copy to the next, and how many references are counted for them at
 once. ``pcc_gc_share_steps`` does it one time, with steps between the items or
-between their places. ``_list_extend_numbers`` writes the small ints of a range, words
-that own nothing, behind the items of a list. ``_count_more_alone`` has to ask what ``pcc_gc_retain_alone`` asks, in
-the same order, for which ``lone_reader.py`` stands.
+between their places. ``_list_extend_numbers`` writes the small ints of a range, or
+the bytes of a bytes object, words that own nothing, behind the items of a list.
+``_count_more_alone`` has to ask what ``pcc_gc_retain_alone`` asks, in the same
+order, for which ``lone_reader.py`` stands.
 
 A digest covers everything else in these functions and in those that call
 them: that the items are counted before a place holds them, that the caller
@@ -114,12 +115,14 @@ def project(texts=None):
     store = walk.body[-2]
     require(ast.unparse(store).startswith('store_ptr(out, ') and ast.unparse(store.value.args[2]) == 'value', 'place of a step')
     terms['step_to'] = term(offset(store.value, 1), 'left')
-    walk = the((node for node in ast.walk(functions['_list_extend_numbers']) if isinstance(node, ast.While)
-                and ast.unparse(node.test) == 'index < count'), 'numbers')
-    store, step = walk.body
-    require(ast.unparse(step) == 'index = index + 1' and ast.unparse(store).startswith('store_ptr(items, ')
-            and ast.unparse(store.value.args[2]) == 'tag_int(start + index * step)', 'a small int')
-    terms['number_to'] = term(offset(store.value, 1), 'left')
+    walks = [node for node in ast.walk(functions['_list_extend_numbers']) if isinstance(node, ast.While)
+             and ast.unparse(node.test) == 'index < count']
+    require(len(walks) == 2, 'numbers')
+    for walk, to, small in zip(walks, ('byte_to', 'number_to'), ('tag_int(load_i8(data, index) & 255)', 'tag_int(start + index * step)')):
+        store, step = walk.body
+        require(ast.unparse(step) == 'index = index + 1' and ast.unparse(store).startswith('store_ptr(items, ')
+                and ast.unparse(store.value.args[2]) == small, 'a small int')
+        terms[to] = term(offset(store.value, 1), 'left')
     return terms, {name: digest(node) for name, node in functions.items()}
 
 
@@ -139,7 +142,7 @@ LOCKS = {
     '_list_snapshot_gc0': 'ffde3307c8aa204de1a3cb5fca23763bb4c45585a5b71e9112587b5d94bdf946',
     '_list_slice_gc0': 'd5f1c46452151d8eccea5e8c6995d2396fe37cca99099b48615e8fad0f2d0dca',
     '_list_extend_locked': '91c64f1e117ae510fd3b123e7c9703311cb5f310e6331eb98b0d0ac22336cd84',
-    '_list_extend_numbers': '5419d8eeac1d5a19699bf3475fd8eaca1adf09d196b89487e1f8b7a9b3420ab1',
+    '_list_extend_numbers': '5be5f725083e229230cc8fa90298ad55a83556c1d87a96d58f44fc1f3c8d83b5',
     '_tuple_track_if_needed': 'dfcf32956dece01092a761f21f832ea320f763ac5d1a64da4a2869b15a77d494',
     'py_tuple_from_splat': '302d0d99109638d790b9cfaba4cc20667e90991bb84f140c3a7f8844cd037411',
     '_tuple_from_list': '12699fdd513cb2494cdcfdeeed9c4b624f461cf773d6804a06e0ea20fcbc552d',
@@ -188,6 +191,11 @@ def step_to(index: Nat, out_step: Nat) -> Nat:
 def number_to(length: Nat, index: Nat) -> Nat:
     """The place that a round of _list_extend_numbers writes."""
     return {number_to}
+
+
+def byte_to(length: Nat, index: Nat) -> Nat:
+    """The same for the bytes of a bytes object."""
+    return {byte_to}
 
 
 def copies(place: Nat, count: Nat, times: Nat) -> list[Nat]:
