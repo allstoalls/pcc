@@ -58,6 +58,22 @@ def test_radix_text_reads_rendered_characters_and_round_trips():
         assert radix_text.round_trip(count) == 3 * sum(values)
 
 
+def test_integer_reads_keep_base_and_unicode_controls_distinct():
+    from benchmarks.python.features import radix_text
+
+    for operation, answers in (
+        (radix_text.decimal, (123, -7, 1001, 42)),
+        (radix_text.infer_base, (255, -63, 5, 1234)),
+        (radix_text.base36, (35, 36, -10, 1295)),
+        (radix_text.separators, (12345, 9, 10, -11)),
+        (radix_text.unicode_digits, (123, 7, 5, -4)),
+        (radix_text.large, (1, 255)),
+    ):
+        for count in (0, 1, 3, 4, 64, 257):
+            rounds, tail = divmod(count, len(answers))
+            assert operation(count) == rounds * sum(answers) + sum(answers[:tail])
+
+
 def test_each_documented_builtin_has_its_own_call():
     # https://docs.python.org/3.15/builtins/functions.html
     # Discover the public callables in a fresh interpreter with no site
