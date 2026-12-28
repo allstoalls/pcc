@@ -55,6 +55,8 @@ missing from this page, or when an entry here no longer exists.
   - `pcc/frontends/java/`: Java source frontend and the frozen bytecode
     experiment.
   - `pcc/frontends/go/`: typed Go frontend.
+  - `pcc/frontends/scala/`: Scala 2.13 source frontend using the shared
+    Java source analysis and object lowering.
   - `pcc/frontends/typescript/`, `pcc/frontends/scheme/`,
     `pcc/frontends/ocaml/`, `pcc/frontends/prolog/`, `pcc/frontends/haskell/`:
     frontends over the [functional layer](design/functional-layer.md) that only
@@ -101,6 +103,7 @@ missing from this page, or when an entry here no longer exists.
 - `tests/typescript/`, `tests/scheme/`, `tests/ocaml/`, `tests/prolog/`,
   `tests/haskell/`: parsers, with the first blockers of each target project, which
   `scripts/source_frontier.py` records, and programs whose output is compared.
+- `tests/scala/`: Scala source, managed-runtime and Spark-shaped tests.
 - `tests/functional/`: the layer that these languages share.
 - `tests/integration/`: end-to-end builds of real programs and packages from
   `projects/` (SQLite, PostgreSQL, nginx, PCRE, readline, zstd, NumPy) and
@@ -144,6 +147,8 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
 - `projects/numpy-2.4.4`: NumPy source for the package, Meson, C-API and
   native frontier gates (`scripts/numpy_*`, `tests/integration/test_numpy_*`,
   `tests/test_numpy_*`).
+- `projects/ftlc-0.4.28`: pinned FTLC C++23 compiler source and
+  design reference; see its [PCC source target notes](../projects/ftlc-0.4.28/PCC-README.md).
 - `projects/c-testsuite`: `tests/c/test_c_testsuite.py`.
 - `projects/clang-c-tests`: `tests/c/test_clang_c.py`.
 - `projects/gcc-torture-execute`: `tests/c/test_gcc_torture_execute.py`,

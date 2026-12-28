@@ -695,6 +695,9 @@ class Lowerer:
         dest_name,op,ptr_ty,ptr,ty,value,_ordering=data
         if op not in ("add","sub","xchg","and","or","xor"):
             raise MIRUnsupported("atomicrmw operation")
+        # Share the legacy width/type contract before MIR treats pointers as
+        # machine words (including when the returned old value is dead).
+        x64._atomic_width_check(self.func,"atomicrmw",ty,allow_pointer=op=="xchg")
         dest_id=self.kernel.value_id(dest_name)
         dest=self.destination(dest_name,ty) if dest_id>=0 and self.mir.values[dest_id].used else None
         source=self.location(value,ty)

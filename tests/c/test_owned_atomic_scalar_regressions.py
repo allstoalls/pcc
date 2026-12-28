@@ -101,9 +101,20 @@ def test_pointer_load_and_store_keep_values_and_neighbors():
 
 
 @pytest.mark.parametrize("target", TARGETS)
-def test_pointer_arithmetic_atomicrmw_remains_rejected(monkeypatch, target):
+@pytest.mark.parametrize("op", ("add", "sub", "and", "or", "xor"))
+@pytest.mark.parametrize("used", (True, False), ids=("read-old", "dead-old"))
+def test_pointer_arithmetic_atomicrmw_remains_rejected(monkeypatch, target, op, used):
     monkeypatch.setattr(subprocess, "Popen", _forbid_process)
-    ir = "define ptr @bad(ptr %p, ptr %v) {\nentry:\n %r = atomicrmw add ptr %p, ptr %v seq_cst\n ret ptr %r\n}\n"
+    result = "%r" if used else "null"
+    ir = f"define ptr @bad(ptr %p, ptr %v) {{\nentry:\n %r = atomicrmw {op} ptr %p, ptr %v seq_cst\n ret ptr {result}\n}}\n"
+    with pytest.raises(BackendUnavailable, match="atomicrmw"):
+        emit_owned_object(ir, target)
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_one_bit_atomicrmw_remains_rejected(monkeypatch, target):
+    monkeypatch.setattr(subprocess, "Popen", _forbid_process)
+    ir = "define i1 @bad(ptr %p, i1 %v) {\nentry:\n %r = atomicrmw add ptr %p, i1 %v seq_cst\n ret i1 %r\n}\n"
     with pytest.raises(BackendUnavailable, match="atomicrmw"):
         emit_owned_object(ir, target)
 
