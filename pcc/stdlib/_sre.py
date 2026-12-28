@@ -44,6 +44,7 @@ _run: "extern" = extern(
     (c_obj, c_obj, c_int64, c_int64, c_int64, c_int64, c_int64, c_int64),
     c_obj,
 )
+_run_str: "extern" = extern("pcc_sre_run_str", (c_obj, c_obj, c_int64, c_int64), c_obj)
 _run_all: "extern" = extern(
     "pcc_sre_run_all",
     (c_obj, c_obj, c_int64, c_int64, c_int64, c_int64, c_int64),
@@ -58,6 +59,10 @@ _cased: "extern" = extern("pcc_sre_cased", (c_int64,), c_int64)
 _AT = 0
 _FULL = 1
 _ANYWHERE = 2
+
+# The positions of a call that names none.
+_START = 0
+_END = sys.maxsize
 
 _FLAG_LOCALE = 4
 _FLAG_UNICODE = 32
@@ -144,6 +149,9 @@ class _Subject:
 
 
 def _find(pattern, string, pos, endpos, how):
+    if type(string) is str and pos is _START and endpos is _END and not pattern._isbytes:
+        spans = _run_str(pattern._code, string, pattern._groups, how)
+        return None if spans is None else _new_match(pattern, string, spans)
     subject = _Subject(pattern, string, pos, endpos)
     if subject.pos > subject.endpos:
         return None
@@ -195,19 +203,19 @@ class Pattern:
         """A dictionary mapping group names to group numbers."""
         return _mappingproxy(self._groupindex)
 
-    def prefixmatch(self, string, pos=0, endpos=sys.maxsize):
+    def prefixmatch(self, string, pos=_START, endpos=_END):
         """Matches zero or more characters at the beginning of the string."""
         return _find(self, string, pos, endpos, _AT)
 
-    def match(self, string, pos=0, endpos=sys.maxsize):
+    def match(self, string, pos=_START, endpos=_END):
         """Matches zero or more characters at the beginning of the string."""
         return _find(self, string, pos, endpos, _AT)
 
-    def fullmatch(self, string, pos=0, endpos=sys.maxsize):
+    def fullmatch(self, string, pos=_START, endpos=_END):
         """Matches against all of the string."""
         return _find(self, string, pos, endpos, _FULL)
 
-    def search(self, string, pos=0, endpos=sys.maxsize):
+    def search(self, string, pos=_START, endpos=_END):
         """Scan through string looking for a match, and return a corresponding match object instance.
 
         Return None if no position in the string matches."""
@@ -345,17 +353,20 @@ class Match:
     @property
     def string(self):
         """The string passed to match() or search()."""
-        return self._subject.string
+        subject = self._subject
+        return subject if type(subject) is str else subject.string
 
     @property
     def pos(self):
         """The index into the string at which the RE engine started looking for a match."""
-        return self._subject.pos
+        subject = self._subject
+        return 0 if type(subject) is str else subject.pos
 
     @property
     def endpos(self):
         """The index into the string beyond which the RE engine will not go."""
-        return self._subject.endpos
+        subject = self._subject
+        return len(subject) if type(subject) is str else subject.endpos
 
     @property
     def lastindex(self):
@@ -382,7 +393,9 @@ class Match:
 
     def _place(self, group):
         """Where the start of a group stands in the spans."""
-        if isinstance(group, int):
+        if type(group) is int:
+            number = group
+        elif isinstance(group, int):
             number = int(group)
         # An exact str always names a group. A str subclass can supply
         # __index__, in which case its numeric group takes precedence.
@@ -400,6 +413,8 @@ class Match:
         if low < 0:
             return default
         subject = self._subject
+        if type(subject) is str:
+            return subject[low:spans[place + 1]]
         if isinstance(subject.string, (str, bytes)):
             return subject.exact[low:spans[place + 1]]
         # A buffer is read again: it may have changed since the search.
@@ -464,6 +479,7 @@ class Match:
 
 
 def _new_match(pattern, subject, spans):
+    """``subject`` is the string itself after a match in all of an exact str."""
     match = object.__new__(Match)
     match._re = pattern
     match._subject = subject

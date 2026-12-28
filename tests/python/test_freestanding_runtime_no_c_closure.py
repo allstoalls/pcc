@@ -1498,7 +1498,7 @@ def test_regex_engine_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     for symbol in ("pcc_sre_find", "pcc_sre_find_all", "pcc_sre_core_match", "pcc_sre_core_search"):
         assert owners[symbol] == {"freestanding_sre_engine.o"}, symbol
-    for symbol in ("pcc_sre_run", "pcc_sre_run_all", "pcc_sre_text", "pcc_sre_code"):
+    for symbol in ("pcc_sre_run", "pcc_sre_run_str", "pcc_sre_run_all", "pcc_sre_text", "pcc_sre_code"):
         assert owners[symbol] == {"py_sre_runtime.o"}, symbol
     assert not [symbol for symbol in owners if symbol.startswith(("py_re_", "pcc_re_"))]
 

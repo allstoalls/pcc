@@ -90,9 +90,13 @@ def pcc_sre_run(
     """
     size: int = groups * 2 + 3
     output = stack_alloc(8)
-    store_ptr(output, 0, malloc(size * 8))
-    if ptr_is_null(load_ptr(output, 0)) != 0:
-        return _out_of_memory()
+    # Most patterns have few groups.
+    few = stack_alloc(168)
+    store_ptr(output, 0, few)
+    if size > 21:
+        store_ptr(output, 0, malloc(size * 8))
+        if ptr_is_null(load_ptr(output, 0)) != 0:
+            return _out_of_memory()
     status: int = pcc_sre_find(
         py_bytes_data_ptr(code), _text_data(text), width, start, end, groups,
         mode, advance, load_ptr(output, 0),
@@ -104,7 +108,22 @@ def pcc_sre_run(
         py_incref(result)
     else:
         result = _out_of_memory()
-    free(load_ptr(output, 0))
+    if size > 21:
+        free(load_ptr(output, 0))
+    return result
+
+
+@c_abi_export("pcc_sre_run_str")
+def pcc_sre_run_str(code, string, groups: int, mode: int):
+    """``pcc_sre_run`` from the start to the end of an exact str."""
+    length: int = py_str_len(string)
+    if py_str_byte_len(string) == length:
+        return pcc_sre_run(code, string, 1, 0, length, groups, mode, 0)
+    text = pcc_sre_text(string)
+    if ptr_is_null(text) != 0:
+        return text
+    result = pcc_sre_run(code, text, 4, 0, length, groups, mode, 0)
+    py_decref(text)
     return result
 
 
