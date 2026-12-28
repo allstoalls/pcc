@@ -13,9 +13,17 @@ as long as one is left, so that most ways through need no jump.
 from pcc.ir.ir import UNLIKELY_BLOCK
 
 from .self_backend_ir import (
+    PARSED_INSTRUCTION_KIND_BINOP as BINOP,
+    PARSED_INSTRUCTION_KIND_BR as BR,
+    PARSED_INSTRUCTION_KIND_BR_COND as BR_COND,
     PARSED_INSTRUCTION_KIND_CALL as CALL,
+    PARSED_INSTRUCTION_KIND_ICMP as ICMP,
+    PARSED_INSTRUCTION_KIND_LOAD as LOAD,
+    PARSED_INSTRUCTION_KIND_RET as RET,
+    PARSED_INSTRUCTION_KIND_RET_VOID as RET_VOID,
     PARSED_INSTRUCTION_KIND_SYSCALL6 as SYSCALL,
     PARSED_INSTRUCTION_KIND_UNREACHABLE as UNREACHABLE,
+    _interned_operands,
 )
 from .self_backend_value_arena import CompilerInt4
 
@@ -118,21 +126,122 @@ def unlikely_blocks(kernel, blocks) -> list[bool]:
     return [not normal for normal in entered]
 
 
+# How a block that returns soon does it.
+_GOES_ON, _RETURNS, _CALLS_SLOW_PATH = 0, 1, 2
+# More instructions than these are work, not giving up.
+_FEW = 3
+
+
+def _ways_out(kernel, blocks) -> list[int]:
+    """For each block, whether it does next to nothing but return, leave the work to another function, or call an outlined slow path."""
+    ways = [_GOES_ON] * len(blocks)
+    for block in blocks:
+        if block.terminator_kind in (RET, RET_VOID) and len(block.instructions) <= _FEW:
+            ways[block.block_id] = _RETURNS
+            for operation in block.instructions:
+                if operation.kind == CALL:
+                    metadata: CompilerInt4 = kernel.instruction_metadata_by_id(operation.instruction_id)
+                    header: CompilerInt4 = kernel.call_header(metadata.second)
+                    if not header.third & 1 and ".slow." in kernel.call_texts[header.second]:
+                        ways[block.block_id] = _CALLS_SLOW_PATH
+    changed = True
+    while changed:
+        changed = False
+        for block in reversed(blocks):
+            if ways[block.block_id] == _GOES_ON and block.terminator_kind == BR and len(block.instructions) <= 1:
+                # A block of no instruction gives a phi its value: a helper that was copied here returns.
+                way = ways[block.successors[0]] if block.instructions else _RETURNS
+                if way != _GOES_ON and all(operation.kind != CALL for operation in block.instructions):
+                    ways[block.block_id] = way
+                    changed = True
+    return ways
+
+
+def _condition(kernel, block):
+    """The comparison that a block ends with, and the operation in the block that gives its left side."""
+    for position in range(len(block.instructions) - 1, -1, -1):
+        operation = block.instructions[position]
+        if operation.result >= 0 and operation.result == block.terminator_inputs[0]:
+            if operation.kind != ICMP:
+                break
+            test = _interned_operands(kernel.instruction_data_by_id(operation.instruction_id, block.block_id, position))
+            left = kernel.value_id(str(test[3]))
+            for earlier in range(position - 1, -1, -1):
+                # Also one that the comparison has absorbed, which has no result of its own any more.
+                if left >= 0 and kernel.defined_value_id(block.block_id, earlier) == left:
+                    return test, block.instructions[earlier]
+            return test, None
+    return None, None
+
+
+def _likely_way(kernel, test, value) -> int:
+    """Which way a branch on ``test`` is likely to go: 0 if it holds, 1 if not, -1 if nothing says so."""
+    if test is None:
+        return -1
+    predicate, _name, kind, left, right = test
+    if kind.is_int and kind.width == 1:
+        return -1
+    right = str(right)
+    if right in ("null", "0"):
+        if predicate not in ("eq", "ne"):
+            return {"slt": 1, "sle": 1, "sgt": 0, "sge": 0}.get(predicate, -1)
+        zero = predicate == "ne"
+        if value is not None and value.kind == BINOP:
+            metadata: CompilerInt4 = kernel.instruction_metadata_by_id(value.instruction_id)
+            operation: CompilerInt4 = kernel.instruction_record(metadata.second)
+            if kernel.call_texts[operation.first] == "and":
+                # A flag is seldom set.
+                zero = not zero
+        elif value is not None and value.kind == LOAD and kind.width == 32:
+            return -1
+        return int(not zero)
+    if right.lstrip("-").isdigit():
+        return {"ult": 0, "ule": 0, "ugt": 1, "uge": 1}.get(predicate, -1)
+    return {"slt": 0, "sle": 0, "ult": 0, "ule": 0, "eq": 1, "sgt": 1, "sge": 1, "ugt": 1, "uge": 1, "ne": 0}[predicate]
+
+
+def _seldom(kernel, blocks) -> list[int]:
+    """The successor of each two-way branch that a run seldom takes, or -1.
+
+    Nobody has run the program, so this goes by what programs do: an outlined
+    slow path is slow, a pointer is not null, a number is neither zero nor
+    negative and a flag is not set, an index is in its range, two things are
+    not equal, and a function that goes on has more to do than one that returns
+    at once or leaves the work to another.
+    """
+    ways = _ways_out(kernel, blocks)
+    seldom = [-1] * len(blocks)
+    for block in blocks:
+        if block.terminator_kind != BR_COND or block.successors[0] == block.successors[1]:
+            continue
+        yes, no = block.successors
+        if (ways[yes] == _CALLS_SLOW_PATH) != (ways[no] == _CALLS_SLOW_PATH):
+            seldom[block.block_id] = yes if ways[yes] == _CALLS_SLOW_PATH else no
+            continue
+        way = _likely_way(kernel, *_condition(kernel, block))
+        if way >= 0:
+            seldom[block.block_id] = block.successors[1 - way]
+        elif (ways[yes] == _GOES_ON) != (ways[no] == _GOES_ON):
+            seldom[block.block_id] = no if ways[yes] == _GOES_ON else yes
+    return seldom
+
+
 def ordered_blocks(kernel, blocks) -> list:
     """The blocks of a function, those of a normal run first. The first block stays the first."""
     count = len(blocks)
     unlikely = unlikely_blocks(kernel, blocks)
+    seldom = _seldom(kernel, blocks)
     order: list = []
     placed = [False] * count
     if count:
-        _follow(blocks, 0, unlikely, placed, order)
+        _follow(blocks, 0, unlikely, seldom, placed, order)
     for block in blocks:
         if not placed[block.block_id]:
-            _follow(blocks, block.block_id, None, placed, order)
+            _follow(blocks, block.block_id, None, seldom, placed, order)
     return order
 
 
-def _follow(blocks, first: int, unlikely, placed: list, order: list) -> None:
+def _follow(blocks, first: int, unlikely, seldom: list, placed: list, order: list) -> None:
     """Place ``first`` and all that it reaches, without the ``unlikely``."""
     waiting = [first]
     while waiting:
@@ -142,17 +251,17 @@ def _follow(blocks, first: int, unlikely, placed: list, order: list) -> None:
             block = blocks[block_id]
             order.append(block)
             following = -1
-            # The first in source order goes next, the others later: what was
-            # put off last is nearest.
+            # The likely one goes next, or the first in source order, and the
+            # others later: what was put off last is nearest.
             for successor in block.successors:
                 if placed[successor] or unlikely is not None and unlikely[successor]:
                     continue
                 if following < 0:
                     following = successor
-                elif successor < following:
+                elif following == seldom[block_id] or successor != seldom[block_id] and successor < following:
                     waiting.append(following)
                     following = successor
-                elif successor > following:
+                elif successor != following:
                     waiting.append(successor)
             if following < 0:
                 break

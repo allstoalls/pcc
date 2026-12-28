@@ -40,6 +40,7 @@ _SCANNED_OPERATIONS = (
     PARSED_INSTRUCTION_KINDS.index("call"), PARSED_INSTRUCTION_KINDS.index("syscall6"),
 )
 _ICMP = PARSED_INSTRUCTION_KINDS.index("icmp")
+_SELECT = PARSED_INSTRUCTION_KINDS.index("select")
 _SCANNED_REGISTERS = (3, 6, 7, 12, 13, 14, 15)
 
 
@@ -113,6 +114,13 @@ def _alias(a: Location, b: Location) -> bool:
     return a.kind in ("reg","slot","incoming","outgoing") and a.kind==b.kind and a.payload==b.payload
 
 
+def _moves_only(value: str) -> bool:
+    """Whether a register takes ``value`` by moves, which leave the flags alone."""
+    if value.startswith("@"):
+        return x64._tls_global(value) is None
+    return not x64._is_constant_gep_value(value) or bool(x64._constant_gep_operand(value))
+
+
 def _immediate_ok(location: Location) -> bool:
     lo, hi = _IMMEDIATE_RANGES[location.width]
     return lo <= int(location.payload) <= hi
@@ -151,7 +159,7 @@ def _filled(count: int, byte: int) -> list[str]:
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
-               "last_calls","calls_ahead",
+               "last_calls","calls_ahead","next_block","edge_ways","flag_selects",
                "_retire_register_owner","_retire_register_masks")
 
     def __init__(self, func, plan, mir: X86MIRFunction, allocation: X86MIRAllocation, compact_padding=None, frame_layout=None):
@@ -162,12 +170,18 @@ class Lowerer:
         self.kernel = get_indexed_function_kernel(func)
         self.pinned = set(mir.pinned)
         self.flag_branches: dict[int, str] = {}
-        # The same for an exit in the middle of a block, by its edge.
+        # The same for an exit in the middle of a block, by its edge, and for
+        # a select, by its instruction.
         self.flag_exits: dict[int, str] = {}
+        self.flag_selects: dict[int, str] = {}
         # A predicate that an exit asks, by its result and then by the edge:
         # the word that has to be 0 for the answer 0, and the lines that ask.
         self.polls: dict[int, tuple[str, list[str]]] = {}
         self.exit_polls: dict[int, tuple[str, list[str]]] = {}
+        # The block that lies behind the one at hand, and the ways along
+        # edges that no block goes on to, for the end of the function.
+        self.next_block=-1
+        self.edge_ways: list[str] = []
         self.suffix_positions=_instruction_suffixes(self.kernel,plan)
         self.compact_padding=compact_padding
         self.frame_layout=frame_layout
@@ -830,23 +844,41 @@ class Lowerer:
                           "  sub rcx, 1",f"  jne {tag}_loop",tag+"_end:"))
         return lines+self.retire(operation.inputs,live_after)
 
-    def select(self,data):
+    def select(self,data,test=""):
+        """Move one of two values without a jump. The flags hold the answer to
+        ``test`` if there is one, and the condition's register if not."""
         name,ty,cond,true_value,false_value=data
         dest=self.destination(name,ty)
         if dest is None:return []
-        condition=self.location(cond,TypeDesc("int",1))
-        if condition.kind=="imm":
-            return self.copy(dest,self.location(true_value if int(condition.payload)&1 else false_value,ty))
         lines=[]
-        if condition.kind!="reg":
-            temporary=_register(10,1);lines.extend(self.copy(temporary,condition));condition=temporary
-        false_label=x64._value_label(self.func.name,name,"mir_select_false")
-        done=x64._value_label(self.func.name,name,"mir_select_done")
-        lines.extend((f"  test {_text(condition)}, {_text(condition)}",f"  je {false_label}"))
-        lines.extend(self.copy(dest,self.location(true_value,ty)))
-        lines.extend((f"  jmp {done}",false_label+":"))
-        lines.extend(self.copy(dest,self.location(false_value,ty)))
-        lines.append(done+":")
+        if not test:
+            condition=self.location(cond,TypeDesc("int",1))
+            if condition.kind=="imm":
+                return self.copy(dest,self.location(true_value if int(condition.payload)&1 else false_value,ty))
+            if condition.kind!="reg":
+                temporary=_register(10,1);lines.extend(self.copy(temporary,condition));condition=temporary
+            lines.append(f"  test {_text(condition)}, {_text(condition)}")
+            if not (_moves_only(true_value) and _moves_only(false_value)):
+                # Finding such an address adds to a register.
+                false_label=x64._value_label(self.func.name,name,"mir_select_false")
+                done=x64._value_label(self.func.name,name,"mir_select_done")
+                return [*lines,f"  je {false_label}",*self.copy(dest,self.location(true_value,ty)),f"  jmp {done}",
+                        false_label+":",*self.copy(dest,self.location(false_value,ty)),done+":"]
+            test="ne"
+        yes,no=self.location(true_value,ty),self.location(false_value,ty)
+        if _alias(yes,no):return self.copy(dest,yes)
+        # The flags are not asked again before the last line, and no move writes them.
+        result=dest if dest.kind=="reg" else _register(10,dest.width)
+        if _alias(result,yes):
+            yes,no=no,yes
+            test=x64._BRANCH_INVERSES["j"+test][1:]
+        width=max(4,dest.width)
+        if yes.kind!="reg" and not (_memory(yes) and yes.width==width):
+            temporary=_register(11,yes.width);lines.extend(self.copy(temporary,yes));yes=temporary
+        lines.extend(self.copy(result,no))
+        other=_register(int(yes.payload),width) if yes.kind=="reg" else yes
+        lines.append(f"  cmov{test} {_text(_register(int(result.payload),width))}, {_text(other)}")
+        if result is not dest:lines.extend(self.copy(dest,result))
         return lines
 
     def call(self,data,operation,live_after,tail=False):
@@ -1016,12 +1048,14 @@ class Lowerer:
                    and mir_block.terminator_inputs==(operation.result,)
                    and plain
                    and not (self.allocation.live_out[block_id] & (1<<operation.result)))
-            if fused:
+            chosen=leave is None and not fused and plain and self._read_by_select_only(block_id,position)
+            if fused or chosen:
                 mask=self.mir.selection.masks.get(ins)
                 condition=_CONDITIONS[data[0] if mask is None else mask[3]]
                 if leave is not None:self.flag_exits[leave.edge_id]=condition
+                elif chosen:self.flag_selects[mir_block.instructions[position+1].instruction_id]=condition
                 else:self.flag_branches[block_id]=condition
-            lines=self.compare(data,fused=fused,instruction_id=ins)
+            lines=self.compare(data,fused=fused or chosen,instruction_id=ins)
             poll=self.polls.pop(operation.inputs[0],None) if operation.inputs else None
             if poll is not None:
                 self.exit_polls[leave.edge_id]=(poll[0],poll[1]+lines)
@@ -1035,7 +1069,7 @@ class Lowerer:
         elif kind=="atomicrmw":lines=self.atomic(data,ins)
         elif kind=="cmpxchg":lines=self.compare_exchange(data,ins)
         elif kind=="extractvalue":lines=self.extract_pair(data,ins)
-        elif kind=="select":lines=self.select(data)
+        elif kind=="select":lines=self.select(data,self.flag_selects.get(ins,""))
         elif kind=="freeze":
             name,ty,value=data;dest=self.destination(name,ty);lines=[] if dest is None else self.copy(dest,self.location(value,ty))
         elif kind=="fence":
@@ -1050,6 +1084,19 @@ class Lowerer:
         # part is still to be read, left their answer in the flags.
         if kind not in ("icmp","cmpxchg","extractvalue"):retired=_without_flags(retired)
         return lines+retired
+
+    def _read_by_select_only(self,block_id,position):
+        """Whether the next instruction chooses by the comparison at ``position`` and nothing else reads it."""
+        block=self.mir.blocks[block_id];result=block.instructions[position].result
+        if position+1>=len(block.instructions) or self.allocation.live_out[block_id]>>result&1 or result in block.terminator_inputs:
+            return False
+        chooser=block.instructions[position+1]
+        if chooser.kind!=_SELECT or chooser.instruction_id in self.mir.selection.absorbed or chooser.inputs.count(result)!=1:
+            return False
+        _name,_type,condition,yes,no=_interned_operands(self.kernel.instruction_data_by_id(chooser.instruction_id,block_id,position+1))
+        return (self.kernel.value_id(condition)==result and _moves_only(yes) and _moves_only(no)
+                and all(result not in later.inputs for later in block.instructions[position+2:])
+                and all(leave.condition!=result for leave in block.exits))
 
     def polled_word(self,data,block_id,position):
         """The word whose 0 answers the predicate called at ``position``, if the
@@ -1260,18 +1307,24 @@ class Lowerer:
             # Only actual parallel-copy/retirement work requires an edge
             # stub. The other edge runs inline, as in the legacy selector.
             true_label=x64._edge_label(func.name,block_name,true_target) if true_moves else true_block
-            if fused:
-                lines.append("  j"+fused+" "+true_label)
-            else:
+            if not fused:
                 if value.kind!="reg":
                     temporary=_register(10,1);lines.extend(self.copy(temporary,value));value=temporary
-                lines.extend((f"  test {_text(value)}, {_text(value)}",f"  jne {true_label}"))
-            lines.extend(false_moves)
-            lines.append("  jmp "+false_block)
-            if true_moves:
-                lines.extend(("",true_label+":"))
-                lines.extend(true_moves)
-                lines.append("  jmp "+true_block)
+                lines.append(f"  test {_text(value)}, {_text(value)}")
+                fused="ne"
+            true_way=([true_label+":"] if true_moves else [])+true_moves+["  jmp "+true_block]
+            false_way=false_moves+["  jmp "+false_block]
+            if self.kernel.block_id(true_target)==self.next_block:
+                # The block that lies next is reached without a jump. What
+                # the other edge moves waits behind the function's blocks.
+                if false_moves:
+                    false_block=x64._edge_label(func.name,block_name,false_target)
+                    self.edge_ways.extend(["",false_block+":"]+false_way)
+                lines.append("  "+x64._BRANCH_INVERSES["j"+fused]+" "+false_block)
+                return lines+true_way
+            lines.append("  j"+fused+" "+true_label)
+            lines.extend(false_way)
+            if true_moves:self.edge_ways.extend([""]+true_way)
             return lines
         if kind=="switch":
             ty,name,default,cases=data
@@ -1307,8 +1360,10 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
     func=lowerer.func;kernel=lowerer.kernel;plan=lowerer.plan
     entry,suffix,terminator=_x86_block_id_route_indexes(plan,kernel)
     lines=[];cold_lines=[]
-    for block in ordered_blocks(kernel,lowerer.mir.blocks):
+    order=ordered_blocks(kernel,lowerer.mir.blocks)
+    for place,block in enumerate(order):
         block_id=block.block_id;name=kernel.block_names[block_id]
+        lowerer.next_block=order[place+1].block_id if place+1<len(order) else -1
         if block_id:lines.append("")
         lines.append(x64._block_label(func.name,name)+":")
         block_entry=entry.get(block_id)
@@ -1339,6 +1394,7 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
         if term_prefix is not None:lines.extend(term_prefix)
         term=kernel.diagnostic_terminator(block_id)
         lines.extend(lowerer.terminator(func,name,term))
+    lines.extend(lowerer.edge_ways)
     lines.extend(cold_lines)
     return lines
 
