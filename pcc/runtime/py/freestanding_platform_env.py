@@ -291,11 +291,15 @@ def _env_lookup_locked(name, name_len: i64):
         global_addr("pcc_platform_env_count"), 0, "relaxed"
     )
     entries = global_load_ptr("pcc_platform_env_entries")
+    # An entry that begins with another byte is no match, but on Windows,
+    # where case does not count: pcc/proof/env_first_byte.py.
+    first: i64 = -1 if load_i8(target_sys_platform(), 0) == 119 else load_i8(name, 0)
     index: i64 = 0
     while index < count:
         entry = load_ptr(entries, index * 8)
-        if _env_entry_matches(entry, name, name_len) != 0:
-            return ptr_add(entry, name_len + 1)
+        if ptr_is_null(entry) == 0 and (first < 0 or load_i8(entry, 0) == first):
+            if _env_entry_matches(entry, name, name_len) != 0:
+                return ptr_add(entry, name_len + 1)
         index = index + 1
     return null()
 
