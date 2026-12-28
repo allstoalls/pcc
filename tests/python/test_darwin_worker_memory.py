@@ -169,12 +169,30 @@ def test_ordinary_darwin_can_keep_packed_output_for_serial_jobs(monkeypatch):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "0")
     assert not parallel._oversized_assembly_handoff_required(True, 2)
     monkeypatch.delenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT")
-    darwin_pcc.platform = "linux"
-    assert parallel._oversized_assembly_handoff_required(True, 2)
-    darwin_pcc.platform = "darwin"
     darwin_pcc.implementation.name = "cpython"
     assert parallel._oversized_assembly_handoff_required(True, 2)
     assert calls == []
+
+
+@pytest.mark.parametrize("jobs", (1, 4))
+def test_ordinary_linux_keeps_packed_output_within_the_measured_peak(monkeypatch, jobs):
+    """Large jobs share the pool only where memory fits all of it, and then
+    each writes its own object. Alone, one needs that peak once."""
+    from pcc.frontends.python import pipeline_frontend_parallel as parallel
+
+    monkeypatch.setattr(workers, "sys", SimpleNamespace(
+        platform="linux", implementation=SimpleNamespace(name="pcc")))
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    for name in (workers.WORKER_TREE_BUDGET_ENV, "PCC_WORKER_TREE_STATE_PATH",
+                 "PCC_DIRECT_INDEXED_NATIVE_OBJECT", "PCC_DEFER_FRONTEND_CODEGEN_PLAN"):
+        monkeypatch.delenv(name, raising=False)
+    alone = workers.WORKER_COORDINATOR_RESERVE_BYTES + workers.COMPILED_CODEGEN_WORKER_PEAK_BYTES
+    shared = (workers.WORKER_COORDINATOR_RESERVE_BYTES
+              + max(2, jobs) * workers.COMPILED_CODEGEN_WORKER_PEAK_BYTES)
+    for free in (0, alone - 1, alone, shared - 1, shared):
+        monkeypatch.setattr(workers, "free_memory_bytes", lambda: free)
+        assert parallel._oversized_assembly_handoff_required(True, 3) == (free < alone)
+        assert parallel._serial_codegen_prefix_count(3, True, jobs) == (0 if free >= shared else 3)
 
 
 @pytest.mark.parametrize("jobs", [3, 4])

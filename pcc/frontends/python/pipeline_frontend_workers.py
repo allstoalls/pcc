@@ -297,15 +297,19 @@ def unguarded_native_jobs(jobs: int, worker_peak_bytes: int, hard_cap: int) -> i
 
 
 def unguarded_oversized_object_fits() -> bool:
-    """Budget a single large Darwin worker plus its live coordinator.
+    """Whether a large compiled worker can emit its packed object itself
+    beside the live coordinator.
 
     Even if all workers are serialized, emitting the packed object in the
-    worker can overlap its frontend heap. Use the full large-worker estimate
-    above. Other systems can overlap large jobs and need their own bound.
+    worker can overlap its frontend heap. On Darwin use the full large-worker
+    estimate above. Elsewhere large jobs that share the pool were admitted by
+    ``unguarded_codegen_overlaps`` with the measured peak of a worker that
+    writes objects, and those that run alone need that peak once.
     """
-    if sys.platform != "darwin" or sys.implementation.name != "pcc":
+    if sys.implementation.name != "pcc":
         return False
-    return free_memory_bytes() >= WORKER_COORDINATOR_RESERVE_BYTES + COMPILED_OVERSIZED_WORKER_PEAK_BYTES
+    peak = COMPILED_OVERSIZED_WORKER_PEAK_BYTES if sys.platform == "darwin" else COMPILED_CODEGEN_WORKER_PEAK_BYTES
+    return free_memory_bytes() >= WORKER_COORDINATOR_RESERVE_BYTES + peak
 
 
 def unguarded_codegen_overlaps(jobs: int) -> bool:

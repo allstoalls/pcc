@@ -995,12 +995,16 @@ class _Link:
         image[:len(head)] = head
 
 
-def link_image(paths, extra_objects, archives, *, entry: str, machine: int,
+def link_image(inputs, extra_objects, archives, *, entry: str, machine: int,
                base_address: int = elf._BASE) -> bytearray:
-    """Link object files and archive bytes into the general linker's image."""
+    """Link object files and archive bytes into the general linker's image.
+    An input is the path of an object file or an object that was assembled."""
     objects = []
     resident = 0
-    for path in paths:
+    for path in inputs:
+        if not isinstance(path, str):
+            objects.append(read_object(elf.emit_relocatable(path)))
+            continue
         state = _file_state(path)
         obj = read_object(_read_file(path, state), path, state)
         resident += state[1]

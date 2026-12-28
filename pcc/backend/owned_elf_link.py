@@ -8,7 +8,7 @@ from .elf_x86_64 import (
     parse_static_executable,
 )
 from .linux_c_library import exports_for_libraries
-from .owned_elf_inputs import ElfInputStore, file_sha256
+from .owned_elf_inputs import ElfInputStore, assembled_input, file_sha256
 from .macho_internal_inputs import read_internal_input_manifest
 from .self_backend_target_match import is_aarch64_linux_triple, is_x86_64_linux_triple
 from pcc.tools.compiler_identity import image_seal
@@ -123,7 +123,7 @@ def _native_image(target: str, ordered, archives, entry: str,
     """The image linked from the raw input tables, or None when the general
     linker must do it, be it for its diagnostics or on a hosted compiler."""
     from . import elf_native_link
-    if not ordered or not elf_native_link.available() or any(kind != "PCO" for kind, _path in ordered):
+    if not ordered or not elf_native_link.available():
         return None
     from .linux_thread_intrinsics import assembly as thread_assembly
     started = 0
@@ -139,8 +139,15 @@ def _native_image(target: str, ordered, archives, entry: str,
                     and hashlib.sha256(payloads[-1]).hexdigest() != expected_archive_identity[1]):
                 return None
         arm = is_aarch64_linux_triple(target)
+        inputs = []
+        for kind, path in ordered:
+            if kind == "ASM":
+                with open(path, "rb") as stream:
+                    inputs.append(assembled_input(stream.read(), target))
+            else:
+                inputs.append(path)
         image = elf_native_link.link_image(
-            [path for _kind, path in ordered],
+            inputs,
             [_thread_pointer_object(target), assemble(thread_assembly(arm), target)],
             payloads, entry=entry, machine=EM_AARCH64 if arm else EM_X86_64,
         )

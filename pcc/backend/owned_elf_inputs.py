@@ -167,6 +167,12 @@ def _archive_ranges(path: str):
     return rows
 
 
+def assembled_input(data: bytes, target: str):
+    """The object of an assembly input, whose newlines are universal."""
+    from .owned_elf_link import assemble
+    return assemble(data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"), target)
+
+
 class ElfInputStore:
     """One link scope; at most one reload cache, plus validated metadata."""
 
@@ -205,10 +211,7 @@ class ElfInputStore:
 
     def _parse(self, data, kind):
         if kind == "ASM":
-            from .owned_elf_link import assemble
-            # Match open(..., encoding='utf-8') universal-newline semantics.
-            text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            return assemble(text, self.target)
+            return assembled_input(data, self.target)
         return elf.parse_relocatable(data, compact_relocations=True)
 
     def stage(self, path: str, *, kind: str = "PCO", offset: int = 0,

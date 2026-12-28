@@ -352,6 +352,30 @@ def test_the_driver_uses_it_and_falls_back(memory, monkeypatch, tmp_path):
     assert not used and not output.exists()
 
 
+def test_one_assembly_input_does_not_take_the_whole_program_to_the_general_linker(memory, monkeypatch, tmp_path):
+    """A module too large to be packed in its worker arrives as text among many objects."""
+    images = []
+    link_image = native.link_image
+    monkeypatch.setattr(native, "link_image", lambda *args, **options: (
+        images.append(link_image(*args, **options)), images[-1])[1])
+    text = tmp_path / "large.s"
+    text.write_bytes(b".intel_syntax noprefix\r\n.text\r\n.globl large\r\nlarge:\r\n mov eax, 42\r\n ret\r\n"
+                     b".globl calls\r\ncalls:\r\n call _start\r\n ret\r\n")
+    first, last = _write(tmp_path, [_exit_42_object(), elf.ElfObject(
+        (elf.ElfSection(".text", 1, CODE, 16, b"\0" * 16, relocations=(
+            RELOCATION(0, 2, 2, -4), RELOCATION(8, 3, 1))),),
+        (NULL, elf.ElfSymbol("last", 1, 0, 16, 1, 2), elf.ElfSymbol("large", 0, 0, 0, 1, 0),
+         elf.ElfSymbol("calls", 0, 0, 0, 1, 0)))])
+    manifest = tmp_path / "inputs"
+    manifest.write_text("pcc.macho-internal-inputs.v1\n3\nPCO\t%s\nASM\t%s\nPCO\t%s\n" % (first, text, last))
+    programs = []
+    for options in ({}, {"map_path": str(tmp_path / "map")}):  # a link map asks for the general linker
+        output = tmp_path / "program"
+        owned_elf_link.link_inputs(target=X86, output=str(output), manifest=str(manifest), **options)
+        programs.append(output.read_bytes())
+    assert len(images) == 1 and programs[0] == bytes(images[0]) and programs[0] == programs[1]
+
+
 @pytest.mark.parametrize("target", (X86, ARM))
 def test_both_linkers_publish_the_c_library_for_dlopen(memory, tmp_path, target):
     """A program that opens libraries offers them its C library; another program does not."""
