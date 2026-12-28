@@ -46,6 +46,18 @@ def test_compile_environment_binds_runtime_sources_and_archive(tmp_path, monkeyp
     assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
 
 
+def test_radix_text_reads_rendered_characters_and_round_trips():
+    from benchmarks.python.features import radix_text
+
+    alphabet = "0123456789abcdef"
+    for count in (0, 1, 16, 17, 64, 1024):
+        values = [i * 257 - 4096 for i in range(count)]
+        for render, base in ((radix_text.binary, 2), (radix_text.octal, 8), (radix_text.hexadecimal, 16)):
+            assert render(count) == sum(ord("-" if n < 0 else "0") + ord(alphabet[abs(n) % base])
+                                        for n in values)
+        assert radix_text.round_trip(count) == 3 * sum(values)
+
+
 def test_each_documented_builtin_has_its_own_call():
     # https://docs.python.org/3.15/builtins/functions.html
     # Discover the public callables in a fresh interpreter with no site
