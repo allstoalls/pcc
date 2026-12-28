@@ -124,6 +124,26 @@ def _run_llvm_backend(case_path: Path, timeout: int = DEFAULT_TIMEOUT):
     return run_pcc(case_path, REPO_ROOT, timeout)
 
 
+def _require_executions(*results: tuple[str, PccCompileResult]) -> None:
+    """Report every already computed arm when one cannot execute.
+
+    An unavailable reference must not hide an independent owned build
+    failure. This gate still requires all supplied arms to execute before
+    the existing return-code or output comparison.
+    """
+    diagnostics = []
+    failed = False
+    for label, result in results:
+        try:
+            result.require_execution(label)
+        except AssertionError as error:
+            failed = True
+            diagnostics.append(str(error))
+        else:
+            diagnostics.append(f"{label} executed: returncode={result.returncode}")
+    assert not failed, "\n".join(diagnostics)
+
+
 @pytest.mark.parametrize(
     "relative_path", _case_params(GCC_TORTURE_SELF_BACKEND_COMPARISON_CASES)
 )
@@ -135,9 +155,11 @@ def test_gcc_torture_self_backend_matches_native_and_llvm_exactly(relative_path)
     llvm_result = _run_llvm_backend(case_path)
     self_result = _run_self_backend(case_path)
 
-    native_result.require_execution("host reference")
-    llvm_result.require_execution("default owned pcc")
-    self_result.require_execution("explicit owned self")
+    _require_executions(
+        ("host reference", native_result),
+        ("default owned pcc", llvm_result),
+        ("explicit owned self", self_result),
+    )
 
     assert_result_triplet_matches(
         relative_path, "self", self_result, "native", native_result
@@ -158,8 +180,10 @@ def test_gcc_torture_self_backend_passes_where_a_reference_may_fail(relative_pat
     llvm_result = _run_llvm_backend(case_path)
     self_result = _run_self_backend(case_path)
 
-    llvm_result.require_execution("default owned pcc")
-    self_result.require_execution("explicit owned self")
+    _require_executions(
+        ("default owned pcc", llvm_result),
+        ("explicit owned self", self_result),
+    )
     assert self_result.returncode == 0, self_result.stderr
     assert_result_triplet_matches(
         relative_path, "self", self_result, "llvm", llvm_result
@@ -181,9 +205,11 @@ def test_gcc_torture_self_backend_returncode_matches_native_and_llvm(relative_pa
     llvm_result = _run_llvm_backend(case_path)
     self_result = _run_self_backend(case_path)
 
-    native_result.require_execution("host reference")
-    llvm_result.require_execution("default owned pcc")
-    self_result.require_execution("explicit owned self")
+    _require_executions(
+        ("host reference", native_result),
+        ("default owned pcc", llvm_result),
+        ("explicit owned self", self_result),
+    )
 
     assert self_result.returncode == native_result.returncode, (
         f"{relative_path} return code mismatch:\n"
