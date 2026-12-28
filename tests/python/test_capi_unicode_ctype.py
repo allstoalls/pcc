@@ -164,12 +164,26 @@ def _expected():
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
-def test_extension_macros_match_cpython_for_every_code_point(tmp_path, pcc_runtime_archive):
+@pytest.mark.parametrize("producer", ["pcc", "host"])
+def test_extension_macros_match_cpython_for_every_code_point(tmp_path, pcc_runtime_archive, producer):
     from pcc.frontends.python.pipeline import compile_python
-    from tests.python.test_pcc_native_extension_loader import _compile_extension
 
     _same_unicode_version()
-    site = _compile_extension(tmp_path, "ctypeapi", EXTENSION)
+    if producer == "pcc":
+        from tests.python.capi_extension_probe import extension_library
+
+        c_source = tmp_path / "ctypeapi.c"
+        c_source.write_text(EXTENSION)
+        library = extension_library(c_source, "ctypeapi", {"__PyUnicode_ToDecimalDigit"},
+                                    pcc_runtime_archive, tmp_path)
+        site = tmp_path / "site"
+        site.mkdir()
+        (site / "ctypeapi.so").write_bytes(library)
+    else:
+        # Retain the external object producer as a separate ABI interop check.
+        from tests.python.test_pcc_native_extension_loader import _compile_extension
+
+        site = _compile_extension(tmp_path, "ctypeapi", EXTENSION)
     output = tmp_path / "masks.bin"
     source = tmp_path / "main.py"
     source.write_text(
