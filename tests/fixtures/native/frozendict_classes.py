@@ -34,6 +34,12 @@ class Counted(frozendict):
 named = Named(a=1)
 named.extra = 5
 counted = Counted(a=1)
+extra = {}
+source = {"item": 4}
+copied = Counted(source, **extra)
+source.clear()
+assert extra == {} and copied.count == 1 and copied["item"] == 4
+assert copied["absent"] == "missing absent"
 print(named, Named(), counted, counted.count, named.extra, vars(named), Named.__mro__, Named.__base__)
 print(type(named | {"q": 1}), type(named.copy()), named.copy(), type(Named.fromkeys("a")), Named.fromkeys("a"))
 print(hash(named) == hash(frozendict(a=1)), named == {"a": 1}, named == frozendict(a=1), frozendict(named))

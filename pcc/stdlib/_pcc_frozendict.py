@@ -44,22 +44,28 @@ frozendict(**kwargs) -> new immutable dictionary initialized with the name=value
     def __new__(cls, /, *args, **kwargs):
         if len(args) > 1:
             raise TypeError(cls.__name__ + " expected at most 1 argument, got " + str(len(args)))
+        # The binder gives every call its own **kwargs dict, including
+        # calls with no keywords. Use its empty table for a shallow copy
+        # without ever sharing the caller's mutable mapping.
+        items: dict = kwargs
         if args:
             source = args[0]
-            if cls is frozendict and type(source) is frozendict and not kwargs:
-                return source
-            if isinstance(source, frozendict):
-                items = dict(source.__items)
-            elif isinstance(source, dict):
-                items = dict(source)
+            if type(source) is dict and not kwargs:
+                items.update(source)
             else:
-                try:
+                if cls is frozendict and type(source) is frozendict and not kwargs:
+                    return source
+                if isinstance(source, frozendict):
+                    items = dict(source.__items)
+                elif isinstance(source, dict):
                     items = dict(source)
-                except TypeError as error:
-                    raise _refused_key(error) from None
-            items.update(kwargs)
-        else:
-            items = kwargs
+                else:
+                    try:
+                        items = dict(source)
+                    except TypeError as error:
+                        raise _refused_key(error) from None
+                if kwargs:
+                    items.update(kwargs)
         self = object.__new__(cls)
         self.__items = items
         self.__hash = None
@@ -67,7 +73,8 @@ frozendict(**kwargs) -> new immutable dictionary initialized with the name=value
 
     def __getitem__(self, key):
         try:
-            return self.__items[key]
+            items: dict = self.__items
+            return items[key]
         except KeyError:
             missing = getattr(type(self), "__missing__", None)
             if missing is None:

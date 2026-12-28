@@ -30,6 +30,26 @@ source = {"n": 1}
 taken = frozendict(source)
 source["n"] = 2
 print(taken, source)
+
+# The positional copy and an unpacked empty mapping both have private tables.
+shared = []
+source = {"b": shared, "a": 1}
+empty = {}
+plain = frozendict(source)
+unpacked = frozendict(source, **empty)
+assert empty == {} and plain is not unpacked
+empty["b"] = 99
+source.clear()
+shared.append(7)
+assert list(plain) == list(unpacked) == ["b", "a"]
+assert plain["b"] is shared and unpacked["b"] is shared
+assert frozendict(plain) is plain and plain.copy() is plain
+overridden = frozendict(plain, b=0, c=3)
+assert list(overridden.items()) == [("b", 0), ("a", 1), ("c", 3)]
+detached = plain.__getnewargs__()[0]
+detached.clear()
+assert plain["a"] == 1 and unpacked["a"] == 1
+
 attempt("int", lambda: frozendict(1))
 attempt("ints", lambda: frozendict([1]))
 attempt("two", lambda: frozendict({}, {}))
