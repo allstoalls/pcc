@@ -2579,8 +2579,10 @@ def _sum_set(roots, offset: int, value) -> int:
     return -1 if ptr_is_null(value) != 0 else 0
 
 
-# The most items of a list that one lock transaction of sum() reads.
+# Bound both the locked list scan and the speculative immutable tuple scan.
 _SUM_RUN = 512
+_SUM_SMALL_MIN = -4611686018427387904
+_SUM_SMALL_MAX = 4611686018427387903
 
 
 def _sum_sequence(roots):
@@ -2653,7 +2655,7 @@ def _sum_sequence_run(roots, sums) -> int:
             index = index + 1
             # Two small ints add without overflow; a sum that is no small int
             # any more is left to the integer addition.
-            if total > 4611686018427387903 or total < -4611686018427387904:
+            if total > _SUM_SMALL_MAX or total < _SUM_SMALL_MIN:
                 plain = 0
     if listed != 0:
         pcc_list_unlock(seq)
@@ -2819,6 +2821,37 @@ def _sum_refused_start(start):
     return null()
 
 
+def _sum_of_small_tuple(source, start):
+    """Sum an exact tuple from zero or a tagged start without an iterator.
+
+    Only read the caller's immutable tuple and immediate integers. No user
+    code or allocation has run if the general iterator must start at zero.
+    """
+    if (load_i32(global_addr("pcc_gc_config_initialized"), 0) == 0
+            or load_i32(global_addr("pcc_gc_refcount_provenance_probe"), 0) != 0
+            or load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) != 0
+            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0):
+        return null()
+    count: int = load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
+    if count < 0 or count > _SUM_RUN:
+        return null()
+    total: int = 0
+    if ptr_is_null(start) == 0:
+        total = untag_int(start)
+    index: int = 0
+    while index < count:
+        item = load_ptr(source, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+        if is_tagged_int(item) == 0:
+            return null()
+        # Two tagged integers always add within i64. Check before the next
+        # addition so even a temporary excursion needs arbitrary precision.
+        total = total + untag_int(item)
+        if total > _SUM_SMALL_MAX or total < _SUM_SMALL_MIN:
+            return null()
+        index = index + 1
+    return tag_int(total)
+
+
 def _sum_of_range(source):
     """The sum of a range, a small int, when no step to it can leave the
     machine integers: fewer than 2**29 items within 2**31. Else NULL."""
@@ -2855,9 +2888,14 @@ def py_builtin_sum(iterable, start):
     generic + loop.
     """
     if ptr_is_null(start) != 0 or is_tagged_int(start) != 0:
-        total = _sum_of_range(iterable)
-        if ptr_is_null(total) == 0:
-            return total if ptr_is_null(start) != 0 else py_int_add(start, total)
+        if ptr_is_null(iterable) == 0 and _type_of(iterable) == PY_TYPE_TUPLE:
+            total = _sum_of_small_tuple(iterable, start)
+            if ptr_is_null(total) == 0:
+                return total
+        else:
+            total = _sum_of_range(iterable)
+            if ptr_is_null(total) == 0:
+                return total if ptr_is_null(start) != 0 else py_int_add(start, total)
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return null()

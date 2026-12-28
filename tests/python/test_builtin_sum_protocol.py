@@ -61,6 +61,17 @@ class Failing:
         raise ValueError("broken iterator")
 
 
+class CustomTuple(tuple):
+    def __iter__(self):
+        return iter((30, 40))
+
+
+class Right:
+    def __radd__(self, total):
+        print("right operand", total)
+        return total + 7
+
+
 def attempt(label, thunk):
     try:
         print(label, repr(thunk()))
@@ -128,6 +139,15 @@ def main():
     values = [1, 2.5, 3]
     attempt("dyn items", lambda: sum(values))
     function = sum
+    print("tuple totals", sum(()), sum((4, -8, 7)), function((5, 6), start=-3))
+    print("tuple sizes", sum((1,) * 512), sum((1,) * 513))
+    print("tuple overflow", sum((2 ** 62 - 1, 1)), function((-2 ** 62, -1)))
+    print("tuple recovery", sum((2 ** 62 - 1, 1, -1)), sum((1, -1), 2 ** 62 - 1))
+    print("tuple fallback", sum((2, True, 3.5)), sum((2, 3, Right(), 4)))
+    print("tuple override", function(CustomTuple((1, 2))))
+    marker = object()
+    assert function((), marker) is marker
+    assert function((), True) is True
     attempt("value", lambda: function([1, 2], 3))
     attempt("value in comprehension", lambda: [function(row) for row in [[1, 2], [0.5, 0.25]]])
     running = 0
