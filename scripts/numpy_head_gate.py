@@ -390,26 +390,33 @@ def build_plan(source_root: Path, *, source_links=None, generated_root=None) -> 
 
 
 def validate_plan(plan: GatePlan) -> None:
+    _check_surface(plan.source_name, plan.source_version, [a.source for a in plan.compile_surface],
+                   plan.link_closure_outputs)
+
+
+def validate_source_units(source_root, links, units):
+    """Apply the same core gate to fresh source-derived compiler inputs."""
+    surface = {row["output"]: Path(row["source"]) for row in units
+               if _is_historical_core_surface(row["output"])}
+    outputs, = (objects for name, objects, _ in links.values() if name == MODULE_NAME)
+    missing = [name for name in outputs if name not in surface]
+    if missing:
+        raise GateError(f"link closure has no source units: {missing[:5]}")
+    name, version = _metadata_identity(source_root / "PKG-INFO")
+    _check_surface(name, version, list(surface.values()), outputs)
+
+
+def _check_surface(name, version, sources, outputs):
     errors: list[str] = []
-    if plan.source_name != EXPECTED_NAME:
-        errors.append(f"expected source name {EXPECTED_NAME}, got {plan.source_name}")
-    if plan.source_version != EXPECTED_VERSION:
-        errors.append(
-            f"expected source version {EXPECTED_VERSION}, got {plan.source_version}"
-        )
-    if len(plan.compile_surface) != EXPECTED_COMPILE_SURFACE:
-        errors.append(
-            f"expected {EXPECTED_COMPILE_SURFACE} compile actions, "
-            f"got {len(plan.compile_surface)}"
-        )
-    if len(plan.link_closure_outputs) != EXPECTED_LINK_CLOSURE:
-        errors.append(
-            f"expected {EXPECTED_LINK_CLOSURE} link objects, "
-            f"got {len(plan.link_closure_outputs)}"
-        )
-    missing_sources = [
-        action.source for action in plan.compile_surface if not action.source.is_file()
-    ]
+    if name != EXPECTED_NAME:
+        errors.append(f"expected source name {EXPECTED_NAME}, got {name}")
+    if version != EXPECTED_VERSION:
+        errors.append(f"expected source version {EXPECTED_VERSION}, got {version}")
+    if len(sources) != EXPECTED_COMPILE_SURFACE:
+        errors.append(f"expected {EXPECTED_COMPILE_SURFACE} compile actions, got {len(sources)}")
+    if len(outputs) != EXPECTED_LINK_CLOSURE:
+        errors.append(f"expected {EXPECTED_LINK_CLOSURE} link objects, got {len(outputs)}")
+    missing_sources = [path for path in sources if not path.is_file()]
     if missing_sources:
         errors.append(f"missing source inputs: {missing_sources[:5]}")
     if errors:

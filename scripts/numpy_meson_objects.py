@@ -18,6 +18,17 @@ from scripts.numpy_source_frontier import inventory_digest
 
 
 @dataclass(frozen=True)
+class CompileGroup:
+    position: int
+    outputs: tuple[str, ...]
+    includes: tuple[str, ...]
+    dependencies: tuple[str, ...]
+    c_args: tuple[str, ...]
+    cpp_args: tuple[str, ...]
+    variant: str
+
+
+@dataclass(frozen=True)
 class ObjectPlan:
     links: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]]
     # Each translation unit names an input below either the generated or source root.
@@ -25,6 +36,7 @@ class ObjectPlan:
     templates: dict[str, str] = field(default_factory=dict)
     api_targets: dict[str, tuple[str, ...]] = field(default_factory=dict)
     cython: dict[Path, tuple[list[str], Path]] = field(default_factory=dict)
+    groups: dict[str, CompileGroup] = field(default_factory=dict)
 
 
 def _arguments(body):
@@ -82,7 +94,7 @@ def _files(text, node, row=()):
             raise ValueError(f"unknown NumPy source kind: {name}")
 
 
-def _objects(plan, target, sources):
+def _objects(plan, target, sources, position, kwargs, row=(), variant=""):
     """Meson generates objects for built files first, then ordinary sources."""
     package = Path(target).parent.as_posix()
     generated, regular = [], []
@@ -110,7 +122,18 @@ def _objects(plan, target, sources):
             raise ValueError(f"duplicate NumPy object: {output}")
         plan.inputs[output] = origin
         (generated if relative else regular).append(output)
-    return tuple(generated + regular)
+    def words(key):
+        if key not in kwargs:
+            return ()
+        return tuple(item.id if isinstance(item, ast.Name) else ast.literal_eval(item)
+                     for item in _flatten(kwargs[key], row))
+
+    outputs = tuple(generated + regular)
+    plan.groups[target] = CompileGroup(
+        position, outputs, words("include_directories"), words("dependencies"),
+        words("c_args"), words("cpp_args"), variant,
+    )
+    return outputs
 
 
 def _simd_options(rules):
@@ -126,7 +149,7 @@ def _multitargets(plan, rules):
     variants = {}
     visited = set()
 
-    def add(owner, header, files, baseline, features):
+    def add(owner, header, files, baseline, features, position, kwargs):
         if header in visited:
             raise ValueError(f"duplicate NumPy dispatch header: {header}")
         visited.add(header)
@@ -136,10 +159,11 @@ def _multitargets(plan, rules):
         selected.extend(f for f in dispatch.DETECT if f in features and not (baseline and f == minimum))
         for feature in selected:
             archive = f"numpy/_core/lib{header}_{feature}.a"
-            members = _objects(plan, archive, _files(core, files))
+            members = _objects(plan, archive, _files(core, files), position, kwargs, variant=feature)
             variants.setdefault(owner, {}).setdefault(feature, []).extend(members)
 
-    for owner, body in re.findall(r"^(\w+) = mod_features\.multi_targets\((.*?)^\)$", core, re.M | re.S):
+    for call in re.finditer(r"^(\w+) = mod_features\.multi_targets\((.*?)^\)$", core, re.M | re.S):
+        owner, body = call.groups()
         (header, files), kwargs = _arguments(body)
         if isinstance(kwargs["dispatch"], ast.Name):
             features = _simd_options(rules)
@@ -147,9 +171,12 @@ def _multitargets(plan, rules):
         else:
             features = [item.id for item in kwargs["dispatch"].elts]
             baseline = "baseline" in kwargs
-        add(owner, ast.literal_eval(header), files, baseline, features)
+        add(owner, ast.literal_eval(header), files, baseline, features, call.start(), kwargs)
 
-    for table, body in re.findall(r"^foreach gen_mtargets : \[(.*?)^\]\n(.*?)^endforeach$", core, re.M | re.S):
+    for loop in re.finditer(r"^foreach gen_mtargets : \[(.*?)^\]\n(.*?)^endforeach$", core, re.M | re.S):
+        table, body = loop.groups()
+        arguments, = re.findall(r"^  mtargets = mod_features\.multi_targets\((.*?)^  \)$", body, re.M | re.S)
+        _, kwargs = _arguments(arguments)
         owner, = re.findall(r"^ +(\w+)\.extend\(mtargets\)$", body, re.M)
         headers, = re.findall(r"gen_mtargets\[0\], (\w+) \+ gen_mtargets\[1\]", body)
         baseline = bool(re.search(r"^ +baseline: CPU_BASELINE,", body, re.M))
@@ -159,7 +186,7 @@ def _multitargets(plan, rules):
             # The only conditional arm64 entries are guarded by use_highway.
             features = re.findall(r"\b\w+\b", re.sub(r"#[^\n]*", "", flags))
             files = ast.parse(headers + " + " + expression, mode="eval").body
-            add(owner, header, files, baseline, features)
+            add(owner, header, files, baseline, features, loop.start(), kwargs)
     if visited != set(re.findall(r"'(\w+\.dispatch\.h)'", core)):
         raise ValueError("incomplete NumPy dispatch source tables")
     return {key: tuple(o for f in ("baseline", *dispatch.DETECT) for o in members.get(f, ()))
@@ -228,16 +255,16 @@ def _expand(source, rules, suffix):
     for package in dict.fromkeys(path.rsplit("/", 1)[0] for path in declarations):
         text = rules[package + "/meson.build"]
         for call in re.finditer(r"^( *)(\w+) = static_library\((.*?)^\1\)$", text, re.M | re.S):
-            (name, files), _ = _arguments(call[3])
+            (name, files), kwargs = _arguments(call[3])
             target = f"{package}/lib{ast.literal_eval(name)}.a"
-            archives[call[2]] = target, _objects(plan, target, _files(text, files))
+            archives[call[2]] = target, _objects(plan, target, _files(text, files), call.start(), kwargs)
 
     for module, decl in declarations.items():
         package, name = module.rsplit("/", 1)
         target = module + suffix
         (files,), kwargs = _arguments(decl.body)
         text = rules[package + "/meson.build"]
-        objects = _objects(plan, target, _files(text, files, decl.row))
+        objects = _objects(plan, target, _files(text, files, decl.row), decl.position, kwargs, decl.row)
         dependencies = {}
         if "link_with" in kwargs:
             for library in _flatten(kwargs["link_with"], decl.row):
@@ -263,17 +290,22 @@ def source_plan(source, suffix):
     return _expand(source, modules.source_rules(source), suffix)
 
 
-def configured_plan(build):
-    """Bind this source plan to the configured ABI and supported scalar profile."""
+def require_options(build, rules, *, source_options=None):
     from scripts.numpy_compile_census import require_build_options
     from scripts.numpy_private_abi import OPTIONS
 
-    rules = modules.source_rules(build.parents[2])
     require_build_options(build, {
         **OPTIONS, "disable-highway": False, "cpu-baseline": "min", "cpu-baseline-detect": "auto",
         "cpu-dispatch": "max", "test-simd": _simd_options(rules),
         "cython_language": "c", "cython_version": "3", "cython_args": [],
-    })
+        "blas-order": ["auto"], "lapack-order": ["auto"], "blas-symbol-suffix": "auto",
+    }, source_options=source_options)
+
+
+def configured_plan(build):
+    """Bind this source plan to the configured ABI and supported scalar profile."""
+    rules = modules.source_rules(build.parents[2])
+    require_options(build, rules)
     dependencies = json.loads((build / "meson-info/intro-dependencies.json").read_bytes())
     python = [d for d in dependencies if d["name"].startswith("python-")]
     if (len(python) != 1 or not re.fullmatch(r"3\.\d+", python[0]["version"])

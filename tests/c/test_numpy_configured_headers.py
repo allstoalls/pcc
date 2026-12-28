@@ -50,13 +50,13 @@ def test_complete_link_ignores_all_configured_headers(tmp_path, monkeypatch, pri
             assert (build / cpu).read_bytes() == b"old CPU"
         raise Checked
 
-    def generate(directory, folder, includes, compiler, renderer):
+    def generate(directory, folder, includes, compiler, renderer, *, profile):
         assert directory == build
         with (folder / "generated/numpy/_core/_numpyconfig.h").open("xb") as stream:
             stream.write(b"new ABI")
         return {}
 
-    def generate_private(directory, folder, includes, compiler, archive, renderer):
+    def generate_private(directory, folder, includes, compiler, archive, renderer, *, profile):
         assert directory == build and archive == runtime
         with (folder / "generated" / headers.PRIVATE_HEADER).open("xb") as stream:
             stream.write(b"new private")

@@ -260,9 +260,19 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256, plan):
     directory = folder / "generated"
     expected = census.read_units(build, directory)
     _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
-    plans.check_sources(plan, build.parents[2], directory, expected)
-    api.check_consumers(build.parents[2], directory, expected)
-    headers = _dispatch(folder, build.parents[2], expected, report, runtime_sha256, artifacts)
+    source_root = build.parents[2]
+    if "source_configuration" in report:
+        from scripts import numpy_darwin_source as darwin
+
+        record = report["source_configuration"]
+        source_root = Path(record["source"]).resolve(strict=True)
+        profile = darwin.configure(source_root, report["cython"]["limited_api"])
+        _require(profile.evidence() == record and profile.plan.links == plan.links,
+                 "unverified NumPy source configuration")
+        expected = darwin.compare_units(profile, directory, build.parents[2], expected)
+    plans.check_sources(plan, source_root, directory, expected)
+    api.check_consumers(source_root, directory, expected)
+    headers = _dispatch(folder, source_root, expected, report, runtime_sha256, artifacts)
     objects = {}
     used = set()
     capi = _materialize_pcc_capi_include(folder, execute=False)
@@ -292,7 +302,7 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256, plan):
                                   unit["includes"], defines)
         objects[name] = row["source_sha256"], row["object_sha256"]
     _require(used == set(generated), "uncompiled Cython output")
-    platform_headers.check_consumers(build.parents[2], directory, expected, [capi, runtime])
+    platform_headers.check_consumers(source_root, directory, expected, [capi, runtime])
     probe = folder / "public-config"
     for name, obj, _ in abi.PROBES:
         _object_command(probe / obj, probe / name, report["compiler"], capi, runtime, [], [])

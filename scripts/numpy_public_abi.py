@@ -103,12 +103,13 @@ def facts(payload):
     return values
 
 
-def _parameters(build, payload, consumer):
+def _parameters(build, payload, consumer, *, profile=None):
     from scripts.numpy_compile_census import require_build_options
 
     source = build.parents[2]
     rules, probe = plan(source)
-    require_build_options(build, {"disable-threading": bool(rules["values"]["NPY_NO_SMP"])})
+    require_build_options(build, {"disable-threading": bool(rules["values"]["NPY_NO_SMP"])},
+                          source_options=profile.options if profile else None)
     values = {**rules["values"], **facts(payload)}
     # This public header is consumed by both languages. Requiring the C++
     # probe prevents C's compatibility headers from leaking into C++.
@@ -141,11 +142,11 @@ def _read(path):
     return path.read_bytes()
 
 
-def evidence(build, folder, cpu):
+def evidence(build, folder, cpu, *, profile=None):
     work = folder / "public-config"
     payload = _read(work / "abi.o")
     consumer = _read(work / "consumer.o")
-    rules, probe, endian, values, header = _parameters(build, payload, consumer)
+    rules, probe, endian, values, header = _parameters(build, payload, consumer, profile=profile)
     if (_read(work / "abi.c") != probe or _read(work / "consumer.cpp") != CPP_PROBE
             or _read(work / "values.json") != values
             or _read(folder / "generated" / OUTPUT) != header
@@ -158,7 +159,7 @@ def evidence(build, folder, cpu):
                 endian_h=endian, header_sha256=config.sha(header))
 
 
-def generate(build, folder, includes, compiler, cpu):
+def generate(build, folder, includes, compiler, cpu, *, profile=None):
     """Use the same object command and compiled Meson program as the package."""
     from scripts.numpy_compile_census import compile_unit
 
@@ -178,7 +179,7 @@ def generate(build, folder, includes, compiler, cpu):
         if _read(driver) != code or config.sha(data) != result["object_sha256"]:
             raise ValueError(f"changed NumPy ABI inputs: {name}")
         objects.append(data)
-    _, original, _, params, _ = _parameters(build, *objects)
+    _, original, _, params, _ = _parameters(build, *objects, profile=profile)
     renderer = folder / "cpu-renderer/render"
     if (original != probe
             or cpu["compiler_sha256"] != (digest(compiler) if compiler else None)
@@ -192,7 +193,7 @@ def generate(build, folder, includes, compiler, cpu):
     env = native_environment(dict(HOME=str(work), TMPDIR=str(work)), work)
     meson._run([str(renderer), str(source / config.MESON_ROOT), str(source / config.TEMPLATE),
                 str(output), str(values)], work, env, "render", 60)
-    receipt = evidence(build, folder, cpu)
+    receipt = evidence(build, folder, cpu, profile=profile)
     if (receipt["object_sha256"] != config.sha(objects[0])
             or receipt["consumer_object_sha256"] != config.sha(objects[1])):
         raise ValueError("NumPy ABI object changed")

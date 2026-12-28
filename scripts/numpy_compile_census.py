@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Count the NumPy C and C++ sources that pcc compiles to an object.
 
-By default this measures compilation only. It runs pcc's C and C++ frontends and self
-backend, for the machine it runs on, over every source in an existing Meson
-build's compile_commands.json. On Darwin arm64 --link-runtime also links every
+Use --source for a complete Darwin arm64 build from an unconfigured source
+tree, or --build-dir to replay a Meson configuration. The latter defaults to
+measuring compilation only. On Darwin arm64 --link-runtime also links every
 extension module with the compiler that emitted the objects. With --compiler
 the host independently checks each linked image and never supplies it.
 It does not import or run NumPy. Supply --cython to regenerate selected Cython
@@ -25,7 +25,7 @@ Two choices make the numbers comparable between machines:
   follows C89 there and assumes ``int``, which loses a floating or pointer
   result, so such a unit is listed as ``implicit``.
 
-The build directory supplies compiler flags and platform options.
+Only a configured replay reads compiler flags and platform options from disk.
 A Darwin link with Cython replay derives the ordered extension objects from
 the original Meson declarations and generates the CPU, public and private
 configuration headers in an empty tree using the selected compiler.
@@ -103,9 +103,12 @@ def use_scalar_configuration(source, generated, *, compiler=None, archive=None, 
     return proof
 
 
-def require_build_options(build, expected):
+def require_build_options(build, expected, *, source_options=None):
     """Do not reuse a capability proof for a different Meson configuration."""
-    rows = json.loads((build / "meson-info/intro-buildoptions.json").read_text())
+    if source_options is None:
+        rows = json.loads((build / "meson-info/intro-buildoptions.json").read_text())
+    else:
+        rows = [dict(name=name, value=value) for name, value in source_options.items()]
     by_name = {}
     for row in rows:
         name = row["name"]
@@ -471,8 +474,11 @@ def main(argv=None):
     from pcc.package.build_exec import _materialize_pcc_capi_include, _pcc_runtime_include_dir
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--build-dir", type=Path, required=True,
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--build-dir", type=Path,
                         help="NumPy's configured Meson build (<source>/build/pcc-package/meson-build)")
+    inputs.add_argument("--source", type=Path,
+                        help="unconfigured NumPy 2.4.4 source directory for a full Darwin arm64 build")
     parser.add_argument("--out", type=Path, required=True, help="new directory for the result")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     parser.add_argument("--only", action="append", default=[], metavar="TEXT",
@@ -499,10 +505,23 @@ def main(argv=None):
         parser.error("owned Linux configuration and Darwin link validation are separate")
     if (options.cython_reference or options.cython_zstd) and not options.cython:
         parser.error("Cython replay options require --cython")
-    build, out = options.build_dir.resolve(), options.out.resolve()
-    source = build.parents[2]
+    out = options.out.resolve()
     target = host_target_triple()
     fresh = bool(options.link_runtime and options.cython)
+    profile = None
+    if options.source:
+        if not fresh:
+            parser.error("--source requires --link-runtime and --cython")
+        source = options.source.resolve(strict=True)
+        if out.is_relative_to(source):
+            parser.error("place source build output outside the NumPy tree")
+        # A relative layout for generated inputs, never created in the source tree.
+        build = source / "build/pcc-package/meson-build"
+        if options.cython_limited_api is None:
+            options.cython_limited_api = "0x030e0000"
+    else:
+        build = options.build_dir.resolve()
+        source = build.parents[2]
     object_plan = None
     archive = compiler_digest = None
     if options.link_runtime:
@@ -518,7 +537,13 @@ def main(argv=None):
         if fresh:
             from scripts import numpy_meson_objects as objects
 
-            object_plan = objects.configured_plan(build)
+            if options.source:
+                from scripts import numpy_darwin_source as darwin
+
+                profile = darwin.configure(source, options.cython_limited_api)
+                object_plan = profile.plan
+            else:
+                object_plan = objects.configured_plan(build)
             extensions = object_plan.links
         else:
             validate_plan(build_plan(source))
@@ -564,10 +589,15 @@ def main(argv=None):
         )
     python_includes = [_materialize_pcc_capi_include(out, execute=True), _pcc_runtime_include_dir()]
     if fresh:
-        public = abi.generate(build, out, python_includes, compiler, renderer)
-        configuration = private.generate(build, out, python_includes, compiler, archive, renderer)
-    units = [unit for unit in read_units(build, generated, options.define)
-             if not options.only or any(text in unit["output"] for text in options.only)]
+        public = abi.generate(build, out, python_includes, compiler, renderer, profile=profile)
+        configuration = private.generate(build, out, python_includes, compiler, archive, renderer, profile=profile)
+    if profile:
+        units = darwin.units(profile, generated)
+        for unit in units:
+            unit["defines"].extend("-D" + flag for flag in options.define)
+    else:
+        units = [unit for unit in read_units(build, generated, options.define)
+                 if not options.only or any(text in unit["output"] for text in options.only)]
     if fresh:
         objects.check_sources(object_plan, source, generated, units)
     if options.link_runtime:
@@ -582,7 +612,11 @@ def main(argv=None):
             build, generated, jobs, compiler=compiler, archive=archive or options.linux_config_runtime,
             source_plan=object_plan,
         )
-    if fresh:
+    if profile:
+        from scripts.numpy_head_gate import validate_source_units
+
+        validate_source_units(source, extensions, units)
+    elif fresh:
         validate_plan(build_plan(source, source_links=extensions, generated_root=generated))
     if options.cython:
         from scripts.numpy_cython_replay import regenerate
@@ -665,16 +699,21 @@ def main(argv=None):
 
             report["build_info"] = render(out, source, report)
     if fresh:
-        if objects.configured_plan(build) != object_plan:
+        if profile:
+            if darwin.configure(source, options.cython_limited_api) != profile:
+                raise ValueError("NumPy source configuration changed during compilation")
+            report["source_configuration"] = profile.evidence()
+        elif objects.configured_plan(build) != object_plan:
             raise ValueError("NumPy extension plan changed during compilation")
         report["extension_plan"] = objects.evidence(object_plan)
-        if public != abi.evidence(build, out, renderer):
+        if public != abi.evidence(build, out, renderer, profile=profile):
             raise ValueError("NumPy public ABI changed during compilation")
         report["public_abi"] = public
         if all(link["status"] == "linked" for link in report["links"].values()):
             private.check_lapack(out, report["links"])
         from scripts.numpy_build_info import _driver
-        if configuration != private.evidence(build, out, python_includes, _driver(out, report), renderer):
+        if configuration != private.evidence(build, out, python_includes, _driver(out, report),
+                                              renderer, profile=profile):
             raise ValueError("NumPy private configuration changed during compilation")
         report["private_abi"] = configuration
         platform_headers.check_products(generated, report)

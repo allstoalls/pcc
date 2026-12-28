@@ -16,6 +16,7 @@ import re
 from scripts.numpy_source_frontier import inventory_digest
 
 CYTHON_COMPILER = "vendored-meson/meson/mesonbuild/compilers/cython.py"
+LINALG_PROVIDER = "vendored-meson/meson/mesonbuild/dependencies/blas_lapack.py"
 RULES = (
     "meson.build", "numpy/meson.build", "numpy/_core/meson.build",
     "numpy/fft/meson.build", "numpy/linalg/meson.build", "numpy/random/meson.build",
@@ -24,8 +25,9 @@ RULES = (
     "vendored-meson/meson/mesonbuild/backend/ninjabackend.py",
     "vendored-meson/meson/mesonbuild/modules/features/module.py",
     CYTHON_COMPILER,
+    LINALG_PROVIDER,
 )
-RULES_SHA256 = "f2925af751537f1acebb4e4ea4e3140d584096a40f910c9e4228536e4ab45c43"
+RULES_SHA256 = "1a0f07c129af26bfb0b9b4a663e8071b0904527716c83c7fde4757a0443f9f06"
 ACCELERATE = ("-framework", "Accelerate")
 _PROVIDER_FLAGS = {"-DACCELERATE_NEW_LAPACK", "-DHAVE_CBLAS", "-DBLAS_SYMBOL_SUFFIX=$NEWLAPACK"}
 _EXTENSION = re.compile(
@@ -39,6 +41,7 @@ class Declaration:
     dependencies: tuple[str, ...]
     body: str
     row: tuple[ast.expr, ...]
+    position: int
 
 
 def _rows(text, call):
@@ -68,7 +71,7 @@ def source_rules(source):
     if inventory_digest({n: hashlib.sha256(b).hexdigest() for n, b in rules.items()}) != RULES_SHA256:
         raise ValueError("changed NumPy extension rules")
     return {name: content.decode() for name, content in rules.items()
-            if name == CYTHON_COMPILER or not name.endswith(".py")}
+            if name in (CYTHON_COMPILER, LINALG_PROVIDER) or not name.endswith(".py")}
 
 
 def declarations(rules):
@@ -90,7 +93,7 @@ def declarations(rules):
                 module = f"{package}/{name}"
                 if not re.fullmatch(r"\w+", name) or module in modules:
                     raise ValueError(f"invalid or duplicate NumPy extension: {module}")
-                modules[module] = Declaration(tuple(libraries), body, row)
+                modules[module] = Declaration(tuple(libraries), body, row, call.start())
     return modules
 
 

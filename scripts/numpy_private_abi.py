@@ -49,10 +49,10 @@ int main(void) {
 SEMANTICS = {"name": "builtin-operations", "kind": "run", "source": BUILTINS, "mandatory": True}
 
 
-def plan(build):
+def plan(build, *, profile=None):
     from scripts.numpy_compile_census import require_build_options
 
-    require_build_options(build, OPTIONS)
+    require_build_options(build, OPTIONS, source_options=profile.options if profile else None)
     source = build.parents[2]
     manifest = json.loads(MANIFEST.read_bytes())
     result = stock.plan(source, manifest)
@@ -256,13 +256,18 @@ def _probes(build, work, includes, driver, proof, *, rows=None, compiler=None, a
     return values
 
 
-def _parameters(build, proof, values):
+def _parameters(build, proof, values, *, profile=None):
     from scripts.numpy_compile_census import core_framework_args, extension_modules
 
-    # The configured target graph selects LAPACK. A successful package
-    # must also demonstrate these imports in the final linked extensions.
-    targets = [module for module, _ in extension_modules(build) if module.startswith("numpy/linalg/")]
-    if not targets or any(core_framework_args(build, m) != ["-framework", "Accelerate"] for m in targets):
+    # The selected graph must request LAPACK. The linked images must
+    # independently demonstrate its symbols in check_lapack.
+    if profile:
+        targets = [arguments for path, (_, _, arguments) in profile.plan.links.items()
+                   if path.startswith("numpy/linalg/")]
+    else:
+        targets = [tuple(core_framework_args(build, module)) for module, _ in extension_modules(build)
+                   if module.startswith("numpy/linalg/")]
+    if not targets or any(args != ("-framework", "Accelerate") for args in targets):
         raise ValueError("expected NumPy's Accelerate LAPACK targets")
     values = {**values, "HAVE_EXTERNAL_LAPACK": 1}
     fields = set(proof["private_template_fields"])
@@ -303,13 +308,13 @@ def check_output(folder, header):
         raise ValueError("NumPy private configuration output changed")
 
 
-def evidence(build, folder, includes, driver, cpu):
+def evidence(build, folder, includes, driver, cpu, *, profile=None):
     """Reconstruct the decisions from pinned inputs and independent file reads."""
     work = folder / "private-config"
-    proof = plan(build)
+    proof = plan(build, profile=profile)
     rows = _read_rows(work)
     values = _probes(build, work, includes, driver, proof, rows=rows)
-    data, header = _parameters(build, proof, values)
+    data, header = _parameters(build, proof, values, profile=profile)
     check_output(folder, header)
     if (abi._read(work / "values.json") != data
             or digest(folder / "cpu-renderer/render") != cpu["renderer_sha256"]):
@@ -323,7 +328,7 @@ def evidence(build, folder, includes, driver, cpu):
                 values_sha256=meson.sha(data), header_sha256=meson.sha(header))
 
 
-def generate(build, folder, includes, compiler, archive, cpu):
+def generate(build, folder, includes, compiler, archive, cpu, *, profile=None):
     work = folder / "private-config"
     work.mkdir()
     output = folder / "generated" / OUTPUT
@@ -333,10 +338,10 @@ def generate(build, folder, includes, compiler, archive, cpu):
     if (cpu["compiler_sha256"] != (digest(compiler) if compiler else None)
             or cpu["runtime_sha256"] != digest(archive) or digest(renderer) != cpu["renderer_sha256"]):
         raise ValueError("NumPy private configuration driver changed")
-    proof = plan(build)
+    proof = plan(build, profile=profile)
     driver = [str(compiler)] if compiler else [sys.executable, "-m", "pcc"]
     values = _probes(build, work, includes, driver, proof, compiler=compiler, archive=archive)
-    params, _ = _parameters(build, proof, values)
+    params, _ = _parameters(build, proof, values, profile=profile)
     path = work / "values.json"
     path.write_bytes(params)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -344,4 +349,4 @@ def generate(build, folder, includes, compiler, archive, cpu):
     env = native_environment(dict(HOME=str(work), TMPDIR=str(work)), work)
     meson._run([str(renderer), str(source / meson.MESON_ROOT), str(source / PRIVATE_TEMPLATE),
                 str(output), str(path)], work, env, "render", 60)
-    return evidence(build, folder, includes, driver, cpu)
+    return evidence(build, folder, includes, driver, cpu, profile=profile)

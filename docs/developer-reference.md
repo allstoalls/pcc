@@ -397,10 +397,10 @@ covering [static objects](https://github.com/allstoalls/pcc/issues/243)
 and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
 That run used a configured target inventory. The
 [census](../scripts/numpy_compile_census.py) now derives the installed extension
-names, generator actions and ordered object inputs from source. Compiler
-metadata and options still come from an existing Meson build. Derive those
-inputs from source, compare the generated files and repeat the application
-checks on both sites. The full upstream suite remains open.
+names, generator actions and ordered object inputs from source. The Darwin
+source build also derives compiler flags from the original Meson rules
+and SDK metadata. Repeat both complete builds and the application checks
+to qualify that path. The full upstream suite remains open.
 
 On Linux x86-64, the independent source check covers stock inputs, translation
 unit flags, public configuration, API and template outputs. The private
@@ -516,6 +516,28 @@ function without a prototype is listed as `implicit` and not counted, because
 the call would lose a floating or pointer result. The default count covers
 object emission only. `--compiler PCC1` selects a native compiler.
 
+For a full Darwin arm64 build from an unconfigured NumPy 2.4.4 tree,
+use a new output directory outside the source and a native Cython 3.2.4.
+Set `SDKROOT` for an SDK outside the standard Xcode or Command Line Tools
+locations. The [source configuration](../scripts/numpy_darwin_source.py)
+reads the SDK version and checks for Accelerate. It runs no SDK tools.
+
+```bash
+uv run --frozen python -m scripts.numpy_compile_census \
+  --source "$NUMPY" --out "$OUT" --compiler "$PCC1" \
+  --link-runtime "$PCC_RUNTIME_ARCHIVE" --cython "$NATIVE_CYTHON" \
+  --cython-zstd "$ZSTD" --cython-reference "$CYTHON_REFERENCE" \
+  --cython-limited-api 0x030e0000
+```
+
+Omit `--compiler` and use a separate Cython built by pcc0 for the host
+run. The reference is optional during generation and required for paired
+qualification. The selected limited API version names the private object
+directories for comparison with the historical graph. The linked extensions
+use the PCC native suffix. The independent comparison still reads the
+configured Meson graph and checks all 177 C/C++ inputs. Keep the original
+source directories and SDK available during that comparison.
+
 For the scalar CPU header, the selected compiler builds the
 [stock renderer](../scripts/numpy_meson_renderer.py) with NumPy's vendored
 Meson package. The census runs that native program on the original template
@@ -564,8 +586,8 @@ can still use the configured tree's generated files.
 The complete Darwin replay [expands the extension declarations](../scripts/numpy_meson_extensions.py)
 in source order, including the two Meson foreach tables. The
 [object plan](../scripts/numpy_meson_objects.py) expands ordinary and
-generated sources, static archives and the arm64 dispatch groups. The
-configured Python dependency supplies the reference ABI suffix. Only
+generated sources, static archives and the arm64 dispatch groups. With
+`--build-dir` the configured Python dependency supplies the reference ABI suffix. Only
 modules that depend on BLAS or LAPACK get the Accelerate framework. Their
 direct objects must select the matching interface. The
 [tests](../tests/c/test_numpy_meson_extensions.py) cover 177 distinct
