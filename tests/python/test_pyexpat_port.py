@@ -7,10 +7,12 @@ entities, the others are damaged. A failure prints the seed of its session.
 """
 from __future__ import annotations
 
+import gc
 import importlib.util
 import io
 import random
 import sys
+import weakref
 from pathlib import Path
 
 import pyexpat as reference
@@ -419,6 +421,44 @@ def test_interface_matches_the_c_module(port):
         return result
 
     assert outcomes(port) == outcomes(reference)
+
+
+def test_top_level_parser_releases_handlers_without_a_collection(port):
+    class Handler:
+        def __call__(self, name, attrs):
+            pass
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        for module in (reference, port):
+            for data, final in ((b"<a>", False), (b"<a/>", True)):
+                parser = module.ParserCreate()
+                parser.StartElementHandler = Handler()
+                handler = weakref.ref(parser.StartElementHandler)
+                parser.Parse(data, final)
+                assert handler() is not None
+                del parser
+                assert handler() is None
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def test_nested_entity_keeps_the_document_accounting_alive(port):
+    for module in (reference, port):
+        root = module.ParserCreate()
+        root.SetBillionLaughsAttackProtectionActivationThreshold(0)
+        root.SetBillionLaughsAttackProtectionMaximumAmplification(1.0)
+        root.Parse(b"<root>", False)
+        child = root.ExternalEntityParserCreate("")
+        entity = child.ExternalEntityParserCreate("")
+        if module is port:
+            assert child._root is root and entity._root is root
+            assert root._allocated == root._held + child._held + entity._held
+            del child, root
+        with pytest.raises(module.ExpatError, match="limit on input amplification factor"):
+            entity.Parse(b"text", True)
 
 
 def test_memory_limit(port):

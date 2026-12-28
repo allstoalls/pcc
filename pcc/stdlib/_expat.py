@@ -676,7 +676,11 @@ class xmlparser:
         self._expand = True
         self._failed = False
         self._parent = parent
-        self._root = self if parent is None else parent._root
+        # Only descendants need a reference to the document parser. A root
+        # pointing to itself keeps all its handlers alive until cyclic GC.
+        self._root = None
+        if parent is not None:
+            self._root = parent if parent._root is None else parent._root
         self._direct = 0
         self._indirect = 0
         self._act_threshold = 8388608
@@ -971,7 +975,7 @@ class xmlparser:
     def _tolerated(self, size, account):
         if account == _UNCOUNTED:
             return True
-        root: xmlparser = self._root
+        root: xmlparser = self if self._root is None else self._root
         if account == _DIRECT and root is self:
             root._direct += size
         else:
@@ -991,7 +995,7 @@ class xmlparser:
     # allocate for the same document.
 
     def _allocate(self, size):
-        root: xmlparser = self._root
+        root: xmlparser = self if self._root is None else self._root
         total = root._allocated + size
         if total >= root._alloc_threshold:
             direct = root._direct
@@ -1000,11 +1004,15 @@ class xmlparser:
         root._allocated = total
         self._held += size
 
+    def _release(self, size):
+        root: xmlparser = self if self._root is None else self._root
+        root._allocated -= size
+        self._held -= size
+
     def _finish(self):
         self._state = _DONE
         if self._parent is not None and not self._is_param:
-            self._root._allocated -= self._held
-            self._held = 0
+            self._release(self._held)
 
     # The input buffer and positions in it.
 
@@ -1551,7 +1559,7 @@ class xmlparser:
         shift = source.shift
         size = source.size
         limit = source.limit
-        root: xmlparser = self._root
+        root: xmlparser = self if self._root is None else self._root
         counted = account == _DIRECT and root is self
         atts = []
         if external:
@@ -2023,9 +2031,7 @@ class xmlparser:
             if self._ready(_H_END_NAMESPACE_DECL):
                 self._call(_H_END_NAMESPACE_DECL, (self._name(binding.prefix.name),))
             binding.prefix.binding = binding.previous
-            size = _BINDING_SIZE + len(binding.uri) - len(self._separator)
-            self._root._allocated -= size
-            self._held -= size
+            self._release(_BINDING_SIZE + len(binding.uri) - len(self._separator))
 
     def _get_context(self):
         """What a parser for an external entity must know."""
@@ -2911,8 +2917,7 @@ class xmlparser:
     def _model(self):
         nodes = self._dtd.nodes
         models = [None] * len(nodes)
-        self._root._allocated -= _NODE_SIZE * len(nodes)
-        self._held -= _NODE_SIZE * len(nodes)
+        self._release(_NODE_SIZE * len(nodes))
         # Children follow their parents.
         for index in range(len(nodes) - 1, -1, -1):
             node = nodes[index]
@@ -2982,7 +2987,8 @@ class xmlparser:
             self._processor = _P_INTERNAL_ENTITY
         if entity.text and not entity.expanded:
             self._measure(entity)
-        if entity.expanded and not self._root._within(entity.expanded):
+        root: xmlparser = self if self._root is None else self._root
+        if entity.expanded and not root._within(entity.expanded):
             return _E_AMPLIFICATION_LIMIT_BREACH
         entity.open = True
         entity.has_more = True
