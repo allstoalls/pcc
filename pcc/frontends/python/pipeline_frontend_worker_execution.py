@@ -348,6 +348,10 @@ def run_codegen_worker(
             action_cache_plan=None, artifact_dir=ir_dir,
         )
         host_batch = host_batch_limit == 2 and len(assigned_indices) > 1
+        # What a module leaves in cycles is collected for the modules after it.
+        # A process that compiles one module ends instead: its peak is no
+        # lower with a collection, which itself lists every tracked object.
+        collects = host_batch or (len(assigned_indices) > 1 and not small_program(src_paths))
         if host_batch and (len(assigned_indices) > 2 or not ast_dir or not exports_path):
             raise _worker_failure("host codegen batch requires at most two lazy-AST assignments")
         unique_external_class_preload = None
@@ -914,9 +918,7 @@ def run_codegen_worker(
                                 from pcc.frontends.python.codegen.marshal import reset_boxed_i64_constants
 
                                 reset_boxed_i64_constants()
-                            _release_direct_frontend_state(
-                                codegen, collect=host_batch or not small_program(src_paths),
-                            )
+                            _release_direct_frontend_state(codegen, collect=collects)
                             if phase_timing is not None:
                                 phase_timing.add(1, phase_started)
                         direct_emit_started = (
@@ -1080,7 +1082,7 @@ def run_codegen_worker(
                             del generated_module
                             del codegen
                             del direct_module
-                            if host_batch or not small_program(src_paths):
+                            if collects:
                                 import gc
 
                                 gc.collect()

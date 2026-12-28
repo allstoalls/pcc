@@ -132,3 +132,45 @@ def test_indexed_sidecar_worker_rejects_a_non_singleton_manifest(
     assert status == 1
     assert len(errors) == 1
     assert "requires a singleton worker manifest" in errors[0]
+
+
+def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch):
+    """A process that compiles one module and ends gains nothing by a collection."""
+    from pcc.frontends.python import pipeline
+
+    text = "class Tree:\n    def __init__(self, left, right):\n        self.left = left\n        self.right = right\n"
+    text += "\ndef build(n):\n    return Tree(n, [build(k) for k in range(n)])\n" + "#" * 16384 + "\n"
+    paths = []
+    for name in ("one", "two", "three"):
+        path = tmp_path / (name + ".py")
+        path.write_text(text)
+        paths.append(str(path))
+    assert not worker_execution.small_program(paths)
+    ast_dir, ir_dir = tmp_path / "ast", tmp_path / "ir"
+    ast_dir.mkdir()
+    ir_dir.mkdir()
+    names = ["one", "two", "three"]
+    result = tmp_path / "export.tsv"
+    assert pipeline._run_python_multi_export_worker(dict(
+        result_path=str(result), ir_dir=str(ir_dir), ast_dir=str(ast_dir), src_paths=paths,
+        module_names=names, assigned_indices=[0, 1, 2])) == 0
+    exports, _derived, _uses = pipeline._read_native_exports_wire(
+        result.read_text().strip().split("\t")[1], include_function_object_uses=True)
+    wire = tmp_path / "exports.indexed"
+    pipeline._write_native_exports_wire(str(wire), exports, {}, module_dependencies={})
+    monkeypatch.setattr(worker_execution, "_freeze_worker_survivors", lambda: None)
+    for name in ("CAPTURE", "EMIT", "RELEASE_FRONTEND", "REQUIRE_ZERO_FALLBACK"):
+        monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_" + name, "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1")
+    collections = []
+    monkeypatch.setattr(gc, "collect", lambda *_args: collections.append(1) or 0)
+    for assigned, wanted in (([0], 0), ([1, 2], 4)):
+        collections.clear()
+        manifest, output = tmp_path / "codegen.manifest", tmp_path / "codegen.tsv"
+        pipeline._write_python_frontend_worker_manifest(
+            str(manifest), str(output), str(ir_dir), str(wire), str(ast_dir), paths, names, assigned,
+            entry_module="one", sibling_inits=(), ir_scaffold_mode="on", verbose=False)
+        assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, output.read_text()
+        assert len(collections) == wanted
+        for index in assigned:
+            assert (ir_dir / ("module_%d.direct.pco" % index)).stat().st_size
