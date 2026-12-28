@@ -130,7 +130,7 @@ def read_shards(directories, platform, marker, commit, files):
                 # summary. Recheck the same complete worker/event contract.
                 from scripts.ci_pytest_markers import summarize, worker_count
                 actual = summarize(directory / "pytest", marker, partition, shard,
-                                   worker_count(platform, partition))
+                                   worker_count(platform, partition, marker))
                 require(actual["status"] == receipt["status"], "torture execution receipt changed")
         else:
             require(marker != "integration" or not any(node.startswith(TORTURE_FILE + "::")

@@ -36,7 +36,7 @@ from scripts.ci_bootstrap_partition import (
 )
 from scripts.ci_failed_tests import print_failed_tests
 from scripts.ci_pytest_shards import (
-    DEFAULT_WORKERS, WORKERS, ShardCollection, parse_shard,
+    DEFAULT_WORKERS, ORDINARY_WORKERS, WORKERS, ShardCollection, parse_shard,
     torture_shard, torture_partition_inventory, validate_torture_inventory,
 )
 from scripts.ci_test_temp import fixture_directory
@@ -127,9 +127,13 @@ def _numeric_progress_hash(directory, source, producer, manifest, marker, partit
     return None
 
 
-def worker_count(platform_id, partition="all"):
-    """The pytest workers of one job. The owners of single tests keep the default."""
-    return DEFAULT_WORKERS if partition in OWNERS else WORKERS.get(platform_id, DEFAULT_WORKERS)
+def worker_count(platform_id, partition="all", marker="not integration"):
+    """Use the selected outer width without changing independent owners."""
+    if partition in OWNERS:
+        return DEFAULT_WORKERS
+    if marker == "not integration" and partition == "all" and platform_id in ORDINARY_WORKERS:
+        return ORDINARY_WORKERS[platform_id]
+    return WORKERS.get(platform_id, DEFAULT_WORKERS)
 
 
 def marker_command(directory, marker, partition="all", workers=DEFAULT_WORKERS):
@@ -152,7 +156,7 @@ def execution_command(directory, marker, partition="all", platform_id=None):
         require(marker == "integration", "the pressure owner requires integration")
         return [sys.executable, str(ROOT / "scripts/ci_pytest_markers.py"),
                 "--pressure-owner", str(directory / "pressure")]
-    return marker_command(directory, marker, partition, worker_count(platform_id, partition))
+    return marker_command(directory, marker, partition, worker_count(platform_id, partition, marker))
 
 
 def watchdog_command(directory, marker, platform_id=None, *, partition="all"):
@@ -718,7 +722,7 @@ def run(args):
             if shard and receipt.get("guard_result_sha256"):
                 try:
                     progress = _numeric_progress_hash(directory, source, manifest["producer"], receipt["manifest_sha256"],
-                                                      args.marker, partition, shard, worker_count(args.platform, partition))
+                                                      args.marker, partition, shard, worker_count(args.platform, partition, args.marker))
                     if progress is not None:
                         receipt["numeric_progress_sha256"] = progress
                 except Exception:
@@ -737,7 +741,7 @@ def run(args):
             require(json.loads((reports / "receipt.json").read_text())["status"] == "PASS",
                     "the pressure owner did not finish its own checks")
         receipt.update(summarize(reports, args.marker, partition, shard,
-                                 worker_count(args.platform, partition)))
+                                 worker_count(args.platform, partition, args.marker)))
         # A shard may record tests that this host cannot run. The coverage job
         # (ci_pytest_coverage.py) then requires each of them to pass elsewhere.
         require(receipt["status"] == "PASS" or shard and receipt["status"] == "PASS_WITH_GAPS",

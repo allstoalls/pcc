@@ -24,6 +24,17 @@ TORTURE_SHARDS = ("gcc-torture-1/2", "gcc-torture-2/2")
 # so on a hosted macOS runner, which has three cores and leaves the tests less
 # than 3 GiB, six of them leave no room for the programs they start.
 WORKERS = {"macos-arm64": 3}
+# #61 linux-x86_64 ordinary shard 1 ran six simultaneous pcc1 compiles
+# into their 900 s deadline. The exact old compiler and asyncio source
+# passed alone in 97.97 s with automatic inner width, but 570.77 s with
+# PCC_OUTER_PARALLELISM=6, even with no other pytest compiler running.
+# Two original failed cases run concurrently with actual xdist -n2 passed
+# in 179.63 s on the same nine-core Linux host under an 8 GiB tree guard.
+# This is a scheduling control, not a hosted runner performance result.
+# Leave inner width to the existing per-worker CPU budget; fewer outer
+# workers reduce the latency of native compiles without changing test
+# selection, compiler options, runtime, memory or time acceptance limits.
+ORDINARY_WORKERS = {"linux-x86_64": 2}
 DEFAULT_WORKERS = 6
 FILE_PATTERNS = ("test_*.py", "*_test.py")  # pytest's python_files default
 

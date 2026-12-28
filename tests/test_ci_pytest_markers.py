@@ -317,28 +317,33 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
     for marker, sentinel, count in (("not integration", "host-ran", 1), ("integration", "integration-ran", 2)):
         out = corpus / marker.replace(" ", "-")
         out.mkdir()
-        command = gate.marker_command(out, marker)
+        workers = gate.worker_count("linux-x86_64", marker=marker)
+        command = gate.execution_command(out, marker, platform_id="linux-x86_64")
         watchdog = gate.watchdog_command(out, marker, "linux-x86_64")
         assert watchdog[watchdog.index("--") + 1:] == command
         assert "--no-performance-lock" in watchdog and "--performance-lock" not in watchdog
         assert watchdog[watchdog.index("--max-tree-rss-bytes") + 1] == "17179869184"
         assert watchdog[watchdog.index("--timeout") + 1] == str(gate.TIMEOUTS[marker])
         assert command[-3:] == ["-m", marker, "tests"]
-        assert not any(option in command for option in ("-n", "-n0", "-o", "--collect-only", "--noconftest", "-k", "--ignore"))
+        assert not any(option in command for option in ("-n0", "-o", "--collect-only", "--noconftest", "-k", "--ignore"))
+        if marker == "not integration":
+            assert command[command.index("-n") + 1] == str(workers) == "2"
+        else:
+            assert "-n" not in command and workers == 6
         env = dict(os.environ, PYTHONPATH=str(gate.ROOT), PCC_MARKER_REPORT_DIR=str(out))
         env.pop("PYTEST_ADDOPTS", None)
         inherited = tmp_path / "external-go-cache"
         env["PCC_GO_REFERENCE_CACHE"] = str(inherited)
         result = subprocess.run(command, cwd=corpus, env=env, capture_output=True, text=True, timeout=60)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert "created: 6/6 workers" in result.stdout
+        assert f"created: {workers}/{workers} workers" in result.stdout
         assert "LoadGroupScheduling" in result.stdout
-        expected = {out / "go-reference-cache" / f"gw{i}" for i in range(6)}
+        expected = {out / "go-reference-cache" / f"gw{i}" for i in range(workers)}
         assert {Path(path.read_text()) for path in out.glob("go-cache-gw*")} == expected
         assert set((out / "go-reference-cache").iterdir()) == expected
         assert not inherited.exists()
         assert (corpus / sentinel).read_text() == "actual body"
-        summary = gate.summarize(out, marker)
+        summary = gate.summarize(out, marker, workers=workers)
         rows = json.loads((out / "inventory-gw0.json").read_text())
         assert any("@" in name for name in rows["selected"]), "exercise actual loadgroup nodeid rewriting"
         assert not rows["unexpected"]
@@ -352,12 +357,12 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
         assert old == json.dumps(rows, indent=2, sort_keys=True) + "\n"
         inventory.write_text("{}")
         with pytest.raises(ValueError, match="worker selection differs"):
-            gate.summarize(out, marker)
+            gate.summarize(out, marker, workers=workers)
         inventory.write_text(old)
         config = out / "configuration.json"
         config.write_text(json.dumps({"marker": marker, "workers": 0, "dist": "loadgroup"}))
         with pytest.raises(ValueError, match="marker/default scheduling"):
-            gate.summarize(out, marker)
+            gate.summarize(out, marker, workers=workers)
 
 
 def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, monkeypatch):
@@ -571,15 +576,21 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
         assert not output.exists()
 
 
-def test_macos_shards_start_one_worker_per_core(tmp_path):
-    for platform_id, width in (('macos-arm64', ['-n', '3']), ('linux-x86_64', []), ('windows-x86_64', [])):
-        command = gate.execution_command(tmp_path, 'integration', 'remainder', platform_id)
-        start = command.index('--tb=short') + 1
-        assert command[start:command.index('-p')] == width
-        assert gate.worker_count(platform_id) == (3 if width else 6)
-        for owner in gate.OWNERS:
-            assert gate.worker_count(platform_id, owner) == 6
-            assert '-n' not in gate.execution_command(tmp_path, 'integration', owner, platform_id)
+@pytest.mark.parametrize("platform_id,ordinary,integration", [
+    ("linux-x86_64", 2, 6), ("linux-aarch64", 6, 6),
+    ("macos-arm64", 3, 3), ("windows-x86_64", 6, 6),
+])
+def test_platform_shards_use_exact_outer_width(tmp_path, platform_id, ordinary, integration):
+    for marker, partition, workers in (("not integration", "all", ordinary),
+                                       ("integration", "remainder", integration)):
+        command = gate.execution_command(tmp_path, marker, partition, platform_id)
+        start = command.index("--tb=short") + 1
+        assert command[start:command.index("-p")] == (["-n", str(workers)] if workers != 6 else [])
+        assert gate.worker_count(platform_id, partition, marker) == workers
+        assert command[-3:] == ["-m", marker, "tests"]
+    for owner in gate.OWNERS:
+        assert gate.worker_count(platform_id, owner, "integration") == 6
+        assert "-n" not in gate.execution_command(tmp_path, "integration", owner, platform_id)
 
 
 @pytest.mark.parametrize("marker,partition,seconds", [
