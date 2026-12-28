@@ -334,7 +334,6 @@ def _runtime_signatures_part_8():
     "py_int_pow_mod": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_int_isqrt": (_PYOBJ, [_PYOBJ], False),
     "py_obj_min_max": (_PYOBJ, [_PYOBJ, _I64], False),
-    "py_obj_min_max_slots": (_PYOBJ, [_PTR, _I64, _I64], False),
     "py_tuple_count": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_tuple_index": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_tuple_index_range": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -1672,6 +1671,7 @@ def _runtime_signatures_part_36():
     "py_gen_make": (_PYOBJ, [_PTR, _I64, _PTR, _PTR, _I64], False),
     "py_float_store_local": (_I64, [_PTR, _I64, _DOUBLE], False),
     "py_float_update_local": (_I64, [_PTR, _I64, _PYOBJ, _I64], False),
+    "py_obj_min_max_slots": (_PYOBJ, [_PTR, _I64, _I64], False),
     }
 
 
