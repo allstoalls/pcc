@@ -12,6 +12,7 @@ begins, so it serves the flags that an error's landing reads too.
 from __future__ import annotations
 
 from pcc.backend.self_backend_analysis import is_local_value_ref
+from pcc.backend.self_backend_call_flags import CALL_FLAG_INDIRECT
 from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ALLOCA,
     PARSED_INSTRUCTION_KIND_BINOP,
@@ -187,12 +188,14 @@ def _call_values(seed, payload: int) -> list[int]:
 
 def _cleared(seed, payload: int, names) -> int:
     """The slot that a call empties, or -1."""
-    callee = seed.texts[seed.header(payload).second]
-    if callee not in _CLEARS:
+    header: CompilerInt4 = seed.header(payload)
+    callee = seed.texts[header.second]
+    if header.third or callee not in _CLEARS:
         return -1
     values = _call_values(seed, payload)
+    if len(values) != (2 if callee == "pcc_gc_store_root" else 1):
+        return -1
     if callee == "pcc_gc_store_root":
-        header: CompilerInt4 = seed.header(payload)
         value: CompilerInt4 = seed.args.get4_unchecked(header.fourth + 1)
         if values[1] >= 0 or seed.texts[value.third] != "null":
             return -1
@@ -207,13 +210,26 @@ class _Uses:
         # The slot that a flag speaks of: the way out of a function after an
         # error passes both to pcc_gc_clear_owned_root.
         self.slots: dict[int, int] = {}
-        # Values made of flags, with the flags: a read, a wider word of it, or
-        # a word with a bit for each of several.
+        # Single-use flag reads and their extensions awaiting a local consumer.
         self.words: dict[int, int] = {}
+        self.branches: dict[int, tuple[int, int]] = {}
         # Flags that something else depends on.
         self.refused: int = 0
         # What each block does, in order: (kind, slot or flag's bit, detail).
         self.events: dict[int, list] = {}
+
+    def word(self, facts: _Facts, value: int, bits: int) -> None:
+        if facts.uses[value] == 1 and value not in facts.fixed:
+            self.words[value] = bits
+        elif facts.uses[value] or value in facts.fixed:
+            self.refused |= bits
+
+    def end_words(self) -> None:
+        """Do not carry a decision across a slot change or a block boundary."""
+        if self.words:
+            for bits in self.words.values():
+                self.refused |= bits
+            self.words.clear()
 
 
 _FILLED = 0     # a value other than null goes to a slot
@@ -224,14 +240,9 @@ _ASKED = 4      # a flag is read, or the block is left
 _OTHER = 5      # anything else that can be seen
 
 
-def _refuse(uses: _Uses, value: int) -> None:
-    if value in uses.words:
-        uses.refused |= uses.words[value]
-
-
 def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
     header: CompilerInt4 = seed.header(payload)
-    callee = seed.texts[header.second]
+    callee = "" if header.third & CALL_FLAG_INDIRECT else seed.texts[header.second]
     values = _call_values(seed, payload)
     emptied = _cleared(seed, payload, uses.names)
     if emptied >= 0:
@@ -244,10 +255,10 @@ def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
         if slot in slots:
             events.append((_PASSED, slot, 0))
         elif value in uses.words:
-            bits = uses.words[value]
-            if callee == "pcc_gc_clear_owned_root" and index == 1 and not bits & (bits - 1):
+            bits = uses.words.pop(value)
+            if callee == "pcc_gc_clear_owned_root" and len(values) == 2 and index == 1 and not bits & (bits - 1):
                 owned = uses.names.get(values[0], values[0])
-                if uses.slots.get(bits, owned) != owned:
+                if owned not in slots or uses.slots.get(bits, owned) != owned:
                     uses.refused |= bits
                 uses.slots[bits] = owned
             elif callee not in _TAKES_OWNED_WORD or index != len(values) - 1:
@@ -255,42 +266,47 @@ def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
     events.append((_OTHER, -1, 0))
 
 
-def _use_in_record(builder, record_id: int, meta: CompilerInt4, facts: _Facts, uses: _Uses, slots, events: list) -> None:
+def _use_in_record(builder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slots, events: list) -> None:
     """One instruction that is no call."""
     seed = builder.seed
     kind = meta.first
-    if meta.second >= 0 and not meta.fourth:
+    if meta.second >= 0 and not meta.fourth and kind in (
+        PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE,
+        PARSED_INSTRUCTION_KIND_CAST, PARSED_INSTRUCTION_KIND_BINOP,
+    ):
         raw: CompilerInt4 = seed.instruction_record(meta.second)
         if kind == PARSED_INSTRUCTION_KIND_LOAD:
             if raw.third in facts.bits:
-                uses.words[meta.third] = facts.bits[raw.third]
+                uses.word(facts, meta.third, facts.bits[raw.third])
                 events.append((_ASKED, facts.bits[raw.third], meta.third))
                 return
         elif kind == PARSED_INSTRUCTION_KIND_STORE:
-            _refuse(uses, raw.second)
             if raw.fourth in facts.bits:
+                uses.end_words()
                 events.append((_WRITTEN, facts.bits[raw.fourth], facts.written(raw.second)))
                 return
             slot = uses.names.get(raw.fourth, raw.fourth)
             if slot in slots:
+                # Writing a root address into the unpack vector prepares its
+                # mask. A store into a root itself invalidates a saved mask.
+                if uses.names.get(raw.second, raw.second) not in slots:
+                    uses.end_words()
                 empty = raw.second < 0 and seed.texts[-raw.second - 1] == "null"
                 events.append((_EMPTIED if empty else _FILLED, slot, 0))
             return
         elif kind == PARSED_INSTRUCTION_KIND_CAST:
             if raw.third in uses.words and seed.texts[raw.first] == "zext":
-                uses.words[meta.third] = uses.words[raw.third]
+                uses.word(facts, meta.third, uses.words.pop(raw.third))
                 return
         elif kind == PARSED_INSTRUCTION_KIND_BINOP:
             # The amount of a shift says nothing about a flag.
             if seed.texts[raw.first] == "shl" and raw.third in uses.words and raw.fourth < 0:
-                uses.words[meta.third] = uses.words[raw.third]
+                uses.word(facts, meta.third, uses.words.pop(raw.third))
                 return
-            if seed.texts[raw.first] == "or" and raw.third in uses.words and raw.fourth in uses.words:
-                uses.words[meta.third] = uses.words[raw.third] | uses.words[raw.fourth]
+            if (seed.texts[raw.first] == "or" and raw.third != raw.fourth
+                    and raw.third in uses.words and raw.fourth in uses.words):
+                uses.word(facts, meta.third, uses.words.pop(raw.third) | uses.words.pop(raw.fourth))
                 return
-    span: CompilerInt2 = builder.record_use_spans.get2_unchecked(record_id)
-    for index in range(span.first, span.first + span.second):
-        _refuse(uses, builder.record_use_ids.get_unchecked(index))
 
 
 def _uses_of(function, builder, live, ends, ways, facts: _Facts) -> _Uses:
@@ -309,25 +325,44 @@ def _uses_of(function, builder, live, ends, ways, facts: _Facts) -> _Uses:
             meta: CompilerInt4 = builder.record_metadata.get4_unchecked(record_id)
             if meta.first == PARSED_INSTRUCTION_KIND_CALL and meta.second >= 0:
                 _use_in_call(seed, meta.second, uses, slots, events)
+                uses.end_words()
             elif meta.first != PARSED_INSTRUCTION_KIND_ALLOCA:
-                _use_in_record(builder, record_id, meta, facts, uses, slots, events)
+                _use_in_record(builder, meta, facts, uses, slots, events)
             if meta.third in ways:
-                _refuse(uses, meta.third)
+                uses.end_words()
                 events.append((_ASKED, -1, 0))
-    for index in range(0, len(builder.phi_incoming_scalars), 2):
-        _refuse(uses, builder.phi_incoming_scalars.get_unchecked(index))
+        if uses.words:
+            end = ends[block_id]
+            term: CompilerInt4 = builder.record_metadata.get4_unchecked(records[end]._direct_record_id)
+            if term.first == PARSED_INSTRUCTION_KIND_BR_COND and end:
+                condition = builder.terminator_scalars.get_unchecked(term.second * 8 + 2)
+                last: CompilerInt4 = builder.record_metadata.get4_unchecked(records[end - 1]._direct_record_id)
+                if last.first == PARSED_INSTRUCTION_KIND_LOAD and last.third == condition and condition in uses.words:
+                    uses.branches[block_id] = (condition, uses.words.pop(condition))
+            # A return, PHI, unrecognised consumer or cross-block use is
+            # observable. This also works when a use precedes its definition
+            # in the function's block list.
+            uses.end_words()
     return uses
 
 
 def _only_empties(uses: _Uses, function, builder, ends, block_id: int, bit: int, after: int) -> bool:
-    """Whether a block does nothing but empty the slot of a flag, and goes on to ``after``."""
-    emptied = 0
-    for kind, what, _detail in uses.events[block_id]:
-        if kind == _EMPTIED and what == uses.slots[bit]:
-            emptied += 1
-        elif kind != _WRITTEN or what != bit:
-            return False
-    return emptied == 1 and after >= 0
+    """Match the whole release arm, not just its projection onto local slots."""
+    from pcc.ir.direct_indexed_kernel import _DIRECT_RECORD_KIND_PHI
+
+    if after < 0 or ends[block_id] != 2:
+        return False
+    records = function.blocks[block_id]._instrs
+    metadata = builder.record_metadata
+    store: CompilerInt4 = metadata.get4_unchecked(records[0]._direct_record_id)
+    call: CompilerInt4 = metadata.get4_unchecked(records[1]._direct_record_id)
+    branch: CompilerInt4 = metadata.get4_unchecked(records[2]._direct_record_id)
+    first: CompilerInt4 = metadata.get4_unchecked(function.blocks[after]._instrs[0]._direct_record_id)
+    # A PHI can distinguish the skipped edge even when the clear is a no-op.
+    if (store.first != PARSED_INSTRUCTION_KIND_STORE or call.first != PARSED_INSTRUCTION_KIND_CALL
+            or branch.first != PARSED_INSTRUCTION_KIND_BR or first.first == _DIRECT_RECORD_KIND_PHI):
+        return False
+    return uses.events[block_id] == [(_WRITTEN, bit, 0), (_EMPTIED, uses.slots[bit], 0)]
 
 
 def _implied(function, builder, live, ends, edges, ways, facts: _Facts, answers) -> int:
@@ -384,28 +419,18 @@ def _implied(function, builder, live, ends, edges, ways, facts: _Facts, answers)
             else:
                 uses.refused |= filled | open_
         uses.refused |= filled | open_
-        choice = _flag_of_branch(function, builder, ends, uses, block_id, answers)
-        if choice & paired:
+        if block_id not in uses.branches:
+            continue
+        condition, choice = uses.branches[block_id]
+        if condition in answers:
+            continue
+        if choice in uses.slots and len(edges[block_id]) == 2:
             taken, other = edges[block_id]
             if not _only_empties(uses, function, builder, ends, taken, choice, other) or edges[taken] != [other]:
                 uses.refused |= choice
         else:
             uses.refused |= choice
     return paired & ~uses.refused & ~facts.escaped
-
-
-def _flag_of_branch(function, builder, ends, uses: _Uses, block_id: int, answers) -> int:
-    """The flags that the last branch of a block depends on, without those that have an answer."""
-    record_id = function.blocks[block_id]._instrs[ends[block_id]]._direct_record_id
-    meta: CompilerInt4 = builder.record_metadata.get4_unchecked(record_id)
-    if meta.first == PARSED_INSTRUCTION_KIND_BR_COND:
-        condition = builder.terminator_scalars.get_unchecked(meta.second * 8 + 2)
-        return 0 if condition in answers else uses.words.get(condition, 0)
-    span: CompilerInt2 = builder.record_use_spans.get2_unchecked(record_id)
-    bits = 0
-    for index in range(span.first, span.first + span.second):
-        bits |= uses.words.get(builder.record_use_ids.get_unchecked(index), 0)
-    return bits
 
 
 def _follow(function, builder, ends, edges, facts: _Facts) -> dict[int, int]:

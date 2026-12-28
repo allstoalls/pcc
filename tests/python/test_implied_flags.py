@@ -190,6 +190,107 @@ def test_two_flags_of_one_slot_are_asked(monkeypatch):
     assert _counts(_finish(module))["alloca"] == 2
 
 
+_OBSERVED = ("external store", "phi", "stale branch", "stale call")
+
+
+def _release_probe(monkeypatch, target, passes, change, condition):
+    """Taking the release edge is observable on this path, even when the slot is empty."""
+    module = _source(monkeypatch, passes, target)
+    _runtime(module, bodies=True)
+    function, b = _function(module, "probe", [I64, PTR])
+    names = _Names(module, function, b, 1)
+    slot, flag = names.slots[0], names.flags[0]
+    early, join, release, after = (names.block(s) for s in ("early", "join", "release", "after"))
+    old, new = ir.Constant(I64, 7), ir.Constant(I64, 33)
+    b.cbranch(b.icmp_signed("!=", function.args[0], ir.Constant(I64, 0)), early, join)
+    b.position_at_end(early)
+    names.fill(0, function.args[1])
+    b.branch(join)
+    b.position_at_end(join)
+    owned = b.load(flag)
+    if change in ("stale branch", "stale call"):
+        names.fill(0, function.args[1])
+    if change == "stale call":
+        b.call(names.owned, [slot, b.zext(owned, I64)])
+        owned = b.icmp_unsigned("==", b.load(slot), NULL)
+    b.cbranch(owned, release, after)
+    b.position_at_end(release)
+    b.store(FALSE, flag)
+    b.call(names.clear, [slot])
+    if change == "external store":
+        b.store(new, function.args[1])
+    b.branch(after)
+    b.position_at_end(after)
+    if change == "phi":
+        result = b.phi(I64)
+        result.add_incoming(old, join)
+        result.add_incoming(new, release)
+    elif change in ("stale branch", "stale call"):
+        result = b.select(b.icmp_unsigned("==", b.load(slot), NULL), new, old)
+    else:
+        result = b.load(function.args[1])
+    names.landing()
+    b.ret(result)
+
+    i32 = ir.IntType(32)
+    main = ir.Function(module, ir.FunctionType(i32, []), name="main")
+    b = ir.IRBuilder(main.append_basic_block("entry"))
+    out = b.alloca(I64)
+    b.store(old, out)
+    b.ret(b.trunc(b.call(function, [ir.Constant(I64, condition), out]), i32))
+    return _finish(module)
+
+
+@pytest.mark.parametrize("change", _OBSERVED)
+@pytest.mark.parametrize("target", (LINUX, "x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu",
+                                    "arm64-apple-darwin"))
+def test_observable_release_keeps_its_condition(monkeypatch, target, change):
+    from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+
+    module = _release_probe(monkeypatch, target, ("mem2reg", "sroa"), change, 0)
+    kernel = next(get_indexed_function_kernel(f) for f in module.functions if f.name == "probe")
+    join = kernel.block_names.index("join2")
+    assert kernel.block_phi_fact(join).second == 1
+    assert kernel.terminator_successor_count(join) == 2
+
+
+def test_a_returned_ownership_word_is_observable(monkeypatch):
+    module = _source(monkeypatch, ("mem2reg",), LINUX)
+    _runtime(module)
+    function, b = _function(module, "status", [I64, PTR])
+    names = _Names(module, function, b, 1)
+    fill, join, failed = (names.block(s) for s in ("fill", "join", "failed"))
+    b.cbranch(b.icmp_signed("!=", function.args[0], ir.Constant(I64, 0)), fill, join)
+    b.position_at_end(fill)
+    names.fill(0, function.args[1])
+    b.branch(join)
+    b.position_at_end(join)
+    _edge(b, b.icmp_signed("==", function.args[0], ir.Constant(I64, 2)), failed)
+    b.ret(b.zext(b.load(names.flags[0]), I64))
+    b.position_at_end(failed)
+    names.landing()
+    b.ret(ir.Constant(I64, 2))
+    assert _counts(_finish(module))["load"] >= 1
+
+
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+@pytest.mark.parametrize("change", _OBSERVED)
+def test_release_arm_keeps_its_effects(monkeypatch, tmp_path, change):
+    from pcc.backend.macho_exec import link_executable
+    from pcc.backend.native_object import decode_packed_native_object
+    from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
+
+    target = "arm64-apple-darwin"
+    for passes in ((), ("mem2reg", "sroa")):
+        for condition, expected in ((0, 7), (1, 33)):
+            module = _release_probe(monkeypatch, target, passes, change, condition)
+            obj = encode_assembly_object(emit_indexed_assembly(module, optimize=True), target)
+            exe = tmp_path / f"release-{len(passes)}-{condition}"
+            exe.write_bytes(link_executable([decode_packed_native_object(obj)]))
+            exe.chmod(0o755)
+            assert subprocess.run([str(exe)], timeout=10).returncode == expected, (passes, condition)
+
+
 def _random_function(module, choose, number):
     """A function of names that ends, whatever the ways out of its blocks do."""
     function, builder = _function(module, f"random{number}", [I64])
