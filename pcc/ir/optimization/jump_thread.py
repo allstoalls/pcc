@@ -34,6 +34,10 @@ Subset implemented:
    edge, 0 on its false edge; ``ComputeValueKnownInPredecessors``): the
    frontend's short-circuit merges take the deciding compare itself.
 3. Remove a block left without predecessors, and its phi entries.
+4. Ask once what two blocks ask of one integer. Where ``P`` compares it with a
+   number and goes on to ``B``, which only compares it again, and both can go
+   to the same block, one comparison decides (``foldAndOrOfICmps``):
+   ``integer_ranges.py`` has the sets.
 
 Every block keeps exactly one phi entry per predecessor. The predecessor,
 successor and use maps are kept up to date with each change, and a block
@@ -47,6 +51,7 @@ from __future__ import annotations
 
 import re
 
+from .integer_ranges import OPPOSITE, compared_set, comparison, complement, intersection, single_test
 from .ir_mutator import BasicBlock, Function, Instruction, MutableModule
 from .text_tokens import replace_local_names
 
@@ -58,6 +63,9 @@ _COND_BR_RE = re.compile(
 )
 _PHI_RE = re.compile(r"^\s*%(?P<name>[\w.$-]+)\s*=\s*phi\s+(?P<ty>\S+)\s+(?P<rest>.*?)\s*$")
 _INCOMING_RE = re.compile(r"\[\s*(?P<value>[^,\]]+?)\s*,\s*%(?P<label>[\w.$-]+)\s*\]")
+_NUMBER_TEST_RE = re.compile(
+    r"^\s*%(?P<name>[\w.$-]+)\s*=\s*icmp\s+(?P<pred>[a-z]+)\s+(?P<ty>i\d+)\s+(?P<value>%[\w.$-]+)\s*,\s*(?P<number>-?\d+)\s*$"
+)
 _INT_TYPE_RE = re.compile(r"^i(\d+)$")
 _INT_LITERAL_RE = re.compile(r"^-?\d+$")
 
@@ -248,6 +256,8 @@ class _State:
         self.home: dict[int, str] = {}
         self.users: dict[str, list[Instruction]] = {}
         self.removed: set[str] = set()
+        # Comparisons made here: name -> (integer, type, numbers for which it is true).
+        self.tests: dict[str, tuple[str, str, list[tuple[int, int]]]] = {}
         # Every local name (values and labels), for fresh copies' names.
         self.names: set[str] = {block.name for block in fn.blocks}
         for arg in fn.args:
@@ -658,6 +668,86 @@ class _State:
             affected.extend(self.succs.get(block.name, []))
         return affected
 
+    # -- ranges --------------------------------------------------------------
+
+    def tested(self, inst: Instruction) -> tuple[str, str, list[tuple[int, int]]] | None:
+        """The integer, its type and the numbers for which this comparison is true."""
+        known = self.tests.get(inst.result_name or "")
+        if known is not None or inst.opcode != "icmp":
+            return known
+        match = _NUMBER_TEST_RE.match(inst.text.rstrip("\n"))
+        if match is None:
+            return None
+        numbers = compared_set(match.group("pred"), int(match.group("number")), int(match.group("ty")[1:]))
+        return None if numbers is None else (match.group("value"), match.group("ty"), numbers)
+
+    def join_ranges(self, block: BasicBlock) -> list[str]:
+        """Let one comparison decide where ``block`` asks again of the integer that its only predecessor asked of."""
+        preds = self.preds[block.name]
+        if block.name == self.entry or len(preds) != 1 or preds[0] == block.name:
+            return []
+        body = block.instructions
+        if not body or any(inst.opcode not in ("icmp", "sub") for inst in body[:-1]) or not 2 <= len(body) <= 3:
+            return []
+        pred = self.blocks[preds[0]]
+        first = _COND_BR_RE.match(pred.terminator.text.rstrip("\n")) if pred.terminator is not None else None
+        second = _COND_BR_RE.match(body[-1].text.rstrip("\n"))
+        if first is None or second is None or first.group("true") == first.group("false") or second.group("true") == second.group("false"):
+            return []
+        condition = body[-2].result_name
+        if second.group("cond") != "%" + str(condition) or not first.group("cond").startswith("%"):
+            return []
+        shared = first.group("false") if first.group("true") == block.name else first.group("true")
+        if shared == block.name or shared not in (second.group("true"), second.group("false")) or _phis(self.blocks[shared]):
+            return []
+        asked = next((inst for inst in reversed(pred.instructions) if "%" + str(inst.result_name) == first.group("cond")), None)
+        one = self.tested(asked) if asked is not None else None
+        other = self.tested(body[-2])
+        if one is None or other is None or one[:2] != other[:2]:
+            return []
+        # A comparison that somebody else reads stays as it is.
+        if any(inst is not body[-1] and self.home.get(id(inst)) not in self.removed for inst in self.users.get(str(condition), ())):
+            return []
+        value, ty, _numbers = one
+        width = int(ty[1:])
+        on = intersection(
+            one[2] if first.group("true") == block.name else complement(one[2], width),
+            other[2] if second.group("false") == shared else complement(other[2], width),
+        )
+        test = single_test(on, width)
+        if test is None:
+            return []
+        yes, low, high = test
+        subtracted, predicate, number = comparison(low, high, width)
+        name = self.fresh("range")
+        asks = []
+        operand = value
+        if subtracted:
+            operand = "%" + self.fresh("range.from")
+            asks.append(Instruction.from_text(f"  {operand} = sub {ty} {value}, {subtracted}\n"))
+        asks.append(Instruction.from_text(f"  %{name} = icmp {predicate if yes else OPPOSITE[predicate]} {ty} {operand}, {number}\n"))
+        after = second.group("true") if second.group("false") == shared else second.group("false")
+        asks.append(Instruction.from_text(f"  br i1 %{name}, label %{after}, label %{shared}\n"))
+        self.tests[name] = (value, ty, on)
+        block.instructions = asks
+        for inst in asks:
+            self.home[id(inst)] = block.name
+            for used in inst.operand_names():
+                self.users.setdefault(used, []).append(inst)
+        self.succs[block.name] = [after, shared]
+        # The predecessor asks nothing any more, and the block follows it.
+        dropped = {id(inst) for inst in (pred.instructions[-1], *body)}
+        kept = pred.instructions[:-1]
+        for inst in reversed(kept):
+            if (inst is asked or inst.opcode == "sub") and all(
+                    id(user) in dropped or self.home.get(id(user)) in self.removed for user in self.users.get(str(inst.result_name), ())):
+                dropped.add(id(inst))
+        pred.instructions = [inst for inst in kept if id(inst) not in dropped] + [Instruction.from_text(f"  br label %{block.name}\n")]
+        self.home[id(pred.instructions[-1])] = pred.name
+        self.succs[pred.name] = [block.name]
+        self.preds[shared].remove(pred.name)
+        return [block.name, pred.name, shared]
+
     def remove_unreachable_blocks(self) -> list[str]:
         """Drop blocks a decided edge left unreachable (a loop the entry
         decides never to enter keeps its back-edge), and their phi entries.
@@ -724,7 +814,8 @@ def jump_thread_function(fn: Function) -> bool:
         affected = (state.merge_into_predecessor(block)
                     or state.bypass_forwarder(block)
                     or state.thread(block)
-                    or state.duplicate(block))
+                    or state.duplicate(block)
+                    or state.join_ranges(block))
         if not affected:
             continue
         changed = True
@@ -741,7 +832,7 @@ def jump_thread_function(fn: Function) -> bool:
 
 def jump_thread_text(ir_text: str) -> tuple[str, bool]:
     """Thread constant-decided branches and merge straight-line blocks."""
-    if "phi " not in ir_text and "br label" not in ir_text:
+    if "br " not in ir_text:
         return ir_text, False
     module = MutableModule.parse(ir_text)
     changed = False
