@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pcc.frontends.python.codegen.float_tree_lowering import emit_boxed_float_tree, float_tree_names
+from pcc.frontends.python.codegen.float_tree_lowering import (
+    emit_boxed_float_tree, emit_float_tree_store, emit_float_update, float_tree_names,
+)
 from pcc.frontends.python.codegen.attr_store_lowering import (
     rooted_attribute_store,
 )
@@ -35,6 +37,7 @@ from pcc.frontends.python.py_ast import (
     FloatType,
     FuncType,
     IfExpr,
+    IntLit,
     IntType,
     ListExpr,
     ListType,
@@ -79,6 +82,8 @@ _INPLACE_OP_CODES = {
     "**": 11,
     "@": 12,
 }
+# The operators that py_float_update_local knows.
+_FLOAT_UPDATES = ("+", "-", "*")
 
 
 def _assign_has_attr(obj, name: str) -> bool:
@@ -204,78 +209,177 @@ def _assign_list_elem(ty):
         return DynType(name="dyn")
 
 
-def _emit_private_integer_update(host, stmt, op):
-    """Keep a private accumulator in its own slot across the RHS.
+def _stored_local_slot(host, target):
+    """The slot of a local that takes a value where it is, else None."""
+    if host.current_function is None or not host._slot_call_in_place_operand(target):
+        return None
+    name = target.ident
+    slot = host.env[name][0]
+    if name in host._borrowed_gc_rooted_local_names and host._owned_local_flag_for(name, slot) is None:
+        # The assignment gives a borrowed parameter another slot.
+        return None
+    return slot
 
-    Only two immediate integers can replace a local without a release,
-    allocation or write barrier. The slow arm receives the original objects
-    and owns the result before any user code can run in a finalizer.
+
+def _updated_local_slot(host, stmt, op):
+    """The slot of the local that ``x <op>= y`` reads and stores where it is,
+    once ``y`` is evaluated, else None."""
+    if op not in _INPLACE_OP_CODES:
+        return None
+    slot = _stored_local_slot(host, stmt.target)
+    if (slot is not None and not host._slot_call_in_place_operand(stmt.value)
+            and not name_keeps_operand(host, stmt.target, (stmt.value,))):
+        # The value can bind the local, or it is evaluated in several parts.
+        return None
+    return slot
+
+
+def _emit_float_assignment(host, stmt, target) -> bool:
+    """``x = y`` where ``y`` is an expression over floats, stored in the slot
+    of the local ``x``. Other values of its locals take the ordinary way."""
+    if host._module_uses_raw_int_scaffold:
+        return False
+    names = float_tree_names(host, stmt.value)
+    slot = None if names is None else _stored_local_slot(host, target)
+    if slot is None:
+        return False
+    general = host.current_function.append_basic_block(name=host._fresh("assign.general"))
+    done = host.current_function.append_basic_block(name=host._fresh("assign.done"))
+    emit_float_tree_store(host, stmt.value, names, general, target.ident, slot, stmt.value.span)
+    host.builder.branch(done)
+    host.builder.position_at_end(general)
+    host._float_tree_general = True
+    try:
+        host._emit_assign_unchecked_lowered(stmt)
+    finally:
+        host._float_tree_general = False
+    if host.env[target.ident][0] is not slot or target.ident not in host._owned_local_names:
+        raise L1CodegenError("assignment moved its local: " + target.ident)
+    host.builder.branch(done)
+    host.builder.position_at_end(done)
+    return True
+
+
+def _emit_number_update(host, stmt, op, slot, source, done):
+    """``x <op>= y`` for small ints, by a store into the slot of ``x``; ``y``
+    is in ``source``.
+
+    A small int is its own word and has no owner. What the slot held was one
+    too, so there is nothing to release, whatever the slot's owned flag says.
+    Two floats go to the runtime. A bool is added and subtracted as the int it
+    is, but an object's method gets the bool itself. The builder ends where any
+    other pair goes on.
     """
-    if (op not in ("+", "-") or not isinstance(stmt.target.ty, (DynType, IntType))
-            or not isinstance(stmt.value.ty, (DynType, IntType, BoolType))
-            or stmt.target.ident in host._borrowed_gc_rooted_local_names
-            or not name_keeps_operand(host, stmt.target, (stmt.value,))):
-        return False
-    slot = host._frame_root_slot_for_operand(stmt.target)
-    flag = host._owned_local_flag_for(stmt.target.ident, slot)
-    if flag is None or host._slot_call_root_is_registered(slot):
-        return False
+    general = host.current_function.append_basic_block(name=host._fresh("augassign.general"))
+    left = host.builder.load(slot, name=host._fresh("accumulator.current"))
+    right = host.builder.load(source, name=host._fresh("accumulator.value"))
+    floats = op in _FLOAT_UPDATES
+    flags = op in ("+", "-") and isinstance(stmt.value.ty, (DynType, BoolType))
+    if not isinstance(stmt.value.ty, BoolType):
+        objects = general
+        if flags or floats:
+            objects = host.current_function.append_basic_block(name=host._fresh("augassign.objects"))
+        host.builder.store(host._emit_tagged_int_fast_path(op, left, right, objects), slot)
+        host.builder.branch(done)
+        host.builder.position_at_end(objects)
+    if flags:
+        others = general
+        if floats:
+            others = host.current_function.append_basic_block(name=host._fresh("augassign.others"))
+        _emit_flag_update(host, op, slot, left, right, others, done)
+        host.builder.position_at_end(others)
+    if floats:
+        emit_float_update(host, stmt.target.ident, slot, right, _INPLACE_OP_CODES[op], general, stmt.span)
+        host.builder.branch(done)
+    host.builder.position_at_end(general)
 
-    # check_local_bound ran before entering this lowering. A closure cell,
-    # global, generator or assignment into the same name never reaches it.
-    rhs = host._emit_slot_call_read_operand(stmt.value, "augassign.value")
+
+def _emit_flag_update(host, op, slot, left, right, others, done):
+    """``x <op>= y`` for a small int and a bool; ``others`` takes any other
+    pair."""
     builder = host.builder
-    left = builder.load(slot, name=host._fresh("accumulator.current"))
-    right = builder.load(rhs, name=host._fresh("accumulator.value"))
-    # bool is an int for + and -, but a custom __iadd__ must see the actual
-    # singleton. Normalize only the speculative arithmetic operand.
-    true = builder.load(declare_runtime_global(host.module, "py_True"))
-    false = builder.load(declare_runtime_global(host.module, "py_False"))
-    immediate = builder.select(builder.icmp_unsigned("==", right, true),
-                               host._emit_int_literal_object(1), right)
-    immediate = builder.select(builder.icmp_unsigned("==", right, false),
-                               host._emit_int_literal_object(0), immediate)
-    slow = host._append_unlikely_block("accumulator.generic")
-    done = host.current_function.append_basic_block(host._fresh("accumulator.done"))
-    value = host._emit_tagged_int_fast_path(op, left, immediate, slow)
-    builder.store(value, slot)
-    builder.store(ir.Constant(_I1, 1), flag)
+    true = builder.icmp_unsigned("==", right, builder.load(declare_runtime_global(host.module, "py_True")))
+    false = builder.icmp_unsigned("==", right, builder.load(declare_runtime_global(host.module, "py_False")))
+    known = host.current_function.append_basic_block(name=host._fresh("augassign.flag"))
+    builder.cbranch(builder.or_(true, false, name=host._fresh("accumulator.flag")), known, others)
+    builder.position_at_end(known)
+    number = builder.select(true, host._emit_int_literal_object(1), host._emit_int_literal_object(0),
+                            name=host._fresh("accumulator.flag.int"))
+    builder.store(host._emit_tagged_int_fast_path(op, left, number, others), slot)
     builder.branch(done)
 
-    builder.position_at_end(slow)
+
+def _emit_local_augassign(host, stmt, op, slot):
+    """``x <op>= y`` for a local that is read and stored in its own slot.
+
+    Nothing binds the local while ``y`` is evaluated or the operator runs, so
+    its slot keeps the object, as in an in-place binary operation.
+    """
+    combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op, lhs=stmt.target, rhs=stmt.value)
+    names = float_tree_names(host, combined)
+    done = host.current_function.append_basic_block(name=host._fresh("augassign.done"))
+    if names is not None:
+        general = host.current_function.append_basic_block(name=host._fresh("augassign.general"))
+        emit_float_tree_store(host, combined, names, general, stmt.target.ident, slot, stmt.span)
+        host.builder.branch(done)
+        host.builder.position_at_end(general)
     previous = host._current_try_err_block()
     target = previous if previous is not None else host._ensure_fn_err_exit()
     saved_cpy = host._cpy_operand_cleanup_block
-    result = host._new_slot_call_root("accumulator.replacement")
+    roots = ()
+    stored = done
     try:
-        host._try_err_block = host._slot_call_cleanup_block((rhs, result), target)
+        if isinstance(stmt.value, IntLit) and host._slot_call_in_place_operand(stmt.value):
+            # A small int, no managed object, so its word needs no root.
+            source = host._alloca_in_entry(_CSTR, name=host._fresh("augassign.word"))
+            host.builder.store(ir.Constant(_I64, (stmt.value.value << 1) | 1).inttoptr(_CSTR), source)
+        elif host._slot_call_in_place_operand(stmt.value):
+            source = host._slot_call_name_source(stmt.value)[0]
+        else:
+            source = host._emit_slot_call_operand(stmt.value, "accumulator.input")
+            roots = (source,)
+            stored = host.current_function.append_basic_block(name=host._fresh("augassign.stored"))
+            host._try_err_block = host._slot_call_cleanup_block(roots, target)
+            host._cpy_operand_cleanup_block = host._try_err_block
+        if (names is None and op in host._INLINE_TAGGED_BINOPS
+                and isinstance(stmt.target.ty, (DynType, IntType, BoolType))
+                and isinstance(stmt.value.ty, (DynType, IntType, BoolType))):
+            _emit_number_update(host, stmt, op, slot, source, stored)
+        result = host._new_slot_call_root("accumulator.replacement")
+        host._try_err_block = host._slot_call_cleanup_block((result,) + roots, target)
         host._cpy_operand_cleanup_block = host._try_err_block
         host._slot_call_runtime_call(
-            "py_obj_inplace_op", (slot, rhs), result_slot=result,
+            "py_obj_inplace_op", (slot, source), result_slot=result,
             suffix_args=(ir.Constant(_I64, _INPLACE_OP_CODES[op]),), span=stmt.span,
         )
         host._store_unpack_root_target(stmt.target, result, DynType(name="dyn"))
+        if host.env[stmt.target.ident][0] is not slot:
+            raise L1CodegenError("augmented assignment moved its local: " + stmt.target.ident)
         host._release_slot_call_roots((result,))
+        host.builder.branch(stored)
+        if roots:
+            host.builder.position_at_end(stored)
+            host._release_slot_call_roots(roots)
+            host.builder.branch(done)
     finally:
         host._try_err_block = previous
         host._cpy_operand_cleanup_block = saved_cpy
-    builder.branch(done)
-    builder.position_at_end(done)
-    host._release_slot_call_roots((rhs,))
-    return True
+    host.builder.position_at_end(done)
 
 
 def _emit_rooted_name_augassign(host, stmt, op, declared):
     """Own both operands and replace the binding through the root protocol."""
+    if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
+            and not isinstance(stmt.value.ty, (FloatType, ComplexType))):
+        host._guard_integer_power_operand_provenance(stmt.target, stmt.value)
+    slot = _updated_local_slot(host, stmt, op)
+    if slot is not None:
+        _emit_local_augassign(host, stmt, op, slot)
+        return
     code = _INPLACE_OP_CODES.get(op)
     combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op,
                      lhs=stmt.target, rhs=stmt.value)
     names = None if code is None else float_tree_names(host, combined)
-    if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
-            and not isinstance(stmt.value.ty, (FloatType, ComplexType))):
-        host._guard_integer_power_operand_provenance(stmt.target, stmt.value)
-    if names is None and _emit_private_integer_update(host, stmt, op):
-        return
     if code is None:
         result = host._emit_slot_call_operand(combined, "augassign.result")
         roots = [result]
@@ -1218,6 +1322,8 @@ class AssignmentStatementLoweringMixin:
             stmt.value,
             target_ty,
         ):
+            return
+        if _emit_float_assignment(self, stmt, target):
             return
         forced_exact_int_target = (
             isinstance(target_ty, IntType) and target_ty.name == "int"

@@ -259,6 +259,52 @@ def powers(x):
 
 
 print(powers(2.25), powers(4))
+
+
+def weighted(values, h):
+    total = 0
+    for i in values:
+        total += i * 0.5 - h * 1.5
+        total = total * 1.0 + i
+    return total
+
+
+def scaled(a, b):
+    return [a * 0.5, 0.5 - a, a / 0.25, 1.0 / (a + 0.5), a * b + 0.0, (a + b) * 1.0, a - b / 2.0,
+            -a * 1.0, a * 2 + 0.5, (a + 1.5) * b, a * 0.0, 0.0 * a + b]
+
+
+def steps(n, h):
+    s = 0.0
+    for i in range(n):
+        x = i * 0.25
+        s += x * x + i * 1.0
+        s -= i / 3.0
+        s += i * h
+    return s
+
+
+def compared(a):
+    return [a < 0.5, a * 1.0 == a, a >= 9007199254740992.0, a + 0.5 > a, a == 1.0]
+
+
+for values in ([1, 2, 3], [1.5, 2], [True, 2.5], [2 ** 53 + 1, -1], [2 ** 61 + 257, 2 ** 80], [0, -0.0], ["a"], [None]):
+    attempt("weighted", weighted, values, 2)
+    attempt("weighted", weighted, values, 0.5)
+small = 2 ** 53
+edges = [0, -1, 7, small - 1, small + 1, small + 3, -small - 1, 2 ** 60 + 128, 2 ** 60 + 129, 2 ** 61 + 256 * 3,
+         2 ** 62 - 1, 2 ** 62, -(2 ** 62), -(2 ** 62) - 1, 2 ** 1030, -0.0, 0.0, 1.5, inf, nan, True, F(2.0), "a"]
+for a in edges:
+    for b in (0, 3, -0.0, 2.5, small + 1):
+        try:
+            print("scaled", [bits(item) for item in scaled(a, b)])
+        except Exception as error:
+            print("scaled", type(error).__name__, error)
+    try:
+        print("compared", compared(a))
+    except Exception as error:
+        print("compared", type(error).__name__, error)
+print(bits(steps(50, 0.125)), bits(steps(50, 2)), bits(steps(3, -0.0)), steps(0, 1))
 '''
 
 
@@ -275,3 +321,19 @@ def test_float_expressions_answer_as_in_cpython(tmp_path: Path, pcc_runtime_arch
                    runtime_archive=str(pcc_runtime_archive))
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
+
+
+def test_a_local_beside_a_float_may_hold_a_small_int(tmp_path: Path):
+    """``i * 0.5`` converts a small int in place; ``i * h`` is no float unless one of them is, so both are asked for one."""
+    from pcc.frontends.python.pipeline import compile_python
+
+    source, ir_path = tmp_path / "beside.py", tmp_path / "beside.ll"
+    source.write_text("def one(i):\n    return i * 0.5\ndef two(i, h):\n    return i * h + 0.5\n"
+                      "def ask(i):\n    if i < 0.5:\n        return 1\n    return 2\n", encoding="utf-8")
+    compile_python(str(source), str(ir_path), backend="self", ir_scaffold_mode="on", emit_llvm_only=True)
+    text = ir_path.read_text(encoding="utf-8")
+    bodies = {name: text[text.index(f"@user_beside_{name}("):].split("\n}", 1)[0] for name in ("one", "two", "ask")}
+    assert bodies["one"].count(" = sitofp i64") == 1
+    assert " = sitofp i64" not in bodies["two"] and bodies["two"].count("float.local.exact") >= 2
+    # A comparison converts an int that is a double too, and no other.
+    assert bodies["ask"].count(" = sitofp i64") == 1 and "icmp ule i64" in bodies["ask"]

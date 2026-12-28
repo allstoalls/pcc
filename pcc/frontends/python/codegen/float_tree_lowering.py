@@ -7,13 +7,18 @@ is then one chain of machine operations behind one type test of each local,
 and only the result becomes an object. With any other operand, or a zero
 divisor, the general way does the whole expression. A comparison of two such
 expressions needs no object at all.
+
+A local may hold a small int too where the operator makes a float of it: beside
+a float, like ``i`` in ``i * 0.5``, in a division and in a comparison. It is
+taken as a double only when that is the same number, so nothing is rounded
+that Python does not round.
 """
 
 from __future__ import annotations
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import BinOp, DynType, FloatLit, FloatType, IntLit, Name, UnaryOp
+from pcc.frontends.python.py_ast import BinOp, DynType, FloatLit, FloatType, IntLit, IntType, Name, UnaryOp
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_FLOAT
 
 _I32 = ir.IntType(32)
@@ -29,24 +34,39 @@ _MAX_EXACT_INT = 1 << 53
 _REFUSED = 0
 _INT = 1
 _FLOAT = 2
+# A local by itself: a float or a small int.
+_LOCAL = 3
+
+
+def _float_only(expr, kind, names) -> int:
+    """``kind`` where an integer would give another answer: a local ``expr``
+    has to hold a float here."""
+    if kind != _LOCAL:
+        return kind
+    if isinstance(expr.ty, IntType):
+        return _REFUSED
+    names[expr.ident] = (names[expr.ident][0], False)
+    return _FLOAT
 
 
 def _tree_kind(host, expr, names) -> int:
     """What ``expr`` is when each of its locals is a float; ``names`` gets
-    the slots of these."""
+    the slots of these, and whether a small int does as well."""
     if type(expr) is FloatLit:
         return _FLOAT
     if type(expr) is IntLit:
         return _INT if -_MAX_EXACT_INT <= expr.value <= _MAX_EXACT_INT else _REFUSED
     if type(expr) is Name:
         if expr.ident not in names:
-            if (len(names) >= _MAX_NAMES or not isinstance(expr.ty, (DynType, FloatType))
+            if (len(names) >= _MAX_NAMES
+                    or not (isinstance(expr.ty, (DynType, FloatType))
+                            or isinstance(expr.ty, IntType) and expr.ty.name == "int")
                     or not host._slot_call_in_place_operand(expr)):
                 return _REFUSED
-            names[expr.ident] = host.env[expr.ident][0]
-        return _FLOAT
+            names[expr.ident] = (host.env[expr.ident][0], True)
+        return _LOCAL
     if type(expr) is UnaryOp and expr.op == "-":
-        kind = _tree_kind(host, expr.operand, names)
+        kind = _float_only(expr.operand, _tree_kind(host, expr.operand, names), names)
         # Of integers only a literal: ``-0`` is no negative zero.
         return kind if kind == _FLOAT or type(expr.operand) is IntLit else _REFUSED
     if type(expr) is BinOp and expr.op in _TREE_OPS:
@@ -54,8 +74,15 @@ def _tree_kind(host, expr, names) -> int:
         if left == _REFUSED:
             return _REFUSED
         right = _tree_kind(host, expr.rhs, names)
-        # Two integers have an integer result, or a division of their own.
+        if left == _FLOAT or right == _FLOAT:
+            return _REFUSED if right == _REFUSED else _FLOAT
         if right == _REFUSED or left == _INT and right == _INT:
+            return _REFUSED
+        if expr.op == "/":
+            # Of two integers that are doubles too, the nearest double.
+            return _FLOAT
+        # The sum, difference and product of two integers are integers.
+        if _float_only(expr.lhs, left, names) == _REFUSED or _float_only(expr.rhs, right, names) == _REFUSED:
             return _REFUSED
         return _FLOAT
     return _REFUSED
@@ -102,12 +129,49 @@ def float_comparison_names(host, expr):
     return names
 
 
-def _emit_local_float(host, slot, slow):
+def _emit_local_float(host, slot, small_ints, slow):
     """The value of the local in ``slot``; branches to ``slow`` unless it is
-    an exact float. Nothing can rebind a local before the value is read."""
+    an exact float, or an int of at most 2**53 if ``small_ints``. Nothing can
+    rebind a local before the value is read."""
     builder = host.builder
     value = builder.load(slot, name=host._fresh("float.local"))
     bits = builder.ptrtoint(value, _I64, name=host._fresh("float.local.bits"))
+    if small_ints:
+        small = host.current_function.append_basic_block(host._fresh("float.local.small"))
+        other = host.current_function.append_basic_block(host._fresh("float.local.other"))
+        join = host.current_function.append_basic_block(host._fresh("float.local.join"))
+        builder.cbranch(
+            builder.icmp_unsigned("!=", builder.and_(bits, ir.Constant(_I64, 1)), ir.Constant(_I64, 0),
+                                  name=host._fresh("float.local.tagged")),
+            small, other,
+        )
+        builder.position_at_end(small)
+        number = builder.ashr(bits, ir.Constant(_I64, 1), name=host._fresh("float.local.int"))
+        same = host.current_function.append_basic_block(host._fresh("float.local.same"))
+        builder.cbranch(
+            builder.icmp_unsigned(
+                "<=", builder.add(number, ir.Constant(_I64, _MAX_EXACT_INT), name=host._fresh("float.local.above")),
+                ir.Constant(_I64, 2 * _MAX_EXACT_INT), name=host._fresh("float.local.exact.int"),
+            ),
+            same, slow,
+        )
+        builder.position_at_end(same)
+        converted = builder.sitofp(number, _DOUBLE, name=host._fresh("float.local.converted"))
+        builder.branch(join)
+        builder.position_at_end(other)
+        held = _emit_object_float(host, value, bits, slow)
+        held_end = builder.block
+        builder.branch(join)
+        builder.position_at_end(join)
+        result = builder.phi(_DOUBLE, name=host._fresh("float.local.number"))
+        result.add_incoming(converted, same)
+        result.add_incoming(held, held_end)
+        return result
+    return _emit_object_float(host, value, bits, slow)
+
+
+def _emit_object_float(host, value, bits, slow):
+    builder = host.builder
     odd = builder.or_(
         builder.icmp_unsigned("!=", builder.and_(bits, ir.Constant(_I64, 1)), ir.Constant(_I64, 0)),
         builder.icmp_unsigned("==", bits, ir.Constant(_I64, 0)),
@@ -161,14 +225,14 @@ def _emit_tree(host, expr, values, slow):
 
 def _emit_values(host, names, slow):
     values = {}
-    for ident, slot in names.items():
-        values[ident] = _emit_local_float(host, slot, slow)
+    for ident, (slot, small_ints) in names.items():
+        values[ident] = _emit_local_float(host, slot, small_ints, slow)
     return values
 
 
 def emit_boxed_float_tree(host, expr, names, slow, output) -> None:
     """The value of ``expr`` as an object in the empty root ``output``;
-    branches to ``slow`` when a local in ``names`` holds no float or a
+    branches to ``slow`` when a local in ``names`` holds no such number or a
     divisor is zero. The error block in force releases ``output``."""
     value = _emit_tree(host, expr, _emit_values(host, names, slow), slow)
     boxed = host.builder.call(
@@ -176,6 +240,46 @@ def emit_boxed_float_tree(host, expr, names, slow, output) -> None:
     )
     host._publish_slot_call_owned(output, boxed, label="float result")
     host._guard_cpy_value_not_null(boxed)
+
+
+def _emit_owned_word(host, name, slot):
+    """The owned flag of the local ``name`` in ``slot``, and its value now."""
+    flag = host._ensure_owned_local_flag(name, slot)
+    held = host.builder.load(flag, name=host._fresh(name + ".owned.load"))
+    return flag, host.builder.zext(held, _I64, name=host._fresh(name + ".owned.word"))
+
+
+def emit_float_tree_store(host, expr, names, slow, name, slot, span) -> None:
+    """``name = expr`` for the local in ``slot``; branches to ``slow`` as
+    emit_boxed_float_tree does. No object is made when the local held a float
+    that nobody else has."""
+    value = _emit_tree(host, expr, _emit_values(host, names, slow), slow)
+    flag, owned = _emit_owned_word(host, name, slot)
+    status = host.builder.call(
+        host.runtime["py_float_store_local"], [host._as_gc_ptr(slot), owned, value],
+        name=host._fresh("float.store"),
+    )
+    host._emit_post_call_err_check(span, error_status=status)
+    host.builder.store(ir.Constant(ir.IntType(1), 1), flag)
+
+
+def emit_float_update(host, name, slot, right, code, slow, span) -> None:
+    """``name <op>= right`` by the runtime when they are floats; branches to
+    ``slow`` for anything else."""
+    flag, owned = _emit_owned_word(host, name, slot)
+    status = host.builder.call(
+        host.runtime["py_float_update_local"],
+        [host._as_gc_ptr(slot), owned, right, ir.Constant(_I64, code)],
+        name=host._fresh("float.update"),
+    )
+    updated = host.current_function.append_basic_block(host._fresh("float.update.known"))
+    host.builder.cbranch(
+        host.builder.icmp_signed("==", status, ir.Constant(_I64, 0), name=host._fresh("float.update.none")),
+        slow, updated,
+    )
+    host.builder.position_at_end(updated)
+    host._emit_post_call_err_check(span, error_status=status)
+    host.builder.store(ir.Constant(ir.IntType(1), 1), flag)
 
 
 def emit_float_comparison(host, expr, names, general):

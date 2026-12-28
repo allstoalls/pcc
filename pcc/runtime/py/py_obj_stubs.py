@@ -15,7 +15,7 @@ Tagged ints use the generated ``PY_TYPE_INT`` semantic tag.
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
+from pcc.runtime.py.py_abi_constants import PY_FLAG_IMMORTAL, PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_TYPE_FILE,
@@ -240,6 +240,70 @@ def py_float_from_f64(v: float):
     store_i32(p, 8, PY_TYPE_FLOAT)
     store_f64(p, 16, v)
     return p
+
+
+@c_abi_export("py_float_store_local")
+def py_float_store_local(slot, owned: int, value: float) -> int:
+    """``x = value`` for a local of the running function. ``owned`` says
+    whether its slot holds a reference, which is then given up; after the
+    store it holds one. -1 with an error, and nothing changed, for no memory.
+
+    A float that has this one reference is freed by the assignment, so nobody
+    can look at it afterwards: it takes the new value and stays. Another thread
+    may have had one until now; it read the float before it gave that up.
+    pcc/proof/float_slot.py.
+    """
+    held = load_ptr(slot, 0)
+    if owned != 0 and ptr_is_null(held) == 0 and is_tagged_int(held) == 0:
+        if load_i32(held, 8) == PY_TYPE_FLOAT and (load_i32(held, 12) & PY_FLAG_IMMORTAL) == 0:
+            if atomic_load_i64(held, 0, "acquire") == 1:
+                store_f64(held, 16, value)
+                return 0
+    made = py_float_from_f64(value)
+    if ptr_is_null(made) != 0:
+        return -1
+    store_ptr(slot, 0, made)
+    if owned != 0:
+        py_decref(held)
+    return 0
+
+
+@c_abi_export("py_float_update_local")
+def py_float_update_local(slot, owned: int, right, op_code: int) -> int:
+    """``x = x + right``, ``x - right`` or ``x * right`` (``op_code`` 0, 1, 2)
+    as py_float_store_local, when one is a float and the other a float or a
+    small int: 1, or -1 with an error. Anything else is 0, and not touched."""
+    left = load_ptr(slot, 0)
+    if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
+        return 0
+    floats: int = 0
+    first: float = 0.0
+    second: float = 0.0
+    if is_tagged_int(left) != 0:
+        first = float(untag_int(left))
+    elif load_i32(left, 8) == PY_TYPE_FLOAT:
+        first = load_f64(left, 16)
+        floats = 1
+    else:
+        return 0
+    if is_tagged_int(right) != 0:
+        second = float(untag_int(right))
+    elif load_i32(right, 8) == PY_TYPE_FLOAT:
+        second = load_f64(right, 16)
+        floats = 1
+    else:
+        return 0
+    if floats == 0:
+        return 0
+    if op_code == 0:
+        first = first + second
+    elif op_code == 1:
+        first = first - second
+    else:
+        first = first * second
+    if py_float_store_local(slot, owned, first) != 0:
+        return -1
+    return 1
 
 
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
