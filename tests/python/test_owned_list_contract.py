@@ -120,3 +120,57 @@ def test_list_capacity_is_not_length_and_internal_access_is_nonraising(backend, 
     assert ns['py_list_setitem'](state, 3, runtime.false) == 0
     assert ns['py_list_get'](state, 3) is runtime.false
     lists.assert_released()
+
+
+@pytest.mark.parametrize('threads', (0, 1))
+def test_list_membership_frames_only_the_first_pending_comparison(threads):
+    runtime = Runtime()
+    lists = ActualLists(runtime, threads=threads)
+    ns = runtime.ns
+    load_functions(LIST_SOURCE, {'pcc_list_contains_plain', '_native_body_py_list_contains'}, ns)
+    load_functions(LIST_ENTRY, {'py_list_contains'}, ns)
+    state = ns['py_list_new'](4)
+    for value in (-2, 5):
+        ns['py_list_append'](state, value)
+    contains = ns['py_list_contains']
+    # No frame hooks are installed yet. Both paths must release the lock.
+    assert contains(state, 5) == 1
+    assert contains(state, -3) == 0
+    lists.assert_released()
+
+    probe = Obj('probe')
+    ns['py_list_append'](state, probe)
+    reads = []
+    comparisons = []
+
+    def load(owner, slot):
+        value = runtime.read(slot, 0)
+        if owner is state:
+            assert lists.lock_depth == 1
+            reads.append(value)
+        return value
+
+    def compare(candidate, query):
+        assert lists.lock_depth == 0 and len(runtime.frames) == 1
+        assert [runtime.read(slot, 0) for slot in runtime.handles.values()] == [probe]
+        comparisons.append((candidate, query))
+        assert contains(state, -2) == 1
+        ns['py_list_append'](state, query)
+        return 0
+
+    ns.update(
+        pcc_thread_no_park_enter=lambda: None,
+        pcc_thread_no_park_exit=lambda: None,
+        pcc_gc_native_frame_enter=lambda frame, ranges, count: runtime.frames.append(frame),
+        pcc_gc_native_frame_leave=runtime.frames.remove,
+        pcc_gc_native_root_bind_range=lambda slot, count: runtime.register(slot),
+        pcc_gc_native_root_unbind=runtime.handles.pop,
+        pcc_gc_load_ptr=load,
+        py_obj_eq=compare,
+    )
+    assert contains(state, 7) == 1
+    assert comparisons == [(probe, 7)]
+    # The scan observes the probe, then the protected comparison reloads
+    # it. A nested hit and the newly appended item are the only other reads.
+    assert reads == [-2, 5, probe, probe, -2, 7]
+    lists.assert_released()

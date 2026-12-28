@@ -39,7 +39,16 @@ def test_public_native_entries_use_local_literal_layouts_and_keep_gc0_bypass():
     # taken only before the collector is configured.
     split = {"py_list_new", "py_list_from_static_items", "py_list_from_owned_roots", "py_list_append_from_slots"}
     assert split < set(wrappers) and len(wrappers) == 33
-    required_gc0 = {"py_list_contains", "py_list_index", "py_list_index_range", "py_list_count", "py_list_remove", "py_list_pop"}
+    required_gc0 = {"py_list_index", "py_list_index_range", "py_list_count", "py_list_remove", "py_list_pop"}
+    # Some entries first try the single-thread operation. Membership
+    # prepares two borrowed inputs and one scalar before the guard.
+    prefixes = {
+        "py_list_append": ["pcc_list_append_alone"],
+        "py_list_setitem": ["pcc_list_store_alone"],
+        "py_list_contains": ["stack_alloc", "store_ptr", "store_ptr", "store_i64"],
+        **{name: ["pcc_list_item_alone", "ptr_is_null"]
+           for name in ("py_list_get", "py_list_loop_item", "py_list_getitem")},
+    }
     for name, fn in wrappers.items():
         if name in ("py_list_extend", "py_list_extend_items"):
             # Both only say whether to ask the iterable for its length.
@@ -51,10 +60,21 @@ def test_public_native_entries_use_local_literal_layouts_and_keep_gc0_bypass():
         assert literals["native_range_capacity"] == 8
         assert literals["native_ranges_bytes"] == 128
         if name not in required_gc0:
-            assert isinstance(fn.body[0], ast.If)
-            calls = set(named_calls(fn.body[0]))
+            prefix = prefixes.get(name, [])
+            assert [c for stmt in fn.body[:len(prefix)] for c in named_calls(stmt)] == prefix, name
+            guard = fn.body[len(prefix)]
+            assert isinstance(guard, ast.If)
+            assert ast.unparse(guard.test) == "load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0"
+            calls = set(named_calls(guard))
             assert not ({"pcc_gc_native_frame_enter", "pcc_thread_no_park_enter", "pcc_gc_native_root_bind_range"} & calls)
-            assert any(c.startswith("pcc_list_body_") for c in calls)
+            if name == "py_list_contains":
+                assert "pcc_list_contains_plain" in calls
+            elif name == "py_list_len":
+                assert calls == {"global_addr", "load_i32", "ptr_is_null", "load_i64"}
+                assert "load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)" in ast.unparse(guard)
+            else:
+                body = "py_list_extend" if name == "py_list_extend_items" else name
+                assert "pcc_list_body_" + body in calls, name
 
 
 def test_native_mutations_use_no_global_registry_or_collection_request():

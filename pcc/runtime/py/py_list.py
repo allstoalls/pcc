@@ -1531,9 +1531,14 @@ def _list_scan_simple_locked(
     result: int = 0
     index: int = start
     while result == 0 and index < length:
-        verdict: int = _list_simple_eq(
-            pcc_gc_load_ptr(lst, ptr_add(items, index * 8)), query, query_kind
-        )
+        item = pcc_gc_load_ptr(lst, ptr_add(items, index * 8))
+        # Tagged integers have one representation per value. A boxed item
+        # (including a bool or float) can still compare equal to the query.
+        verdict: int = 0
+        if query_kind == 1 and is_tagged_int(item) != 0:
+            verdict = ptr_eq(item, query)
+        else:
+            verdict = _list_simple_eq(item, query, query_kind)
         if verdict != 0:
             result = 1 if verdict > 0 else 2
         else:
@@ -1544,7 +1549,7 @@ def _list_scan_simple_locked(
 
 
 def _list_equality_scan(
-    lst, item, start: int, stop: int, mode: int
+    lst, item, start: int, stop: int, mode: int, pending: int = -1,
 ) -> int:
     list_slot = stack_alloc(8)
     query_slot = stack_alloc(8)
@@ -1561,16 +1566,23 @@ def _list_equality_scan(
     while stop < 0 or index < stop:
         # Elements no callback can compare are scanned in one transaction;
         # the first that needs one is retained and compared after unlocking.
-        simple: int = _list_scan_simple_locked(
-            list_slot, query_slot,
-            index, stop, index_slot,
-        )
+        # Membership may already have scanned the prefix before it
+        # entered the frame. Retain the next item under a fresh lock.
+        simple: int = 2
+        if pending >= 0:
+            index = pending
+            pending = -1
+        else:
+            simple = _list_scan_simple_locked(
+                list_slot, query_slot,
+                index, stop, index_slot,
+            )
+            if simple > 0:
+                index = load_i64(index_slot, 0)
         compared: int = 2
         if simple == 1:
-            index = load_i64(index_slot, 0)
             compared = 1
         elif simple == 2:
-            index = load_i64(index_slot, 0)
             compared = _list_eq_at_callback(
                 list_slot,
                 query_slot,
@@ -1597,13 +1609,26 @@ def _list_equality_scan(
     return total
 
 
+@c_abi_export("pcc_list_contains_plain")
+def pcc_list_contains_plain(inputs) -> int:
+    """Scan under the list lock while caller ownership suffices.
+
+    The entry keeps two borrowed inputs and a scalar resume index. Return
+    2 for ordinary framed dispatch, starting at the first undecided item.
+    No element has been retained and no Python code has run at that point.
+    """
+    if not _ptr_is_list(load_ptr(inputs, 0)):
+        return 2
+    return _list_scan_simple_locked(inputs, ptr_add(inputs, 8), 0, -1, ptr_add(inputs, 2 * 8))
+
+
 @c_abi_export("pcc_list_body_py_list_contains")
 def _native_body_py_list_contains(_native_inputs) -> int:
     lst = load_ptr(_native_inputs, 0 * 8)
     item = load_ptr(_native_inputs, 1 * 8)
     if not _list_type_ok(lst, -108):
         return py_obj_contains(lst, item)
-    return _list_equality_scan(lst, item, 0, -1, 0)
+    return _list_equality_scan(lst, item, 0, -1, 0, load_i64(_native_inputs, 2 * 8))
 
 
 def _seq_len(seq) -> int:

@@ -38,8 +38,8 @@ pcc_gc_native_root_bind_range = extern(
 
 # Each wrapper defines its scratch layout as local typed literals. Runtime
 # archive linking need not retain this module's initialization for 40/128/8.
-# Six equality/pop/remove entries keep their frame on GC0: their candidate
-# and result cells were unconditional scheduler roots before this port.
+# The equality/pop/remove entries keep a frame for candidate and result
+# cells. A membership scan that needs neither can finish before the frame.
 # pcc_gc_nonmoving_count_free (fixed with the collector) skips the activation
 # protocol for the nonmoving count-free GC1/GC2: their stopped-world seed and
 # remark scan every thread's stack conservatively, which covers these inputs.
@@ -663,12 +663,24 @@ def py_list_repeat(src: c_ptr, count: int) -> c_ptr:
     pcc_gc_native_frame_leave(frame)
     return result
 
+pcc_list_contains_plain = extern("pcc_list_contains_plain", (c_ptr,), c_int64)
 pcc_list_body_py_list_contains = extern(
     "pcc_list_body_py_list_contains", (c_ptr,), c_int64
 )
 
 @c_abi_export("py_list_contains")
 def py_list_contains(lst: c_ptr, item: c_ptr) -> int:
+    # Borrowed list, borrowed query, then the first undecided index (-1
+    # before scanning). Only the first two words are roots. A callback
+    # needs the scratch frame.
+    inputs = stack_alloc(3 * 8)
+    store_ptr(inputs, 0 * 8, lst)
+    store_ptr(inputs, 1 * 8, item)
+    store_i64(inputs, 2 * 8, -1)
+    if load_i32(global_addr("pcc_gc_config_initialized"), 0) != 0:
+        plain: int = pcc_list_contains_plain(inputs)
+        if plain != 2:
+            return 1 if plain == 1 else 0
     native_frame_bytes: int = 40
     native_range_capacity: int = 8
     native_ranges_bytes: int = 128
@@ -676,9 +688,6 @@ def py_list_contains(lst: c_ptr, item: c_ptr) -> int:
     frame = stack_alloc(40)  # native_frame_bytes: fixed descriptor layout
     memset(frame, 0, native_frame_bytes)
     ranges = stack_alloc(128)  # native_ranges_bytes: eight local ranges
-    inputs = stack_alloc(2 * 8)
-    store_ptr(inputs, 0 * 8, lst)
-    store_ptr(inputs, 1 * 8, item)
     pcc_gc_native_frame_enter(frame, ranges, native_range_capacity)
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) == 0):
         pcc_gc_native_root_bind_range(inputs, -2)
