@@ -2700,81 +2700,88 @@ def py_str_rstrip(s):
     return py_str_new(ptr_add(data, lo), hi - lo)
 
 
-def _byte_in_chars(c: int, chars_data, n: int) -> int:
-    k: int = 0
-    while k < n:
-        cc: int = load_i8(chars_data, k) & 0xFF
-        if cc == c:
+def _ascii_members(chars_data, count: int, table) -> int:
+    """Mark each ASCII character of the text in a table of 128 bytes; the
+    number of its other bytes. pcc/proof/strip_members.py."""
+    memset(table, 0, 128)
+    wide: int = 0
+    index: int = 0
+    while index < count:
+        byte: int = load_i8(chars_data, index) & 0xFF
+        if byte < 128:
+            store_i8(table, byte, 1)
+        else:
+            wide = wide + 1
+        index = index + 1
+    return wide
+
+
+def _wide_member(character, width: int, chars_data, count: int) -> int:
+    """Whether the text has this character of two bytes or more."""
+    index: int = 0
+    while index < count:
+        size: int = _utf8_non_ws_width(chars_data, index, count)
+        if size == width and _memcmp(character, ptr_add(chars_data, index), width) == 0:
             return 1
-        k = k + 1
+        index = index + size
     return 0
+
+
+def _strip_characters(s, chars, left: int, right: int):
+    """``s`` without the characters of ``chars`` at the sides that are asked for."""
+    if ptr_is_null(s) != 0:
+        return null()
+    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    count: int = load_i64(chars, PYSTROBJECT_BYTE_LEN_OFFSET)
+    chars_data = ptr_add(chars, PYSTROBJECT_DATA_OFFSET)
+    table = stack_alloc(128)
+    wide: int = _ascii_members(chars_data, count, table)
+    lo: int = 0
+    hi: int = n
+    width: int = left
+    while lo < hi and width != 0:
+        byte: int = load_i8(data, lo) & 0xFF
+        if byte < 128:
+            width = load_i8(table, byte)
+        else:
+            width = 0
+            if wide != 0:
+                size: int = _utf8_non_ws_width(data, lo, hi)
+                if _wide_member(ptr_add(data, lo), size, chars_data, count) != 0:
+                    width = size
+        lo = lo + width
+    width = right
+    while hi > lo and width != 0:
+        byte = load_i8(data, hi - 1) & 0xFF
+        if byte < 128:
+            width = load_i8(table, byte)
+        else:
+            width = 0
+            if wide != 0:
+                size = _utf8_char_width_before(data, hi)
+                if _wide_member(ptr_add(data, hi - size), size, chars_data, count) != 0:
+                    width = size
+        hi = hi - width
+    if lo == 0 and hi == n and load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        py_incref(s)
+        return s
+    return py_str_new(ptr_add(data, lo), hi - lo)
 
 
 @c_abi_export("py_str_strip_chars")
 def py_str_strip_chars(s, chars):
-    if ptr_is_null(s) != 0:
-        return null()
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    cn: int = load_i64(chars, PYSTROBJECT_BYTE_LEN_OFFSET)
-    cdata = ptr_add(chars, PYSTROBJECT_DATA_OFFSET)
-    lo: int = 0
-    hi: int = n
-    done: int = 0
-    while lo < hi and done == 0:
-        c: int = load_i8(data, lo) & 0xFF
-        if _byte_in_chars(c, cdata, cn) == 0:
-            done = 1
-        else:
-            lo = lo + 1
-    done = 0
-    while hi > lo and done == 0:
-        c: int = load_i8(data, hi - 1) & 0xFF
-        if _byte_in_chars(c, cdata, cn) == 0:
-            done = 1
-        else:
-            hi = hi - 1
-    return py_str_new(ptr_add(data, lo), hi - lo)
+    return _strip_characters(s, chars, 1, 1)
 
 
 @c_abi_export("py_str_lstrip_chars")
 def py_str_lstrip_chars(s, chars):
-    if ptr_is_null(s) != 0:
-        return null()
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    cn: int = load_i64(chars, PYSTROBJECT_BYTE_LEN_OFFSET)
-    cdata = ptr_add(chars, PYSTROBJECT_DATA_OFFSET)
-    lo: int = 0
-    hi: int = n
-    done: int = 0
-    while lo < hi and done == 0:
-        c: int = load_i8(data, lo) & 0xFF
-        if _byte_in_chars(c, cdata, cn) == 0:
-            done = 1
-        else:
-            lo = lo + 1
-    return py_str_new(ptr_add(data, lo), hi - lo)
+    return _strip_characters(s, chars, 1, 0)
 
 
 @c_abi_export("py_str_rstrip_chars")
 def py_str_rstrip_chars(s, chars):
-    if ptr_is_null(s) != 0:
-        return null()
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    cn: int = load_i64(chars, PYSTROBJECT_BYTE_LEN_OFFSET)
-    cdata = ptr_add(chars, PYSTROBJECT_DATA_OFFSET)
-    lo: int = 0
-    hi: int = n
-    done: int = 0
-    while hi > lo and done == 0:
-        c: int = load_i8(data, hi - 1) & 0xFF
-        if _byte_in_chars(c, cdata, cn) == 0:
-            done = 1
-        else:
-            hi = hi - 1
-    return py_str_new(ptr_add(data, lo), hi - lo)
+    return _strip_characters(s, chars, 0, 1)
 
 
 # BEGIN GENERATED UPPERCASE DATA
