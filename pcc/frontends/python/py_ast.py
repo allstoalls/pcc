@@ -231,9 +231,26 @@ class Compare(Expr):
 
 @dataclass(frozen=True)
 class BoolExpr(Expr):
-    op: str  # "and", "or"
+    # In a comparison chain each later comparison consumes the preceding
+    # right value. An explicit "and" evaluates both expressions separately.
+    op: str  # "and", "or", "chain"
     left: Expr
     right: Expr
+
+
+def boolean_operands(expr: BoolExpr) -> tuple[Expr, ...]:
+    """Flatten just this operation. A comparison chain is a separate unit."""
+    op = expr.op
+    values: list[Expr] = []
+    stack: list[Expr] = [expr]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, BoolExpr) and cur.op == op:
+            stack.append(cur.right)
+            stack.append(cur.left)
+        else:
+            values.append(cur)
+    return tuple(values)
 
 
 @dataclass(frozen=True)

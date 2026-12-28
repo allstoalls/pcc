@@ -588,13 +588,7 @@ class _Lifter:
         )
 
     def _expr_Compare(self, node: _py_ast.Compare) -> pa.Expr:
-        """``a < b < c`` → ``(a < b) and (b < c)`` as an ast-level fold.
-
-        Python allows chained comparisons; we lower them to a chain of
-        Compare nodes combined with BoolExpr("and"), matching Python
-        short-circuit semantics. Each comparison step reuses the middle
-        operand's expression (no re-evaluation).
-        """
+        """Retain the chain boundary through lifting and worker serialization."""
         span = self._span(node)
         left = self.lift_expr(node.left)
         ops_and_rights: list[tuple[str, pa.Expr]] = []
@@ -612,7 +606,7 @@ class _Lifter:
             op, right = ops_and_rights[0]
             return pa.Compare(span=span, ty=_DYN, op=op, lhs=left, rhs=right)
 
-        # Multi-step comparison: build right-associated and-chain of Compares.
+        # Pairs keep source positions and the types of both operands.
         comparisons: list[pa.Compare] = []
         prev = left
         for op, right in ops_and_rights:
@@ -620,13 +614,13 @@ class _Lifter:
                 pa.Compare(span=span, ty=_DYN, op=op, lhs=prev, rhs=right)
             )
             prev = right
-        # Right-fold into BoolExpr("and", ...).
+        # A chain must never flatten into a surrounding explicit "and".
         result: pa.Expr = comparisons[-1]
         i = len(comparisons) - 2
         while i >= 0:
             c = comparisons[i]
             result = pa.BoolExpr(
-                span=span, ty=_DYN, op="and", left=c, right=result
+                span=span, ty=_DYN, op="chain", left=c, right=result
             )
             i -= 1
         return result

@@ -1922,6 +1922,8 @@ class CallObjectLoweringMixin:
 
     def _emit_slot_call_short_circuit(self, expr, label, need_truth=False):
         """Move the selected operand owner, preserving identity and order."""
+        if expr.op == "chain":
+            return self._emit_chain_slots(expr, need_truth)
         if expr.op not in ("and", "or"):
             raise L1CodegenError("unsupported slot-call boolean operation: " + expr.op)
         known = self._static_bool_condition(expr.left)

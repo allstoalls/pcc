@@ -2438,7 +2438,9 @@ def begin_generator_statement_spills(host, hoists, consumer, inplace=None):
     live = {}
     for index, (ident, operand) in enumerate(hoists):
         hint = host._class_hint_for_expr(operand)
-        if isinstance(operand, (BoolExpr, IfExpr)):
+        if isinstance(operand, BoolExpr) and operand.op == "chain":
+            root, _ = host._emit_chain_slots(operand, False)
+        elif isinstance(operand, (BoolExpr, IfExpr)):
             root = _emit_conditional_spill(host, operand)
         elif (_spill_comprehension_clauses(operand) is not None
                 and _spill_operand_suspends(host, operand)):

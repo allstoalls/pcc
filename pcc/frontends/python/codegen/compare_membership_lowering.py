@@ -9,6 +9,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     RawPointerType,
     BoolExpr,
+    boolean_operands,
     BoolLit,
     BoolType,
     ByteArrayType,
@@ -97,8 +98,17 @@ _MIRRORED_COMPARE_OP = {
 }
 
 
+_RICH_OPERATIONS = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}
+
 #: The runtime call of each comparison of two objects as a bit.
 OBJECT_COMPARES = {"==": "py_obj_eq_value", "!=": "py_obj_ne_value", "<": "py_obj_lt", "<=": "py_obj_le", ">": "py_obj_gt", ">=": "py_obj_ge"}
+
+
+def _chain_as_tests(expr):
+    if not isinstance(expr, BoolExpr) or expr.op != "chain":
+        return expr
+    return BoolExpr(expr.span, expr.ty, "and",
+                    _chain_as_tests(expr.left), _chain_as_tests(expr.right))
 
 
 class CompareMembershipLoweringMixin:
@@ -227,7 +237,7 @@ class CompareMembershipLoweringMixin:
             # Exact primitive pairs need no temporary owner/address lease.
             # A negative probe result keeps the general counted-lease path,
             # including its exception-preserving cleanup around callbacks.
-            operation = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}[expr.op]
+            operation = _RICH_OPERATIONS[expr.op]
             primitive = self.builder.call(
                 self.runtime["py_obj_compare_builtin_rooted"],
                 [self._as_gc_ptr(roots[0]), self._as_gc_ptr(roots[1]), ir.Constant(_I64, operation)],
@@ -430,7 +440,7 @@ class CompareMembershipLoweringMixin:
             return marshal.marshal_to_object(
                 self.builder, self.module, self.runtime, truth, BoolType(name="bool"),
             )
-        operation = {"<": 0, "<=": 1, "==": 2, "!=": 3, ">": 4, ">=": 5}[expr.op]
+        operation = _RICH_OPERATIONS[expr.op]
         dunder = {
             "==": "__eq__", "!=": "__ne__", "<": "__lt__",
             "<=": "__le__", ">": "__gt__", ">=": "__ge__",
@@ -2336,7 +2346,113 @@ class CompareMembershipLoweringMixin:
             ),
         )
 
+    def _emit_chain_pair(self, pair, left, right, output):
+        """Both operands have been evaluated and live in owning slots."""
+        op = pair.op
+        if op in _RICH_OPERATIONS:
+            self._slot_call_runtime_call(
+                "py_obj_richcompare", (left, right), result_slot=output,
+                suffix_args=(ir.Constant(_I64, _RICH_OPERATIONS[op]),), span=pair.span,
+            )
+            return
+        if op in ("is", "is not"):
+            bit = self.builder.icmp_signed(
+                "==" if op == "is" else "!=", self.builder.load(left), self.builder.load(right),
+            )
+        elif op in ("in", "not in"):
+            hit = self._slot_call_runtime_call("py_obj_contains", (right, left), span=pair.span)
+            bit = self.builder.icmp_signed("!=" if op == "in" else "==", hit, ir.Constant(_I64, 0))
+        else:
+            raise L1CodegenError("unknown comparison in chain: " + op)
+        self._slot_call_runtime_call(
+            "py_bool_from_bit", (), result_slot=output,
+            suffix_args=(self.builder.zext(bit, _I32),), span=pair.span,
+        )
+
+    def _chain_cleanup(self, live, target):
+        self._try_err_block = self._slot_call_cleanup_block(live, target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+
+    def _emit_chain_slots(self, expr, need_truth):
+        """Carry the middle owner across each short circuit.
+
+        Root at most the answer and two operands. Move the right owner into
+        the older slot before leaving its lexical frame. The chain returns
+        the first false object or the final comparison's actual value.
+        """
+        pairs = boolean_operands(expr)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        output = self._new_slot_call_root("chain.answer")
+        done = self.current_function.append_basic_block(self._fresh("chain.done"))
+        exits = []
+        try:
+            self._chain_cleanup((output,), target)
+            left = self._emit_slot_call_operand(pairs[0].lhs, "chain.left")
+            for index, pair in enumerate(pairs):
+                last = index == len(pairs) - 1
+                self._chain_cleanup((output, left), target)
+                right = self._emit_slot_call_operand(pair.rhs, "chain.right")
+                self._chain_cleanup((output, left, right), target)
+                self._emit_chain_pair(pair, left, right, output)
+                if last:
+                    self._release_slot_call_roots((left, right))
+                    self._chain_cleanup((output,), target)
+                else:
+                    self.builder.call(self.runtime["pcc_gc_store_root"],
+                                      [self._as_gc_ptr(left), ir.Constant(_CSTR, None)])
+                    moved = self._emit_root_slot_move(left, right, label="chain.carry")
+                    self._slot_call_check_status(moved, "comparison operand move", pair.span)
+                    self._slot_call_note_published(left)
+                    self._release_slot_call_roots((right,))
+                    self._chain_cleanup((output, left), target)
+                if not last or need_truth:
+                    truth = self._slot_call_runtime_call("py_obj_truthy", (output,), span=pair.span)
+                    bit = self.builder.icmp_signed("!=", truth, ir.Constant(_I64, 0))
+                if last:
+                    if need_truth:
+                        exits.append((bit, self.builder.block))
+                    self.builder.branch(done)
+                    break
+                short = self.current_function.append_basic_block(self._fresh("chain.false"))
+                more = self.current_function.append_basic_block(self._fresh("chain.next"))
+                self.builder.cbranch(bit, more, short)
+                self.builder.position_at_end(short)
+                self._release_slot_call_roots((left,))
+                exits.append((ir.Constant(_I1, 0), self.builder.block))
+                self.builder.branch(done)
+                self.builder.position_at_end(more)
+                self.builder.call(self.runtime["pcc_gc_store_root"],
+                                  [self._as_gc_ptr(output), ir.Constant(_CSTR, None)])
+            self.builder.position_at_end(done)
+            result_truth = None
+            if need_truth:
+                result_truth = self.builder.phi(_I1, name=self._fresh("chain.truth"))
+                for value, block in exits:
+                    result_truth.add_incoming(value, block)
+            return output, result_truth
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+
+    def _emit_chain_truth(self, expr):
+        # A local in a private frame slot already owns its value across
+        # both tests. Keep the ordinary range checks and jumping conditions
+        # when no closure, module or suspended frame can change the binding.
+        pairs = boolean_operands(expr)
+        middle = tuple(part.rhs for part in pairs[:-1])
+        if frame_operand_sources(self, middle) is not None:
+            return self._emit_condition_value(_chain_as_tests(expr))
+        output, truth = self._emit_chain_slots(expr, True)
+        self._release_slot_call_roots((output,))
+        return truth
+
     def _emit_boolexpr(self, expr: BoolExpr) -> ir.Value:
+        if expr.op == "chain":
+            if isinstance(expr.ty, BoolType):
+                return self._emit_chain_truth(expr)
+            return self._emit_boolexpr_as_pcc_object(expr)
         # Short-circuit via branch. ``and`` / ``or`` return either the
         # left operand or the right operand; only the pure-bool case
         # should collapse to i1.
@@ -2498,6 +2614,9 @@ class CompareMembershipLoweringMixin:
         return phi
 
     def _emit_boolexpr_as_pcc_object(self, expr: BoolExpr) -> ir.Value:
+        if expr.op == "chain":
+            output, _ = self._emit_chain_slots(expr, False)
+            return self._take_slot_call_root(output)
         # Object-boundary short-circuit keeps Python's selected-operand
         # semantics while avoiding raw valueclass payload phis.
         fn = self.current_function

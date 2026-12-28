@@ -57,6 +57,7 @@ from pcc.frontends.python.py_ast import (
     Attr,
     BinOp,
     BoolExpr,
+    boolean_operands,
     BoolLit,
     BoolType,
     Break,
@@ -1629,20 +1630,6 @@ def _ctx_module_name(ctx: _InferCtx) -> str:
         return ""
 
 
-def _flatten_bool_expr(expr: BoolExpr) -> tuple[Expr, ...]:
-    op = expr.op
-    values: list[Expr] = []
-    stack: list[Expr] = [expr]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, BoolExpr) and cur.op == op:
-            stack.append(cur.right)
-            stack.append(cur.left)
-        else:
-            values.append(cur)
-    return tuple(values)
-
-
 _RICH_COMPARE_OPS = frozenset(("==", "!=", "<", "<=", ">", ">="))
 
 
@@ -1866,9 +1853,27 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
             result_ty = TYPE_DYN
         return replace(expr, lhs=lhs, rhs=rhs, ty=result_ty)
     if isinstance(expr, BoolExpr):
-        raw_values = _flatten_bool_expr(expr)
+        raw_values = boolean_operands(expr)
         typed_values = tuple(_infer_expr(ctx, scope, v) for v in raw_values)
-        return _build_balanced_typed_bool_expr(expr.span, expr.op, typed_values)
+        op = expr.op
+        if op == "chain":
+            # Literals and machine-local words have no observable second
+            # read. Keep the ordinary short branches and range folding for
+            # these. A call, property, subscript or global can change.
+            simple = True
+            for part in typed_values[:-1]:
+                middle = part.rhs
+                if isinstance(middle, (BoolLit, IntLit, FloatLit, NoneLit, StrLit, BytesLit)):
+                    continue
+                if (isinstance(middle, Name) and scope.kind == "function"
+                        and scope.lookup_local(middle.ident) is not None
+                        and (ctx.pointer_lane or isinstance(middle.ty, IntType) and middle.ty.name != "int")):
+                    continue
+                simple = False
+                break
+            if simple:
+                op = "and"
+        return _build_balanced_typed_bool_expr(expr.span, op, typed_values)
 
     # Calls --------------------------------------------------------------
     if isinstance(expr, Call):

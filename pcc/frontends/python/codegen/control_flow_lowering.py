@@ -237,6 +237,8 @@ class ControlFlowLoweringMixin:
     def _emit_condition_value(self, cond_expr) -> ir.Value:
         """Evaluate one truth test, consuming its temporary object owner."""
         if isinstance(cond_expr, BoolExpr):
+            if cond_expr.op == "chain":
+                return self._emit_chain_truth(cond_expr)
             left = self._emit_condition_value(cond_expr.left)
             left_end = self.builder.block
             right_bb = self.current_function.append_basic_block(self._fresh("cond.right"))
@@ -413,7 +415,7 @@ class ControlFlowLoweringMixin:
         the caller has created those blocks.  Leaves go through
         ``_emit_condition_value`` exactly as before.
         """
-        if isinstance(cond_expr, BoolExpr):
+        if isinstance(cond_expr, BoolExpr) and cond_expr.op != "chain":
             start = len(exit_blocks)
             self._emit_condition_exits(
                 cond_expr.left, exit_blocks, exit_values, exit_true, exit_false,

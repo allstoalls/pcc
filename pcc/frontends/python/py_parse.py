@@ -482,7 +482,7 @@ class _UnaryOp:
 
 @dataclass
 class _BoolOp:
-    op: str  # "and" / "or"
+    op: str  # "and" / "or" / "chain" (comparisons share their middle operands)
     values: list
     line: int
     start_line: int = 0
@@ -2996,7 +2996,7 @@ class Parser:
         if len(comparisons) == 1:
             return comparisons[0]
         line = comparisons[0].line
-        return self._pos(_BoolOp(op="and", values=comparisons, line=line), start)
+        return self._pos(_BoolOp(op="chain", values=comparisons, line=line), start)
 
     def _parse_binary_precedence(self, minimum: int):
         # Only the six left-associative bitwise/arithmetic levels participate.
