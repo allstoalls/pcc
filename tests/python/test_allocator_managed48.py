@@ -7,7 +7,7 @@ ALLOCATOR = Path(__file__).resolve().parents[2] / 'pcc/runtime/py/freestanding_a
 
 
 def model(names, **doubles):
-    ns = {'i64': int, 'c_ptr': int, **doubles}
+    ns = {'i64': int, 'c_ptr': int, 'logical_shift_right_i64': lambda value, by: value >> by, **doubles}
     load_functions(ALLOCATOR, set(names), ns, local_helpers=False)
     return ns
 
@@ -35,11 +35,21 @@ def test_object_selector_keeps_raw_abi_and_existing_indices():
     assert ns['RAW_MAGAZINE_BASE'] + ns['OBJECT_MAGAZINE_COUNTS'] + 8*8 <= ns['OBJECT_MAGAZINE_PAGE_BYTES']
 
 
+def chain(links, head, cells, usable):
+    """The cells behind ``head``, the one that was chained first first."""
+    found = []
+    while head:
+        found.append((head, usable))
+        head = links[head]
+    assert len(found) == cells
+    return found[::-1]
+
+
 @pytest.mark.parametrize('register_ok', [True, False])
 def test_refill_managed_48_or_exact_raw64_fallback(register_ok):
-    words = {}; raw = []; managed = []; mapped = []; count_calls = []
+    words = {}; links = {}; raw = []; managed = []; mapped = []; count_calls = []
     base = 0x100000
-    ns = model({'pcc_allocator_refill_small_object','_object_magazine_class','pcc_allocator_size_class','pcc_allocator_object_size_class'},
+    ns = model({'pcc_allocator_refill_small_object','_carve_compact_cells','_object_magazine_class','pcc_allocator_size_class','pcc_allocator_object_size_class'},
         ptr_is_null=lambda p: p == 0, null=lambda: 0,
         ptr_add=lambda p,n:p+n, load_ptr=lambda p,n=0:0,
         global_addr=lambda n:n, page_alloc=lambda n:base,
@@ -49,8 +59,10 @@ def test_refill_managed_48_or_exact_raw64_fallback(register_ok):
         store_i64=lambda *a:None,
         _span_list_slot=lambda i,w:0,
         _granule_register_slab_layout_locked=lambda b,k,s,p:(count_calls.append((b,k,s,p)) or (1 if register_ok else -1)),
+        store_ptr=lambda p,o,v:links.__setitem__(p,v) if o == 0 else None,
+        pcc_gc_granule_span=lambda p:1,
         pcc_allocator_put_small=lambda p,u:raw.append((p,u)),
-        pcc_allocator_put_small_object=lambda p,u:managed.append((p,u)))
+        _publish_carved_cells=lambda span,head,cells,u:managed.extend(chain(links, head, cells, u)))
     first = ns['pcc_allocator_refill_small_object'](48)
     assert first == base+(32 if register_ok else 48)
     assert mapped == [65536]

@@ -1972,6 +1972,36 @@ def pcc_allocator_put_small_object(ptr, usable: i64) -> None:
     _span_place(span, _object_magazine_class(usable))
 
 
+@c_abi_export("pcc_allocator_carve_compact_cells")
+def _carve_compact_cells(first, usable: i64, stride: i64, count: i64) -> c_ptr:
+    """Write the header of every cell of a slab without free cells and chain
+    all but the first, which the caller takes. Returns the head of the chain."""
+    _initialize_compact_object(first, usable)
+    head = null()
+    cursor = first
+    index: i64 = 1
+    while index < count:
+        cursor = ptr_add(cursor, stride)
+        _initialize_compact_object(cursor, usable)
+        store_i64(cursor, 8, FREE_LIST_POISON)
+        store_ptr(cursor, 0, head)
+        head = cursor
+        index = index + 1
+    return head
+
+
+@c_abi_export("pcc_allocator_publish_carved_cells")
+def _publish_carved_cells(span, head, cells: i64, usable: i64) -> None:
+    """Make the chain the slab's central free list. Allocator lock held.
+
+    pcc/proof/carved_cells.py: the list and the place of the slab are those of
+    ``pcc_allocator_put_small_object`` for one cell after the other.
+    """
+    store_ptr(span, SPAN_FREE_HEAD_OFFSET, head)
+    store_i64(span, SPAN_FREE_CELLS_OFFSET, cells)
+    _span_place(span, _object_magazine_class(usable))
+
+
 @c_abi_export("pcc_allocator_cell_page_mask")
 def _cell_page_mask(offset: i64, stride: i64) -> i64:
     # Includes both the allocator prefix and the payload of a crossing cell.
@@ -2164,23 +2194,22 @@ def _recarve_object_slab_locked(span, usable: i64, stride: i64, count: i64) -> c
     _span_unlink(span, index)
     slab = load_ptr(span, 16)
     first = ptr_add(slab, prefix)
-    cursor = first
-    initialized: i64 = 0
-    while initialized < count:
-        if prefix == OBJECT_PREFIX_COMPACT:
-            _initialize_compact_object(cursor, usable)
-        else:
+    if prefix == OBJECT_PREFIX_COMPACT:
+        _publish_carved_cells(span, _carve_compact_cells(first, usable, stride, count), count - 1, usable)
+    else:
+        cursor = first
+        initialized: i64 = 0
+        while initialized < count:
             pcc_allocator_initialize_small(cursor, slab, usable)
-        cursor = ptr_add(cursor, stride)
-        initialized = initialized + 1
-    if prefix == OBJECT_PREFIX_LEGACY:
+            cursor = ptr_add(cursor, stride)
+            initialized = initialized + 1
         store_i64(first, GRANULE_MAPPING_SIZE_OFFSET, -1)
-    cursor = first
-    position: i64 = 1
-    while position < count:
-        cursor = ptr_add(cursor, stride)
-        pcc_allocator_put_small_object(cursor, usable)
-        position = position + 1
+        cursor = first
+        position: i64 = 1
+        while position < count:
+            cursor = ptr_add(cursor, stride)
+            pcc_allocator_put_small_object(cursor, usable)
+            position = position + 1
     atomic_rmw_i64("add", global_addr("pcc_allocator_object_slabs_reused"), 0, 1, "relaxed")
     atomic_rmw_i64(
         "sub", global_addr("pcc_allocator_object_discarded_bytes"), 0, 65536, "relaxed"
@@ -2300,13 +2329,7 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
     # headers still contain fresh page contents.  No cell is reachable from a
     # free list until registration chooses the object or raw family below.
     first = ptr_add(slab, OBJECT_PREFIX_COMPACT)
-    _initialize_compact_object(first, usable)
-    cursor = first
-    initialized: i64 = 1
-    while initialized < count:
-        cursor = ptr_add(cursor, stride)
-        _initialize_compact_object(cursor, usable)
-        initialized = initialized + 1
+    head = _carve_compact_cells(first, usable, stride, count)
     store_i64(global_addr("pcc_allocator_stride_reciprocals"), (logical_shift_right_i64(stride, 4) & 255) * 8, (4294967295 + stride) // stride)
     if _granule_register_slab_layout_locked(slab, 1, stride, OBJECT_PREFIX_COMPACT) < 0:
         # Failure-atomic registration published no metadata.  Reuse
@@ -2334,13 +2357,7 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
             pcc_allocator_put_small(fallback_cursor, usable)
             fallback_index = fallback_index + 1
         return fallback_first
-    # Compact origin was stamped on each private slot before publication.
-    cursor = first
-    i: i64 = 1
-    while i < count:
-        cursor = ptr_add(cursor, stride)
-        pcc_allocator_put_small_object(cursor, usable)
-        i = i + 1
+    _publish_carved_cells(pcc_gc_granule_span(first), head, count - 1, usable)
     return first
 
 
