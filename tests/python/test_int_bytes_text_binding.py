@@ -1,4 +1,4 @@
-"""Counted int(bytes/bytearray) parsing and native argument ownership."""
+"""Counted text and byte parsing for int(), with native argument ownership."""
 from __future__ import annotations
 
 import ast
@@ -352,6 +352,30 @@ CASES = [
 ]
 
 
+def test_short_integer_parser_admits_only_complete_tagged_results():
+    model = _IntTextModel()
+    parse = model.ns["_short_ascii_int"]
+
+    def attempt(text, base):
+        raw = text.encode()
+        return parse(_Pointer(owner=raw), len(raw), base)
+
+    for source, base in (("0", 0), ("-0", 0), ("+12", 10), ("0b", 16), ("-0Xb", 16),
+                         ("0Xffff", 0), ("+0B01", 2), ("-0o77", 0), ("zZ", 36)):
+        assert attempt(source, base) == int(source, base)
+    for base in (0, *range(2, 37)):
+        for ch in (chr(i) for i in range(128)):
+            for text in ("0" + ch, "-" + ch, "+" + ch + "0", "1" + ch + "0"):
+                got = attempt(text, base)
+                if got is not None:
+                    assert got == int(text, base), (text, base)
+    for source, base in (("", 0), ("-", 10), ("0b", 0), ("0x", 16), ("0x_ff", 0),
+                         ("12\0", 10), ("１", 10), ("010", 0), ("12", 1), ("ff", 37),
+                         ("z" * 12, 36), ("-4611686018427387904", 10), ("1" * 80, 2)):
+        assert attempt(source, base) is None
+    assert not model.allocations and not model.roots and not model.error
+
+
 @pytest.mark.parametrize("factory", [bytes, bytearray])
 @pytest.mark.parametrize("payload,base", CASES)
 def test_counted_bytes_text_model_matches_python(payload, base, factory):
@@ -512,6 +536,52 @@ def test_int_text_runtime_ir_preserves_existing_abi(tmp_path):
     assert re.search(r"^define[^\n]*@py_obj_as_int_object_args\(", text, re.M)
     assert "strict.nolib.stub" not in text
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
+
+
+SHORT_TEXT = r"""
+class Radix:
+    def __index__(self):
+        print("base")
+        return 16
+
+class Text(str):
+    def __int__(self):
+        print("override")
+        return 101
+
+
+def convert(value, base):
+    try:
+        print(int(value, base))
+    except (ValueError, TypeError) as error:
+        print(type(error).__name__, str(error))
+
+
+def main():
+    for value in ("-42", "0", "010", "0b", "0xff", "0X_1f", "-0O77", "+0B101", " 12 ",
+                  "1__0", "12\x00", "１", "１２３", "1_000", "4611686018427387904",
+                  "-4611686018427387904", "123456789012345678901234567890"):
+        convert(value, 0)
+    for base in (2, 8, 10, 16, 36, 1, 37, None, Radix()):
+        convert("0b", base)
+    print(int(Text("25")), int(Text("25"), 10))
+    print(int("1234"), int("-99"), int("aF", 16), int("0b", 16))
+
+
+main()
+"""
+
+
+def test_short_integer_text_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "integer_text.py"
+    binary = tmp_path / "integer_text"
+    source.write_text(SHORT_TEXT, encoding="utf-8")
+    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True,
+                              check=True, timeout=15)
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    output = subprocess.run([str(binary)], capture_output=True, timeout=20)
+    assert (output.returncode, output.stdout, output.stderr) == (0, expected.stdout, expected.stderr)
 
 
 PROGRAM = r'''

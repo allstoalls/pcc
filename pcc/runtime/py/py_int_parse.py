@@ -15,6 +15,8 @@ from pcc.runtime.py.py_abi_constants import (
     PYINTOBJECT_DIGITS_OFFSET,
     PYINTOBJECT_NDIGITS_OFFSET,
     PYINTOBJECT_SIGN_OFFSET,
+    PYSTROBJECT_BYTE_LEN_OFFSET,
+    PYSTROBJECT_DATA_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -49,7 +51,9 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
+    tag_int,
     unsigned_div_i64,
+    untag_int,
     wrapping_mul_i64,
 )
 
@@ -495,6 +499,63 @@ def _ascii_int_space(c: int) -> int:
     return 1 if c == 32 or (c >= 9 and c <= 13) else 0
 
 
+def _base_prefix(source: c_ptr, start: int, end: int) -> int:
+    if end - start >= 2 and _byte_at(source, start) == 48:
+        marker: int = _byte_at(source, start + 1) | 32
+        if marker == 120:
+            return 16
+        if marker == 111:
+            return 8
+        if marker == 98:
+            return 2
+    return 0
+
+
+def _short_ascii_int(source: c_ptr, length: int, base: int):
+    """A tagged result or a decline without allocation, callbacks or errors.
+
+    Read only plain digits with an optional sign and matching base prefix.
+    A decline leaves separators, whitespace, Unicode, digit limits and the
+    exact exception text to the ordinary parser.
+    """
+    if length < 1 or length > 64 or (base != 0 and (base < 2 or base > 36)):
+        return null()
+    head: int = load_i8(source, 0)
+    start: int = 0
+    if head == 45 or head == 43:
+        start = 1
+    if start >= length:
+        return null()
+    if load_i8(source, start) == 48 and start + 1 < length:
+        prefix: int = _base_prefix(source, start, length)
+        if prefix != 0 and (base == 0 or base == prefix):
+            start = start + 2
+            if start >= length:
+                return null()
+            base = prefix
+        elif base == 0:
+            # A leading zero permits only zeros without a radix prefix.
+            return null()
+    if base == 0:
+        base = 10
+    value: int = 0
+    while start < length:
+        ch: int = load_i8(source, start)
+        digit: int = ch - 48
+        if digit < 0 or digit > 9:
+            digit = _digit_value(ch)
+            if digit < 0:
+                return null()
+        # The next digit needs at most six more bits, even in base 36.
+        if digit >= base or value >> 56 != 0:
+            return null()
+        value = value * base + digit
+        start = start + 1
+    if head == 45:
+        value = -value
+    return tag_int(value)
+
+
 def _parse_counted_ascii_int(source: c_ptr, length: int, base: int):
     return _parse_ascii_span(source, length, base, null())
 
@@ -524,15 +585,7 @@ def _parse_ascii_span(source: c_ptr, length: int, base: int, details: c_ptr):
             negative = 1 if sign == 45 else 0
             start = start + 1
     chosen: int = base
-    prefix: int = 0
-    if end - start >= 2 and _byte_at(source, start) == 48:
-        marker: int = _byte_at(source, start + 1)
-        if marker == 120 or marker == 88:
-            prefix = 16
-        elif marker == 111 or marker == 79:
-            prefix = 8
-        elif marker == 98 or marker == 66:
-            prefix = 2
+    prefix: int = _base_prefix(source, start, end)
     zero_only: int = 0
     if prefix != 0 and (chosen == 0 or chosen == prefix):
         chosen = prefix
@@ -970,6 +1023,14 @@ def py_obj_as_int_object_args(obj, base_obj):
     if is_tagged_int(obj) != 0 and ptr_is_null(base_obj) != 0:
         # It is its own int, and holds no reference that a root would keep.
         return obj
+    if (ptr_is_null(base_obj) != 0 or is_tagged_int(base_obj) != 0) and py_obj_type_tag(obj) == PY_TYPE_STR:
+        base: int = 10
+        if is_tagged_int(base_obj) != 0:
+            base = untag_int(base_obj)
+        direct = _short_ascii_int(ptr_add(obj, PYSTROBJECT_DATA_OFFSET),
+                                  load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET), base)
+        if ptr_is_null(direct) == 0:
+            return direct
     slots = stack_alloc(16)
     obj_handle = _int_open_root(slots, obj)
     base_handle = _int_open_root(ptr_add(slots, 8), base_obj)
