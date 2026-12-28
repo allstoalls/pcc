@@ -23,13 +23,12 @@ parser runs, so every self-backend target inherits it:
 * an ``i128`` parameter becomes two consecutive ``i64`` parameters and an
   ``i128`` return becomes ``{ i64, i64 }``.  That matches Darwin arm64 and
   x86-64 SysV for register-resident arguments (x0:x1 / rdi:rsi, results in
-  x0:x1 / rax:rdx); the compiler-rt helpers are always called that way.  An
+  x0:x1 / rax:rdx); owned wide division and conversion helpers use this representation.  An
   ``i128`` argument that would straddle the last argument register, or the
   AAPCS64 even-pair rule outside Darwin, is not modelled: callers and callees
   compiled by pcc agree, foreign objects with such signatures do not;
-* division, remainder and int/FP conversions call ``__divti3``,
-  ``__udivti3``, ``__modti3``, ``__umodti3``, ``__floattidf`` and friends,
-  which libSystem (compiler-rt) and libgcc provide;
+* division and remainder use an owned two-word integer algorithm;
+  int/FP conversions still call compiler-rt helpers such as ``__floattidf``;
 * any other construct that would define or consume an ``i128`` SSA value
   raises ``BackendUnavailable`` instead of emitting truncated code.
 
@@ -53,12 +52,7 @@ _CALL_WORDS = (
 )
 _SHIFT_OPCODES = ("shl", "lshr", "ashr")
 _BITWISE_OPCODES = ("and", "or", "xor")
-_DIVISION_HELPERS = {
-    "sdiv": "__divti3",
-    "udiv": "__udivti3",
-    "srem": "__modti3",
-    "urem": "__umodti3",
-}
+_DIVISION_OPCODES = ("sdiv", "udiv", "srem", "urem")
 _TO_FLOAT_HELPERS = {
     "sitofp:double": "__floattidf",
     "sitofp:float": "__floattisf",
@@ -415,6 +409,110 @@ def _function_symbol(line: str) -> str:
     return name
 
 
+def _owned_division_ir(name: str) -> str:
+    """Unsigned two-word long division, with signed magnitude conversion.
+
+    The loop consumes one numerator bit each iteration. Remainder is less
+    than the divisor at each loop boundary; the carry out of the high half
+    represents the extra bit of the shifted remainder. Subtract once when
+    carry is set or the unsigned shifted pair is at least the divisor.
+    The quotient and remainder are kept as two exact words. Signed
+    division truncates toward zero; the remainder has the dividend's sign.
+    """
+    return """define internal { i64, i64 } @""" + name + """(i64 %al, i64 %ah, i64 %bl, i64 %bh, i64 %signed, i64 %rem) {
+entry:
+  %signedop = icmp ne i64 %signed, 0
+  %aneg = icmp slt i64 %ah, 0
+  %bneg = icmp slt i64 %bh, 0
+  %an = and i1 %signedop, %aneg
+  %bn = and i1 %signedop, %bneg
+  %nal = sub i64 0, %al
+  %nah0 = sub i64 0, %ah
+  %aborrow = icmp ne i64 %al, 0
+  %ab64 = zext i1 %aborrow to i64
+  %nah = sub i64 %nah0, %ab64
+  %nbl = sub i64 0, %bl
+  %nbh0 = sub i64 0, %bh
+  %bborrow = icmp ne i64 %bl, 0
+  %bb64 = zext i1 %bborrow to i64
+  %nbh = sub i64 %nbh0, %bb64
+  %nl = select i1 %an, i64 %nal, i64 %al
+  %nh = select i1 %an, i64 %nah, i64 %ah
+  %dl = select i1 %bn, i64 %nbl, i64 %bl
+  %dh = select i1 %bn, i64 %nbh, i64 %bh
+  %bothhigh = or i64 %nh, %dh
+  %small = icmp eq i64 %bothhigh, 0
+  br i1 %small, label %narrow, label %loop
+narrow:
+  %smallq = udiv i64 %nl, %dl
+  %product = mul i64 %smallq, %dl
+  %smallr = sub i64 %nl, %product
+  br label %finish
+loop:
+  %left = phi i64 [ 128, %entry ], [ %next, %loop ]
+  %inl = phi i64 [ %nl, %entry ], [ %shiftl, %loop ]
+  %inh = phi i64 [ %nh, %entry ], [ %shifth, %loop ]
+  %rl = phi i64 [ 0, %entry ], [ %newrl, %loop ]
+  %rh = phi i64 [ 0, %entry ], [ %newrh, %loop ]
+  %ql = phi i64 [ 0, %entry ], [ %newql, %loop ]
+  %qh = phi i64 [ 0, %entry ], [ %newqh, %loop ]
+  %bit = lshr i64 %inh, 63
+  %inlc = lshr i64 %inl, 63
+  %shiftl = shl i64 %inl, 1
+  %shifth0 = shl i64 %inh, 1
+  %shifth = or i64 %shifth0, %inlc
+  %rlcarry = lshr i64 %rl, 63
+  %rhcarry = lshr i64 %rh, 63
+  %overflow = icmp ne i64 %rhcarry, 0
+  %srlo0 = shl i64 %rl, 1
+  %srlo = or i64 %srlo0, %bit
+  %srhi0 = shl i64 %rh, 1
+  %srhi = or i64 %srhi0, %rlcarry
+  %hi_gt = icmp ugt i64 %srhi, %dh
+  %hi_eq = icmp eq i64 %srhi, %dh
+  %lo_ge = icmp uge i64 %srlo, %dl
+  %equal_ge = and i1 %hi_eq, %lo_ge
+  %ge = or i1 %hi_gt, %equal_ge
+  %take = or i1 %overflow, %ge
+  %sublo = sub i64 %srlo, %dl
+  %borrow = icmp ult i64 %srlo, %dl
+  %borrow64 = zext i1 %borrow to i64
+  %subhi0 = sub i64 %srhi, %dh
+  %subhi = sub i64 %subhi0, %borrow64
+  %newrl = select i1 %take, i64 %sublo, i64 %srlo
+  %newrh = select i1 %take, i64 %subhi, i64 %srhi
+  %qcarry = lshr i64 %ql, 63
+  %ql0 = shl i64 %ql, 1
+  %take64 = zext i1 %take to i64
+  %newql = or i64 %ql0, %take64
+  %qh0 = shl i64 %qh, 1
+  %newqh = or i64 %qh0, %qcarry
+  %next = sub i64 %left, 1
+  %done = icmp eq i64 %next, 0
+  br i1 %done, label %finish, label %loop
+finish:
+  %finalql = phi i64 [ %smallq, %narrow ], [ %newql, %loop ]
+  %finalqh = phi i64 [ 0, %narrow ], [ %newqh, %loop ]
+  %finalrl = phi i64 [ %smallr, %narrow ], [ %newrl, %loop ]
+  %finalrh = phi i64 [ 0, %narrow ], [ %newrh, %loop ]
+  %wantrem = icmp ne i64 %rem, 0
+  %outlo0 = select i1 %wantrem, i64 %finalrl, i64 %finalql
+  %outhi0 = select i1 %wantrem, i64 %finalrh, i64 %finalqh
+  %qneg = xor i1 %an, %bn
+  %neg = select i1 %wantrem, i1 %an, i1 %qneg
+  %outneglo = sub i64 0, %outlo0
+  %outneghi0 = sub i64 0, %outhi0
+  %outborrow = icmp ne i64 %outlo0, 0
+  %outborrow64 = zext i1 %outborrow to i64
+  %outneghi = sub i64 %outneghi0, %outborrow64
+  %outlo = select i1 %neg, i64 %outneglo, i64 %outlo0
+  %outhi = select i1 %neg, i64 %outneghi, i64 %outhi0
+  %pair0 = insertvalue { i64, i64 } undef, i64 %outlo, 0
+  %pair1 = insertvalue { i64, i64 } %pair0, i64 %outhi, 1
+  ret { i64, i64 } %pair1
+}"""
+
+
 class _WideModule:
     def __init__(self, ir_text: str) -> None:
         self.lines: list[str] = ir_text.split("\n")
@@ -423,6 +521,7 @@ class _WideModule:
         self.helper_lines: dict[str, str] = {}
         self.helper_order: list[str] = []
         self.has_wide_named_types = False
+        self.division_helper = ""
 
     def rewrite(self) -> str:
         for line in self.lines:
@@ -463,6 +562,17 @@ class _WideModule:
         if name not in self.helper_lines:
             self.helper_lines[name] = declaration
             self.helper_order.append(name)
+
+    def require_division_helper(self) -> str:
+        if not self.division_helper:
+            name = "__pcc_owned_wide_divmod"
+            suffix = 0
+            while any(name in line for line in self.lines):
+                suffix += 1
+                name = "__pcc_owned_wide_divmod_" + str(suffix)
+            self.division_helper = name
+            self.require_helper(name, _owned_division_ir(name))
+        return self.division_helper
 
     def aggregate_mentions_i128(self, type_text: str, depth: int) -> bool:
         if _mentions_i128(type_text):
@@ -609,7 +719,7 @@ class _WideFunction:
             rest = stripped[name_end + 3:]
         opcode, args = _split_word(rest)
         self.out = []
-        if opcode in _SHIFT_OPCODES or opcode in _BITWISE_OPCODES or opcode in _DIVISION_HELPERS \
+        if opcode in _SHIFT_OPCODES or opcode in _BITWISE_OPCODES or opcode in _DIVISION_OPCODES \
                 or opcode == "add" or opcode == "sub" or opcode == "mul":
             self.binop(result, opcode, args, stripped)
         elif opcode == "icmp":
@@ -697,13 +807,13 @@ class _WideFunction:
         elif opcode == "mul":
             self.multiply(r_low, r_high, a_low, a_high, b_low, b_high)
         else:
-            helper = _DIVISION_HELPERS[opcode]
-            self.module.require_helper(
-                helper, "declare " + _PAIR_TYPE + " @" + helper + "(i64, i64, i64, i64)"
-            )
+            helper = self.module.require_division_helper()
+            signed = "1" if opcode == "sdiv" or opcode == "srem" else "0"
+            remainder = "1" if opcode == "urem" or opcode == "srem" else "0"
             self.call_pair_helper(
                 result, helper,
-                "i64 " + a_low + ", i64 " + a_high + ", i64 " + b_low + ", i64 " + b_high,
+                "i64 " + a_low + ", i64 " + a_high + ", i64 " + b_low + ", i64 " + b_high
+                + ", i64 " + signed + ", i64 " + remainder,
             )
 
     def multiply(self, r_low: str, r_high: str, a_low: str, a_high: str,
