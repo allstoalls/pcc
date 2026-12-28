@@ -105,6 +105,13 @@ The native wheel tag describes the code PCC emits. On macOS arm64 it is
 version. On Linux the extension platform names the actual architecture.
 The host driver and the native compiler select the same platform when
 resolving a package by name without an explicit platform override.
+A wheel that depends on a newer system framework can require a higher
+deployment target than the extension suffix. The native installers check
+that requirement against the running macOS version, including cached
+artifacts. An explicit `PCC_PLATFORM_TAG` selects an exact target. The
+Darwin NumPy build uses the macOS 13.3 Accelerate LAPACK interface, so
+its wheel targets `macosx_14_0_arm64`, the next major release allowed by
+the [wheel tag specification](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/).
 
 The default native environment is identified by pcc's ABI and target platform,
 without a Python version in the directory name. For example,

@@ -64,6 +64,43 @@ def test_native_wheel_by_name_without_a_platform_override(tmp_path, monkeypatch)
     assert cli._native_find_links_artifact("demo", links) == str(valid.resolve())
 
 
+@pytest.mark.parametrize("machine", ["arm64", "x86_64"])
+def test_native_wheel_requires_host_support_for_newer_frameworks(tmp_path, monkeypatch, machine):
+    import platform
+    from pcc.driver import cli_bootstrap as cli
+    from pcc.package import environment, install
+
+    monkeypatch.delenv("PCC_PLATFORM_TAG", raising=False)
+    monkeypatch.setattr(environment.sys, "platform", "darwin")
+    monkeypatch.setattr(environment, "_default_target_triple", lambda *_: machine + "-apple-darwin")
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("14.1", (), machine))
+    floor = f"macosx_14_0_{machine}"
+    tag = f"pcc3-pcc_native-{floor}"
+    wheel = _write_wheel(tmp_path / f"demo-1-{tag}.whl")
+    for wrong in ("15_0", "14_1", "014_0", "13_3", "10_15"):
+        _write_wheel(tmp_path / f"demo-2-pcc3-pcc_native-macosx_{wrong}_{machine}.whl")
+    locations = [str(tmp_path)]
+    assert install._find_links_artifact("demo", locations, abi="pcc-native") == wheel.resolve()
+    assert cli._native_find_links_artifact("demo", locations) == str(wheel.resolve())
+    repository_report(tmp_path, write_manifest=True)
+
+    # A stale compatible entry in a repository must not override the host.
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("13.6", (), machine))
+    assert install._find_links_artifact("demo", locations, abi="pcc-native") is None
+    assert cli._native_find_links_artifact("demo", locations) is None
+    site, cache = str(tmp_path / "site"), str(tmp_path / "cache")
+    host = install.install_package(str(wheel), target_dir=site, cache_dir=cache)
+    native = json.loads(cli._native_install_manifest_json(str(wheel), site, cache, [], "pcc-native"))
+    assert host == native == dict(ok=False, spec=str(wheel), error="wheel_tag_not_pcc_native_compatible")
+    assert not Path(site).exists() and not Path(cache).exists()
+
+    monkeypatch.setattr(platform, "mac_ver", lambda: ("27.2.1", (), machine))
+    assert not environment.incompatible_native_wheel(str(wheel))
+    assert not environment.native_wheel_compatible("pcc3", "pcc_native", f"macosx_21_0_{machine}")
+    monkeypatch.setenv("PCC_PLATFORM_TAG", f"macosx_12_0_{machine}")
+    assert environment.incompatible_native_wheel(str(wheel))
+
+
 def test_repository_report_accepts_pure_and_pcc_native_wheels(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

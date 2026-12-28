@@ -24,7 +24,10 @@ from pathlib import Path
 from typing import Iterable
 
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, capability_profile, distribution_filename_fields, is_prerelease_version, source_build_policy, supported_package_abi_mode, wheel_tag_fields, wheel_tags
-from pcc.package.environment import default_package_cache, default_package_site
+from pcc.package.environment import (
+    default_package_cache, default_package_site, incompatible_native_wheel,
+    native_wheel_compatible,
+)
 from pcc.package.metadata_paths import (
     archive_metadata_texts, distribution_requirements, package_metadata_paths,
 )
@@ -120,7 +123,7 @@ def _artifact_compatibility_reason_from_name(
     python_tag, abi_tag, platform_tag = _wheel_tags_from_name(name)
     if python_tag == "py3" and abi_tag == "none" and platform_tag == "any":
         return True, "pure_python_wheel"
-    if f"{python_tag}-{abi_tag}-{platform_tag}" == pcc_native_wheel_tag():
+    if native_wheel_compatible(python_tag, abi_tag, platform_tag):
         return True, "pcc_native_wheel"
     return False, "wheel_tag_not_pcc_native_compatible"
 
@@ -162,6 +165,10 @@ def _repository_manifest_candidates(
             or bool(row.get("links_libpython"))
         ):
             continue
+        if abi == "pcc-native":
+            allowed, reason = _artifact_compatibility_reason(path, abi=abi)
+            if not allowed:
+                continue
         candidates.append((path.resolve(), reason))
     return candidates
 
@@ -1115,6 +1122,9 @@ def install_package(
             "spec": spec,
             "error": "package artifact not found locally or in pcc cache",
         }
+
+    if abi == "pcc-native" and source.is_file() and incompatible_native_wheel(str(source)):
+        return {"ok": False, "spec": spec, "error": "wheel_tag_not_pcc_native_compatible"}
 
     metadata_name = "" if Path(spec).expanduser().exists() else spec
     metadata = inspect_artifact(metadata_name, source)

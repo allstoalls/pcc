@@ -120,6 +120,53 @@ def current_platform_tag() -> str:
     raise ValueError("unsupported PCC package platform: " + target)
 
 
+def native_wheel_compatible(python_tag: str, abi_tag: str, platform_tag: str) -> bool:
+    """Match the native ABI, architecture and the wheel's deployment floor."""
+    from pcc.package.schema import PCC_NATIVE_ABI_TAG, PCC_NATIVE_PYTHON_TAG
+
+    if python_tag != PCC_NATIVE_PYTHON_TAG or abi_tag != PCC_NATIVE_ABI_TAG:
+        return False
+    current = current_platform_tag()
+    if platform_tag == current:
+        return True
+    if os.environ.get("PCC_PLATFORM_TAG") or sys.platform != "darwin":
+        return False
+    if not platform_tag or not current.startswith("macosx_") or not platform_tag.startswith("macosx_"):
+        return False
+    # The wheel can require newer system libraries than PCC itself.
+    # Starting at macOS 11, wheel tags use major versions with a zero minor.
+    parts = platform_tag.split("_", 3)
+    target = current.split("_", 3)
+    if len(parts) != 4 or parts[2] != "0" or parts[3] != target[3]:
+        return False
+    major = parts[1]
+    if len(major) != 2 or not major.isascii() or not major.isdigit():
+        return False
+    version = int(major)
+    if version < int(target[1]) or 15 < version < 26:
+        return False
+
+    import platform
+
+    try:
+        release = platform.mac_ver()[0].split(".")[0]
+    except (OSError, ValueError, KeyError):
+        return False
+    return release.isdigit() and version <= int(release)
+
+
+def incompatible_native_wheel(path: str) -> bool:
+    """Recheck explicitly selected PCC wheels, including cache hits."""
+    if not path.lower().endswith(".whl"):
+        return False
+    from pcc.package.schema import PCC_NATIVE_ABI_TAG, wheel_tag_fields
+
+    fields = wheel_tag_fields(path)
+    return fields[2] == PCC_NATIVE_ABI_TAG and not native_wheel_compatible(
+        fields[1], fields[2], fields[3],
+    )
+
+
 def _compatibility_component(value):
     out = []
     for ch in str(value or ""):

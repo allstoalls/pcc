@@ -9,9 +9,9 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
-import sys
 from pathlib import Path
 
+from .environment import native_wheel_compatible
 from .linkage import linkage_report
 from .metadata import current_platform_tag, inspect_artifact, pcc_native_wheel_tag
 
@@ -61,18 +61,13 @@ def _compatible_reason(metadata: dict[str, object]) -> tuple[bool, str]:
     python_tag = metadata.get("python_tag")
     abi_tag = metadata.get("abi_tag")
     platform_tag = metadata.get("platform_tag")
-    current = current_platform_tag()
     if source_kind == "sdist":
         return True, "source_artifact"
     if source_kind != "wheel":
         return False, "unsupported_artifact_kind"
     if python_tag == "py3" and abi_tag == "none" and platform_tag == "any":
         return True, "pure_python_wheel"
-    if (
-        python_tag == f"pcc{sys.version_info.major}"
-        and abi_tag == "pcc_native"
-        and platform_tag == current
-    ):
+    if native_wheel_compatible(python_tag, abi_tag, platform_tag):
         return True, "pcc_native_wheel"
     return False, "wheel_tag_not_pcc_native_compatible"
 

@@ -23,7 +23,7 @@ import zipfile
 
 from pcc.driver.python_target import PYTHON_TARGET_VERSION_INFO
 from pcc.package.metadata import current_platform_tag, pcc_native_wheel_tag
-from pcc.package.schema import pcc_native_extension_suffix
+from pcc.package.schema import pcc_native_extension_suffix, pcc_native_wheel_tag as native_tag
 from pcc.package.wheel_payload import installed_payloads_live
 from scripts import numpy_api_targets as api, numpy_cython_inputs as cython
 from scripts import numpy_build_info as info, numpy_census_parity as parity
@@ -148,9 +148,16 @@ def _products(folder, source, report, runtime):
     return files
 
 
+# This Darwin source plan links Accelerate's macOS 13.3 LAPACK ABI.
+# For macOS 11 and later the wheel tag must use a zero minor version.
+ACCELERATE_WHEEL_TAG = native_tag("macosx_14_0_arm64")
+
+
 def _write_wheel(wheel, sources, products):
     """Write a local PEP 427 archive, recording the exact bytes as they enter it."""
-    tag = pcc_native_wheel_tag()
+    tag = ACCELERATE_WHEEL_TAG if products else pcc_native_wheel_tag()
+    if wheel.name != f"{DIST}-{tag}.whl":
+        raise ValueError("NumPy wheel filename does not match its deployment target")
     record = io.StringIO()
     rows = csv.writer(record)
     hashes = {}
@@ -255,7 +262,7 @@ def install_site(folder):
             raise ValueError("wrong compiler for this NumPy source build")
         driver = [str(binary)]
     with tempfile.TemporaryDirectory(dir=folder, prefix="local-install-") as work:
-        wheel = Path(work) / f"{DIST}-{pcc_native_wheel_tag()}.whl"
+        wheel = Path(work) / f"{DIST}-{ACCELERATE_WHEEL_TAG}.whl"
         payload = _write_wheel(wheel, sources, products)
         receipt = dict(census_sha256=hashlib.sha256(raw).hexdigest(),
                        payload_sha256=payload, wheel_sha256=digest(wheel))

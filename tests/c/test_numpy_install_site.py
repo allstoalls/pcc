@@ -2,11 +2,26 @@
 import json
 from pathlib import Path
 import sys
+import zipfile
 
 import pytest
 
 from scripts import numpy_install_site as install
 from tests.integration.numpy_native_import import _configured_sources
+
+
+def test_accelerate_wheel_filename_and_metadata_require_macos_14(tmp_path, monkeypatch):
+    data = tmp_path / "product"
+    data.write_bytes(b"generated")
+    products = {"numpy/generated.py": (data, install.digest(data))}
+    monkeypatch.setattr(install, "_SOURCE_SHA256", install.inventory_digest({}))
+    wheel = tmp_path / f"{install.DIST}-pcc3-pcc_native-macosx_14_0_arm64.whl"
+    install._write_wheel(wheel, {}, products)
+    with zipfile.ZipFile(wheel) as archive:
+        metadata = archive.read(install.METADATA + "/WHEEL").decode()
+        assert "Tag: pcc3-pcc_native-macosx_14_0_arm64" in metadata.splitlines()
+    with pytest.raises(ValueError, match="deployment target"):
+        install._write_wheel(tmp_path / wheel.name.replace("_14_", "_12_"), {}, products)
 
 
 def test_install_rules_match_the_stock_meson_paths_and_preserve_the_python_payload(tmp_path):

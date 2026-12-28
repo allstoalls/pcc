@@ -27,6 +27,8 @@ from pcc.package.environment import (
     environment_info_json,
     environment_info_text,
     full_target_version,
+    incompatible_native_wheel,
+    native_wheel_compatible,
     package_site_roots,
 )
 from pcc.package.metadata_paths import (
@@ -5663,11 +5665,7 @@ def _native_repo_compatibility(
         return [False, "unsupported_artifact_kind"]
     if python_tag == "py3" and abi_tag == "none" and platform_tag == "any":
         return [True, "pure_python_wheel"]
-    if (
-        python_tag == "pcc3"
-        and abi_tag == "pcc_native"
-        and platform_tag == _native_current_platform_tag()
-    ):
+    if native_wheel_compatible(python_tag, abi_tag, platform_tag):
         return [True, "pcc_native_wheel"]
     return [False, "wheel_tag_not_pcc_native_compatible"]
 
@@ -8931,6 +8929,10 @@ def _native_install_manifest_json(
             + _json_str(spec)
             + "}"
         )
+    if (abi == "pcc-native" and source is not None and os.path.isfile(source)
+            and incompatible_native_wheel(source)):
+        return ('{"error": "wheel_tag_not_pcc_native_compatible", "ok": false, "spec": '
+                + _json_str(spec) + "}")
     if os.path.exists(spec):
         name = _native_package_basename(source if source is not None else spec)
     else:
