@@ -321,6 +321,10 @@ def test_relocated_wheel_file_in_an_executed_program(installation):
         env = dict(os.environ, PCC_LIBRARY_OBJECTS=str(library), PCC_NO_AUTO_PCC1="1",
                    PYTHONPATH=str(Path(__file__).resolve().parents[2]))
         env.pop("PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", None)
+        # The synthetic fixture enables cache lookup in isolation. Here
+        # the ordinary executable driver must select capture and emit together.
+        env.pop("PCC_DIRECT_INDEXED_KERNEL_EMIT", None)
+        env.pop("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", None)
         result = subprocess.run(
             [sys.executable, "-B", "-m", "pcc", "--backend", "self", "--profile-json",
              str(profile), str(main), "-o", str(out)],
