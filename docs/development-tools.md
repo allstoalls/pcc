@@ -147,6 +147,18 @@ uv run python scripts/pcc_optimization_opportunities.py \
     --target-seconds 500 --top 5 --format json
 ```
 
+For a combined run with separate compiler logs, check that the two
+`multi_files` profile counters agree. Use that count to compare cumulative
+worker times. This also joins deferred native backend records to their
+source modules. Missing timing fields stay unknown. Inclusive durations
+overlap. Read wall time and CPU from the stage results separately.
+
+```sh
+uv run python -m scripts.research.compare_bootstrap_workers \
+    "$OUT/stage1.compile-process/target.stderr" "$OUT/stage2.compile-process/target.stderr" \
+    --modules "$COUNT"
+```
+
 Each stage directory contains `profile/stageN.result.json` and normally
 `profile/stageN.json`. Passing the profile directory itself also works.
 Keep the following optional files beside the profile directory.

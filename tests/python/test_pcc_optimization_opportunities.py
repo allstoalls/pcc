@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from scripts import pcc_optimization_opportunities as tool
+from scripts.research import compare_bootstrap_workers as workers
 from tests.python.test_compare_stage1_modules import records
 
 
@@ -459,6 +460,31 @@ def split_records(name="example"):
     back = phase.replace("indexed-native-sections", "indexed-sidecar-backend").replace(
         "frontend_generate_ns=100", "frontend_generate_ns=0").rstrip() + " backend_finalize_ns=500\n"
     return [kernel, capture, front, worker, back]
+
+
+def test_paired_worker_costs_attribute_deferred_emission(tmp_path):
+    first, second = tmp_path / "one", tmp_path / "two"
+    native = "".join(records()).rstrip() + " object_write_ns=1000\n"
+    first.write_text(native)
+    front = native.replace("indexed-native-sections", "indexed-sidecar")
+    emission = records("module_7.direct.pidx")[-1].replace("indexed-native-sections", "indexed-deferred-sidecar")
+    second.write_text(front + emission.rstrip() + " backend_finalize_ns=500 object_write_ns=3000\n"
+                      "pcc indexed deferred decode artifact=module_7.direct.pidx "
+                      "target=aarch64-unknown-linux-gnu clock_ok=1 duration_ns=12500000\n")
+    result = workers.compare(first, second, 1)
+    assert result["matching_ir_counts"] == 1
+    times = result["cumulative_worker_ms"]
+    assert times["object_write_ms"] == dict(stage1=0.001, stage2=0.003, delta=0.002)
+    assert times["decode_ms"] == dict(stage1=None, stage2=12.5, delta=None)
+    assert times["backend_finalize_ms"] == dict(stage1=None, stage2=0.0005, delta=None)
+    with pytest.raises(ValueError, match="partial worker"):
+        workers.compare(first, second, 2)
+    second.write_text(front)
+    with pytest.raises(ValueError, match="missing indexed backend"):
+        workers.compare(first, second, 1)
+    second.write_text(native.replace("example", "another"))
+    with pytest.raises(ValueError, match="module names differ"):
+        workers.compare(first, second, 1)
 
 
 def test_split_host_keeps_both_phases_and_binds_the_receipt(pair, tmp_path):

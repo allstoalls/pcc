@@ -197,18 +197,29 @@ def module_metrics(lines, identity, count):
             "codegen_ms": module["worker"]["codegen_ms"],
             "infer_ms": module["worker"]["infer_ms"],
             "instructions": module["kernel"]["instructions"],
+            "blocks": module["kernel"]["blocks"],
+            "capture_ms": module["capture"]["elapsed_ms"],
             "fallback_records": module["capture"]["fallback_records"],
             "frontend_generate_ms": phase["frontend_generate_ns"] / 1e6,
             "backend_inclusive_ms": backend["backend_call_inclusive_ns"] / 1e6,
             "stackmap_plan_ms": backend["stackmap_plan_ns"] / 1e6,
             "function_emit_inclusive_ms": backend["function_emit_inclusive_ns"] / 1e6,
         }
+        if not deferred:
+            result[name].update(_emission_times(backend))
         if "host_backend" in module:
             result[name].update(backend_route=backend["route"],
                                 backend_finalize_ms=duration(backend, "backend_finalize_ns") / 1e6)
     if deferred:
         join_deferred(lines, result, deferred, identity["target"])
     return result
+
+
+def _emission_times(phase):
+    # Older profiles did not name every component. Absence is not zero.
+    fields = ("prepare_verify", "prepare_layout", "backend_finalize", "object_encode", "object_write")
+    return {field + "_ms": duration(phase, field + "_ns") / 1e6
+            for field in fields if field + "_ns" in phase}
 
 
 def join_deferred(lines, modules, phases, target):
@@ -238,6 +249,7 @@ def join_deferred(lines, modules, phases, target):
         require(row["route"] == "indexed-sidecar" and be["target"] == target
                 and be["clock_ok"] == be["codegen_complete"] == 1,
                 "deferred route, target or clock mismatch")
+        row.update(_emission_times(be))
         row.update(backend_route=be["route"], observed_passes=passes.get(name),
                    decode_ms=decodes[artifact] / 1e6 if decodes else None,
                    backend_inclusive_ms=be["backend_call_inclusive_ns"] / 1e6,
