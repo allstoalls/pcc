@@ -73,11 +73,12 @@ def _raw_words(monkeypatch):
     monkeypatch.setattr(executable, "_NATIVE_PATCH_WORDS", True)
     monkeypatch.setattr(executable, "abi_constant", abi_constant)
     monkeypatch.setattr(executable, "load_ptr", lambda buf, at: 0 if at == 16 else pytest.fail("block"))
+    monkeypatch.setattr(executable, "null", lambda: 0)
     monkeypatch.setattr(executable, "ptr_is_null", lambda p: type(p) is int and p == 0)
     monkeypatch.setattr(executable, "malloc", allocate)
     monkeypatch.setattr(executable, "calloc", lambda count, size: allocate(count * size))
     monkeypatch.setattr(executable, "free", lambda block: raw.pop(id(block)))
-    monkeypatch.setattr(executable, "ptr_to_int", id)
+    monkeypatch.setattr(executable, "ptr_to_int", lambda p: 0 if type(p) is int and p == 0 else id(p))
     monkeypatch.setattr(executable, "int_to_ptr", raw.__getitem__)
     monkeypatch.setattr(executable, "_py_bytes_new", lambda block, size: bytes(block[:size]))
     monkeypatch.setattr(executable, "load_i64", load_word)
@@ -246,3 +247,28 @@ def test_real_merge_and_signed_image_match_for_data_tls_and_chains(monkeypatch, 
     assert any(call[0] == "load64" for call in calls)
     assert any(call[0] == "store64" and call[3] < 0 for call in calls)
     assert any(call[0] == "store64" and call[3] >= 0 for call in calls)
+
+
+@pytest.mark.parametrize("with_counts", (False, True))
+def test_compact_native_symbol_classification_preserves_branch_and_got_counts(monkeypatch, with_counts):
+    _raw_words(monkeypatch)
+    pack = struct.Struct("<IIBBBB").pack
+    rows = b"".join((
+        pack(0, 0, 1, 2, 1, spec.ARM64_RELOC_BRANCH26),
+        pack(4, 0, 1, 2, 1, spec.ARM64_RELOC_BRANCH26),
+        pack(8, 1, 1, 2, 1, spec.ARM64_RELOC_GOT_LOAD_PAGE21),
+        pack(12, 2, 0, 3, 1, spec.ARM64_RELOC_UNSIGNED),
+        pack(20, 3, 1, 2, 0, spec.ARM64_RELOC_BRANCH26),
+    ))
+    names = ["_branch", "_got", "_data", "_local"]
+    symbols = [{"n_sect": 1}, {"n_sect": 2}, {"n_sect": 2}, {"n_sect": 1}]
+    counts = [0, 0, 0] if with_counts else None
+    relocated, code, branches = set(), set(), set()
+    executable._classify_native_rows(
+        rows, names, set(names), relocated, code, branches, symbols, counts,
+    )
+    assert relocated == {"_branch", "_got", "_data"}
+    assert code == {"_branch", "_got"}
+    assert branches == {"_branch"}
+    if with_counts:
+        assert counts == [0, 2, 0]
