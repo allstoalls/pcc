@@ -433,7 +433,9 @@ def test_stage_smoke_compares_output_and_checks_both_images(tmp_path, monkeypatc
     images = []
     monkeypatch.setattr(verify_nolibpython, "check_native_linkage", lambda path: images.append(path) or [])
     compiler, program = tmp_path / "pcc2", tmp_path / "smoke"
-    actual = f"True {2**80 + 42}\n".encode()
+    old = f"True {2**80 + 42}\n".encode()
+    actual = old + b"(True, True, True) (False, True, True)\n"
+    assert bootstrap._check_smoke_result(compiler, program, old, "") == 98
     assert bootstrap._check_smoke_result(compiler, program, b"", "") == 98
     assert bootstrap._check_smoke_result(compiler, program, actual, "unexpected") == 98
     assert bootstrap._check_smoke_result(compiler, program, actual, "") == 0
@@ -525,11 +527,13 @@ def test_self_stage_runs_through_the_python_native_deferred_wrapper(
 ):
     archive = tmp_path / "libpy_runtime_pcc_py.a"
     archive.write_bytes(b"!<arch>\n")
-    options = _options(tmp_path, PCC_RUNTIME_ARCHIVE=str(archive))
+    options = _options(tmp_path, PCC_RUNTIME_ARCHIVE=str(archive),
+                       PCC_STAGE2_LINK_PHASE_TIMING="1")
     options.out_dir.mkdir(parents=True, exist_ok=True)
     captured: list[list[str]] = []
 
     def fake_guarded(target, opts, stage, environment):
+        assert environment["PCC_STAGE2_LINK_PHASE_TIMING"] == "1"
         captured.append(list(target))
         return 127, None
 

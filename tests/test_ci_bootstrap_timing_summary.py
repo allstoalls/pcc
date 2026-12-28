@@ -205,3 +205,26 @@ def test_failed_optional_sidecar_preserves_original_exception_and_guard(tmp_path
             _retain(tmp_path, fresh, guard=path, guard_sha=digest)
     assert raised.value is original and not _out(tmp_path).exists()
     assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+
+
+def test_deferred_phase_receipt_distinguishes_terminated_link(tmp_path):
+    fresh = timing.fresh_stages(tmp_path, _PLATFORM)
+    begin = "pcc coarse phase scope=coordinator phase={} parent={} event=begin clock_ok=1 gc_available=0\n"
+    complete = "pcc coarse phase scope=coordinator phase={} parent={} event=complete clock_ok=1 duration_ns=13 gc_available=0\n"
+    finished = ("deferred_workers", "deferred_result_validate", "deferred_manifest_write")
+    text = "".join(begin.format(phase,"none") + complete.format(phase,"none") for phase in finished)
+    text += begin.format("deferred_link_call","none")
+    text += begin.format("artifact_link","none")
+    text += begin.format("macho_stage_inputs","artifact_link") + complete.format("macho_stage_inputs","artifact_link")
+    text += begin.format("macho_sign","macho_link_image")
+    _stage(tmp_path).write_text(text)
+    _retain(tmp_path, fresh)
+    stage = json.loads(_out(tmp_path).read_text())["stages"]["2"]
+    assert stage["rejected_known_prefix_records"] == 0
+    rows = stage["coarse_observed"]
+    for phase in finished + ("macho_stage_inputs",):
+        assert rows["coordinator."+phase]["valid_completed_records"] == 1
+    for phase in ("deferred_link_call","artifact_link","macho_sign"):
+        row = rows["coordinator."+phase]
+        assert (row["begin_records"], row["valid_completed_records"]) == (1,0)
+    assert stage["ambiguous_or_partial"]

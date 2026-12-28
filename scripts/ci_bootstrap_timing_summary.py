@@ -86,9 +86,11 @@ _COARSE = {
         ("macho_prepare_archives", "macho_prepare_inputs"), ("macho_prepare_merge", "macho_prepare_inputs"),
         ("macho_merge_inputs", "macho_prepare_merge"), ("macho_merge_stackmaps", "macho_prepare_merge"),
         ("macho_merge_final_view", "macho_prepare_merge"), ("macho_link_image", "artifact_link"),
-        ("macho_sign", "artifact_link"), ("macho_verify_signature", "artifact_link"),
+        ("macho_sign", "macho_link_image"), ("macho_verify_signature", "artifact_link"),
         ("macho_write_image", "artifact_link"), ("executable_publish", "artifact_link"),
         ("artifact_cleanup", "none"),
+        ("deferred_workers", "none"), ("deferred_result_validate", "none"),
+        ("deferred_manifest_write", "none"), ("deferred_link_call", "none"),
     )
 }
 _COARSE.update({("backend_finalize", phase): "backend_finalize" for phase in

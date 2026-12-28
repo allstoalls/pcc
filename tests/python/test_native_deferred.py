@@ -203,9 +203,12 @@ def test_darwin_wrapper_waits_for_same_compiler_and_retains_status(
     calls = []
 
     def run(command, **kwargs):
+        assert os.environ["PCC_STAGE2_LINK_PHASE_TIMING"] == "1"
+        assert "env" not in kwargs  # The selected deferred process inherits the switch.
         calls.append((command, kwargs))
         return subprocess.CompletedProcess(command, status if len(calls) == 3 else 0)
 
+    monkeypatch.setenv("PCC_STAGE2_LINK_PHASE_TIMING", "1")
     monkeypatch.setattr(wrapper.sys, "platform", "darwin")
     monkeypatch.setattr(wrapper.os, "execv", lambda *_: pytest.fail("exec discards waited CPU"))
     monkeypatch.setattr(wrapper.subprocess, "run", run)

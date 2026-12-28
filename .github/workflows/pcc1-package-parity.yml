@@ -2256,6 +2256,7 @@ jobs:
         if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.stage1_export.outcome == 'success' && (inputs.full_chain || inputs.pytest_selection != 'not integration') }}
         env:
           PCC_PROFILE_COORDINATOR_MEMORY: "1"
+          PCC_STAGE2_LINK_PHASE_TIMING: "1"
         run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker integration --partition bootstrap --in-place --platform macos-arm64 --bundle build/stage1-native-export --out build/bootstrap-owner
 
       - name: Preserve platform-local bootstrap owner and consumed budget

@@ -10,7 +10,7 @@ import sys
 
 from pcc.frontends.python.pipeline_frontend_workers import shell_quote_arg
 from pcc.frontends.python.deferred_frontend_schedule import run_frontend_pco_commands
-from pcc.backend.owned_link_driver import main as link_main
+from pcc.backend.owned_link_driver import main as link_main, _manifest_timing
 
 
 def _lines(path):
@@ -204,13 +204,21 @@ def _codegen(lines):
                 os.unlink(stale)
         expected_sidecars.append(sidecar)
         pco_commands.append(_command(worker, ["--pcc-self-backend-indexed-emit-worker", sidecar, packed, "PCO"]))
+    # Same opt-in as the owned linker. Bounded begin/complete records survive
+    # a watchdog stop without publishing a fictitious completed duration.
+    timing = _manifest_timing(manifest)
     ordered = [""] * count
     for begin in range(0, count, batch):
         end = min(count, begin + batch)
+        if timing is not None:
+            workers_started = timing.begin("deferred_workers")
         run_frontend_pco_commands(
             commands[begin:end], manifests[begin:end], pco_commands[begin:end],
             expected_sidecars[begin:end], max(0, min(end, oversized) - begin), jobs,
         )
+        if timing is not None:
+            timing.complete("deferred_workers", workers_started)
+            validation_started = timing.begin("deferred_result_validate")
         completed_sidecars = []
         for position in range(begin, end):
             sidecar = _validated_worker_sidecar(
@@ -222,12 +230,21 @@ def _codegen(lines):
         if reclaim:
             for sidecar in completed_sidecars:
                 _reclaim_completed_sidecar(sidecar, sidecar[:-5] + ".pco")
+        if timing is not None:
+            timing.complete("deferred_result_validate", validation_started)
+    if timing is not None:
+        manifest_started = timing.begin("deferred_manifest_write")
     with open(manifest, "w", encoding="utf-8") as stream:
         stream.write("pcc.macho-internal-inputs.v1\n" + str(count) + "\n")
         for packed in ordered:
             _file(packed, "packed native object")
             stream.write("PCO\t" + packed + "\n")
+    if timing is not None:
+        timing.complete("deferred_manifest_write", manifest_started)
+        link_started = timing.begin("deferred_link_call")
     _link(output, manifest, runtime, [])
+    if timing is not None:
+        timing.complete("deferred_link_call", link_started)
 
 
 def run(plan_path):

@@ -258,3 +258,17 @@ def test_large_remainder_filter_uses_one_set_and_keeps_exact_item_order(tmp_path
     assert inventory["selected"] == [item.nodeid for item in remaining]
     assert inventory["transferred"] == OWNED
     assert sorted(path.name for path in tmp_path.iterdir()) == ["inventory-gw0.json"]
+
+
+def test_darwin_bootstrap_link_diagnostics_stay_in_owner_and_retain_raw_stderr():
+    workflow = (gate.ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
+    label = 'PCC_STAGE2_LINK_PHASE_TIMING: "1"'
+    mac = workflow.split("\n  pcc1-package-parity:",1)[1].split("\n  pytest-markers:",1)[0]
+    owner = mac.split("id: bootstrap_owner",1)[1].split("\n      - ",1)[0]
+    assert label in owner and workflow.count(label) == 1
+    assert "--partition bootstrap --in-place --platform macos-arm64" in owner
+    evidence = mac.split("id: qualification_evidence",1)[1].split("\n      - ",1)[0]
+    for stage in (2,3):
+        assert f"build/bootstrap-pytest-self/profile/stage{stage}.process.stderr" in evidence
+        assert f"build/bootstrap-pytest-self/profile/stage{stage}.process.samples.tsv" in evidence
+    assert "if: always()" in evidence

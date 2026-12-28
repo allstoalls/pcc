@@ -316,3 +316,115 @@ def test_bounded_pidx_invalid_inventory_keeps_batch(deferred_plan, monkeypatch):
         native_deferred.run(plan)
     assert len(list(root.glob("*.direct.pidx"))) == 2
     assert not list(root.glob("*.consumed"))
+
+
+@pytest.mark.parametrize("timed", (False, True))
+@pytest.mark.parametrize("fail", ("", "workers", "validation", "link"))
+def test_deferred_phase_boundaries_preserve_owner_and_failures(
+    deferred_plan, monkeypatch, capsys, timed, fail,
+):
+    from pcc.frontends.python import native_deferred, pipeline_frontend_parallel as parallel
+
+    plan, fields = deferred_plan
+    parallel._write_deferred_codegen_plan(plan, safe_jobs=2, **fields)
+    monkeypatch.delenv("PCC_DEFERRED_PIDX_BATCH", raising=False)
+    if timed:
+        monkeypatch.setenv("PCC_STAGE2_LINK_PHASE_TIMING", "1")
+    else:
+        monkeypatch.delenv("PCC_STAGE2_LINK_PHASE_TIMING", raising=False)
+    root = Path(fields["artifact_root"])
+    failure = RuntimeError("original failure")
+    calls = []
+
+    def schedule(commands, manifests, pco_commands, sidecars, oversized, jobs):
+        calls.append("workers")
+        if fail == "workers":
+            raise failure
+        for manifest, side in zip(manifests, sidecars):
+            lines = Path(manifest).read_text().splitlines()
+            index = int(lines[-1])
+            Path(side).write_bytes(b"frozen")
+            Path(side[:-5] + ".pco").write_bytes(b"packed")
+            result_index = index if fail != "validation" else index+100
+            Path(lines[1]).write_text(
+                "OK\t" + str(result_index) + "\t0\t0\t0\t0\t0\tPIDX\t" + side + "\n")
+
+    def link(output, manifest, runtime, extras):
+        calls.append("link")
+        assert Path(manifest).read_text().splitlines()[2:] == [
+            "PCO\t" + str(root / f"module_{i}.direct.pco") for i in range(3)]
+        if fail == "link":
+            raise failure
+
+    monkeypatch.setattr(native_deferred, "run_frontend_pco_commands", schedule)
+    monkeypatch.setattr(native_deferred, "_link", link)
+    if fail:
+        with pytest.raises((RuntimeError, ValueError)) as error:
+            native_deferred.run(plan)
+        if fail == "validation":
+            assert "ownership mismatch" in str(error.value)
+        else:
+            assert error.value is failure
+    else:
+        native_deferred.run(plan)
+    assert calls == (["workers"] if fail in ("workers", "validation") else ["workers", "link"])
+    rows = [dict(part.split("=", 1) for part in line.split() if "=" in part)
+            for line in capsys.readouterr().err.splitlines() if line.startswith("pcc coarse phase")]
+    if not timed:
+        assert not rows
+        return
+    labels = ["deferred_workers", "deferred_result_validate", "deferred_manifest_write", "deferred_link_call"]
+    expected = []
+    for label in labels:
+        expected.append((label, "begin"))
+        if fail and label == ("deferred_" + {"workers":"workers","validation":"result_validate","link":"link_call"}[fail]):
+            break
+        expected.append((label, "complete"))
+    assert [(row["phase"], row["event"]) for row in rows] == expected
+    assert all(row["parent"] == "none" and row["clock_ok"] == "1" for row in rows)
+    assert all(("duration_ns" in row) == (row["event"] == "complete") for row in rows)
+
+
+def test_darwin_deferred_manifest_real_link_is_byte_identical_with_timing(
+    deferred_plan, monkeypatch, capsys,
+):
+    # Cross-emit the actual owned Mach-O image on the host. The target's
+    # execution and memory qualification remain the hosted Darwin gate.
+    from pcc.frontends.python import native_deferred, pipeline_frontend_parallel as parallel, pipeline_targets
+    from pcc.backend.arm64_asm_driver import assemble_file
+    from pcc.backend.native_object import NativeObject, encode_native_object
+
+    plan, fields = deferred_plan
+    Path(fields["runtime_archive"]).write_bytes(b"!<arch>\n")
+    parallel._write_deferred_codegen_plan(plan, safe_jobs=2, **fields)
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda:"arm64-apple-darwin")
+    monkeypatch.delenv("PCC_DEFERRED_PIDX_BATCH", raising=False)
+
+    def schedule(commands, manifests, pco_commands, sidecars, oversized, jobs):
+        for manifest, side in zip(manifests, sidecars):
+            lines = Path(manifest).read_text().splitlines()
+            index = int(lines[-1])
+            label = "_main" if index == 0 else "_helper" + str(index)
+            sections, undefined = assemble_file(
+                ".section __TEXT,__text,regular,pure_instructions\n.globl "+label+
+                "\n.p2align 2\n"+label+":\n movz w0, #42\n ret\n")
+            Path(side).write_bytes(b"frozen")
+            Path(side[:-5] + ".pco").write_bytes(encode_native_object(
+                NativeObject.from_sections(sections,undefined=undefined)))
+            Path(lines[1]).write_text("OK\t"+str(index)+"\t0\t0\t0\t0\t0\tPIDX\t"+side+"\n")
+
+    monkeypatch.setattr(native_deferred, "run_frontend_pco_commands", schedule)
+    monkeypatch.delenv("PCC_STAGE2_LINK_PHASE_TIMING", raising=False)
+    native_deferred.run(plan)
+    image = Path(fields["output_path"]).read_bytes()
+    assert image[:4] == b"\xcf\xfa\xed\xfe"
+    assert "pcc coarse phase" not in capsys.readouterr().err
+    monkeypatch.setenv("PCC_STAGE2_LINK_PHASE_TIMING","1")
+    native_deferred.run(plan)
+    assert Path(fields["output_path"]).read_bytes() == image
+    rows = [dict(part.split("=",1) for part in line.split() if "=" in part)
+            for line in capsys.readouterr().err.splitlines() if line.startswith("pcc coarse phase")]
+    completed = [row["phase"] for row in rows if row["event"]=="complete"]
+    assert completed[:3]==["deferred_workers","deferred_result_validate","deferred_manifest_write"]
+    assert "macho_stage_inputs" in completed
+    assert completed[-2:]==["artifact_link","deferred_link_call"]

@@ -308,6 +308,10 @@ _COORDINATOR_PARENTS = {
     "macho_write_image": "artifact_link",
     "executable_publish": "artifact_link",
     "artifact_cleanup": "none",
+    "deferred_workers": "none",
+    "deferred_result_validate": "none",
+    "deferred_manifest_write": "none",
+    "deferred_link_call": "none",
 }
 
 

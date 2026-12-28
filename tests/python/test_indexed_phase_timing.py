@@ -500,6 +500,8 @@ def test_coordinator_vocabulary_is_fixed_flushed_pairs(monkeypatch):
         "macho_link_image",
         "macho_sign", "macho_verify_signature", "macho_write_image",
         "executable_publish", "artifact_cleanup",
+        "deferred_workers", "deferred_result_validate",
+        "deferred_manifest_write", "deferred_link_call",
     )
     assert tuple(timing_module._COORDINATOR_PARENTS) == labels
     sink = RecordingSink()
@@ -522,7 +524,7 @@ def test_coordinator_vocabulary_is_fixed_flushed_pairs(monkeypatch):
                                "macho_merge_inputs", "macho_merge_stackmaps",
                                "macho_merge_final_view") else
                            "macho_link_image" if label == "macho_sign" else
-                           "artifact_link" if 3 <= index // 2 < len(labels) - 1 else "none")
+                           "artifact_link" if 3 <= index // 2 < labels.index("artifact_cleanup") else "none")
         assert row["parent"] == expected_parent
         assert row["event"] == ("begin" if index % 2 == 0 else "complete")
         assert row["clock_ok"] == "1" and "module" not in row
