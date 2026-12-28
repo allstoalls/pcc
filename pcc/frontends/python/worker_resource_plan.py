@@ -33,6 +33,32 @@ class WorkerMemoryError(ValueError):
     pass
 
 
+def tree_recovery_bounds(raw: str):
+    """Validate the sampler's retry schedule and original monotonic deadline.
+
+    A retry can wait for a new sample. It cannot change the maximum sample
+    age or authorize a worker launch against a rejected observation.
+    """
+    try:
+        fields = raw.split("\t")
+        if len(fields) != 4 or fields[0] != "pcc.worker-tree-recovery.v1":
+            raise ValueError("invalid recovery envelope")
+        timeouts = []
+        for value in fields[1].split(","):
+            seconds = float(value)
+            if not 0.0 < seconds < float("inf"):
+                raise ValueError("invalid retry schedule")
+            timeouts.append(seconds)
+        allowance, deadline = float(fields[2]), float(fields[3])
+        if not (0.0 < allowance < float("inf") and 0.0 < deadline < float("inf")):
+            raise ValueError("invalid recovery bounds")
+        if allowance != sum(timeouts):
+            raise ValueError("recovery allowance differs from retry schedule")
+        return allowance, deadline
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise WorkerMemoryError("invalid worker tree recovery policy") from exc
+
+
 def acquire_shared_pool_slot(tree_path: str, tree_budget: int):
     """Coordinate independent pools inside one explicitly selected guard.
 
@@ -48,15 +74,9 @@ def acquire_shared_pool_slot(tree_path: str, tree_budget: int):
     raw_budget = os.environ.get("PCC_WORKER_TREE_BUDGET_BYTES", "")
     raw_recovery = os.environ.get(TREE_RECOVERY_ENV, "")
     try:
-        fields = raw_recovery.split("\t")
-        if (len(fields) != 4 or fields[0] != "pcc.worker-tree-recovery.v1"
-                or int(raw_budget) != tree_budget):
+        if int(raw_budget) != tree_budget:
             raise ValueError("shared pool guard identity differs")
-        # This is only the already selected absolute deadline. The ordinary
-        # host/native resource loop continues to own recovery semantics.
-        deadline = float(fields[3])
-        if not 0.0 < deadline < float("inf"):
-            raise ValueError("invalid shared pool guard deadline")
+        _, deadline = tree_recovery_bounds(raw_recovery)
     except (TypeError, ValueError, OverflowError) as exc:
         raise WorkerMemoryError("invalid shared pool guard budget/deadline") from exc
     if time.monotonic() >= deadline:

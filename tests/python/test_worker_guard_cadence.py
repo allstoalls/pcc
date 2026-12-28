@@ -1,10 +1,13 @@
 """Pure publication/lifecycle model; no compiler or real process is launched."""
 
 import ast
+import inspect
 import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -107,6 +110,7 @@ def test_macos_compiler_guards_keep_the_bootstrap_publication_cadence():
             assert_commands(workflow.replace(root_joins[0], broken, 1))
 
 
+@pytest.mark.parametrize("implementation", ["cpython", "pcc"])
 @pytest.mark.parametrize("interval,frozen,fails,recovery", [
     pytest.param(1.0, False, True, False, id="legacy-cadence-exhausts-continuous-outage"),
     pytest.param(0.25, False, False, False, id="bootstrap-cadence-recovers-after-retirement"),
@@ -115,7 +119,7 @@ def test_macos_compiler_guards_keep_the_bootstrap_publication_cadence():
     pytest.param(1.0, True, True, True, id="configured-recovery-still-expires"),
 ])
 def test_publication_between_poll_and_retirement_preserves_admission_barrier(
-    tmp_path, monkeypatch, interval, frozen, fails, recovery,
+    tmp_path, monkeypatch, interval, frozen, fails, recovery, implementation,
 ):
     # A synchronized sample can be published while the coordinator is polling
     # a child, before it observes/reaps that child's exit. Retirement advances
@@ -241,10 +245,12 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
     publish_tree()
     failure = None
     try:
-        pool.run_resource_worker_processes(
-            ["never-executed-0", "never-executed-1"], tasks, 1, budget,
-            observations=observations,
-        )
+        with monkeypatch.context() as runtime:
+            runtime.setattr(sys.implementation, "name", implementation)
+            pool.run_resource_worker_processes(
+                ["never-executed-0", "never-executed-1"], tasks, 1, budget,
+                observations=observations,
+            )
     except policy.WorkerMemoryError as error:
         failure = str(error)
     assert not live and not stopped
@@ -280,3 +286,40 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
             recovered_at, detail = next((at, detail) for at, detail, active in reads
                                         if active == successor and detail["reason"] == "accepted")
             assert starts[1][1] <= detail["sampled_at"] <= recovered_at < rejected_at + 4.0
+
+
+def test_tree_recovery_envelope_in_compiled_worker(
+    tmp_path, python_program_compiler, pcc_runtime_archive,
+):
+    # Exercise the actual decoder in a tiny emitted program. The compiler
+    # implementation itself is not an importable application dependency.
+    source = tmp_path / "recovery.py"
+    source.write_text(
+        inspect.getsource(policy.WorkerMemoryError) + "\n"
+        + inspect.getsource(policy.tree_recovery_bounds) + r"""
+
+def main():
+    allowance, deadline = tree_recovery_bounds("pcc.worker-tree-recovery.v1\t1.0,3.0\t4.0\t866835.803026375")
+    assert allowance == 4.0 and deadline == 866835.803026375
+    assert tree_recovery_bounds("pcc.worker-tree-recovery.v1\t0.5,1.25\t1.75\t103.0") == (1.75, 103.0)
+    count = 0
+    for policy in ("bad", "pcc.worker-tree-recovery.v1\t1,3\t5\t120",
+                   "pcc.worker-tree-recovery.v1\t1,3\t4\tnan",
+                   "pcc.worker-tree-recovery.v1\t0,4\t4\t120"):
+        try:
+            tree_recovery_bounds(policy)
+        except WorkerMemoryError:
+            count += 1
+    assert count == 4
+    print("recovery-ok")
+
+main()
+""", encoding="utf-8",
+    )
+    binary = tmp_path / ("recovery.exe" if os.name == "nt" else "recovery")
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    run = subprocess.run([str(binary)], timeout=10, capture_output=True, text=True,
+                         env=dict(os.environ, PATH="", PCC_HOST_PYTHON="/nonexistent"))
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == "recovery-ok\n"

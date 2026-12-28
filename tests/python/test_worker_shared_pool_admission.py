@@ -169,7 +169,7 @@ def test_shared_lease_keeps_guard_identity_and_original_deadline(tmp_path, monke
     next_owner.close()
 
 
-@pytest.mark.parametrize("fault", ["budget", "deadline", "schema", "expired"])
+@pytest.mark.parametrize("fault", ["budget", "deadline", "schema", "schedule", "expired"])
 def test_bound_shared_lease_does_not_accept_mismatched_guard(tmp_path, monkeypatch, fault):
     import time
 
@@ -180,6 +180,9 @@ def test_bound_shared_lease_does_not_accept_mismatched_guard(tmp_path, monkeypat
         monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(CAP + 1))
     elif fault == "deadline":
         monkeypatch.setenv(policy.TREE_RECOVERY_ENV, "pcc.worker-tree-recovery.v1\t0.5\t0.5\tnan")
+    elif fault == "schedule":
+        monkeypatch.setenv(policy.TREE_RECOVERY_ENV,
+                           "pcc.worker-tree-recovery.v1\t0.5,1.0\t2.0\t" + str(deadline))
     elif fault == "schema":
         monkeypatch.setenv(policy.TREE_RECOVERY_ENV, "not-the-guard\t0.5\t0.5\t" + str(deadline))
     else:

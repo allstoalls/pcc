@@ -330,7 +330,7 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
     from pcc.frontends.python.pipeline_frontend_workers import _coordinator_rss_bytes
     from pcc.frontends.python.worker_resource_plan import (
         RESOURCE_REPORT_ENV, RESOURCE_TOKEN_ENV, STATE_MAX_AGE_SECONDS,
-        TREE_ADMISSION_STATE_ENV, TREE_STATE_ENV, WorkerMemoryError,
+        TREE_ADMISSION_STATE_ENV, TREE_RECOVERY_ENV, TREE_STATE_ENV, WorkerMemoryError,
         acquire_shared_pool_slot, available_worker_bytes, choose_task, completed_task_observation,
         estimated_task_bytes, minimum_task_bytes, peak_reservation, read_tree_state,
         read_worker_resource, ready_resource_cohort, require_task_fits,
@@ -386,26 +386,29 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
     elif (tree_path and diagnostics is None and 1 < width and tree_budget <= 8 * 1024 ** 3
           and execution_runtime.implementation.name == "pcc" and execution_runtime.platform == "darwin"):
         indexed_cover = CompletedDeferredPriorCover.create(tasks, specs, observations, execution_runtime.executable)
-    # Host recovery and native admission retain their separate ownership.
-    # Snapshot freshness and the observation schema are shared and unchanged.
-    import sys as execution_runtime
-    if execution_runtime.implementation.name == "cpython":
-        if tree_path:
-            from pcc.frontends.python.worker_resource_plan import TREE_RECOVERY_ENV
-
-            raw_recovery = os.environ.get(TREE_RECOVERY_ENV)
-            if raw_recovery is not None:
+    # Both drivers run under the same sampler. An outage is bounded by its
+    # actual retry schedule and original deadline, even across retirements.
+    if tree_path:
+        raw_recovery = os.environ.get(TREE_RECOVERY_ENV)
+        if raw_recovery is not None:
+            configured_recovery = True
+            import sys as execution_runtime
+            if execution_runtime.implementation.name == "cpython":
                 from pcc.frontends.python.worker_resource_host_recovery import (
                     read_tree_recovery,
                 )
+
                 recovery_allowance, guard_deadline = read_tree_recovery(raw_recovery)
-                configured_recovery = True
                 if tree_budget <= 1024 ** 3 and diagnostics is None:
                     from pcc.frontends.python.worker_resource_host_cover import CompletedSmallHostCodegenCover
 
                     host_completed_cover = CompletedSmallHostCodegenCover.create(
                         tasks, observations, width, tree_budget, permit_opaque=True,
                     )
+            else:
+                from pcc.frontends.python.worker_resource_plan import tree_recovery_bounds
+
+                recovery_allowance, guard_deadline = tree_recovery_bounds(raw_recovery)
     owner_pid = os.getpid()
     pending, bands = resource_task_order(
         tasks, guarded_calibration=bool(tree_path),
