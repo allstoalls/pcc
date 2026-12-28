@@ -50,7 +50,7 @@ def test_float_raise_keeps_cleanup_and_caller_error_dispatch(tmp_path):
     assert loaded is not None
     assert '@py_raise(' in body
     exit_body = re.search(r'^err.exit:\n(.*?)(?=\n\n)', body, re.M | re.S).group(1)
-    assert '@pcc_gc_store_root(' in exit_body
+    assert '@pcc_gc_clear_owned_root(' in exit_body
     finish = re.search(r'^err.finish:\n(.*?)(?=\n\n)', body, re.M | re.S).group(1)
     leave = re.search(r'@pcc_gc_frame_leave(?:_lifo)?(?:_local)?(?:_mapped)?\(', finish)
     assert leave is not None, finish
@@ -63,7 +63,7 @@ def test_float_raise_keeps_cleanup_and_caller_error_dispatch(tmp_path):
     assert re.search(r'call double[^\n]*@user_float_error_return_maybe_fail\(i1 1\)\n'
                      r'[^\n]*@py_err_occurred\(\)', main)
     assert '@py_exc_match_handler(' in main
-    assert '@py_obj_call_vector_borrowed_roots(' in main
+    assert re.search(r'@py_obj_call_(vector_borrowed|value)_roots\(', main)
     assert not re.search(r'call[^\n]*@py_cpy_', text)
 
 

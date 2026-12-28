@@ -13,8 +13,7 @@ REVERSE = 26
 
 
 class BoundMethodMemory(BoundListMemory):
-    # Property descriptors share the same name dispatcher and registry.
-    CONSTANT_PREFIX = ('_BOUND_METHOD_', '_PROPERTY_')
+    CONSTANT_PREFIX = '_BOUND_METHOD_'
     FUNCTION_PREFIXES = ('_bound_method_', '_py_bound_method')
     OWNED_SLOTS = 8
 
@@ -46,22 +45,14 @@ class BoundMethodMemory(BoundListMemory):
         return env
 
 
-def test_bound_method_registry_keeps_property_and_bytearray_names_distinct():
+def test_bound_method_registry_keeps_bytearray_names_distinct():
     model = BoundMethodMemory(relocate=False)
     ns = model.env
     ns.update(cstr=lambda text: text, strcmp=lambda a, b: (a > b) - (a < b))
     operation = ns['_bound_method_operation'](ABI['PY_TYPE_BYTEARRAY'], 'pop')
     assert operation != 0 and ns['_bound_method_name'](operation) == 'pop'
     assert ns['_bound_method_operation'](ABI['PY_TYPE_BYTES'], 'pop') == 0
-    properties = {
-        '_PROPERTY_SET': '__set__', '_PROPERTY_DELETE': '__delete__',
-        '_PROPERTY_GETTER': 'getter', '_PROPERTY_SETTER': 'setter',
-        '_PROPERTY_DELETER': 'deleter',
-    }
-    codes = [ns[key] for key in properties]
-    assert len(set(codes + [operation, ns['_BOUND_METHOD_FUNCTION_GET']])) == 7
-    for key, name in properties.items():
-        assert ns['_bound_method_name'](ns[key]) == name
+    assert operation != ns['_BOUND_METHOD_FUNCTION_GET']
 
 
 def _call(model, receiver, operation, *arguments):

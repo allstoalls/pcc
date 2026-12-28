@@ -186,7 +186,8 @@ def test_private_cursor_retype_fallback_keeps_exact_sequence_position():
         'global_addr': lambda name: name, 'load_i32': lambda _addr, _off: 1,
         '_iter_new': create, 'pcc_gc_store_root_take': transfer,
         '_require_result': lambda *_args: pytest.fail('unexpected failure'),
-        'cstr': lambda value: value,
+        'cstr': lambda value: value, 'pcc_list_item_alone': lambda _value, _at: None,
+        'load_ptr': lambda addr, offset: memory[(addr, offset)],
     }
     exec(code, ns)
     assert ns['py_obj_private_for_next'](owner, cursor) == item

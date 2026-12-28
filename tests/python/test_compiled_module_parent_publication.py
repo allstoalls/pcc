@@ -76,7 +76,8 @@ class _Memory:
             "store_i8": self.setbyte, "load_i32": self.read,
             "store_i32": self.write, "load_ptr": self.read,
             "store_ptr": self.write,
-            "load_i64": self.read, "store_i64": self.write,
+            "load_i64": self.word, "store_i64": self.write,
+            "logical_shift_right_i64": lambda value, by: (value & ((1 << 64) - 1)) >> by,
             "atomic_load_i64": lambda obj, offset, mode: (
                 self.globals.get(obj, 0) if isinstance(obj, str) else self.read(obj, offset)),
             "atomic_store_i64": lambda obj, offset, value, mode: self.write(obj, offset, value),
@@ -185,6 +186,14 @@ class _Memory:
         if obj.kind != "raw" and base + offset == 12:
             return 64 if obj.pin else 0
         return obj.fields.get(base + offset, 0 if offset == 16 else None)
+
+    def word(self, value, offset):
+        obj, base = self.pointer(value)
+        at = base + offset
+        if obj.kind == "raw" and at not in obj.fields and at + 8 <= len(obj.bytes):
+            # The last eight bytes of a name.
+            return int.from_bytes(obj.bytes[at:at + 8], "little", signed=True)
+        return self.read(value, offset)
 
     def write(self, value, offset, item):
         obj, base = self.pointer(value)

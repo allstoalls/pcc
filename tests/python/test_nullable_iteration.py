@@ -24,9 +24,16 @@ def test_consuming_exhaustion_uses_nullable_next(statement):
         assert '@py_obj_private_for_begin(' in body
         assert '@py_obj_private_for_next(' in body
         assert '@py_obj_next(' not in body
+    elif statement.startswith('first, second ='):
+        # Unpacking fills its roots in the runtime, which ends the same way.
+        # No StopIteration is made, so there is none to match here.
+        assert '@py_unpack_any_into_roots(' in body
+        assert '@py_obj_next(' not in body
+        assert '@py_exc_matches(' not in body
     else:
         assert '@py_obj_iter_next(' in body
-    assert '@py_exc_matches(' in body
+    if not statement.startswith('first, second ='):
+        assert '@py_exc_matches(' in body
     assert 'strict.nolib.stub' not in body
 
 

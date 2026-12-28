@@ -56,7 +56,8 @@ def test_typed_pop_publishes_each_nested_bound_before_cleanup(bound, count):
     if count == 2:
         assert input_slot(calls[-1][3]) == results[0]  # Inner pop supplied the outer index.
         receiver = input_slot(calls[-1][2])
-        assert "@pcc_gc_root_copy_local(ptr " + receiver + "," in body[:calls[0].start()]
+        # The inner call cannot rebind the local, whose own slot keeps the receiver.
+        assert receiver.startswith("%changed.addr")
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", body)
 
 

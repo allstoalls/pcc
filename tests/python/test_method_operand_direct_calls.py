@@ -185,7 +185,7 @@ def test_method_operand_calls_the_method_and_publishes_at_return(tmp_path: Path)
     call = re.search(r"(%[\w.]+) = call [^\n]*@user_method_operands_Vec_dot\("
                      r"ptr %checked\.receiver[^\n]*\n\s*([^\n]+)", body)
     assert call is not None
-    stored = re.match(r"store ptr " + re.escape(call.group(1)) + r", ptr (%augassign\.input\.left\.operand\.[\w.]+)$",
+    stored = re.match(r"store ptr " + re.escape(call.group(1)) + r", ptr (%accumulator\.input\.left\.operand\.[\w.]+)$",
                       call.group(2))
     assert stored is not None
     loaded = re.findall(r"(%[\w.]+) = load ptr, ptr " + re.escape(stored.group(1)) + r"\n", body)

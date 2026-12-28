@@ -73,8 +73,8 @@ def test_the_theorems_say_how_many_characters_begin():
     ("return 8 - (total >> 56)", "return 8 - (total >> 48)"),
     ("return 8 - (total >> 56)", "return 7 - (total >> 56)"),
     # The test looks at another bit, or in three of the words.
-    ("(first | second | third | fourth) & -9187201950435737472", "(first | second | third | fourth) & 4629771061636907072"),
-    ("(first | second | third | fourth) & -9187201950435737472", "(first | second | third) & -9187201950435737472"),
+    ("(first | second | third | fourth) & -9187201950435737472) == 0", "(first | second | third | fourth) & 4629771061636907072) == 0"),
+    ("(first | second | third | fourth) & -9187201950435737472) == 0", "(first | second | third) & -9187201950435737472) == 0"),
     ("            count = count + 32\n", "            count = count + 24\n"),
     # The bytes after the last word.
     ("if (load_i8(data, at) & 0xC0) != 0x80:\n            count", "if (load_i8(data, at) & 0xC0) != 0xC0:\n            count"),

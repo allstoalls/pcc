@@ -52,6 +52,7 @@ class BoundListMemory(BitwiseMemory):
 
     def environment(self):
         env = super().environment()
+        env['_cstr_append'] = env['_bound_method_decimal'] = lambda buffer, at, text: at
         def tuple_new(count):
             self.park()
             value = self.new(ABI['PY_TYPE_TUPLE'], None, 'captures', pending=True)

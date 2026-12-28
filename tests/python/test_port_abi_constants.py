@@ -688,10 +688,17 @@ def test_generated_type_tags_are_not_used_as_offsets_or_private_enum_values():
             elif node.func.id in {"ptr_add", "ptr_sub"} and len(node.args) >= 2:
                 offset_args = [node.args[1]]
             for offset in offset_args:
+                # ``tag - PY_TYPE_BOOL`` is a row of a table that begins with
+                # that type, not the tag as an offset.
+                first_rows = {
+                    child.right for child in ast.walk(offset)
+                    if isinstance(child, ast.BinOp) and isinstance(child.op, ast.Sub)
+                    and isinstance(child.right, ast.Name)
+                }
                 names = {
                     child.id
                     for child in ast.walk(offset)
-                    if isinstance(child, ast.Name)
+                    if isinstance(child, ast.Name) and child not in first_rows
                 }
                 bad = sorted(name for name in names if name.startswith("PY_TYPE_"))
                 if bad:
