@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shlex
 import shutil
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,10 +41,12 @@ def _fixture(tmp_path, monkeypatch):
     private_template = build.parents[2] / parity.private.PRIVATE_TEMPLATE
     _write(private_template, b"#mesondefine HAVE_PROBE\n")
 
-    def private_evidence(directory, folder, includes, driver, cpu):
-        assert directory == build
+    def private_evidence(directory, folder, includes, driver, cpu, *, profile=None):
+        expected = profile.source / "build/pcc-package/meson-build" if profile else build
+        assert directory == expected
         parity.private.check_output(folder, b"#define HAVE_PROBE 1\n")
-        return dict(inputs=parity.digest(private_template), products_sha256="a" * 64,
+        return dict(inputs=parity.digest(directory.parents[2] / parity.private.PRIVATE_TEMPLATE),
+                    products_sha256="a" * 64,
                     values_sha256="b" * 64, header_sha256=parity.digest(folder / "generated" / parity.private.OUTPUT),
                     compiler_sha256=cpu["compiler_sha256"])
 
@@ -188,6 +191,36 @@ def _fixture(tmp_path, monkeypatch):
         )
         _write(directory / "census.json", json.dumps(record).encode())
     return build, archive, reference, host, native
+
+
+def test_source_probes_use_verified_producer_inputs_separate_from_meson(tmp_path, monkeypatch):
+    from scripts import numpy_darwin_source as darwin
+
+    args = _fixture(tmp_path, monkeypatch)
+    build, _, _, host, native = args
+    source = tmp_path.resolve() / "pristine" / build.parents[2].name
+    for name in (*parity.abi.config.INPUTS, parity.private.PRIVATE_TEMPLATE):
+        _write(source / name, (build.parents[2] / name).read_bytes())
+    record = {"source": str(source)}
+    profile = SimpleNamespace(source=source, plan=parity.plans.configured_plan(build),
+                              options={"disable-threading": False}, evidence=lambda: record)
+    monkeypatch.setattr(darwin, "configure", lambda root, api: profile)
+    monkeypatch.setattr(darwin, "compare_units", lambda profile, path, root, units: units)
+    for folder in (host, native):
+        path = folder / "census.json"
+        report = json.loads(path.read_bytes())
+        report["source_configuration"] = record
+        path.write_text(json.dumps(report))
+    assert parity.compare(*args)["objects"] == 1
+    assert not (source / "build").exists()
+
+    profile.options["disable-threading"] = True
+    with pytest.raises(ValueError, match="disable-threading"):
+        parity.compare(*args)
+    profile.options["disable-threading"] = False
+    _write(source / parity.private.PRIVATE_TEMPLATE, b"changed producer template")
+    with pytest.raises(ValueError, match="private configuration evidence"):
+        parity.compare(*args)
 
 
 def test_comparison_uses_the_configured_compile_and_link_sets(tmp_path, monkeypatch):

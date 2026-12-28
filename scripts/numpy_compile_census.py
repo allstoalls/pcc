@@ -59,6 +59,7 @@ CPU_HEADER = "npy_cpu_dispatch_config.h"
 DROPPED_DEFINE = re.compile(r"-D(NPY_HAVE_|_LIBCPP|TOOLCHAIN)")
 IMPLICIT = "warning: implicit declaration of function "
 UNIT_TIMEOUT = 240
+SOURCE_BUILD_DIR = Path("build/pcc-package/meson-build")
 
 
 def copy_generated(build, destination, *, replay_cython=False, templates=(), regenerated=()):
@@ -516,7 +517,7 @@ def main(argv=None):
         if out.is_relative_to(source):
             parser.error("place source build output outside the NumPy tree")
         # A relative layout for generated inputs, never created in the source tree.
-        build = source / "build/pcc-package/meson-build"
+        build = source / SOURCE_BUILD_DIR
         if options.cython_limited_api is None:
             options.cython_limited_api = "0x030e0000"
     else:

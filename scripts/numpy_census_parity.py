@@ -261,6 +261,8 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256, plan):
     expected = census.read_units(build, directory)
     _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
     source_root = build.parents[2]
+    probe_build = build
+    profile = None
     if "source_configuration" in report:
         from scripts import numpy_darwin_source as darwin
 
@@ -270,6 +272,9 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256, plan):
         _require(profile.evidence() == record and profile.plan.links == plan.links,
                  "unverified NumPy source configuration")
         expected = darwin.compare_units(profile, directory, build.parents[2], expected)
+        # Meson supplies the reference inventory. Replay the producer's
+        # probes with its verified source paths and configuration options.
+        probe_build = source_root / census.SOURCE_BUILD_DIR
     plans.check_sources(plan, source_root, directory, expected)
     api.check_consumers(source_root, directory, expected)
     headers = _dispatch(folder, source_root, expected, report, runtime_sha256, artifacts)
@@ -306,13 +311,15 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256, plan):
     probe = folder / "public-config"
     for name, obj, _ in abi.PROBES:
         _object_command(probe / obj, probe / name, report["compiler"], capi, runtime, [], [])
-    public = abi.evidence(build, folder, report["cpu_renderer"])
+    public = abi.evidence(probe_build, folder, report["cpu_renderer"], profile=profile)
     _require(public == report.get("public_abi"), "NumPy public ABI evidence differs")
     _verified(probe / "abi.o", public["object_sha256"], artifacts)
     _verified(probe / "consumer.o", public["consumer_object_sha256"], artifacts)
     _verified(directory / abi.OUTPUT, public["header_sha256"], artifacts)
-    configuration = private.evidence(build, folder, [capi, runtime], info._driver(folder, report),
-                                     report["cpu_renderer"])
+    configuration = private.evidence(
+        probe_build, folder, [capi, runtime], info._driver(folder, report),
+        report["cpu_renderer"], profile=profile,
+    )
     _require(configuration == report.get("private_abi"), "NumPy private configuration evidence differs")
     _verified(directory / private.OUTPUT, configuration["header_sha256"], artifacts)
     return objects, headers
