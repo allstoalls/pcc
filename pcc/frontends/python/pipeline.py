@@ -3168,20 +3168,22 @@ def _python_frontend_jobs_for_sources(src_paths) -> int:
         return jobs
     if state or os.environ.get(_pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, ""):
         return 1
-    # An ordinary installed command has no external monitor. A pure
-    # Python source package can use the existing source worker limits.
-    # Keep the mixed extension graph serialized without live admission.
-    width = _pipeline_frontend_workers.unguarded_source_package_jobs(jobs)
-    if width <= 1:
-        return 1
+    # No live monitor. Admit only completed installs, with the most
+    # conservative reservation needed by any package in this graph.
     checked = set()
+    native_wheel = False
     for path in src_paths:
         root = _package_site_package_root_for_src(str(path))
         if root is not None and root not in checked:
-            if not _pipeline_packages.installed_python_source_only(root):
+            kind = _pipeline_packages.installed_source_kind(root)
+            if not kind:
                 return 1
+            if kind == "wheel":
+                native_wheel = True
             checked.add(root)
-    return width if checked else 1
+    if not checked:
+        return 1
+    return _pipeline_frontend_workers.unguarded_source_package_jobs(jobs, native_wheel)
 
 
 def _python_frontend_worker_timing_enabled() -> bool:

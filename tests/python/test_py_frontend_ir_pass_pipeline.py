@@ -187,6 +187,52 @@ def test_installed_source_parallelism_requires_memory_and_only_pure_packages(mon
     assert jobs(paths) == 3
 
 
+def test_installed_wheel_workers_budget_the_largest_class_and_reject_uncertainty(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_frontend_workers as workers
+
+    for key in ("PCC_WORKER_TREE_BUDGET_BYTES", "PCC_WORKER_TREE_STATE_PATH",
+                "PCC_WORKER_RESOURCE_REPORT", "PCC_PY_FRONTEND_JOBS", "PCC_OUTER_PARALLELISM"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(pipeline, "_package_site_package_root_for_src", os.path.dirname)
+    source = tmp_path / "source"
+    wheel = tmp_path / "wheel"
+    source.mkdir()
+    wheel.mkdir()
+    build = dict(ok=True, actions=[], build_ownership="not-required")
+    common = dict(manifest_schema="pcc.package-manifest.v1", abi_mode="pcc-native",
+                  install_success=True, no_libpython_runtime=True, links_libpython=False,
+                  uses_cpython_extension_abi=False)
+    pure = dict(common, linkage_native_package_claim=False, build_report=dict(build, reason="no_native_sources"))
+    (source / "pcc-package.json").write_text(json.dumps(pure))
+    record = wheel / "pcc-package.json"
+    receipt = dict(common, ok=True, wheel_layout="site", installed_path=str(wheel),
+                   linkage_native_package_claim=True, build_report=dict(build, reason="not_source_tree"),
+                   link_libpython_edges=[], cpython_extension_abi_paths=[],
+                   wheel_tags=dict(python_tag="pcc3", abi_tag="pcc_native"),
+                   wheel_files=["module.py"] * 5600)
+    record.write_text(json.dumps(receipt))
+    assert record.stat().st_size > 65536
+    jobs = pipeline._python_frontend_jobs_for_sources
+    paths = [str(wheel / "sub.py"), str(source / "sub.py")] * 3
+    for gib, expected in ((0, 1), (12, 1), (13, 2), (18, 2), (19, 3), (25, 4)):
+        monkeypatch.setattr(workers, "free_memory_bytes", lambda: gib * 1024**3)
+        assert jobs(paths) == expected
+        assert jobs(list(reversed(paths))) == expected
+    for change in (dict(linkage_native_package_claim=False), dict(install_success=False),
+                   dict(uses_cpython_extension_abi=True), dict(links_libpython=True),
+                   dict(link_libpython_edges=["other"]), dict(installed_path=str(source)),
+                   dict(wheel_tags={"abi_tag": "cp315"}), dict(wheel_layout="source"),
+                   dict(build_report=dict(build, reason="not_source_tree", actions=["link"]))):
+        record.write_text(json.dumps(dict(receipt, **change)))
+        assert jobs(paths) == 1
+    record.write_text(json.dumps(receipt))
+    (source / "pcc-package.json").unlink()
+    assert jobs(paths) == 1
+    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "3")
+    assert jobs(paths) == 3
+
+
 def test_python_frontend_jobs_env_can_force_serial(monkeypatch):
     monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "0")
     monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)

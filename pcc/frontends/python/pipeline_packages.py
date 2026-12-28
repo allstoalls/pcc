@@ -8,7 +8,12 @@ from typing import Optional
 
 from pcc.package.environment import package_environment_fingerprint as environment_fingerprint
 from pcc.package.environment import package_site_roots as environment_site_roots
-from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES, PACKAGE_MANIFEST_SCHEMA
+from pcc.package.schema import (
+    NATIVE_EXTENSION_SUFFIXES,
+    PACKAGE_MANIFEST_SCHEMA,
+    PCC_NATIVE_ABI_TAG,
+    PCC_NATIVE_PYTHON_TAG,
+)
 from pcc.driver.paths import directory_entry_names, resolve_module_src
 from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python.module_inputs import note_native_extension
@@ -196,38 +201,55 @@ def package_site_package_root_for_src(src_path: str) -> Optional[str]:
     return None
 
 
-def installed_python_source_only(root: str) -> bool:
-    """Use the installer's source and linkage results only to size a pool.
+# Source receipts have no per-file wheel inventory. Bound even a wheel read:
+# unknown or oversized evidence keeps the ordinary one-worker policy.
+_SOURCE_RECEIPT_LIMIT = 65536
+_WHEEL_RECEIPT_LIMIT = 2 * 1024 * 1024
 
-    The general native_package_claim flag is false even on a successful
-    extension install. The linkage result records whether any native
-    artifact was found. Missing or uncertain evidence keeps a single worker.
+
+def installed_source_kind(root: str) -> str:
+    """Classify the remaining Python work, never authorize a package or link.
+
+    A selected native wheel has already built its extensions. A source tree
+    with outstanding or mixed native work does not have that guarantee.
     """
     try:
         with open(os.path.join(root, "pcc-package.json"), encoding="utf-8") as stream:
-            text = stream.read(65537)
-        if len(text) > 65536:
-            return False
+            text = stream.read(_WHEEL_RECEIPT_LIMIT + 1)
+        if len(text) > _WHEEL_RECEIPT_LIMIT:
+            return ""
         receipt = json.loads(text)
     except (OSError, ValueError, RecursionError):
-        return False
+        return ""
     if not isinstance(receipt, dict):
-        return False
+        return ""
     build = receipt.get("build_report")
-    return (
+    if not (
         receipt.get("manifest_schema") == PACKAGE_MANIFEST_SCHEMA
         and receipt.get("abi_mode") == "pcc-native"
         and receipt.get("install_success") is True
         and receipt.get("links_libpython") is False
         and receipt.get("uses_cpython_extension_abi") is False
         and receipt.get("no_libpython_runtime") is True
-        and receipt.get("linkage_native_package_claim") is False
         and isinstance(build, dict)
         and build.get("ok") is True
         and build.get("actions") == []
         and build.get("build_ownership") == "not-required"
-        and build.get("reason") in ("no_native_sources", "declarative_python_source")
-    )
+    ):
+        return ""
+    if (receipt.get("linkage_native_package_claim") is False and len(text) <= _SOURCE_RECEIPT_LIMIT
+            and build.get("reason") in ("no_native_sources", "declarative_python_source")):
+        return "source"
+    tags = receipt.get("wheel_tags")
+    if (receipt.get("linkage_native_package_claim") is True and build.get("reason") == "not_source_tree"
+            and receipt.get("ok") is True and receipt.get("wheel_layout") == "site"
+            and receipt.get("installed_path") == root
+            and receipt.get("link_libpython_edges") == []
+            and receipt.get("cpython_extension_abi_paths") == []
+            and isinstance(tags, dict) and tags.get("python_tag") == PCC_NATIVE_PYTHON_TAG
+            and tags.get("abi_tag") == PCC_NATIVE_ABI_TAG):
+        return "wheel"
+    return ""
 
 
 def package_site_package_root_for_module_name(

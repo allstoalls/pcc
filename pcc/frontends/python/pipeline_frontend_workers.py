@@ -273,13 +273,18 @@ def free_memory_bytes(meminfo: str = "/proc/meminfo") -> int:
     return free if limit < 0 else min(free, limit)
 
 
-def unguarded_source_package_jobs(jobs: int) -> int:
-    """Without a live guard, require room for every worker we admit."""
+def unguarded_source_package_jobs(jobs: int, native_wheel: bool) -> int:
+    """Leave room for the coordinator plus each independently isolated worker.
+
+    Reserve the full oversized band per worker on a native wheel graph.
+    An unknown headroom estimate cannot admit a second worker.
+    """
     free = free_memory_bytes()
-    if free < WORKER_COORDINATOR_RESERVE_BYTES + 2 * COMPILED_SAFE_WORKER_PEAK_BYTES:
+    peak = COMPILED_OVERSIZED_WORKER_PEAK_BYTES if native_wheel else COMPILED_SAFE_WORKER_PEAK_BYTES
+    if free < WORKER_COORDINATOR_RESERVE_BYTES + 2 * peak:
         return 1
     cap = DARWIN_CODEGEN_WORKER_CAP if sys.platform == "darwin" else HOST_SOURCE_WORKER_AUTO_CAP
-    return budget_jobs(jobs, free, COMPILED_SAFE_WORKER_PEAK_BYTES, cap)
+    return budget_jobs(jobs, free, peak, cap)
 
 
 def unguarded_native_jobs(jobs: int, worker_peak_bytes: int, hard_cap: int) -> int:
