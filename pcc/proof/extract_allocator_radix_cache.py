@@ -13,11 +13,11 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 FINGERPRINTS = {
-    "_granule_radix_span_probe": "507d02fe13e7953a6a7aa47e374d855b0369460ec853d56db6924d190e18ee94",
-    "_granule_radix_span_key": "336730e860f263db42c8d2e67e1bbe5b12ae2e607f39db896978e57307bcd65b",
+    "_granule_radix_span_probe": "bc869d7d936da3487c467af47eaa39a83897a8d097831d543f1be84fbadfe744",
+    "_granule_radix_span_key": "2953787add64b93d30c12dbe9079b74f506cd2659963168ad6e804700e241412",
 }
 GLOBALS = {
-    "pcc_allocator_granule_span_cache": ("define_global_i64_array", [0] * 256),
+    "pcc_allocator_granule_span_cache": ("define_global_i64_array", [0] * 4096),
     "pcc_allocator_granule_span_cache_fill": ("define_global_i32", [1]),
 }
 
@@ -68,7 +68,7 @@ from pcc.proof.runtime import Bool, Fn, Nat
 
 
 def cache_offset(key: Nat) -> Nat:
-    return (key // 16 % 256) * 8
+    return (key // 16 % 4096) * 8
 
 
 def cached_base(read: Fn[Nat, Fn[Nat, Nat]], span: Nat) -> Nat:

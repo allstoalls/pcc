@@ -19,8 +19,8 @@ from pcc.proof.prelude import Eq, Inl, Inr, Refl, absurd, monus, sym
 from pcc.proof.runtime import Bool, Fn, Nat, Pi, linear, rewrite
 
 
-def cache_offset_in_bounds(key: Nat) -> Eq[cache_offset(key)+8<=2048,True]:
-    return linear(mod_less(key//16,256,Refl()))
+def cache_offset_in_bounds(key: Nat) -> Eq[cache_offset(key)+8<=32768,True]:
+    return linear(mod_less(key//16,4096,Refl()))
 
 
 def page_difference_nonwrapping(key: Nat,base: Nat,

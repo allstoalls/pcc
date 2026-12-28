@@ -18,7 +18,7 @@ def test_projection_is_current():
 @pytest.mark.parametrize("name,old,new", [
     ("_granule_radix_span_probe", "cached_page >= 0", "cached_page >= -1"),
     ("_granule_radix_span_key", "cached_page < 16", "cached_page < 17"),
-    ("_granule_radix_span_probe", "& 255", "& 127"),
+    ("_granule_radix_span_probe", "& 4095", "& 127"),
     ("_granule_radix_span_key", "load_i64(span, 0) == 1", "load_i64(span, 0) == 2"),
     ("_granule_radix_span_key", "store_i64(cache, cache_slot,", "store_i64(cache, cache_slot + 8,"),
 ])

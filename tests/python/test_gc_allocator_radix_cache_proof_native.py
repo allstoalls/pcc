@@ -12,7 +12,7 @@ def test_live_slab_cache_hits_match_the_actual_walk(tmp_path, pcc_runtime_archiv
     assert CHECK.count(declarations) == 1
     check = CHECK.replace(declarations, declarations + r'''
 extern void *pcc_allocator_granule_radix_span_key(int64_t);
-extern uint64_t pcc_allocator_granule_span_cache[256];
+extern uint64_t pcc_allocator_granule_span_cache[4096];
 extern int32_t pcc_allocator_granule_span_cache_fill;
 ''')
     old = '''        if (pcc_allocator_granule_radix_walk(key + i) != span ||
@@ -20,7 +20,7 @@ extern int32_t pcc_allocator_granule_span_cache_fill;
             return 0;'''
     assert check.count(old) == 1
     check = check.replace(old, r'''
-        size_t slot = ((key + i) >> 4) & 255;
+        size_t slot = ((key + i) >> 4) & 4095;
         if (!pcc_allocator_granule_span_cache_fill ||
             pcc_allocator_granule_radix_span_key(key + i) != span ||
             pcc_allocator_granule_span_cache[slot] != (uintptr_t)span)
