@@ -35,6 +35,7 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
+    memcpy,
     logical_shift_right_i64,
     malloc,
     mul_overflow_i64,
@@ -560,14 +561,7 @@ def fwrite(input_buffer, size: i64, count: i64, stream) -> i64:
         chunk = total - consumed
         if chunk > available:
             chunk = available
-        copy_index: i64 = 0
-        while copy_index < chunk:
-            store_i8(
-                output_buffer,
-                buffered + copy_index,
-                load_i8(input_buffer, consumed + copy_index),
-            )
-            copy_index = copy_index + 1
+        memcpy(ptr_add(output_buffer, buffered), ptr_add(input_buffer, consumed), chunk)
         buffered = buffered + chunk
         consumed = consumed + chunk
         store_i64(
