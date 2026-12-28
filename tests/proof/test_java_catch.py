@@ -63,6 +63,12 @@ def test_unreviewed_or_missing_ownership_routes_refused(tmp_path, owner, old, ne
 
 
 @pytest.mark.parametrize('file,key,old,new', [
+    ('source_annotation_metadata.py', 'annotation_owner',
+     'registry.require_target(use, "CONSTRUCTOR" if method.is_constructor else "METHOD")',
+     'registry.require_target(use, "METHOD")'),
+    ('source_annotation_metadata.py', 'annotation_owner',
+     'method.annotations = registry.bind_many(method.annotation_uses, scope)',
+     'method.annotations = ()'),
     ('source_syntax.py', 'base_parser',
      'children.append(self.statement(in_block=True))',
      'children.append(self.statement(in_block=False))'),

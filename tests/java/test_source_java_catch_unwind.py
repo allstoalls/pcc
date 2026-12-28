@@ -202,6 +202,55 @@ def test_actual_java_catch_observer_no_handle_or_object_growth(tmp_path):
     assert (outcome.status,outcome.output,outcome.errors)==(1,'',TERMINAL)
 
 
+def annotated_catch_compilation():
+    # Only constructor metadata changes; source-level ownership, catch
+    # semantics and executable symbols must not change.
+    text = SOURCE['CatchProbe.java']
+    original = 'Box(Object a, Object b)'
+    assert text.count(original) == 1
+    return compile_sources(
+        {'CatchProbe.java': 'import meta.Flag;\n' + text.replace(original, '@Flag ' + original)},
+        entry_class='CatchProbe', descriptor='(I)V',
+        annotation_sources={'Flag.java': 'package meta; public @interface Flag {}'},
+        standard_annotation_sources={},
+    )
+
+
+def test_constructor_annotation_has_no_executable_catch_owner_effect(monkeypatch):
+    from tests.java.test_source_annotation_metadata import decode_artifact
+    forbid_bytecode_or_external_owner(monkeypatch)
+    plain = compilation()
+    annotated = annotated_catch_compilation()
+    [row] = decode_artifact(annotated)['members']
+    assert (row['owner'], row['target'], row['name'], row['descriptor']) == (
+        'CatchProbe$Box', 'CONSTRUCTOR', '<init>', '(Ljava/lang/Object;Ljava/lang/Object;)V',
+    )
+    assert row['symbol'] in annotated.module.globals and row['body_symbol'] in annotated.module.globals
+    # Annotation bytes themselves are deliberately different. Every other
+    # module declaration, including cleanup and unwind bodies, is identical.
+    assert {k: v.render() for k, v in plain.module.globals.items()} == {
+        k: v.render() for k, v in annotated.module.globals.items() if k != annotated.annotation_symbol
+    }
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_annotated_constructor_preserves_actual_catch_observer(tmp_path, monkeypatch):
+    from tests.java.object_execution import link_program, forbidden
+    import subprocess
+    with monkeypatch.context() as owned:
+        owned.setattr(subprocess, 'Popen', forbidden)
+        image = link_program(annotated_catch_compilation())
+    exe = tmp_path / 'annotated-catch'
+    exe.write_bytes(image)
+    exe.chmod(0o755)
+    for i, text in enumerate(NORMAL):
+        outcome = run_call(exe, i, rounds=3)
+        assert (outcome.status, outcome.output, outcome.errors, outcome.growth) == (0, text*3, '', (0, 0))
+    outcome = run_call(exe, len(NORMAL))
+    assert (outcome.status, outcome.output, outcome.errors) == (1, '', TERMINAL)
+
+
 @pytest.mark.integration
 @pytest.mark.xdist_group(name='java-raw-reference')
 @pytest.mark.pcc_gate(unavailable=None if os.environ.get('PCC_JAVA_RAW_REFERENCE') else 'select an existing development JDK with PCC_JAVA_RAW_REFERENCE')

@@ -33,7 +33,11 @@ LOCKS = {
     'base_parser': 'c147519a870b18ecbc86bf6f93865b8163ae994cc9339d02a0ebbb59910806a4',
     'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
     'object_project': '6671798bacb01aec6f68e76ce6be3cb04945a2dd3bb499e8ff7ff996c971bd74',
-    'annotation_owner': 'a769e75b0f0fc82464a2eafdc91537c74441d3be56eac2bbc67742f30070c4aa',
+    # c3354dd6 extends checked metadata to actual constructor targets.
+    # It still binds canonical uses before class checks and never adds
+    # an executable owner, slot or catch edge. The annotated constructor/
+    # catch differential checks the emitted executable IR and live results.
+    'annotation_owner': 'c64ec99366f356d684a66e803074b311071d5d516da3d2e7001469353c8ce656',
     'object_types': 'f116c7094054adff85f474d6e8ba06e5239f0b5e78671bae2c5590c6c5792d4a',
     'types': '0cac7f06c95b9ab620c16e29aa218ce4f434f4e3a6f629be76ea07729fb6c8d1',
     'blank_final': '769ecd06b22cc8312fe3b7a8218d864bac4b311ccebb93c4f6d97da61ef0c47d',
