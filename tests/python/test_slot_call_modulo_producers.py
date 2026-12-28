@@ -24,6 +24,7 @@ from tests.python.owned_regression_support import (
 )
 from tests.python.test_shared_call_binding import (
     _emit as emit_binding,
+    _function,
 )
 from tests.python.test_slot_call_operand_roots import (
     SlotProbeCodegen,
@@ -77,6 +78,25 @@ def test_generic_modulo_contexts(site):
 def test_generic_modulo_original_lambda_shape():
     text = emit_binding('operations = {"%": lambda a, b: a % b if b != 0 else None}\n')
     assert_modulo_publication(text)
+
+
+@pytest.mark.parametrize("divisor", [1, 16, 1 << 61])
+def test_power_of_two_remainder_masks_tagged_words(divisor):
+    body = _function(emit_binding(f"def probe(left):\n    return left % {divisor}\n"))
+    assert_modulo_publication(body)
+    assert "br i1 %tag.l.ok." in body and "srem i64" not in body
+    mask = int(re.search(r"%tag\.mod\.mask\S* = and i64 %tag\.l\.bits\S+, (\d+)", body)[1])
+    for value in (-(1 << 62), -divisor - 1, -1, 0, divisor + 1, (1 << 62) - 1):
+        assert (2 * value + 1) & mask == 2 * (value % divisor) + 1
+
+
+@pytest.mark.parametrize("rhs", ["right", "7", "-7", "0", str(1 << 62)])
+def test_other_remainders_guard_both_tags_and_zero_before_signed_division(rhs):
+    body = _function(emit_binding(f"def probe(left, right):\n    return left % {rhs}\n"))
+    assert_modulo_publication(body)
+    assert "tag.mod.mask" not in body
+    assert body.index("br i1 %tag.both.") < body.index("br i1 %mod_bz.") < body.index("srem i64")
+    assert "select i1 %need_fix." in body
 
 
 @pytest.mark.parametrize('numeric', [
@@ -183,7 +203,31 @@ def returned(pattern, value):
     return pattern % value
 
 
+def masked(value):
+    return value % 16
+
+
+class Remainder:
+    def __mod__(self, other):
+        return other + 1
+
+    def __rmod__(self, other):
+        return other - 1
+
+
 def main():
+    assert masked(-17) == 15 and masked((1 << 100) + 5) == 5
+    assert masked(Remainder()) == 17 and masked("x=%d") == "x=16"
+    assert returned(23, Remainder()) == 22
+    assert returned(-17, 5) == 3 and returned(17, -5) == -3
+    assert returned(-(1 << 62), -1) == 0 and returned(7, -(1 << 62)) == 7 - (1 << 62)
+    assert returned(17, 1 << 100) == 17
+    try:
+        returned(1, 0)
+    except ZeroDivisionError:
+        pass
+    else:
+        raise AssertionError("missing zero divisor")
     assert take(value=left() % right()) == '[VALUE]'
     assert events == ['left', 'right', 'str', 'drop', 'take']
     events.clear()
