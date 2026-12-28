@@ -366,6 +366,7 @@ def py_str_forget_interned(value) -> None:
     _intern_unlock()
     free(node)
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_ascii_image_char = extern("pcc_ascii_image_char", (c_int64,), c_ptr)
 pcc_ascii_image_text = extern("pcc_ascii_image_text", (c_ptr, c_int64), c_ptr)
 
@@ -3702,15 +3703,34 @@ def py_str_codepoint_at(s, idx: int) -> int:
     return _utf8_ord_at_byte(s, _utf8_byte_offset_for_codepoint(s, real))
 
 
+# The ASCII characters of a few strings that a program asks again and again,
+# as ``text[i] in _NAME_CHARS`` does: the string, then a byte for each
+# character. Only strings that stay for good are here, and only while there is
+# one thread, so nobody writes a set that another reads. pcc/proof/char_set.py.
+_CHAR_SETS = 8
+_CHAR_SET_BYTES = 136
+_CHAR_SET_LONGEST = 256
+define_global_null_ptr_array("pcc_str_char_sets", 136)
+
+
+def _fill_char_set(entry, t, data, n: int) -> None:
+    memset(entry, 0, _CHAR_SET_BYTES)
+    i: int = 0
+    while i < n:
+        b: int = load_i8(data, i) & 255
+        if b < 128:
+            store_i8(entry, 8 + b, 1)
+        i = i + 1
+    store_ptr(entry, 0, t)
+
+
 @c_abi_export("py_str_contains_codepoint")
 def py_str_contains_codepoint(t, cp: int) -> int:
     """``c in t`` for a one-character ``c`` with code point ``cp``.
 
     UTF-8 is self-synchronizing, so a byte-sequence match of ``cp``'s encoding
-    always starts on a code point boundary; ASCII is a plain byte scan. That
-    scan is memchr's (eight bytes per test): a compiled byte loop with its
-    back-edge safepoint made ``text[i] in _NAME_CHARS`` in pcc1's text
-    mem2reg the leading cost of the serial pass phase.
+    always starts on a code point boundary; ASCII is a plain byte scan, and
+    for a longer literal one look into its set.
     """
     if ptr_is_null(t) != 0 or cp < 0:
         return 0
@@ -3727,6 +3747,15 @@ def py_str_contains_codepoint(t, cp: int) -> int:
     data = ptr_add(t, PYSTROBJECT_DATA_OFFSET)
     i: int = 0
     if cp < 128:
+        if (n > 16 and n <= _CHAR_SET_LONGEST and pcc_gc_counts_alone() != 0
+                and (load_i32(t, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0):
+            entry = ptr_add(
+                global_addr("pcc_str_char_sets"),
+                ((ptr_to_int(t) >> 4) & (_CHAR_SETS - 1)) * _CHAR_SET_BYTES,
+            )
+            if ptr_eq(load_ptr(entry, 0), t) == 0:
+                _fill_char_set(entry, t, data, n)
+            return load_i8(entry, 8 + cp)
         if ptr_is_null(_memchr(data, cp, n)) != 0:
             return 0
         return 1

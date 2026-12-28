@@ -18,6 +18,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 
 PROGRAM = '''CHARSET = "abcdefghijklmnopqrstuvwxyz_."
 
@@ -80,6 +82,48 @@ main()
 '''
 
 
+# Twenty strings that stay for good are more than the runtime keeps sets for,
+# so one takes the place of another; the last is too long for a set.
+SETS_PROGRAM = "import threading\n\nSETS = [\n" + "".join(
+    f"    {''.join(chr(33 + (k * 7 + j * (k + 1)) % 90) for j in range(17 + k)) + chr(0xe9 + k)!r},\n" for k in range(20)
+) + f"    {'mnop' * 70!r},\n]\n" + '''
+
+def picture(chars: str) -> str:
+    out = []
+    i = 0
+    while i < 130:
+        out.append("1" if ASCII[i] in chars else "0")
+        i += 1
+    return "".join(out)
+
+
+ASCII = "".join([chr(i) for i in range(130)])
+
+
+def ask(rounds: int) -> list[str]:
+    seen = []
+    for _ in range(rounds):
+        for k in range(len(SETS)):
+            seen.append(picture(SETS[k]))
+        for _ in range(3):
+            seen.append(picture(SETS[0]))
+            seen.append(picture("abcdefghijklmnopqrstuvwxyz_."))
+    return seen
+
+
+first = ask(3)
+print(first[:27])
+answers = []
+threads = [threading.Thread(target=lambda: answers.append(ask(3))) for _ in range(3)]
+for thread in threads:
+    thread.start()
+here = ask(3)
+for thread in threads:
+    thread.join()
+print(first == here, [one == first for one in answers], ask(3) == first)
+'''
+
+
 def _compile_to_ir(tmp_path, source_text, name):
     from pcc.frontends.python.pipeline import compile_python
 
@@ -107,11 +151,12 @@ def test_character_tests_build_no_one_character_string(tmp_path):
     assert "@py_str_index(" not in scan
 
 
+@pytest.mark.parametrize("program", [PROGRAM, SETS_PROGRAM], ids=["program", "sets"])
 def test_character_projection_matches_cpython_under_all_collectors(
-    tmp_path, pcc_runtime_archive, python_program_compiler,
+    tmp_path, pcc_runtime_archive, python_program_compiler, program,
 ):
     source = tmp_path / "char_projection.py"
-    source.write_text(PROGRAM, encoding="utf-8")
+    source.write_text(program, encoding="utf-8")
     reference = subprocess.run(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=60,
     )
