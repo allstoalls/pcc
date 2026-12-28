@@ -15,6 +15,7 @@ the exact intrinsic seam.  That is the static provenance proof which the old
 global managed-refcount shortcut lacked.
 """
 
+from pcc import i64
 from pcc.unsafe import (
     free,
     int_to_ptr,
@@ -139,50 +140,68 @@ class CompilerIntArena:
         self._address = address
         self._capacity = capacity
 
+    # An allocated scalar occupies eight bytes, so adding up to four
+    # lanes fits the machine length. A grow may move the allocation.
+    # Publish the new length only after writing the complete record.
     def append(self, value: int) -> None:
-        if self._address != 0:
-            if self._length >= self._capacity:
-                self._grow(self._length + 1)
-            store_i64(int_to_ptr(self._address), self._length * 8, value)
+        base: i64 = self._address
+        if base != 0:
+            start: i64 = i64(self._length)
+            capacity: i64 = i64(self._capacity)
+            stop: i64 = start + 1
+            if stop > capacity:
+                self._grow(int(stop))
+                base = self._address
+            address: i64 = base + start * 8
+            store_i64(address, 0, value)
+            self._length = int(stop)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
             self._values.append(value)
-        self._length += 1
+            self._length += 1
 
     def append2(self, first: int, second: int) -> None:
-        if self._address != 0:
-            required = self._length + 2
-            if required > self._capacity:
-                self._grow(required)
-            # Growth can move storage. Derive the record base only after
-            # reserving every lane, then use constant byte displacements.
-            address = ptr_add(int_to_ptr(self._address), self._length * 8)
+        base: i64 = self._address
+        if base != 0:
+            start: i64 = i64(self._length)
+            capacity: i64 = i64(self._capacity)
+            stop: i64 = start + 2
+            if stop > capacity:
+                self._grow(int(stop))
+                base = self._address
+            address: i64 = base + start * 8
             store_i64(address, 0, first)
             store_i64(address, 8, second)
+            self._length = int(stop)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
             self._values.append(first)
             self._values.append(second)
-        self._length += 2
+            self._length += 2
 
     def append3(self, first: int, second: int, third: int) -> None:
-        if self._address != 0:
-            required = self._length + 3
-            if required > self._capacity:
-                self._grow(required)
-            address = ptr_add(int_to_ptr(self._address), self._length * 8)
+        base: i64 = self._address
+        if base != 0:
+            start: i64 = i64(self._length)
+            capacity: i64 = i64(self._capacity)
+            stop: i64 = start + 3
+            if stop > capacity:
+                self._grow(int(stop))
+                base = self._address
+            address: i64 = base + start * 8
             store_i64(address, 0, first)
             store_i64(address, 8, second)
             store_i64(address, 16, third)
+            self._length = int(stop)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
             self._values.append(first)
             self._values.append(second)
             self._values.append(third)
-        self._length += 3
+            self._length += 3
 
     def append4(
         self,
@@ -191,15 +210,20 @@ class CompilerIntArena:
         third: int,
         fourth: int,
     ) -> None:
-        if self._address != 0:
-            required = self._length + 4
-            if required > self._capacity:
-                self._grow(required)
-            address = ptr_add(int_to_ptr(self._address), self._length * 8)
+        base: i64 = self._address
+        if base != 0:
+            start: i64 = i64(self._length)
+            capacity: i64 = i64(self._capacity)
+            stop: i64 = start + 4
+            if stop > capacity:
+                self._grow(int(stop))
+                base = self._address
+            address: i64 = base + start * 8
             store_i64(address, 0, first)
             store_i64(address, 8, second)
             store_i64(address, 16, third)
             store_i64(address, 24, fourth)
+            self._length = int(stop)
         else:
             if self._closed:
                 raise RuntimeError("compiler int arena is closed")
@@ -207,7 +231,7 @@ class CompilerIntArena:
             self._values.append(second)
             self._values.append(third)
             self._values.append(fourth)
-        self._length += 4
+            self._length += 4
 
     def append_zeros(self, count: int) -> None:
         """Append a zero-filled compiler-proven scalar span."""
@@ -268,20 +292,29 @@ class CompilerIntArena:
         return self._values[index]
 
     def get_unchecked(self, index: int) -> int:
-        """Read one compiler-proven in-range index without semantic guards."""
+        """Read an in-range compiler scalar.
 
-        if self._address != 0:
-            return load_i64(int_to_ptr(self._address), index * 8)
+        The caller proves that every lane lies in the live allocation.
+        Byte offsets then fit the allocation's machine size. Keep each raw
+        pointer local to a single operation, never across a possible grow.
+        """
+
+        base: i64 = self._address
+        if base != 0:
+            cell: i64 = i64(index)
+            return load_i64(int_to_ptr(base), cell * 8)
         return self._values[index]
 
     def get2_unchecked(self, record_index: int) -> CompilerInt2:
-        index = record_index * 2
-        if self._address != 0:
-            address = ptr_add(int_to_ptr(self._address), index * 8)
+        base: i64 = self._address
+        if base != 0:
+            record: i64 = i64(record_index)
+            address: i64 = base + record * 16
             return CompilerInt2(
                 load_i64(address, 0),
                 load_i64(address, 8),
             )
+        index = record_index * 2
         return CompilerInt2(self._values[index], self._values[index + 1])
 
     def first_pair_value(self, key: int) -> int:
@@ -308,14 +341,16 @@ class CompilerIntArena:
         return -1
 
     def get3_unchecked(self, record_index: int) -> CompilerInt3:
-        index = record_index * 3
-        if self._address != 0:
-            address = ptr_add(int_to_ptr(self._address), index * 8)
+        base: i64 = self._address
+        if base != 0:
+            record: i64 = i64(record_index)
+            address: i64 = base + record * 24
             return CompilerInt3(
                 load_i64(address, 0),
                 load_i64(address, 8),
                 load_i64(address, 16),
             )
+        index = record_index * 3
         return CompilerInt3(
             self._values[index],
             self._values[index + 1],
@@ -323,15 +358,17 @@ class CompilerIntArena:
         )
 
     def get4_unchecked(self, record_index: int) -> CompilerInt4:
-        index = record_index * 4
-        if self._address != 0:
-            address = ptr_add(int_to_ptr(self._address), index * 8)
+        base: i64 = self._address
+        if base != 0:
+            record: i64 = i64(record_index)
+            address: i64 = base + record * 32
             return CompilerInt4(
                 load_i64(address, 0),
                 load_i64(address, 8),
                 load_i64(address, 16),
                 load_i64(address, 24),
             )
+        index = record_index * 4
         return CompilerInt4(
             self._values[index],
             self._values[index + 1],
@@ -354,8 +391,11 @@ class CompilerIntArena:
     def set_unchecked(self, index: int, value: int) -> None:
         """Write one compiler-proven in-range index without semantic guards."""
 
-        if self._address != 0:
-            store_i64(int_to_ptr(self._address), index * 8, value)
+        base: i64 = self._address
+        if base != 0:
+            cell: i64 = i64(index)
+            address: i64 = base + cell * 8
+            store_i64(address, 0, value)
         else:
             self._values[index] = value
 
@@ -368,8 +408,10 @@ class CompilerIntArena:
     ) -> None:
         """Overwrite three contiguous compiler-proven in-range scalars."""
 
-        if self._address != 0:
-            address = ptr_add(int_to_ptr(self._address), index * 8)
+        base: i64 = self._address
+        if base != 0:
+            cell: i64 = i64(index)
+            address: i64 = base + cell * 8
             store_i64(address, 0, first)
             store_i64(address, 8, second)
             store_i64(address, 16, third)
@@ -381,8 +423,10 @@ class CompilerIntArena:
     def set2_unchecked(self, index: int, first: int, second: int) -> None:
         """Overwrite two contiguous compiler-proven in-range scalars."""
 
-        if self._address != 0:
-            address = ptr_add(int_to_ptr(self._address), index * 8)
+        base: i64 = self._address
+        if base != 0:
+            cell: i64 = i64(index)
+            address: i64 = base + cell * 8
             store_i64(address, 0, first)
             store_i64(address, 8, second)
         else:

@@ -4,6 +4,8 @@ import subprocess
 import os
 from pathlib import Path
 
+import pytest
+
 
 PROGRAM = '''probe_backend = extern("pcc_gc_backend", (), c_int64)
 
@@ -28,6 +30,10 @@ def check_records():
     assert arena.get(3) == -4 and arena.get(6) == 7 and arena.get(7) == -107
     assert arena.get(8) == 108 and arena.get(9) == 109 and arena.get(10) == 11
     assert c.first == -9 and c.second == 10
+    arena.append(13)
+    assert arena.get_unchecked(12) == 13
+    arena.set_unchecked(12, -13)
+    assert arena.get_unchecked(12) == -13
     arena.close()
 
 def main():
@@ -67,17 +73,22 @@ def test_record_access_uses_one_native_base_per_operation(monkeypatch):
     from pcc.backend import self_backend_value_arena as storage
 
     arena = storage.CompilerIntArena()
-    bases = []
+    writes = []
     values = {}
 
-    def offset(base, delta):
-        bases.append((base, delta))
-        return base + delta
+    def store(base, offset, value):
+        writes.append((base, offset))
+        values[base + offset] = value
 
     monkeypatch.setattr(storage, "int_to_ptr", lambda address: address)
-    monkeypatch.setattr(storage, "ptr_add", offset)
-    monkeypatch.setattr(storage, "store_i64", lambda p, i, v: values.__setitem__(p + i, v))
-    monkeypatch.setattr(storage, "load_i64", lambda p, i: values[p + i])
+    monkeypatch.setattr(storage, "store_i64", store)
+    reads = []
+
+    def load(base, offset):
+        reads.append((base, offset))
+        return values[base + offset]
+
+    monkeypatch.setattr(storage, "load_i64", load)
     arena._address = 4096
     arena._capacity = 9
     try:
@@ -89,7 +100,47 @@ def test_record_access_uses_one_native_base_per_operation(monkeypatch):
         assert arena.get2_unchecked(1) == storage.CompilerInt2(-3, 4)
         assert arena.get3_unchecked(2) == storage.CompilerInt3(-7, 8, 9)
         assert arena.get4_unchecked(1) == storage.CompilerInt4(-5, -6, -7, 8)
-        assert bases == [(4096, i * 8) for i in (0, 2, 5, 1, 4, 2, 6, 4)]
+        assert writes == [
+            (4096 + start * 8, lane * 8)
+            for start, count in ((0, 2), (2, 3), (5, 4), (1, 2), (4, 3))
+            for lane in range(count)
+        ]
+        assert reads == [
+            (4096 + start * 8, lane * 8)
+            for start, count in ((2, 2), (6, 3), (4, 4))
+            for lane in range(count)
+        ]
+    finally:
+        arena._address = 0
+        arena.close()
+
+
+def test_append_reloads_moved_storage_and_publishes_only_complete_records(monkeypatch):
+    from pcc.backend import self_backend_value_arena as storage
+
+    arena = storage.CompilerIntArena()
+    writes = []
+
+    def move(instance, required):
+        assert instance is arena and required == 5
+        instance._address = 8192
+        instance._capacity = 5
+
+    def fail_on_last(base, offset, value):
+        assert len(arena) == 1
+        writes.append((base, offset, value))
+        if offset == 24:
+            raise OverflowError("last lane")
+
+    monkeypatch.setattr(storage.CompilerIntArena, "_grow", move)
+    monkeypatch.setattr(storage, "store_i64", fail_on_last)
+    arena._address = 4096
+    arena._capacity = arena._length = 1
+    try:
+        with pytest.raises(OverflowError, match="last lane"):
+            arena.append4(11, 12, 13, 14)
+        assert writes == [(8200, lane * 8, 11 + lane) for lane in range(4)]
+        assert len(arena) == 1
     finally:
         arena._address = 0
         arena.close()
