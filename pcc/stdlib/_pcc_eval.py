@@ -704,6 +704,8 @@ def _mapped(mapping, name):
 
 def _direct(names, name):
     """An item of a globals mapping without the methods of a dict subclass."""
+    if type(names) is dict:
+        return names.get(name, _END)
     if isinstance(names, dict):
         return dict.get(names, name, _END)
     return _mapped(names, name)
@@ -771,11 +773,7 @@ def _read(frame, kind, function, args, kwargs):
         return run_compile(args, kwargs, inherited)
     keywords = ("globals", "locals") if kind == "eval" else ("globals", "locals", "closure")
     values = _bound_arguments(kind, args, kwargs, keywords)
-    if values[1] is None:
-        values[1] = frame.global_names
-        if values[2] is None:
-            values[2] = _snapshot(frame)
-    return _evaluate_arguments(kind, values, inherited)
+    return _evaluate_arguments(kind, values, inherited, frame)
 
 
 def _made_type(frame, function, args, kwargs):
@@ -2428,16 +2426,21 @@ def eval_code(code, global_names, local_names, closure=()):
     """Run a code object: PyEval_EvalCode and what eval() and exec() do."""
     if type(code) is not _Code:
         raise TypeError("PyEval_EvalCode requires a code object")
-    if not _is_globals(global_names):
+    if type(global_names) is not dict and not _is_globals(global_names):
         raise TypeError("globals must be a dict or a frozendict")
     if local_names is None:
         local_names = global_names
-    if not _is_mapping(local_names):
+    if type(local_names) is not dict and not _is_mapping(local_names):
         raise TypeError("locals must be a mapping")
-    fast = [_UNBOUND] * (code._size - len(code._freevars))
-    for slot in code._cells:
-        fast[slot] = [_UNBOUND]
-    fast.extend(closure)
+    # Module-level code usually has neither slots nor cells. Keep a fresh
+    # list for every activation, including frames retained by user code.
+    if code._size == 0 and not closure:
+        fast = []
+    else:
+        fast = [_UNBOUND] * (code._size - len(code._freevars))
+        for slot in code._cells:
+            fast[slot] = [_UNBOUND]
+        fast.extend(closure)
     if code._flags & 1:
         local_names = None
     frame = _Frame(code, global_names, local_names, _builtin_names(global_names), fast)
@@ -2467,18 +2470,10 @@ def _is_closed(code):
 
 
 def _evaluate(source, global_names, local_names, inherited=0):
-    return _evaluate_arguments("eval", [source, global_names, local_names, None], inherited)
+    return _evaluate_arguments("eval", (source, global_names, local_names), inherited)
 
 
-def _evaluate_arguments(name, values, inherited=0):
-    """Run the bound arguments of eval() or exec()."""
-    source, global_names, local_names, closure = values
-    if global_names is None:
-        frame = _frames.active()
-        if frame is not None:
-            global_names = frame.global_names
-            if local_names is None:
-                local_names = _snapshot(frame)
+def _check_namespaces(name, global_names, local_names):
     if name == "eval":
         if local_names is not None and not _is_mapping(local_names):
             raise TypeError("locals must be a mapping")
@@ -2492,6 +2487,24 @@ def _evaluate_arguments(name, values, inherited=0):
             raise TypeError("exec() globals must be a dict or a frozendict, not " + _type_name(global_names))
         if local_names is not None and not _is_mapping(local_names):
             raise TypeError("locals must be a mapping or None, not " + _type_name(local_names))
+
+
+def _evaluate_arguments(name, values, inherited=0, frame=None):
+    """Positional arguments can be used directly. Keywords are bound first."""
+    count = len(values)
+    source = values[0]
+    global_names = values[1] if count > 1 else None
+    local_names = values[2] if count > 2 else None
+    closure = values[3] if count > 3 else None
+    if global_names is None:
+        if frame is None:
+            frame = _frames.active()
+        if frame is not None:
+            global_names = frame.global_names
+            if local_names is None:
+                local_names = _snapshot(frame)
+    if type(global_names) is not dict or (local_names is not None and type(local_names) is not dict):
+        _check_namespaces(name, global_names, local_names)
     if type(global_names) is dict:
         if "__builtins__" not in global_names:
             global_names["__builtins__"] = _builtins()
@@ -2565,6 +2578,8 @@ def _bound_arguments(name, args, kwargs, keywords):
                         + " arguments (" + str(count + len(kwargs)) + " given)")
     if count > 3:
         raise TypeError(name + "() takes at most 3 positional arguments (" + str(count) + " given)")
+    if not kwargs:
+        return args
     values = [args[0], None, None, None]
     for index in range(1, count):
         values[index] = args[index]

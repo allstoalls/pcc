@@ -110,6 +110,27 @@ def test_compiled_code_is_not_read_again_and_uses_fresh_namespaces(monkeypatch):
     assert global_names["answer"] == 12
 
 
+def test_eval_reuses_arguments_but_never_the_namespace_or_execution_frame():
+    api = _INTERPRETER
+    code = api.compile_string("probe()", "frame.py", 258)
+    scope = {"probe": api.getframe}
+    args = (code, scope)
+    assert api._bound_arguments("eval", args, {}, ("globals", "locals")) is args
+    first = api.run_eval(args, {})
+    other = {"probe": api.getframe}
+    second = api.run_eval((code,), {"globals": other})
+    assert first is not second
+    assert first.f_locals is first.f_globals is scope
+    assert second.f_locals is second.f_globals is other
+    assert first.f_code is second.f_code is code
+    empty = {}
+    with pytest.raises(TypeError, match="locals"):
+        api.run_eval((code, empty, 42), {})
+    assert "__builtins__" not in empty
+    with pytest.raises(TypeError, match="globals"):
+        api.run_exec((code, 42, 42), {})
+
+
 def test_eval_frame_tracks_the_actual_callable_and_replaced_location():
     api = _INTERPRETER
     expr = api.compile_string("\nprobe()", "initial.py", 258)
@@ -262,6 +283,19 @@ exec("k = k + 1\\nm = k", {}, places)
 print(places.data)
 evaluate = eval
 print([evaluate(text, {"q": 3}) for text in ("q", "q * q", "-q")])
+
+code = compile("k + 1", "scope.py", "eval")
+update = compile("k += 2", "scope.py", "exec")
+scope = {"k": 7}
+print(evaluate(code, scope), evaluate(code, scope, Names()))
+run(update, scope)
+print(evaluate(code, globals=scope), evaluate(code, scope, locals={"k": 17}))
+print(evaluate(code, {"__builtins__": {"k": 5}}))
+print(evaluate("eval('k + 1')", scope, {"k": 20}))
+print(evaluate("eval('k + 1', None, {'k': 40})", scope))
+show(lambda: evaluate(code, scope, globals={}))
+show(lambda: run(update, scope, None, None))
+show(lambda: run(update, scope, closure=()))
 ''',
     )
     assert native == expected
