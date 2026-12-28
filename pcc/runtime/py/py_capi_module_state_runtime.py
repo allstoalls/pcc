@@ -40,6 +40,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64,
+    atomic_load_i32,
     atomic_load_i64,
     atomic_store_i64,
     call_i64_ptr1,
@@ -268,13 +269,15 @@ def _attach_type_module(type_obj, module) -> c_ptr:
         return null()
     # PyType_Ready keeps the cext tag in tp_version_tag, as PyType_GetModule
     # reads it; offset 8 of a type object holds PY_TYPE_NONE.
-    tag: int = load_i32(type_obj, 392)
+    tag: int = atomic_load_i32(type_obj, 392, "acquire")
     slot = pcc_capi_cext_type_module_slot(tag - (PY_TYPE_CEXT_TAG_BASE))
     if ptr_is_null(slot):
         _runtime_error(cstr("heap type registry exhausted"))
         return null()
+    # Type registration precedes module association. The tag alone
+    # cannot publish the owning reference taken here.
     py_incref(module)
-    store_ptr(slot, 0, module)
+    atomic_store_i64(slot, 0, ptr_to_int(module), "release")
     return type_obj
 
 
@@ -282,17 +285,17 @@ def _attach_type_module(type_obj, module) -> c_ptr:
 def PyType_GetModule(type_obj) -> c_ptr:
     if ptr_is_null(type_obj):
         return null()
-    version_tag: int = load_i32(type_obj, (392))
+    version_tag: int = atomic_load_i32(type_obj, 392, "acquire")
     if version_tag < (PY_TYPE_CEXT_TAG_BASE):
         _type_error(cstr("type has no associated module"))
         return null()
     offset = version_tag - (PY_TYPE_CEXT_TAG_BASE)
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     slot = pcc_capi_cext_type_module_slot(offset)
     if offset >= count or ptr_is_null(slot):
         _type_error(cstr("type has no associated module"))
         return null()
-    module = load_ptr(slot, 0)
+    module = int_to_ptr(atomic_load_i64(slot, 0, "acquire"))
     if ptr_is_null(module):
         _type_error(cstr("type has no associated module"))
         return null()
@@ -307,13 +310,13 @@ def PyType_GetModuleByDef(type_obj, def_obj) -> c_ptr:
     guard: int = 0
     while not ptr_is_null(type_obj) and guard < 64:
         module = null()
-        version_tag: int = load_i32(type_obj, (392))
+        version_tag: int = atomic_load_i32(type_obj, 392, "acquire")
         if version_tag >= (PY_TYPE_CEXT_TAG_BASE):
             offset = version_tag - (PY_TYPE_CEXT_TAG_BASE)
-            count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+            count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
             slot = pcc_capi_cext_type_module_slot(offset)
             if offset >= 0 and offset < count and not ptr_is_null(slot):
-                module = load_ptr(slot, 0)
+                module = int_to_ptr(atomic_load_i64(slot, 0, "acquire"))
         node = pcc_capi_find_module_state(module)
         if not ptr_is_null(node) and ptr_eq(load_ptr(node, 8), def_obj):
             return module

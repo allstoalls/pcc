@@ -65,6 +65,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc import i64
 from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     atomic_load_i64,
     atomic_store_i64,
     call_i32_ptr1,
@@ -1106,7 +1107,7 @@ def pcc_capi_type_object_is_callable(callable) -> int:
         # Calling it calls its class (pcc_capi_call_type_object).
         return 1
     type_obj = callable
-    version_tag: int = load_i32(type_obj, (392))
+    version_tag: int = atomic_load_i32(type_obj, 392, "acquire")
     if version_tag < (PY_TYPE_CEXT_TAG_BASE):
         return 0
     return 1
@@ -1221,7 +1222,7 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     the object.
     """
     offset = type_tag - (PY_TYPE_CEXT_TAG_BASE)
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     if offset < 0 or offset >= count:
         return 0
     type_obj = pcc_capi_cext_type_at(offset)

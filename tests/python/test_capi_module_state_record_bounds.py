@@ -51,6 +51,7 @@ class _Memory:
             atomic_cas_i64=self.publish,
             load_ptr=self.load,
             store_ptr=self.store,
+            atomic_load_i32=self.acquire,
             load_i32=lambda ptr, off: self.load(ptr, off, 4, 0),
             load_i64=lambda ptr, off: self.load(ptr, off, 8, 0),
             store_i64=self.store,
@@ -102,6 +103,10 @@ class _Memory:
         if actual == expected:
             self.store(ptr, offset, value)
         return actual
+
+    def acquire(self, ptr, offset, order):
+        assert order == "acquire"
+        return self.load(ptr, offset, 4, 0)
 
     def add(self, ptr, offset):
         block, base = ptr if isinstance(ptr, tuple) else (ptr, 0)
@@ -279,6 +284,48 @@ def test_type_module_by_definition_reads_the_registered_definition_field():
     # The registry's first chunk, as pcc_capi_cext_type_module_slot finds it.
     memory.ns["pcc_capi_cext_type_module_slot"] = lambda index: memory.add(table, index * 8)
     assert memory.ns["PyType_GetModuleByDef"](type_obj, definition) is module
+
+
+def test_registration_publishes_type_and_module_in_separate_steps():
+    from tests.python.runtime_body_model import RUNTIME as runtime_dir, load_functions
+
+    memory = _Memory()
+    ns = memory.ns
+    module, definition = object(), memory.definition()
+    assert memory.register(module, definition, _Block(16)) == 0
+    type_obj, slot, count = _Block(400), _Block(8), _Block(8)
+    memory.globals["pcc_capi_cext_type_count"] = count
+    memory.store(count, 0, 1)
+    memory.store(type_obj, 392, ns["PY_TYPE_CEXT_TAG_BASE"])
+    events = []
+
+    def tag_read(ptr, offset, order):
+        if ptr is type_obj:
+            assert offset == 392
+            events.append("type")
+        return memory.acquire(ptr, offset, order)
+
+    def read(ptr, offset, order):
+        if ptr is slot:
+            events.append("module")
+        return memory.load_word(ptr, offset, order)
+
+    def publish(ptr, offset, value, order):
+        assert ptr is slot and offset == 0 and value is module
+        events.append("publish")
+        memory.store_word(ptr, offset, value, order)
+
+    ns.update(pcc_capi_is_type_object=lambda _: 1, pcc_capi_type_has_class=lambda _: 0,
+              pcc_capi_cext_type_module_slot=lambda index: slot if index == 0 else None,
+              py_incref=lambda value: events.append(value), atomic_load_i32=tag_read,
+              atomic_store_i64=publish, atomic_load_i64=read)
+    name = "pcc_capi_type_object_is_callable"
+    load_functions(runtime_dir / "py_capi_cext_runtime.py", {name}, ns)
+    assert ns[name](type_obj) == 1
+    assert ns["_attach_type_module"](type_obj, module) is type_obj
+    assert ns["PyType_GetModule"](type_obj) is module
+    assert ns["PyType_GetModuleByDef"](type_obj, definition) is module
+    assert events == ["type", "type", module, "publish", "type", "module", "type", "module"]
 
 
 def test_module_creation_allocates_state_then_complete_record():

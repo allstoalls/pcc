@@ -46,6 +46,7 @@ class Index:
             'global_store_ptr': lambda name, value: self.store(name, 0, value),
             'load_ptr': self.load, 'load_i64': self.load, 'load_i32': self.load,
             'store_ptr': self.store, 'store_i64': self.store,
+            'atomic_load_i32': self.load,
             'atomic_load_i64': self.load, 'atomic_store_i64': self.store,
             'atomic_rmw_i64': self.rmw, 'atomic_cas_i64': self.cas,
             'atomic_fence': self.fences.append,

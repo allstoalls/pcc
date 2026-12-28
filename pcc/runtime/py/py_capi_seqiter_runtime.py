@@ -34,6 +34,7 @@ from pcc.extern import (
     extern,
 )
 from pcc.unsafe import (
+    atomic_load_i32,
     cstr,
     define_global_i64_array,
     function_addr,
@@ -96,7 +97,7 @@ def pcc_capi_seqiter_traverse(obj, visit, arg) -> int:
 
 def _seqiter_type() -> c_ptr:
     t = global_addr("pcc_capi_seqiter_type")
-    if load_i64(t, 392) != 0:
+    if atomic_load_i32(t, 392, "acquire") != 0:
         return t
     store_i64(t, 0, 1)  # refcount
     store_ptr(t, 32, cstr("iterator"))

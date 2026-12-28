@@ -22,6 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     call_i64_ptr2,
     call_i64_ptr3,
     call_void_ptr_i64_ptr,
@@ -72,7 +73,7 @@ def pcc_capi_visit_cext_object_slots(o, visit, ctx) -> int:
         return 0
     tag: int = load_i32(o, 8)
     offset = tag - (PY_TYPE_CEXT_TAG_BASE)
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     if offset < 0 or offset >= count:
         return 0
     type_obj = pcc_capi_cext_type_at(offset)

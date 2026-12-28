@@ -2800,18 +2800,38 @@
       "chapter_ids": [
         "capi.module-state"
       ],
-      "scope": "Retain the state, definition and root of each successfully registered extension module across overlapping registrations. Single-phase modules become visible to PyState_FindModule after loader attachment. This covers the append-only registry and excludes unloading, m_clear and m_free.",
+      "scope": "Retain the state, definition and root of each successfully registered extension module across overlapping registrations. Single-phase modules become visible to PyState_FindModule after loader attachment. Identify registered extension types by exact address across collisions and chunk growth. Publish a retained module separately from its type tag. This covers the append-only registry and excludes unloading, m_clear and m_free.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e2de0189f208857c2e03c27ea77ce776628827bce288207f983544e1095b4ddc",
+        "source_revision": "sha256:1401ea1cd82af930fbe16fa6d07dc29ca86296088497a14235773729ae647e3d",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_module_state_runtime.py",
-            "sha256": "e0ba35e75bf50feb3e16569a3ca32ceea5cccc86319afb0719a5cd0a5daec09d"
+            "sha256": "281f5c78c1efab56b3a8f2577fca201a007f73ecc74629dbf9b0a366e8f58b76"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "6d453770206c08c97b90b2c9fe56910c528ff1be614654299983a4e5ae3bdf8e"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_cext_runtime.py",
+            "sha256": "9dafcd890e4b6ab89e93d79e45519d3f86637bf8ec1741b6045995e490cb158b"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_visit_runtime.py",
+            "sha256": "67a86126e79d58cb01dcde95ec71bf965f3c740f6a3bfcbeced8d57529595d29"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_seqiter_runtime.py",
+            "sha256": "64562706b1f63e7b405042662f8e583f0cff4ac5a42d3fa1963a8f4c46cb9731"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_slot_wrapper_runtime.py",
+            "sha256": "97df3de5febe9d4617cb4a496c255f245e8f943688564a4485f393a745824bfa"
           },
           {
             "path": "utils/fake_libc_include/Python.h",
-            "sha256": "ea77c4fec84198585d26324e2ec5b9bacd71c2eaf117c0f105a42612a33d4f89"
+            "sha256": "b1b373936f371668b48dcbdf7777822af4f738775601531ab6001f602f4aeb15"
           }
         ]
       },
@@ -2819,7 +2839,11 @@
       "tests": [
         "tests/python/test_capi_module_state_record_bounds.py::test_competing_registration_preserves_both_states_and_roots",
         "tests/python/test_capi_module_state_record_bounds.py::test_find_module_returns_only_attached_single_phase_modules",
-        "tests/python/test_capi_module_state_publication.py::test_native_module_state_publication"
+        "tests/python/test_capi_module_state_publication.py::test_native_module_state_publication",
+        "tests/python/test_capi_module_state_record_bounds.py::test_registration_publishes_type_and_module_in_separate_steps",
+        "tests/python/test_capi_type_registry.py::test_exact_extension_type_membership_on_growing_registry",
+        "tests/python/test_capi_type_registry.py::test_registered_tag_excludes_adjacent_padding",
+        "tests/proof/test_cext_registry.py::test_lookup_agrees_with_membership_for_any_bucket_function"
       ],
       "diagnostics": [],
       "evidence": []

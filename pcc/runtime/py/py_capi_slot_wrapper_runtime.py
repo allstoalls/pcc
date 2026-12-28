@@ -35,6 +35,7 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_BOOL, PY_TYPE_FUNC
 
 from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     call_i32_ptr1,
     call_i64_ptr1,
     call_i64_ptr2,
@@ -1726,7 +1727,7 @@ def pcc_capi_type_special_changed(type_obj, name) -> int:
     if known == 0:
         return 0
     status: int = pcc_capi_type_fix_slots(type_obj)
-    registered: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    registered: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     index = 0
     while index < registered and status == 0:
         other = pcc_capi_cext_type_at(index)

@@ -9,7 +9,8 @@ tag management helpers, Py_SIZE-style size access, and the subtype walk.
 
 Owned surface (stable C ABI names):
 
-  data:  Py*_Type tokens, pcc_capi_cext_types[1024],
+  data:  Py*_Type tokens, pcc_capi_cext_type_buckets[2048],
+         pcc_capi_cext_types[2048] (1024 type pointers and 1024 links),
          pcc_capi_cext_type_count, pcc_capi_cext_type_modules[1024] (the
          first chunk of each registry; later chunks hang off
          pcc_capi_cext_type_chunks / pcc_capi_cext_type_module_chunks),
@@ -28,15 +29,9 @@ tp_vectorcall (52 x 8-byte words = 416 bytes).  Only ob_base {refcount=1,
 type_tag=0, flags=0}, tp_name, tp_flags and tp_base are set; everything else
 is zero.
 
-Registry contract (shared with the retained C helpers that stay in
-the removed py_capi_shim.c for later slices): pcc_capi_cext_types holds the registered
-PyTypeObject* pointers, pcc_capi_cext_type_count the next free slot, and
-pcc_capi_cext_type_modules the owning module per dynamic tag.  The C side
-declares these extern and keeps writing through them.
-
-PyType_Ready / PyType_Modified / PyType_GenericAlloc / PyType_FromSpec /
-PyType_GetSlot / PyType_GetFlags and the cext object helpers stay C-side for
-now; they call the exported pcc-Python helpers below via extern.
+The registry maps a dynamic type tag to a permanent type pointer and its
+owning module. Reverse lookups compare addresses in that same registry
+and never dereference the candidate. See the chunk layout below.
 """
 
 __pcc_runtime_port__ = True
@@ -74,6 +69,7 @@ from pcc.unsafe import (
     atomic_clear,
     atomic_load_i32,
     atomic_load_i64,
+    atomic_store_i32,
     atomic_store_i64,
     atomic_test_and_set,
     call_i64_ptr1,
@@ -152,11 +148,34 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 # values as literals below: library-mode modules do not run module-top
 # initializers before their exported functions are called.
 
-define_global_null_ptr_array("pcc_capi_cext_types", 1024)
+# Each type chunk holds 1024 keys, then 1024 links to older key slots.
+# A bucket contains the address of its newest key slot. The key and link
+# are immutable before a reader can acquire that head. Type objects and
+# registry chunks both have process lifetime, so no reader pins either.
+define_global_null_ptr_array("pcc_capi_cext_types", 2048)
+define_global_null_ptr_array("pcc_capi_cext_type_buckets", 2048)
 define_global_null_ptr_array("pcc_capi_cext_type_modules", 1024)
 define_global_null_ptr_array("pcc_capi_cext_type_chunks", 256)
 define_global_null_ptr_array("pcc_capi_cext_type_module_chunks", 256)
 define_global_i32("pcc_capi_cext_type_count", 0)
+
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+
+
+def _cext_bucket(o) -> c_ptr:
+    word: int = ptr_to_int(o) >> 3
+    bucket: int = (word ^ (word >> 11)) & 2047
+    return ptr_add(global_addr("pcc_capi_cext_type_buckets"), bucket * 8)
+
+
+def _cext_registered(o) -> int:
+    slot = int_to_ptr(atomic_load_i64(_cext_bucket(o), 0, "acquire"))
+    while not ptr_is_null(slot):
+        if ptr_eq(load_ptr(slot, 0), o):
+            return 1
+        slot = load_ptr(slot, 8192)
+    return 0
 
 
 @c_abi_typed_export("pcc_capi_cext_type_slot", "ptr", ("i64",))
@@ -167,7 +186,7 @@ def pcc_capi_cext_type_slot(index: int) -> c_ptr:
         return null()
     if index < 1024:
         return ptr_add(global_addr("pcc_capi_cext_types"), index * 8)
-    chunk = load_ptr(global_addr("pcc_capi_cext_type_chunks"), (index >> 10) * 8)
+    chunk = int_to_ptr(atomic_load_i64(global_addr("pcc_capi_cext_type_chunks"), (index >> 10) * 8, "acquire"))
     if ptr_is_null(chunk):
         return null()
     return ptr_add(chunk, (index & 1023) * 8)
@@ -181,7 +200,7 @@ def pcc_capi_cext_type_module_slot(index: int) -> c_ptr:
         return null()
     if index < 1024:
         return ptr_add(global_addr("pcc_capi_cext_type_modules"), index * 8)
-    chunk = load_ptr(global_addr("pcc_capi_cext_type_module_chunks"), (index >> 10) * 8)
+    chunk = int_to_ptr(atomic_load_i64(global_addr("pcc_capi_cext_type_module_chunks"), (index >> 10) * 8, "acquire"))
     if ptr_is_null(chunk):
         return null()
     return ptr_add(chunk, (index & 1023) * 8)
@@ -190,7 +209,7 @@ def pcc_capi_cext_type_module_slot(index: int) -> c_ptr:
 @c_abi_typed_export("pcc_capi_cext_type_at", "ptr", ("i64",))
 def pcc_capi_cext_type_at(index: int) -> c_ptr:
     """The registered type at index, or NULL past the registered count."""
-    if index < 0 or index >= load_i32(global_addr("pcc_capi_cext_type_count"), 0):
+    if index < 0 or index >= atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire"):
         return null()
     slot = pcc_capi_cext_type_slot(index)
     if ptr_is_null(slot):
@@ -198,26 +217,26 @@ def pcc_capi_cext_type_at(index: int) -> c_ptr:
     return load_ptr(slot, 0)
 
 
+def _cext_chunk(table, offset: int, words: int) -> int:
+    if atomic_load_i64(table, offset, "acquire") != 0:
+        return 0
+    chunk = calloc_c(words, 8)
+    if ptr_is_null(chunk):
+        return -1
+    if atomic_cas_i64(table, offset, 0, ptr_to_int(chunk), "acq_rel", "acquire") != 0:
+        free_c(chunk)
+    return 0
+
+
 def _cext_registry_reserve(index: int) -> int:
-    """Make the chunks that hold entry index; 0 on success."""
     if index < 1024:
         return 0
     if index >= 262144:
         return -1
-    chunk_offset: int = (index >> 10) * 8
-    types_chunk = load_ptr(global_addr("pcc_capi_cext_type_chunks"), chunk_offset)
-    if ptr_is_null(types_chunk):
-        types_chunk = calloc_c(1024, 8)
-        if ptr_is_null(types_chunk):
-            return -1
-        store_ptr(global_addr("pcc_capi_cext_type_chunks"), chunk_offset, types_chunk)
-    modules_chunk = load_ptr(global_addr("pcc_capi_cext_type_module_chunks"), chunk_offset)
-    if ptr_is_null(modules_chunk):
-        modules_chunk = calloc_c(1024, 8)
-        if ptr_is_null(modules_chunk):
-            return -1
-        store_ptr(global_addr("pcc_capi_cext_type_module_chunks"), chunk_offset, modules_chunk)
-    return 0
+    offset: int = (index >> 10) * 8
+    if _cext_chunk(global_addr("pcc_capi_cext_type_chunks"), offset, 2048) != 0:
+        return -1
+    return _cext_chunk(global_addr("pcc_capi_cext_type_module_chunks"), offset, 1024)
 
 
 def _cext_tag_for_type(type_ptr) -> int:
@@ -228,23 +247,37 @@ def _cext_tag_for_type(type_ptr) -> int:
     """
     if ptr_is_null(type_ptr):
         return PY_TYPE_NONE  # PY_TYPE_NONE
-    existing: int = load_i32(type_ptr, 392)  # tp_version_tag
+    existing: int = atomic_load_i32(type_ptr, 392, "acquire")
     if existing != 0:
         return existing
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
-    if _cext_registry_reserve(count) != 0:
-        return 0
-    tag: int = (PY_TYPE_CEXT_TAG_BASE) + count
-    store_ptr(pcc_capi_cext_type_slot(count), 0, type_ptr)
-    store_i32(global_addr("pcc_capi_cext_type_count"), 0, count + 1)
-    store_i32(type_ptr, 392, tag)
-    # The registry keeps this pointer for the life of the process and tags
-    # are never reused, so the type must never be freed.  Instances do not
-    # hold a reference to their type here (pcc frees an extension object's
-    # body itself), so C code that drops its last reference to a heap type
-    # while instances live, as CPython allows, would free it under them.
-    # PY_FLAG_IMMORTAL is 1 in the header flags word.
+    limit = global_addr("pcc_capi_cext_type_count")
+    while True:
+        count: int = atomic_load_i32(limit, 0, "acquire")
+        # Allocate outside the graph lock. A different thread may have
+        # published this type or consumed the last slot in the chunk.
+        if _cext_registry_reserve(count) != 0:
+            return atomic_load_i32(type_ptr, 392, "acquire")
+        pcc_py_gc_minor_graph_lock()
+        existing = atomic_load_i32(type_ptr, 392, "acquire")
+        if existing != 0:
+            pcc_py_gc_minor_graph_unlock()
+            return existing
+        if atomic_load_i32(limit, 0, "acquire") == count:
+            break
+        pcc_py_gc_minor_graph_unlock()
+
+    tag: int = PY_TYPE_CEXT_TAG_BASE + count
+    slot = pcc_capi_cext_type_slot(count)
+    head = _cext_bucket(type_ptr)
+    # The registry retains even heap types for the life of the process.
+    # Instances rely on this reference instead of taking their own.
     store_i32(type_ptr, 12, load_i32(type_ptr, 12) | 1)
+    store_ptr(slot, 0, type_ptr)
+    store_ptr(slot, 8192, int_to_ptr(atomic_load_i64(head, 0, "acquire")))
+    atomic_store_i64(head, 0, ptr_to_int(slot), "release")
+    atomic_store_i32(limit, 0, count + 1, "release")
+    atomic_store_i32(type_ptr, 392, tag, "release")
+    pcc_py_gc_minor_graph_unlock()
     return tag
 
 
@@ -255,7 +288,7 @@ def pcc_capi_cext_tag_for(type_ptr) -> int:
 
 @c_abi_typed_export("pcc_capi_is_cext_type_tag", "i64", ("i64",))
 def pcc_capi_is_cext_type_tag(type_tag: int) -> int:
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     offset: int = type_tag - (PY_TYPE_CEXT_TAG_BASE)
     if offset >= 0 and offset < count:
         return 1
@@ -619,15 +652,7 @@ def _is_type_object(o) -> int:
         return 1
     if _class_type_tag(o) >= 0:
         return 1
-    # A registered type keeps its dynamic tag in tp_version_tag; static
-    # types and None carry tag 0 at offset 8 like a type does.
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
-    i: int = 0
-    while i < count:
-        if ptr_eq(o, pcc_capi_cext_type_at(i)):
-            return 1
-        i += 1
-    return 0
+    return _cext_registered(o)
 
 
 @c_abi_typed_export("pcc_capi_is_type_object", "i32", ("ptr",))
@@ -1045,7 +1070,7 @@ def pcc_capi_type(o) -> c_ptr:
         return global_addr("_PyNotImplemented_Type")
     if tag == PY_TYPE_ELLIPSIS:
         return global_addr("PyEllipsis_Type")
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     if tag >= (PY_TYPE_CEXT_TAG_BASE) and tag < (PY_TYPE_CEXT_TAG_BASE) + count:
         return pcc_capi_cext_type_at(tag - PY_TYPE_CEXT_TAG_BASE)
     if tag == PY_TYPE_BOOL:  # PY_TYPE_BOOL
@@ -1110,7 +1135,7 @@ def pcc_capi_type_addr(o) -> c_ptr:
     if load_i32(o, 8) == PY_TYPE_NONE and not ptr_eq(o, global_load_ptr("py_None")):
         _adopt_static_instance(o)
     tag: int = load_i32(o, 8)
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     if tag >= (PY_TYPE_CEXT_TAG_BASE) and tag < (PY_TYPE_CEXT_TAG_BASE) + count:
         # A PyDescrObject keeps its declaring type at +16. Its own type is
         # a builtin token and has a stable Py_TYPE slot below.
@@ -1949,7 +1974,7 @@ def pcc_capi_type_subclasses_method(type_obj, unused) -> c_ptr:
     result = PyList_New(0)
     if ptr_is_null(result):
         return null()
-    count: int = load_i32(global_addr("pcc_capi_cext_type_count"), 0)
+    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
     index: int = 0
     while index < count:
         candidate = pcc_capi_cext_type_at(index)
