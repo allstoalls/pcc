@@ -125,7 +125,10 @@ def test_feature_coverage_distinguishes_runtime_from_other_boundaries():
     assert inventory["python.imports.private-dotted"] == {
         "route": "runtime", "status": "supported", "group": "private_imports",
     }
-    assert inventory["python.classes.builtin-container-bases"]["route"] == "diagnostic"
+    assert inventory["python.classes.builtin-container-bases"] == {
+        "route": "runtime", "status": "supported", "group": "mutable_binary",
+    }
+    assert inventory["python.classes.owned-module-bases"]["route"] == "diagnostic"
     assert inventory["python.capi-buffer-slots"]["route"] == "extension"
     assert inventory["python.asyncio.tls-servers"]["route"] == "integration"
     assert inventory["core.iter.reversed"]["status"] == "supplemental"
