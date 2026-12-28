@@ -53,6 +53,7 @@ pcc_current_native_thread_token = extern(
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_gc_index_insert = extern("py_gc_index_insert", (c_ptr, c_ptr), c_int64)
 py_gc_index_remove = extern("py_gc_index_remove", (c_ptr,), c_ptr)
+pcc_gc_young_sieve = extern("pcc_gc_young_sieve", (c_int64, c_int64), c_int64)
 pcc_allocator_object_cells_enumerate = extern(
     "pcc_allocator_object_cells_enumerate", (c_ptr, c_int64, c_int64), c_int64
 )
@@ -970,6 +971,14 @@ def py_gc_untrack(obj: c_ptr) -> None:
         _tracked_shard_unlock(index)
 
 
+@c_abi_export("pcc_gc_young_kept_in_middle")
+def _young_kept_in_middle() -> i64:
+    """1 when the middle generation takes what this young collection keeps."""
+    if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+        return 0
+    return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 0
+
+
 @c_abi_export("pcc_gc_tracked_materialize")
 def pcc_gc_tracked_materialize() -> i64:
     """Acquire a complete stopped-world tracked view, or borrow an outer one.
@@ -1023,6 +1032,15 @@ def pcc_gc_tracked_materialize() -> i64:
         # The logged inputs are stable under this stop. Validate and index
         # once, without a count pass or an intermediate array of addresses.
         atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
+        if (load_i32(global_addr("pcc_gc_backend0_young_request"), 0) != 3
+                and ptr_is_null(global_load_ptr("pcc_gc_young_handover_blocks")) != 0
+                and atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") == 0):
+            # Every object with the young flag is in the log now, or joins it.
+            sieved: i64 = pcc_gc_young_sieve(middle, _young_kept_in_middle())
+            if sieved >= -1:
+                if sieved < 0:
+                    _release_tracked_view(0, null(), 0)
+                return sieved
         added: i64 = _visit_young_log(null(), 0, required, 1)
         if added >= 0 and middle != 0:
             kept: i64 = _middle_rejoin(required & ~_TRACKED, 1)
@@ -1131,10 +1149,8 @@ def _release_tracked_view(commit_ages: i64, outer_head, borrowed_young: i64) -> 
         return
     young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
     middle: i64 = 0
-    if (commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) != 0
-            and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1
-            and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
-        middle = 1
+    if commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) != 0:
+        middle = _young_kept_in_middle()
     node = global_load_ptr("py_gc_head")
     global_store_ptr("py_gc_head", outer_head)
     if ptr_is_null(outer_head) == 0:

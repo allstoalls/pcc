@@ -44,6 +44,7 @@ INTERNAL_SYMBOLS = {
     "pcc_gc_young_log_reset",
     # The middle generation (pcc/proof/generations.py).
     "pcc_gc_middle_note",
+    "pcc_gc_young_kept_in_middle",
     "pcc_gc_middle_drop",
     "pcc_gc_middle_rejoin",
     "pcc_gc_default_drain_deferred_nodes",
@@ -72,6 +73,7 @@ RAW_FUNCTION_IMPORTS = {
     *(["tlv_bootstrap"] if sys.platform == "darwin" else []),
     # The young log keeps an entry only while its address is a live object.
     "pcc_gc_backend0_full_abort",
+    "pcc_gc_young_sieve",
     "pcc_gc_granule_is_object_start",
     "pcc_gc_managed_pointer_index_contains",
     "free",

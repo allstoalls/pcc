@@ -1,14 +1,17 @@
 """Read when the automatic collections look at which generation.
 
 ``python -m pcc.proof.extract_generations`` reads ``_gc_generation_due`` of
-``py_obj.py`` and what ``freestanding_gc_tracking.py`` and
+``py_obj.py`` and what ``freestanding_gc_tracking.py``,
+``freestanding_gc_young_sieve.py`` and
 ``freestanding_gc_backend0_incremental.py`` do with the middle generation, and
 prints ``pcc/proof/generations_source.py``. A test repeats this.
 
 This translator is trusted. It writes ``due`` from the statements of the
 runtime. The other functions must have the statements below, and the counters
 and the blocks may be written where ``WRITES`` says and nowhere else. The
-addresses that a list of blocks holds are one list, the newest first.
+addresses that a list of blocks holds are one list, the newest first. The sieve
+notes and takes the same objects as the steps without it: what it gathers from
+the blocks is what ``_middle_rejoin`` would make young, or it changes nothing.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ import sys
 from pcc.proof.ways import RUNTIME, Unsupported, functions_of, statements
 
 OBJECTS, TRACKING, FULL = "py_obj.py", "freestanding_gc_tracking.py", "freestanding_gc_backend0_incremental.py"
+SIEVE = "freestanding_gc_young_sieve.py"
 WHOLE = {
     "_middle_note": """
 block = global_load_ptr("pcc_gc_middle_blocks")
@@ -73,6 +77,11 @@ while ptr_is_null(block) == 0:
     block = following
 return total
 """,
+    "_young_kept_in_middle": """
+if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+    return 0
+return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 0
+""",
 }
 #: The numbers that ``_gc_generation_due`` compares, by the expressions that read them.
 READ = {
@@ -86,10 +95,8 @@ READ = {
 ORDER = {ast.Gt: "{1} < {0}", ast.GtE: "{1} <= {0}"}
 #: Where a survivor is noted, a middle collection takes the notes, and a full one drops them.
 KEEPS = """
-if (commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) != 0
-        and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1
-        and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
-    middle = 1
+if commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) != 0:
+    middle = _young_kept_in_middle()
 """
 NOTES = """
 if ptr_is_null(obj) == 0:
@@ -104,6 +111,26 @@ if (required != _TRACKED and load_i32(global_addr("pcc_gc_backend0_young_request
         and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
     middle = 1
 """
+SIEVES = """
+sieved: i64 = pcc_gc_young_sieve(middle, _young_kept_in_middle())
+"""
+SIEVE_TAKES = """
+while in_cells != 0 and ptr_is_null(blocks) == 0:
+    in_cells = _gather(ptr_add(blocks, _BLOCK_ITEMS), load_i64(blocks, _BLOCK_COUNT), 1, items, context)
+    blocks = load_ptr(blocks, 0)
+"""
+SIEVE_KEEPS = """
+if nodes >= 0:
+    if rejoin != 0:
+        pcc_gc_middle_drop()
+    _keep(items, count, young, middle)
+"""
+SIEVE_NOTES = """
+if ptr_is_null(obj) == 0:
+    store_i32(obj, 12, load_i32(obj, 12) & ~young)
+    if middle != 0:
+        pcc_gc_middle_note(obj)
+"""
 STARTS = """
 store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD)
 pcc_gc_middle_drop()
@@ -111,7 +138,7 @@ pcc_gc_middle_drop()
 #: The statements that name one of the three words, by function.
 WRITES = {
     (TRACKING, "_middle_note"), (TRACKING, "pcc_gc_middle_drop"), (TRACKING, "_middle_rejoin"),
-    (OBJECTS, "_gc_maybe_auto_collect"),
+    (OBJECTS, "_gc_maybe_auto_collect"), (SIEVE, "pcc_gc_young_sieve"),
 }
 WORDS = ("pcc_gc_middle_blocks", "pcc_gc_backend0_middle_collections")
 
@@ -159,13 +186,17 @@ def has(functions, name, wanted):
 
 
 def translate(root=RUNTIME):
-    objects, tracking, full = (functions_of(root, name) for name in (OBJECTS, TRACKING, FULL))
+    objects, tracking, full, sieve = (functions_of(root, name) for name in (OBJECTS, TRACKING, FULL, SIEVE))
     for name, text in WHOLE.items():
         if [ast.unparse(node) for node in statements(tracking[name])] != normal(text):
             raise Unsupported(name)
     has(tracking, "_release_tracked_view", KEEPS)
     has(tracking, "_release_tracked_view", NOTES)
     has(tracking, "pcc_gc_tracked_materialize", TAKES)
+    has(tracking, "pcc_gc_tracked_materialize", SIEVES)
+    has(sieve, "pcc_gc_young_sieve", SIEVE_TAKES)
+    has(sieve, "pcc_gc_young_sieve", SIEVE_KEEPS)
+    has(sieve, "_keep", SIEVE_NOTES)
     has(full, "_start", STARTS)
     for name in sorted(os.listdir(root)):
         if name.endswith(".py") and name != "freestanding_gc_state.py":

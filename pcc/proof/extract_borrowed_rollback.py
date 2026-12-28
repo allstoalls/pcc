@@ -8,7 +8,7 @@ from pcc.proof.extract_primary_side_index import INDEX, function, translate as v
 from pcc.proof.extract_tracked_pool_duplicate import translate as validate_pool
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
-RELEASE = "9a378a7aa417d12d0978cf9973ec8249638f65ad6691d405b91fef76d94a68d6"
+RELEASE = "355bbe4220c0b74031cacdd88167587a6c33c9422ad6c6769db60890aa32fd14"
 REMOVE = "a34b87d923774bb7db3ec619da4b71520200765a55c48f56c1d924c6e0788752"
 GLOBALS = {
     "py_gc_head": 'define_global_ptr_null("py_gc_head")',

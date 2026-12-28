@@ -61,7 +61,9 @@ int main(void) {
     pcc_gc_store_root_take(&roots[5], py_tuple_new(0));
     if (!roots[3] || !roots[4] || !roots[5] ||
         !(flags(roots[3]) & young) || !(flags(roots[4]) & young)) return 14;
-    pcc_gc_young_request_set(1);
+    /* The view for a handed over piece has every young object. The one for a
+       request of 1 leaves out what has a reference from outside. */
+    pcc_gc_young_request_set(3);
     if (pcc_stop_the_world() != 0) return 15;
     pcc_gc_default_table_lock();
     int status = 0, acquired = 0;

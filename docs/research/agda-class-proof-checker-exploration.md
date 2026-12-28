@@ -1201,6 +1201,22 @@ Not proved about the source here: the pass that visits the references, the
 writing of the pieces and the handover. A node is a block of its own in the
 model, while in the runtime many nodes share a block.
 
+#### Young objects before the verdict
+
+Most young collections find nothing. The sieve in front of the verdict counts
+the references from outside the young objects in one spare word of each cell and
+gives nodes only to the objects that none of them reaches.
+
+| Theorem | What it says |
+| --- | --- |
+| [`sizes_are_back`](../../pcc/proof/young_sieve.py) | The borrowed word of each cell is at the end what it was |
+| [`no_garbage_is_missed`](../../pcc/proof/young_sieve.py) | Young objects that only young objects of the same set refer to all get a node |
+| [`room`](../../pcc/proof/young_sieve.py) | The stack of the rescued objects never needs more places than the view has objects |
+
+That nothing else is freed needs no theorem here: the verdict is safe for any
+set of nodes. Assumed: the world stands, the walk over an object gives each of
+its references once, and no object has 2**62 of them.
+
 #### One collection at a time
 
 [The heap's machine](../../pcc/proof/heap_safety.py) begins a collection only

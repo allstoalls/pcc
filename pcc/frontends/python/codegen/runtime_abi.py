@@ -2610,6 +2610,10 @@ def _cross_object_signatures_part_12():
     ),
     "pcc_gc_backend0_full_abort": ((), "c_void"),
     "pcc_gc_middle_drop": ((), "c_void"),
+    # The sieve before the verdict of a young collection.
+    "pcc_gc_middle_note": (("c_ptr",), "c_void"),
+    "pcc_gc_materialize_one": (("c_ptr",), "c_int64"),
+    "pcc_gc_young_sieve": (("c_int64", "c_int64"), "c_int64"),
     "pcc_gc_backend0_full_mark": (("c_ptr",), "c_void"),
     "pcc_gc_backend0_mark_runtime_roots": ((), "c_void"),
     "pcc_gc_young_log_note": (("c_ptr",), "c_void"),

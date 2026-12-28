@@ -14,7 +14,7 @@ from pcc.proof.session import CheckError, Session
 from pcc.proof.ways import RUNTIME, Unsupported
 
 PROOF = Path(generations_source.__file__).parent
-FILES = (extract_generations.OBJECTS, extract_generations.TRACKING, extract_generations.FULL)
+FILES = (extract_generations.OBJECTS, extract_generations.TRACKING, extract_generations.FULL, extract_generations.SIEVE)
 
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIM = '''
@@ -93,6 +93,7 @@ def test_other_generations_are_not_proved(old, new):
     (extract_generations.OBJECTS, "    if young_runs > load_i32(global_addr(\"py_gc_threshold1\"), 0):\n", "    if young_runs > 10:\n"),
     (extract_generations.TRACKING, "                if middle != 0:\n                    _middle_note(obj)\n", "                _middle_note(obj)\n"),
     (extract_generations.FULL, "    pcc_gc_middle_drop()\n", ""),
+    (extract_generations.SIEVE, "        pcc_gc_middle_note(obj)\n", "        pass\n"),
 ])
 def test_another_runtime_is_not_read(tmp_path, name, old, new):
     for file in FILES:
