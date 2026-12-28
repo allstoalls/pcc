@@ -97,6 +97,10 @@ _MIRRORED_COMPARE_OP = {
 }
 
 
+#: The runtime call of each comparison of two objects as a bit.
+OBJECT_COMPARES = {"==": "py_obj_eq_value", "!=": "py_obj_ne_value", "<": "py_obj_lt", "<=": "py_obj_le", ">": "py_obj_gt", ">=": "py_obj_ge"}
+
+
 class CompareMembershipLoweringMixin:
     def _emit_frame_rooted_membership(self, expr, runtime_name):
         sources = frame_operand_sources(self, (expr.lhs, expr.rhs))
@@ -159,6 +163,12 @@ class CompareMembershipLoweringMixin:
         finally:
             restore_frame_operand_modes(self, previous)
 
+    def _emit_object_compare_call(self, expr: Compare, lhs_obj: ir.Value, rhs_obj: ir.Value, name_prefix: str, pinned_release_on_error=()) -> ir.Value:
+        """The runtime's answer, and the error edge that releases the pinned operands."""
+        compared = self.builder.call(self.runtime[OBJECT_COMPARES[expr.op]], [lhs_obj, rhs_obj], name=self._fresh(name_prefix + ".cmp"))
+        self._emit_post_call_err_check(self._expr_span_or_none(expr), pinned_release_on_error=pinned_release_on_error)
+        return compared
+
     def _emit_runtime_object_compare(
         self,
         expr: Compare,
@@ -178,14 +188,7 @@ class CompareMembershipLoweringMixin:
         A caller whose operands live in owning slot roots passes ``roots``
         instead of raw operands, and the call leases them for its duration.
         """
-        runtime_name = {
-            "==": "py_obj_eq_value",
-            "!=": "py_obj_ne_value",
-            "<": "py_obj_lt",
-            "<=": "py_obj_le",
-            ">": "py_obj_gt",
-            ">=": "py_obj_ge",
-        }.get(expr.op)
+        runtime_name = OBJECT_COMPARES.get(expr.op)
         if runtime_name is None:
             raise NotImplementedError(
                 f"Layer 2 does not handle object compare op {expr.op!r}"
@@ -247,15 +250,7 @@ class CompareMembershipLoweringMixin:
             compared.add_incoming(primitive, primitive_end)
             compared.add_incoming(leased, leased_end)
         else:
-            compared = self.builder.call(
-                self.runtime[runtime_name],
-                [lhs_obj, rhs_obj],
-                name=self._fresh(name_prefix + ".cmp"),
-            )
-            self._emit_post_call_err_check(
-                self._expr_span_or_none(expr),
-                pinned_release_on_error=pinned_release_on_error,
-            )
+            compared = self._emit_object_compare_call(expr, lhs_obj, rhs_obj, name_prefix, pinned_release_on_error)
         result = self.builder.icmp_signed(
             "!=",
             compared,
@@ -1352,8 +1347,6 @@ class CompareMembershipLoweringMixin:
         holds the object for as long as exact strs are compared. Only the
         generic comparison, which can run user code, takes a reference.
         """
-        if self._is_text_test(expr):
-            return self._emit_text_test(expr)
         name = expr.rhs if isinstance(expr.lhs, StrLit) else expr.lhs
         literal = expr.lhs if name is expr.rhs else expr.rhs
         if expr.op not in ("==", "!=") or not isinstance(name, Name) or not isinstance(literal, StrLit):
@@ -1383,6 +1376,8 @@ class CompareMembershipLoweringMixin:
             rooted = self._emit_frame_rooted_object_compare(expr)
             if rooted is not None:
                 return rooted
+            if self._is_text_test(expr):
+                return self._emit_text_test(expr)
             if dynamic_operand:
                 local = self._emit_local_literal_equality(expr)
                 if local is not None:

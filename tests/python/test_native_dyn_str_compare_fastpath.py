@@ -71,9 +71,9 @@ def test_dyn_str_compare_fastpath_uses_type_guarded_str_eq(tmp_path):
         emit_llvm_only=True,
     )
     ir_text = ll.read_text(encoding="utf-8")
-    # An exact str tag compares natively; anything else keeps the generic
-    # (``__eq__``-aware) comparison behind the guard.
-    assert "str.predicate.tag" in ir_text
-    assert "@py_obj_type_tag" in ir_text
-    assert re.search(r"str\.predicate\.eq[.\w]* = call [^\n]*@py_str_eq\(", ir_text)
+    # An exact str is compared with the literal in place; anything else keeps
+    # the generic (``__eq__``-aware) comparison behind the guard.
+    assert re.search(r"%text\.test\.type\.is[.\d]* = icmp eq i32 %text\.test\.type\.tag", ir_text)
+    assert re.search(r"%text\.test\.agrees[.\d]* = icmp (eq|ne) i32 %text\.test\.piece", ir_text)
+    assert re.search(r"%text\.test\.cmp[.\d]* = call i64 \(ptr, ptr\) @py_obj_(eq|ne)_value\(", ir_text)
     assert "obj.str.eq" not in ir_text

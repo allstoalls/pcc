@@ -1,6 +1,6 @@
 """Truth tests that ask a str about a literal decide as CPython's do.
 
-``x == "("``, ``x != ""`` and ``x.startswith("br ")`` are compared in place
+``x == "("``, ``x != ""``, ``"0" <= x`` and ``x.startswith("br ")`` are compared in place
 when ``x`` is an exact str in a local name; everything else -- a subclass, a
 number, an object with its own ``__eq__`` or ``startswith`` -- answers itself,
 once, and may raise or give an object that is no bool.
@@ -206,9 +206,108 @@ def program(literals):
         "COUNT", str(count)).replace("VALUES_HERE", values)
 
 
+#: Only one ASCII character is compared in place; the others keep the call.
+LETTERS = ["0", "9", "a", "\x01", "\x7f", "", "\0", "ab", "é"]
+
+ORDERS = '''
+class Text(str):
+    def __lt__(self, other):
+        print("Text.__lt__", other)
+        return str.__lt__(self, other)
+    def __ge__(self, other):
+        print("Text.__ge__", other)
+        return str.__ge__(self, other)
+
+
+class Odd:
+    def __init__(self, answer):
+        self.answer = answer
+    def __lt__(self, other):
+        print("Odd.__lt__", other)
+        return self.answer
+    def __le__(self, other):
+        print("Odd.__le__", other)
+        return self.answer
+    def __gt__(self, other):
+        print("Odd.__gt__", other)
+        if self.answer is None:
+            raise KeyError(other)
+        return self.answer
+    def __ge__(self, other):
+        print("Odd.__ge__", other)
+        return NotImplemented
+
+
+def attempt(ask, value):
+    try:
+        print(ask.__name__, ask(value))
+    except Exception as error:
+        print(ask.__name__, type(error).__name__, error)
+'''
+
+ORDER = '''
+
+def less_NUMBER(x):
+    if x < LITERAL:
+        return "yes", x < LITERAL, LITERAL > x
+    return "no", x < LITERAL, LITERAL > x
+
+
+def most_NUMBER(x):
+    if x <= LITERAL:
+        return "yes", x <= LITERAL, LITERAL >= x
+    return "no", x <= LITERAL, LITERAL >= x
+
+
+def more_NUMBER(x):
+    if not x > LITERAL:
+        return "no", x > LITERAL, LITERAL < x
+    return "yes", x > LITERAL, LITERAL < x
+
+
+def least_NUMBER(x):
+    if not LITERAL <= x:
+        return "no", x >= LITERAL, LITERAL <= x
+    return "yes", x >= LITERAL, LITERAL <= x
+
+
+def between_NUMBER(x):
+    if LITERAL <= x <= "f" or "A" < x < LITERAL:
+        return "in"
+    return [y for y in (1, 2, 3) if x > LITERAL or y > 1]
+
+
+def typed_NUMBER(x: str) -> int:
+    return (1 if x < LITERAL else 0) + (10 if x <= LITERAL else 0) + (100 if x > LITERAL else 0) + (1000 if LITERAL <= x else 0)
+
+
+for value in VALUES:
+    for ask in (less_NUMBER, most_NUMBER, more_NUMBER, least_NUMBER, between_NUMBER):
+        attempt(ask, value)
+    if isinstance(value, str):
+        attempt(typed_NUMBER, value)
+'''
+
+
+def orders():
+    texts = ["", "\0", "\0a", "\x7f", "\x80", "é", "日本", "\U0001f600", "/", ":", "f", "g", "A"]
+    texts += [text + more for text in LETTERS for more in ("", "\0", "x")]
+    values = ", ".join(repr(value) for value in dict.fromkeys(texts))
+    head = ORDERS + (f"\n\nVALUES = [{values}, 5, 2 ** 70, None, True, 1.5, b'a', ('a',), Text(''), Text('a'), Text('ab'), "
+                     "Odd(True), Odd(''), Odd([1]), Odd(None)]\n")
+    return head + "".join(ORDER.replace("NUMBER", str(number)).replace("LITERAL", repr(letter)) for number, letter in enumerate(LETTERS))
+
+
+def test_a_str_is_ordered_as_in_cpython(tmp_path, pcc_runtime_archive):
+    same_output(orders(), tmp_path, pcc_runtime_archive)
+
+
 @pytest.mark.parametrize("part", range(3))
 def test_text_tests_decide_as_cpython(tmp_path, pcc_runtime_archive, part):
-    text = program(LITERALS[part::3])
+    same_output(program(LITERALS[part::3]), tmp_path, pcc_runtime_archive)
+
+
+def same_output(text, tmp_path, pcc_runtime_archive):
     source, binary = tmp_path / "text_tests.py", tmp_path / "text_tests"
     source.write_text(text, encoding="utf-8")
     expected = io.StringIO()

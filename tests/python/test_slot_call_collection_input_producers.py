@@ -15,9 +15,9 @@ from tests.python.test_shared_call_binding import _emit, _function
 
 
 @pytest.mark.parametrize('expression,runtime', (
-    ('list(range(3))', 'py_obj_call'),
-    ('tuple(range(3, 0, -1))', 'py_obj_call'),
-    ('list(reversed(item))', 'py_obj_call'),
+    ('list(range(3))', 'py_range_to'),
+    ('tuple(range(3, 0, -1))', 'py_range_stepping'),
+    ('list(reversed(item))', 'py_obj_reversed'),
     ('list(item.keys())', 'py_dict_view_new'),
     ('tuple(item.values())', 'py_dict_view_new'),
     ('list(item.items())', 'py_dict_view_new'),
@@ -36,19 +36,8 @@ def test_collection_input_result_is_published_before_any_cleanup(expression, run
     else:
         body = '    return take(value=' + expression + (', later=fail()' if site == 'later-error' else '') + ')\n'
     text = _emit(prefix + 'def probe(item):\n' + body)
-    if runtime == 'py_obj_call':
-        # range() and reversed() call the builtin type. Its result becomes the
-        # rooted source before the collection is allocated or filled.
-        call = re.search(r'^  (%(?:range|reversed)\.obj\.call[^ ]*) = call [^\n]*@py_obj_call\(', text, re.M)
-        assert call is not None
-        published = re.search(r'store ptr ' + re.escape(call.group(1)) + r', ptr %\S*\.source\.operand', text)
-        assert published is not None
-        assert '@py_list_new(' not in text[call.end():published.start()]
-        assert '@py_list_new(' in text[published.end():]
-        assert 'strict.nolib.stub' not in text
-        return
     calls = list(re.finditer(
-        r'^  (%(?:call\.slot\.runtime|range\.obj\.call|reversed\.obj)[^ ]*) = call [^\n]*@' + runtime + r'\([^\n]*\)\n',
+        r'^  (%call\.slot\.runtime[^ ]*) = call [^\n]*@' + runtime + r'\([^\n]*\)\n',
         text, re.M,
     ))
     assert calls, runtime

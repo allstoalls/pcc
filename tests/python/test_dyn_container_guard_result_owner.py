@@ -88,7 +88,9 @@ def test_guarded_result_is_an_owned_call_argument():
                       "    builder.store(builder.add(current, one), cursor)\n")
     body = _body(text, "step")
     assert "strict.nolib.stub" not in body
-    assert re.search(r"@py_obj_type_tag\(", body)
+    # The receiver's exact type is read in place, not asked of the runtime.
+    assert re.search(r"%dyn\.set\.recv\.type\.is[.\d]* = icmp eq i32 %dyn\.set\.recv\.type\.tag", body)
+    assert "@py_obj_type_tag(" not in body
 
 
 def test_guarded_result_is_transferred_not_retained_again():

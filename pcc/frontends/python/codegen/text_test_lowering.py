@@ -1,6 +1,6 @@
 """Truth tests that ask an exact str about a literal.
 
-``name == "("``, ``name != ""``, ``name.startswith("br ")``,
+``name == "("``, ``"a" <= name``, ``name.startswith("br ")``,
 ``name.endswith(":")`` and ``" = " in name`` are most of what a scanner does.
 The object is in a slot of this activation and nothing runs between reading
 the slot and the answer, so no reference is taken and no bool is made. The
@@ -36,13 +36,17 @@ def text_pieces(count: int) -> list[tuple[int, int]]:
     return [(0, size), (count - size, size)]
 
 
+#: What an order of the literal and the name says of the name and the literal.
+_TURNED = {"<": ">", "<=": ">=", ">": "<", ">=": "<="}
+
+
 def _text_test_parts(expr):
     """The name, the literal and the kind of the test that ``expr`` is, or None."""
-    if isinstance(expr, Compare) and expr.op in ("==", "!=", "in", "not in"):
+    if isinstance(expr, Compare) and (expr.op in ("==", "!=", "in", "not in") or expr.op in _TURNED):
         if isinstance(expr.lhs, Name) and isinstance(expr.rhs, StrLit):
             return expr.lhs, expr.rhs, expr.op
         if isinstance(expr.lhs, StrLit) and isinstance(expr.rhs, Name):
-            return expr.rhs, expr.lhs, expr.op
+            return expr.rhs, expr.lhs, _TURNED.get(expr.op, expr.op)
     elif (isinstance(expr, Call) and isinstance(expr.func, Attr) and expr.func.name in ("startswith", "endswith")
           and isinstance(expr.func.obj, Name) and len(expr.args) == 1 and not expr.kwargs
           and isinstance(expr.args[0], StrLit) and expr.args[0].value):
@@ -59,7 +63,11 @@ class TextTestMixin:
         name, literal, kind = parts
         if not isinstance(name.ty, (DynType, StrType)):
             return False
-        if kind not in ("in", "not in") and len(self._utf8_byte_values(literal.value)) > TEXT_TEST_LIMIT:
+        data = self._utf8_byte_values(literal.value)
+        if kind in _TURNED:
+            if len(data) != 1 or data[0] == 0:
+                return False
+        elif kind not in ("in", "not in") and len(data) > TEXT_TEST_LIMIT:
             return False
         return frame_operand_sources(self, (name,)) is not None
 
@@ -79,6 +87,8 @@ class TextTestMixin:
                 self.runtime["py_str_contains"], [value, text] if name is expr.rhs else [text, value], name=self._fresh("text.test.found"),
             )
             answer = self.builder.icmp_signed("!=" if kind == "in" else "==", found, ir.Constant(found.type, 0), name=self._fresh("text.test.in"))
+        elif kind in _TURNED:
+            answer = self._emit_text_order(value, self._utf8_byte_values(literal.value)[0], kind, exit_blocks, exit_values, exit_true, exit_false)
         else:
             data = self._utf8_byte_values(literal.value)
             count = ir.Constant(_I64, len(data))
@@ -113,11 +123,12 @@ class TextTestMixin:
         self.builder.position_at_end(generic_bb)
         if kind in ("in", "not in"):
             answer = self._emit_compare(expr)
-        elif kind in ("==", "!="):
+        elif isinstance(expr, Compare):
             self._gc_retain(value, name=self._fresh("text.test.held"))
             text = self._emit_expr_as_pcc_object(literal)
             lhs, rhs = (value, text) if name is expr.lhs else (text, value)
-            answer = self._emit_runtime_object_compare(expr, lhs, rhs, "text.test", pinned_release_on_error=((value, True),))
+            compared = self._emit_object_compare_call(expr, lhs, rhs, "text.test", ((value, True),))
+            answer = self.builder.icmp_signed("!=", compared, ir.Constant(_I64, 0), name=self._fresh("text.test.answer"))
             self._gc_release(value)
         else:
             result = self._emit_generic_method_call_holding_receiver(value, expr, "text.test")
@@ -126,6 +137,33 @@ class TextTestMixin:
         exit_values.append(answer)
         exit_true.append(None)
         exit_false.append(None)
+
+    def _emit_text_order(self, value, letter: int, kind: str, exit_blocks: list, exit_values: list, exit_true: list, exit_false: list) -> ir.Value:
+        """Where an exact str stands to a literal of one ASCII character.
+
+        The order of two str is that of their bytes. The first byte decides
+        unless it is that character, and of an empty str it is the NUL after
+        the text; then the str with more characters is the greater one
+        (pcc/proof/text_order.py).
+        """
+        first = load_field(self, value, ir.Constant(_I64, PYSTROBJECT_DATA_OFFSET), ir.IntType(8), "text.test.first")
+        limit = ir.Constant(ir.IntType(8), letter)
+        if kind in ("<", ">="):
+            return self.builder.icmp_unsigned(kind, first, limit, name=self._fresh("text.test.order"))
+        same_bb = self.current_function.append_basic_block(name=self._fresh("text.test.same"))
+        more_bb = self.current_function.append_basic_block(name=self._fresh("text.test.more"))
+        exit_blocks.append(self.builder.block)
+        exit_values.append(self.builder.icmp_unsigned("<" if kind == "<=" else ">", first, limit, name=self._fresh("text.test.order")))
+        exit_true.append(None)
+        exit_false.append(same_bb)
+        self.builder.position_at_end(same_bb)
+        exit_blocks.append(same_bb)
+        exit_values.append(self.builder.icmp_unsigned("==", first, limit, name=self._fresh("text.test.letter")))
+        exit_true.append(more_bb)
+        exit_false.append(None)
+        self.builder.position_at_end(more_bb)
+        length = load_field(self, value, ir.Constant(_I64, PYSTROBJECT_BYTE_LEN_OFFSET), _I64, "text.test.length")
+        return self.builder.icmp_signed("==" if kind == "<=" else "!=", length, ir.Constant(_I64, 1), name=self._fresh("text.test.long"))
 
     def _emit_text_test(self, expr) -> ir.Value:
         """The test as a bit."""
