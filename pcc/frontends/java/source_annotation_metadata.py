@@ -497,8 +497,8 @@ class MemberParser(ObjectParser):
             if target is None:
                 use.annotation_error("annotation interface is not applicable to " + kind)
             self.registry.require_target(use, target)
-            if target not in ("TYPE", "METHOD"):
-                gap(use.token, "this ordinary metadata stage retains only class and method annotations")
+            if target not in ("TYPE", "METHOD", "CONSTRUCTOR"):
+                gap(use.token, "this ordinary metadata stage retains only class, method and constructor annotations")
 
     def retain(self, owner, name, descriptor, target, uses):
         # Retain *all* checked uses, with runtime projection separately available.
@@ -527,7 +527,8 @@ class MemberParser(ObjectParser):
             if not isinstance(method.result, str) or method.result not in PRIMITIVES | {"void"} or any(
                     not isinstance(dtype, str) or dtype not in PRIMITIVES for dtype in method.parameter_types):
                 gap(uses[0].token, "reference signature metadata requires checked nominal descriptors")
-            self.retain(method.owner, method.token.text, method.descriptor, "METHOD", uses)
+            self.retain(method.owner, "<init>" if constructor else method.token.text, method.descriptor,
+                        "CONSTRUCTOR" if constructor else "METHOD", uses)
         return method
 
 
@@ -536,7 +537,7 @@ def analyze_annotation_metadata(declarations, *, standard_sources, ordinary_sour
 
     Standard sources are explicitly supplied declaration bytes, not a host JDK.
     Ordinary sources are parsed by the owned object grammar; ordinary typecheck,
-    field/constructor metadata, executable emission and reflection remain outside
+    field metadata, executable emission and reflection remain outside
     this stage. No source is rewritten and the ordinary compiler is unchanged.
     """
     registry = Registry(declarations, standard_sources)
@@ -577,9 +578,9 @@ class ProductionAnnotationParser(ObjectParser):
         return occurrence.name, occurrence
 
     def check_annotations(self, kind):
-        if kind not in ("a class", "a method") and self.annotations:
+        if kind not in ("a class", "a method", "a constructor") and self.annotations:
             gap(next(iter(self.annotations.values())).token,
-                "production annotation metadata currently admits only ordinary types and methods")
+                "production annotation metadata currently admits only ordinary types, methods and constructors")
 
     def class_declaration(self, mods, package, imports, static_imports, *, enclosing=None, enclosing_names=()):
         uses = tuple(self.annotations.values())
@@ -644,16 +645,16 @@ def require_closed_namespace(registry, project):
 
 
 def bind_project_annotations(registry, project):
-    """Attach canonical uses to actual classes/methods before class checks."""
+    """Attach canonical uses to actual classes/methods/constructors before class checks."""
     for program in project.user_programs:
         scope = project_scope(program)
         program.annotations = registry.bind_many(program.annotation_uses, scope)
         for use in program.annotations:
             registry.require_target(use, "TYPE")
-        for method in program.methods:
+        for method in (*program.methods, *program.constructors):
             method.annotations = registry.bind_many(method.annotation_uses, scope)
             for use in method.annotations:
-                registry.require_target(use, "METHOD")
+                registry.require_target(use, "CONSTRUCTOR" if method.is_constructor else "METHOD")
                 if use.name == OVERRIDE:
                     if "static" in method.modifiers:
                         use.annotation_error("method does not override or implement a method from a supertype")
@@ -705,7 +706,7 @@ def source_annotation_bytes(registry, project, compilation):
             members.append({"owner":program.name,"target":"TYPE","name":program.simple_name,
                             "descriptor":"L"+program.name+";","symbol":None,"body_symbol":None,
                             "modifiers":sorted(program.modifiers),"annotations":retained})
-        for method in program.methods:
+        for method in (*program.methods, *program.constructors):
             retained = uses(method.annotations)
             if not retained:
                 continue
@@ -714,8 +715,9 @@ def source_annotation_bytes(registry, project, compilation):
             if method.body is not None:
                 symbol, body = method_symbol(*identity), method_body_symbol(*identity)
                 if identity not in actual or symbol not in compilation.module.globals or body not in compilation.module.globals:
-                    raise AssertionError("retained annotation method is not an actual emitted source member")
-            members.append({"owner":identity[0],"target":"METHOD","name":identity[1],
+                    raise AssertionError("retained annotation is not an actual emitted source member")
+            members.append({"owner":identity[0],"target":"CONSTRUCTOR" if method.is_constructor else "METHOD",
+                            "name":identity[1],
                             "descriptor":identity[2],"symbol":symbol,"body_symbol":body,
                             "modifiers":sorted(method.modifiers),"annotations":retained})
     members.sort(key=lambda row:(row["owner"],row["target"],row["name"],row["descriptor"]))

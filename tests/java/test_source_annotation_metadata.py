@@ -100,7 +100,7 @@ def test_unavailable_metadata_does_not_enable_production_compile():
 @pytest.mark.parametrize("source,reason", [
     ("class X { @Missing void run(){} }","actual supplied declaration"),
     ("import meta.Flag; class X { @Flag Object run(){return null;} }","checked nominal descriptors"),
-    ("import meta.Invisible; class X { @Invisible int n; }","only class and method"),
+    ("import meta.Invisible; class X { @Invisible int n; }","only class, method and constructor"),
 ])
 def test_unsupported_metadata_remains_explicit(source,reason):
     with pytest.raises(UnsupportedJava,match=reason):
@@ -363,6 +363,68 @@ def test_production_class_retention_default_and_checked_member_symbol():
     with pytest.raises(UnsupportedJava,match="pinned actual OpenJDK"):
         compiled_program({"Probe.java":"package fixture; class Probe{static int run(){return 1;}}"},
                          DECLARATIONS,META)
+
+
+def test_constructor_metadata_is_bound_to_actual_overloaded_source_members():
+    from pcc.frontends.java.artifact import method_symbol, method_body_symbol
+    from pcc.backend.elf_x86_64 import parse_relocatable
+    source = {"Probe.java": """package fixture; import meta.Flag;
+      class Probe {
+        @Flag protected Probe(){}
+        @Flag(mode=Flag.Mode.OFF) Probe(int n){}
+        Probe(long n){}
+        public static int run(){return 42;}
+      }"""}
+    compiled = compiled_program(source)
+    rows = decode_artifact(compiled)["members"]
+    assert [(r["target"], r["name"], r["descriptor"]) for r in rows] == [
+        ("CONSTRUCTOR", "<init>", "()V"), ("CONSTRUCTOR", "<init>", "(I)V")]
+    obj = parse_relocatable(compiled.emit_object())
+    for row in rows:
+        identity = ("fixture/Probe", "<init>", row["descriptor"])
+        assert identity in compiled.emitted_class_methods
+        assert row["symbol"] == method_symbol(*identity)
+        assert row["body_symbol"] == method_body_symbol(*identity)
+        assert row["symbol"] in compiled.module.globals and row["body_symbol"] in compiled.module.globals
+        assert any(sym.name == row["symbol"] and sym.section_index for sym in obj.symbols)
+        assert row["annotations"][0]["retention"] == "CLASS"
+    assert rows[0]["modifiers"] == ["protected"]
+    assert dict(rows[1]["annotations"][0]["arguments"])["mode"]["value"] == ["meta.Flag.Mode", "OFF"]
+    registry, members = analyze(source, COMPILE_DECLARATIONS, {})
+    assert [(m.target, m.name, m.descriptor) for m in members] == [
+        ("CONSTRUCTOR", "<init>", "()V"), ("CONSTRUCTOR", "<init>", "(I)V")]
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if os.environ.get("PCC_JAVA_ANNOTATION_PACKET") else
+                      "requires actual official pinned annotation declarations")
+def test_actual_api_constructor_target_and_junit_method_target_are_distinct():
+    standard, declarations = pinned_packet()
+    source = {"Probe.java": """package fixture;
+      import org.apiguardian.api.API;
+      import org.junit.jupiter.api.Test;
+      @API(status=API.Status.STABLE, since="5.0")
+      class Probe {
+        @API(status=API.Status.STABLE, since="5.3") protected Probe(){}
+        @Test void actual(){}
+        public static int run(){return 42;}
+      }"""}
+    compilation = compiled_program(source, declarations, standard)
+    rows = decode_artifact(compilation)["members"]
+    ctor = next(r for r in rows if r["target"] == "CONSTRUCTOR")
+    assert (ctor["owner"], ctor["name"], ctor["descriptor"]) == ("fixture/Probe", "<init>", "()V")
+    assert ctor["annotations"][0]["type"] == API
+    assert ctor["annotations"][0]["retention"] == "RUNTIME"
+    with pytest.raises(JavaError, match="not applicable to CONSTRUCTOR") as e:
+        compiled_program({"Probe.java": source["Probe.java"].replace(
+            '@API(status=API.Status.STABLE, since="5.3") protected Probe()', '@Test protected Probe()')},
+                         declarations, standard)
+    assert not isinstance(e.value, UnsupportedJava)
+    with pytest.raises(JavaError, match="not repeatable"):
+        compiled_program({"Probe.java": source["Probe.java"].replace(
+            '@API(status=API.Status.STABLE, since="5.3") protected Probe()',
+            '@API(status=API.Status.STABLE) @org.apiguardian.api.API(status=API.Status.STABLE) protected Probe()')},
+                         declarations, standard)
 
 
 def test_production_annotation_import_is_not_an_ordinary_runtime_class():
