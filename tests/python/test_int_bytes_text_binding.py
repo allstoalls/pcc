@@ -363,6 +363,11 @@ def test_short_integer_parser_admits_only_complete_tagged_results():
     for source, base in (("0", 0), ("-0", 0), ("+12", 10), ("0b", 16), ("-0Xb", 16),
                          ("0Xffff", 0), ("+0B01", 2), ("-0o77", 0), ("zZ", 36)):
         assert attempt(source, base) == int(source, base)
+    for source, base in (("1_2", 10), (" \t-3_4 \r", 10), ("+z_Z", 36), ("+0x1_F", 0),
+                         (" \f+23\v", 8), ("\n42 ", 0)):
+        assert attempt(source, base) == int(source, base)
+    for source in ("1__2", "1_ 2", "0x_2", "_1", "+ 1", "1 2", "1_\t", "1_", "  ", " +", "2\x00 "):
+        assert attempt(source, 0) is None
     for base in (0, *range(2, 37)):
         for ch in (chr(i) for i in range(128)):
             for text in ("0" + ch, "-" + ch, "+" + ch + "0", "1" + ch + "0"):
@@ -374,6 +379,32 @@ def test_short_integer_parser_admits_only_complete_tagged_results():
                          ("z" * 12, 36), ("-4611686018427387904", 10), ("1" * 80, 2)):
         assert attempt(source, base) is None
     assert not model.allocations and not model.roots and not model.error
+
+
+def test_decimal_snapshot_is_complete_before_integer_publication():
+    for text in ("0" * 19, "+" + "0" * 50 + "42", str(2**62 - 1), str(-2**62),
+                 str(2**62), str(-2**62 - 1), "7" * 32, "-" + "1" * 63, "9" * 64):
+        model = _IntTextModel()
+        source = bytearray(text, "ascii")
+        model.arithmetic_hook = source.clear
+        value = model.ns["_bounded_decimal"](_Pointer(owner=source), len(source))
+        if isinstance(value, _Pointer):
+            value = model.take_bigint(value)
+        assert value == int(text)
+        assert not model.allocations and not model.bigints and not model.error
+    for text in ("1" * 18, "1" * 65, "1" * 18 + "_", "0" * 18 + "\x00", " " + "2" * 19):
+        model = _IntTextModel()
+        raw = text.encode()
+        assert model.ns["_bounded_decimal"](_Pointer(owner=raw), len(raw)) is None
+        assert not model.heap_allocations and not model.error
+
+
+def test_decimal_snapshot_reports_failed_allocation_once():
+    model = _IntTextModel()
+    model.fail_heap_alloc = True
+    assert model.ns["_bounded_decimal"](_Pointer(owner=b"8" * 64), 64) is None
+    assert isinstance(model.error, MemoryError)
+    assert model.heap_allocations == 1 and not model.bigints
 
 
 @pytest.mark.parametrize("factory", [bytes, bytearray])
@@ -567,6 +598,9 @@ def main():
         convert(value, 0)
         convert(value, 10)
     print(float("٢.５"), int("𝟝𝟠"), int("１２３", 4))
+    for value in ("-4611686018427387904", "4611686018427387904", "9" * 64, "8" * 65,
+                  " " + "7" * 35, "-1_2_3", "0" * 60 + "42", "1" * 20 + "\x00"):
+        convert(value, 10)
     for base in (2, 8, 10, 16, 36, 1, 37, None, Radix()):
         convert("0b", base)
     print(int(Text("25")), int(Text("25"), 10))

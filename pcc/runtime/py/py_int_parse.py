@@ -232,6 +232,11 @@ def _parse_bigint(s: c_ptr, start: int, base: int, negative: int):
         i = i + 1
     if _byte_at(s, i) != 0:
         return null()
+    return _integer_digits(s, start, end, base, negative)
+
+
+def _integer_digits(s: c_ptr, start: int, end: int, base: int, negative: int):
+    """Build a Python integer from validated digits on stable storage."""
     while start < end and _byte_at(s, start) == 48:
         start = start + 1
     if start == end:
@@ -515,16 +520,22 @@ def _base_prefix(source: c_ptr, start: int, end: int) -> int:
 def _short_ascii_int(source: c_ptr, length: int, base: int):
     """A tagged result or a decline without allocation, callbacks or errors.
 
-    Read only plain digits with an optional sign and matching base prefix.
-    A decline leaves separators, whitespace, Unicode, digit limits and the
-    exact exception text to the ordinary parser.
+    Accept ASCII padding, an optional sign, a matching prefix and single
+    separators between digits. Leave uncertain cases and all errors to the
+    ordinary parser.
     """
     if length < 1 or length > 64 or (base != 0 and (base < 2 or base > 36)):
         return null()
     head: int = load_i8(source, 0)
     start: int = 0
+    if head <= 32:
+        while start < length and _ascii_int_space(_byte_at(source, start)) != 0:
+            start = start + 1
+        if start >= length:
+            return null()
+        head = load_i8(source, start)
     if head == 45 or head == 43:
-        start = 1
+        start = start + 1
     if start >= length:
         return null()
     if load_i8(source, start) == 48 and start + 1 < length:
@@ -539,11 +550,21 @@ def _short_ascii_int(source: c_ptr, length: int, base: int):
             return null()
     if base == 0:
         base = 10
+    first: int = start
     value: int = 0
     while start < length:
         ch: int = load_i8(source, start)
         digit: int = ch - 48
         if digit < 0 or digit > 9:
+            if ch == 95 and start > first and start + 1 < length:
+                start = start + 1
+                ch = load_i8(source, start)
+            elif ch <= 32 and start > first:
+                while start < length and _ascii_int_space(_byte_at(source, start)) != 0:
+                    start = start + 1
+                if start == length:
+                    break
+                return null()
             digit = _digit_value(ch)
             if digit < 0:
                 return null()
@@ -1018,6 +1039,27 @@ def py_obj_as_int_object(obj, base: int):
     return null()
 
 
+def _bounded_decimal(source: c_ptr, length: int):
+    """A complete plain decimal below the minimum configurable digit limit.
+
+    Copy validated digits before allocating. The borrowed input is no
+    longer needed when the result takes its own storage.
+    """
+    if length < 19 or length > 64:
+        return null()
+    head: int = load_i8(source, 0)
+    first: int = 1 if head == 45 or head == 43 else 0
+    digits = stack_alloc(64)
+    index: int = first
+    while index < length:
+        ch: int = load_i8(source, index)
+        if ch < 48 or ch > 57:
+            return null()
+        store_i8(digits, index, ch)
+        index = index + 1
+    return _integer_digits(digits, first, length, 10, 1 if head == 45 else 0)
+
+
 def _short_text_int(source: c_ptr, length: int, base: int):
     """Try exact str digits without building another str for Unicode."""
     direct = _short_ascii_int(source, length, base)
@@ -1038,8 +1080,13 @@ def py_obj_as_int_object_args(obj, base_obj):
         base: int = 10
         if is_tagged_int(base_obj) != 0:
             base = untag_int(base_obj)
-        direct = _short_text_int(ptr_add(obj, PYSTROBJECT_DATA_OFFSET),
-                                 load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET), base)
+        length: int = load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET)
+        data = ptr_add(obj, PYSTROBJECT_DATA_OFFSET)
+        if base == 10 and length >= 19 and length <= 64:
+            wide = _bounded_decimal(data, length)
+            if ptr_is_null(wide) == 0 or py_err_occurred() != 0:
+                return wide
+        direct = _short_text_int(data, length, base)
         if ptr_is_null(direct) == 0:
             return direct
     slots = stack_alloc(16)
