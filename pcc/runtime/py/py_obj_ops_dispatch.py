@@ -85,6 +85,7 @@ from pcc.unsafe import (
     stack_alloc,
     memset,
     define_global_i32,
+    define_global_i64_array,
     atomic_load_i32,
     atomic_load_i64,
     atomic_store_i64,
@@ -7407,8 +7408,12 @@ def py_obj_getattr_maybe(o, name):
     if _cstr_is_dunder_class(name) != 0 and _answers_dunder_class(o) == 0:
         return py_type_builtin(o)
     if is_tagged_int(o) != 0:
-        # NULL without an error when int has no such member.
-        return py_number_getattr(o, name, PY_TYPE_INT)
+        # Match _getattr_missing on the ordinary path, without raising for
+        # an absent name. The number table leaves object members to int.
+        result = py_number_getattr(o, name, PY_TYPE_INT)
+        if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+            return result
+        return _builtin_type_special(o, name)
 
     tag: int = load_i32(o, 8)
     pcc_diagnostics_runtime_log_event_code(7, 5, tag, 2, o)
@@ -7468,12 +7473,41 @@ def py_builtin_attr_name_text(name):
     return null()
 
 
+# Exact bool, int, float and str have no instance dict and their built-in
+# descriptors cannot be replaced. Only remember a bit, never a bound method
+# or its receiver. These keys are disjoint from getattr's records: a hit
+# for hasattr says nothing about the value of the attribute.
+define_global_i64_array("pcc_hasattr_keys", 0, 0, 0, 0, 0, 0, 0, 0)
+_ATTR_RES_PRESENCE = 9
+_attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
+_attr_res_store = extern("pcc_class_attr_res_store", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_void)
+_class_attr_cache_epoch = extern("pcc_class_attr_cache_epoch", (), c_int64)
+
+
 @c_abi_export("py_builtin_hasattr")
 def py_builtin_hasattr(o, name) -> int:
     """hasattr(o, name): 1 or 0; -1 with any exception but AttributeError."""
     text = py_builtin_attr_name_text(name)
     if ptr_is_null(text) != 0:
         return -1
+    tag: int = _type_of(o) if ptr_is_null(o) == 0 else -1
+    if tag < PY_TYPE_BOOL or tag > PY_TYPE_STR:
+        return _probe_attribute(o, text)
+    # The native names of these types cannot include an embedded NUL.
+    if py_str_byte_len(name) != strlen(text):
+        return 0
+    key = ptr_add(global_addr("pcc_hasattr_keys"), (tag - PY_TYPE_BOOL) * 16)
+    known = _attr_res_find(key, text, _ATTR_RES_PRESENCE)
+    if ptr_is_null(known) == 0:
+        return load_i64(known, 16)
+    epoch: int = _class_attr_cache_epoch()
+    present: int = _probe_attribute(o, text)
+    if present >= 0:
+        _attr_res_store(key, text, _ATTR_RES_PRESENCE, present, epoch)
+    return present
+
+
+def _probe_attribute(o, text) -> int:
     got = py_obj_getattr_maybe(o, text)
     if ptr_is_null(got) == 0:
         py_decref(got)
