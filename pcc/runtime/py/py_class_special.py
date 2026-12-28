@@ -1614,6 +1614,37 @@ def py_instances_lack_eq(a, b) -> int:
     return _instance_class_lacks_eq(b)
 
 
+def _comparison_class(o):
+    """The class whose methods written in Python compare ``o``, borrowed: that
+    of an instance, or the metaclass of a class. NULL for any other object."""
+    if _special_native_instance(o):
+        return pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    if _ptr_is_class(o):
+        return load_ptr(o, PYCLASSOBJECT_METACLASS_OFFSET)
+    return null()
+
+
+@c_abi_export("pcc_object_ne_comes_first")
+def _object_ne_comes_first(a, b) -> int:
+    """1 when ``a != b`` asks ``object.__ne__`` of ``a`` before the method of
+    ``b``: the class of ``a`` selects no ``__ne__``, that of ``b`` does and
+    does not derive from the other. -1 with an exception."""
+    left = _comparison_class(a)
+    right = _comparison_class(b)
+    if ptr_is_null(left) != 0 or ptr_is_null(right) != 0 or ptr_eq(left, right) != 0:
+        return 0
+    entry = _class_special_selection(left, _comparison_special(3))
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _SELECTS_NOTHING:
+        return 0
+    entry = _class_special_selection(right, _comparison_special(3))
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) == _SELECTS_NOTHING:
+        return 0
+    derived: int = py_obj_issubclass(right, left)
+    if derived < 0 or py_err_occurred() != 0:
+        return -1
+    return 1 if derived == 0 else 0
+
+
 def _eq_vector_call(function, self_obj, other, handled):
     # One positional argument, read from a slot the vector frame copies.
     other_slot = stack_alloc(C_POINTER_SIZE)
@@ -3550,12 +3581,15 @@ def _binary_special_body(slots, tokens, name, rname, mode: int, handled, extra_s
         if result != 0:
             return -1 if result < 0 else 0
     if ptr_is_null(handled) == 0:
-        # Ordering mode distinguishes two selected methods that declined from
-        # a missing builtin descriptor. Use the original owned selection, not
-        # a new namespace lookup after either callback may have mutated it.
+        # Ordering mode tells two selected methods that declined (2) from the
+        # left one alone (3) and the right one alone (4): the other operand's
+        # builtin comparison still applies. Use the original owned selection,
+        # not a new namespace lookup after either callback may have mutated it.
         exhausted: int = 0
-        if mode == 2 and load_i64(left_record, 0) != 0 and load_i64(right_record, 0) != 0:
-            exhausted = 2
+        if mode == 2 and load_i64(left_record, 0) != 0:
+            exhausted = 2 if load_i64(right_record, 0) != 0 else 3
+        elif mode == 2 and load_i64(right_record, 0) != 0:
+            exhausted = 4
         store_i64(handled, 0, exhausted)
     return 0
 

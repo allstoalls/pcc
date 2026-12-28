@@ -32,7 +32,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
 from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_METACLASS_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
-from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_SET_FROZEN
 from pcc.unsafe import (
     atomic_load_i32,
     cstr,
@@ -178,6 +178,16 @@ py_str_utf8          = extern("py_str_utf8",          (c_ptr,),                 
 py_str_byte_len      = extern("py_str_byte_len",      (c_ptr,),                    c_int64)
 py_str_payload       = extern("py_str_payload",       (c_ptr,),                    c_ptr)
 py_tuple_payload     = extern("py_tuple_payload",     (c_ptr,),                    c_ptr)
+py_number_payload    = extern("py_number_payload",    (c_ptr,),                    c_ptr)
+py_bytes_payload     = extern("py_bytes_payload",     (c_ptr,),                    c_ptr)
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,),                    c_ptr)
+py_list_payload      = extern("py_list_payload",      (c_ptr,),                    c_ptr)
+py_dict_payload      = extern("py_dict_payload",      (c_ptr,),                    c_ptr)
+py_set_payload       = extern("py_set_payload",       (c_ptr,),                    c_ptr)
+pcc_object_ne_comes_first = extern("pcc_object_ne_comes_first", (c_ptr, c_ptr), c_int64)
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr
+)
 
 
 def _type_of(o) -> int:
@@ -721,19 +731,12 @@ def py_obj_ne_value(a, b) -> int:
             if (pcc_capi_is_cext_type_tag(ta) == 0
                     and pcc_capi_is_cext_type_tag(tb) == 0
                     and _slice_pair(a, b) == 0):
-                selected = stack_alloc(8)
-                store_i64(selected, 0, 0)
-                result = py_user_richcompare_dispatch(a, b, 3, selected)
-                if load_i64(selected, 0) == 1:
-                    if ptr_is_null(result) != 0:
-                        return 0
-                    truth: int = py_obj_truthy(result)
-                    py_decref(result)
-                    if truth < 0:
-                        return 0
-                    return 1 if truth != 0 else 0
-                if py_err_occurred() != 0:
+                result = py_obj_richcompare(a, b, 3)
+                if ptr_is_null(result) != 0:
                     return 0
+                truth: int = py_obj_truthy(result)
+                py_decref(result)
+                return 1 if truth > 0 else 0
     equal: int = py_obj_eq_value(a, b)
     if py_err_occurred() != 0:
         return 0
@@ -992,26 +995,23 @@ def _eq_value_asked(a, b) -> int:
                 i = i + 1
             return 1
 
-    if ta == PY_TYPE_NONE:
-        return 0
-    if tb == PY_TYPE_NONE:
-        return 0
     if ta == PY_TYPE_WEAKREF and tb == PY_TYPE_WEAKREF:
         return py_weakref_eq(a, b)
 
     # User instances: honor __eq__ for container key lookup and ``==``.
     # Tri-state: -1 = no user __eq__ (or NotImplemented) -> keep the
     if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
+        at_once: int = _left_builtin_first(a, b, 2)
+        if at_once != _ORDER_UNSUPPORTED:
+            return at_once
         dispatched: int = py_user_eq_dispatch(a, b)
         if dispatched >= 0:
             return dispatched
-        if dispatched == -1:
-            # A str subclass inherits str.__eq__, which has no method entry
-            # (tuple subclasses answer through their view): compare payloads.
-            payload_a = py_str_payload(a)
-            payload_b = py_str_payload(b)
-            if ptr_is_null(payload_a) == 0 and ptr_is_null(payload_b) == 0:
-                return 1 if py_str_eq(payload_a, payload_b) != 0 else 0
+        if dispatched != -2 and py_err_occurred() == 0:
+            # The __eq__ of a builtin type or of a subclass that inherits it.
+            inherited: int = _payloads_compare(a, b, 2, 0 - dispatched)
+            if inherited != _ORDER_UNSUPPORTED:
+                return inherited
 
     return ptr_eq(a, b)
 
@@ -1379,11 +1379,140 @@ def _sequence_order(a, b, op: int, is_list: int) -> int:
 
 
 def _order_payload(o):
-    # Immutable builtin subclasses (str, tuple) order by their payload.
+    """What the comparison of a builtin type looks at for ``o``, borrowed:
+    the value that an instance of a subclass holds, or ``o`` itself. NULL for
+    an instance of any other class, and for a class."""
+    tag: int = _type_of(o)
+    if tag == PY_TYPE_CLASS:
+        return null()
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return o
     payload = py_str_payload(o)
-    if ptr_is_null(payload) == 0:
-        return payload
-    return py_tuple_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_number_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_tuple_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_list_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_dict_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_set_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_bytes_payload(o)
+    if ptr_is_null(payload) != 0:
+        payload = py_bytearray_payload(o)
+    return payload
+
+
+def _type_compares(own: int, other: int, op: int) -> int:
+    """Whether the comparison ``op`` of the builtin type with the tag ``own``
+    answers for a value with the tag ``other``."""
+    if own == other:
+        return 1
+    if own == PY_TYPE_INT or own == PY_TYPE_BOOL:
+        return 1 if other == PY_TYPE_INT or other == PY_TYPE_BOOL else 0
+    if own == PY_TYPE_FLOAT or own == PY_TYPE_COMPLEX:
+        return _is_number_tag(other)
+    if own == PY_TYPE_BYTEARRAY or (own == PY_TYPE_MEMORYVIEW and (op == 2 or op == 3)):
+        return 1 if other == PY_TYPE_MEMORYVIEW or _is_bytes_like_tag(other) != 0 else 0
+    return 0
+
+
+def _payloads_compare(a, b, op: int, chosen: int) -> int:
+    """``a <op> b`` (0..5) by the comparison of their builtin types, without
+    a method written in Python: 1/0, 0 with an exception set, or
+    _ORDER_UNSUPPORTED when no builtin type compares the two. ``chosen`` is 3
+    when that of ``a`` is not to be asked and 4 when that of ``b`` is not."""
+    left = _order_payload(a)
+    right = _order_payload(b)
+    if ptr_is_null(left) != 0 or ptr_is_null(right) != 0:
+        return _ORDER_UNSUPPORTED
+    if chosen == 3 and _type_compares(_type_of(right), _type_of(left), op) == 0:
+        return _ORDER_UNSUPPORTED
+    if chosen == 4 and _type_compares(_type_of(left), _type_of(right), op) == 0:
+        return _ORDER_UNSUPPORTED
+    if op == 2 or op == 3:
+        equal: int = py_obj_eq_value(left, right)
+        if py_err_occurred() != 0:
+            return 0
+        return equal if op == 2 else 1 - equal
+    verdict: int = _builtin_order(left, right, op)
+    return 0 if verdict == -1 else verdict
+
+
+def _left_builtin_first(a, b, op: int) -> int:
+    """The answer of the type of ``a``, an exact builtin value, where the
+    method of ``b`` comes after it, or _ORDER_UNSUPPORTED. The dispatch asks
+    the methods of the other builtin types in their turn; a complex number
+    answers for numbers, a set or frozenset for the other of the two, and a
+    bytearray or memoryview for bytes."""
+    tag: int = _type_of(a)
+    if tag == PY_TYPE_COMPLEX and (op == 2 or op == 3):
+        number = py_number_payload(b)
+        if ptr_is_null(number) == 0:
+            equal: int = _complex_numeric_equal(a, number, _type_of(number))
+            return equal if op == 2 else 1 - equal
+    elif tag == PY_TYPE_SET:
+        other = py_set_payload(b)
+        if ptr_is_null(other) == 0:
+            if ((load_i32(a, PYOBJECTHEADER_FLAGS_OFFSET) ^ load_i32(other, PYOBJECTHEADER_FLAGS_OFFSET)) & PY_FLAG_SET_FROZEN) != 0:
+                return _payloads_compare(a, b, op, 0)
+    elif tag == PY_TYPE_BYTEARRAY or (tag == PY_TYPE_MEMORYVIEW and (op == 2 or op == 3)):
+        data = py_bytes_payload(b)
+        if ptr_is_null(data) != 0 and tag == PY_TYPE_MEMORYVIEW:
+            data = py_bytearray_payload(b)
+        if ptr_is_null(data) == 0:
+            return _payloads_compare(a, b, op, 0)
+    return _ORDER_UNSUPPORTED
+
+
+def _object_ne(o, other) -> int:
+    """``object.__ne__(o, other)``: what the ``__eq__`` of the class answers,
+    inverted; -1 when it has no answer, 0 with an exception set."""
+    selected = stack_alloc(8)
+    store_i64(selected, 0, 0)
+    result = py_user_special_dispatch(o, cstr("__eq__"), other, null(), 1, 7, null(), selected)
+    if ptr_is_null(result) != 0:
+        return 0 if py_err_occurred() != 0 else -1
+    truth: int = py_obj_truthy(result)
+    py_decref(result)
+    return 1 if truth == 0 else 0
+
+
+def _compare_after_methods(a, b, op: int, chosen: int) -> int:
+    """The truth of ``a <op> b`` when no method written in Python answered.
+    ``chosen`` is what py_user_richcompare_dispatch said, or 2 when nothing
+    is left to ask.
+
+    An operand whose class has no such method still answers with that of a
+    builtin type, or of ``object``. Language Reference 3.3.1: after both,
+    ``==`` and ``!=`` go by identity and an ordering raises TypeError.
+    pcc/proof/declined_compare.py."""
+    if chosen != 2:
+        inherited: int = _payloads_compare(a, b, op, chosen)
+        if inherited != _ORDER_UNSUPPORTED:
+            return inherited
+        if op == 3:
+            plain_a: int = ptr_is_null(_order_payload(a))
+            plain_b: int = ptr_is_null(_order_payload(b))
+            if chosen == 0 and plain_a != 0 and plain_b != 0:
+                # A subclass's __eq__ comes first, as in py_obj_eq_value.
+                equal: int = py_obj_eq_value(a, b)
+                return 1 if equal == 0 and py_err_occurred() == 0 else 0
+            differs: int = -1
+            if chosen != 3 and plain_a != 0:
+                differs = _object_ne(a, b)
+            if differs < 0 and chosen != 4 and plain_b != 0:
+                differs = _object_ne(b, a)
+            if differs >= 0:
+                return differs
+    if op == 2:
+        return 1 if ptr_eq(a, b) != 0 else 0
+    if op == 3:
+        return 1 if ptr_eq(a, b) == 0 else 0
+    _order_type_error(a, b, op)
+    return 0
 
 
 def _builtin_order(a, b, op: int) -> int:
@@ -1396,12 +1525,8 @@ def _builtin_order(a, b, op: int) -> int:
     if ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START or (
         tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START
     ):
-        payload_a = a
-        payload_b = b
-        if ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START:
-            payload_a = _order_payload(a)
-        if tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START:
-            payload_b = _order_payload(b)
+        payload_a = _order_payload(a)
+        payload_b = _order_payload(b)
         if ptr_is_null(payload_a) != 0 or ptr_is_null(payload_b) != 0:
             return _ORDER_UNSUPPORTED
         return _builtin_order(payload_a, payload_b, op)
@@ -1442,15 +1567,17 @@ def _obj_order(a, b, op: int) -> int:
             return 0
         if _slice_pair(a, b) != 0:
             return _slice_compare_bit(a, b, op)
-        user: int = _user_order(a, b, op)
-        if user == _ORDER_UNSUPPORTED:
-            # Do not revive a builtin-base payload after both overriding
-            # descriptors declined. Existing callback/TLS errors win.
-            if py_err_occurred() == 0:
-                _order_type_error(a, b, op)
-            return 0
-        if user != -1:
+        user: int = _left_builtin_first(a, b, op)
+        if user != _ORDER_UNSUPPORTED:
             return user
+        user = _user_order(a, b, op)
+        if user >= 0:
+            return user
+        # Existing callback/TLS errors win.
+        if py_err_occurred() != 0:
+            return 0
+        if _class_has_methods(a, _type_of(a)) != 0 or _class_has_methods(b, _type_of(b)) != 0:
+            return _compare_after_methods(a, b, op, 0 if user == -1 else 0 - user)
     verdict: int = _builtin_order(a, b, op)
     if verdict == _ORDER_UNSUPPORTED:
         _order_type_error(a, b, op)
@@ -1546,21 +1673,28 @@ def py_obj_richcompare(a, b, op: int):
         if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
             return _slice_richcompare(a, b, op)
         if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
-            selected = stack_alloc(8)
-            store_i64(selected, 0, 0)
-            result = py_user_richcompare_dispatch(a, b, op, selected)
-            chosen: int = load_i64(selected, 0)
-            if chosen == 1:
-                return result
+            answer: int = _left_builtin_first(a, b, op)
+            asked: int = 0
+            if op == 3 and answer == _ORDER_UNSUPPORTED:
+                asked = pcc_object_ne_comes_first(a, b)
+                if asked > 0:
+                    differs: int = _object_ne(a, b)
+                    if differs >= 0:
+                        answer = differs
+            if answer == _ORDER_UNSUPPORTED and asked >= 0 and py_err_occurred() == 0:
+                selected = stack_alloc(8)
+                store_i64(selected, 0, 0)
+                result = py_user_richcompare_dispatch(a, b, op, selected)
+                chosen: int = load_i64(selected, 0)
+                if chosen == 1:
+                    return result
+                if asked != 0:
+                    chosen = 2
+                if py_err_occurred() == 0:
+                    answer = _compare_after_methods(a, b, op, chosen)
             if py_err_occurred() != 0:
                 return null()
-            if chosen == 2:
-                if op == 2:
-                    return _owned_bool(ptr_eq(a, b))
-                if op == 3:
-                    return _owned_bool(1 if ptr_eq(a, b) == 0 else 0)
-                _order_type_error(a, b, op)
-                return null()
+            return _owned_bool(answer)
     if op == 2 or op == 3:
         equal: int = py_obj_eq_value(a, b)
         if py_err_occurred() != 0:

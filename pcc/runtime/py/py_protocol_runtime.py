@@ -1102,15 +1102,14 @@ def py_user_eq_dispatch(a, b) -> int:
         return direct
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
-    # Mode 2 tells two selected __eq__ methods that both returned
-    # NotImplemented (-2: identity decides) from no method answering (-1: an
-    # inherited builtin __eq__, which has no method entry, still applies).
+    # -1 where neither class selects a method, -2 where both returned
+    # NotImplemented, -3 or -4 where only the left or the right one has one
+    # and it did. After all but -2 a builtin type's comparison still applies.
     _named_binary(a, b, cstr("__eq__"), cstr("__eq__"), 2, 2, scalar, selected)
     store_i32(depth_addr, 0, depth)
-    if load_i64(selected, 0) == 2:
-        return -2
-    if load_i64(selected, 0) == 0:
-        return -1
+    chosen: int = load_i64(selected, 0)
+    if chosen != 1:
+        return -1 if chosen == 0 else 0 - chosen
     return load_i64(scalar, 0)
 
 
@@ -1149,10 +1148,8 @@ def py_user_order_dispatch(a, b, op: int) -> int:
     # calls in the same order, through the functions' vector entries.
     direct = py_instances_compare_function(a, b, op, selected)
     answer: int = load_i64(selected, 0)
-    if answer == 2:
-        return -2
-    if answer == 3:
-        return -1
+    if answer >= 2:
+        return 0 - answer
     if answer == 1:
         if ptr_is_null(direct) != 0:
             return 0
@@ -1164,10 +1161,10 @@ def py_user_order_dispatch(a, b, op: int) -> int:
     # Mode 2 keeps rich-comparison priority and distinguishes exhaustion of
     # two selected methods from an absent builtin ordering descriptor.
     _named_binary(a, b, name, rname, 2, 2, scalar, selected)
-    if load_i64(selected, 0) == 2:
-        return -2
-    if load_i64(selected, 0) == 0:
-        return -1
+    # The answers of py_user_eq_dispatch.
+    chosen: int = load_i64(selected, 0)
+    if chosen != 1:
+        return -1 if chosen == 0 else 0 - chosen
     return load_i64(scalar, 0)
 
 
@@ -1177,10 +1174,11 @@ def py_user_richcompare_dispatch(a, b, op: int, selected):
     < <= == != > >=, CPython's Py_LT..Py_GE), not its truth.
 
     A new reference with ``selected`` 1, NULL with an exception when the
-    method failed; ``selected`` 2 when every selected method returned
-    NotImplemented; 0 when neither operand's class selects one. Reflection
-    and the proper-subclass priority are the binary protocol's (mode 2),
-    as for py_user_eq_dispatch and py_user_order_dispatch."""
+    method failed. ``selected`` is 0 when neither operand's class selects
+    one, 2 when both selected methods returned NotImplemented, 3 when only
+    ``a`` has one and it did, and 4 when only ``b`` has one and it did.
+    Reflection and the proper-subclass priority are the binary protocol's
+    (mode 2), as for py_user_eq_dispatch and py_user_order_dispatch."""
     name = cstr("__lt__")
     rname = cstr("__gt__")
     if op == 1:
@@ -1202,10 +1200,7 @@ def py_user_richcompare_dispatch(a, b, op: int, selected):
         store_i64(selected, 0, 0)
         return null()
     direct = py_instances_compare_function(a, b, op, selected)
-    answer: int = load_i64(selected, 0)
-    if answer == 3:
-        store_i64(selected, 0, 0)
-    if answer != 0:
+    if load_i64(selected, 0) != 0:
         return direct
     scalar = stack_alloc(8)
     return _named_binary(a, b, name, rname, 2, 0, scalar, selected)
@@ -3307,8 +3302,8 @@ def _named_body(slots, tokens, borrowed, name, rname, nargs: int, mode: int, con
         return -1
     if load_i64(handled, 0) == 0:
         return 0
-    if mode == 2 and load_i64(handled, 0) == 2:
-        # Both ordering descriptors returned NotImplemented. There is no
+    if mode == 2 and load_i64(handled, 0) >= 2:
+        # Every selected descriptor returned NotImplemented. There is no
         # result owner to adopt or truth-convert; preserve the marker through
         # the ordinary frame/TLS cleanup for the comparison entrypoint.
         return 0
