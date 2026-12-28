@@ -122,8 +122,8 @@ def test_both_helpers_have_exactly_one_counter_writer():
 
 @pytest.mark.parametrize('allocation', ['class', 'tag'])
 def test_exhausted_constructor_uses_actual_partial_owner_cleanup(allocation):
-    # ``tag``: the class tag space is exhausted after the class object holds
-    # its copied name, which py_class_dealloc frees with the dropped class.
+    # ``tag``: an invalid counter still fails after the class holds
+    # its copied name. Ordinary exhaustion uses the generic instance layout.
     # ``class``: the class object itself cannot be allocated, so the name
     # copy must be freed before returning.
     memory = {}
@@ -144,7 +144,7 @@ def test_exhausted_constructor_uses_actual_partial_owner_cleanup(allocation):
         assert value == 0
         events.append(('drop_root', memory.get(slot, 0)))
         memory[slot] = 0
-    counter = Counter(LIMIT)
+    counter = Counter(LIMIT + 1)
     env = dict(counter.environment)
     env.update(
         null=lambda: 0, ptr_is_null=lambda value: value == 0,
@@ -176,12 +176,12 @@ def test_exhausted_constructor_uses_actual_partial_owner_cleanup(allocation):
         return
     assert ('free', NAME) not in events
     assert memory[1024 + abi.PYCLASSOBJECT_NAME_OFFSET] == NAME
-    assert ('error', 'class type tag allocation', 'user class type tag space exhausted') in events
+    assert ('error', 'class type tag allocation', 'invalid user class tag counter') in events
     assert ('drop_root', 1024) in events
     # A class is mortal from creation; the model's header flags start at zero.
     assert not memory.get(1024 + abi.PYOBJECTHEADER_FLAGS_OFFSET, 0) & abi.PY_FLAG_IMMORTAL
     assert 1024 + abi.PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET not in memory
-    assert counter.value == LIMIT
+    assert counter.value == LIMIT + 1
 
 
 def test_class_dealloc_frees_the_owned_name():

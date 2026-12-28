@@ -15,6 +15,7 @@ Owned surface (stable C ABI names):
          first chunk of each registry; later chunks hang off
          pcc_capi_cext_type_chunks / pcc_capi_cext_type_module_chunks),
          pcc_capi_class_type_slabs[64] and pcc_capi_class_type_slab_count,
+         pcc_capi_classes_by_owner and pcc_capi_classes_by_token,
          plus the pcc_capi_type_addr slots
   funcs: pcc_capi_builtin_type_token, pcc_capi_is_type_object,
          pcc_capi_is_type_object_value, pcc_capi_is_cext_type_tag,
@@ -788,6 +789,57 @@ define_global_null_ptr_array("pcc_capi_class_type_slabs", 64)
 define_global_i32("pcc_capi_class_type_slab_count", 0)
 
 
+# Classes beyond the compact tag range share PY_TYPE_INSTANCE. Only a
+# class exposed to C needs a permanent token. The two links after the
+# ordinary block support lookup by class and by untrusted token address.
+_CLASS_BY_OWNER = 928
+_CLASS_BY_TOKEN = 936
+_CLASS_ENTRY_BYTES = 944
+define_global_null_ptr_array("pcc_capi_classes_by_owner", 2048)
+define_global_null_ptr_array("pcc_capi_classes_by_token", 2048)
+
+
+def _class_bucket(table, key) -> c_ptr:
+    word: int = ptr_to_int(key) >> 3
+    return ptr_add(table, ((word ^ (word >> 11)) & 2047) * 8)
+
+
+def _shared_tag_lookup(bucket, cls) -> c_ptr:
+    token = int_to_ptr(atomic_load_i64(bucket, 0, "acquire"))
+    while not ptr_is_null(token):
+        if ptr_eq(load_ptr(token, 920), cls):
+            return token
+        token = load_ptr(token, _CLASS_BY_OWNER)
+    return null()
+
+
+def _shared_tag_type(cls) -> c_ptr:
+    bucket = _class_bucket(global_addr("pcc_capi_classes_by_owner"), cls)
+    found = _shared_tag_lookup(bucket, cls)
+    if not ptr_is_null(found):
+        return found
+    made = calloc_c(1, _CLASS_ENTRY_BYTES)
+    if ptr_is_null(made):
+        return null()
+    # Resolve bases and acquire the owner before entering the publication
+    # transaction. Only the winning block keeps its reference.
+    _class_type_make(cls, made)
+    reverse = _class_bucket(global_addr("pcc_capi_classes_by_token"), made)
+    pcc_py_gc_minor_graph_lock()
+    found = _shared_tag_lookup(bucket, cls)
+    if ptr_is_null(found):
+        store_ptr(made, _CLASS_BY_OWNER, int_to_ptr(atomic_load_i64(bucket, 0, "acquire")))
+        store_ptr(made, _CLASS_BY_TOKEN, int_to_ptr(atomic_load_i64(reverse, 0, "acquire")))
+        atomic_store_i64(reverse, 0, ptr_to_int(made), "release")
+        atomic_store_i64(bucket, 0, ptr_to_int(made), "release")
+        pcc_py_gc_minor_graph_unlock()
+        return made
+    pcc_py_gc_minor_graph_unlock()
+    py_decref(cls)
+    free_c(made)
+    return found
+
+
 def _class_type_slab(index: int, create: int) -> c_ptr:
     slabs = global_addr("pcc_capi_class_type_slabs")
     address: int = atomic_load_i64(slabs, index * 8, "acquire")
@@ -812,8 +864,8 @@ def _class_type_slab(index: int, create: int) -> c_ptr:
 
 
 def _class_type_tag(o) -> int:
-    """The class tag whose type object o is, or -1. It compares addresses
-    and reads slab memory only, never o itself, as _is_type_object must."""
+    """The class layout tag of a known C type object, or -1.
+    Read only registry storage, never the candidate address itself."""
     if ptr_is_null(o) or is_tagged_int(o):
         return -1
     address: int = ptr_to_int(o)
@@ -830,6 +882,12 @@ def _class_type_tag(o) -> int:
                 return -1
             return index * 1024 + offset // 928
         index += 1
+    bucket = _class_bucket(global_addr("pcc_capi_classes_by_token"), o)
+    token = int_to_ptr(atomic_load_i64(bucket, 0, "acquire"))
+    while not ptr_is_null(token):
+        if ptr_eq(token, o):
+            return PY_TYPE_INSTANCE
+        token = load_ptr(token, _CLASS_BY_TOKEN)
     return -1
 
 
@@ -848,14 +906,19 @@ def _class_type(cls) -> c_ptr:
     if not ptr_eq(builtin, cls):
         return builtin
     tag: int = load_i32(cls, 92)  # type_tag_alloc
-    if tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE:
-        return global_addr("PyBaseObject_Type")
-    slab = _class_type_slab(tag >> 10, 1)
-    if ptr_is_null(slab):
-        return null()
-    made = ptr_add(slab, (tag & 1023) * 928)
-    if atomic_load_i64(made, 912, "acquire") == 0:
-        _class_type_make(cls, made)
+    if tag == PY_TYPE_INSTANCE:
+        made = _shared_tag_type(cls)
+        if ptr_is_null(made):
+            return null()
+    else:
+        if tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE:
+            return global_addr("PyBaseObject_Type")
+        slab = _class_type_slab(tag >> 10, 1)
+        if ptr_is_null(slab):
+            return null()
+        made = ptr_add(slab, (tag & 1023) * 928)
+        if atomic_load_i64(made, 912, "acquire") == 0:
+            _class_type_make(cls, made)
     # Its slots follow the class: the word the public struct ends with keeps
     # the class epoch they were chosen at, plus one.
     epoch: int = atomic_load_i32(global_addr("py_class_attr_cache_epoch"), 0, "acquire") + 1

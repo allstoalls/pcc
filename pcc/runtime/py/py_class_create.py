@@ -1290,8 +1290,8 @@ def _class_mro_holds(cls, base) -> int:
 def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     # Fixed frames reuse ordinary tuple/slot contracts; class and MergeSeq
     # public layouts are unchanged. Inputs remain borrowed until copied.
-    # A class made with -1 fields only shows its order of resolution
-    # (py_class_bases.py). It never has instances, so it takes no type tag.
+    # The -1 form requests the generic layout without a compact tag.
+    # This includes transient MROs and fieldless bootstrap error classes.
     user_tag: int = PY_TYPE_INSTANCE
     if n_fields < 0:
         n_fields = 0
@@ -1403,11 +1403,17 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     if user_tag == PY_TYPE_NONE:
         user_tag = _alloc_user_tag()
     if user_tag < PY_TYPE_NONE:
-        _class_require_result(
-            null(), cstr("class type tag allocation"),
-            cstr("user class type tag space exhausted"),
-        )
-        return _class_construct_finish(roots, borrowed, 0)
+        # Exhaustion of compact layout tags is not exhaustion of Python
+        # classes. The ordinary instance layout owns its class pointer.
+        # Trying to construct RuntimeError here would allocate another tag.
+        if atomic_load_i32(global_addr("py_next_user_tag"), 0, "relaxed") == PY_TYPE_CEXT_TAG_BASE:
+            user_tag = PY_TYPE_INSTANCE
+        else:
+            _class_require_result(
+                null(), cstr("class type tag allocation"),
+                cstr("invalid user class tag counter"),
+            )
+            return _class_construct_finish(roots, borrowed, 0)
     c = pcc_gc_load_ptr(null(), roots)
     store_i32(c, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, user_tag)
     n_slots: int = n_fields + 1
@@ -1571,6 +1577,12 @@ def py_class_new_builtin(name, bases, n_bases: int, field_names, n_fields: int):
     """A class the runtime keeps in a raw global for the whole run, such as a
     builtin type: immortal and untracked, as a CPython static type is. Every
     class a program defines comes from py_class_new and is collectable."""
+    # The exception describing an invalid counter must itself remain
+    # constructible. A fieldless builtin can use the generic layout too.
+    if n_fields == 0:
+        counter: int = atomic_load_i32(global_addr("py_next_user_tag"), 0, "relaxed")
+        if counter < PY_TYPE_USER_CLASS_START or counter >= PY_TYPE_CEXT_TAG_BASE:
+            n_fields = -1
     cls = py_class_new(name, bases, n_bases, field_names, n_fields)
     if ptr_is_null(cls) == 0:
         py_gc_untrack(cls)
