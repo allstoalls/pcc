@@ -340,17 +340,27 @@ def _dict_probe_fast0(d, key, kind: int, hash_val: int, insert_slot, raw_length:
     ``py_obj_eq`` (``True``/``1.0`` against ``1``, a user ``__eq__`` against a
     str), which only the rooted path may run.
 
-    Most keys that a dict has are at the first place of their probe order.
-    That place alone is looked at here, so that the usual hit needs neither
-    the loop's state nor its registers; _dict_probe_rounds starts there again.
+    Most lookups end at the first place of the probe order, and most others
+    at the second. These two are looked at here, so that a usual lookup needs
+    neither the loop's state nor its registers; _dict_probe_rounds starts at
+    the first place again. pcc/proof/dict_first.py.
     """
     capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
     if capacity > 0:
         indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
         entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
         if ptr_is_null(indices) == 0 and ptr_is_null(entries) == 0:
-            ix: int = load_i64(indices, (hash_val & (capacity - 1)) * 8)
-            if ix >= 0 and ix < load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET):
+            entries_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+            mask: int = capacity - 1
+            j: int = hash_val & mask
+            ix: int = load_i64(indices, j * 8)
+            if ix >= 0 and ix < entries_used and load_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET) != hash_val:
+                j = (j * 5 + _perturb_shift5(hash_val) + 1) & mask
+                ix = load_i64(indices, j * 8)
+            if ix == -1:
+                store_i64(insert_slot, 0, j)
+                return -1
+            if ix >= 0 and ix < entries_used:
                 entry = ptr_add(entries, ix * DICTENTRY_SIZE)
                 if load_i64(entry, DICTENTRY_HASH_OFFSET) == hash_val:
                     if _dict_key_is_there(load_ptr(entry, DICTENTRY_KEY_OFFSET), key, kind, raw_length) != 0:

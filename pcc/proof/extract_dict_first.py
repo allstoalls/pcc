@@ -1,7 +1,7 @@
-"""Read how a dict looks for a key at the first place of its probe order, and in its rounds.
+"""Read how a dict looks for a key at the first two places of its probe order, and in its rounds.
 
 ``python -m pcc.proof.extract_dict_first`` reads ``_dict_probe_fast0``,
-``_dict_key_is_there`` and the first round of ``_dict_probe_rounds`` of
+``_dict_key_is_there`` and a round of ``_dict_probe_rounds`` of
 ``py_dict.py``, ``py_str_eq``, and how ``pcc_memcmp`` compares 4 to 7 bytes, and prints ``pcc/proof/dict_first_source.py``.
 A test repeats this.
 
@@ -68,13 +68,13 @@ ATOMS = {
     "la != lb": "(not long)",
     "la == 0": "empty",
 }
-#: The first round starts with no tombstone, and has rounds to go: ``capacity`` is not negative there.
+#: A round that comes after none with a tombstone. The first two rounds are made: ``capacity`` is not negative there.
 FIRST_ROUND = {"first_tombstone >= 0": False, "first_tombstone < 0": True}
 #: Assignments that name a part of the table, by the function they stand in.
 NAMES = {
     "capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)", "indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)",
     "entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)", "entries_used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)",
-    "ix: int = load_i64(indices, (hash_val & capacity - 1) * 8)", "entry = ptr_add(entries, ix * DICTENTRY_SIZE)",
+    "entry = ptr_add(entries, ix * DICTENTRY_SIZE)",
     "mask: int = capacity - 1", "perturb: int = hash_val", "j: int = hash_val & mask", "probes: int = 0", "first_tombstone: int = -1",
     "ix: int = load_i64(indices, j * 8)", "entry_off: int = ix * DICTENTRY_SIZE",
     "entry_key = load_ptr(entries, entry_off + DICTENTRY_KEY_OFFSET)", "entry_tagged: int = is_tagged_int(entry_key)",
@@ -85,6 +85,13 @@ NAMES = {
 #: The text of a str key where it is not given as bytes.
 OF_A_STR = "if kind != 3:\n    text = ptr_add(key, PYSTROBJECT_DATA_OFFSET)\n    length = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)"
 NEXT_ROUND = ["perturb = _perturb_shift5(perturb)", "j = j * 5 + perturb + 1 & mask", "probes = probes + 1"]
+FIRST_PLACE = "ix: int = load_i64(indices, j * 8)"
+#: The first look goes on to the place of the second round, as NEXT_ROUND does with the hash as ``perturb``.
+GOES_ON = """if {test}:
+    j = j * 5 + _perturb_shift5(hash_val) + 1 & mask
+    ix = load_i64(indices, j * 8)"""
+#: Its question about the entry at the first place.
+OTHER = {"load_i64(entries, ix * DICTENTRY_SIZE + DICTENTRY_HASH_OFFSET) != hash_val": "(not hashed)"}
 LOOP = "while probes < capacity + 16"
 THERE = "_dict_key_is_there(load_ptr(entry, DICTENTRY_KEY_OFFSET), key, kind, raw_length) != 0"
 AGAIN = "return _dict_probe_rounds(d, key, kind, hash_val, insert_slot, raw_length)"
@@ -153,8 +160,23 @@ def result(value, slot):
 
 def first_answer(value, slot):
     if "return " + ast.unparse(value) == AGAIN:
-        return f"rounds({ARGUMENTS})"
-    return result(value, slot)
+        return "again"
+    return f"Both(second, {result(value, slot)})"
+
+
+def looked_at(function):
+    """The first look without its step to the second place, and the question before that step."""
+    *start, tables, last = statements(function)
+    if not isinstance(tables, ast.If) or len(tables.body) != 3 or not isinstance(tables.body[2], ast.If):
+        raise Unsupported(function.name)
+    inner = tables.body[2]
+    index = next((index for index, line in enumerate(inner.body) if ast.unparse(line).endswith("ix = load_i64(indices, j * 8)")), 0)
+    step = inner.body[index]
+    if (index == 0 or ast.unparse(inner.body[index - 1]) != FIRST_PLACE
+            or ast.unparse(step) != GOES_ON.format(test=ast.unparse(step.test))):
+        raise Unsupported(function.name)
+    inner.body.pop(index)
+    return [*start, tables, last], condition(step.test, OTHER)
 
 
 def yes_or_no(value, slot):
@@ -183,8 +205,9 @@ def translate(root=RUNTIME):
     equal = outcome(statements(strings["py_str_eq"]), yes_or_no, {}, nothing_follows)
     there = outcome(statements(here["_dict_key_is_there"]), yes_or_no, {}, nothing_follows)
     rounds = outcome(statements(here["_dict_probe_rounds"]), result, {}, nothing_follows)
+    look, other_key = looked_at(here["_dict_probe_fast0"])
     first = outcome(
-        statements(here["_dict_probe_fast0"]), first_answer,
+        look, first_answer,
         {THERE: "key_is_there(kind, same, filled, tagged, text, long, empty, bytes)"}, nothing_follows,
     )
     return (
@@ -192,8 +215,12 @@ def translate(root=RUNTIME):
         + f'\n\ndef equal_texts({EQUAL}) -> Bool:\n    """``py_str_eq``."""\n    return {equal}\n'
         + f'\n\ndef key_is_there({KEY}) -> Bool:\n    """``_dict_key_is_there``."""\n    return {there}\n'
         + f'\n\ndef rounds({PARAMETERS}) -> And[Found, Where]:\n'
-        + f'    """``_dict_probe_rounds``: its first round, or that it goes on to the next."""\n    return {rounds}\n'
-        + f'\n\ndef probe({PARAMETERS}) -> And[Found, Where]:\n    """``_dict_probe_fast0``."""\n    return {first}\n'
+        + f'    """``_dict_probe_rounds``: a round, or that it goes on to the next."""\n    return {rounds}\n'
+        + '\n\ndef other_key(ix: Int, used: Bool, hashed: Bool) -> Bool:\n    """Whether ``_dict_probe_fast0`` goes on from the first place."""\n'
+        + f'    return {other_key}\n'
+        + f'\n\ndef probe({PARAMETERS}, second: Bool, again: And[Bool, And[Found, Where]]) -> And[Bool, And[Found, Where]]:\n'
+        + '    """``_dict_probe_fast0`` at one of the two places. ``again`` is what the rounds answer."""\n'
+        + f'    return {first}\n'
         + '\n\ndef short_texts_are_two_words() -> Bool:\n    """``pcc_memcmp`` answers 0 for 4 to 7 bytes when the first four and the last four are equal."""\n'
         + f'    return {two_words(root)}\n'
     )
@@ -206,14 +233,13 @@ PARAMETERS = (
     " kind: Kind, same: Bool, filled: Bool, tagged: Bool, text: Bool, long: Bool, empty: Bool, bytes: Bool,"
     " alike: Bool, unsure: Bool"
 )
-ARGUMENTS = "room, indices, entries, ix, used, hashed, kind, same, filled, tagged, text, long, empty, bytes, alike, unsure"
 HEADER = '''"""How a dict looks for a key, translated from the runtime's source.
 
 Written by ``python -m pcc.proof.extract_dict_first``. Do not edit: change the
 runtime and write it again. ``room``, ``indices`` and ``entries`` say that the
-dict has its tables, ``ix`` is what the index has at the first place, ``used``
-and ``hashed`` that this is an entry and has the hash of the key. The entry's
-key is the ``same`` object, is ``filled`` (not NULL), ``tagged`` or a ``text``;
+dict has its tables, ``ix`` is what the index has at the place of a round,
+``used`` and ``hashed`` that this is an entry and has the hash of the key. The
+entry's key is the ``same`` object, is ``filled`` (not NULL), ``tagged`` or a ``text``;
 ``long``, ``empty`` and ``bytes`` compare the two texts: equal length, length 0,
 equal bytes. For a key of another type the dict's own comparison finds the two
 ``alike``, or is ``unsure``.
@@ -285,7 +311,7 @@ class Nowhere(Where):
 
 @dataclass(frozen=True)
 class First(Where):
-    """At the first place."""
+    """At the place that is looked at."""
 
 
 @dataclass(frozen=True)
