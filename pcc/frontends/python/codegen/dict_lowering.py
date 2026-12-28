@@ -84,7 +84,7 @@ def _emit_rooted_dict_method(self, expr):
                 matches = self.builder.icmp_signed('==', tag, ir.Constant(_I64, type_tag))
                 native_match = self.builder.or_(native_match, matches)
         native_bb = self.current_function.append_basic_block(self._fresh(root_label + '.native'))
-        generic_bb = self.current_function.append_basic_block(self._fresh(root_label + '.generic'))
+        generic_bb = self._append_unlikely_block(root_label + '.generic')
         done_bb = self.current_function.append_basic_block(self._fresh(root_label + '.done'))
         self.builder.cbranch(native_match, native_bb, generic_bb)
 
@@ -181,7 +181,7 @@ class DictLoweringMixin:
             tag = self._slot_call_runtime_call('py_obj_type_tag', (receiver,), span=expr.span)
             is_dict = self.builder.icmp_signed('==', tag, ir.Constant(_I64, PY_TYPE_DICT))
             native_bb = self.current_function.append_basic_block(self._fresh(root_label + '.native'))
-            generic_bb = self.current_function.append_basic_block(self._fresh(root_label + '.generic'))
+            generic_bb = self._append_unlikely_block(root_label + '.generic')
             done_bb = self.current_function.append_basic_block(self._fresh(root_label + '.done'))
             self.builder.cbranch(is_dict, native_bb, generic_bb)
 

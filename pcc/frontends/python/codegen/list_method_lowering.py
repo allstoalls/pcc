@@ -463,7 +463,7 @@ class ListMethodLoweringMixin:
             )
             function = self.current_function
             list_block = function.append_basic_block(self._fresh("list.pop.native"))
-            generic_block = function.append_basic_block(self._fresh("list.pop.generic"))
+            generic_block = self._append_unlikely_block("list.pop.generic")
             done_block = function.append_basic_block(self._fresh("list.pop.done"))
             self.builder.cbranch(is_list, list_block, generic_block)
             self.builder.position_at_end(list_block)
@@ -562,7 +562,7 @@ class ListMethodLoweringMixin:
             )
             function = self.current_function
             list_block = function.append_basic_block(self._fresh("dyn.count.list"))
-            generic_block = function.append_basic_block(self._fresh("dyn.count.generic"))
+            generic_block = self._append_unlikely_block("dyn.count.generic")
             done_block = function.append_basic_block(self._fresh("dyn.count.done"))
             self.builder.cbranch(is_list, list_block, generic_block)
 
@@ -632,7 +632,7 @@ class ListMethodLoweringMixin:
             )
             function = self.current_function
             list_block = function.append_basic_block(self._fresh("list.extend.list"))
-            generic_block = function.append_basic_block(self._fresh("list.extend.generic"))
+            generic_block = self._append_unlikely_block("list.extend.generic")
             done_block = function.append_basic_block(self._fresh("list.extend.done"))
             self.builder.cbranch(is_list, list_block, generic_block)
 
@@ -734,7 +734,7 @@ class ListMethodLoweringMixin:
                     )
                 function = self.current_function
                 list_block = function.append_basic_block(self._fresh("list.append.list"))
-                generic_block = function.append_basic_block(self._fresh("list.append.generic"))
+                generic_block = self._append_unlikely_block("list.append.generic")
                 done_block = function.append_basic_block(self._fresh("list.append.done"))
                 self.builder.cbranch(is_list, list_block, generic_block)
 
@@ -843,7 +843,7 @@ class ListMethodLoweringMixin:
                 is_sequence = self.builder.or_(is_list, is_tuple)
                 function = self.current_function
                 list_block = function.append_basic_block(self._fresh("dyn.index.list"))
-                generic_block = function.append_basic_block(self._fresh("dyn.index.generic"))
+                generic_block = self._append_unlikely_block("dyn.index.generic")
                 done_block = function.append_basic_block(self._fresh("dyn.index.done"))
                 self.builder.cbranch(is_sequence, list_block, generic_block)
 
@@ -931,7 +931,7 @@ class ListMethodLoweringMixin:
 
         fn = self.current_function
         list_bb = fn.append_basic_block(name=self._fresh("dyn.list.native"))
-        generic_bb = fn.append_basic_block(name=self._fresh("dyn.list.generic"))
+        generic_bb = self._append_unlikely_block("dyn.list.generic")
         done_bb = fn.append_basic_block(name=self._fresh("dyn.list.done"))
         self.builder.cbranch(is_list, list_bb, generic_bb)
 
@@ -1067,7 +1067,7 @@ class ListMethodLoweringMixin:
                 # A subclass instance sorts through its own method.
                 function = self.current_function
                 native_bb = function.append_basic_block(self._fresh("list.sort.native"))
-                generic_bb = function.append_basic_block(self._fresh("list.sort.generic"))
+                generic_bb = self._append_unlikely_block("list.sort.generic")
                 done_bb = function.append_basic_block(self._fresh("list.sort.done"))
                 tag = self.builder.call(
                     self.runtime["py_obj_type_tag"], [recv], name=self._fresh("list.sort.tag"),

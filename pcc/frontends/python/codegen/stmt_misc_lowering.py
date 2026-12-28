@@ -116,7 +116,7 @@ class StmtMiscLoweringMixin:
             name=self._fresh("dyn.extend.not_bytearray")
         )
         list_bb = fn.append_basic_block(name=self._fresh("dyn.extend.list"))
-        generic_bb = fn.append_basic_block(name=self._fresh("dyn.extend.generic"))
+        generic_bb = self._append_unlikely_block("dyn.extend.generic")
         done_bb = fn.append_basic_block(name=self._fresh("dyn.extend.done"))
         self.builder.cbranch(is_bytearray, bytearray_bb, not_bytearray_bb)
 
@@ -248,7 +248,7 @@ class StmtMiscLoweringMixin:
             name=self._fresh("dyn.append.not_bytearray")
         )
         list_bb = fn.append_basic_block(name=self._fresh("dyn.append.list"))
-        generic_bb = fn.append_basic_block(name=self._fresh("dyn.append.generic"))
+        generic_bb = self._append_unlikely_block("dyn.append.generic")
         done_bb = fn.append_basic_block(name=self._fresh("dyn.append.done"))
         self.builder.cbranch(is_bytearray, bytearray_bb, not_bytearray_bb)
 

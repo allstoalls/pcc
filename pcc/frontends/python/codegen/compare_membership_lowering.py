@@ -110,7 +110,7 @@ class CompareMembershipLoweringMixin:
             )
             self._emit_post_call_err_check(expr.span)
             primitive_end = self.builder.block
-            leased_block = self.current_function.append_basic_block(self._fresh("contains.leased"))
+            leased_block = self._append_unlikely_block("contains.leased")
             result_block = self.current_function.append_basic_block(self._fresh("contains.value"))
             handled = self.builder.icmp_signed(
                 ">=", primitive, ir.Constant(_I64, 0), name=self._fresh("contains.handled"),
@@ -231,7 +231,7 @@ class CompareMembershipLoweringMixin:
             )
             self._emit_post_call_err_check(self._expr_span_or_none(expr))
             primitive_end = self.builder.block
-            leased_block = self.current_function.append_basic_block(self._fresh("obj.cmp.leased"))
+            leased_block = self._append_unlikely_block("obj.cmp.leased")
             result_block = self.current_function.append_basic_block(self._fresh("obj.cmp.value"))
             handled = self.builder.icmp_signed(
                 ">=", primitive, ir.Constant(_I64, 0), name=self._fresh("obj.cmp.handled"),
@@ -333,7 +333,7 @@ class CompareMembershipLoweringMixin:
         fn = self.current_function
         exact = emit_exact_type_test(self, obj, PY_TYPE_STR, "str.char")
         exact_bb = fn.append_basic_block(self._fresh("str.char.projected"))
-        subclass_bb = fn.append_basic_block(self._fresh("str.char.subscript"))
+        subclass_bb = self._append_unlikely_block("str.char.subscript")
         done_bb = fn.append_basic_block(self._fresh("str.char.done"))
         self.builder.cbranch(exact, exact_bb, subclass_bb)
 
@@ -1307,7 +1307,7 @@ class CompareMembershipLoweringMixin:
             )
         fn = self.current_function
         exact_bb = fn.append_basic_block(name=self._fresh("str.predicate.exact"))
-        generic_bb = fn.append_basic_block(name=self._fresh("str.predicate.generic"))
+        generic_bb = self._append_unlikely_block("str.predicate.generic")
         done_bb = fn.append_basic_block(name=self._fresh("str.predicate.done"))
         self.builder.cbranch(is_str, exact_bb, generic_bb)
 

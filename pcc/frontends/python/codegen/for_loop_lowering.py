@@ -2317,7 +2317,7 @@ class ForLoopLoweringMixin:
         )
         stored_bb = fn.append_basic_block(name=self._fresh("for.unpack.stored"))
         other_bb = fn.append_basic_block(name=self._fresh("for.unpack.other"))
-        general_bb = fn.append_basic_block(name=self._fresh("for.unpack.general"))
+        general_bb = self._append_unlikely_block("for.unpack.general")
         unpacked_bb = fn.append_basic_block(name=self._fresh("for.unpack.ready"))
         self.builder.cbranch(
             self.builder.icmp_signed("==", state, ir.Constant(_I64, 2)), stored_bb, other_bb)

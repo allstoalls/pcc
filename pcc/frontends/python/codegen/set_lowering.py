@@ -145,7 +145,7 @@ class SetLoweringMixin:
                         is_set,
                         self.builder.icmp_signed("==", frozen, ir.Constant(_I64, 0)),
                     )
-                lookup = self.current_function.append_basic_block(self._fresh("set.call.generic.lookup"))
+                lookup = self._append_unlikely_block("set.call.generic.lookup")
                 ready = self.current_function.append_basic_block(self._fresh("set.call.lookup.ready"))
                 set_exit = self.builder.block
                 self.builder.cbranch(is_set, ready, lookup)
@@ -200,7 +200,7 @@ class SetLoweringMixin:
             done = None
             if dynamic:
                 native = self.current_function.append_basic_block(self._fresh("set.call.native"))
-                generic = self.current_function.append_basic_block(self._fresh("set.call.generic"))
+                generic = self._append_unlikely_block("set.call.generic")
                 done = self.current_function.append_basic_block(self._fresh("set.call.done"))
                 self.builder.cbranch(is_set, native, generic)
                 self.builder.position_at_end(generic)
@@ -523,7 +523,7 @@ class SetLoweringMixin:
             function = self.current_function
             tagged = function.append_basic_block(self._fresh("set.pop.tagged"))
             native = function.append_basic_block(self._fresh("set.pop.native"))
-            generic = function.append_basic_block(self._fresh("set.pop.generic"))
+            generic = self._append_unlikely_block("set.pop.generic")
             done = function.append_basic_block(self._fresh("set.pop.done"))
             tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=expr.span)
             self.builder.cbranch(

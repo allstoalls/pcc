@@ -42,6 +42,10 @@ class IrDeclHelperMixin:
         self._tmp_counter += 1
         return _sanitize_ir_name_hint(hint) + "." + str(self._tmp_counter)
 
+    def _append_unlikely_block(self, hint: str) -> ir.Block:
+        """A new block of the function that a normal run does not enter."""
+        return self.current_function.append_basic_block(ir.UNLIKELY_BLOCK + self._fresh(hint))
+
     def _declare_printf(self) -> ir.Function:
         existing = self.module.globals.get("printf")
         if isinstance(existing, ir.Function):

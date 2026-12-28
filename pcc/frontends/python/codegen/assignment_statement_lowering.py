@@ -538,7 +538,7 @@ def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
         )
         fn = host.current_function
         stored = fn.append_basic_block(host._fresh("unpack.local.stored"))
-        general = fn.append_basic_block(host._fresh("unpack.local.general"))
+        general = host._append_unlikely_block("unpack.local.general")
         join = fn.append_basic_block(host._fresh("unpack.local.join"))
         host.builder.cbranch(
             host.builder.icmp_signed("!=", done, ir.Constant(_I64, 0)), stored, general)

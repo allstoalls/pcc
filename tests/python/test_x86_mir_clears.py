@@ -135,3 +135,36 @@ def test_a_block_ends_only_if_every_way_from_it_does(tmp_path, monkeypatch):
     x86._emit_x86_64_module("", module=module)
     assert any(ending for ending, _count, _entry in seen.values())
     assert all(ending < count for ending, count, entry in seen.values() if not entry)
+
+
+def test_an_arm_that_a_program_seldom_takes_lies_after_the_others(tmp_path, monkeypatch):
+    from pcc.backend import self_backend_x86_mir_emit as emit
+    from pcc.ir.ir import UNLIKELY_BLOCK
+
+    module = _direct_module(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu", """
+def sizes(rows):
+    total = 0
+    for row in rows:
+        first, second = row
+        total += len(first) + second
+    return total
+""")
+    orders = []
+    order_blocks = emit.ordered_blocks
+
+    def observed(kernel, blocks):
+        order = order_blocks(kernel, blocks)
+        orders.append([kernel.block_names[block.block_id] for block in order])
+        assert sorted(block.block_id for block in order) == list(range(len(blocks)))
+        return order
+
+    monkeypatch.setattr(emit, "ordered_blocks", observed)
+    x86._emit_x86_64_module("", module=module)
+    seldom = 0
+    for names in orders:
+        found = [index for index, name in enumerate(names) if name.startswith(UNLIKELY_BLOCK)]
+        ways_on = [index for index, name in enumerate(names) if name.startswith("for.obj.")]
+        if found and ways_on:
+            assert max(ways_on) < min(found), names
+            seldom += len(found)
+    assert seldom

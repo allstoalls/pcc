@@ -2452,7 +2452,7 @@ class CallObjectLoweringMixin:
                 matches, is_tag, name=self._fresh(label + ".receiver.any"),
             )
         native_block = self.current_function.append_basic_block(self._fresh(label + ".native"))
-        generic_block = self.current_function.append_basic_block(self._fresh(label + ".generic"))
+        generic_block = self._append_unlikely_block(label + ".generic")
         done_block = self.current_function.append_basic_block(self._fresh(label + ".done"))
         self.builder.cbranch(matches, native_block, generic_block)
         self.builder.position_at_end(native_block)
@@ -3287,7 +3287,7 @@ class CallObjectLoweringMixin:
             )
             function = self.current_function
             direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
-            dynamic_bb = function.append_basic_block(self._fresh(label + ".dynamic"))
+            dynamic_bb = self._append_unlikely_block(label + ".dynamic")
             done_bb = function.append_basic_block(self._fresh(label + ".done"))
             static_condition = self.builder.icmp_signed("!=", is_static, ir.Constant(_I64, 0))
             self.builder.cbranch(static_condition, direct_bb, dynamic_bb)

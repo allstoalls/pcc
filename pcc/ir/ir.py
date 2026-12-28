@@ -1388,6 +1388,12 @@ DIRECT_ANSWER_TAKE_SLOT = 6
 CALL_SITE_BYTES = 48
 _CALL_SITES_PER_GLOBAL = 64
 
+# The name of a block that a normal run does not enter starts with this: the
+# other way of a test for the one type whose operations a method's name stands
+# for. A name goes with its function wherever the function goes, so what lays
+# out the blocks finds it (self_backend_x86_mir_layout.py).
+UNLIKELY_BLOCK = "unlikely."
+
 # A call of a function with a ``null_twin`` whose second argument is NULL calls
 # the twin, which does the same with the first argument alone.
 

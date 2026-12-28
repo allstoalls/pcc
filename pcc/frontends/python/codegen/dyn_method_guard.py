@@ -108,7 +108,7 @@ class DynMethodGuardMixin:
 
         fn = self.current_function
         native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
-        generic_bb = fn.append_basic_block(name=self._fresh(f"{label}.generic"))
+        generic_bb = self._append_unlikely_block(f"{label}.generic")
         done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
         self.builder.cbranch(matches, native_bb, generic_bb)
 
@@ -203,7 +203,7 @@ class DynMethodGuardMixin:
         assert matches is not None
         fn = self.current_function
         native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
-        generic_bb = fn.append_basic_block(name=self._fresh(f"{label}.generic"))
+        generic_bb = self._append_unlikely_block(f"{label}.generic")
         done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
         self.builder.cbranch(matches, native_bb, generic_bb)
 
@@ -296,7 +296,7 @@ class DynMethodGuardMixin:
         assert matches is not None
         fn = self.current_function
         native_bb = fn.append_basic_block(name=self._fresh(f"{label}.exact"))
-        generic_bb = fn.append_basic_block(name=self._fresh(f"{label}.subclass"))
+        generic_bb = self._append_unlikely_block(f"{label}.subclass")
         done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
         self.builder.cbranch(matches, native_bb, generic_bb)
 

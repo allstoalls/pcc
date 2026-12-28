@@ -10,6 +10,8 @@ others after them. In both parts a block is followed by one that it goes on to,
 as long as one is left, so that most ways through need no jump.
 """
 
+from pcc.ir.ir import UNLIKELY_BLOCK
+
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_CALL as CALL,
     PARSED_INSTRUCTION_KIND_SYSCALL6 as SYSCALL,
@@ -90,11 +92,13 @@ def _calls_only_to_end(kernel, block) -> bool:
 def unlikely_blocks(kernel, blocks) -> list[bool]:
     """Which blocks a normal run does not enter.
 
-    A block is unlikely when it calls something that is, when it cannot end,
-    or when all that it goes on to is. An inline error edge is never taken by
-    a normal run.
+    A block is unlikely when its name says so, when it calls something that
+    is, when it cannot end, when all that it goes on to is, or when all ways
+    to it are. An inline error edge is never taken by a normal run.
     """
-    unlikely = [block.terminator_kind == UNREACHABLE or _calls_the_unlikely(kernel, block) for block in blocks]
+    unlikely = [block.terminator_kind == UNREACHABLE
+                or kernel.block_names[block.block_id].startswith(UNLIKELY_BLOCK)
+                or _calls_the_unlikely(kernel, block) for block in blocks]
     changed = True
     while changed:
         changed = False
@@ -102,7 +106,16 @@ def unlikely_blocks(kernel, blocks) -> list[bool]:
             if (not unlikely[block.block_id] and block.successors
                     and all(unlikely[successor] for successor in block.successors)):
                 unlikely[block.block_id] = changed = True
-    return unlikely
+    entered = [False] * len(blocks)
+    waiting = [0] if blocks and not unlikely[0] else []
+    while waiting:
+        block_id = waiting.pop()
+        if not entered[block_id]:
+            entered[block_id] = True
+            for successor in blocks[block_id].successors:
+                if not unlikely[successor] and not entered[successor]:
+                    waiting.append(successor)
+    return [not normal for normal in entered]
 
 
 def ordered_blocks(kernel, blocks) -> list:

@@ -102,7 +102,7 @@ def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):
                     rf'(?P<guard>%"?str\.find\.recv\.is{PY_TYPE_STR}\.\d+(?:\.\d+)?"?)'
                     rf' = icmp eq i64 (?P=tag), {PY_TYPE_STR}\s+'
                     r'br i1 (?P=guard),\s*label %"?str\.find\.exact\.\d+"?,\s*'
-                    r'label %"?str\.find\.subclass\.\d+"?',
+                    r'label %"?unlikely\.str\.find\.subclass\.\d+"?',
                     text,
                 )),
                 "inferred_receiver": type(expression.func.obj.ty).__name__,

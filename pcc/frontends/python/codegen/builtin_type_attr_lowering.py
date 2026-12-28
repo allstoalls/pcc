@@ -483,7 +483,7 @@ class BuiltinTypeAttrLoweringMixin:
         )
         fn = self.current_function
         exact_bb = fn.append_basic_block(name=self._fresh("len.exact"))
-        generic_bb = fn.append_basic_block(name=self._fresh("len.subclass"))
+        generic_bb = self._append_unlikely_block("len.subclass")
         done_bb = fn.append_basic_block(name=self._fresh("len.done"))
         self.builder.cbranch(exact, exact_bb, generic_bb)
         self.builder.position_at_end(exact_bb)
