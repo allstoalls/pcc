@@ -162,8 +162,10 @@ def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch):
     for name in ("CAPTURE", "EMIT", "RELEASE_FRONTEND", "REQUIRE_ZERO_FALLBACK"):
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_" + name, "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1")
-    collections = []
+    collections, automatic = [], []
     monkeypatch.setattr(gc, "collect", lambda *_args: collections.append(1) or 0)
+    monkeypatch.setattr(worker_execution, "publish_worker_resource", lambda *_args: automatic.append(gc.isenabled()))
+    assert gc.isenabled()
     for assigned, wanted in (([0], 0), ([1, 2], 4)):
         collections.clear()
         manifest, output = tmp_path / "codegen.manifest", tmp_path / "codegen.tsv"
@@ -172,5 +174,7 @@ def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch):
             entry_module="one", sibling_inits=(), ir_scaffold_mode="on", verbose=False)
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, output.read_text()
         assert len(collections) == wanted
+        # Automatic collections are off while it works, and as before afterwards.
+        assert automatic and not any(automatic) and gc.isenabled()
         for index in assigned:
             assert (ir_dir / ("module_%d.direct.pco" % index)).stat().st_size

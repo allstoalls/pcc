@@ -265,8 +265,16 @@ def run_codegen_worker(
     pipeline_error,
     owned_frozen_scope_input: bool = False,
 ) -> int:
+    import gc
+
     result_path = ""
     wheel_import_phase = 0
+    # A module's graphs stay alive until its code is written, so automatic
+    # collections walked them again and again to reclaim next to nothing: a
+    # tenth of a worker's time, for 3 to 6 % less memory in CPython and more
+    # memory in pcc1. What cycles keep is collected between modules, below.
+    collector_was_enabled = gc.isenabled()
+    gc.disable()
     try:
         manifest = read_manifest(manifest_path)
         publish_worker_resource("manifest")
@@ -886,8 +894,6 @@ def run_codegen_worker(
                                 del codegen_exports
                                 del generated_module
                                 del codegen
-                                import gc
-
                                 gc.collect()
                                 if phase_timing is not None:
                                     phase_timing.add(1, phase_started)
@@ -1083,8 +1089,6 @@ def run_codegen_worker(
                             del codegen
                             del direct_module
                             if collects:
-                                import gc
-
                                 gc.collect()
                             if lazy_ast_dir and not host_batch:
                                 _freeze_worker_survivors()
@@ -1380,8 +1384,6 @@ def run_codegen_worker(
                 direct_stack_map_plans = []
                 direct_x86_stream = None
                 retire_host_codegen_backend_state(direct_target)
-                import gc
-
                 gc.collect()
                 require_empty_host_codegen_context()
                 publish_worker_resource("module-retired:" + str(index))
@@ -1408,5 +1410,8 @@ def run_codegen_worker(
             # the same report.
             raise
         return 1
+    finally:
+        if collector_was_enabled:
+            gc.enable()
 
 
