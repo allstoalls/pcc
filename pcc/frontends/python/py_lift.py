@@ -81,6 +81,7 @@ from pcc.frontends.python.function_annotations import (
     annotate_definition,
     annotation_entries,
     decorated_accessor_key,
+    has_future_annotations,
     statements_after,
     statements_before,
 )
@@ -809,7 +810,8 @@ class _Lifter:
                 value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
             ))
             return
-        if self.dataclass_imports.future:
+        # The first directive has not yet been lifted into dataclass_imports.
+        if has_future_annotations(body):
             store_module_annotations(body, statements[0][0].line, unparse_annotation)
             return
         body.insert(at, module_annotate_function(statements))

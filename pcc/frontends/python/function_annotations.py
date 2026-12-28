@@ -332,7 +332,7 @@ def add_decorated_annotate_accessors(module, candidates, pcc_names=()):
             if _decorator_root(decorator) not in pcc_names:
                 kept.add(decorated_accessor_key(stmt.name, stmt.span.line))
                 break
-    future = _has_future_annotations(module.body)
+    future = has_future_annotations(module.body)
     definitions = []
     for candidate in candidates:
         if candidate[0] not in kept:
@@ -363,9 +363,10 @@ def _decorator_root(decorator):
             return None
 
 
-def _has_future_annotations(body):
+def has_future_annotations(body):
+    """Recognize the directive both before and after lifting imports."""
     for stmt in body:
-        if isinstance(stmt, ImportFrom) and stmt.module == "__future__":
+        if isinstance(stmt, (pp._ImportFrom, ImportFrom)) and stmt.module == "__future__":
             for member in stmt.names:
                 if member[0] == "annotations":
                     return True

@@ -468,10 +468,34 @@ def test_postponed_expressions_preserve_syntax_before_lowering():
     namespace = {"__name__": "postponed"}
     exec(compile(POSTPONED.rsplit("main()", 1)[0], "postponed.py", "exec", dont_inherit=True), namespace)
     module = parse_and_lift(POSTPONED, "postponed.py", "postponed")
+    assert not any(isinstance(s, pa.FuncDef) and s.name == "__annotate__" for s in module.body)
+    annotation_stores = [node for node in _nodes(module.body)
+                         if isinstance(node, pa.Assign) and len(node.targets) == 1
+                         and isinstance(node.targets[0], pa.Subscript)
+                         and isinstance(node.targets[0].obj, pa.Name)
+                         and node.targets[0].obj.ident == "__annotations__"]
+    assert [s.targets[0].idx.value for s in annotation_stores] == [
+        "module_item", "absent", "active", "abandoned", "recovered",
+    ]
     for name in ("annotated", "generic"):
         function = namespace[name]
         entries = _accessor_pairs(module, decorated_accessor_key(name, function.__code__.co_firstlineno))
         assert [(key.value, value.value) for key, value in entries] == list(function.__annotations__.items())
+
+
+def test_unresolved_postponed_module_annotation_keeps_initializer_storage():
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.frontends.python.types import PyFrontendError
+
+    header = '"""module docstring"""\nfrom __future__ import annotations\n'
+    module = parse_and_lift(header + "x: Unknown = 3\nprint(__annotations__)\n", "m.py", "m")
+    typed = infer_module(module)
+    value = next(s for s in typed.body if isinstance(s, pa.Assign)
+                 and isinstance(s.targets[0], pa.Name) and s.targets[0].ident == "x")
+    assert value.targets[0].ty.name == value.value.ty.name == "int"
+    for declaration in ("class Known: pass\nx: Known = 3", "x: missing.Known = 3"):
+        with pytest.raises(PyFrontendError, match="cannot assign value"):
+            infer_module(parse_and_lift(header + declaration + "\n", "m.py", "m"))
 
 
 def test_postponed_annotations_execute_like_cpython(tmp_path, python_program_compiler, pcc_runtime_archive):

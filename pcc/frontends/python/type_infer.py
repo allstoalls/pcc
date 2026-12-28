@@ -123,6 +123,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.field_stores import FieldStores
 from pcc.frontends.python.item_stores import binds_mixed_items, item_type, mixed_item_names
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
+from pcc.frontends.python.function_annotations import has_future_annotations
 from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, resolve_raw_pointer_annotation
 from pcc.frontends.python.type_parameter_names import TYPING_VALUE
 from pcc.frontends.python.types import (
@@ -7144,6 +7145,17 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         bind_ty = existing_raw_ty
     elif storage_ann is not ann_ty:
         bind_ty = storage_ann
+    elif (scope is ctx.globals and isinstance(ann_ty, ClassType)
+          and not ctx.freestanding and not ctx.runtime_port
+          and _class_type_is_unresolved_shell(ann_ty)
+          and ann_ty.name not in ctx.class_types
+          and len(stmt.targets) == 1 and isinstance(stmt.targets[0], Name)
+          and has_future_annotations(ctx.module.body)):
+        # No owner or layout resolves this postponed name. The module's
+        # annotation mapping keeps its spelling. It cannot choose a storage
+        # lane for this value, even on the untaken arm of a branch.
+        bind_ty = value.ty
+        preserve_value_storage = True
     elif stmt.annotation is None or isinstance(ann_ty, DynType):
         # An absent annotation is a syntax-level fact and must not depend on
         # runtime class identity.  In a self-hosted fixed-layout compiler the
