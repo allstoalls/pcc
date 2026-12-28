@@ -2617,14 +2617,28 @@ class AssignmentStatementLoweringMixin:
                     not isinstance(target.ty, (FloatType, ComplexType))
                     and not isinstance(stmt.value.ty, (FloatType, ComplexType)))):
                 self._guard_integer_power_operand_provenance(target, stmt.value)
-            if (typed_self and isinstance(target.ty, IntType)
-                    and isinstance(stmt.value.ty, (IntType, BoolType))
-                    and self._int_expr_needs_exact_object_boundary(stmt.value)):
-                # Neither the field nor the sum need fit a machine integer.
-                self._emit_attr_store(target, BinOp(
-                    span=stmt.span, ty=target.ty, op=op_bare, lhs=target, rhs=stmt.value,
-                ))
-                return
+            object_int_field = (
+                typed_self and isinstance(target.ty, IntType)
+                and self._int_expr_needs_exact_object_boundary(target)
+                and not self._runtime_port_module and not self._freestanding_module
+            )
+            if object_int_field:
+                # Both the old field and the result are Python objects. A
+                # bounded RHS says nothing about either value. Use the exact
+                # tagged fast path for integer operations, including when this
+                # method lives in a module with a raw integer scaffold.
+                if isinstance(stmt.value.ty, (IntType, BoolType)) and op_bare not in ("/", "@"):
+                    combined = BinOp(span=stmt.span, ty=target.ty, op=op_bare, lhs=target, rhs=stmt.value)
+                    previous_inplace = self._inplace_binop
+                    self._inplace_binop = (combined, _INPLACE_OP_CODES[op_bare])
+                    try:
+                        self._emit_attr_store(target, combined)
+                    finally:
+                        self._inplace_binop = previous_inplace
+                    return
+                # Mixed operators can change the type. Keep the receiver's
+                # declared slot while using the normal in-place protocol.
+                typed_self = False
             if typed_self:
                 cur = self._emit_attr(target)
                 rhs = self._emit_expr(stmt.value)
@@ -2651,7 +2665,8 @@ class AssignmentStatementLoweringMixin:
 
             if isinstance(target.obj, Name) and (
                     target.obj.ident == "self" or self._shared_module_variable(target) is not None):
-                cur = self._emit_attr(target)
+                cur = (self._emit_exact_int_operand_object(target) if object_int_field
+                       else self._emit_attr(target))
                 cur_obj = self._note_scalar_box(cur, marshal.marshal_to_object(
                     self.builder,
                     self.module,
@@ -2696,13 +2711,11 @@ class AssignmentStatementLoweringMixin:
                             result_obj,
                             IntType(name="int"),
                         )
+                owned += self._owned_operands(((result_obj, None),))
                 self._emit_attr_store_value(
-                    target,
-                    result_obj,
-                    DynType(name="dyn"),
+                    target, result_obj, DynType(name="dyn"), release_on_error=owned,
                 )
-                self._release_operands(
-                    owned + self._owned_operands(((result_obj, None),)))
+                self._release_operands(owned)
                 return
 
             # Dynamic/object attribute augmented assignment keeps Python's
