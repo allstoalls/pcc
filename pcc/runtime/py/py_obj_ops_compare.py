@@ -1630,6 +1630,41 @@ def py_obj_contains_builtin_rooted(container_slot, needle_slot) -> int:
     return 0
 
 
+def _tuple_any_all_plain(source, want_all: int) -> int:
+    """Answer from immutable, callback-free entries, or -1 to iterate.
+
+    The caller owns the exact tuple. Reading a tagged integer or an
+    immortal singleton needs no temporary owner. Limit the repeated work
+    if an unfamiliar item requires ordinary iteration from the start.
+    """
+    if (load_i32(global_addr("pcc_gc_config_initialized"), 0) == 0
+            or load_i32(global_addr("pcc_gc_refcount_provenance_probe"), 0) != 0
+            or load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) != 0
+            or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0
+            or py_err_occurred() != 0):
+        return -1
+    count: int = load_i64(source, PYTUPLEOBJECT_LEN_OFFSET)
+    if count < 0 or count > 512:
+        return -1
+    yes = global_load_ptr("py_True")
+    no = global_load_ptr("py_False")
+    none = global_load_ptr("py_None")
+    index: int = 0
+    while index < count:
+        item = load_ptr(source, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+        truth: int = 0
+        if is_tagged_int(item) != 0:
+            truth = 1 if untag_int(item) != 0 else 0
+        elif ptr_eq(item, yes) != 0:
+            truth = 1
+        elif ptr_eq(item, no) == 0 and ptr_eq(item, none) == 0:
+            return -1
+        if truth != want_all:
+            return truth
+        index = index + 1
+    return want_all
+
+
 @c_abi_export("py_builtin_any_all")
 def py_builtin_any_all(iterable, want_all: int) -> int:
     """any(iterable) (``want_all`` 0) or all(iterable) (1): 1/0, -1 on error.
@@ -1641,6 +1676,10 @@ def py_builtin_any_all(iterable, want_all: int) -> int:
     """
     if ptr_is_null(iterable) != 0:
         return -1
+    if _type_of(iterable) == PY_TYPE_TUPLE:
+        answer: int = _tuple_any_all_plain(iterable, want_all)
+        if answer >= 0:
+            return answer
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return -1
