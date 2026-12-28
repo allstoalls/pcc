@@ -1679,6 +1679,35 @@ def py_builtin_any_all(iterable, want_all: int) -> int:
     return result
 
 
+@c_abi_export("py_obj_min_max_slots")
+def py_obj_min_max_slots(sources, count: int, want_max: int):
+    """NEW winner from at least two evaluated, rooted positional arguments.
+
+    The caller owns each input until the result has an owner, including
+    during arbitrary rich comparisons. Strict ordering keeps the first tie.
+    """
+    best = load_ptr(load_ptr(sources, 0), 0)
+    better: int = 0
+    index: int = 1
+    while index < count:
+        item = load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0)
+        if is_tagged_int(item) != 0 and is_tagged_int(best) != 0:
+            if want_max != 0:
+                better = 1 if ptr_to_int(item) > ptr_to_int(best) else 0
+            else:
+                better = 1 if ptr_to_int(item) < ptr_to_int(best) else 0
+        else:
+            better = py_obj_gt(item, best) if want_max != 0 else py_obj_lt(item, best)
+            if py_err_occurred() != 0:
+                return null()
+        if better != 0:
+            best = item
+        index = index + 1
+    if is_tagged_int(best) == 0:
+        py_incref(best)
+    return best
+
+
 @c_abi_export("py_obj_min_max")
 def py_obj_min_max(iterable, want_max: int):
     """Return the minimum or maximum owned item from an iterable."""

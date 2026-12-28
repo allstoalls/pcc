@@ -975,6 +975,18 @@ class NumericBuiltinLoweringMixin:
                 better = self.builder.icmp_signed(op, value, acc, name=self._fresh(f"{name}.cmp"))
                 acc = self.builder.select(better, value, acc, name=self._fresh(name))
             return acc
+        # Keep all arguments alive through every comparison. A spillable
+        # frame, unpacking or a wider call keeps the ordinary tuple path.
+        if (len(args) <= 8 and self._has_plain_arguments(expr)
+                and not getattr(self, "_generator_ctx_stack", ())
+                and not getattr(self, "_async_body_depth", 0)
+                and not getattr(self, "_freestanding_module", False)
+                and not getattr(self, "_runtime_port_module", False)
+                and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in args)):
+            return self._emit_owned_operand_runtime_call(
+                expr, "py_obj_min_max_slots", len(args), slot_vector=True,
+                suffix_args=(ir.Constant(_I64, 1 if name == "max" else 0),),
+            )
         # Dyn slots keep the iterable fold on objects: an all-int tuple
         # would otherwise take its i64 accumulator.
         items = TupleExpr(

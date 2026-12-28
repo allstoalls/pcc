@@ -1655,13 +1655,16 @@ class CallObjectLoweringMixin:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
 
-    def _emit_owned_operand_runtime_call(self, expr, runtime_name, arity, operand_exprs=None, suffix_args=()):
+    def _emit_owned_operand_runtime_call(
+        self, expr, runtime_name, arity, operand_exprs=None, suffix_args=(), *, slot_vector=False,
+    ):
         """Own ``arity`` operands left to right and publish the runtime's NEW result.
 
         The operands are ``expr``'s first ``arity`` arguments, or the given
         ``operand_exprs`` (a method's receiver). ``suffix_args`` are the
-        constants after them. A protocol callback
-        may return any operand; that result is the runtime's own new
+        constants after them. With slot_vector, pass the addresses of the
+        live operand slots and their count instead of separate arguments.
+        A protocol callback may return any operand; that result is the runtime's own new
         reference, independent of the operand owners.
         """
         previous = self._current_try_err_block()
@@ -1679,16 +1682,24 @@ class CallObjectLoweringMixin:
             for index, argument_expr in enumerate(sources):
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                operand = self._emit_slot_call_operand(
-                    argument_expr, runtime_name + _OPERAND_LABELS[index], later=sources[index + 1:],
-                )
+                if slot_vector:
+                    operand = self._emit_slot_call_read_operand(
+                        argument_expr, runtime_name + ".item", later=sources[index + 1:],
+                    )
+                else:
+                    operand = self._emit_slot_call_operand(
+                        argument_expr, runtime_name + _OPERAND_LABELS[index], later=sources[index + 1:],
+                    )
                 roots.append(operand)
                 operands.append(operand)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            if slot_vector:
+                slots = self._source_slot_array(operands, runtime_name + ".sources")
+                suffix_args = (slots, ir.Constant(_I64, len(operands))) + suffix_args
             self._slot_call_runtime_call(
-                runtime_name, tuple(operands), result_slot=output, suffix_args=suffix_args,
-                span=expr.span,
+                runtime_name, () if slot_vector else tuple(operands), result_slot=output,
+                suffix_args=suffix_args, span=expr.span,
             )
             self._release_slot_call_roots(tuple(operands))
             if sink is None:

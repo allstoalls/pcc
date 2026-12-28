@@ -334,6 +334,7 @@ def _runtime_signatures_part_8():
     "py_int_pow_mod": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_int_isqrt": (_PYOBJ, [_PYOBJ], False),
     "py_obj_min_max": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_obj_min_max_slots": (_PYOBJ, [_PTR, _I64, _I64], False),
     "py_tuple_count": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_tuple_index": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_tuple_index_range": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),

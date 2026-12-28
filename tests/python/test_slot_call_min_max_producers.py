@@ -1,4 +1,4 @@
-"""Iterable min/max retains its source and immediately publishes the winner."""
+"""Iterable and positional min/max retain inputs through result publication."""
 import re
 import textwrap
 
@@ -41,6 +41,18 @@ def test_iterable_extreme_publishes_owned_result_before_cleanup(name, want_max, 
     assert "@pcc_gc_foreign_lease_acquire(" not in body
     assert "@pcc_gc_foreign_lease_release(" not in body
     assert not re.search(r"\bcall\b[^\n]*@py_cpy_", text)
+
+
+@pytest.mark.parametrize("name", ("min", "max"))
+@pytest.mark.parametrize("args", ("a, b", "a, b, c", "a, b, c, a, b, c, a, b"))
+def test_positional_extreme_reads_slots_and_publishes_the_winner(name, args):
+    from tests.python.test_shared_call_binding import _emit, _function
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
+    body = _function(_emit(f"def probe(a, b, c):\n    return {name}({args})\n"))
+    _assert_immediate_publication(body, "py_obj_min_max_slots")
+    assert "@py_tuple_new(" not in body
+    assert "@py_obj_min_max(" not in body
 
 
 PROGRAM = textwrap.dedent('''\
@@ -179,7 +191,53 @@ PROGRAM = textwrap.dedent('''\
         assert events.count(('drop', 'later-error-low')) == 1
         assert events.count(('drop', 'later-error-high')) == 1
 
+    def made(rank, label, broken=False):
+        events.append(('create', label))
+        return Item(rank, label, broken)
+
+    def check_arguments():
+        first = Item(8, 'argument-first')
+        other = Item(8, 'argument-tie')
+        assert max(first, other) is first
+        assert min(first, other, first) is first
+        huge = 1 << 100
+        assert max(-huge, -1, huge) is huge
+        assert min(-1, -huge, 0) == -huge
+        assert max(False, 0, -1) is False
+        current = 3
+        assert min(current, (current := 10), current) == 3
+        winner = take(value=max(made(1, 'lower'), made(2, 'higher'), made(2, 'last')))
+        collect()
+        assert winner.label == 'higher'
+        assert events.index(('create', 'last')) < events.index(('compare', 'lower', 'higher'))
+        assert events.count(('drop', 'lower')) == 1
+        assert events.count(('drop', 'last')) == 1
+        assert events.count(('drop', 'higher')) == 0
+        del winner
+        collect()
+        assert events.count(('drop', 'higher')) == 1
+        try:
+            min(made(4, 'ready'), made(3, 'broken', True), made(2, 'pending'))
+        except ValueError as error:
+            assert str(error) == 'comparison marker'
+        else:
+            raise AssertionError('argument comparison error lost')
+        collect()
+        assert events.count(('drop', 'pending')) == 1
+        assert events.count(('drop', 'broken')) == 1
+        assert events.count(('drop', 'ready')) == 1
+        try:
+            max(made(1, 'early'), made(2, 'after'), fail_later())
+        except RuntimeError as error:
+            assert str(error) == 'later marker'
+        else:
+            raise AssertionError('argument error lost')
+        collect()
+        assert events.count(('compare', 'early', 'after')) == 0
+        assert events.count(('drop', 'early')) == 1
+
     def main():
+        check_arguments()
         check_identity_and_comparisons()
         check_errors()
         check_disposal()

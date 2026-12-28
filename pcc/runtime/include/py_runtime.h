@@ -1473,6 +1473,7 @@ int64_t   py_obj_compare_builtin_rooted(PyObject **left, PyObject **right, int64
  * float_richcompare: -1 / 0 / 1, or PY_OBJ_CMP_UNORDERED when f is NaN. */
 int64_t   py_int_f64_cmp(PyObject *o, double f);
 PyObject *py_obj_min_max(PyObject *iterable, int64_t want_max);  /* min/max over iterable */
+PyObject *py_obj_min_max_slots(void *sources, int64_t count, int64_t want_max);
 int64_t   py_obj_lt(PyObject *a, PyObject *b);
 int64_t   py_obj_le(PyObject *a, PyObject *b);
 int64_t   py_obj_gt(PyObject *a, PyObject *b);
