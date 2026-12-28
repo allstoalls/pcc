@@ -92,6 +92,72 @@ def test_cache_excludes_custom_roots_and_existing_scratch(root, monkeypatch):
     assert list(image.parent.iterdir()) == [image]
 
 
+@pytest.mark.parametrize("change", [
+    "truncated", "same-size", "replaced", "symlink", "hardlink", "permission",
+    "lost-receipt", "lost-image", "broken-receipt", "receipt-link",
+])
+def test_invalid_entry_is_neither_executed_nor_replaced(root, change):
+    image = root / ("a" * 64) / "app"
+    with ScriptRunCache(str(image)) as cache:
+        _publish(cache)
+    receipt = image.parent / SCRIPT_RECEIPT
+    other = root / "other"
+    state = image.stat()
+    if change == "truncated":
+        image.write_bytes(b"")
+    elif change == "same-size":
+        image.write_bytes(b"modified")
+        os.utime(image, ns=(state.st_atime_ns, state.st_mtime_ns))
+    elif change == "replaced":
+        other.write_bytes(image.read_bytes())
+        other.chmod(0o755)
+        os.utime(other, ns=(state.st_atime_ns, state.st_mtime_ns))
+        os.replace(other, image)
+    elif change == "symlink":
+        image.rename(other)
+        image.symlink_to(other)
+    elif change == "hardlink":
+        os.link(image, other)
+    elif change == "permission":
+        image.chmod(0o600)
+    elif change == "lost-receipt":
+        receipt.unlink()
+    elif change == "lost-image":
+        image.unlink()
+    elif change == "broken-receipt":
+        receipt.write_bytes(b"x" * 1025)
+    elif change == "receipt-link":
+        receipt.rename(other)
+        receipt.symlink_to(other)
+
+    def snapshot():
+        return {p.name: (p.is_symlink(), p.lstat().st_ino, p.read_bytes())
+                for p in image.parent.iterdir()}
+
+    before = snapshot()
+    with ScriptRunCache(str(image)) as entry:
+        assert not entry.hit and not entry.path and not entry.pending
+        assert entry._fd == -1
+    assert retention._script_cache_entry(image.parent) is None
+    assert snapshot() == before
+
+
+def test_custom_root_rejects_empty_and_indirect_images(root, monkeypatch):
+    monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(root))
+    image = root / ("b" * 64) / "app"
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b"")
+    with ScriptRunCache(str(image)) as entry:
+        assert not entry.hit and not entry.path
+    image.unlink()
+    other = root / "elsewhere"
+    other.write_bytes(b"preserve")
+    image.symlink_to(other)
+    with ScriptRunCache(str(image)) as entry:
+        assert not entry.hit and not entry.path
+    assert image.is_symlink() and other.read_bytes() == b"preserve"
+
+
 def test_user_sweep_only_removes_receipted_idle_images(root, tmp_path):
     images = [root / (key * 64) / "app" for key in "abcdef01"]
     old = time.time() - 3 * 86400

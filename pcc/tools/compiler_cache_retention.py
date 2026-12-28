@@ -152,21 +152,17 @@ def user_cache_roots(
 
 def _script_cache_entry(directory: Path):
     """Only a driver's own immutable image, with no other files alongside."""
-    from pcc.driver.cli_shared_paths import SCRIPT_RECEIPT, _run_file_identity
+    from pcc.driver.cli_shared_paths import SCRIPT_RECEIPT, script_image_is_published
 
     try:
         if not _is_digest(directory.name) or directory.is_symlink() or not directory.is_dir():
             return None
         marker = directory / SCRIPT_RECEIPT
-        if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 1024:
-            return None
         names = set(os.listdir(directory)) - {SCRIPT_RECEIPT}
         if len(names) != 1:
             return None
         image = directory / names.pop()
-        if image.is_symlink() or not image.is_file() or not os.access(image, os.X_OK):
-            return None
-        if marker.read_text(encoding="utf-8") != image.name + "\n" + _run_file_identity(str(image)):
+        if not script_image_is_published(str(image)):
             return None
         return directory.stat().st_mtime, image.stat().st_size + marker.stat().st_size, image
     except (OSError, UnicodeError):

@@ -63,6 +63,7 @@ def test_cache_publish_and_reuse_require_no_filesystem_subprocess(monkeypatch, t
     def compile_program(_source, output, **_kwargs):
         compiled.append(output)
         Path(output).write_text("compiled-output")
+        Path(output).chmod(0o755)
         return None
 
     def run_program(command):

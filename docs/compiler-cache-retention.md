@@ -79,6 +79,14 @@ the image after taking the lock. Simultaneous cold launches share the
 published executable. The lock closes on exec. A failed publication runs
 its private file as a child and cleans it up on return.
 
+A default cache hit requires a regular executable and a publication receipt.
+The recorded device, inode, size, modification and status change times must
+match. The driver reads at most 1025 bytes from the receipt. If either file
+was replaced, edited or left incomplete, it preserves the files and runs a
+fresh private compilation. Custom roots keep their one-file contract. Their
+owner is responsible for the contents, and the driver rejects indirect or
+empty images.
+
 The user cache sweep includes `~/.cache/pcc/py-run-cache`. It checks the
 publication receipt and image identity, then tries the same lock without
 waiting and rechecks the entry. A cache hit refreshes the directory time

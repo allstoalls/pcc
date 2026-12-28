@@ -11,8 +11,27 @@ import sys
 from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 
 
-_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v53"
+_PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v54"
 SCRIPT_RECEIPT = ".pcc-script-v1"
+
+
+def script_image_is_published(path: str) -> bool:
+    """Check the signed image's file identity without reading its contents."""
+    import stat
+
+    marker = os.path.join(os.path.dirname(path), SCRIPT_RECEIPT)
+    try:
+        image = os.lstat(path)
+        receipt = os.lstat(marker)
+        if (not stat.S_ISREG(image.st_mode) or image.st_nlink != 1 or image.st_size == 0
+                or not stat.S_ISREG(receipt.st_mode) or receipt.st_nlink != 1
+                or receipt.st_size > 1024 or not os.access(path, os.X_OK)):
+            return False
+        expected = os.path.basename(path) + "\n" + _file_identity(image)
+        with open(marker, "rb") as stream:
+            return stream.read(1025) == expected.encode("utf-8")
+    except OSError:
+        return False
 
 
 class ScriptRunCache:
@@ -47,9 +66,17 @@ class ScriptRunCache:
                 current = os.lstat(directory)
                 if held.st_ino != current.st_ino or held.st_dev != current.st_dev:
                     raise OSError("script cache entry changed during acquisition")
-            self.hit = os.path.isfile(self.path)
-            if self.hit:
-                if self._fd >= 0 and not os.environ.get("PCC_PY_RUN_CACHE_DIR"):
+            managed = self._fd >= 0 and not os.environ.get("PCC_PY_RUN_CACHE_DIR")
+            if os.path.lexists(self.path):
+                if managed:
+                    self.hit = script_image_is_published(self.path)
+                else:
+                    # Explicit roots have a one-file layout and no eviction receipt.
+                    self.hit = (not os.path.islink(self.path) and os.path.isfile(self.path)
+                                and os.stat(self.path).st_size > 0)
+                if not self.hit:
+                    raise OSError("unverified script cache entry")
+                if managed:
                     import time
 
                     # Refresh the directory, never the signed image. Avoid
@@ -57,9 +84,11 @@ class ScriptRunCache:
                     if time.time() - held.st_mtime >= 3600:
                         try:
                             os.utime(self._fd, None)
-                        except OSError:
+                        except (OSError, TypeError, NotImplementedError):
                             pass
             else:
+                if managed and os.path.lexists(os.path.join(directory, SCRIPT_RECEIPT)):
+                    raise OSError("incomplete script cache entry")
                 staging = os.path.join(directory, ".tmp." + str(os.getpid()))
                 os.mkdir(staging, 0o700)
                 self.pending = os.path.join(staging, os.path.basename(self.path))
@@ -102,7 +131,7 @@ class ScriptRunCache:
                 with open(marker, "x", encoding="utf-8") as stream:
                     stream.write(os.path.basename(self.path) + "\n" + _run_file_identity(self.path))
             except OSError:
-                # An image without a valid receipt is never swept.
+                # Future launches and eviction both ignore an incomplete pair.
                 pass
         return True
 
@@ -204,6 +233,10 @@ def _run_file_identity(path: str) -> str:
         state = os.stat(path)
     except OSError:
         return "missing"
+    return _file_identity(state)
+
+
+def _file_identity(state) -> str:
     return (str(state.st_dev) + ":" + str(state.st_ino) + ":" + str(state.st_size)
             + ":" + str(state.st_mtime_ns) + ":" + str(state.st_ctime_ns))
 
