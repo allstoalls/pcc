@@ -15,17 +15,23 @@ class sentinel:
 
     __slots__ = ("__name", "__defined_in", "__shown")
 
-    def __new__(cls, /, *args, repr=None, **kwargs):
-        if len(args) > 1 or not args and not kwargs:
-            count = len(args) + (repr is not None)
-            if count > 2:
-                raise TypeError("sentinel() takes at most 2 arguments (" + str(count) + " given)")
+    def __new__(cls, /, *args, **kwargs):
+        count = len(args) + len(kwargs)
+        if count > 2:
+            kind = "arguments" if args else "keyword arguments"
+            raise TypeError("sentinel() takes at most 2 " + kind + " (" + str(count) + " given)")
+        if len(args) != 1:
             raise TypeError("sentinel() takes exactly 1 positional argument (" + str(len(args)) + " given)")
-        for keyword in kwargs:
-            raise TypeError("sentinel() got an unexpected keyword argument '" + keyword + "'")
+        repr = None
+        if kwargs:
+            for keyword in kwargs:
+                if keyword != "repr":
+                    raise TypeError("sentinel() got an unexpected keyword argument '" + keyword + "'")
+            repr = kwargs["repr"]
         name = args[0]
         if type(name) is not str and not isinstance(name, str):
-            raise TypeError("sentinel() argument 1 must be str, not " + type(name).__name__)
+            actual = "None" if name is None else type(name).__name__
+            raise TypeError("sentinel() argument 1 must be str, not " + actual)
         if repr is not None and not isinstance(repr, str):
             raise TypeError("sentinel() argument 'repr' must be str or None, not " + type(repr).__name__)
         self = object.__new__(cls)

@@ -36,6 +36,11 @@ print(sentinel("Q", repr="<q>"))
 for a in [(), (1,), ("a", "b")]:
     try: print(sentinel(*a))
     except TypeError as e: print(e)
+for args, kw in (((), {"name": "missing"}), ((), {"x": 1, "y": 2, "z": 3}),
+                 (("a", "b"), {"repr": None}), (("a",), {"other": "x", "repr": "X"}),
+                 ((None,), {}), (("a",), {"repr": 1}), (("a",), {"repr": None})):
+    try: print(sentinel(*args, **kw))
+    except TypeError as e: print(e)
 try:
     class Q(sentinel): pass
 except TypeError as e: print(e)
