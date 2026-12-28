@@ -23,15 +23,34 @@ IMPORT = "from pcc.unsafe import gc_backend_current as backend\n"
 CALL = "print(backend())\n"
 
 
-def _canary_source():
-    tree = ast.parse((ROOT / "scripts/bootstrap_platform.py").read_text())
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "write_text"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "canary"):
-            return ast.literal_eval(node.args[0])
-    raise AssertionError("production canary source missing")
+def _canary_source(text=None):
+    if text is None:
+        text = (ROOT / "scripts/bootstrap_platform.py").read_text()
+    tree = ast.parse(text)
+    writes = [node for node in ast.walk(tree)
+              if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "write_text"
+                  and isinstance(node.func.value, ast.Name)
+                  and node.func.value.id == "canary")]
+    assert len(writes) == 1 and writes[0].args, "production canary source missing/ambiguous"
+    argument = writes[0].args[0]
+    # Bootstrap moved the exact literal to a shared name so the diagnostic
+    # receipt and writer use the same source. Resolve only that one immutable
+    # module-level binding, never execute or evaluate arbitrary code.
+    if isinstance(argument, ast.Name):
+        assert argument.id == "_PUBLIC_BOOTSTRAP_CANARY"
+        assignments = [node for node in tree.body
+                       if isinstance(node, ast.Assign) and len(node.targets) == 1
+                       and isinstance(node.targets[0], ast.Name)
+                       and node.targets[0].id == argument.id]
+        stores = [node for node in ast.walk(tree)
+                  if isinstance(node, ast.Name) and node.id == argument.id
+                  and isinstance(node.ctx, (ast.Store, ast.Del))]
+        assert len(assignments) == len(stores) == 1, "production canary binding changed"
+        argument = assignments[0].value
+    source = ast.literal_eval(argument)
+    assert type(source) is str
+    return source
 
 
 @pytest.fixture
@@ -53,6 +72,16 @@ def test_exact_production_canary_omits_only_consumed_provider(tmp_path, owned_so
     assert hashlib.sha256(source.encode()).hexdigest() == (
         "6150f4bdad843781a1ca20df37deaf40081a6df8ba655597d639c052d3d5a7bc"
     )
+    # Fail closed when the current production write no longer denotes
+    # that single literal (rather than merely accepting a similarly named variable).
+    script = (ROOT / "scripts/bootstrap_platform.py").read_text()
+    for changed in (
+        script.replace("canary.write_text(_PUBLIC_BOOTSTRAP_CANARY", "canary.write_text(other", 1),
+        script + "\n_PUBLIC_BOOTSTRAP_CANARY = 'changed'\n",
+    ):
+        assert changed != script
+        with pytest.raises(AssertionError):
+            _canary_source(changed)
     assert proof.source_has_only_consumed_unsafe_imports(source)
     entry = tmp_path / "canary.py"
     entry.write_text(source)
@@ -263,9 +292,30 @@ def test_unknown_raw_nodes_and_parser_field_drift_fail_closed():
     for name, expected in proof._RAW_FIELDS.items():
         shape = fields(getattr(py_parse, name))
         if name in ranged_nodes:
-            expected += ("start_line", "col", "end_line", "end_col")
-            assert all(f.type in (int, "int") for f in shape[-4:]), name
+            coordinates = ("start_line", "col", "end_line", "end_col")
+            if name == "_ClassDef":
+                assert expected[-1] == "expression_bindings"
+                expected = expected[:-1] + coordinates + expected[-1:]
+                assert all(f.type in (int, "int") for f in shape[-5:-1]), name
+            else:
+                expected += coordinates
+                assert all(f.type in (int, "int") for f in shape[-4:]), name
         assert tuple(f.name for f in shape if f.name != "line") == expected, name
+    # The module and scoped parser summaries are independently semantic:
+    # aliases in them prevent elimination even if the body walk alone passes.
+    for source, scope_name in (
+        (IMPORT + CALL, "_Module"),
+        (IMPORT + "def f():\n    return backend()\n", "_FuncDef"),
+        (IMPORT + "class C:\n    value = backend()\n", "_ClassDef"),
+    ):
+        parsed = py_parse.parse(source)
+        scope = parsed if scope_name == "_Module" else parsed.body[-1]
+        assert type(scope).__name__ == scope_name
+        assert proof._only_consumed_unsafe_imports(parsed)
+        scope.expression_bindings = ("unrelated",)
+        assert proof._only_consumed_unsafe_imports(parsed)
+        scope.expression_bindings = ("backend",)
+        assert not proof._only_consumed_unsafe_imports(parsed)
     module = py_parse.parse(IMPORT + CALL)
     module.body.append(SimpleNamespace(new_syntax=True))
     assert not proof._only_consumed_unsafe_imports(module)

@@ -30,7 +30,7 @@ _RAW_FIELDS = {
     "_Call": ("func", "args"),
     "_If": ("cond", "body", "else_body"),
     "_FuncDef": (
-        "name", "params", "body", "decorators", "returns", "is_async", "type_params",
+        "name", "params", "body", "decorators", "returns", "is_async", "type_params", "expression_bindings",
     ),
     "_Await": ("value",),
     "_Assign": ("target", "value", "annotation", "has_value"),
@@ -41,7 +41,7 @@ _RAW_FIELDS = {
     "_Continue": (),
     "_Import": ("names", "is_lazy"),
     "_ImportFrom": ("module", "names", "level", "is_lazy"),
-    "_ClassDef": ("name", "bases", "body", "decorators", "type_params"),
+    "_ClassDef": ("name", "bases", "body", "decorators", "type_params", "expression_bindings"),
     "_Raise": ("exc", "cause"),
     "_Try": ("body", "handlers", "else_body", "finally_body"),
     "_Attr": ("obj", "name"),
@@ -109,7 +109,9 @@ def _only_consumed_unsafe_imports(module) -> bool:
         return False
 
     used: set[str] = set()
-    pending = []
+    # Parser records walrus targets separately for each scope. They are
+    # binding names even when expression traversal is not sufficient.
+    pending = [(module.expression_bindings, 0, False)]
     for index, statement in enumerate(module.body):
         if type(statement).__name__ == "_ImportFrom":
             continue
