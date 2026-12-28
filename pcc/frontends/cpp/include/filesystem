@@ -1,4 +1,4 @@
-// C++17 [fs.path] and the POSIX operations of [fs.op.funcs].
+// C++17 [fs.path], [fs.op.funcs] and recursive POSIX directory traversal.
 #ifndef _PCC_CXX_FILESYSTEM
 #define _PCC_CXX_FILESYSTEM
 #pragma GCC system_header
@@ -104,4 +104,5 @@ inline void rename(const path &__from, const path &__to) {
 }
 }
 }
+#include <__pcc_filesystem_iterator.h>
 #endif

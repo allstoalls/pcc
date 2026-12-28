@@ -92,6 +92,11 @@
   },
   "chapters": [
     {
+      "id": "fs.class.rec.dir.itr",
+      "title": "C++17 [fs.class.directory.entry], [fs.class.rec.dir.itr] and [stmt.ranged]",
+      "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
       "id": "fs.path",
       "title": "C++17 [fs.class.path], [fs.path.gen] and [fs.op.funcs]",
       "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
@@ -553,7 +558,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7e3be26390e89213e95e8a110fff70bbf97af7ee6575525cf44391d8ff88391a",
+        "source_revision": "sha256:b13644f52fa8417ec5b183605c7407bd0fb6de6a12814c42fb6312e633b2496b",
         "sources": [
           {
             "path": "pcc/frontends/cpp/include/__pcc_filesystem_path.h",
@@ -561,7 +566,43 @@
           },
           {
             "path": "pcc/frontends/cpp/include/filesystem",
-            "sha256": "0acb530c627a779170efe57407bd39b396983e738cb82461b5fcce7b990e9ad1"
+            "sha256": "23b236065bad3cb236edb96a814e8ddce95da6eee58b5fee7fb3e6b51650a4ea"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cpp.filesystem.recursive-iteration",
+      "title": "Single-pass recursive POSIX directory walks",
+      "chapter_ids": [
+        "fs.class.rec.dir.itr"
+      ],
+      "scope": "Recursive traversal via recursive_directory_iterator(path) and its error_code overload. Includes range-for iteration, dereference, pre/post increment, increment(error_code), end comparison and directory_entry path and regular-file queries. Directory symlinks are not followed during descent. Excludes directory_options, explicit depth control and other directory_entry operations.",
+      "tests": [
+        "tests/cpp/test_cpp_filesystem.py",
+        "tests/cpp/test_cpp_range_loops.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:9a67db0cbf459c282a6ee7fee07d6b00a92dc00f5d086d07217888ecd604fb57",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_filesystem_iterator.h",
+            "sha256": "0e8c71e5e2655646953e1f9ff22b4816c6eb295f4842cfd1c421934ff188412c"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/__pcc_filesystem_path.h",
+            "sha256": "d546dabcab473d27b8ff2a8882524bc02397cce632da1a61132709dcb7e28a1a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/filesystem",
+            "sha256": "23b236065bad3cb236edb96a814e8ddce95da6eee58b5fee7fb3e6b51650a4ea"
+          },
+          {
+            "path": "pcc/frontends/cpp/range_loops.py",
+            "sha256": "b0b70024e71aa018ddc54b0c5bd15563e4e19a15fb18693fedb7861f6bec890d"
           }
         ]
       }
