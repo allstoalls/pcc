@@ -862,8 +862,9 @@ def _class_lookup_in_mro(cls, name):
             return null()
         if exception != 0 and _exception_answers(m, name) != 0:
             return null()
-        if ptr_is_null(m) == 0 and container != 0 and _container_namespace_index(m) >= 0:
-            member = _builtin_namespace_get(_container_namespace_index(m), name)
+        namespace: int = _container_namespace_index(m) if container != 0 else -1
+        if namespace >= 0:
+            member = _builtin_namespace_get(namespace, name)
             if ptr_is_null(member) == 0:
                 # The published namespace keeps its members alive.
                 py_decref(member)

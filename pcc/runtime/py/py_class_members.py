@@ -121,6 +121,7 @@ py_func_new_bound = extern(
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_storage_slots = extern("py_dict_storage_slots", (c_ptr, c_ptr), c_int64)
@@ -3378,6 +3379,17 @@ def _builtin_namespace(index: int):
 @c_abi_export("pcc_class_builtin_namespace_get")
 def _builtin_namespace_get(index: int, name):
     """Member ``name`` of native namespace ``index`` as a NEW reference, or NULL."""
+    if index == 3 or index == 4 or index == 12:
+        # A published list/set/frozenset namespace is immutable and contains
+        # all its advertised members. Probe it directly for hits and misses.
+        # Before publication, a miss must not allocate the namespace.
+        published = pcc_gc_load_ptr(null(), _builtin_namespace_slot(index))
+        if ptr_is_null(published) == 0:
+            found = stack_alloc(C_POINTER_SIZE)
+            store_ptr(found, 0, null())
+            status: int = pcc_dict_get_name_bytes(published, name, strlen(name), found)
+            if status >= 0:
+                return load_ptr(found, 0)
     if _names_contain(_builtin_namespace_names(index), name) == 0:
         return null()
     if index >= _DESCRIPTOR_NAMESPACE and pcc_descriptor_is_attribute(name) != 0:
