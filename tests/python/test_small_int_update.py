@@ -9,7 +9,10 @@ import sys
 
 import pytest
 
+from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.frontends.python.type_infer import infer_module
 
 PROGRAM = r'''
 import gc
@@ -227,3 +230,65 @@ def test_updates_answer_as_in_cpython(tmp_path, pcc_runtime_archive):
             environment.update(PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe, PCC_GC_DEBT_THRESHOLD="4096")
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr), probe
+
+
+# Python Language Reference 7.2.1. Meson's OptionStore updates a local
+# first from an option and then from a short-circuited boolean expression.
+BOOL_UPDATES = '''
+def update(initial, opt):
+    dirty = initial
+    dirty |= not opt.yielding and bool(opt.parent)
+    return dirty
+
+
+def masks(initial, value):
+    mask = initial
+    mask &= bool(value)
+    mask ^= not value
+    return mask
+'''
+
+
+def test_boolean_updates_finish_the_operand_block(monkeypatch):
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
+    module = infer_module(parse_and_lift(BOOL_UPDATES, "flags.py", "flags"))
+    codegen = L1CodeGen(module, ir_scaffold_mode="on", emit_cpy_main_exitcode=False)
+    codegen.generate(module)
+    direct = codegen.module.direct_indexed_module()
+    assert {"user_flags_update", "user_flags_masks"} <= {fn.name for fn in direct.functions}
+    assert codegen.module._direct_indexed_fallback_records == 0
+
+
+def test_boolean_updates_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "flag_updates.py"
+    source.write_text(BOOL_UPDATES + '''
+
+class Option:
+    def __init__(self, yielding):
+        self.yielding = yielding
+
+    @property
+    def parent(self):
+        print("parent")
+        return 42
+
+
+class Flag:
+    def __ior__(self, value):
+        return "ior", value is True, value is False
+
+
+for initial in (False, True, 0, 2, Flag()):
+    for state in (True, False):
+        result = update(initial, Option(state))
+        print(type(result).__name__, result)
+        if not isinstance(initial, Flag):
+            print(masks(initial, state))
+''', encoding="utf-8")
+    binary = source.with_suffix("")
+    reference = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, check=True, timeout=15)
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], capture_output=True, timeout=30)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, reference.stdout, reference.stderr)

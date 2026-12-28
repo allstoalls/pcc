@@ -270,12 +270,17 @@ def _emit_number_update(host, stmt, op, slot, source, done):
     is, but an object's method gets the bool itself. The builder ends where any
     other pair goes on.
     """
+    boolean = isinstance(stmt.value.ty, BoolType)
+    floats = op in _FLOAT_UPDATES
+    flags = op in ("+", "-") and isinstance(stmt.value.ty, (DynType, BoolType))
+    if boolean and not (flags or floats):
+        # No numeric arm applies. Stay at the RHS exit so the ordinary
+        # in-place operation consumes the bool there, with its type intact.
+        return
     general = host.current_function.append_basic_block(name=host._fresh("augassign.general"))
     left = host.builder.load(slot, name=host._fresh("accumulator.current"))
     right = host.builder.load(source, name=host._fresh("accumulator.value"))
-    floats = op in _FLOAT_UPDATES
-    flags = op in ("+", "-") and isinstance(stmt.value.ty, (DynType, BoolType))
-    if not isinstance(stmt.value.ty, BoolType):
+    if not boolean:
         objects = general
         if flags or floats:
             objects = host.current_function.append_basic_block(name=host._fresh("augassign.objects"))
