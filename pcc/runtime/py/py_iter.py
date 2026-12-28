@@ -2389,7 +2389,13 @@ def _reversed_of(seq):
         py_decref(source)
         return null()
     _state_give(made, _STATE_SOURCE, source)
-    _state_set_int(made, _STATE_AT, count - 1)
+    # A sequence length may fit Py_ssize_t while its last index needs a
+    # heap integer. Use the same representation as _reversed_next.
+    at = py_int_from_i64(count - 1)
+    if ptr_is_null(at) != 0:
+        py_decref(made)
+        return null()
+    _state_give(made, _STATE_AT, at)
     if kind == _ADAPTER_DICT_REVERSE:
         # The dict and its size at the start: each step checks it.
         if _adapter_store(made, _STATE_DICT, seq) != 0:

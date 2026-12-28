@@ -96,6 +96,15 @@ def big():
     f = enumerate("ab", 2**62 - 1); g = enumerate("abc", 2**63 - 1); h = enumerate("ab", -1)
     return list(e), list(f), list(g), list(h), next(enumerate("a", start=2**100)), list(enumerate(start=True, iterable="ab"))
 t("big", big)
+class IndexSequence:
+    def __init__(self, size): self.size = size
+    def __len__(self): return self.size
+    def __getitem__(self, index): return index
+# A virtual sequence can cross the tagged integer limit without storage.
+for size in (0, 1, 2, 2**62, 2**62 + 1, 2**62 + 2, 2**63 - 1):
+    reverse = reversed(IndexSequence(size))
+    print("reverse indices", size, next(reverse, None), next(reverse, None))
+t("reverse overflow", lambda: reversed(IndexSequence(2**63)))
 def nexts():
     e = enumerate("ab"); z = zip("ab", "cd"); r = reversed("ab"); m = map(ord, "ab")
     out = [next(e), next(z), next(r), next(m), next(e), next(z), next(r), next(m)]

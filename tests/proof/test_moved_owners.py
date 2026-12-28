@@ -18,7 +18,8 @@ GROWN = '        store_ptr(item_slot, 0, null())\n        store_i64(lst, PYLISTO
 COUNT = '    _state_give(made, _STATE_AT, count)\n'
 FLAG = '    _state_give(made, _STATE_STRICT, flag)\n'
 KEPT = '    _state_give(made, _STATE_SOURCE, it)\n    _state_give(made, _STATE_FN, fn)\n'
-LAST = '    _state_set_int(made, _STATE_AT, count - 1)\n'
+LAST = '    _state_give(made, _STATE_AT, at)\n'
+INDEX = '    at = py_int_from_i64(count - 1)\n    if ptr_is_null(at) != 0:\n        py_decref(made)\n'
 
 
 def altered(file, old, new):
@@ -85,6 +86,8 @@ def test_a_wrong_place_has_no_proof(file, old, new):
     ('py_list.py', GROWN, GROWN.replace('        store_ptr(item_slot, 0, null())\n', '')),
     ('py_iter.py', '    py_incref(fn)\n' + KEPT, KEPT),
     ('py_iter.py', '    py_incref(flag)\n', ''),
+    ('py_iter.py', INDEX, INDEX.replace('        py_decref(made)\n', '')),
+    ('py_iter.py', INDEX, INDEX.replace('py_int_from_i64', 'tag_int')),
     ('py_tuple.py', SECOND + '    _tuple_track_if_needed(pair, 2)\n', SECOND),
 ])
 def test_another_change_asks_for_a_review(file, old, new):

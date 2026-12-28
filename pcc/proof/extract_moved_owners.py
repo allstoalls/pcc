@@ -128,7 +128,7 @@ LOCKS = {
     '_map_or_zip_new': '25e0e7a6cb551195c9f26ec7519d7d10621df45d41283f7877477ea6137f98e8',
     'py_filter_of': '364eea95ab8834ffee52615e1dd32fc88cd3e552745b766f3a72667f8f1f7a46',
     '_enumerate_new': '0e9d0325a3f555aa91962afe9697fcf6fc0d215e792ad00b26f7a02675ee9a13',
-    '_reversed_of': 'df4056f05de712a3f738aad522d2a96922b593bbd651d560d5754a30d325853f',
+    '_reversed_of': 'e064fb3ef87ee7862ea55ddf5b570b9a63ed7aa170d8fe957c8470be969088bf',
 }
 
 TEMPLATE = '''"""The places of the references that a builtin iterator hands over.
