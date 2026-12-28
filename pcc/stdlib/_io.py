@@ -62,16 +62,18 @@ However, please consider using encoding="utf-8" for new APIs."""
 # value.__index__(), or CPython's TypeError.
 _as_index = extern("py_obj_index", (c_obj,), c_obj)
 _MOST = (1 << 63) - 1
+_LEAST = -_MOST - 1
 
 
 def _index(value):
     """An optional size argument, -1 for None."""
     if value is None:
         return -1
-    if not hasattr(value, "__index__"):
-        raise TypeError("argument should be integer or None, not '" + type(value).__name__ + "'")
-    value = _as_index(value)
-    if value > _MOST or value < -_MOST - 1:
+    if type(value) is not int:
+        if not hasattr(value, "__index__"):
+            raise TypeError("argument should be integer or None, not '" + type(value).__name__ + "'")
+        value = _as_index(value)
+    if value > _MOST or value < _LEAST:
         raise OverflowError("cannot fit 'int' into an index-sized integer")
     return value
 
@@ -1428,8 +1430,11 @@ def _check_newline(newline):
         raise ValueError("illegal newline value: " + newline)
 
 
-def _line_end(newline, text, start, stop):
+def _line_end(newline, text: str, start: int, stop: int):
     """The end of the line that begins at ``start``, or -1."""
+    if newline is None or (type(newline) is str and newline == "\n"):
+        found = text.find("\n", start, stop)
+        return found + 1 if found >= 0 else -1
     if newline == "":
         # The decoder keeps \r\n in one piece.
         feed = text.find("\n", start, stop)
@@ -1437,8 +1442,6 @@ def _line_end(newline, text, start, stop):
         if found < 0:
             return feed + 1 if feed >= 0 else -1
         return found + 2 if found + 1 == feed else found + 1
-    if newline is None:
-        newline = "\n"
     found = text.find(newline, start, stop)
     return found + len(newline) if found >= 0 else -1
 
@@ -2193,11 +2196,21 @@ This method has no effect if the file is already closed."""
 Returns the number of characters written, which is always equal to
 the length of the string."""
         self._check()
-        if not isinstance(s, str):
-            raise TypeError("string argument expected, got '" + type(s).__name__ + "'")
-        if s:
-            self._append(s)
-        return len(s)
+        if type(s) is not str:
+            if not isinstance(s, str):
+                raise TypeError("string argument expected, got '" + type(s).__name__ + "'")
+            s = str.__str__(s)
+        size = len(s)
+        if size:
+            if self._newline == "\n" and self._pos == self._length:
+                # At the end with no translation, the character count is
+                # both the amount written and the change in stream length.
+                self._pieces.append(s)
+                self._pos += size
+                self._length = self._pos
+            else:
+                self._append(s)
+        return size
 
     def getvalue(self):
         """Retrieve the entire contents of the object."""
@@ -2223,7 +2236,7 @@ is reached. Return an empty string at EOF."""
         if start >= self._length:
             return ""
         stop = self._length if size < 0 or size > self._length - start else start + size
-        text = self._joined()
+        text = self._joined() if self._pieces else self._text
         end = _line_end(self._newline, text, start, stop)
         if end < 0:
             end = stop

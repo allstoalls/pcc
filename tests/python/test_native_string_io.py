@@ -71,6 +71,48 @@ def test_in_memory_streams_match_cpython(tmp_path):
     assert native == expected
 
 
+_STRING_IO_LINES = r'''
+import io
+
+class Width:
+    def __index__(self):
+        print("width")
+        return 2
+
+class Text(str):
+    def __len__(self):
+        raise AssertionError("write must read the Unicode payload")
+
+    def __str__(self):
+        raise AssertionError("write must not convert its argument")
+
+for newline in ("\n", None, "", "\r", "\r\n"):
+    stream = io.StringIO(newline=newline)
+    print(stream.write(Text("π\n")), stream.write("abc\n"), stream.write(""))
+    print(stream.tell(), repr(stream.getvalue()))
+    stream.seek(0)
+    print(repr(stream.readline(Width())), repr(stream.readline(None)))
+    print(repr(stream.readline()), repr(stream.readline()))
+    stream.seek(1)
+    print(stream.write("z"), repr(stream.getvalue()))
+
+for source in (io.StringIO("tail"), io.BytesIO(b"tail")):
+    for size in (1 << 64, -(1 << 64), "bad"):
+        try:
+            source.read(size)
+        except (TypeError, OverflowError) as error:
+            print(type(error).__name__, source.tell())
+        else:
+            raise AssertionError("invalid read size")
+    print(source.read(Width()), source.read(None))
+'''
+
+
+def test_stringio_append_and_line_bounds(tmp_path):
+    expected, native = _outputs(tmp_path, "stringio_lines", _STRING_IO_LINES)
+    assert native == expected
+
+
 _TEXT_WRAPPER = r'''
 import io
 
