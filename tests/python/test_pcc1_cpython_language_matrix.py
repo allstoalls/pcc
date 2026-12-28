@@ -1,11 +1,11 @@
-"""Finite current-pcc1 language matrix against a separate CPython oracle.
+"""Run both compilers' native output against a separate CPython oracle.
 
 This is the compact release gate for ``CPY-P0-LANGUAGE-SEMANTIC-COMPATIBILITY``.
 It does not replace the exhaustive host-pcc/pcc1 manifests in
 ``test_self_host_oracle_diff.py``.  Instead it keeps one deliberately small
-cross-section cheap enough to run under every production GC backend while
-still crossing the representation, object-model, exception and suspended-frame
-boundaries most likely to diverge between host pcc and pcc1.
+cross-section of the representation, object-model, exception and suspended-frame
+boundaries most likely to diverge between host pcc and pcc1. Only the pcc1
+run qualifies the native compiler.
 """
 
 from __future__ import annotations
@@ -15,11 +15,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 import textwrap
 
 import pytest
 
-from pcc1_gate import find_current_pcc1, repo_root
+from scripts.qualification.cpython_replacement.workloads import ORACLE_BASELINE
+from scripts.verify_nolibpython import check_native_linkage
+from tests.python.pcc1_gate import find_current_pcc1, repo_root
 from tests.python.package_import_program import FILES as PACKAGE_FILES
 from tests.py_corpus_support import PYTHON_CORPUS_CASES
 
@@ -56,6 +59,60 @@ def _corpus_case(name: str) -> LanguageCase:
 
 
 CUSTOM_CASES = (
+    LanguageCase(
+        "lazy_import_first_use",
+        """
+        lazy import missing_language_matrix_module
+        print("bound")
+        try:
+            missing_language_matrix_module.value
+        except ModuleNotFoundError as error:
+            print(type(error).__name__, str(error))
+        """,
+        b"bound\nModuleNotFoundError No module named 'missing_language_matrix_module'\n",
+    ),
+    LanguageCase(
+        "unpacking_comprehensions",
+        """
+        pairs = [(1, 2), (), (3, 4)]
+        print([*pair for pair in pairs])
+        first = frozendict(a=1, b=2)
+        print({**part for part in (first, {"a": 3})})
+        print(first["a"], first.copy() is first)
+        """,
+        b"[1, 2, 3, 4]\n{'a': 3, 'b': 2}\n1 True\n",
+    ),
+    LanguageCase(
+        "cycle_resurrection",
+        """
+        import gc
+        import weakref
+
+        events = []
+        saved = []
+
+        class Node:
+            def __del__(self):
+                events.append("finalized")
+                saved.append(self)
+
+        def remember(ref):
+            events.append("weak")
+
+        def make():
+            node = Node()
+            node.link = node
+            return weakref.ref(node, remember)
+
+        ref = make()
+        gc.collect()
+        print(ref() is None, saved[0].link is saved[0], events)
+        saved.clear()
+        gc.collect()
+        print(len(saved), events)
+        """,
+        b"True True ['weak', 'finalized']\n0 ['weak', 'finalized']\n",
+    ),
     LanguageCase(
         "generator_resume_state",
         """
@@ -175,29 +232,30 @@ def _source(case: LanguageCase) -> str:
     return textwrap.dedent(case.source).lstrip()
 
 
-def _run_cpython(case: LanguageCase, directory: Path) -> subprocess.CompletedProcess[bytes]:
+def _run_cpython(case: LanguageCase, directory: Path) -> tuple[Path, subprocess.CompletedProcess[bytes]]:
+    assert sys.implementation.name == "cpython"
+    assert "CPython " + ".".join(map(str, sys.version_info[:3])) == ORACLE_BASELINE
+    assert not sysconfig.get_config_var("Py_GIL_DISABLED")
     source = directory / (case.name + ".py")
     source.write_text(_source(case), encoding="utf-8")
-    return subprocess.run(
-        [sys.executable, str(source)],
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(source)],
         cwd=str(directory),
         capture_output=True,
         timeout=30,
         check=False,
     )
-
-
-@pytest.mark.parametrize("case", LANGUAGE_CASES, ids=lambda case: case.name)
-def test_language_matrix_has_separate_cpython_oracle(
-    tmp_path: Path,
-    case: LanguageCase,
-) -> None:
-    result = _run_cpython(case, tmp_path)
     assert result.returncode == case.expected_status, result.stderr.decode(
         "utf-8", errors="replace"
     )
     if case.expected_stdout is not None:
         assert result.stdout == case.expected_stdout
+    return source, result
+
+
+@pytest.mark.parametrize("case", LANGUAGE_CASES, ids=lambda case: case.name)
+def test_language_matrix_has_separate_cpython_oracle(tmp_path: Path, case: LanguageCase) -> None:
+    _run_cpython(case, tmp_path)
 
 
 @pytest.fixture(scope="session")
@@ -205,104 +263,64 @@ def current_pcc1() -> Path:
     binary = find_current_pcc1(REPO)
     if binary is None:
         pytest.fail(
-            "no receipt-current pcc1 exists after the pcc1 gate provisioned "
-            "stage1; inspect the stage1 build error"
+            "the native language matrix needs a current Stage1 pcc1"
         )
+    check_native_linkage(binary)
     return binary
 
 
-@pytest.fixture(
-    scope="module",
-    params=LANGUAGE_CASES,
-    ids=lambda case: case.name,
-)
-def compiled_language_case(
-    request,
-    tmp_path_factory,
-    current_pcc1: Path,
-    pcc_runtime_archive: Path,
-) -> tuple[LanguageCase, Path, bytes]:
-    case: LanguageCase = request.param
-    directory = tmp_path_factory.mktemp("pcc1-language-" + case.name)
-    source = directory / "program.py"
-    executable = directory / "program.out"
-    source.write_text(_source(case), encoding="utf-8")
-
-    oracle = _run_cpython(case, directory)
-    assert oracle.returncode == case.expected_status, oracle.stderr.decode(
-        "utf-8", errors="replace"
+def _compare_native(case: LanguageCase, executable: Path, oracle: subprocess.CompletedProcess[bytes]) -> None:
+    check_native_linkage(executable)
+    env = {key: os.environ[key] for key in ("LANG", "LC_ALL", "SYSTEMROOT") if key in os.environ}
+    env.update(PATH="/nonexistent", PCC_WITH_THREADS="1")
+    result = subprocess.run(
+        [str(executable)], cwd=executable.parent, env=env,
+        capture_output=True, timeout=60, check=False,
     )
-    if case.expected_stdout is not None:
-        assert oracle.stdout == case.expected_stdout
+    assert (result.returncode, result.stdout, result.stderr) == (
+        oracle.returncode, oracle.stdout, oracle.stderr
+    ), case.name
 
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", LANGUAGE_CASES, ids=lambda case: case.name)
+def test_host_pcc_self_no_libpython_language_matrix(tmp_path, case, pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python
+
+    source, oracle = _run_cpython(case, tmp_path)
+    executable = tmp_path / "program.out"
+    compile_python(
+        str(source), str(executable), backend="self",
+        ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
+    )
+    _compare_native(case, executable, oracle)
+
+
+@pytest.mark.pcc_gate(probe="pcc1")
+@pytest.mark.parametrize("case", LANGUAGE_CASES, ids=lambda case: case.name)
+def test_current_pcc1_self_no_libpython_language_matrix(tmp_path, case, current_pcc1, pcc_runtime_archive):
+    source, oracle = _run_cpython(case, tmp_path)
+    executable = tmp_path / "program.out"
     env = os.environ.copy()
-    env["PCC_RUNTIME_ARCHIVE"] = str(pcc_runtime_archive)
+    env.update(
+        PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive),
+        PCC_HOST_PYTHON=os.devnull,
+        PCC_HOST_PCC=os.devnull,
+        PCC_RUNTIME_CC=os.devnull,
+    )
     result = subprocess.run(
         [
-            str(current_pcc1),
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(source),
-            "-o",
-            str(executable),
+            str(current_pcc1), "--backend", "self", "--ir-scaffold=on",
+            str(source), "-o", str(executable),
         ],
-        cwd=str(REPO),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=180,
-        check=False,
+        cwd=str(REPO), env=env, capture_output=True, text=True, timeout=180, check=False,
     )
     assert result.returncode == 0, (
         f"current pcc1 failed to compile language case {case.name}\n"
         f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     )
     assert executable.is_file()
-
-    inspect_cmd = (
-        ["otool", "-L", str(executable)]
-        if sys.platform == "darwin"
-        else ["readelf", "-d", str(executable)]
-    )
-    inspected = subprocess.run(
-        inspect_cmd,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert inspected.returncode == 0, inspected.stdout + inspected.stderr
-    dependencies = (inspected.stdout + inspected.stderr).lower()
-    assert "libpython" not in dependencies
-    assert "python.framework" not in dependencies
-    return case, executable, oracle.stdout
-
-
-@pytest.mark.pcc_gate(probe="pcc1")
-@pytest.mark.parametrize("gc_backend", (0,), ids=lambda value: f"gc{value}")
-def test_current_pcc1_self_no_libpython_language_matrix_gc0_to_gc4(
-    compiled_language_case: tuple[LanguageCase, Path, bytes],
-    gc_backend: int,
-) -> None:
-    case, executable, expected_stdout = compiled_language_case
-    env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = str(gc_backend)
-    env["PCC_WITH_THREADS"] = "1"
-    result = subprocess.run(
-        [str(executable)],
-        cwd=str(executable.parent),
-        env=env,
-        capture_output=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == case.expected_status, (
-        f"{case.name} failed under GC{gc_backend}\n"
-        f"stdout:\n{result.stdout.decode('utf-8', errors='replace')}\n"
-        f"stderr:\n{result.stderr.decode('utf-8', errors='replace')}"
-    )
-    assert result.stdout == expected_stdout
+    _compare_native(case, executable, oracle)
 
 
 def test_imports_between_package_modules_match_cpython(
