@@ -133,6 +133,28 @@ class ModuleLifecycleLoweringMixin:
             source_filename = (self.ast_module.name or "pcc_py_module") + ".py"
         return source_filename
 
+    def _emit_main_file_binding(self, source_filename: str) -> None:
+        """Publish __file__ from the launch mode set by py_set_program_args.
+
+        A command has no __file__. Redirected input publishes "<stdin>".
+        A script, a module and a standalone image use the real source path,
+        even if a user's script happens to have an inline scratch filename.
+        """
+        mode = self.builder.call(self.runtime["py_program_mode"], [], name=self._fresh("program.mode"))
+        regular = self.current_function.append_basic_block(name=self._fresh("main.file"))
+        stdin = self.current_function.append_basic_block(name=self._fresh("main.stdin"))
+        done = self.current_function.append_basic_block(name=self._fresh("main.file.done"))
+        dispatch = self.builder.switch(mode, regular)
+        dispatch.add_case(ir.Constant(_I32, 3), done)
+        dispatch.add_case(ir.Constant(_I32, 4), stdin)
+        for block, filename in ((regular, source_filename), (stdin, "<stdin>")):
+            self.builder.position_at_end(block)
+            value = self._emit_str_literal(filename)
+            self._publish_module_scope_import_binding("__file__", value)
+            self._gc_release(value)
+            self.builder.branch(done)
+        self.builder.position_at_end(done)
+
     def _emit_module_docstring_binding(self) -> None:
         """Publish the module's finite import identity and ``__doc__``."""
         source_filename = self._module_source_filename()
@@ -147,6 +169,9 @@ class ModuleLifecycleLoweringMixin:
         if self._module_has_file():
             metadata.append(("__file__", source_filename))
         for attr_name, text in metadata:
+            if attr_name == "__file__" and not self._skip_program_main:
+                self._emit_main_file_binding(text)
+                continue
             if attr_name == "__name__" and main_module_runs_by_name(self):
                 value = self.builder.call(self.runtime["py_main_module_name"], [], name=self._fresh("module.name"))
             else:

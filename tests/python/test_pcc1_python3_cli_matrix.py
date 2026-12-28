@@ -389,8 +389,39 @@ def test_implicit_stdin_restart_happens_before_reading_the_pipe(monkeypatch):
     assert source.tell() == 0
 
 
+def test_main_file_uses_the_launch_mode_and_the_live_module_namespace(tmp_path, monkeypatch):
+    from tests.owned_ir_validation import verify_ir_text
+    from tests.python.test_owned_import_binding_roots import body, emit
+
+    text = emit(tmp_path, monkeypatch, "def probe():\n    return __file__\n\nprint(probe())\n")
+    verify_ir_text(text)
+    main = body(text, "main")
+    assert main.index("@py_set_program_args(") < main.index("@py_program_mode(")
+    dispatch = next(line for line in main.splitlines() if "switch i32 %program.mode" in line)
+    assert "i32 3, label %main.file.done" in dispatch
+    assert "i32 4, label %main.stdin" in dispatch
+    publications = [line for line in main.splitlines()
+                    if "@py_module_attr_set(" in line and "@.pyattr.__file__" in line]
+    assert len(publications) == 2  # a real path or <stdin>, never the command scratch file
+    probe = body(text, "user_consumer_probe")
+    assert "@py_module_attr_get_site_indexed(" in probe
+    assert "@.pcc.module.attr.site.consumer.__file__" in probe
+    assert "exc.NameError" in probe
+
+
 # What pcc does with the command lines of python3. Every case runs under
 # CPython and then under pcc, in the same directory.
+_INLINE_IDENTITY = """
+import sys
+print(__name__, __package__, sys.argv, repr(sys.path[0]))
+print(globals().get("__file__"), getattr(sys.modules["__main__"], "__file__", None))
+try:
+    print(__file__, __file__ is globals()["__file__"])
+except NameError as error:
+    print(type(error).__name__, error.name)
+"""
+
+
 _COMMAND_LINE_FILES = {
     "start.py": """
 import sys
@@ -443,9 +474,9 @@ def pcc_command(request):
     (("-m", "nested"), None),
     (("-m", "outer.inner.start"), None),
     (("outer/inner/start.py",), None),
-    (("-c", "import sys; print(__name__, __package__, sys.argv)", "x", "-y"), None),
-    (("-", "x"), "import sys\nprint(__name__, __package__, sys.argv)\n"),
-    ((), "import sys\nprint(sys.argv, repr(sys.path[0]))\nsys.exit(7)\n"),
+    (("-c", _INLINE_IDENTITY, "x", "-y"), None),
+    (("-", "x"), _INLINE_IDENTITY),
+    ((), _INLINE_IDENTITY + "sys.exit(7)\n"),
     (("-c", "   import sys; print(sys.argv)", "--help", "-o", "--"), None),
     (("-m", "start", "--help", "-o", "--"), None),
 ], ids=("script", "exit-status", "module", "package", "file-of-package", "beyond-package",

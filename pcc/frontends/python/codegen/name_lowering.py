@@ -978,6 +978,10 @@ class NameLoweringMixin:
                     return self._emit_str_literal(self.ast_module.name)
                 return self._emit_str_literal("__main__")
             if expr.ident == "__file__":
+                if not self._skip_program_main:
+                    # The launcher determines whether this binding exists.
+                    # Read the same object as globals() and __main__.__file__.
+                    return self._emit_owned_module_name_lookup(expr, builtin_fallback=False)
                 # Source spans retain the parser input path. Use the same
                 # value published on the compiled module object so code inside
                 # a module and ``module.__file__`` agree.
