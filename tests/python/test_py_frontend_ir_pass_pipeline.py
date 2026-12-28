@@ -70,6 +70,7 @@ def test_profiled_gc_collect_skips_subprocess_reclamation_boundary(monkeypatch):
 
 
 def test_python_frontend_package_graph_auto_budget_caps_retained_heap(monkeypatch):
+    monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
     monkeypatch.delenv("PCC_PY_FRONTEND_JOBS", raising=False)
     monkeypatch.delenv("PCC_OUTER_PARALLELISM", raising=False)
     monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
@@ -101,6 +102,7 @@ def test_python_frontend_package_graph_explicit_jobs_remain_authoritative(monkey
 
 
 def test_python_frontend_package_graph_caps_outer_auto_budget(monkeypatch):
+    monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
     monkeypatch.delenv("PCC_PY_FRONTEND_JOBS", raising=False)
     monkeypatch.setenv("PCC_OUTER_PARALLELISM", "6")
     monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
@@ -111,6 +113,33 @@ def test_python_frontend_package_graph_caps_outer_auto_budget(monkeypatch):
     )
 
     assert pipeline._python_frontend_jobs_for_sources(["/site/demo/mod.py"] * 111) == 1
+
+
+@pytest.mark.parametrize("budget, state, report, override, expected", [
+    ("12884901888", "rss.tsv", "", "", 4),
+    ("12884901888", "rss.tsv", "", "auto", 4),
+    ("12884901888", "rss.tsv", "", "1", 1),
+    ("12884901888", "rss.tsv", "", "2", 2),
+    ("12884901888", "rss.tsv", "child.rss", "", 1),
+    ("12884901888", "", "", "", 1),
+    ("", "rss.tsv", "", "", 1),
+    ("invalid", "rss.tsv", "", "", 1),
+    ("0", "rss.tsv", "", "", 1),
+])
+def test_package_compilation_only_shares_live_tree_admission(
+    monkeypatch, budget, state, report, override, expected,
+):
+    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", override)
+    monkeypatch.setenv("PCC_OUTER_PARALLELISM", "3")
+    monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", budget)
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", state)
+    monkeypatch.setenv("PCC_WORKER_RESOURCE_REPORT", report)
+    monkeypatch.setattr(pipeline.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(pipeline, "_package_site_package_root_for_src",
+                        lambda path: "/site/pkg" if path.startswith("/site/") else None)
+    paths = ["/app/main.py", "/site/pkg/__init__.py"] + ["/app/mod.py"] * 8
+    assert pipeline._python_frontend_jobs_for_sources(paths) == expected
+    assert pipeline._python_frontend_jobs_for_sources(paths[:2]) == min(2, expected)
 
 
 def test_python_frontend_jobs_env_can_force_serial(monkeypatch):

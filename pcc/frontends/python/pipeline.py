@@ -3151,19 +3151,22 @@ def _python_frontend_jobs_for_sources(src_paths) -> int:
     raw = str(os.environ.get(_PY_FRONTEND_JOBS_ENV, "") or "")
     if _pipeline_frontend_workers.numeric_jobs_override(raw):
         return jobs
-    # A pcc-native package graph can mix generated package modules, native
-    # extension object ports, and host-located stdlib sources. Ten isolated
-    # native frontend workers are useful for the compiler bootstrap, but this
-    # package shape retained enough allocator state to push one NumPy compile
-    # beyond 18 GiB RSS. Even two quiet compiled-stage workers retain enough
-    # allocator state to cross the 16 GiB process-group budget; verbose worker
-    # timing merely masks that behavior. Keep bootstrap's auto=10 policy and
-    # serialize package-graph frontend workers until the compiled allocator can
-    # prove a lower retained-heap bound. An explicit numeric override remains
-    # authoritative.
-    if _python_frontend_package_site_workload(src_paths):
-        return 1
-    return jobs
+    if not _python_frontend_package_site_workload(src_paths):
+        return jobs
+    # A fixed-width pool can retain more than 18 GiB on a package graph.
+    # With live process-tree measurements this is just a CPU ceiling. The
+    # shared scheduler admits individual manifests against the remaining
+    # memory and rechecks the tree before launching another worker. A byte
+    # limit alone cannot observe the coordinator or other live processes.
+    budget = _pipeline_frontend_workers.worker_tree_budget_bytes(
+        os.environ.get(_pipeline_frontend_workers.WORKER_TREE_BUDGET_ENV, "")
+    )
+    if (
+        budget > 0 and os.environ.get("PCC_WORKER_TREE_STATE_PATH", "")
+        and not os.environ.get("PCC_WORKER_RESOURCE_REPORT", "")
+    ):
+        return jobs
+    return 1
 
 
 def _python_frontend_worker_timing_enabled() -> bool:
