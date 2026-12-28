@@ -62,8 +62,9 @@ def _production_generation():
             self.data_layout = ""
             self._direct_indexed_retain_text = False
             self.globals = {
-                "pcc_gc_store_root": object(),
-                "pcc_gc_store_root_take": object(),
+                "pcc_gc_store_root": SimpleNamespace(),
+                "pcc_gc_store_root_take": SimpleNamespace(),
+                "pcc_gc_clear_root": SimpleNamespace(),
             }
 
         def __str__(self):
@@ -76,12 +77,25 @@ def _production_generation():
             return result
         return run
 
+    # The generation AST is isolated, but the small target ABI selection
+    # must remain real: it must choose the current module's declarations.
+    from pcc.frontends.python.codegen.runtime_abi import fit_runtime_calls
+
+    def declare_runtime(module):
+        events.append("declare_runtime")
+        return dict(module.globals)
+
+    def fit_calls(runtime, triple):
+        events.append("fit_runtime_calls")
+        fit_runtime_calls(runtime, triple)
+
     namespace = dict(kinds)
     namespace.update({
         "os": os, "sys": SimpleNamespace(stderr=output), "time": clock,
         "ir": SimpleNamespace(Module=IRModule, Context=object, Function=type("Function", (), {})),
         "marshal": SimpleNamespace(reset_boxed_i64_constants=operation("reset_constants")),
-        "declare_runtime": operation("declare_runtime", {}),
+        "declare_runtime": declare_runtime,
+        "fit_runtime_calls": fit_calls,
         "hoist_nested_funcdefs": operation("hoist", []),
         "emit_module_str_default_cells": operation("str_default_cells"),
         "compute_vthread_may_park_callables": operation("effects", (set(), set(), set(), set())),
@@ -179,6 +193,8 @@ def test_disabled_generation_timing_has_no_output_or_clock_calls(monkeypatch, va
     assert output.getvalue() == ""
     assert clock.calls == 0
     assert events.count("reset_constants") == 1
+    assert events.count("fit_runtime_calls") == 1
+    assert host.runtime["pcc_gc_store_root"].null_twin is host.runtime["pcc_gc_clear_root"]
     assert host.module.triple == "selected-target"
     assert host.module.data_layout == "selected-layout"
     assert host._sibling_module_inits == ("sibling",)
@@ -259,3 +275,29 @@ def test_generation_without_override_keeps_constructor_state(monkeypatch):
     assert host._generate_impl() == "unchanged IR"
     assert host.module is original_module
     assert "reset_constants" not in events and "declare_runtime" not in events
+
+
+@pytest.mark.parametrize("triple,clear_twin", [
+    ("x86_64-unknown-linux-gnu", True),
+    ("aarch64-unknown-linux-gnu", True),
+    ("arm64-apple-darwin", False),
+])
+@pytest.mark.parametrize("reuse", [False, True])
+def test_generation_fits_the_selected_target_on_the_current_module(monkeypatch, triple, clear_twin, reuse):
+    monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "1")
+    Host, _namespace, _clock, _output, events = _production_generation()
+    host = Host()
+    host.module.triple = triple
+    previous_module, previous_runtime = host.module, host.runtime
+    assert host._generate_impl(host.ast_module, reuse_initial_ir=reuse) == "unchanged IR"
+    assert (host.module is previous_module) is reuse
+    assert (host.runtime is previous_runtime) is reuse
+    assert host.module.triple == triple
+    assert events.count("fit_runtime_calls") == 1
+    assert events.count("declare_runtime") == (0 if reuse else 1)
+    assert events.index("fit_runtime_calls") < events.index("hoist")
+    root = host.runtime["pcc_gc_store_root"]
+    assert root is host.module.globals["pcc_gc_store_root"]
+    assert root.null_twin is (host.runtime["pcc_gc_clear_root"] if clear_twin else None)
+    if not reuse:
+        assert not hasattr(previous_runtime["pcc_gc_store_root"], "null_twin")
