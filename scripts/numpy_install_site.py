@@ -220,10 +220,11 @@ def _install(wheel, site, driver):
     work = wheel.parent
     env = native_environment(dict(
         HOME=str(work), TMPDIR=str(work), PYTHONPATH="", PCC_PACKAGE_SITE="",
-        PCC_PLATFORM_TAG=current_platform_tag(), PCC_NO_AUTO_PCC1="1",
+        PCC_NO_AUTO_PCC1="1",
     ), work)
     command = [
-        *driver, "-m", "pip", "install", str(wheel), "--no-index", "--abi", "pcc-native",
+        *driver, "-m", "pip", "install", "numpy", "--no-index", "--find-links", str(wheel),
+        "--abi", "pcc-native",
         "--target", str(site), "--cache-dir", str(work / "cache"),
     ]
     process = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], env=env,

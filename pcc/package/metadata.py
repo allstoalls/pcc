@@ -10,16 +10,15 @@ from __future__ import annotations
 
 import json
 import os
-import platform
 import re
 import sys
-import sysconfig
 import tarfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from pcc.package.environment import current_platform_tag
 from pcc.package.schema import directory_project_name, distribution_filename_fields, pcc_native_wheel_tag as pcc_native_wheel_tag_for_platform, validate_project_name, wheel_tag_fields
 
 try:  # Python 3.11+
@@ -117,11 +116,6 @@ class PackageArtifactMetadata:
             "requires_cython_regeneration": self.requires_cython_regeneration,
             "diagnostics": list(self.diagnostics),
         }
-
-
-def current_platform_tag() -> str:
-    raw = sysconfig.get_platform() or platform.system().lower()
-    return re.sub(r"[^A-Za-z0-9_]+", "_", raw.replace("-", "_").replace(".", "_"))
 
 
 def pcc_native_wheel_tag() -> str:

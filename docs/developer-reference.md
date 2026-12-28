@@ -100,6 +100,12 @@ shortcut. The cache retains the exact wheel. Installing from that cache
 checks the archive digest before reading dependencies and importing its
 contents into a new site. See the [offline wheel checks](../tests/python/test_owned_wheel_install.py).
 
+The native wheel tag describes the code PCC emits. On macOS arm64 it is
+`pcc3-pcc_native-macosx_12_0_arm64`, matching the linker's minimum system
+version. On Linux the extension platform names the actual architecture.
+The host driver and the native compiler select the same platform when
+resolving a package by name without an explicit platform override.
+
 The default native environment is identified by pcc's ABI and target platform,
 without a Python version in the directory name. For example,
 `pcc_native_v1-arm64_apple_darwin-pcc_native` means:

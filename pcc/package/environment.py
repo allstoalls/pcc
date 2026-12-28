@@ -96,6 +96,30 @@ def _default_target_triple(
     return machine_value + "-unknown-" + platform_value
 
 
+def current_platform_tag() -> str:
+    """Name PCC's native package ABI independently of the Python hosting pcc0.
+
+    The Mach-O linker uses LC_BUILD_VERSION 12.0. A Python installation
+    built for an older deployment target cannot lower that requirement.
+    Linux extension tags describe the machine, without a manylinux claim.
+    """
+    explicit = os.environ.get("PCC_PLATFORM_TAG")
+    if explicit:
+        return explicit
+    target = _default_target_triple("", "")
+    if target in ("arm64-apple-darwin", "aarch64-apple-darwin"):
+        return "macosx_12_0_arm64"
+    if target == "x86_64-apple-darwin":
+        return "macosx_12_0_x86_64"
+    if target in ("aarch64-unknown-linux-gnu", "arm64-unknown-linux-gnu"):
+        return "linux_aarch64"
+    if target == "x86_64-unknown-linux-gnu":
+        return "linux_x86_64"
+    if target == "x86_64-pc-windows-msvc":
+        return "win_amd64"
+    raise ValueError("unsupported PCC package platform: " + target)
+
+
 def _compatibility_component(value):
     out = []
     for ch in str(value or ""):

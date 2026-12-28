@@ -18,7 +18,17 @@ from pcc.driver.python_program import (
     script_command as _python_program_command,
 )
 from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
-from pcc.package.environment import DEFAULT_PYTHON_SEMANTIC_TARGET, full_target_version, apply_locked_environment_resource_defaults, default_package_cache as _pcc_default_package_cache, default_package_site as _pcc_default_package_site, environment_info_json, environment_info_text, package_site_roots
+from pcc.package.environment import (
+    DEFAULT_PYTHON_SEMANTIC_TARGET,
+    apply_locked_environment_resource_defaults,
+    current_platform_tag as _native_current_platform_tag,
+    default_package_cache as _pcc_default_package_cache,
+    default_package_site as _pcc_default_package_site,
+    environment_info_json,
+    environment_info_text,
+    full_target_version,
+    package_site_roots,
+)
 from pcc.package.metadata_paths import (
     archive_metadata_texts, distribution_requirements, package_metadata_paths,
 )
@@ -663,21 +673,6 @@ def _sanitize_tag(text: str) -> str:
         out += ch if ok else "_"
         i += 1
     return out or "unknown"
-
-
-def _native_current_platform_tag() -> str:
-    # pcc1 cannot rely on host sysconfig; use an explicit tag when provided
-    # and otherwise stay deterministic.
-    env_tag = os.environ.get("PCC_PLATFORM_TAG")
-    if env_tag:
-        return env_tag
-    if sys.platform == "darwin":
-        return "macosx_arm64"
-    if sys.platform.startswith("linux"):
-        return "linux_x86_64"
-    if sys.platform.startswith("win"):
-        return "win_amd64"
-    return "unknown"
 
 
 def _native_pcc_wheel_tag() -> str:

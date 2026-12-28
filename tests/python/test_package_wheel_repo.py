@@ -32,6 +32,38 @@ def _write_wheel(path: Path, *, native_text: str = "", compressed: bool = False)
     return path
 
 
+@pytest.mark.parametrize("target, expected", [
+    ("arm64-apple-darwin", "macosx_12_0_arm64"),
+    ("aarch64-apple-darwin", "macosx_12_0_arm64"),
+    ("x86_64-unknown-linux-gnu", "linux_x86_64"),
+    ("aarch64-unknown-linux-gnu", "linux_aarch64"),
+    ("x86_64-pc-windows-msvc", "win_amd64"),
+])
+def test_native_platform_uses_the_emitter_target(monkeypatch, target, expected):
+    from pcc.driver import cli_bootstrap
+    from pcc.package import environment
+
+    monkeypatch.delenv("PCC_PLATFORM_TAG", raising=False)
+    monkeypatch.setattr(environment, "_default_target_triple", lambda *_: target)
+    assert current_platform_tag() == cli_bootstrap._native_current_platform_tag() == expected
+    monkeypatch.setenv("PCC_PLATFORM_TAG", "explicit")
+    assert current_platform_tag() == cli_bootstrap._native_current_platform_tag() == "explicit"
+
+
+def test_native_wheel_by_name_without_a_platform_override(tmp_path, monkeypatch):
+    from pcc.driver import cli_bootstrap as cli
+    from pcc.package import environment, install
+
+    monkeypatch.delenv("PCC_PLATFORM_TAG", raising=False)
+    monkeypatch.setattr(environment, "_default_target_triple", lambda *_: "arm64-apple-darwin")
+    valid = _write_wheel(tmp_path / "demo-1-pcc3-pcc_native-macosx_12_0_arm64.whl")
+    for wrong in ("macosx_11_0_arm64", "macosx_arm64", "macosx_12_0_x86_64", "linux_aarch64"):
+        _write_wheel(tmp_path / f"demo-2-pcc3-pcc_native-{wrong}.whl")
+    links = [str(tmp_path)]
+    assert install._find_links_artifact("demo", links, abi="pcc-native") == valid.resolve()
+    assert cli._native_find_links_artifact("demo", links) == str(valid.resolve())
+
+
 def test_repository_report_accepts_pure_and_pcc_native_wheels(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()

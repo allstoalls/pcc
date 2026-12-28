@@ -87,7 +87,8 @@ for normal install/run, and diagnostics must label when it changes discovery.
 The environment compatibility tag contains only dimensions that can make a
 package artifact ABI-incompatible:
 
-- Python semantic major/minor target;
+- Python major/minor version only for CPython compatibility modes. A native
+  package records the Python semantic target separately from its ABI.
 - pcc-native C-API/runtime ABI version;
 - target OS, architecture, and object format;
 - declared package ABI mode (`pcc-native` versus explicit CPython/libpython
@@ -95,7 +96,7 @@ package artifact ABI-incompatible:
 
 These execution choices are deliberately **not** environment dimensions:
 
-- GC backend 0 through 4;
+- collector scheduling and thresholds;
 - LLVM versus self backend when both emit the same target ABI;
 - virtual-thread versus asyncio-compatible scheduling policy;
 - the presence of a GPU and the selected GPU device.
