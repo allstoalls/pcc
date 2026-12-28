@@ -119,6 +119,7 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_platform_process",
     "freestanding_platform_socket",
     "freestanding_stdio",
+    "freestanding_scan",
     "freestanding_linux_libc",
     "freestanding_linux_files",
     "freestanding_linux_time",

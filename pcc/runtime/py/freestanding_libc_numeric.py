@@ -1060,6 +1060,12 @@ def pcc_strtod(text, end_pointer) -> float:
     return _decimal(number_start, original, end_pointer, negative)
 
 
+# Private C-locale conversion service for the owned string scanner.
+@c_abi_export("pcc_numeric_scan_double")
+def pcc_numeric_scan_double(text, end_pointer) -> float:
+    return pcc_strtod(text, end_pointer)
+
+
 @c_abi_export("scalbn")
 def pcc_scalbn(value: float, exponent: i64) -> float:
     return _scale_binary64(value, exponent, True)

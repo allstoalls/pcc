@@ -244,6 +244,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_platform_process",
         "freestanding_platform_socket",
         "freestanding_stdio",
+        "freestanding_scan",
         "freestanding_linux_libc",
         "freestanding_linux_files",
         "freestanding_linux_time",
@@ -299,6 +300,9 @@ def test_linux_freestanding_c_archive_closes_explicit_symbol_dependencies():
     assert exports["pcc_errno_set"] == "freestanding_errno"
     for symbol in ("strtol", "strtoul", "strtoll", "strtoull"):
         assert exports[symbol] == "freestanding_strtoint"
+    for symbol in ("sscanf", "vsscanf"):
+        assert exports[symbol] == "freestanding_scan"
+    assert exports["pcc_numeric_scan_double"] == "freestanding_libc_numeric"
     for symbol in ("trunc", "copysign"):
         assert exports[symbol] == "freestanding_libc_numeric"
     assert exports["pcc_process_call_main"] == exports["pcc_process_main_boundary"] == "freestanding_process_main"
