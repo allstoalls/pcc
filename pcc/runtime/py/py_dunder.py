@@ -6,6 +6,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
+    PYSTROBJECT_DATA_OFFSET,
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_TYPE_BOOL,
     PY_TYPE_CLASS,
@@ -14,7 +15,6 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_STATICMETHOD,
-    PY_TYPE_STR,
     PY_TYPE_USER_CLASS_START,
     PY_TYPE_WEAKREF,
 )
@@ -104,7 +104,7 @@ py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
 py_gen_finalize = extern("py_gen_finalize", (c_ptr,), c_void)
 py_gen_finalize_pending = extern("py_gen_finalize_pending", (c_ptr,), c_int64)
-pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
+py_str_new_ascii = extern("py_str_new_ascii", (c_ptr, c_int64), c_ptr)
 strlen = extern("strlen", (c_ptr,), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_diagnostics_runtime_log_event_code = extern("pcc_diagnostics_runtime_log_event_code", (c_int32, c_int32, c_int64, c_int64, c_ptr), c_void)
@@ -203,27 +203,21 @@ def _tagged_int_to_str_obj(o):
             digits = digits + 1
 
     byte_len: int = digits + neg
-    out = pcc_gc_alloc(40 + byte_len + 1, PY_TYPE_STR, 0)
+    out = py_str_new_ascii(null(), byte_len)
     if ptr_is_null(out):
         return null()
-    store_i64(out, 0, 1)             # refcount
-    store_i32(out, 8, PY_TYPE_STR)             # PY_TYPE_STR
-    store_i64(out, 16, byte_len)     # byte_len
-    store_i64(out, 24, -1)           # cp_len
-    store_i64(out, 32, -1)           # hash
-    store_i8(out, 40 + byte_len, 0)  # NUL terminator
 
     pos: int = byte_len
     while True:
         pos = pos - 1
         rest: int = mag // 10
-        store_i8(out, 40 + pos, 48 + (mag - rest * 10))
+        store_i8(out, PYSTROBJECT_DATA_OFFSET + pos, 48 + (mag - rest * 10))
         mag = rest
         if mag == 0:
             break
     if neg != 0:
         pos = pos - 1
-        store_i8(out, 40 + pos, 45)
+        store_i8(out, PYSTROBJECT_DATA_OFFSET + pos, 45)
     return out
 
 
@@ -242,7 +236,7 @@ def py_int_to_str_obj(o):
     free(b)
     if ptr_is_null(raw):
         return null()
-    out = py_str_new(raw, strlen(raw))
+    out = py_str_new_ascii(raw, strlen(raw))
     free(raw)
     return out
 
@@ -342,7 +336,7 @@ def _int_based_repr(o, base: int, prefix_ch: int):
         if ptr_is_null(cbuf):
             return null()
         slen: int = strlen(cbuf)
-        out2 = py_str_new(cbuf, slen)
+        out2 = py_str_new_ascii(cbuf, slen)
         free(cbuf)
         return out2
     # At most 64 binary digits, two prefix bytes and a sign. A logical
@@ -371,7 +365,7 @@ def _int_based_repr(o, base: int, prefix_ch: int):
     if v < 0:
         pos = pos - 1
         store_i8(buf, pos, 45)
-    return py_str_new(ptr_add(buf, pos), 72 - pos)
+    return py_str_new_ascii(ptr_add(buf, pos), 72 - pos)
 
 
 def _builtin_base_repr(o, base: int, prefix_ch: int):

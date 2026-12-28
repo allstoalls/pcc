@@ -22,6 +22,8 @@ PROGRAM = textwrap.dedent("""
                       (1 << 62) - 1, 1 << 62, -(1 << 62), -(1 << 63) - 1,
                       -(1 << 63), -(1 << 63) + 1, (1 << 63) - 1, 1 << 63, -(1 << 255)):
             print(bin(value), oct(value), hex(value))
+            for text in (bin(value), oct(value), hex(value), str(value) if isinstance(value, int) else "0"):
+                print(text[0], text[-1], len(text), text.isascii(), len(text + "π"))
         print(hex(2 ** 64))
         print(bin(2 ** 64))
         print(oct(2 ** 64))
