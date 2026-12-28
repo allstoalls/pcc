@@ -84,7 +84,8 @@ def _number(memory, out):
 @pytest.mark.parametrize("kind", ("mutable", "view-mutable", "bytes", "view-bytes"))
 @pytest.mark.parametrize("big,signed", ((1, 1), (0, 1), (1, 0), (0, 0)))
 def test_snapshot_precedes_bigint_allocation(kind, big, signed):
-    data = b"\x80\x00\x01\x00\xff"
+    # Bytes that fit a word never reach the allocation: see the next test.
+    data = b"\x80\x00\x01\x00\xff\x02\x03\x04\x85"
     memory, arg, snapshots = _case(kind, data, big)
     out = memory.namespace["py_int_from_bytes_signed"](arg, memory.order, signed)
     assert _number(memory, out) == int.from_bytes(
@@ -93,6 +94,32 @@ def test_snapshot_precedes_bigint_allocation(kind, big, signed):
     if snapshots:
         assert not memory.latest["snapshot"].alive and memory.latest["snapshot"].leases == 0
     assert memory.latest["leaf"].references == 1 and memory.latest["leaf"].leases == 0
+    memory.assert_closed()
+
+
+@pytest.mark.parametrize("big,signed", ((1, 1), (0, 1), (1, 0), (0, 0)))
+@pytest.mark.parametrize("data", (
+    b"", b"\x00", b"\x7f", b"\x80", b"\xff\x01", b"\x80\x00\x01\x00\xff", b"\x81" * 7, b"\x7f" * 8, b"\xfe" * 8,
+))
+def test_bytes_of_a_word_are_read_before_anything_is_allocated(data, big, signed):
+    memory, arg, snapshots = _case("bytes", data, big)
+    ns, made = memory.namespace, []
+
+    def word(value):
+        value &= (1 << 64) - 1
+        return value - (1 << 64) if value >> 63 else value
+
+    ns.update(logical_shift_left_i64=lambda value, by: word(value << by),
+              logical_shift_right_i64=lambda value, by: (value & ((1 << 64) - 1)) >> by,
+              py_int_from_i64=lambda value: made.append(value) or "small")
+    out = ns["py_int_from_bytes_signed"](arg, memory.order, signed)
+    expected = int.from_bytes(data, "big" if big else "little", signed=bool(signed))
+    if expected < 1 << 63:
+        assert out == "small" and made == [expected] and "result" not in memory.latest
+    else:
+        # An unsigned number of 64 bits does not fit and goes the other way.
+        assert made == [] and _number(memory, out) == expected
+    assert snapshots == [] and memory.latest["leaf"].references == 1
     memory.assert_closed()
 
 

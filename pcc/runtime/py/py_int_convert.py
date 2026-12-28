@@ -37,6 +37,8 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
+    logical_shift_left_i64,
+    logical_shift_right_i64,
     null,
     ptr_add,
     ptr_eq,
@@ -50,6 +52,7 @@ from pcc.unsafe import (
 )
 
 
+py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_value_i64     = extern("py_int_value_i64",     (c_ptr,),                  c_int64)
 # Unbox a C-extension number scalar (numpy int/bool scalar from ndarray element
 # access) via its nb_int/nb_index slot. C-only helper (the removed py_capi_shim.c); no cc
@@ -123,6 +126,12 @@ def _byteorder_is_big(byteorder) -> int:
     ):
         return 0
     return -1
+
+
+def _is_str(value) -> int:
+    if ptr_is_null(value) or is_tagged_int(value):
+        return 0
+    return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR else 0
 
 
 def _raise_int_bytes(kind: int, message: c_ptr) -> None:
@@ -315,6 +324,12 @@ def py_int_to_bytes_args(v, length_obj, byteorder, signed_value):
     # The caller's counted leases protect incoming raw copies while root
     # registration can park. Callback results never make SSA copies current:
     # every later operand read comes from one of these updateable roots.
+    if is_tagged_int(length_obj):
+        # Nothing here calls back: the caller's leases are enough.
+        if ptr_eq(signed_value, global_load_ptr("py_False")) != 0:
+            return _int_to_bytes(v, untag_int(length_obj), byteorder, 0)
+        if ptr_eq(signed_value, global_load_ptr("py_True")) != 0:
+            return _int_to_bytes(v, untag_int(length_obj), byteorder, 1)
     slots = stack_alloc(32)
     value_handle = _int_bytes_open_root(slots, v)
     length_handle = _int_bytes_open_root(ptr_add(slots, 8), length_obj)
@@ -342,11 +357,8 @@ def _int_to_bytes_rooted_args(slots: c_ptr):
     if py_err_occurred() != 0:
         return null()
     byteorder = pcc_gc_load_ptr(null(), ptr_add(slots, 16))
-    if ptr_is_null(byteorder) or is_tagged_int(byteorder):
-        _raise_int_bytes(3, cstr("to_bytes() byteorder must be str"))
-        return null()
-    if load_i32(byteorder, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
-        _raise_int_bytes(3, cstr("to_bytes() byteorder must be str"))
+    if _is_str(byteorder) == 0:
+        py_raise_type_named_error(cstr("to_bytes() argument 'byteorder' must be str, not "), byteorder, cstr(""))
         return null()
     is_signed: int = py_obj_truthy(pcc_gc_load_ptr(null(), ptr_add(slots, 24)))
     if py_err_occurred() != 0:
@@ -358,18 +370,15 @@ def _int_to_bytes_rooted_args(slots: c_ptr):
 
 
 def _int_to_bytes(v, length: int, byteorder, is_signed: int):
-    if ptr_is_null(byteorder) or is_tagged_int(byteorder):
-        _raise_int_bytes(3, cstr("to_bytes() byteorder must be str"))
-        return null()
-    if load_i32(byteorder, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
-        _raise_int_bytes(3, cstr("to_bytes() byteorder must be str"))
+    if _is_str(byteorder) == 0:
+        py_raise_type_named_error(cstr("to_bytes() argument 'byteorder' must be str, not "), byteorder, cstr(""))
         return null()
     big: int = _byteorder_is_big(byteorder)
     if big < 0:
         _raise_int_bytes(2, cstr("byteorder must be either 'little' or 'big'"))
         return null()
     if length < 0:
-        _raise_int_bytes(2, cstr("length argument must be non-negative"))
+        _raise_int_bytes(2, cstr("length cannot be negative"))
         return null()
     if length > 9223372036854775807 - PYBYTESOBJECT_DATA_OFFSET - 1:
         _raise_int_bytes(15, cstr("byte string is too large"))
@@ -454,16 +463,29 @@ def _int_to_bytes(v, length: int, byteorder, is_signed: int):
         return null()
     carry: int = negative
     i: int = 0
+    if tagged:
+        # The bytes of the two's-complement word, and then those of its sign.
+        word: int = logical_shift_left_i64(small_high, 32) | small_low
+        sign_bytes: int = 0
+        if negative != 0:
+            word = 0 - word
+            sign_bytes = logical_shift_left_i64(-1, 56)
+        if big != 0:
+            i = length
+            while i > 0:
+                i = i - 1
+                store_i8(out, PYBYTESOBJECT_DATA_OFFSET + i, word & 255)
+                word = logical_shift_right_i64(word, 8) | sign_bytes
+        else:
+            while i < length:
+                store_i8(out, PYBYTESOBJECT_DATA_OFFSET + i, word & 255)
+                word = logical_shift_right_i64(word, 8) | sign_bytes
+                i = i + 1
+        return out
     while i < length:
         byte: int = 0
         if i < needed:
-            limb_index: int = i // 4
-            if tagged:
-                limb = small_low
-                if limb_index == 1:
-                    limb = small_high
-            else:
-                limb = _load_u32(v, PYINTOBJECT_DIGITS_OFFSET + limb_index * 4)
+            limb = _load_u32(v, PYINTOBJECT_DIGITS_OFFSET + (i // 4) * 4)
             byte = (limb >> ((i % 4) * 8)) & 255
         if negative != 0:
             byte = (byte ^ 255) + carry
@@ -492,6 +514,26 @@ def _int_bytes_snapshot_root(base_slot: c_ptr, snapshot_slot: c_ptr) -> c_ptr:
     return handle
 
 
+def _word_of_bytes(base, big: int, is_signed: int) -> int:
+    """The number that at most eight bytes stand for. An unsigned one of
+    eight bytes comes back negative when it does not fit."""
+    n: int = load_i64(base, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    word: int = 0
+    i: int = 0
+    if big != 0:
+        while i < n:
+            word = logical_shift_left_i64(word, 8) | (load_i8(base, PYBYTESOBJECT_DATA_OFFSET + i) & 255)
+            i = i + 1
+    else:
+        i = n
+        while i > 0:
+            i = i - 1
+            word = logical_shift_left_i64(word, 8) | (load_i8(base, PYBYTESOBJECT_DATA_OFFSET + i) & 255)
+    if is_signed != 0 and n > 0 and n < 8 and logical_shift_right_i64(word, n * 8 - 1) != 0:
+        word = word - logical_shift_left_i64(1, n * 8)
+    return word
+
+
 @c_abi_export("py_int_from_bytes")
 def py_int_from_bytes(bytes_obj, byteorder):
     # Preserve the unsigned two-argument runtime ABI used by existing objects.
@@ -501,11 +543,8 @@ def py_int_from_bytes(bytes_obj, byteorder):
 @c_abi_export("py_int_from_bytes_signed")
 def py_int_from_bytes_signed(bytes_obj, byteorder, is_signed: int):
     # py_str_utf8 is a raw layout accessor, so validate before reading it.
-    if ptr_is_null(byteorder) or is_tagged_int(byteorder):
-        _raise_int_bytes(3, cstr("from_bytes() byteorder must be str"))
-        return null()
-    if load_i32(byteorder, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
-        _raise_int_bytes(3, cstr("from_bytes() byteorder must be str"))
+    if _is_str(byteorder) == 0:
+        py_raise_type_named_error(cstr("from_bytes() argument 'byteorder' must be str, not "), byteorder, cstr(""))
         return null()
     big: int = _byteorder_is_big(byteorder)
     if big < 0:
@@ -514,6 +553,13 @@ def py_int_from_bytes_signed(bytes_obj, byteorder, is_signed: int):
             cstr("byteorder must be either 'little' or 'big'"),
         )
         return null()
+    if not ptr_is_null(bytes_obj) and not is_tagged_int(bytes_obj):
+        if (load_i32(bytes_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTES
+                and load_i64(bytes_obj, PYBYTESOBJECT_BYTE_LEN_OFFSET) <= 8):
+            # Read into a word before anything is allocated.
+            word: int = _word_of_bytes(bytes_obj, big, is_signed)
+            if word >= 0 or is_signed != 0:
+                return py_int_from_i64(word)
     if (not ptr_is_null(bytes_obj) and not is_tagged_int(bytes_obj)
             and load_i32(bytes_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_MEMORYVIEW):
         # CPython asks a view for one adjacent run of bytes: a strided view

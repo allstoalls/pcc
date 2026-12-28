@@ -282,6 +282,8 @@ def test_from_bytes_source_owns_its_byte_object(phase):
     memory = _BytesMemory(phase=phase)
     memory.moving = False
     base = memory.make("base", abi.PY_TYPE_BYTES)
+    # At most eight bytes are read into a word before anything is allocated.
+    base.fields[abi.PYBYTESOBJECT_BYTE_LEN_OFFSET] = 9
     memory.make("movement-control", abi.PY_TYPE_STR)
     result = memory.namespace["py_int_from_bytes_signed"](base, memory.order, 1)
     assert result is memory.latest["result"] and result.references == 1
