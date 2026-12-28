@@ -1,0 +1,46 @@
+# Measuring Python features
+
+Run the same Python operations in CPython, in a program produced by pcc0
+and in one produced by native pcc1. The compiler images, source root and
+runtime must belong to the same build. Keep the benchmark checkout fixed.
+Use a fresh output directory under the shared process-tree guard in
+[the validation workflow](../../docs/validation-workflow.md).
+
+```sh
+uv run --frozen python -m benchmarks.python.feature_costs --inventory
+uv run --frozen python -m benchmarks.python.feature_costs \
+  --source-root "$ROOT" --archive "$PCC_RUNTIME_ARCHIVE" --pcc1 "$PCC1" \
+  --out "$OUT" --group operations --group iteration
+```
+
+Omit `--group` to run every registered group. Each worker imports a copy of
+the selected module and its local dependencies. A group compiles once per
+driver. The controller checks the executable's native linkage and records
+the compiler command, tool and input digests, elapsed compilation time,
+and each process launch including imports and shutdown. It rotates launch
+order after each round.
+
+The time inside the loop is separate. Each case checks a fixed answer
+for 64 iterations before starting the clock. The controller discards the
+first launch of each program and compares every checksum,
+including the warmup launch's checksums, against CPython. A mismatch fails
+the group. The report retains the raw times, median nanoseconds per
+iteration, and the ratio of native time to CPython time at n, 4n and 16n.
+A ratio above one means PCC took longer for that operation. Increase the
+batch count for short cases. These comparisons identify work to investigate.
+Use the [paired performance workflow](../../docs/performance-workflow.md)
+to accept any optimization.
+
+A `python.*` key exercises a specific behavior of the corresponding
+[feature](../../specs/features/python.json). A `core.*` key adds an ordinary
+operation outside that inventory. The primitives reuse the handler's actual
+Python functions. Neither a case nor a timing certifies the whole feature.
+The inventory distinguishes runtime cases, unsupported syntax, C extensions,
+and integration requirements. A feature without a case remains visible.
+
+To add a group, define `CASES` in a module under `features/`. Use a literal
+mapping from each unique key to a function and its expected integer answer
+for 64 iterations. A function takes the operation count and returns a
+deterministic sum. Keep setup outside the loop unless it is the operation
+being measured. Test the result independently and include the relevant
+normal and exceptional behavior.

@@ -1,0 +1,227 @@
+"""Compare individual Python operations on CPython and self-backed PCC.
+
+Run inside scripts/run_process_tree_sample.py --performance-lock. Each group
+compiles once per engine. The same script then measures only its Python work,
+at three sizes. This identifies candidates for a controlled A/B experiment.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+from pathlib import Path
+import shutil
+import statistics
+import sys
+import time
+
+from benchmarks import bench_pcc_user as user
+from scripts.run_pcc_compile_ab import _run_process, sha256_path
+from scripts.verify_nolibpython import check_native_linkage
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+FEATURES = HERE / "features"
+SCALES = (1, 4, 16)
+
+
+def groups():
+    """Read the registry without importing or executing the workload."""
+    result = {}
+    seen = set()
+    for path in sorted(FEATURES.glob("*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if not isinstance(node, ast.Assign) or not any(
+                isinstance(t, ast.Name) and t.id == "CASES" for t in node.targets
+            ):
+                continue
+            names = [ast.literal_eval(key) for key in node.value.keys]
+            if not names or path.stem in result:
+                raise ValueError(f"expected one nonempty CASES in {path}")
+            for name in names:
+                if name in seen or not name.startswith(("python.", "core.")):
+                    raise ValueError(f"duplicate or invalid feature: {name}")
+                seen.add(name)
+            result[path.stem] = names
+    return result
+
+
+def inventory():
+    """A case exercises a slice. It does not confer implementation status."""
+    ledger = json.loads((ROOT / "specs/features/python.json").read_bytes())
+    owners = {name: group for group, names in groups().items() for name in names}
+    entries = {}
+    for row in ledger["features"]:
+        name = row["id"]
+        status = row.get("implementation", row)["status"]
+        if name in owners:
+            route = "runtime"
+        elif name.startswith("python.capi-"):
+            route = "extension"
+        elif status != "supported":
+            route = "diagnostic"
+        elif name in ("python.sys.script-executable", "python.pcc.observed-fd-wait",
+                      "python.darwin-framework-imports") or name.startswith("python.asyncio."):
+            route = "integration"
+        else:
+            route = "missing"
+        entries[name] = dict(route=route, status=status, group=owners.pop(name, None))
+    for name, group in owners.items():
+        if not name.startswith("core."):
+            raise ValueError(f"unknown ledger feature: {name}")
+        entries[name] = dict(route="runtime", status="supplemental", group=group)
+    return entries
+
+
+def prepare(group, directory):
+    """Keep the worker, group and its sibling imports away from the checkout."""
+    directory.mkdir()
+    for source, filename in [(FEATURES / "_run.py", "run.py"),
+                             (FEATURES / (group + ".py"), "subject.py")]:
+        shutil.copyfile(source, directory / filename)
+    support = FEATURES / (group.removesuffix("_xml") + "_support.py")
+    if support.exists():
+        shutil.copyfile(support, directory / support.name)
+    if group == "primitives":
+        for name in ("primitive_ops.py", "primitive_receiver.py"):
+            shutil.copyfile(HERE.parent / "handler" / name, directory / name)
+    return directory / "run.py"
+
+
+def parse_output(text, names, size):
+    expected = {(name, scale * size) for name in names for scale in SCALES}
+    rows = {}
+    for line in text.splitlines():
+        name, count, answer, elapsed = line.split()
+        key = name, int(count)
+        if key not in expected or key in rows or int(elapsed) <= 0:
+            raise ValueError(f"invalid measurement: {line}")
+        rows[key] = int(answer), int(elapsed)
+    if rows.keys() != expected:
+        raise ValueError(f"missing measurements: {sorted(expected - rows.keys())}")
+    return rows
+
+
+def summarize(samples, batches):
+    """Never give a timing to an operation whose answer differs."""
+    reference = samples[0]["cpython"]
+    results = []
+    for (name, count), (answer, _) in reference.items():
+        key = name, count
+        for sample in samples:
+            for engine, values in sample.items():
+                if values[key][0] != answer:
+                    raise ValueError(f"{name}({count}) {engine} returned {values[key][0]}, expected {answer}")
+        times = {engine: [row[engine][key][1] for row in samples[1:]]
+                 for engine in samples[0]}
+        ns = {engine: statistics.median(values) / (count * batches)
+              for engine, values in times.items()}
+        results.append(dict(feature=name, count=count, checksum=answer, samples_ns=times,
+                            ns_per_iteration=ns, relative_time={engine: value / ns["cpython"]
+                            for engine, value in ns.items() if engine != "cpython"}))
+    return results
+
+
+def invoke(command, env, directory, timeout):
+    start = time.perf_counter_ns()
+    run = _run_process(command, env=env, cwd=directory, timeout=timeout)
+    wall = time.perf_counter_ns() - start
+    if run.returncode or run.stderr:
+        raise RuntimeError(f"{command[0]} exited {run.returncode}: {run.stderr[-1500:]}")
+    return run.stdout, wall
+
+
+def compare(group, names, out, root, archive, drivers, *, size, batches, repeats, timeout):
+    out.mkdir()
+    program = prepare(group, out / "src")
+    paths = [*program.parent.glob("*.py"), archive, Path(sys.executable), Path(__file__)]
+    commands = {"cpython": [sys.executable, "-B", "-E", "-s", "-S", str(program)]}
+    build = {}
+    for label, driver in drivers.items():
+        paths.append(Path(driver[0]))
+    inputs = {str(p): sha256_path(p) for p in paths}
+    for label, driver in drivers.items():
+        env = user.environment(out / label, root, archive, host=label == "pcc0")
+        env.update(PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
+                   PCC_RUNTIME_LINK_CACHE_DIR="off", PCC_HOST_PYTHON="/nonexistent",
+                   PCC_HOST_PCC="/nonexistent")
+        image = out / label / "program"
+        command = [*driver, "--backend=self", "--no-cache", str(program), "-o", str(image)]
+        _, elapsed = invoke(command, env, out, timeout)
+        build[label] = dict(command=command, elapsed_ns=elapsed, libraries=check_native_linkage(image))
+        inputs[str(image)] = sha256_path(image)
+        commands[label] = [str(image)]
+    order = list(commands)
+    samples, launches = [], []
+    env = user._program_environment(out)
+    for _ in range(repeats + 1):
+        row, launch = {}, {}
+        for engine in order:
+            cmd = [*commands[engine], str(size), str(batches)]
+            stdout, launch[engine] = invoke(cmd, env, out, timeout)
+            row[engine] = parse_output(stdout, names, size)
+        samples.append(row)
+        launches.append(launch)
+        order = order[1:] + order[:1]
+    if any(sha256_path(Path(p)) != digest for p, digest in inputs.items()):
+        raise ValueError("feature benchmark input changed during execution")
+    return dict(inputs=inputs, compile=build, launches_ns=launches, commands=commands,
+                results=summarize(samples, batches))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--inventory", action="store_true")
+    parser.add_argument("--pcc1", type=Path)
+    parser.add_argument("--source-root", type=Path)
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--group", action="append", choices=groups())
+    parser.add_argument("--driver", choices=("both", "pcc0", "pcc1"), default="both")
+    parser.add_argument("--size", type=int, default=64)
+    parser.add_argument("--batches", type=int, default=4)
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--timeout", type=int, default=420)
+    args = parser.parse_args(argv)
+    if args.inventory:
+        print(json.dumps(inventory(), indent=2))
+        return
+    if not (args.source_root and args.archive and args.out):
+        parser.error("supply --source-root, --archive and a fresh --out")
+    if min(args.size, args.batches, args.repeats, args.timeout) < 1 or args.size % 16:
+        parser.error("use positive limits and a multiple of 16 for --size")
+    drivers = {}
+    if args.driver != "pcc1":
+        drivers["pcc0"] = [sys.executable, "-B", "-m", "pcc"]
+    if args.driver != "pcc0":
+        if not args.pcc1:
+            parser.error("supply the native --pcc1 image")
+        check_native_linkage(args.pcc1.resolve(strict=True))
+        drivers["pcc1"] = [str(args.pcc1.resolve(strict=True))]
+    root = args.source_root.resolve(strict=True)
+    archive = args.archive.resolve(strict=True)
+    options = dict(size=args.size, batches=args.batches, repeats=args.repeats, timeout=args.timeout)
+    out = args.out.resolve()
+    out.mkdir(parents=True)
+    selected = groups()
+    report = dict(schema="pcc.python-feature-costs.v1", python=sys.version, platform=sys.platform,
+                  source_root=str(root), groups={}, settings=options)
+    manifest = out / "report.json"
+    for name in args.group or selected:
+        print("Checking", name, flush=True)
+        try:
+            result = compare(name, selected[name], out / name, root, archive, drivers, **options)
+        except Exception as exc:
+            report["failure"] = dict(group=name, error=str(exc))
+            manifest.write_text(json.dumps(report, indent=2) + "\n")
+            raise
+        report["groups"][name] = result
+        manifest.write_text(json.dumps(report, indent=2) + "\n")
+        for item in result["results"]:
+            if item["count"] == args.size * SCALES[-1]:
+                ratios = " ".join(f"{k}={v:.2f}x" for k, v in item["relative_time"].items())
+                print(item["feature"], ratios, flush=True)
+
+
+if __name__ == "__main__":
+    main()

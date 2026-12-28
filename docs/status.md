@@ -5,10 +5,10 @@
 Choose an acceptance target here. Track assignment, blocker and next step in its issue.
 Update this page when priorities change and keep it within 200 lines. All hosts follow the [round procedure](../AGENTS.md#continuing-on-推进).
 
-**P0 is replacing CPython.** Prioritize [ordinary Python performance](https://github.com/allstoalls/pcc/issues/237)
+**P0 is replacing CPython.** Prioritize [ordinary Python performance by feature](https://github.com/allstoalls/pcc/issues/334)
 and [Stage2 performance](https://github.com/allstoalls/pcc/issues/200) alongside both compilers building and running NumPy (item 5).
 Installed `python3`, packages and services must work without host Python or libpython.
-Keep all frontends in Stage1 to exercise PCC's Python implementation. Measure the cost on Python programs.
+Keep every frontend in Stage1. Use [per-feature comparisons](../benchmarks/python/README.md), fix incorrect results first and measure changes with paired controls.
 For architecture work use the [outcome order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
 The CI owner reduces the failing baseline at its producer. Numbered targets retain
 their identities for requests such as “推进 3” or “推进 Go”.

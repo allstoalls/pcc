@@ -1,0 +1,68 @@
+"""Functional checks of the CPython side and the timing report. No benchmark runs."""
+import json
+import subprocess
+import sys
+
+import pytest
+
+from benchmarks.python import feature_costs as costs
+
+
+@pytest.mark.parametrize("group", ["iteration", "operations", "primitives"])
+def test_individual_cost_cases_have_checked_answers(tmp_path, group):
+    script = costs.prepare(group, tmp_path / "src")
+    names = costs.groups()[group]
+    # The fixed answers and scaled result checks are exercised on CPython.
+    # Replace the clock so this is only a correctness test.
+    driver = """
+import itertools, runpy, sys, time
+sys.path.insert(0, sys.argv.pop(1))
+sys.argv.pop(0)
+time.perf_counter_ns = itertools.count(1).__next__
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-S", "-c", driver, str(script.parent), str(script), "64", "2"],
+        capture_output=True, text=True, timeout=20,
+    )
+    assert (result.returncode, result.stderr) == (0, "")
+    rows = costs.parse_output(result.stdout, names, 64)
+    assert all(elapsed == 1 for _, elapsed in rows.values())
+    for name in names:
+        assert rows[name, 64][0] != rows[name, 1024][0] or name in {
+            "core.primitive.dict_set",
+        }
+
+
+def test_feature_coverage_distinguishes_runtime_from_other_boundaries():
+    inventory = costs.inventory()
+    assert inventory["python.str.upper"]["group"] == "operations"
+    assert inventory["python.lexical.template-strings"]["route"] == "diagnostic"
+    assert inventory["python.capi-buffer-slots"]["route"] == "extension"
+    assert inventory["python.asyncio.tls-servers"]["route"] == "integration"
+    assert inventory["core.iter.reversed"]["status"] == "supplemental"
+    ids = {r["id"] for r in json.loads((costs.ROOT / "specs/features/python.json").read_bytes())["features"]}
+    assert ids == {key for key in inventory if key.startswith("python.")}
+
+
+def test_mismatch_in_any_run_prevents_a_timing_result():
+    key = ("python.str.upper", 64)
+    samples = [
+        {"cpython": {key: (832, 2000)}, "pcc0": {key: (832, 3200)}},
+        {"pcc0": {key: (832, 1280)}, "cpython": {key: (832, 2560)}},
+        {"cpython": {key: (832, 5120)}, "pcc0": {key: (832, 2560)}},
+    ]
+    row, = costs.summarize(samples, 2)
+    assert row["ns_per_iteration"] == {"cpython": 30, "pcc0": 15}
+    assert row["relative_time"] == {"pcc0": 0.5}
+    samples[-1]["pcc0"][key] = 830, 1280
+    with pytest.raises(ValueError, match="returned 830, expected 832"):
+        costs.summarize(samples, 2)
+
+
+def test_every_size_must_have_one_valid_observation():
+    good = "op 64 3 4\nop 256 5 7\nop 1024 8 11\n"
+    assert len(costs.parse_output(good, ["op"], 64)) == 3
+    for text in (good + good, good.replace("op 64 3 4\n", ""), good.replace("8 11", "8 0")):
+        with pytest.raises(ValueError):
+            costs.parse_output(text, ["op"], 64)
