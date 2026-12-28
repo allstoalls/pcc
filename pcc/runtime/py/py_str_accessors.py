@@ -82,6 +82,7 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
+    untag_int,
     wrapping_mul_i64,
 )
 
@@ -3342,6 +3343,14 @@ def _ascii_char_str(c: int):
     return ptr_add(pcc_ascii_image_char(c), 0)
 
 
+def _str_item(s, idx: int):
+    real: int = _normalise_index(idx, _str_cp_len(s))
+    if real < 0:
+        py_raise_owned(py_exc_new(5, cstr("string index out of range")))  # PY_EXC_INDEXERROR
+        return null()
+    return py_str_char_at_byte(s, _utf8_byte_offset_for_codepoint(s, real))
+
+
 @c_abi_export("py_str_index")
 def py_str_index(s, idx_obj):
     if ptr_is_null(s) != 0:
@@ -3350,19 +3359,22 @@ def py_str_index(s, idx_obj):
         # A str annotation admits a subclass instance: its class's
         # __getitem__ answers, and str's own reads the value it holds.
         return py_obj_getitem(s, idx_obj)
-    idx: int = 0
     if is_tagged_int(idx_obj) != 0:
-        idx = py_int_value_i64(idx_obj)
-    else:
-        idx = py_sequence_index_i64(idx_obj, cstr("string indices must be integers, not '"), cstr("'"))
-        if py_err_occurred() != 0:
-            return null()
-    cp_len: int = _str_cp_len(s)
-    real: int = _normalise_index(idx, cp_len)
-    if real < 0:
-        py_raise_owned(py_exc_new(5, cstr("string index out of range")))  # PY_EXC_INDEXERROR
+        idx: int = untag_int(idx_obj)
+        size: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+        if load_i64(s, PYSTROBJECT_CP_LEN_OFFSET) == size:
+            # As many characters as bytes: each is an ASCII character, which
+            # is an object already. pcc/proof/str_item.py.
+            place: int = _normalise_index(idx, size)
+            if place >= 0:
+                item = pcc_ascii_image_char(load_i8(s, PYSTROBJECT_DATA_OFFSET + place) & 0xFF)
+                if ptr_is_null(item) == 0:
+                    return item
+        return _str_item(s, idx)
+    asked: int = py_sequence_index_i64(idx_obj, cstr("string indices must be integers, not '"), cstr("'"))
+    if py_err_occurred() != 0:
         return null()
-    return py_str_char_at_byte(s, _utf8_byte_offset_for_codepoint(s, real))
+    return _str_item(s, asked)
 
 
 @c_abi_export("py_str_char_at_byte")
