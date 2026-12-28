@@ -13,6 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from pcc.runtime.py.py_abi_constants import PY_TYPE_COROUTINE, PY_TYPE_GEN
+from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+
 
 ROOT = Path(__file__).resolve().parents[2]
 LOWERING = ROOT / "pcc/frontends/python/codegen/method_call_expression_lowering.py"
@@ -265,6 +268,10 @@ def original_exception():
         raise AssertionError("StopIteration lost")
 def dynamic_send(receiver):
     return receiver.send(None)
+def keyword_send(receiver):
+    return receiver.send(value=None)
+def unpacked_send(receiver, values):
+    return receiver.send(*values)
 def dynamic_throw(receiver, error):
     return receiver.throw(error)
 def dynamic_close(receiver):
@@ -541,6 +548,108 @@ def test_generator_method_owned_result_ir(tmp_path, monkeypatch, target):
             for mutation in ("wrong-tuple-source", "raw-tuple-source", "truncated-tuple-vector"):
                 with pytest.raises(AssertionError):
                     _assert_generator_function_slots(module, function, symbol, mode, mutation)
-    for name, symbol in (("dynamic_send", "py_gen_send"), ("dynamic_throw", "py_gen_throw"),
+    send = _function(text, "dynamic_send")
+    for tag in (PY_TYPE_GEN, PY_TYPE_COROUTINE):
+        assert re.search(r"icmp eq i32 %send\.receiver\.type\.tag\S+, " + str(tag) + r"\n", send)
+    assert "@py_obj_load_method(" in send and "@py_obj_call_vector_borrowed_roots(" in send
+    assert re.search(r"(%\S+) = call [^\n]*@py_gen_send\([^\n]*\)\n  store ptr \1,", send)
+    for name, symbol in (("keyword_send", "py_gen_send"), ("unpacked_send", "py_gen_send"),
+                         ("dynamic_throw", "py_gen_throw"),
                          ("dynamic_close", "py_gen_close")):
         assert not re.search(r"\bcall\b[^\n]*@" + symbol + r"\(", _function(text, name))
+
+
+SEND_PROGRAM = '''import gc
+
+events = []
+token = []
+
+def argument():
+    events.append("argument")
+    gc.collect()
+    return token
+
+def send(receiver):
+    return receiver.send(argument())
+
+def replace(receiver):
+    return receiver.send((receiver := token))
+
+def echo():
+    value = yield None
+    gc.collect()
+    yield value
+
+class Custom:
+    @property
+    def send(self):
+        events.append("lookup")
+        return self.reply
+
+    def reply(self, value):
+        events.append("reply")
+        return value
+
+class Override(Custom):
+    def send(self, value):
+        events.append("override")
+        return value
+
+async def completed():
+    return token
+
+def start(receiver):
+    return receiver.send(None)
+
+stream = echo()
+next(stream)
+assert send(stream) is token
+stream.close()
+assert send(Custom()) is token
+assert send(Override()) is token
+try:
+    send(3)
+except AttributeError:
+    pass
+else:
+    raise AssertionError("missing send")
+assert events == ["argument", "lookup", "argument", "reply", "argument", "override"]
+stream = echo()
+next(stream)
+assert replace(stream) is token
+stream.close()
+try:
+    start(completed())
+except StopIteration as error:
+    assert error.value is token
+else:
+    raise AssertionError("lost coroutine result")
+print("GENERATOR_SEND_OK")
+'''
+
+
+def test_guarded_send_reference_and_single_argument_evaluation(capsys):
+    from tests.python.test_shared_call_binding import _emit, _function as body
+
+    exec(SEND_PROGRAM, {})
+    assert capsys.readouterr() == ("GENERATOR_SEND_OK\n", "")
+    text = _emit(SEND_PROGRAM)
+    send = body(text, "user_binding_send")
+    assert len(re.findall(r"call [^\n]*@user_binding_argument\(", send)) == 1
+    replacement = body(text, "user_binding_replace")
+    captured = re.search(r"@pcc_gc_root_copy_local\(ptr (%method\.send\.receiver\.operand\S+),", replacement)
+    assert captured
+    direct = replacement.split("\nsend.direct.", 1)[1].split("@py_gen_send(", 1)[0]
+    assert "load ptr, ptr " + captured[1] in direct
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_guarded_send_native(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    assert_owned_program(
+        SEND_PROGRAM, "GENERATOR_SEND_OK\n", tmp_path, python_program_compiler,
+        request.node.callspec.params["python_program_compiler"], explicit_owned_runtime,
+        capfd, provenance_probe="2",
+    )

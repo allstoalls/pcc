@@ -2331,6 +2331,7 @@ class CallObjectLoweringMixin:
 
     def _emit_vector_loaded_method_call(
         self, operands, roots, target, label, method, receiver, has_self, output, span,
+        guarded_send=False,
     ):
         """Call the loaded method with the slots of its operands, in order.
 
@@ -2344,6 +2345,24 @@ class CallObjectLoweringMixin:
                 item = self._emit_slot_call_operand(argument, label + ".args.item")
                 roots.append(item)
                 items.append(item)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        done = None
+        if guarded_send:
+            # Only exact generators and coroutines skipped the checked
+            # lookup. Both branches read the same captured receiver and
+            # argument, and publish into the same empty result root.
+            direct = self.current_function.append_basic_block(self._fresh("send.direct"))
+            generic = self.current_function.append_basic_block(self._fresh("send.method"))
+            done = self.current_function.append_basic_block(self._fresh("send.done"))
+            empty = self.builder.icmp_unsigned("==", self.builder.load(method), ir.Constant(_CSTR, None))
+            self.builder.cbranch(empty, direct, generic)
+            self.builder.position_at_end(direct)
+            self._slot_call_runtime_call(
+                "py_gen_send", (receiver, items[0]), result_slot=output, span=span,
+            )
+            self.builder.branch(done)
+            self.builder.position_at_end(generic)
         # A call without operands has no source array.
         kind = "borrowed" if items else "owned"
         source_array = self._source_slot_array(items, label + "." + kind + ".sources")
@@ -2351,8 +2370,6 @@ class CallObjectLoweringMixin:
             self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
             self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
         )
-        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-        self._cpy_operand_cleanup_block = self._try_err_block
         arguments = [self._as_gc_ptr(method), receiver_source, source_array,
                      ir.Constant(_I64, len(items)), self._as_gc_ptr(output)]
         entry = "py_obj_call_loaded_method_owned_roots"
@@ -2365,6 +2382,9 @@ class CallObjectLoweringMixin:
         self._slot_call_note_published(output)
         self._slot_call_check_status(status, kind + " method call", span)
         self._emit_post_call_err_check(span)
+        if done is not None:
+            self.builder.branch(done)
+            self.builder.position_at_end(done)
 
     def _emit_slot_generic_method_call(
         self, receiver, attr_name, attr_span, positional, keywords, output, roots, target, label, span,

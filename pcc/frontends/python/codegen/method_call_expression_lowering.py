@@ -48,7 +48,12 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     borrowed_receiver_slot,
 )
-from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_STR
+from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_COROUTINE,
+    PY_TYPE_GEN,
+    PY_TYPE_STR,
+)
+from pcc.frontends.python.codegen.param_contract_lowering import continue_if_exact_type
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_SENTINELS
 from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
@@ -745,6 +750,24 @@ class MethodCallExpressionLoweringMixin:
             loaded_self = self._alloca_in_entry(
                 _CSTR, self._fresh(label + ".self"), init_null=True
             )
+            vector = self._can_vector_loaded_method_call(expr.args, receiver)
+            send_args = None
+            if (vector and attr.name == "send" and len(expr.args) == 1
+                    and isinstance(attr.obj.ty, DynType)
+                    and not self._expr_looks_cpython(attr.obj)
+                    and not self._expr_returns_unsafe_raw_pointer(attr.obj)):
+                # Both native types have an immutable send descriptor. Leave
+                # the method root empty for them. Every other receiver must
+                # finish LOAD_METHOD before evaluating the argument.
+                lookup = self.current_function.append_basic_block(self._fresh("send.lookup"))
+                send_args = self.current_function.append_basic_block(self._fresh("send.argument"))
+                continue_if_exact_type(
+                    self, self.builder.load(receiver), (PY_TYPE_GEN, PY_TYPE_COROUTINE),
+                    lookup, "send.receiver",
+                )
+                self.builder.store(ir.Constant(_CSTR, None), loaded_self)
+                self.builder.branch(send_args)
+                self.builder.position_at_end(lookup)
             self._slot_call_runtime_call(
                 "py_obj_load_method", (receiver,), result_slot=method,
                 suffix_args=(self._attr_name_ptr(self._slot_attribute_runtime_name(attr)), loaded_self),
@@ -754,6 +777,9 @@ class MethodCallExpressionLoweringMixin:
                 self.builder.load(method, name=self._fresh(label + ".checked.method")),
                 attr.name, attr.span,
             )
+            if send_args is not None:
+                self.builder.branch(send_args)
+                self.builder.position_at_end(send_args)
             has_self = self.builder.zext(
                 self.builder.icmp_unsigned(
                     "!=",
@@ -764,9 +790,10 @@ class MethodCallExpressionLoweringMixin:
                 _I64,
                 name=self._fresh(label + ".self.flag"),
             )
-            if self._can_vector_loaded_method_call(expr.args, receiver):
+            if vector:
                 self._emit_vector_loaded_method_call(
                     expr.args, roots, target, label, method, receiver, has_self, output, expr.span,
+                    guarded_send=send_args is not None,
                 )
             else:
                 args = self._emit_slot_call_args_tuple(expr.args, label + ".args")
