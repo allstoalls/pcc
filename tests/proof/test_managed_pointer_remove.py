@@ -1,0 +1,138 @@
+"""Source-bound backshift controls, including transient physical duplicates."""
+from collections import Counter
+from pathlib import Path
+import random
+import subprocess
+import sys
+
+import pytest
+
+from pcc.proof import extract_managed_pointer_remove as extract
+from pcc.proof import managed_pointer_remove_source as model
+from pcc.proof.session import CheckError, Session
+from tests.proof.test_managed_pointer_insert import Table
+from tests.python.runtime_body_model import load_functions
+
+PROOF=Path(extract.__file__).parent
+
+
+def test_projection():
+    assert extract.translate()==(PROOF/"managed_pointer_remove_source.py").read_text()
+
+
+@pytest.mark.parametrize("old,new",[
+    ("probe = (probe + 1) & mask","probe = (probe + 2) & mask"),
+    ("if ((probe - home) & mask) >= ((probe - hole) & mask):","if ((probe - home) & mask) > ((probe - hole) & mask):"),
+    ("store_ptr(slots, hole * 8, key)\n                hole = probe","store_ptr(slots, probe * 8, key)\n                hole = probe"),
+    ("store_ptr(slots, hole * 8, null())","store_ptr(slots, probe * 8, null())"),
+    ('store_i64(global_addr("pcc_py_gc_managed_pointer_count"), 0, count - 1)','store_i64(global_addr("pcc_py_gc_managed_pointer_count"), 0, count - 2)'),
+])
+def test_source_mutation(tmp_path,old,new):
+    text=extract.INDEX.read_text()
+    assert old in text
+    path=tmp_path/"index.py"
+    path.write_text(text.replace(old,new))
+    with pytest.raises(ValueError):
+        extract.translate(path)
+
+
+def test_independent_certificate(tmp_path):
+    cert=tmp_path/"remove.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_remove.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_false_claim_rejected():
+    source=(PROOF/"managed_pointer_remove.py").read_text()
+    old="multiplicity(lambda q:logical_word(read,hole,q),target,n)]:"
+    assert old in source
+    with pytest.raises(CheckError):
+        Session()._check_source("<false backshift count>","pcc.proof.managed_pointer_remove",
+                                source.replace(old,"multiplicity(read,target,n)]:",1))
+
+
+class RemoveTable(Table):
+    def __init__(self,cap):
+        super().__init__()
+        assert self.env["_managed_pointer_rehash"](cap)==0
+        load_functions(extract.INDEX,{"pcc_gc_managed_pointer_index_remove"},self.env)
+
+    def store(self,p,off,key):
+        assert off%8==0 and 0<=off//8<len(self.tables[p])
+        if hasattr(self,"hole"):
+            where=off//8
+            assert where==self.hole
+            if key:
+                probe=self.tables[p].index(key)
+                assert probe!=where
+                assert model.move_selected(self.cap,self.env["pcc_gc_index_py_hash_ptr"](key)&(self.cap-1),where,probe,key)
+                expected=[model.moved_word(lambda i:self.tables[p][i],where,probe,i) for i in range(self.cap)]
+                self.tables[p][where]=key
+                self.hole=probe
+                self.moves+=1
+                self.trace.append(probe)
+                observed=[model.logical_word(lambda i:self.tables[p][i],self.hole,i) for i in range(self.cap)]
+                assert observed==expected
+                assert Counter(x for x in observed if x)==self.residents
+            else:
+                self.tables[p][where]=0
+                assert Counter(x for x in self.tables[p] if x)==self.residents
+        else:
+            assert self.tables[p][off//8]==0
+            self.tables[p][off//8]=key
+        self.events.append(("write",p,off//8,key))
+
+    def remove(self,key):
+        self.events.clear()
+        hit=self.probe(key)
+        if key==0 or key&1 or not hasattr(hit,"index") or self.tables[self.slots][hit.index]!=key:
+            assert self.env["pcc_gc_managed_pointer_index_remove"](key)==0
+            assert self.events==[]
+            return 0
+        before=self.tables[self.slots][:]
+        old=Counter(x for x in before if x)
+        self.residents=old-Counter([key])
+        self.hole=hit.index
+        self.moves=0
+        self.trace=[]
+        assert self.env["pcc_gc_managed_pointer_index_remove"](key)==1
+        assert self.events[-1]==("count",sum(self.residents.values()))
+        assert Counter(x for x in self.tables[self.slots] if x)==self.residents
+        assert all(self.tables[self.slots][self.probe(x).index]==x for x in self.residents)
+        assert model.valid_moves(hit.index,self.trace,self.cap)
+        assert model.live_moves(lambda i:before[i],hit.index,self.trace)
+        assert [model.final_words(lambda i:before[i],hit.index,self.trace,i) for i in range(self.cap)]==self.tables[self.slots]
+        assert model.final_count(sum(old.values()))==self.count
+        del self.hole
+        return self.moves
+
+
+@pytest.mark.parametrize("cap",[8,16,32,64])
+def test_actual_backshift_wrap_and_multiset(cap):
+    rng=random.Random(cap)
+    moves=0
+    for _ in range(30):
+        t=RemoveTable(cap)
+        keys=rng.sample(range(8,8192,8),cap//2)
+        for key in keys:
+            assert t.run(key)==1
+        for key in keys:
+            moves+=t.remove(key)
+            assert t.remove(key)==0
+        assert t.count==0 and not any(t.tables[t.slots])
+    assert moves>0
+
+
+def test_actual_wrapped_cluster_moves_all_residents_and_misses_do_not_write():
+    t=RemoveTable(8)
+    keys=[k for k in range(8,8192,8) if t.env["pcc_gc_index_py_hash_ptr"](k)&7==7][:4]
+    assert len(keys)==4
+    for key in keys:
+        assert t.run(key)==1
+    assert [t.probe(k).index for k in keys]==[7,0,1,2]
+    assert t.remove(keys[0])==3 and t.trace==[0,1,2]
+    assert [t.probe(k).index for k in keys[1:]]==[7,0,1]
+    for key in (keys[0],0,3):
+        assert t.remove(key)==0 and t.events==[]

@@ -341,3 +341,115 @@ def test_actual_managed_pointer_insert_and_duplicate_after_growth(tmp_path,pcc_r
     assert fields[:2]==[b"managed",b"insert"] and len(fields)==4
     assert int(fields[2])>=8 and int(fields[3])>=3
     print(result.decode().strip())
+
+
+REMOVE_PROGRAM = r"""
+#include "py_runtime.h"
+#include <stdint.h>
+#include <stdio.h>
+
+extern int64_t pcc_py_gc_managed_pointer_cap;
+extern int64_t pcc_py_gc_managed_pointer_count;
+extern PyObject **pcc_py_gc_managed_pointer_slots;
+extern int64_t pcc_gc_managed_pointer_index_remove(void *);
+extern int64_t pcc_gc_managed_pointer_index_insert(void *);
+extern int64_t pcc_gc_managed_pointer_find_slot(void *, int64_t, void *);
+extern int64_t pcc_gc_index_py_hash_ptr(void *);
+#define ROOTS 256
+#define MAX_CAP 131072
+static PyObject *prior[MAX_CAP];
+
+int main(void) {
+    py_gc_init();
+    py_gc_disable();
+    int32_t map=ROOTS;
+    PyObject *roots[ROOTS]={NULL};
+    pcc_gc_frame_enter(&map,roots);
+    for(int i=0;i<ROOTS;i++){
+        pcc_gc_store_root_take(&roots[i],py_tuple_new(4096));
+        if(!roots[i] || py_err_occurred()) return 10;
+    }
+    if(pcc_stop_the_world()!=0) return 11;
+    pcc_py_gc_minor_graph_lock();
+    int64_t cap=pcc_py_gc_managed_pointer_cap;
+    int64_t count=pcc_py_gc_managed_pointer_count;
+    PyObject **table=pcc_py_gc_managed_pointer_slots;
+    if(cap<8 || cap>MAX_CAP || count>cap/2) return 12;
+    int64_t mask=cap-1;
+    int64_t target=-1;
+    int64_t hole=-1;
+    PyObject *moved=NULL;
+    for(int i=0;i<ROOTS;i++){
+        int64_t where=pcc_gc_managed_pointer_find_slot(table,cap,roots[i]);
+        if(where<0 || where>=cap || table[where]!=roots[i]) return 13;
+        int64_t next=(where+1)&mask;
+        PyObject *key=table[next];
+        if(key && ((next-(pcc_gc_index_py_hash_ptr(key)&mask))&mask)>=1) {
+            target=i;hole=where;moved=key;break;
+        }
+    }
+    PyObject *removed=NULL;
+    if(target>=0) removed=roots[target];
+    /* Large allocator runs can give the rooted tuples distinct homes.
+     * Fall back to an existing registered collision in the same locked
+     * snapshot; no dereference or lifetime mutation is needed. */
+    if(!removed) {
+        for(int64_t j=0;j<cap;j++) {
+            int64_t next=(j+1)&mask;
+            PyObject *key=table[next];
+            if(table[j] && key && ((next-(pcc_gc_index_py_hash_ptr(key)&mask))&mask)>=1) {
+                removed=table[j];hole=j;moved=key;break;
+            }
+        }
+    }
+    if(!removed || !moved) return 14;
+    int64_t live=0;
+    for(int64_t j=0;j<cap;j++) {
+        prior[j]=table[j];
+        if(prior[j]){
+            if(pcc_gc_managed_pointer_find_slot(table,cap,prior[j])!=j) return 15;
+            live++;
+        }
+    }
+    if(live!=count) return 16;
+    if(pcc_gc_managed_pointer_index_remove(removed)!=1 || pcc_py_gc_managed_pointer_count!=count-1 ||
+       pcc_py_gc_managed_pointer_slots!=table || table[hole]!=moved) return 17;
+    if(pcc_gc_managed_pointer_find_slot(table,cap,removed)>=0 ||
+       pcc_gc_managed_pointer_index_remove(removed)!=0 ||
+       pcc_gc_managed_pointer_index_remove(NULL)!=0 ||
+       pcc_gc_managed_pointer_index_remove((void *)(uintptr_t)3)!=0 ||
+       pcc_py_gc_managed_pointer_count!=count-1) return 18;
+    live=0;
+    for(int64_t j=0;j<cap;j++) {
+        if(table[j]){
+            if(table[j]==removed || pcc_gc_managed_pointer_find_slot(table,cap,table[j])!=j) return 19;
+            live++;
+        }
+        if(prior[j] && prior[j]!=removed){
+            int64_t found=pcc_gc_managed_pointer_find_slot(table,cap,prior[j]);
+            if(found<0 || found>=cap || table[found]!=prior[j]) return 20;
+        }
+    }
+    if(live!=count-1) return 21;
+    /* Restore the registration before releasing the owning lock/epoch. */
+    if(pcc_gc_managed_pointer_index_insert(removed)!=1 || pcc_py_gc_managed_pointer_count!=count ||
+       pcc_gc_managed_pointer_find_slot(table,cap,removed)<0) return 22;
+    for(int64_t j=0;j<cap;j++) prior[j]=NULL;
+    pcc_py_gc_minor_graph_unlock();
+    if(pcc_resume_world()!=0) return 23;
+    for(int i=0;i<ROOTS;i++) pcc_gc_store_root(&roots[i],NULL);
+    pcc_gc_frame_leave(roots);
+    printf("managed backshift %lld %lld\n",(long long)count,(long long)hole);
+    return 42;
+}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
+def test_actual_managed_pointer_remove_moves_live_key_and_preserves_every_other_identity(tmp_path,pcc_runtime_archive):
+    result=run_witness(tmp_path,"managed-backshift",REMOVE_PROGRAM,pcc_runtime_archive)
+    fields=result.split()
+    assert fields[:2]==[b"managed",b"backshift"] and len(fields)==4
+    assert int(fields[2])>=256 and int(fields[3])>=0
+    print(result.decode().strip())
