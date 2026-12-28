@@ -371,6 +371,9 @@ def _read(block, expr):
         if expr.ident in block.class_names:
             return block.read(expr)
         return expr
+    if isinstance(expr, Call) and expr.builtin_callee:
+        # A synthetic builtin is not read from the class namespace.
+        return replace(expr, args=_read_value(block, expr.args), kwargs=_read_value(block, expr.kwargs))
     if isinstance(expr, Lambda):
         params = []
         for param in expr.params:

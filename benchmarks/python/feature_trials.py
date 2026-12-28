@@ -52,7 +52,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         check_controls(compilers)
         for compiler in compilers.values():
             costs.check_native_linkage(compiler)
-    paths = [*program.parent.glob("*.py"), Path(sys.executable), Path(__file__),
+    paths = [*program.parent.rglob("*.py"), Path(sys.executable), Path(__file__),
              Path(costs.__file__), *archives.values(), *compilers.values()]
     for root in roots.values():
         paths.append(root / "revision")

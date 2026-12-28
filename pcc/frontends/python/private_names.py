@@ -8,8 +8,8 @@ every identifier the compiler sees in the class and in the functions defined
 in it: names read and bound, attribute names, parameters, ``def`` and
 ``class`` bindings, ``global``/``nonlocal`` names, ``except ... as`` names,
 and the names in imports (an undotted module name, an imported member, an
-``as`` name). Keyword names in a call are not mangled, and a ``def`` or
-``class`` keeps its written ``__name__``.
+``as`` name, or the binding of a dotted import). Keyword names in a call
+are not mangled, and a ``def`` or ``class`` keeps its written ``__name__``.
 
 The lifter applies ``mangle_class_body`` to each class body before any other
 rewrite, so names that later passes generate are not mangled. A call the
@@ -27,10 +27,12 @@ from pcc.frontends.python.pipeline_ast_wire import (
 )
 from pcc.frontends.python.py_ast import (
     Arg,
+    Assign,
     Attr,
     Call,
     ClassDef,
     ClassType,
+    DynType,
     ExceptHandler,
     FuncDef,
     Global,
@@ -38,6 +40,8 @@ from pcc.frontends.python.py_ast import (
     ImportFrom,
     Name,
     Nonlocal,
+    StrLit,
+    StrType,
     ValueClassType,
 )
 
@@ -84,6 +88,12 @@ def _mangle_value(value, owner: str):
         items = []
         changed = False
         for item in value:
+            if isinstance(item, Import):
+                imports = _mangle_import(item, owner)
+                if len(imports) != 1 or imports[0] is not item:
+                    changed = True
+                items.extend(imports)
+                continue
             new_item = _mangle_value(item, owner)
             if new_item is not item:
                 changed = True
@@ -122,13 +132,6 @@ def _mangle_node(node, owner: str):
         names = []
         for name in node.names:
             names.append(mangle_private_name(owner, name))
-        if tuple(names) != tuple(node.names):
-            changes["names"] = tuple(names)
-        return _rebuilt(node, changes)
-    if isinstance(node, Import):
-        names = []
-        for module, alias in node.names:
-            names.append(_mangled_import(owner, module, alias))
         if tuple(names) != tuple(node.names):
             changes["names"] = tuple(names)
         return _rebuilt(node, changes)
@@ -188,22 +191,38 @@ def _rename_definition(changes, node, owner):
         changes["source_name"] = source_name(node)
 
 
-def _mangled_import(owner, module, alias):
-    if alias:
-        return (mangle_private_name(owner, module), mangle_private_name(owner, alias))
-    if "." not in module:
-        return (mangle_private_name(owner, module), alias)
-    head = module.split(".")[0]
-    if mangle_private_name(owner, head) != head:
-        # ``import __pkg.mod`` imports ``__pkg.mod`` and binds ``_C__pkg``,
-        # which an Import node cannot spell.
-        raise NotImplementedError(
-            "PCC-PY-PRIVATE-DOTTED-IMPORT-UNIMPLEMENTED: 'import " + module
-            + "' in class " + owner + " binds the mangled name '"
-            + mangle_private_name(owner, head) + "'; write 'import " + module
-            + " as name'"
-        )
-    return (module, alias)
+def _mangle_import(node, owner):
+    """Preserve the import order, including aliases in a compound statement.
+
+    With no from-list, __import__("__pkg.child") returns the package. A
+    normal `as` alias would bind the child. Only the package's local name is
+    private here, so keep the original import string and store the result
+    directly under that name. The callee is a builtin, never a local read.
+    """
+    result = []
+    names = []
+    for module, alias in node.names:
+        head = module.split(".", 1)[0]
+        binding = mangle_private_name(owner, head)
+        if not alias and "." in module and binding != head:
+            if names:
+                result.append(Import(node.span, tuple(names)))
+                names = []
+            span = node.span
+            dynamic = DynType(name="dyn")
+            package = Call(
+                span, dynamic, Name(span, dynamic, "__import__"),
+                (StrLit(span, StrType(name="str"), module),), builtin_callee=True,
+            )
+            result.append(Assign(span, (Name(span, dynamic, binding),), package))
+        else:
+            names.append((mangle_private_name(owner, module),
+                          mangle_private_name(owner, alias) if alias else alias))
+    if names:
+        if not result and tuple(names) == node.names:
+            return [node]
+        result.append(Import(node.span, tuple(names)))
+    return result
 
 
 def _rebuilt(node, changes):

@@ -926,21 +926,21 @@
       "scope": "An unambiguous import of typing or its TYPE_CHECKING flag can guard a module-level declaration. Such a name alone supplies no class layout to a function, a field or another module. Stable direct guards in top-level class bodies select their runtime suite before class statement lowering and signature export. A class-local binding or explicit metaclass prevents that selection. An else suite and independent runtime bindings keep their meaning. Qualified typing.List, Dict, Set, FrozenSet and Tuple hints use boxed values. Direct TypeVar, ParamSpec and TypeVarTuple declarations keep their runtime objects and supply no nominal field type to importers. The original annotation text remains available with postponed annotations. This scope covers direct positive guards and excludes dynamic mutations of the typing module.",
       "implementation": {
         "status": "supported",
+        "source_revision": "sha256:7477e1b17d5b6c5f153f1b418933c4d23f860aa144e0c519305fc451f8e7d048",
         "sources": [
           {
             "path": "pcc/frontends/python/class_body_statements.py",
-            "sha256": "82b710e22f7699277da5288c833a474849e008fd5abe32ee063ed6c1f8270f30"
+            "sha256": "2b70b0bc3e294e52aff3ea39161de750e97f812f7949c3bbde204356dfb85bbf"
           },
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "4927fe86765d1d77a04a19df485ff2102ef90a5f85077414423c9664cc651042"
+            "sha256": "0c130342e61c40b7dcedf521ccb6e4792e75a424404d2b2d2b50e013bd93c8ff"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "f5582592f6adc9a5c6e03cce5bf92bcd8058fdf7bb1296495103692abfe256fc"
+            "sha256": "df7bf26c5977ac0b9ed093e8eeeb1b64e0972fb96070dd8d0a646dd58656ad49"
           }
-        ],
-        "source_revision": "sha256:1e5452fee635af02ea56bebf7e91918a208612916318b6a7191ca575563333aa"
+        ]
       },
       "acceptance": [],
       "tests": [
@@ -3666,14 +3666,27 @@
         "statements.local-import"
       ],
       "scope": "A dotted import with a mangled leading segment must keep the original module path while binding the private class name.",
-      "status": "explicitly_unimplemented",
       "tests": [
-        "tests/python/test_contextual_diagnostic_lifetimes.py::test_context_real_frontend_failure_preserves_error_and_stops"
+        "tests/python/test_private_dotted_import.py::test_private_dotted_imports_preserve_order_and_wire_format",
+        "tests/python/test_private_dotted_import.py::test_private_dotted_imports_match_cpython"
       ],
-      "diagnostics": [
-        "PCC-PY-PRIVATE-DOTTED-IMPORT-UNIMPLEMENTED"
-      ],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1eb363390856b20795119f05f8f9ef21b93549febcf990ed78bc77dc74f04240",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_body_statements.py",
+            "sha256": "2b70b0bc3e294e52aff3ea39161de750e97f812f7949c3bbde204356dfb85bbf"
+          },
+          {
+            "path": "pcc/frontends/python/private_names.py",
+            "sha256": "a0e26d1ffed96b223c5d3d725c73a8b1b6a28090e64a2f7fd88067162625ee30"
+          }
+        ]
+      },
+      "acceptance": [],
+      "diagnostics": []
     },
     {
       "id": "python.functions.future-annotation-expressions",
@@ -3771,14 +3784,6 @@
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
           "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
-        }
-      },
-      {
-        "code": "PCC-PY-PRIVATE-DOTTED-IMPORT-UNIMPLEMENTED",
-        "feature_id": "python.imports.private-dotted",
-        "source": {
-          "path": "pcc/frontends/python/private_names.py",
-          "sha256": "2eece0c8f14471925bf756bc2ac4de7332beb3c77f12be07df34ec628c940b37"
         }
       },
       {

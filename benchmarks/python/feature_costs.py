@@ -145,6 +145,12 @@ def prepare(group, directory):
     for support in FEATURES.glob("*_support.py"):
         if support.stem in local:
             shutil.copyfile(support, directory / support.name)
+    for package in FEATURES.glob("*_support"):
+        if package.is_dir() and any(name and name.split(".", 1)[0] == package.name for name in local):
+            target = directory / package.name
+            target.mkdir()
+            for child in package.glob("*.py"):
+                shutil.copyfile(child, target / child.name)
     if group == "primitives":
         for name in ("primitive_ops.py", "primitive_receiver.py"):
             shutil.copyfile(HERE.parent / "handler" / name, directory / name)
@@ -223,7 +229,7 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
     else:
         program = prepare(group, out / "src")
         libraries = ()
-    paths = [*program.parent.glob("*.py"), *libraries, archive, Path(sys.executable), Path(__file__)]
+    paths = [*program.parent.rglob("*.py"), *libraries, archive, Path(sys.executable), Path(__file__)]
     commands = {"cpython": reference_command(group, program)}
     build = {}
     paths.extend(Path(driver[0]) for driver in drivers.values())
@@ -269,7 +275,7 @@ def measurement_inputs(root, archive, drivers):
     if not (root / "pcc/__main__.py").is_file():
         raise ValueError("missing compiler source")
     suite = [Path(__file__).resolve(), HERE.parent / "bench_pcc_user.py",
-             *FEATURES.glob("*.py"), HERE.parent / "handler/primitive_ops.py",
+             *FEATURES.rglob("*.py"), HERE.parent / "handler/primitive_ops.py",
              HERE.parent / "handler/primitive_receiver.py"]
     return dict(
         machine=platform.machine(), cpython=sha256_path(Path(sys.executable)),

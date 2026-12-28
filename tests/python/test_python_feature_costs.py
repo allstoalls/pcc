@@ -94,6 +94,9 @@ def test_feature_coverage_distinguishes_runtime_from_other_boundaries():
     inventory = costs.inventory()
     assert inventory["python.str.upper"]["group"] == "operations"
     assert inventory["python.lexical.template-strings"]["group"] == "declarations"
+    assert inventory["python.imports.private-dotted"] == {
+        "route": "runtime", "status": "supported", "group": "private_imports",
+    }
     assert inventory["python.classes.builtin-container-bases"]["route"] == "diagnostic"
     assert inventory["python.capi-buffer-slots"]["route"] == "extension"
     assert inventory["python.asyncio.tls-servers"]["route"] == "integration"
