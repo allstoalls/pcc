@@ -739,7 +739,7 @@
       "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ded0a808671fb73b2109b4b3fd578140c6cff467f893d2d4bf600b20f37e1899",
+        "source_revision": "sha256:8573b8fd6072dbe1ebec0241458db9c40babe879857f722b01539b7864399e4b",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -747,7 +747,7 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "dd4c3a0de5adcb5b03480adfda7540ecaf524851606443c243ea450d085b72c0"
+            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
           },
           {
             "path": "pcc/runtime/py/py_class_members.py",
@@ -755,11 +755,11 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "16e92e7cdfc14974c843debf15a5f6c5f86ab86e43a238aba9300e56146f0a5d"
+            "sha256": "4951192cd557d1927aa4cd91f8b6d097989e364ffb12aa756ba856ddbaca6c21"
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "d33b4560888cae81f21f57af121d89c21fcdad57d88c894f5b165f850e72c8c2"
+            "sha256": "c48844cbaa49a67475ae90f90e433f052dc9c6957113e4b8de83ceb49469b00b"
           }
         ]
       },
@@ -1833,67 +1833,78 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "554f31cb3f8953efa32f6fc772bc9635f0a59cc8752b00e28de8b127cf112b78"
+            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
           },
           {
             "path": "pcc/runtime/py/py_number_members.py",
-            "sha256": "402c9cd5a89563512bb34f9af78d3ebe16a28147c3396fa9e77dbf493504bd1b"
+            "sha256": "f52b4a88bdf521437d69c0bc97cff0f33e6c3845cdf12a06c0db14c7544a4668"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "63f95b9a3551af520312984cf6cf636f17a6690ce5dd466155b34c2c9440afd6"
+            "sha256": "4951192cd557d1927aa4cd91f8b6d097989e364ffb12aa756ba856ddbaca6c21"
           },
           {
             "path": "pcc/runtime/py/py_format_runtime.py",
-            "sha256": "94cdefd378c541a2585871f039a640ad27c8d171b1d5d671fd442ed0c0266054"
+            "sha256": "6d4b6970d6665b3fe525c00a3df586059d6b2c47ebf65a207c270e90dad442f8"
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "4f44b9646ffcb4c752f1e9f42781d177bd05a4773ea4cc56f9b69df1c679a52d"
+            "sha256": "5fa44b59e8c914411b6e8878ae358c1511f85616c5be51124bc8368a8afd8ff1"
           },
           {
             "path": "pcc/runtime/py/py_int_convert.py",
-            "sha256": "ef8dbd86aaea6847b6a63f3e2676be48203a705ef59b2c1a76c80306f0b6d8b0"
+            "sha256": "23086c0565eee29aba95deaa3c78b39504d8ef02a37bcef5994d84fb8d5dac6a"
           },
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
+            "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
           },
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
-            "sha256": "021a0957e62c2ec9d019d07c53632b21aa0521751284017d3db7caceeb61f3ec"
+            "sha256": "2f2c960f83f0095e8153a56500f362e532967443d001d42bf3551c1252c3013a"
           },
           {
             "path": "pcc/frontends/python/codegen/unary_call_lowering.py",
-            "sha256": "5beecdea9b0530640b200487b8a5b4410fdb29ecb888c388b5b9051f18e418c9"
+            "sha256": "08f56c68c5345bcb721c50ca0dc084c9e59b128f818b2498a13a43fafc411227"
           },
           {
             "path": "pcc/frontends/python/codegen/method_call_fallback_lowering.py",
-            "sha256": "2e0c09a79dbe1d0127d5929e4be4d88e9a75b89cde37cdc514ed3b34171ab88c"
+            "sha256": "f8936f0abf85ffa31eb176b46e0c3f02a4dec04390f16f9177a92ba79199b2dc"
           },
           {
             "path": "pcc/frontends/python/codegen/expr_helper_lowering.py",
-            "sha256": "071893e8c5549e6c5422abec459bae7af59ec047ac1b60c9c3a9813e783b707d"
+            "sha256": "8b42d1c17ce3facf87f6485f83765f886f5bb83d6b928ac04e586cbb54065840"
           },
           {
             "path": "pcc/frontends/python/codegen/call_expression_lowering.py",
-            "sha256": "49e6d9087013882a9d6972d24949483f9b6a85f4b8b0937515e2ed6eb7b75410"
+            "sha256": "efda685ae6322ede25c408f76672d60188b525b192bd7919244d0de5bc62840e"
           },
           {
             "path": "pcc/frontends/python/codegen/for_loop_lowering.py",
-            "sha256": "562bda241e76443db3d3c8e9356bc19fb63bcf976cb049055226739e482c5668"
+            "sha256": "7ee2742743950c7af97b86036a9cb09201d8e0c35bf50f3c88de80e4ec365aba"
           },
           {
             "path": "pcc/runtime/py/py_func.py",
-            "sha256": "7d648eba66deba8afbb9cb189f492d789c0aa0f8f683c37effd5e5a077ccb5d7"
+            "sha256": "233101f74f8af2ab3765e63f3d60201763ec5c1fb3347f5ff6f72a89c4a931fe"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_builtin_types.py",
+            "sha256": "908fa1c71e2c126aa0811ac333aa37efb1ddc662d532f9adc6654fca79be604e"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/exact_int_lowering.py",
+            "sha256": "5e20c5cec9e3cff01eb269f74909046549b47364293cc37a776156f0ec6e2c9e"
           }
         ],
-        "source_revision": "sha256:72899d72c172330c918ca23fb576e6d94945d4feec370a3f7fc118dbc6d93a00"
+        "source_revision": "sha256:b43ca09f19c7bb02a16d944dda43fdc1605e0c2f1e9cc9338c22d211735c6192"
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_number_subclasses.py::test_int_and_float_subclasses_match_cpython",
-        "tests/python/test_number_subclasses.py::test_codegen_number_member_tables_match_the_runtime_namespaces"
+        "tests/python/test_number_subclasses.py::test_codegen_number_member_tables_match_the_runtime_namespaces",
+        "tests/python/test_builtin_payload_construction.py::test_exact_constructor_keeps_input_and_skips_conversion",
+        "tests/python/test_builtin_payload_construction.py::test_numeric_conversion_identity_matches_cpython",
+        "tests/python/test_mixed_float_object_local_slot.py::test_float_local_aliases_match_cpython"
       ],
       "diagnostics": [],
       "evidence": []
@@ -1912,43 +1923,49 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "ac2aa3d15d23f58cdc652733df01099f20251e4a25b4d91343589a9f834ff5c6"
+            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
           },
           {
             "path": "pcc/runtime/py/py_bytes_members.py",
-            "sha256": "f97093686a02e7b1a546f46b212ee13da54bf66c2a238d2c7b7a295df1b968f3"
+            "sha256": "5639b63e56eda20ba92c845644afa45f4ee0ff4bb5d57d7d165841fe9fb7d813"
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "b20aa8201f56c5f1e19deb1242731dcf16c7cbc3d81c84eb7212249c87c43d7d"
+            "sha256": "5fa44b59e8c914411b6e8878ae358c1511f85616c5be51124bc8368a8afd8ff1"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "621969aa34160097261617fdcc93cc6a57ce561f360349ce8f3d8f3f66200869"
+            "sha256": "4951192cd557d1927aa4cd91f8b6d097989e364ffb12aa756ba856ddbaca6c21"
           },
           {
             "path": "pcc/runtime/py/py_format_runtime.py",
-            "sha256": "fe7ef45189a3d388a90974b026e471e1664c62d17a9eaed9408302b265da4fea"
+            "sha256": "6d4b6970d6665b3fe525c00a3df586059d6b2c47ebf65a207c270e90dad442f8"
           },
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "2cd7793d94b4e49b088cce0df135a7fe61976d4bdba3b3e08846e685289bbd29"
+            "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
           },
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
-            "sha256": "d7b6cf32979c9601fb1bf90481d4e6bfbf9debfa012737cd47c93824257bb86d"
+            "sha256": "2f2c960f83f0095e8153a56500f362e532967443d001d42bf3551c1252c3013a"
           },
           {
             "path": "pcc/frontends/python/codegen/unary_call_lowering.py",
-            "sha256": "695b471a34d859eaa687c7fd169454ea35a683da443fc8c701e0b6442fc247a0"
+            "sha256": "08f56c68c5345bcb721c50ca0dc084c9e59b128f818b2498a13a43fafc411227"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_builtin_types.py",
+            "sha256": "908fa1c71e2c126aa0811ac333aa37efb1ddc662d532f9adc6654fca79be604e"
           }
         ],
-        "source_revision": "sha256:e5db66231c43905d3e764e96fd465926b7489c8aa54237bd1a8a27843cfb56c5"
+        "source_revision": "sha256:b33ea83f77bf046d5d20d67a994f474810aba06078e51934ef73bff2a780fc36"
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_native_bytes_subclasses.py::test_bytes_subclasses_match_cpython",
-        "tests/python/test_native_bytes_subclasses.py::test_re_matches_a_bytes_subclass_subject"
+        "tests/python/test_native_bytes_subclasses.py::test_re_matches_a_bytes_subclass_subject",
+        "tests/python/test_builtin_payload_construction.py::test_payload_base_queries_use_actual_mro_identities",
+        "tests/python/test_builtin_payload_construction.py::test_bytes_conversion_identity_and_failed_tuple_cleanup"
       ],
       "diagnostics": [],
       "evidence": []
@@ -2169,7 +2186,7 @@
       "scope": "A plain compiled function or method can receive its exact positional arguments from a registered vector frame with up to eight arguments including any receiver. Synchronous managed pointer parameters can borrow from that frame. Calls needing signature binding still use the binder. A raised exception ends the call without retry. The compiler selects borrowed slots for eligible locals, owning slots for temporaries and the tuple binder for unpacking and wider calls.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b0b9411840cd6a9c0bfc8a88d43d163e9f1997266a5b3a0071944e0c4e92edd3",
+        "source_revision": "sha256:b003c82dc71998f43dc401898890074747f2ea3ff89795d2ff50303af7da4419",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/call_object_lowering.py",
@@ -2185,11 +2202,19 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "dd4c3a0de5adcb5b03480adfda7540ecaf524851606443c243ea450d085b72c0"
+            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
           },
           {
             "path": "pcc/runtime/py/py_func.py",
             "sha256": "233101f74f8af2ab3765e63f3d60201763ec5c1fb3347f5ff6f72a89c4a931fe"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "4951192cd557d1927aa4cd91f8b6d097989e364ffb12aa756ba856ddbaca6c21"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_special.py",
+            "sha256": "9063c0f031349f67839b75b2fe7fcc13d54bf8cc6706d411754e0d3c7db71077"
           }
         ]
       },
@@ -2205,7 +2230,8 @@
         "tests/python/test_vector_borrowed_roots.py::test_borrowed_positional_locals_ir",
         "tests/python/test_imported_constructor_binding.py::test_imported_constructor_uses_one_published_binder",
         "tests/python/test_variadic_parameter_carriers.py::test_scalar_variadic_calls_bind_and_forward_pointer_carriers",
-        "tests/python/test_walrus_object_ownership.py::test_walrus_call_operand_publishes_before_rebinding"
+        "tests/python/test_walrus_object_ownership.py::test_walrus_call_operand_publishes_before_rebinding",
+        "tests/python/test_class_new_protocol.py::test_dynamic_constructors_keep_arguments_and_reject_bad_results"
       ],
       "diagnostics": [],
       "evidence": []
