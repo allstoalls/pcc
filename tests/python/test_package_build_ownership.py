@@ -86,6 +86,20 @@ def test_host_installer_owned_meson_boundary_stops_before_any_process(
     assert report["actions"] == []
 
 
+def test_native_missing_build_sources_preserve_the_public_capability_error(tmp_path, monkeypatch):
+    project = _meson_source(tmp_path / "demo")
+    monkeypatch.delenv("PCC_PACKAGE_OWNED_MESON_SOURCE", raising=False)
+    monkeypatch.setattr(cli_bootstrap, "_native_bootstrap_executable", lambda: "pcc1")
+    monkeypatch.setattr(cli_bootstrap, "_native_owned_build_exec_entry", lambda: None)
+    for diagnostic in ("PCC-PKG-OWNED-MESON-SOURCE-REQUIRED", "PCC-PKG-OWNED-BUILD-EXEC-SOURCE-REQUIRED"):
+        report = json.loads(cli_bootstrap._native_owned_meson_build_json("demo", str(project)))
+        assert not report["ok"] and not report["host_free_build_claim"]
+        assert report["diagnostics"] == [diagnostic, "PCC-PKG-OWNED-BUILD-TOOL-REQUIRED"]
+        assert report["actions"] == [] and not (project / "build").exists()
+        if report["meson_source"] is None:
+            _vendored_meson_entry(project)
+
+
 def test_pcc1_owned_meson_compiles_and_runs_with_the_native_stage(
     tmp_path, monkeypatch
 ):

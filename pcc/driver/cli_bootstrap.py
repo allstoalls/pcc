@@ -8392,11 +8392,15 @@ def _native_owned_meson_build_json(name: str, source: str) -> str:
         ok = False
         reason = "owned_build_compiler_required"
     elif meson_source is None:
+        # Preserve the public installer capability error alongside the
+        # precise source the native builder could not find.
         diagnostics.append("PCC-PKG-OWNED-MESON-SOURCE-REQUIRED")
+        diagnostics.append("PCC-PKG-OWNED-BUILD-TOOL-REQUIRED")
         ok = False
         reason = "owned_meson_source_required"
     elif build_exec_source is None:
         diagnostics.append("PCC-PKG-OWNED-BUILD-EXEC-SOURCE-REQUIRED")
+        diagnostics.append("PCC-PKG-OWNED-BUILD-TOOL-REQUIRED")
         ok = False
         reason = "owned_build_exec_source_required"
 
