@@ -387,7 +387,7 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
     pcc1 = find_current_pcc1(ROOT)
     assert pcc1 is not None, "receipt-current pcc1 is required"
 
-    oracle = os.environ.get("PCC_CPYTHON_3132_ORACLE", sys.executable)
+    oracle = os.environ.get("PCC_CPYTHON_3153_ORACLE", sys.executable)
     oracle_version = subprocess.run(
         [oracle, "-c", "import sys; print('.'.join(map(str, sys.version_info[:3])))"],
         text=True,

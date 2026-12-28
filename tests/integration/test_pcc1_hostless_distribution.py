@@ -13,7 +13,11 @@ import zipfile
 
 import pytest
 
+from pcc.diagnostics.artifact_inspect import inspect_artifact
+from pcc.frontends.python.pipeline_targets import host_target_triple
 from pcc.tools.runtime_archive_provenance import verify_runtime_archive_manifest
+from scripts.ci_native_wheel_gate import _isolated_environment
+from scripts.qualification.cpython_replacement.workloads import TARGETS
 from tests.python.pcc1_gate import find_current_pcc1
 
 
@@ -121,6 +125,7 @@ def _guarded_hostless_env(root: Path, venv: Path) -> tuple[dict[str, str], Path]
         "python3",
         "python3.13",
         "python3.14",
+        "python3.15",
         "python3-config",
         "pip",
         "pip3",
@@ -129,18 +134,41 @@ def _guarded_hostless_env(root: Path, venv: Path) -> tuple[dict[str, str], Path]
         path = guard / name
         path.write_text(script, encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    env = os.environ.copy()
-    for name in ("LC_ALL", "PYTHONPATH", "PCC_PACKAGE_SITE"):
-        env.pop(name, None)
+    # The acquisition process can use a build archive. Installed commands
+    # must discover their own package and archive even in a source checkout.
+    env = _isolated_environment(dict(os.environ))
+    env.pop("LC_ALL", None)
     env["HOME"] = str(root / "home")
     env["VIRTUAL_ENV"] = str(venv)
     env["PCC_FORBIDDEN_HOST_LOG"] = str(log)
     env["PCC_HOST_PYTHON"] = str(guard / "python3")
+    env["PCC_COMPAT_PYTHON"] = str(guard / "python3")
     env["PCC_HOST_PCC"] = str(guard / "pcc")
     env["PATH"] = os.pathsep.join(
         [str(guard), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
     )
     return env, log
+
+
+def _assert_replacement_linkage(path: Path, target: str) -> None:
+    """Check an actual executable against the two frozen replacement ABIs."""
+    report = inspect_artifact(path)
+    assert report["kind"] == "executable", report
+    if target == "arm64-apple-darwin":
+        assert (report["format"], report["architecture"]) == ("mach-o", "aarch64"), report
+        boundary = REPO / "tests" / "darwin_python_runtime_libsystem_boundary.json"
+        expected = json.loads(boundary.read_text(encoding="utf-8"))
+        assert expected["dylibs"] == ["/usr/lib/libSystem.B.dylib"]
+        assert report["interpreter"] == "/usr/lib/dyld", report
+        assert report["declared_dependencies"] == [
+            {"name": name, "kind": "required"} for name in expected["dylibs"]
+        ], report
+    else:
+        assert target == "x86_64-unknown-linux-gnu", target
+        # inspect_artifact parses the static ELF and rejects interpreters,
+        # dynamic segments, section tables and non-LOAD/TLS program headers.
+        assert (report["format"], report["architecture"]) == ("elf", "x86_64"), report
+        assert not report["declared_dependencies"] and report["interpreter"] is None, report
 
 
 @pytest.fixture(scope="module")
@@ -321,6 +349,10 @@ def test_installed_distribution_builds_and_runs_packages_with_host_tools_blocked
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == "42\n"
 
+    target = host_target_triple()
+    if target in TARGETS:
+        _assert_replacement_linkage(pcc1, target)
+        _assert_replacement_linkage(app, target)
     if sys.platform == "darwin":
         linkage = _run(["otool", "-L", str(app)], cwd=work, env=env, timeout=30)
         assert linkage.returncode == 0, linkage.stderr

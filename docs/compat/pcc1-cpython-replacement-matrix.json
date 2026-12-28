@@ -51,7 +51,7 @@
       "minimum_level": 1,
       "runtime_boundary": "named-libSystem",
       "zero_libc": false,
-      "gate": "tests/integration/test_pcc1_cpython_replacement_darwin_arm64.py",
+      "gate": "tests/integration/test_pcc1_hostless_distribution.py",
       "verdict": "supported",
       "implementation_status": "unverified",
       "diagnostic": "PCC-CPY-TARGET-DARWIN-ARM64-UNPROVEN"
@@ -62,7 +62,7 @@
       "minimum_level": 1,
       "runtime_boundary": "static-zero-libc",
       "zero_libc": true,
-      "gate": "tests/integration/test_pcc1_cpython_replacement_linux_x86_64.py",
+      "gate": "tests/integration/test_pcc1_hostless_distribution.py",
       "verdict": "supported",
       "implementation_status": "unverified",
       "diagnostic": "PCC-CPY-TARGET-LINUX-X86-64-UNPROVEN"
@@ -211,13 +211,13 @@
       "diagnostic": "PCC-CPY-STDLIB-BUILD-TOOL-UNPROVEN"
     },
     {
-      "id": "stdlib.frozen-313-inventory",
+      "id": "stdlib.frozen-315-inventory",
       "category": "stdlib",
-      "title": "Published Python 3.13 standard-library support inventory",
+      "title": "Published Python 3.15 standard-library support inventory",
       "owner": "CPY-P0-PYTHON-USER-TOOLING",
       "oracle": "CPython 3.15.3 standard library",
       "minimum_level": 3,
-      "gate": "tests/python/test_pcc1_python3_stdlib_matrix.py",
+      "gate": "tests/integration/test_pcc1_python3_dropin_replacement.py",
       "verdict": "supported",
       "implementation_status": "unverified",
       "diagnostic": "PCC-CPY-STDLIB-FROZEN-INVENTORY-UNPROVEN"
@@ -301,7 +301,7 @@
       "owner": "CPY-P0-PYTHON-USER-TOOLING",
       "oracle": "CPython 3.15.3 importlib behavior",
       "minimum_level": 3,
-      "gate": "tests/python/test_pcc1_python3_import_matrix.py",
+      "gate": "tests/integration/test_pcc1_python3_dropin_replacement.py",
       "verdict": "supported",
       "implementation_status": "unverified",
       "diagnostic": "PCC-CPY-IMPORT-HOOKS-RESOURCES-UNPROVEN"
@@ -469,7 +469,7 @@
       "owner": "CPY-P0-CURRENT-HEAD-RELEASE-FIXED-POINT",
       "oracle": "Mach-O linkage and runtime archive provenance",
       "minimum_level": 1,
-      "gate": "tests/darwin_python_runtime_libsystem_boundary.json",
+      "gate": "tests/integration/test_pcc1_hostless_distribution.py",
       "verdict": "supported",
       "implementation_status": "unverified",
       "diagnostic": "PCC-CPY-PLATFORM-DARWIN-LIBSYSTEM-UNPROVEN"

@@ -19,6 +19,7 @@ from scripts.qualification.cpython_replacement.workloads import (
     validate_workload_catalog,
     workloads_for_level,
 )
+from tests.integration import test_pcc1_hostless_distribution as distribution
 
 
 def _catalog():
@@ -156,8 +157,8 @@ def test_level_two_gate_is_one_hostless_owned_build_and_one_measured_run():
     assert '"gc": gc_report,' in source
     assert 'assert actual == expected' in source
     assert 'assert telemetry["pin_balance"] == 0' in source
-    assert "PCC_CPYTHON_3132_ORACLE" in source
-    assert "PCC_CPYTHON_3132_LEVEL2_SITE" in source
+    assert "PCC_CPYTHON_3153_ORACLE" in source
+    assert "PCC_CPYTHON_3153_LEVEL2_SITE" in source
     assert "_assert_no_package_name_mechanism_branch()" in source
     assert "gzip.decompress" in source
     assert "bz2.decompress" in source
@@ -228,6 +229,53 @@ def test_darwin_and_linux_runtime_boundaries_are_not_conflated():
         "x86_64-unknown-linux-gnu": "static-zero-libc-required",
     }
     assert {target["status"] for target in payload["targets"]} == {"unverified"}
+
+
+@pytest.mark.parametrize(
+    "target, file_format, architecture, libraries",
+    [
+        ("arm64-apple-darwin", "mach-o", "aarch64", ["/usr/lib/libSystem.B.dylib"]),
+        ("x86_64-unknown-linux-gnu", "elf", "x86_64", []),
+    ],
+)
+def test_installed_gate_checks_platform_and_linkage(
+    target, file_format, architecture, libraries, monkeypatch
+):
+    report = {
+        "kind": "executable",
+        "format": file_format,
+        "architecture": architecture,
+        "declared_dependencies": [{"name": name, "kind": "required"} for name in libraries],
+        "interpreter": "/usr/lib/dyld" if file_format == "mach-o" else None,
+    }
+    monkeypatch.setattr(distribution, "inspect_artifact", lambda path: report)
+    image = Path("compiled-application")
+    distribution._assert_replacement_linkage(image, target)
+    for key, invalid in (
+        ("kind", "object"),
+        ("interpreter", "/foreign/loader"),
+        ("architecture", "aarch64" if architecture == "x86_64" else "x86_64"),
+        ("declared_dependencies", report["declared_dependencies"] + [
+            {"name": "libpython3.15.so", "kind": "weak"},
+        ]),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setitem(report, key, invalid)
+            with pytest.raises(AssertionError):
+                distribution._assert_replacement_linkage(image, target)
+
+
+def test_installed_gate_ignores_checkout_and_host_overrides(monkeypatch, tmp_path):
+    overrides = (
+        "PCC_RUNTIME_ARCHIVE", "PCC_REPO_ROOT", "PCC_PY_STDLIB_ROOT",
+        "PCC_SOURCE_ROOT", "PCC_PACKAGE_SITE", "PYTHONPATH", "PYTHONHOME",
+    )
+    for name in overrides:
+        monkeypatch.setenv(name, "checkout")
+    env, _ = distribution._guarded_hostless_env(tmp_path, tmp_path / "role")
+    assert not set(overrides).intersection(env)
+    assert (tmp_path / "host-command-guard" / "python3.15").is_file()
+    assert env["PCC_COMPAT_PYTHON"] == env["PCC_HOST_PYTHON"]
 
 
 def test_performance_contract_measures_behavior_and_long_running_resources():

@@ -108,6 +108,44 @@ def test_supported_verdict_is_a_promise_not_current_proof():
     )
 
 
+def test_replacement_gate_paths_resolve_to_the_checked_out_tests():
+    matrix = load_contract(MATRIX)
+    catalog = load_workload_catalog(WORKLOADS)
+    gates = {row["gate"] for row in matrix["targets"] + matrix["surfaces"]}
+    gates.update(
+        gate
+        for row in catalog["levels"] + catalog["workloads"]
+        for gate in row["required_gates"]
+        if gate.startswith("tests/") or gate.endswith(".py")
+    )
+    for gate in sorted(gates):
+        path = (ROOT / gate).resolve()
+        assert path.is_relative_to(ROOT / "tests"), gate
+        assert path.match("test_*.py") and path.is_file(), gate
+
+
+def test_frozen_language_and_stdlib_corpora_match_the_contract_version():
+    matrix = load_contract(MATRIX)
+    catalog = load_workload_catalog(WORKLOADS)
+    version = matrix["baseline"]["language_version"]
+    assert version == catalog["python_baseline"]["language"]
+    surfaces = {row["id"]: row for row in matrix["surfaces"]}
+    inventory = surfaces["stdlib.frozen-" + version.replace(".", "") + "-inventory"]
+    assert "Python " + version in inventory["title"]
+    corpora = {row["category"]: row for row in catalog["workloads"]}
+    for name in ("language", "stdlib"):
+        row = corpora[name + "-compatibility"]
+        assert row["id"] == f"cpy-l3-{name}-{version.replace('.', '-')}-v1"
+        assert row["source"]["name"] == f"pcc-python-{version}-{name}-corpus"
+        assert "Python " + version in row["title"]
+    installed = surfaces["cli.python3-role"]["gate"]
+    assert installed in catalog["levels"][2]["required_gates"]
+    assert installed in corpora["language-compatibility"]["required_gates"]
+    assert inventory["gate"] in corpora["stdlib-compatibility"]["required_gates"]
+    imports = surfaces["import.hooks-resources-namespace"]["gate"]
+    assert imports in corpora["cli-import-tooling"]["required_gates"]
+
+
 def test_contract_identity_is_canonical_and_changes_when_the_promise_changes():
     contract = load_contract(MATRIX)
     first = contract_digest(contract)

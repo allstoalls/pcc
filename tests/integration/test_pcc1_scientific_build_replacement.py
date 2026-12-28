@@ -131,6 +131,8 @@ def _deny_host_tools(root: Path) -> tuple[Path, Path]:
         "python",
         "python3",
         "python3.13",
+        "python3.14",
+        "python3.15",
         "python3-config",
         "uv",
         "uvx",
@@ -651,8 +653,8 @@ def test_current_pcc1_replaces_cpython_for_frozen_scientific_build_corpus(
         _workload_source(paths, telemetry=False), encoding="utf-8"
     )
 
-    oracle = os.environ.get("PCC_CPYTHON_3132_ORACLE", sys.executable)
-    oracle_site = os.environ.get("PCC_CPYTHON_3132_LEVEL2_SITE", "")
+    oracle = os.environ.get("PCC_CPYTHON_3153_ORACLE", sys.executable)
+    oracle_site = os.environ.get("PCC_CPYTHON_3153_LEVEL2_SITE", "")
     expected = _oracle_result(oracle, oracle_source, oracle_site)
     assert expected["native_simplejson"] is True
     for name, path in paths.items():

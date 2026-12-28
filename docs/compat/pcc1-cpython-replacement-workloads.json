@@ -630,13 +630,13 @@
       "status": "unverified"
     },
     {
-      "id": "cpy-l3-language-3-13-v1",
+      "id": "cpy-l3-language-3-15-v1",
       "minimum_level": 3,
       "category": "language-compatibility",
-      "title": "Frozen Python 3.13 syntax, object model, exception, generator, coroutine, and reflection differential corpus",
+      "title": "Frozen Python 3.15 syntax, object model, exception, generator, coroutine, and reflection differential corpus",
       "source": {
         "kind": "repository-generated-corpus",
-        "name": "pcc-python-3.13-language-corpus",
+        "name": "pcc-python-3.15-language-corpus",
         "version": "v1",
         "digest_policy": "generated-corpus-canonical-sha256"
       },
@@ -660,6 +660,7 @@
       },
       "required_gates": [
         "tests/python/test_pcc1_cpython_language_matrix.py",
+        "tests/integration/test_pcc1_python3_dropin_replacement.py",
         "arbitrary-precision-int-and-representation-join-parity",
         "dunder-descriptor-class-and-reflection-parity",
         "exception-finally-generator-coroutine-and-suspended-frame-parity",
@@ -701,13 +702,13 @@
       "status": "unverified"
     },
     {
-      "id": "cpy-l3-stdlib-3-13-v1",
+      "id": "cpy-l3-stdlib-3-15-v1",
       "minimum_level": 3,
       "category": "stdlib-compatibility",
-      "title": "Published supported Python 3.13 stdlib module and behavior matrix",
+      "title": "Published supported Python 3.15 stdlib module and behavior matrix",
       "source": {
         "kind": "repository-generated-corpus",
-        "name": "pcc-python-3.13-stdlib-corpus",
+        "name": "pcc-python-3.15-stdlib-corpus",
         "version": "v1",
         "digest_policy": "generated-corpus-canonical-sha256"
       },
@@ -730,6 +731,7 @@
         "execution_is_separate": true
       },
       "required_gates": [
+        "tests/integration/test_pcc1_python3_dropin_replacement.py",
         "published-stdlib-module-symbol-and-platform-matrix",
         "filesystem-network-process-time-random-and-serialization-parity",
         "threading-asyncio-context-and-shutdown-parity",
@@ -802,6 +804,7 @@
       },
       "required_gates": [
         "tests/python/test_pcc1_python3_cli_matrix.py",
+        "tests/integration/test_pcc1_python3_dropin_replacement.py",
         "script-module-command-stdin-and-interactive-repl-parity",
         "sys-argv-path-prefix-exit-and-import-cache-parity",
         "traceback-warning-source-map-and-optimized-frame-parity",
