@@ -243,3 +243,26 @@ def test_native_constructor_audit_does_not_count_declarations_or_static_as_persi
     assert _audit(target + "\ndeclare i64 @py_func_new_static_def(ptr, ptr, ptr, ptr, ptr, i64, ptr, ptr)\n") == []
     with pytest.raises(RuntimeError, match="persistent constructor output"):
         _audit(static_ir, True)
+
+
+def test_constructor_reference_capture_uses_exact_host_line_ending(tmp_path):
+    import os
+    import sys
+    from tests.python.test_callable_construction_native import (
+        _DEFAULT_CASES, _GC_CASES, _FIXTURES, _assert_reference, _run,
+    )
+
+    for name in _DEFAULT_CASES + _GC_CASES:
+        directory = tmp_path / name
+        directory.mkdir()
+        result = _run(directory, "reference",
+                      [sys.executable, "-E", "-B", str(_FIXTURES / ("constructor_" + name + ".py"))],
+                      dict(os.environ), 30)
+        _assert_reference(directory, name, result)
+        # An opposite-platform newline is not accepted as exact output.
+        stdout = directory / "reference.stdout"
+        expected = stdout.read_bytes()
+        wrong = b"\n" if os.linesep == "\r\n" else b"\r\n"
+        stdout.write_bytes(expected.removesuffix(os.linesep.encode()) + wrong)
+        with pytest.raises(AssertionError):
+            _assert_reference(directory, name, result)

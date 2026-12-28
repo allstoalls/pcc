@@ -110,6 +110,15 @@ def _run(directory, label, command, environment, timeout):
     return record
 
 
+def _assert_reference(directory, name, result):
+    # CPython opens stdout in text mode on Windows, so its exact bytes
+    # contain CRLF. Keep the native/reference raw-byte comparison below.
+    expected = ("CONSTRUCTOR_" + name.upper() + "_OK" + os.linesep).encode()
+    assert result["returncode"] == 0, result
+    assert (directory / "reference.stdout").read_bytes() == expected
+    assert (directory / "reference.stderr").read_bytes() == b""
+
+
 @pytest.fixture(scope="module")
 def constructor_artifacts(tmp_path_factory):
     directory = tmp_path_factory.mktemp("constructor-native")
@@ -172,10 +181,7 @@ def constructor_program(request, constructor_artifacts):
         receipt["reference"] = _run(directory, "reference", [
             sys.executable, "-E", "-B", str(source),
         ], environment, 30)
-        expected = ("CONSTRUCTOR_" + name.upper() + "_OK\n").encode()
-        assert receipt["reference"]["returncode"] == 0, receipt["reference"]
-        assert (directory / "reference.stdout").read_bytes() == expected
-        assert (directory / "reference.stderr").read_bytes() == b""
+        _assert_reference(directory, name, receipt["reference"])
         receipt["reference"]["status"] = "PASS"
         _save(receipt_path, receipt)
         return source, binary, archive, directory, environment
