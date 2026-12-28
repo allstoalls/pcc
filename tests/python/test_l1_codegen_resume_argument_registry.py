@@ -16,7 +16,7 @@ from tests.python.test_shared_call_binding import _function
 
 _MODULE = "pcc.frontends.python.codegen.layer1"
 _SYMBOL = "user_pcc_frontends_python_codegen_layer1_L1CodeGen__emit_generator_yield_value"
-_KEYWORDS = ("resume_err_target", "resume_args_target", "result_slot", "delegate_slot", "source_yield")
+_KEYWORDS = ("resume_err_target", "resume_args_target", "result_slot", "delegate_slot", "source_yield", "passed_target")
 
 
 def _exported_method(exports):
@@ -72,7 +72,7 @@ def probe(codegen: L1CodeGen, value, error_target, args_target, output):
     codegen._emit_generator_yield_value(
         value, resume_err_target=error_target,
         resume_args_target=args_target, result_slot=output, delegate_slot=None,
-        source_yield=True)
+        source_yield=True, passed_target=None)
 '''
     exports = _default_native_module_exports(_MODULE)
     module = infer_module(parse_and_lift(source, "binding.py", "binding"), external_exports=exports)
