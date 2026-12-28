@@ -66,3 +66,15 @@ def test_export_trial_keeps_order_and_checks_each_sidecar(tmp_path, monkeypatch)
     assert base["chunks"] == [[0], [1]] and trial["chunks"] == [[0, 1]]
     assert base["output"] == trial["output"]
     assert len(trial["output"]["ast"]) == 2
+
+
+def test_export_trial_preserves_the_first_difference(tmp_path):
+    import json
+    from scripts.research.compare_export_batches import check_output
+
+    expected = {"ast": {"m": "before"}, "graph": "same"}
+    actual = {"ast": {"m": "after"}, "graph": "same"}
+    with pytest.raises(ValueError, match="ast"):
+        check_output(expected, actual, "trial", 64, 0, tmp_path)
+    saved = json.loads((tmp_path / "mismatch.json").read_text())
+    assert saved["expected"] == expected and saved["actual"] == actual

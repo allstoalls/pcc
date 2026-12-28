@@ -50,6 +50,15 @@ def run(folder, compiler, sources, observed):
     return dict(elapsed_ns=elapsed, chunks=large + regular, output=output)
 
 
+def check_output(expected, output, arm, count, iteration, out):
+    if expected == output:
+        return
+    changed = [key for key in expected if expected[key] != output[key]]
+    differences = dict(arm=arm, count=count, iteration=iteration, expected=expected, actual=output)
+    (out / "mismatch.json").write_text(json.dumps(differences, indent=2) + "\n")
+    raise ValueError(f"export mismatch in {arm} of {count} modules, round {iteration}: {changed}")
+
+
 def compare(root, package, compiler, out, *, size=4, pairs=7):
     if pairs < 5:
         raise ValueError("need five or more pairs")
@@ -59,20 +68,26 @@ def compare(root, package, compiler, out, *, size=4, pairs=7):
     identity = {str(p): trials.sha(p) for p in files}
     report = {"inputs": identity, "groups": []}
     out.mkdir()
-    for count in (size, 4 * size, 16 * size):
+    # Exercise the widest graph before spending time on smaller samples.
+    for count in (16 * size, 4 * size, size):
         sources = dict(list(all_sources.items())[:count])
         witness = None
         rows = []
         for iteration in range(pairs + 1):
             row = {}
             for arm in trials.order("frontend", iteration):
-                with tempfile.TemporaryDirectory(dir=out) as work:
-                    trial = run(Path(work), compiler, sources, arm == "trial")
+                if iteration == 0:
+                    # Preserve the first independent outputs for a byte-level audit.
+                    folder = out / f"warmup-{count}-{arm}"
+                    folder.mkdir()
+                    trial = run(folder, compiler, sources, arm == "trial")
+                else:
+                    with tempfile.TemporaryDirectory(dir=out) as work:
+                        trial = run(Path(work), compiler, sources, arm == "trial")
                 output = trial.pop("output")
                 if witness is None:
                     witness = output
-                if witness != output:
-                    raise ValueError(f"export mismatch in {arm} of {count} modules, round {iteration}")
+                check_output(witness, output, arm, count, iteration, out)
                 row[arm] = trial
             if row["base"]["chunks"] != row["control"]["chunks"]:
                 raise ValueError("control differs from base")
