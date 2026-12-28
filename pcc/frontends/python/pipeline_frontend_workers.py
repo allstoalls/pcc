@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 
 from pcc.extern import c_int64, extern
@@ -538,6 +536,9 @@ def worker_executable_candidates(
     # argv[0] the same bare name. Resolve it once for both worker dispatch
     # and admission. A same-named file in the project is not the worker.
     if sys_executable and sys_executable == argv_zero and not os.path.dirname(sys_executable):
+        # A worker process starts without these modules, a quarter of its start.
+        import shutil
+
         installed = shutil.which(sys_executable)
         if not installed:
             return ()
