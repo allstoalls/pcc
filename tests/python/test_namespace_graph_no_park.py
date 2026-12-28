@@ -36,6 +36,8 @@ class LockTripwire(Exception):
 class GraphPollModel:
     def __init__(self,stop_requested):
         self.state={'g_pcc_py_gc_minor_graph_lock':0,
+                    # The process has had a second thread: every lock is taken.
+                    'pcc_sole_thread':-1,
                     # Thread 7 is registered and running.
                     'pcc_tls_thread_state_py':REGISTERED,
                     'pcc_tls_thread_id_py':7,
