@@ -113,6 +113,28 @@ def test_prepare_replay_rewrites_only_owned_outputs_and_restores_stage_env(
             native_object=1,
         )
 
+    direct = tmp_path / "direct"
+    monkeypatch.setenv("PCC_SELF_BACKEND_OBJECT_CACHE", "0")
+    _, direct_env = tool.prepare_replay(
+        compiler=compiler, manifest=manifest, stage_receipt=stage_receipt,
+        output_dir=direct, native_object=1, direct_pco=True,
+    )
+    assert direct_env["PCC_DIRECT_INDEXED_SIDECAR"] == "0"
+    assert direct_env["PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"] == "1"
+    assert (direct / "worker.manifest").read_text().splitlines()[3:] == rows[3:]
+    actual = json.loads((direct / "replay.json").read_text())
+    assert actual["execution_owner"] == "native-compiler"
+    assert actual["effective_worker_environment"]["PCC_DIRECT_INDEXED_SIDECAR"] == "0"
+    assert actual["effective_worker_environment"]["PCC_SELF_BACKEND_OBJECT_CACHE"] == "0"
+    for mode, host in ((0, None), (1, tmp_path)):
+        with pytest.raises(tool.ReplayError, match="requires a native compiler"):
+            tool.prepare_replay(
+                compiler=compiler, manifest=manifest, stage_receipt=stage_receipt,
+                output_dir=tmp_path / "rejected", native_object=mode, direct_pco=True,
+                host_source_root=host,
+            )
+        assert not (tmp_path / "rejected").exists()
+
     override = tmp_path / "selected-native-exports.json"
     override.write_text("{}", encoding="utf-8")
     override_output = tmp_path / "override-replay"

@@ -42,6 +42,7 @@ def prepare_replay(
     stage_receipt: Path,
     output_dir: Path,
     native_object: int,
+    direct_pco: bool = False,
     exports_path: Path | None = None,
     host_source_root: Path | None = None,
 ) -> tuple[list[str], dict[str, str]]:
@@ -58,6 +59,8 @@ def prepare_replay(
     output_dir = output_dir.expanduser().absolute()
     if native_object not in (0, 1):
         raise ReplayError("native-object mode must be 0 or 1")
+    if direct_pco and (native_object != 1 or host_source_root is not None):
+        raise ReplayError("--direct-pco requires a native compiler and --native-object 1")
     if not os.access(compiler, os.X_OK):
         raise ReplayError("compiler is not executable: " + str(compiler))
     host_sources = None
@@ -124,7 +127,7 @@ def prepare_replay(
             "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
             "PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND": "1",
             "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
-            "PCC_DIRECT_INDEXED_SIDECAR": "1",
+            "PCC_DIRECT_INDEXED_SIDECAR": "0" if direct_pco else "1",
         })
     environment.update(
         {
@@ -200,6 +203,8 @@ def prepare_replay(
                 "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK",
                 "PCC_DIRECT_INDEXED_NATIVE_OBJECT",
                 "PCC_DIRECT_INDEXED_SIDECAR",
+                "PCC_SELF_BACKEND_OBJECT_CACHE",
+                "PCC_PY_FRONTEND_IR_CACHE",
             )
         },
     }
@@ -412,6 +417,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--stage-receipt", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--native-object", required=True, type=int, choices=(0, 1))
+    parser.add_argument("--direct-pco", action="store_true",
+                        help="exercise native direct object emission instead of stopping at PIDX")
     parser.add_argument("--exports-path", type=Path)
     parser.add_argument("--host-source-root", type=Path)
     return parser
@@ -489,6 +496,7 @@ def main(argv: list[str] | None = None) -> int:
             stage_receipt=args.stage_receipt,
             output_dir=args.output_dir,
             native_object=args.native_object,
+            direct_pco=args.direct_pco,
             exports_path=args.exports_path,
             host_source_root=args.host_source_root,
         )
