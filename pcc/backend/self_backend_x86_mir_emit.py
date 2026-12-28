@@ -118,6 +118,10 @@ def _immediate_ok(location: Location) -> bool:
     return lo <= int(location.payload) <= hi
 
 
+def _displaced(number: int) -> str:
+    return "" if number == 0 else f" + {number}" if number > 0 else f" - {-number}"
+
+
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
@@ -212,6 +216,9 @@ class Lowerer:
                 raise MIRUnsupported("alloca address as scalar")
             location=self.locations[self.mir.selection.aliases.get(value_id,value_id)]
             if location is None:raise MIRUnsupported("missing scalar spill home")
+            if location.width != width:
+                # The value is the low part of a wider one.
+                return Location(location.kind, location.payload, width)
             return location
         if value in ("null", "poison", "undef"):
             return Location("imm", 0, width)
@@ -358,7 +365,8 @@ class Lowerer:
         size = {1:"BYTE PTR",2:"WORD PTR",4:"DWORD PTR",8:"QWORD PTR"}[width]
         base = self.location(base_name, base_pointer_type)
         scratch = _register(11, 8)
-        offset = x64._gep_constant_byte_offset(base_type, indices)
+        form = self.mir.selection.indices.get(instruction_id)
+        offset = x64._gep_constant_byte_offset(base_type, indices) if form is None else None
         if offset is not None:
             if base.kind == "address":
                 base_text, offset = "rbp", offset - int(base.payload)
@@ -370,8 +378,13 @@ class Lowerer:
             if offset == 0:
                 return f"{size} [{base_text}]"
             return f"{size} [{base_text} {'+' if offset > 0 else '-'} {abs(offset)}]"
-        index = self.location(indices[0][1], indices[0][0])
-        scale = base_type.slot_size
+        if form is None:
+            form = (indices[0][1], base_type.slot_size, 0)
+        return f"{size} {self.indexed_address(base, self.location(form[0], indices[0][0]), form[1], form[2], lines)}"
+
+    def indexed_address(self, base: Location, index: Location, scale: int, displacement: int, lines: list[str]) -> str:
+        """``[base + index * scale + displacement]``. Only r11 is written."""
+        scratch = _register(11, 8)
         # RSP cannot be an index and is never allocated. With one of the two
         # in memory, r11 carries it; with both, r11 computes the address.
         if index.kind != "reg":
@@ -381,18 +394,18 @@ class Lowerer:
                 if shift:
                     lines.append(f"  shl r11, {shift}")
                 if base.kind == "address":
-                    return f"{size} [rbp + r11 - {base.payload}]"
+                    return f"[rbp + r11{_displaced(displacement - int(base.payload))}]"
                 lines.append(f"  add r11, {_text(base)}")
-                return f"{size} [r11]"
+                return f"[r11{_displaced(displacement)}]"
             index = scratch
         elif base.kind == "address":
             scaled = _text(index) + ("" if scale == 1 else f"*{scale}")
-            return f"{size} [rbp + {scaled} - {base.payload}]"
+            return f"[rbp + {scaled}{_displaced(displacement - int(base.payload))}]"
         elif base.kind != "reg":
             lines.extend(self.copy(scratch, base))
             base = scratch
         scaled = _text(index) + ("" if scale == 1 else f"*{scale}")
-        return f"{size} [{_text(base)} + {scaled}]"
+        return f"[{_text(base)} + {scaled}{_displaced(displacement)}]"
 
     def binop(self, data):
         op, dest_name, ty, lhs, rhs = data
@@ -433,6 +446,19 @@ class Lowerer:
                 left, right = right, left
             else:
                 result = _register(10, dest.width)
+        lines = []
+        if left.kind == "reg" and result.width in (4, 8) and not _alias(result, left):
+            # Three operands: the sum is an address. What it leaves above the low half of a register has no reader.
+            wide, first = _text(_register(int(result.payload), 8)), _text(_register(int(left.payload), 8))
+            added = int(right.payload) if right.kind == "imm" else 0
+            if op == "sub":
+                added = -added
+            if op in ("add", "sub") and added and -2147483648 <= added <= 2147483647:
+                return [f"  lea {wide}, [{first}{_displaced(added)}]"] + self.copy(dest, result)
+            if op == "add" and right.kind == "reg":
+                return [f"  lea {wide}, [{first} + {_text(_register(int(right.payload), 8))}]"] + self.copy(dest, result)
+        if op == "mul" and right.kind == "imm" and result.width in (4, 8) and _immediate_ok(right) and (left.kind == "reg" or _memory(left)):
+            return [f"  imul {_text(result)}, {_text(left)}, {_text(right)}"] + self.copy(dest, result)
         lines = self.copy(result, left)
         right = self.right(right, lines, mul=(op == "mul"))
         mnemonic = "imul" if op == "mul" else op
@@ -469,7 +495,13 @@ class Lowerer:
         lines=[]
         mask = self.mir.selection.masks.get(instruction_id)
         load = self.mir.selection.loads.get(instruction_id)
-        if mask is not None:
+        if mask is not None and load is not None:
+            _type, _operand, bits, op = mask
+            load_id, load_data = load
+            width = 1 if bits < 256 else _width(load_data[1])
+            address = self.memory_operand(load_id, load_data[3], load_data[2], min(width, 4), lines)
+            lines.append(f"  test {address}, {bits}")
+        elif mask is not None:
             mask_type, operand, bits, op = mask
             source = self.location(operand, mask_type)
             # Only the zero flag is read, so the narrowest form will do.
@@ -562,12 +594,18 @@ class Lowerer:
             return lines+self.copy(dest,target)
         raise MIRUnsupported("unsupported cast "+op)
 
-    def gep(self,data):
+    def gep(self,data,instruction_id=-1):
         name,base_ty,ptr_ty,ptr,indices=data
         dest=self.destination(name,TypeDesc("ptr"))
         if dest is None:return []
         pointer=self.location(ptr,ptr_ty)
         target=self.target(dest,11)
+        form=self.mir.selection.indices.get(instruction_id)
+        if form is not None:
+            lines=[]
+            address=self.indexed_address(pointer,self.location(form[0],indices[0][0]),form[1],form[2],lines)
+            lines.append(f"  lea {_text(target)}, {address}")
+            return lines+self.copy(dest,target)
         offset=x64._gep_constant_byte_offset(base_ty,indices)
         if offset is not None:
             if not -2147483648<=offset<=2147483647:raise MIRUnsupported("large GEP displacement")
@@ -633,6 +671,16 @@ class Lowerer:
             lines.append(f"  mov {_text(target)}, {address}")
             return lines+self.copy(dest,target)
         ty,value,ptr_ty,ptr=data[:4]
+        update=self.mir.selection.updates.get(instruction_id)
+        if update is not None:
+            op,value=update
+            source=self.location(value,ty)
+            lines=[]
+            if not (source.kind=="reg" or source.kind=="imm" and _immediate_ok(source)):
+                target=_register(10,source.width);lines.extend(self.copy(target,source));source=target
+            address=self.memory_operand(instruction_id,ptr,ptr_ty,source.width,lines)
+            lines.append(f"  {op} {address}, {_text(source)}")
+            return lines
         source=self.location(value,ty)
         lines=[]
         seq=kind=="store_atomic" and data[4]=="seq_cst"
@@ -950,7 +998,7 @@ class Lowerer:
                 # The result lives in FLAGS, not its nominal GPR color.
                 if live_after is not None:live_after &= ~(1<<operation.result)
         elif kind=="cast":lines=self.cast(data)
-        elif kind=="gep":lines=self.gep(data)
+        elif kind=="gep":lines=self.gep(data,ins)
         elif kind in ("load","store","load_atomic","store_atomic"):lines=self.loads_stores(kind,data,ins)
         elif kind=="atomicrmw":lines=self.atomic(data,ins)
         elif kind=="cmpxchg":lines=self.compare_exchange(data,ins)

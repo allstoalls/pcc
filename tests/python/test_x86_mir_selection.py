@@ -44,7 +44,7 @@ entry:
 }
 """)
     first, second = ("rcx", "rdx") if target == WINDOWS else ("rdi", "rsi")
-    assert body == [f"mov rax, {first}", f"add rax, {second}", "ret"]
+    assert body == [f"lea rax, [{first} + {second}]", "ret"]
 
 
 @BOTH
@@ -270,3 +270,72 @@ no:
     # The argument 0 of the last call takes the shorter form.
     argument = "ecx" if target == WINDOWS else "edi"
     assert f"xor {argument}, {argument}" in body, body
+
+
+@BOTH
+def test_an_address_computes_its_index(target):
+    # [object + index * 8 + 104], read, changed and written back by one instruction.
+    body = _body(target, """define void @count(ptr %object, i64 %index) {
+entry:
+  %scaled = shl i64 %index, 3
+  %offset = add i64 %scaled, 104
+  %place = getelementptr i8, ptr %object, i64 %offset
+  %old = load i64, ptr %place, align 8
+  %new = add i64 %old, 1
+  %again = getelementptr i8, ptr %object, i64 %offset
+  store i64 %new, ptr %again, align 8
+  ret void
+}
+""")
+    base, index = ("rcx", "rdx") if target == WINDOWS else ("rdi", "rsi")
+    assert body == [f"add QWORD PTR [{base} + {index}*8 + 104], 1", "ret"]
+
+
+@BOTH
+def test_a_word_is_not_changed_in_place_across_a_store(target):
+    body = _body(target, """define void @between(ptr %object, ptr %other) {
+entry:
+  %old = load i64, ptr %object, align 8
+  %new = add i64 %old, 1
+  store i64 7, ptr %other, align 8
+  store i64 %new, ptr %object, align 8
+  ret void
+}
+""")
+    assert not any(line.startswith("add QWORD PTR") for line in body), body
+    assert [line.split(" ")[0] for line in body] == ["mov", "add", "mov", "mov", "ret"], body
+
+
+@BOTH
+def test_a_number_that_is_also_widened_is_read_wide(target):
+    body = _body(target, """define i64 @tag(ptr %object) {
+entry:
+  %tag = load i32, ptr %object, align 4
+  %wide = sext i32 %tag to i64
+  %known = icmp eq i32 %tag, 32
+  %bit = zext i1 %known to i64
+  %sum = add i64 %wide, %bit
+  ret i64 %sum
+}
+""")
+    reads = [line for line in body if "[" in line]
+    assert len(reads) == 1 and reads[0].startswith("movsxd "), body
+    assert not any(line.startswith("movsxd") and "[" not in line for line in body), body
+
+
+@BOTH
+def test_a_number_with_a_reader_elsewhere_keeps_its_own_register(target):
+    body = _body(target, """define i32 @tag(ptr %object, i64 %limit) {
+entry:
+  %tag = load i32, ptr %object, align 4
+  %wide = sext i32 %tag to i64
+  %above = icmp sgt i64 %wide, %limit
+  br i1 %above, label %yes, label %no
+yes:
+  ret i32 %tag
+no:
+  ret i32 0
+}
+""")
+    assert any(re.match(r"mov (e\w+|r\d+d), DWORD PTR", line) for line in body), body
+    assert "ret" in body

@@ -698,7 +698,7 @@ entry:
   ret i64 %r
 }
 """)
-    assert "  mov rax, rcx\n  add rax, rdx\n  ret\n" in "\n".join(
+    assert "  lea rax, [rcx + rdx]\n  ret\n" in "\n".join(
         line for line in windows.splitlines() if not line.startswith(".L"))
 
 
