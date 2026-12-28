@@ -1223,20 +1223,37 @@
     },
     {
       "id": "python.classes.subscripted-bases-unlowered",
-      "title": "Subscripted class bases without a lowered __mro_entries__",
+      "title": "Runtime subscriptions in class bases without a known generic origin",
       "chapter_ids": [
         "datamodel.mro-entries",
         "compound.class-definitions"
       ],
-      "scope": "Subscripts of statically known non-subscriptable class bases such as int[str] still stop lowering instead of raising TypeError at execution time. Computed bases and custom __class_getitem__ are exercised by tests/python/test_computed_class_bases.py.",
-      "status": "explicitly_unimplemented",
+      "scope": "Evaluate the subscript and key at the class statement. A non-subscriptable local class or builtin raises a catchable TypeError. A subscription hook installed before the statement can supply a base. Known generic aliases retain the usual origin and __orig_bases__.",
       "tests": [
-        "tests/python/test_subscripted_class_bases.py::test_unlowered_subscripted_base_is_rejected"
+        "tests/python/test_subscripted_class_bases.py::test_non_generic_subscriptions_reach_runtime_base_resolution",
+        "tests/python/test_subscripted_class_bases.py::test_subscriptions_observe_runtime_errors_and_hooks"
       ],
-      "diagnostics": [
-        "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED"
-      ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "acceptance": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c8bf6dc761f7fee04b1e170cb89e7e3ff6c529d98b52b9a5aa7b6507397e9f9e",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "4c12dbfd942bde599ec03686268f8b192f83001e4d41f8f4938c46be47f7562f"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "191c37b079efb7329d0103bc055874c168fdfc57a86554afc7d9428cd9b43727"
+          }
+        ]
+      }
     },
     {
       "id": "python.classes.init-subclass-and-class-getitem",
@@ -3694,7 +3711,7 @@
         "feature_id": "python.classes.builtin-container-bases",
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
+          "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
         }
       },
       {
@@ -3702,15 +3719,7 @@
         "feature_id": "python.classes.owned-module-bases",
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
-        }
-      },
-      {
-        "code": "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED",
-        "feature_id": "python.classes.subscripted-bases-unlowered",
-        "source": {
-          "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
+          "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
         }
       },
       {
@@ -3718,7 +3727,7 @@
         "feature_id": "python.classes.other-builtin-bases",
         "source": {
           "path": "pcc/frontends/python/codegen/class_gen.py",
-          "sha256": "006c1489fc83507cd6e930bf9b9b7b6a06e079ea2bcdf411d2591a98c78217ce"
+          "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
         }
       },
       {

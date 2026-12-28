@@ -9,12 +9,9 @@ has the bases of ``class G(B)``: G inherits B's methods and fields,
 ``Protocol[T]`` contribute typing's run-time Generic and Protocol classes
 (tests/python/test_typing_generic_runtime.py).
 
-pcc used to drop every subscripted base from the native class, so a subclass
-of a user generic class had no inherited attribute at all. A subscripted
-class or builtin that is not subscriptable is rejected with
-PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED instead of dropped. What a class's own
-``__class_getitem__`` returns is the base
-(tests/python/test_computed_class_bases.py).
+A subscription without a static generic origin is evaluated at the class
+statement, including its key, a possible TypeError and any hook the class
+has acquired (tests/python/test_computed_class_bases.py).
 
 The program also reads ``__bases__``, which classes did not provide, and
 instantiates an abstract generic subclass without ``__init__`` inside
@@ -29,7 +26,6 @@ import textwrap
 import pytest
 
 from pcc.frontends.python import type_infer
-from pcc.frontends.python.codegen.class_gen import ClassLoweringError
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.py_lift import parse_and_lift
@@ -250,16 +246,75 @@ def test_builtin_generic_alias_base_lowers_as_its_origin(subscripted, bare, coun
         assert _class_base_count(_generate("class Sub(" + base + "):\n    pass\n"), "Sub") == count
 
 
-@pytest.mark.parametrize("source,detail", [
-    ("class Box:\n    pass\n\n\nclass Sub(Box[int]):\n    pass\n",
-     "subscripts 'Box', which is not subscriptable (CPython raises TypeError)"),
-    ("class Sub(int[str]):\n    pass\n",
-     "subscripts builtin 'int', which is not subscriptable (CPython raises TypeError)"),
-])
-def test_unlowered_subscripted_base_is_rejected(source, detail):
-    with pytest.raises(ClassLoweringError) as raised:
-        _generate(source)
-    assert str(raised.value) == "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED: class 'Sub' " + detail
+@pytest.mark.parametrize("base", ["Box[int]", "int[str]"])
+def test_non_generic_subscriptions_reach_runtime_base_resolution(base):
+    text = _generate("class Box:\n    pass\n\nclass Sub(" + base + "):\n    pass\n")
+    assert re.search(r"call [^\n]*@py_class_resolve_bases\(", text)
+
+
+SUBSCRIPTIONS = """
+events = []
+
+
+def key(name):
+    events.append(name)
+    return int
+
+
+class Plain:
+    pass
+
+
+class Parent:
+    pass
+
+
+if False:
+    class Skipped(int[key("unreached")]):
+        pass
+
+
+try:
+    class Bad(Plain[key("plain")]):
+        events.append("body")
+except TypeError as error:
+    print(str(error))
+
+
+try:
+    class AlsoBad(int[key("builtin")]):
+        pass
+except TypeError as error:
+    print(str(error))
+
+
+def route(cls, arg):
+    events.append("hook")
+    print(cls is Plain, arg is int)
+    return Parent
+
+
+Plain.__class_getitem__ = classmethod(route)
+
+
+class Good(Plain[key("patched")]):
+    pass
+
+
+print(events, Good.__bases__ == (Parent,), isinstance(Good(), Parent))
+print("Bad" in globals(), "AlsoBad" in globals(), "Skipped" in globals())
+"""
+
+
+def test_subscriptions_observe_runtime_errors_and_hooks(tmp_path, python_program_compiler, pcc_runtime_archive):
+    path = tmp_path / "subscriptions.py"
+    out = tmp_path / "subscriptions.out"
+    path.write_text(SUBSCRIPTIONS, encoding="utf-8")
+    ref = subprocess.run([sys.executable, "-I", "-S", str(path)], capture_output=True,
+                         timeout=15, check=True)
+    python_program_compiler(str(path), str(out), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(out)], capture_output=True, timeout=15)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, ref.stdout, ref.stderr)
 
 
 def test_typing_generic_and_protocol_are_class_bases():

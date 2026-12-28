@@ -2159,12 +2159,6 @@ def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassL
     )
 
 
-def _classgen_subscripted_base_error(class_name: str, detail: str) -> ClassLoweringError:
-    return ClassLoweringError(
-        "PCC-PY-SUBSCRIPTED-BASE-UNIMPLEMENTED: class " + repr(class_name) + " " + detail
-    )
-
-
 # Builtin types whose subscription CPython 3.15 answers with __class_getitem__
 # (types.GenericAlias, whose __mro_entries__ is the origin type). ``type`` is
 # subscribed through its metaclass slot instead and behaves the same way.
@@ -2686,46 +2680,12 @@ class ClassLowering:
         separator = qualified.rfind(".")
         return separator > 0 and owned_base(qualified[:separator], qualified[separator + 1:])
 
-    def _subscripted_base_origin(self, cd: ClassDef, base):
-        """The base a subscripted base ``X[...]`` contributes, or None.
-
-        A base that is not a class is replaced by its ``__mro_entries__``
-        result (Language Reference 3.3.3.1). For the alias subscribing a
-        typing generic class makes, and for a builtin's types.GenericAlias,
-        that is the origin ``X`` alone: ``class G(B[int])`` has the bases of
-        ``class G(B)``. typing's own subscripted forms (Generic[T],
-        Protocol[T], List[int], ...) stay with owned-base lowering (None).
-        ``X`` is a name or an attribute: any other base is resolved as the
-        statement runs (_class_bases_are_computed).
-        """
-        target = base.obj
-        if self._base_is_owned_module_name(target):
-            return None
-        if not _is_ast_node(target, Name):
-            return target
-        ident = target.ident
-        if ident in self.classes:
-            if self._class_subscription_kind(ident, set()) == "":
-                raise _classgen_subscripted_base_error(
-                    cd.name, "subscripts " + repr(ident)
-                    + ", which is not subscriptable (CPython raises TypeError)"
-                )
-            return target
-        if (
-            not self._base_import_qualified(target)
-            and not self.parent._iterator_builtin_is_shadowed(ident)
-            and _classgen_builtin_type_is_unsubscriptable(ident)
-        ):
-            raise _classgen_subscripted_base_error(
-                cd.name, "subscripts builtin " + repr(ident)
-                + ", which is not subscriptable (CPython raises TypeError)"
-            )
-        return target
-
     def _subscript_is_a_value(self, base) -> bool:
         """Whether the subscripted base ``X[...]`` is what running it gives:
         ``X`` is no class, as in ``module.table["base"]``, or it is one whose
-        own ``__class_getitem__`` answers."""
+        own ``__class_getitem__`` answers. An unsupported subscription also
+        happens here, after evaluating the key. Its TypeError is catchable,
+        and a class may acquire the hook before this statement runs."""
         from pcc.frontends.python.pipeline_closed_world import base_is_run_time_value
 
         if not _is_ast_node(base, Subscript):
@@ -2735,8 +2695,11 @@ class ClassLowering:
         if qualified and base_is_run_time_value(self.parent._native_module_exports or {}, qualified):
             return True
         if _is_ast_node(target, Name):
-            return (target.ident in self.classes
-                    and self._class_subscription_kind(target.ident, set()) == "custom")
+            ident = target.ident
+            if ident in self.classes:
+                return self._class_subscription_kind(ident, set()) != "generic"
+            return (not qualified and _classgen_builtin_type_is_unsubscriptable(ident)
+                    and not self.parent._iterator_builtin_is_shadowed(ident))
         if not _is_ast_node(target, Attr):
             return False
         export = self.parent._native_module_expr_export_info(target.obj, target.name)
@@ -3205,9 +3168,10 @@ class ClassLowering:
                     changed = True
                     bases.append(base.obj)
                     continue
-                origin_base = self._subscripted_base_origin(cd, base)
-                if origin_base is not None:
-                    base = origin_base
+                # Only a known generic alias uses its origin directly.
+                # Owned typing forms keep their own lowering below.
+                if not self._base_is_owned_module_name(base.obj):
+                    base = base.obj
                     changed = True
             export = None
             if _is_ast_node(base, Attr):

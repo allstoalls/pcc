@@ -22,6 +22,7 @@ ROUND = {
     "python.abc.abcmeta-values": lambda i: i + 2,
     "python.abc.decorator-values": lambda i: i + 2,
     "python.classes.subscripted-bases": lambda i: i + 2,
+    "python.classes.subscripted-bases-unlowered": lambda i: i + 1,
     "python.classes.init-subclass-and-class-getitem": lambda i: (i + 5) + (i + 6),
     "python.classes.namespace-special-methods": lambda i: (i + 1 + i % 2) + (i + 3) + (i + 4),
     "python.classes.int-float-subclasses": lambda i: (i + 6) + (2 * i + 1),

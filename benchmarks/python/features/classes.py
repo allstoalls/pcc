@@ -223,6 +223,22 @@ def abstract_decorator(count: int) -> int:
     return total
 
 
+class Plain:
+    pass
+
+
+def subscription_error(count: int) -> int:
+    total = 0
+    for i in range(count):
+        try:
+            class Rejected(Plain[i]):
+                pass
+        except TypeError as error:
+            if str(error) == "type 'Plain' is not subscriptable":
+                total += i + 1
+    return total
+
+
 def subscripted_bases(count: int) -> int:
     total = 0
     for i in range(count):
@@ -423,6 +439,7 @@ CASES = {
     "python.abc.abcmeta-values": (abcmeta_values, 2144),
     "python.abc.decorator-values": (abstract_decorator, 2144),
     "python.classes.subscripted-bases": (subscripted_bases, 2144),
+    "python.classes.subscripted-bases-unlowered": (subscription_error, 2080),
     "python.classes.init-subclass-and-class-getitem": (class_hooks, 4736),
     "python.classes.namespace-special-methods": (namespace_methods, 6592),
     "python.classes.int-float-subclasses": (number_subclasses, 6496),
