@@ -47,8 +47,11 @@ def test_the_proof_checks_with_the_translation():
 
 #: What the theorems say, read from the outside: a tuple that nothing notes.
 CLAIMS = '''
-from pcc.proof.lone_death import dies_as_before
-from pcc.proof.lone_death_source import Back, Deeper, Dict, Drain, Event, Items, Leaf, Str, Tuple, Untrack, dies, dies_alone
+from pcc.proof.lone_death import dies_as_before, ends_as_before, over
+from pcc.proof.lone_death_source import (
+    Account, Back, Deeper, Dict, Drain, Event, Float, Items, Leaf, Poison, Put, Retire, Str, Trace, Tuple, Untrack, Whole, dies, dies_alone,
+    ends_alone, frees_alone, written_over,
+)
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool
 
@@ -71,6 +74,24 @@ def a_str(defers: Bool, references: Bool, deep: Bool) -> Eq[
     dies(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Str()), Both(True, [Leaf()]),
 ]:
     return dies_as_before(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Str())
+
+
+def a_float_at_once() -> And[
+    Eq[frees_alone(False, False, True, True, False, False, True, True, True, False), Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
+    Eq[ends_alone(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Float()),
+       Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
+]:
+    return Both(Refl(), ends_as_before(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Float()))
+
+
+def one_that_never_dies() -> Eq[
+    ends_alone(True, False, False, False, False, False, True, True, False, False, True, True, True, False, Str()), Both(True, [Whole()]),
+]:
+    return ends_as_before(True, False, False, False, False, False, True, True, False, False, True, True, True, False, Str())
+
+
+def over_both_words() -> Eq[written_over(), True]:
+    return over()
 '''
 
 
@@ -98,6 +119,15 @@ def test_the_theorem_gives_the_steps_of_the_long_way():
     (OBJ, "_py_decref_checked_tail", "if (last_flags & PY_FLAG_IMMORTAL) == 0 and (", "if ("),
     # Nobody would know that the object is dead, a weak reference least of all.
     (OBJ, "_py_decref_checked_tail", "last_flags | 524288)", "last_flags)"),
+    # The cell of a str would be freed that a table still has, or that an identity stands for.
+    (OBJ, "_end_alone", "| PY_FLAG_STR_INTERNED ", ""),
+    (OBJ, "_end_alone", "        and pcc_gc_frees_unnoted() != 0\n", ""),
+    # A str that somebody else has.
+    (OBJ, "_end_alone", "        and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1\n", ""),
+    # A tuple would keep what it holds for ever.
+    (OBJ, "_end_alone", "tag == PY_TYPE_FLOAT)", "tag == PY_TYPE_TUPLE)"),
+    # The count of a dead object would stay on the free cell.
+    (ALLOCATOR, "_object_magazine_put", "store_ptr(cell, 0, load_ptr(state, head_offset))", "store_ptr(cell, 16, load_ptr(state, head_offset))"),
     # The last reference in a tuple would be dropped and its object kept for ever.
     (ITEMS, "_release_nonterminal_alone", "or references <= 1:", "or references <= 0:"),
     (ITEMS, "_release_nonterminal_alone", "                store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, references - 1)\n", "                pass\n"),

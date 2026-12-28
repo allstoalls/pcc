@@ -51,7 +51,7 @@ def test_the_proof_checks_with_the_translation():
     (OBJ, "pcc_gc_clear_root", "        store_ptr(slot, 0, null())\n        _let_go_alone(old)\n", "        _let_go_alone(old)\n        store_ptr(slot, 0, null())\n"),
     # An old value that nobody else has would stay.
     (OBJ, "_let_go_alone", "if left > 1:", "if left > 0:"),
-    (OBJ, "_let_go_alone", "    _py_decref_checked_tail(old)", "    return"),
+    (OBJ, "_let_go_alone", "    _end_alone(old)", "    return"),
     (OBJ, "pcc_gc_clear_root", "        _let_go_alone(old)\n", ""),
     (OBJ, "pcc_gc_clear_root", "    _pcc_gc_store_root_counted(slot, null())", "    store_ptr(slot, 0, null())"),
     # A borrowed value would be let go of, or an owned one stay.

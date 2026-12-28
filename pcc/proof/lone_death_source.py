@@ -200,6 +200,11 @@ class Finish(Event):
 
 
 @dataclass(frozen=True)
+class Whole(Event):
+    """``_py_decref_checked_tail`` does it all."""
+
+
+@dataclass(frozen=True)
 class Less(Event):
     """The count is one less."""
 
@@ -222,6 +227,146 @@ def last_alone(immortal: Bool, plain: Bool, taken: Bool) -> And[Bool, list[Event
 def last(immortal: Bool, taken: Bool) -> And[Bool, list[Event]]:
     """``_py_decref_checked_tail`` for the last reference to an object with such a tag, as if it had no short way."""
     return Both(True, []) if immortal else Both(True, append([Zero()], append([Dead()], [Died()] if taken else [Finish()])))
+
+
+def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool, tag: Tag) -> And[Bool, list[Event]]:
+    """``_end_alone`` for the last reference to an object with such a tag."""
+    return (
+        (
+            Both(True, [Whole()]) if immortal or weak or tracked or special
+            else (
+                Both(True, [Whole()]) if watched
+                else (
+                    Both(True, [Whole()]) if switching
+                    else (
+                        (
+                            (
+                                (
+                                    (
+                                        Both(True, [Whole()]) if poisoned
+                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                    ) if live
+                                    else Both(True, [Whole()])
+                                ) if near
+                                else (
+                                    (
+                                        (
+                                            Both(True, [Whole()]) if poisoned
+                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                        ) if live
+                                        else Both(True, [Whole()])
+                                    ) if legacy
+                                    else (
+                                        (
+                                            (
+                                                Both(True, [Whole()]) if poisoned
+                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                            ) if live
+                                            else Both(True, [Whole()])
+                                        ) if bound
+                                        else Both(True, [Whole()])
+                                    )
+                                )
+                            ) if magazine
+                            else Both(True, [Whole()])
+                        ) if nameless
+                        else Both(True, [Whole()])
+                    )
+                )
+            )
+        ) if is_str(tag)
+        else (
+            (
+                Both(True, [Whole()]) if immortal or weak or tracked or special
+                else (
+                    Both(True, [Whole()]) if watched
+                    else (
+                        Both(True, [Whole()]) if switching
+                        else (
+                            (
+                                (
+                                    (
+                                        (
+                                            Both(True, [Whole()]) if poisoned
+                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                        ) if live
+                                        else Both(True, [Whole()])
+                                    ) if near
+                                    else (
+                                        (
+                                            (
+                                                Both(True, [Whole()]) if poisoned
+                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                            ) if live
+                                            else Both(True, [Whole()])
+                                        ) if legacy
+                                        else (
+                                            (
+                                                (
+                                                    Both(True, [Whole()]) if poisoned
+                                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                ) if live
+                                                else Both(True, [Whole()])
+                                            ) if bound
+                                            else Both(True, [Whole()])
+                                        )
+                                    )
+                                ) if magazine
+                                else Both(True, [Whole()])
+                            ) if nameless
+                            else Both(True, [Whole()])
+                        )
+                    )
+                )
+            ) if is_int(tag)
+            else (
+                (
+                    Both(True, [Whole()]) if immortal or weak or tracked or special
+                    else (
+                        Both(True, [Whole()]) if watched
+                        else (
+                            Both(True, [Whole()]) if switching
+                            else (
+                                (
+                                    (
+                                        (
+                                            (
+                                                Both(True, [Whole()]) if poisoned
+                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                            ) if live
+                                            else Both(True, [Whole()])
+                                        ) if near
+                                        else (
+                                            (
+                                                (
+                                                    Both(True, [Whole()]) if poisoned
+                                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                ) if live
+                                                else Both(True, [Whole()])
+                                            ) if legacy
+                                            else (
+                                                (
+                                                    (
+                                                        Both(True, [Whole()]) if poisoned
+                                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                    ) if live
+                                                    else Both(True, [Whole()])
+                                                ) if bound
+                                                else Both(True, [Whole()])
+                                            )
+                                        )
+                                    ) if magazine
+                                    else Both(True, [Whole()])
+                                ) if nameless
+                                else Both(True, [Whole()])
+                            )
+                        )
+                    )
+                ) if is_float(tag)
+                else Both(True, [Whole()])
+            )
+        )
+    )
 
 
 def dies_alone(weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, exact: Bool, live: Bool, frees: Bool, deep: Bool, outermost: Bool, tag: Tag) -> And[Bool, list[Event]]:
@@ -519,3 +664,8 @@ def frees_memory(watched: Bool, switching: Bool, nameless: Bool, near: Bool, leg
             else Both(True, [Other()])
         )
     )
+
+
+def written_over() -> Bool:
+    """The free cell uses the words of the count and of the flags for itself."""
+    return True

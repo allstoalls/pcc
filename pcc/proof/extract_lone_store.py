@@ -48,12 +48,13 @@ LET_GO = "_let_go_alone"
 
 
 def let_go(old):
-    """What ``_let_go_alone`` asks of an object with this name, does with it and reads."""
+    """What ``_let_go_alone`` asks of an object with this name, does with it and reads.
+    ``_end_alone`` is ``_py_decref_checked_tail`` for the only thread: ``lone_death.py``."""
     return {
         **{f"{LET_GO}: {question}": answer for question, answer in old_asks(old, "tag").items()}, f"{LET_GO}: left > 1": "others",
         f"{LET_GO}: is_tagged_int({old}) != 0": "(not old_header)", f"{LET_GO}: ptr_is_null({old}) != 0": "(not old_header)",
     }, {
-        f"store_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)": "Down()", f"_py_decref_checked_tail({old})": "Release()",
+        f"store_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)": "Down()", f"_end_alone({old})": "Release()",
     }, (f"{LET_GO}: tag: int = load_i32({old}, PYOBJECTHEADER_TYPE_TAG_OFFSET)", f"left: int = load_i64({old}, PYOBJECTHEADER_REFCOUNT_OFFSET)")
 
 

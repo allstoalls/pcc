@@ -25,6 +25,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_IMMORTAL,
     PY_FLAG_STR_INTERNED,
     PY_FLAG_STR_OFFSETS,
+    PY_FLAG_WEAK_REFERENCED,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -186,6 +187,8 @@ pcc_allocator_object_publish_fresh = extern(
 )
 pcc_gc_free_terminal_leaf = extern("pcc_gc_free_terminal_leaf", (c_ptr,), c_int64)
 pcc_allocator_alloc_live_alone = extern("pcc_allocator_alloc_live_alone", (c_int64, c_int64, c_int64), c_ptr)
+pcc_gc_frees_unnoted = extern("pcc_gc_frees_unnoted", (), c_int64)
+pcc_allocator_free_live_alone = extern("pcc_allocator_free_live_alone", (c_ptr,), c_int64)
 pcc_dealloc_alone = extern("pcc_dealloc_alone", (c_ptr, c_int64), c_int64)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing",
@@ -2560,8 +2563,26 @@ def _let_go_alone(old) -> None:
         if left > 1:
             store_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET, left - 1)
             return
-    # What py_decref does when nothing is left of its own questions.
-    _py_decref_checked_tail(old)
+    _end_alone(old)
+
+
+def _end_alone(o) -> None:
+    """_py_decref_checked_tail for the only thread. The last reference to a str,
+    an int or a float frees its cell at once: the count and the flag of a dead
+    object would be on words that the free cell uses for itself.
+    pcc/proof/lone_death.py."""
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if (
+        (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT)
+        and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1
+        and (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & (
+            PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536
+        )) == 0
+        and pcc_gc_frees_unnoted() != 0
+        and pcc_allocator_free_live_alone(o) != 0
+    ):
+        return
+    _py_decref_checked_tail(o)
 
 
 def _py_incref_checked_tail(o) -> None:

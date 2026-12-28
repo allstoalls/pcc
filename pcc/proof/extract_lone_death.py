@@ -127,6 +127,28 @@ if pcc_gc_counts_alone() != 0 and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) ==
 """
 
 
+def at_once(functions):
+    """``_end_alone`` for the last reference to an object with such a tag."""
+    kept = "|".join(("PY_FLAG_IMMORTAL", "PY_FLAG_WEAK_REFERENCED", "PY_FLAG_GC_TRACKED", "PY_FLAG_STR_INTERNED", "PY_FLAG_STR_OFFSETS", "65536"))
+    return Ways(functions, {
+        **{f"tag == PY_TYPE_{name}": f"is_{name.lower()}(tag)" for name in ("STR", "INT", "FLOAT")},
+        "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": True,
+        ast.unparse(ast.parse(f"load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ({kept})")): "(immortal or weak or tracked or special)",
+        **NOTHING_NOTED, **NAMELESS_ALONE, **IN_THE_CELL,
+    }, {**GIVES_BACK, "_py_decref_checked_tail(o)": "Whole()"}, quiet=(
+        "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", *CELL_QUIET,
+    ), into=("pcc_gc_frees_unnoted", "pcc_allocator_free_live_alone"))
+
+
+def words_of_a_free_cell(functions):
+    """Whether the free cell uses the words of the count and of the flags for itself: ``Put`` and ``Poison`` store over all of them."""
+    first = [ast.unparse(line) for line in functions["_object_magazine_put"].body if not isinstance(line, ast.If)]
+    return (
+        "store_ptr(cell, 0, load_ptr(state, head_offset))" in first
+        and (py_abi_constants.PYOBJECTHEADER_REFCOUNT_OFFSET, py_abi_constants.PYOBJECTHEADER_FLAGS_OFFSET) == (0, 12)
+    )
+
+
 def check_tags():
     """A tag that the short way takes is none of those that the long one treats in another way."""
     names = {name: value for name, value in vars(py_abi_constants).items() if name.startswith("PY_TYPE_")}
@@ -228,20 +250,27 @@ FREE_QUIET = (
 )
 
 
+#: What ``pcc_allocator_free_live_alone`` asks, does and reads.
+IN_THE_CELL = {
+    **STRUCTURE, **CACHES, "ptr_is_null(magazine)": "(not magazine)", "ptr_is_null(trace)": "(not traced)",
+    "load_i64(o, state_offset) != GC_STATE_LIVE": "(not live)", "load_i64(o, 8) == FREE_LIST_POISON": "poisoned",
+}
+GIVES_BACK = {
+    "store_i64(o, state_offset, GC_STATE_FREE)": "Retire()", "store_i64(o, 8, FREE_LIST_POISON)": "Poison()",
+    "_magazine_account(magazine, 0 - load_i64(o, GRANULE_REQUESTED_SIZE_OFFSET), 0 - usable)": "Account()",
+    "_trace_block(trace, o, -1)": "Trace()", "_object_magazine_put(magazine, o, usable)": "Put()",
+}
+CELL_QUIET = (
+    *WHERE, "magazine = global_load_ptr('pcc_allocator_object_magazine')", "usable: i64 = load_i64(o, GRANULE_USABLE_SIZE_OFFSET)",
+    "trace = load_ptr(magazine, MAGAZINE_TRACE)",
+)
+
+
 def memory(functions):
     """``_free_alone``, and the same frees when it declines."""
     quick = Ways(functions, {
-        **NOTHING_NOTED, **NAMELESS_ALONE, **NO_METADATA_ALONE, **STRUCTURE, **CACHES,
-        "ptr_is_null(magazine)": "(not magazine)", "ptr_is_null(trace)": "(not traced)",
-        "load_i64(o, state_offset) != GC_STATE_LIVE": "(not live)", "load_i64(o, 8) == FREE_LIST_POISON": "poisoned",
-    }, {
-        "store_i64(o, state_offset, GC_STATE_FREE)": "Retire()", "store_i64(o, 8, FREE_LIST_POISON)": "Poison()",
-        "_magazine_account(magazine, 0 - load_i64(o, GRANULE_REQUESTED_SIZE_OFFSET), 0 - usable)": "Account()",
-        "_trace_block(trace, o, -1)": "Trace()", "_object_magazine_put(magazine, o, usable)": "Put()", "py_gc_untrack(o)": "Untrack()",
-    }, quiet=(
-        *WHERE, "magazine = global_load_ptr('pcc_allocator_object_magazine')", "usable: i64 = load_i64(o, GRANULE_USABLE_SIZE_OFFSET)",
-        "trace = load_ptr(magazine, MAGAZINE_TRACE)",
-    ), into=("pcc_gc_frees_unnoted", "_free_alone", "pcc_allocator_free_live_alone"), stops={
+        **NOTHING_NOTED, **NAMELESS_ALONE, **NO_METADATA_ALONE, **IN_THE_CELL,
+    }, {**GIVES_BACK, "py_gc_untrack(o)": "Untrack()"}, quiet=CELL_QUIET, into=("pcc_gc_frees_unnoted", "_free_alone", "pcc_allocator_free_live_alone"), stops={
         # Not the only thread, or something to note: as before.
         "pcc_gc_free_dead_instance: if load_i32(global_addr('pcc_gc_free_watch_used'), 0) != 0:": "Other()",
     })
@@ -273,6 +302,7 @@ def translate(root=RUNTIME):
     check_tags()
     last, still = last_reference(functions)
     alone, with_others = items(functions)
+    leaf = at_once(functions)
     rounds = {name: loop(functions[name]) for name in ("_release_nonterminal_alone", "pcc_gc_release_nonterminal_tail")}
     answers = {"1": "True", "0": "False"}
     text = HEADER + "".join(written(title, about, ways.write(name, results, rounds.get(name)), QUESTIONS) for title, about, ways, name, results in (
@@ -280,6 +310,7 @@ def translate(root=RUNTIME):
          {"None": "True", "'declined'": "False"}),
         ("last", "``_py_decref_checked_tail`` for the last reference to an object with such a tag, as if it had no short way.", still,
          "_py_decref_checked_tail", {"None": "True"}),
+        ("ends_alone", "``_end_alone`` for the last reference to an object with such a tag.", leaf, "_end_alone", {"None": "True"}),
         ("dies_alone", "``pcc_dealloc_alone``.", short, "pcc_dealloc_alone", answers),
         ("dies", "``_finish_dead``, which follows where ``pcc_dealloc_alone`` declines.", whole, "_finish_dead", {"None": "True"}),
         ("item_alone", "One round of ``_release_nonterminal_alone``. No: this item is left to the caller.", alone, "_release_nonterminal_alone",
@@ -292,9 +323,12 @@ def translate(root=RUNTIME):
         ("frees_leaf", "``pcc_gc_free_terminal_leaf`` after ``_free_alone`` has declined.", steps, "pcc_gc_free_terminal_leaf", answers),
         ("frees_memory", "``pcc_gc_free_object_memory`` after ``_free_alone`` has declined.", steps, "pcc_gc_free_object_memory", {"None": "True"}),
     ))
-    for ways in (last, still, short, whole, alone, with_others, quick, steps):
+    for ways in (last, still, leaf, short, whole, alone, with_others, quick, steps):
         ways.nothing_left()
-    return text
+    return text + (
+        '\n\ndef written_over() -> Bool:\n    """The free cell uses the words of the count and of the flags for itself."""\n'
+        f"    return {words_of_a_free_cell(functions)}\n"
+    )
 
 
 HEADER = '''"""What happens when an object dies in a process with one thread, translated from the runtime's source.
@@ -354,7 +388,7 @@ def is_{name.lower()}(tag: Tag) -> Bool:
     ("Leaf", "The memory of an object without items is freed in one step."), ("Other", "Anything else."),
     ("Retire", "The word of the cell says that it is free."), ("Account", "The bytes are taken off the counts."), ("Trace", "The free is traced."),
     ("Zero", "The count becomes 0."), ("Dead", "The flag of a dead object is set."), ("Died", "``pcc_dealloc_alone`` has done its work."),
-    ("Finish", "``_finish_dead`` does it."), ("Less", "The count is one less."),
+    ("Finish", "``_finish_dead`` does it."), ("Whole", "``_py_decref_checked_tail`` does it all."), ("Less", "The count is one less."),
     ("Poison", "The cell is marked as freed."), ("Put", "The cell goes back to the cache of the thread."),
 ))
 

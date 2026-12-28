@@ -16,6 +16,11 @@ leaves the same items to ``py_decref``.
 functions that ask it first, and ``instance_as_before`` that a dead instance is
 untracked and freed as by the three steps note, untrack and free.
 
+``_end_alone`` leaves out the two steps between for a str, an int or a float.
+``ends_as_before``: it does all that those functions do, without the stores of
+the count and of the flag of a dead object where the free cell then stores over
+both words, or it leaves everything to them.
+
 ``lone_death_source.py`` has all of these as the runtime has them. That no
 other thread comes between the load and the store of a word is
 ``lone_transaction.py``.
@@ -24,8 +29,8 @@ from __future__ import annotations
 
 from pcc.proof.lists import append
 from pcc.proof.lone_death_source import (
-    Dict, Event, Float, Int, List, Other, Str, Tag, Tuple, Untrack, dies, dies_alone, drops_alone, frees_alone, frees_leaf, frees_memory,
-    item, item_alone, last, last_alone, notes,
+    Dead, Dict, Died, Event, Float, Int, Leaf, List, Other, Poison, Put, Str, Tag, Tuple, Untrack, Whole, Zero, dies, dies_alone, drops_alone,
+    ends_alone, frees_alone, frees_leaf, frees_memory, is_dict, is_list, is_tuple, item, item_alone, last, last_alone, notes, written_over,
 )
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Or, Refl
 from pcc.proof.runtime import Bool, Type
@@ -275,3 +280,135 @@ def item_as_before(empty: Bool, small: Bool, immortal: Bool, plain: Bool, dead: 
             return Refl()
         return Refl()
     return Refl()
+
+
+# -- a leaf at once --------------------------------------------------------------
+
+def puts(done: list[Event]) -> Bool:
+    match done:
+        case []:
+            return False
+        case [step, *rest]:
+            match step:
+                case Put():
+                    return True
+                case _:
+                    return puts(rest)
+
+
+def poisons(done: list[Event]) -> Bool:
+    match done:
+        case []:
+            return False
+        case [step, *rest]:
+            match step:
+                case Poison():
+                    return True
+                case _:
+                    return poisons(rest)
+
+
+def without_written_over(done: list[Event]) -> list[Event]:
+    """The steps but for a store of the count before ``Put`` and one of the flags before ``Poison``, which store over it."""
+    match done:
+        case []:
+            return []
+        case [step, *rest]:
+            match step:
+                case Zero():
+                    return without_written_over(rest) if puts(rest) else [step, *without_written_over(rest)]
+                case Dead():
+                    return without_written_over(rest) if poisons(rest) else [step, *without_written_over(rest)]
+                case _:
+                    return [step, *without_written_over(rest)]
+
+
+def holds_items(tag: Tag) -> Bool:
+    return is_tuple(tag) or is_list(tag) or is_dict(tag)
+
+
+def the_steps_between(watched: Bool, switching: Bool, nameless: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[
+    Eq[last_alone(False, True, True), Both(True, [Zero(), Dead(), Died()])], And[
+        Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Str()), Both(True, [Leaf()])], And[
+            Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Int()), Both(True, [Leaf()])],
+            Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Float()), Both(True, [Leaf()])],
+        ]]]:
+    """A leaf without a weak reference, of which nobody keeps a note, dies by ``Zero``, ``Dead`` and what ``Leaf`` is: ``leaf_as_before``."""
+    return Both(Refl(), Both(Refl(), Both(Refl(), Refl())))
+
+
+def in_full(kept: Bool, freed: And[Bool, list[Event]]) -> And[Bool, list[Event]]:
+    """These steps, or the long way."""
+    if kept:
+        return Both(True, [Whole()])
+    match freed:
+        case Both(done, steps):
+            return Both(True, without_written_over([Zero(), Dead(), *steps]) if done else [Whole()])
+
+
+def over() -> Eq[written_over(), True]:
+    return Refl()
+
+
+def a_cell(live: Bool, traced: Bool, poisoned: Bool) -> Eq[
+    ends_alone(False, False, False, False, False, False, True, True, False, False, live, True, traced, poisoned, Str()),
+    in_full(False, frees_alone(False, False, True, True, False, False, live, True, traced, poisoned)),
+]:
+    if live:
+        if poisoned:
+            return Refl()
+        if traced:
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def a_leaf(
+    immortal: Bool, weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool,
+    live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+) -> Eq[
+    ends_alone(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned, Str()),
+    in_full(immortal or weak or tracked or special, frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
+]:
+    if immortal:
+        return Refl()
+    if weak:
+        return Refl()
+    if tracked:
+        return Refl()
+    if special:
+        return Refl()
+    if watched:
+        return Refl()
+    if switching:
+        return Refl()
+    if nameless:
+        if magazine:
+            if near:
+                return a_cell(live, traced, poisoned)
+            if legacy:
+                return a_cell(live, traced, poisoned)
+            if bound:
+                return a_cell(live, traced, poisoned)
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def ends_as_before(
+    immortal: Bool, weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool,
+    live: Bool, magazine: Bool, traced: Bool, poisoned: Bool, tag: Tag,
+) -> Eq[
+    ends_alone(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned, tag),
+    in_full(holds_items(tag) or immortal or weak or tracked or special,
+            frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
+]:
+    match tag:
+        case Str():
+            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+        case Int():
+            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+        case Float():
+            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+        case _:
+            return Refl()
