@@ -39,6 +39,31 @@ print(data.decode()); os.close(master); os.waitpid(child, 0)
 import readline
 
 
+class Redirected:
+    def fileno(self):
+        events.append("fileno")
+        raise OSError
+
+    def readline(self):
+        events.append("read")
+        return "redirected\n"
+
+
+class Prompt:
+    def __str__(self):
+        events.append("prompt")
+        return "fallback> "
+
+
+events = []
+previous = sys.stdin
+sys.stdin = Redirected()
+try:
+    print(input(Prompt()), events)
+finally:
+    sys.stdin = previous
+
+
 def r(f, *a, **k):
     try: print(repr(f(*a, **k)))
     except Exception as e: print(type(e).__name__, e, getattr(e, "errno", None))

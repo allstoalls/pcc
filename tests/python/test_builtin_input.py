@@ -38,11 +38,104 @@ print(shadow(1))
 
 INPUT = "one\n\ntab\tand space \n\u4e09 trailing\r\nno newline"
 
+HOOKS = r'''
+import sys
+
+events = []
+
+
+class Source:
+    def fileno(self):
+        events.append("fileno")
+        if problem == "bad-fd":
+            return "not an fd"
+        raise OSError("not a terminal")
+
+    def readline(self):
+        events.append("read")
+        return line
+
+
+class Destination:
+    @property
+    def write(self):
+        events.append("lookup")
+        return self.record
+
+    def record(self, value):
+        events.append(("write", value))
+        if problem == "write":
+            raise ValueError("write failed")
+
+    def flush(self):
+        events.append("flush")
+        raise RuntimeError("ignored")
+
+
+class ErrorStream:
+    def flush(self):
+        events.append("stderr")
+        sys.stdin = sys.stdout = None
+        raise OSError("ignored")
+
+
+class Prompt:
+    def __str__(self):
+        events.append("str")
+        if problem == "prompt":
+            raise KeyError("no prompt")
+        return "ready?"
+
+
+class Text(str):
+    def __len__(self):
+        raise AssertionError("custom length")
+
+    def __getitem__(self, index):
+        raise AssertionError("custom item")
+
+
+def check(reader):
+    original = sys.stdin, sys.stdout, sys.stderr
+    events.clear()
+    sys.stdin = Source()
+    sys.stdout = Destination()
+    sys.stderr = None if problem == "missing" else ErrorStream()
+    try:
+        result = reader(Prompt())
+        return result, result is line, list(events)
+    except Exception as exc:
+        return type(exc).__name__, str(exc), list(events)
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = original
+
+
+responses = []
+for line, problem in [("a\r\n", ""), (Text("plain"), ""), (Text("str\n"), ""), (b"b\n", ""),
+                      (b"", ""), (12, ""), ("", "missing"), ("", "write"), ("", "prompt"), ("", "bad-fd")]:
+    responses.append(check(input))
+'''
+
+
+def test_input_wrapper_stream_hooks():
+    from pcc.frontends.python import builtin_function_values as values
+
+    expected = {}
+    exec(HOOKS, expected)
+    helpers, wrapper = values._SOURCES["input"]
+    actual = {}
+    for name in helpers:
+        exec(values._HELPERS[name], actual)
+    exec(wrapper, actual)
+    actual["input"] = actual[values.BUILTIN_VALUE_PREFIX + "input"]
+    exec(HOOKS, actual)
+    assert actual["responses"] == expected["responses"]
+
 
 @pytest.mark.integration
 def test_input_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / "read_lines.py"
-    source.write_text(PROGRAM, encoding="utf-8")
+    source.write_text(PROGRAM + HOOKS + "\nprint(responses)\n", encoding="utf-8")
     environment = dict(os.environ, PYTHONIOENCODING="utf-8", LC_ALL="en_US.UTF-8")
     binary = tmp_path / "read_lines"
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))

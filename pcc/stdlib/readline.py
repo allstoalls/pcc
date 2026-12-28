@@ -516,22 +516,32 @@ def _read_line(prompt):
     return _line
 
 
-def _input(prompt):
-    """input() calls this once the module is imported: the line, or None when
-    the standard streams are not the terminal."""
-    source, output = _sys.stdin, _sys.stdout
+def _input(source, output, args):
+    """Read an interactive line, or decline before converting the prompt."""
     try:
-        if source.fileno() != 0 or output.fileno() != 1 or not _os.isatty(0) or not _os.isatty(1):
-            return None
-    except Exception:
+        encoding = source.encoding
+        errors = source.errors
+    except BaseException:
         return None
-    if "\0" in prompt:
-        raise ValueError("input: prompt string cannot contain null characters")
-    prompt = prompt.encode(output.encoding, output.errors) + b"\0"
-    if _sys.stderr is not None:
-        _sys.stderr.flush()
-    output.flush()
-    address = _read_line(prompt)
+    if not isinstance(encoding, str) or not isinstance(errors, str):
+        return None
+    try:
+        output.flush()
+    except BaseException:
+        pass
+    prompt = b""
+    if args:
+        try:
+            output_encoding = output.encoding
+            output_errors = output.errors
+        except BaseException:
+            return None
+        if not isinstance(output_encoding, str) or not isinstance(output_errors, str):
+            return None
+        prompt = str.encode(str(args[0]), output_encoding, output_errors)
+        if b"\0" in prompt:
+            raise ValueError("input: prompt string cannot contain null characters")
+    address = _read_line(prompt + b"\0")
     if not address:
         raise EOFError
     try:
@@ -544,7 +554,7 @@ def _input(prompt):
                 _direct(_add_history, address)
     finally:
         _direct(_libc_free, address)
-    return data.decode(source.encoding, source.errors)
+    return data.decode(encoding, errors)
 
 
 _startup_entry = _callback(_on_startup)

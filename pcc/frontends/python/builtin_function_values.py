@@ -57,6 +57,22 @@ _HELPERS = {
         noun = " argument, got " if high == 1 else " arguments, got "
         raise TypeError(name + " expected at most " + str(high) + noun + str(count))
 ''',
+    "input_fd": \
+'''def __pcc_builtin_input_fd(stream, expected):
+    import sys
+    try:
+        fd = stream.fileno()
+    except BaseException:
+        return False
+    # Like itertools._ssize, get the index without pulling in operator.
+    # A failed fileno() selects ordinary streams. A bad return is an error.
+    if type(fd) is not int:
+        fd = range(fd).stop
+    limit = 2147483647 if sys.platform == "win32" else sys.maxsize
+    if fd > limit or fd < -limit - 1:
+        raise OverflowError("Python int too large to convert to C long")
+    return fd == expected
+''',
     "clinic": \
 '''def __pcc_builtin_clinic(name, args, kwargs, names, required, keyword_from):
     count = len(args)
@@ -236,32 +252,64 @@ _SOURCES = {
     "hasattr": _fixed("hasattr", "obj, name"),
     # The text streams do the work, but a program that has imported readline
     # edits the line on a terminal.
-    "input": (("positional",),
-              "def " + BUILTIN_VALUE_PREFIX + "input(*args, **kwargs):\n"
-              "    import sys\n"
-              "    __pcc_builtin_positional(\"input\", args, kwargs, 0, 1)\n"
-              "    source = sys.stdin\n"
-              "    output = sys.stdout\n"
-              "    if source is None:\n"
-              "        raise RuntimeError(\"lost sys.stdin\")\n"
-              "    if output is None:\n"
-              "        raise RuntimeError(\"lost sys.stdout\")\n"
-              "    editor = sys.modules.get(\"readline\")\n"
-              "    if editor is not None:\n"
-              "        line = editor._input(str(args[0]) if args else \"\")\n"
-              "        if line is not None:\n"
-              "            return line\n"
-              "    if args:\n"
-              "        output.write(str(args[0]))\n"
-              "    output.flush()\n"
-              "    line = source.readline()\n"
-              "    if not isinstance(line, str):\n"
-              "        raise TypeError(\"object.readline() returned non-string\")\n"
-              "    if not line:\n"
-              "        raise EOFError(\"EOF when reading a line\")\n"
-              "    if line[-1] == \"\\n\":\n"
-              "        return line[:-1]\n"
-              "    return line\n"),
+    "input": (("positional", "input_fd"), "def " + BUILTIN_VALUE_PREFIX + r'''input(*args, **kwargs):
+    import sys
+    __pcc_builtin_positional("input", args, kwargs, 0, 1)
+    try:
+        source = sys.stdin
+    except AttributeError:
+        source = None
+    if source is None:
+        raise RuntimeError("lost sys.stdin")
+    try:
+        output = sys.stdout
+    except AttributeError:
+        output = None
+    if output is None:
+        raise RuntimeError("lost sys.stdout")
+    try:
+        error = sys.stderr
+    except AttributeError:
+        error = None
+    if error is None:
+        raise RuntimeError("lost sys.stderr")
+    try:
+        error.flush()
+    except BaseException:
+        pass
+    if (__pcc_builtin_input_fd(source, 0) and sys.__stdin__.isatty()
+            and __pcc_builtin_input_fd(output, 1) and sys.__stdout__.isatty()):
+        editor = sys.modules.get("readline")
+        if editor is not None:
+            line = editor._input(source, output, args)
+            if line is not None:
+                return line
+    if args:
+        output.write(str(args[0]))
+    try:
+        output.flush()
+    except BaseException:
+        pass
+    line = source.readline()
+    kind = type(line)
+    if kind is str:
+        if not line:
+            raise EOFError("EOF when reading a line")
+        return line.removesuffix("\n")
+    if issubclass(kind, str):
+        data = str.__str__(line)
+        end = "\n"
+    elif issubclass(kind, bytes):
+        data = line if kind is bytes else bytes.__getitem__(line, slice(None))
+        end = 10
+    else:
+        raise TypeError(type(source).__name__ + ".readline() must return a str, not " + kind.__name__)
+    if not data:
+        raise EOFError("EOF when reading a line")
+    if data[-1] == end:
+        return data[:-1]
+    return line
+'''),
     "isinstance": _fixed("isinstance", "obj, class_or_tuple"),
     "issubclass": _fixed("issubclass", "cls, class_or_tuple"),
     "iter": _positional("iter", 1, 2, {1: "return iter(args[0])", 2: "return iter(args[0], args[1])"}),
