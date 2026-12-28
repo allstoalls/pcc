@@ -67,7 +67,7 @@ def _fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(parity.templates, "destinations", lambda build: jobs)
     monkeypatch.setattr(parity.templates, "source_files",
                         lambda root: {parity.templates.GENERATOR: "a" * 64})
-    monkeypatch.setattr(parity.head, "build_plan", lambda root: root)
+    monkeypatch.setattr(parity.head, "build_plan", lambda root, *, generated_root: root)
     monkeypatch.setattr(parity.head, "validate_plan", lambda plan: None)
     monkeypatch.setattr(parity.meson, "plan", lambda *_: dict(cpu_values={}, source_sha256={}))
     monkeypatch.setattr(parity.meson, "_mesonbuild_digest", lambda _: parity.meson.MESONBUILD_SHA256)

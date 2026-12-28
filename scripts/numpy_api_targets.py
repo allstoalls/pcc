@@ -120,10 +120,14 @@ def _products(directory, names):
     return hashes
 
 
-def render(build, generated, *, compiler, archive):
+def render(build, generated, *, compiler, archive, source_plan=None):
     """Build all four tools and publish the six files only after a complete check."""
     source = build.parents[2]
-    check_rules(build)
+    targets = TARGETS if source_plan is None else source_plan.api_targets
+    if source_plan is None:
+        check_rules(build)
+    elif list(targets.items()) != list(TARGETS.items()):
+        raise ValueError("NumPy API source target mismatch")
     inputs = source_files(source)
     if any(path.name in PRODUCTS for path in generated.rglob("*")):
         raise ValueError("pre-existing NumPy API output")
@@ -140,7 +144,7 @@ def render(build, generated, *, compiler, archive):
         raise ValueError("NumPy API source copy differs")
     tools = {}
     products = {}
-    for script, names in TARGETS.items():
+    for script, names in targets.items():
         folder = work / Path(script).stem
         folder.mkdir()
         with renderer.built_renderer(staged / script, compiler=compiler, archive=archive, work=folder) as built:
@@ -150,7 +154,8 @@ def render(build, generated, *, compiler, archive):
         if any(current[name] != expected for name, expected in products.items()):
             raise ValueError("a NumPy API dependency changed during generation")
         products = current
-    check_rules(build)
+    if source_plan is None:
+        check_rules(build)
     if source_files(source) != inputs or source_files(staged) != inputs:
         raise ValueError("NumPy API generator inputs changed during rendering")
     if inventory_digest(products) != RESULT_SHA256:

@@ -397,7 +397,7 @@ covering [static objects](https://github.com/allstoalls/pcc/issues/243)
 and [capsule callbacks](https://github.com/allstoalls/pcc/issues/245).
 That run used a configured target inventory. The
 [census](../scripts/numpy_compile_census.py) now derives the installed extension
-names and ordered object inputs from source. Generator edges, compiler
+names, generator actions and ordered object inputs from source. Compiler
 metadata and options still come from an existing Meson build. Derive those
 inputs from source, compare the generated files and repeat the application
 checks on both sites. The full upstream suite remains open.
@@ -530,9 +530,10 @@ A complete census with `--link-runtime` or `--cython` also
 [expands the stock source templates](../scripts/numpy_source_templates.py).
 PCC builds NumPy's `process_src_template.py` with its original
 `conv_template.py` processor. The renderer reads each of the 38 templates
-once under the original relative name. The census reads producer and
-consumer paths from Meson's Ninja graph and writes separate copies for
-each target. It never runs the commands recorded in that graph. The
+once under the original relative name. The complete Darwin replay derives
+all 77 destinations from the original Meson declarations. The independent
+comparison and partial replays read the configured Ninja graph. Each
+target gets a separate copy. The
 [template test](../tests/c/test_numpy_meson_templates.py) compares each
 result with a separate CPython rendering. A partial `--only` check retains
 the configured C and C++ templates.
@@ -570,6 +571,8 @@ direct objects must select the matching interface. The
 [tests](../tests/c/test_numpy_meson_extensions.py) cover 177 distinct
 objects and their 236 ordered uses across 19 extensions. The independent
 comparison checks both builds against Ninja and Meson's target inventory.
+The core input check reads newly rendered C and C++ sources from each
+replay directory, even when old files are present in the reference build.
 
 For the [private header](../scripts/numpy_private_abi.py) each driver runs
 NumPy's checks and the conditional C99 macro and `Python.h` queries.
@@ -638,8 +641,10 @@ test. The reference directory must come from a separate Cython run.
 The replay rebuilds the Cython package tree from NumPy 2.4.4 sources.
 The selected PCC compiles the stock Tempita driver and runs it on the
 two `_bounded_integers` templates. Ten files come directly from the source
-package. The replay takes the Cython commands from Meson and runs them
-with external tools disabled. It ignores old Cython inputs and C products
+package. The complete Darwin replay derives the nine commands from the
+original source declarations and vendored Meson Cython compiler. Partial
+replays still use the recorded commands. Both run with external tools
+disabled. The replay ignores old Cython inputs and C products
 in the build directory. The independent reference directory must contain
 the rendered `.pxd` and `.pyx` files, the nine C outputs and their `.dep`
 files. The comparison resolves every dependency relative to its build,
@@ -674,8 +679,9 @@ path, the replay reads the SDK version from `SDKSettings.json` to supply
 `__MAC_OS_X_VERSION_MAX_ALLOWED` to the owned headers. Without that SDK
 ceiling, NumPy could request `dgelsd$NEWLAPACK_` instead of Accelerate's
 `dgelsd$NEWLAPACK`. An explicit definition takes precedence.
-The linker reads the selected module's framework arguments from
-`meson-info/intro-targets.json`. On Darwin arm64, passing
+The complete replay assigns frameworks from source dependencies. The
+independent comparison reads them from `meson-info/intro-targets.json`.
+On Darwin arm64, passing
 `link_args=["-framework", "Accelerate"]` to `pcc.build(..., kind="sharedlib")`
 selects that system framework. The [loader tests](../tests/c/test_owned_shared_api.py)
 check its bindings separately from libSystem and execute a matrix product.

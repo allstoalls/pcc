@@ -150,13 +150,14 @@ def destinations(build):
     return jobs
 
 
-def render_sources(build, generated, jobs, *, compiler, archive):
+def render_sources(build, generated, jobs, *, compiler, archive, source_plan=None):
     """Expand each stock input once and publish independent files for all consumers."""
     from scripts import numpy_meson_renderer as renderer
 
-    if jobs != destinations(build):
-        raise ValueError("NumPy template input plan differs from the configured graph")
     source = build.parents[2]
+    expected = source_plan.templates if source_plan is not None else destinations(build)
+    if jobs != expected or set(jobs.values()) != {p for p in source_files(source) if p.endswith(".src")}:
+        raise ValueError("NumPy template input plan differs from the configured graph")
     work = generated.parent / "source-renderer"
     cwd = work / "build/pcc-package/meson-build"
     cwd.mkdir(parents=True)
@@ -179,7 +180,8 @@ def render_sources(build, generated, jobs, *, compiler, archive):
             hashes[name] = digest(output)
     if inventory_digest(hashes) != RESULT_SHA256:
         raise ValueError("NumPy template output differs from the pinned rendering")
-    if jobs != destinations(build) or source_files(source) != source_files(work):
+    if ((source_plan is None and jobs != destinations(build))
+            or source_files(source) != source_files(work)):
         raise ValueError("NumPy template inputs changed during rendering")
     for relative, name in jobs.items():
         path = generated / relative

@@ -100,14 +100,14 @@ def _generate(tool, directory, flags, source, output, reference, library_env):
 
 
 def regenerate(build: Path, generated: Path, units, tool: Path, *, reference=None, limited_api=None,
-               zstd=None, compiler=None, archive=None):
+               zstd=None, compiler=None, archive=None, source_plan=None):
     """Bind only newly generated and, if requested, byte-checked inputs."""
     if limited_api is not None and not re.fullmatch(r"0x[0-9a-fA-F]{8}", limited_api):
         raise ValueError("Py_LIMITED_API requires a hexadecimal Python version")
     tool = tool.resolve(strict=True)
     digest = hashlib.sha256(tool.read_bytes()).hexdigest()
     libraries = check_native_linkage(tool)
-    jobs = _jobs(build)
+    jobs = _jobs(build) if source_plan is None else source_plan.cython
     source = build.parents[2]
     stage = generated.parent / "cython"
     directory = stage / build.relative_to(source)
@@ -141,6 +141,8 @@ def regenerate(build: Path, generated: Path, units, tool: Path, *, reference=Non
             unit["source"] = str(directory / relative)
     if not outputs:
         raise ValueError("no Cython-generated C input selected")
+    if source_plan is not None and set(outputs) != set(jobs):
+        raise ValueError("incomplete NumPy Cython source plan")
     if hashlib.sha256(tool.read_bytes()).hexdigest() != digest:
         raise ValueError("native Cython executable changed during generation")
     if provider is not None:

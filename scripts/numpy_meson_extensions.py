@@ -15,6 +15,7 @@ import re
 
 from scripts.numpy_source_frontier import inventory_digest
 
+CYTHON_COMPILER = "vendored-meson/meson/mesonbuild/compilers/cython.py"
 RULES = (
     "meson.build", "numpy/meson.build", "numpy/_core/meson.build",
     "numpy/fft/meson.build", "numpy/linalg/meson.build", "numpy/random/meson.build",
@@ -22,8 +23,9 @@ RULES = (
     "vendored-meson/meson/mesonbuild/backend/backends.py",
     "vendored-meson/meson/mesonbuild/backend/ninjabackend.py",
     "vendored-meson/meson/mesonbuild/modules/features/module.py",
+    CYTHON_COMPILER,
 )
-RULES_SHA256 = "81137225518cd66bf589c2c6c6e4d72bf1f0fe9351267b977f3403d5b221fc4b"
+RULES_SHA256 = "f2925af751537f1acebb4e4ea4e3140d584096a40f910c9e4228536e4ab45c43"
 ACCELERATE = ("-framework", "Accelerate")
 _PROVIDER_FLAGS = {"-DACCELERATE_NEW_LAPACK", "-DHAVE_CBLAS", "-DBLAS_SYMBOL_SUFFIX=$NEWLAPACK"}
 _EXTENSION = re.compile(
@@ -65,7 +67,8 @@ def source_rules(source):
         rules[name] = path.read_bytes()
     if inventory_digest({n: hashlib.sha256(b).hexdigest() for n, b in rules.items()}) != RULES_SHA256:
         raise ValueError("changed NumPy extension rules")
-    return {name: content.decode() for name, content in rules.items() if not name.endswith(".py")}
+    return {name: content.decode() for name, content in rules.items()
+            if name == CYTHON_COMPILER or not name.endswith(".py")}
 
 
 def declarations(rules):

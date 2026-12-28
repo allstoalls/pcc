@@ -354,7 +354,7 @@ def _build_information(folder, source, report, artifacts):
 def compare(build: Path, archive: Path, reference: Path, host: Path, native: Path):
     build, archive, reference, host, native = (p.resolve(strict=True) for p in (
         build, archive, reference, host, native))
-    head.validate_plan(head.build_plan(build.parents[2]))
+    head.validate_plan(head.build_plan(build.parents[2], generated_root=host / "generated"))
     plan = plans.configured_plan(build)
     _require(plan.links == modules.ninja_plan(build), "ordered NumPy objects differ from Ninja")
     _require(meson._mesonbuild_digest(build.parents[2]) == meson.MESONBUILD_SHA256,

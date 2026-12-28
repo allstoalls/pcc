@@ -8,7 +8,7 @@ for its platform options, the reference ABI and the flags of each unit.
 from __future__ import annotations
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import re
@@ -22,11 +22,14 @@ class ObjectPlan:
     links: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]]
     # Each translation unit names an input below either the generated or source root.
     inputs: dict[str, tuple[bool, str]]
+    templates: dict[str, str] = field(default_factory=dict)
+    api_targets: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    cython: dict[Path, tuple[list[str], Path]] = field(default_factory=dict)
 
 
 def _arguments(body):
     """The selected calls have one keyword per line. Inspect only the AST."""
-    expression = re.sub(r"^( +)(\w+):", r"\1\2=", body, flags=re.M)
+    expression = re.sub(r"^( +)(\w+) *:", r"\1\2=", body, flags=re.M)
     call = ast.parse("rule(" + expression + ")", mode="eval").body
     return call.args, {kw.arg: kw.value for kw in call.keywords}
 
@@ -60,7 +63,7 @@ def _files(text, node, row=()):
             # Top-level lists include the empty lapack_lite_sources. Only
             # the BLAS branch adds sources on this profile.
             group = re.search(
-                rf"^{item.id} = (?:(?:multiarray|umath)_gen_headers \+ )?(\[[^\n]*\]|\[.*?^\])$",
+                rf"^{item.id} = ((?:(?:multiarray|umath)_gen_headers \+ )?(?:\[[^\n]*\]|\[.*?^\]))$",
                 text, re.M | re.S,
             )
             if not group:
@@ -73,9 +76,9 @@ def _files(text, node, row=()):
         if isinstance(item, ast.Call) and ast.unparse(item.func) in ("src_file.process", "fs.copyfile"):
             item, = item.args
         name = ast.literal_eval(item)
-        if name.removesuffix(".src").endswith((".c", ".cc", ".cpp", ".pyx")):
+        if name.endswith((".c", ".cc", ".cpp", ".pyx", ".src")):
             yield name
-        elif not name.removesuffix(".src").endswith((".h", ".inc")):
+        elif not name.endswith((".h", ".inc")):
             raise ValueError(f"unknown NumPy source kind: {name}")
 
 
@@ -88,6 +91,12 @@ def _objects(plan, target, sources):
             relative = package + "/" + name + ".c"
         elif name.endswith(".src"):
             relative = Path(name).stem
+            destination = target + ".p/" + relative
+            if destination in plan.templates:
+                raise ValueError(f"duplicate NumPy template output: {destination}")
+            plan.templates[destination] = package + "/" + name
+            if relative.endswith((".h", ".inc")):
+                continue
         else:
             relative = None
         if relative:
@@ -142,23 +151,77 @@ def _multitargets(plan, rules):
 
     for table, body in re.findall(r"^foreach gen_mtargets : \[(.*?)^\]\n(.*?)^endforeach$", core, re.M | re.S):
         owner, = re.findall(r"^ +(\w+)\.extend\(mtargets\)$", body, re.M)
+        headers, = re.findall(r"gen_mtargets\[0\], (\w+) \+ gen_mtargets\[1\]", body)
         baseline = bool(re.search(r"^ +baseline: CPU_BASELINE,", body, re.M))
         for header, expression, flags in re.findall(
             r"^  \[\n    '(\w+\.dispatch\.h)',\n    ([^\n]+),\n(.*?)^  \],$", table, re.M | re.S
         ):
             # The only conditional arm64 entries are guarded by use_highway.
             features = re.findall(r"\b\w+\b", re.sub(r"#[^\n]*", "", flags))
-            add(owner, header, ast.parse(expression, mode="eval").body, baseline, features)
+            files = ast.parse(headers + " + " + expression, mode="eval").body
+            add(owner, header, files, baseline, features)
     if visited != set(re.findall(r"'(\w+\.dispatch\.h)'", core)):
         raise ValueError("incomplete NumPy dispatch source tables")
     return {key: tuple(o for f in ("baseline", *dispatch.DETECT) for o in members.get(f, ()))
             for key, members in variants.items()}
 
 
-def _expand(rules, suffix):
+def _custom_targets(plan, rules):
+    """The core has one shared template and four API generators."""
+    from scripts import numpy_api_targets as api
+    from scripts.numpy_source_api import MULTIARRAY
+
+    core = rules["numpy/_core/meson.build"]
+    for body in re.findall(r"^\w+ = custom_target\((.*?)^\)$", core, re.M | re.S):
+        _, kwargs = _arguments(body)
+        inputs = [ast.literal_eval(item) for item in _flatten(kwargs["input"], ())]
+        outputs = tuple(ast.literal_eval(item) for item in _flatten(kwargs["output"], ()))
+        command = kwargs["command"].elts
+        source = api.CORE + inputs[0]
+        if command[0].id == "src_file_cli":
+            if len(inputs) != 1 or outputs != (Path(source).stem,) or not source.endswith(".h.src"):
+                raise ValueError("unexpected shared NumPy template")
+            plan.templates[api.CORE + outputs[0]] = source
+            continue
+        if command[0].id != "py" or source in plan.api_targets:
+            raise ValueError(f"unexpected NumPy generator: {source}")
+        expected = [inputs[0]]
+        if source == api.DOC:
+            expected.append("code_generators/ufunc_docstrings.py")
+        if inputs != expected:
+            raise ValueError(f"unexpected NumPy generator inputs: {source}")
+        if source == MULTIARRAY and ast.unparse(command[-1]) != "src_umath_api_c":
+            raise ValueError("missing NumPy multiarray dependency")
+        plan.api_targets[source] = outputs
+    if list(plan.api_targets.items()) != list(api.TARGETS.items()):
+        raise ValueError("unexpected NumPy API generator order or products")
+
+
+def _cython_jobs(plan, rules, source):
+    """Use the vendored compiler's dependency and default arguments for Cython 3.2.4."""
+    from scripts import numpy_cython_inputs as cython
+
+    tree = ast.parse(rules[modules.CYTHON_COMPILER])
+    methods = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    depfiles = methods["get_dependency_gen_args"].body[0]
+    always = methods["get_always_args"].body[0]
+    random = rules["numpy/random/meson.build"]
+    extra, = re.findall(r"^  cython_args \+= (.+)$", random, re.M)
+    flags = [*ast.literal_eval(depfiles.body[0].value), *ast.literal_eval(always.value),
+             "-3", *ast.literal_eval(extra)]
+    for generated, name in plan.inputs.values():
+        if not generated or not name.endswith(".pyx.c"):
+            continue
+        input_name = name.split(".p/", 1)[1].removesuffix(".c")
+        staged = input_name in cython.COPIES or input_name in cython.TEMPLATES
+        plan.cython[Path(name)] = flags, Path(input_name) if staged else source / input_name
+
+
+def _expand(source, rules, suffix):
     if not re.fullmatch(r"\.cpython-3\d+-darwin\.so", suffix):
         raise ValueError("unsupported NumPy reference ABI")
     plan = ObjectPlan({}, {})
+    _custom_targets(plan, rules)
     variants = _multitargets(plan, rules)
     archives = {}
     declarations = modules.declarations(rules)
@@ -191,12 +254,13 @@ def _expand(rules, suffix):
         plan.links[target] = name, objects, modules.ACCELERATE if decl.dependencies else ()
     if set(plan.inputs) != {obj for _, objects, _ in plan.links.values() for obj in objects}:
         raise ValueError("unlinked NumPy source object")
+    _cython_jobs(plan, rules, source)
     return plan
 
 
 def source_plan(source, suffix):
     """Expand installed modules, static libraries and objects without a build tree."""
-    return _expand(modules.source_rules(source), suffix)
+    return _expand(source, modules.source_rules(source), suffix)
 
 
 def configured_plan(build):
@@ -208,6 +272,7 @@ def configured_plan(build):
     require_build_options(build, {
         **OPTIONS, "disable-highway": False, "cpu-baseline": "min", "cpu-baseline-detect": "auto",
         "cpu-dispatch": "max", "test-simd": _simd_options(rules),
+        "cython_language": "c", "cython_version": "3", "cython_args": [],
     })
     dependencies = json.loads((build / "meson-info/intro-dependencies.json").read_bytes())
     python = [d for d in dependencies if d["name"].startswith("python-")]
@@ -219,7 +284,7 @@ def configured_plan(build):
             or tuple(accelerate[0]["link_args"][-2:]) != modules.ACCELERATE
             or "-DACCELERATE_NEW_LAPACK" not in accelerate[0]["compile_args"]):
         raise ValueError("expected NumPy's configured Accelerate interface")
-    return _expand(rules, ".cpython-" + python[0]["version"].replace(".", "") + "-darwin.so")
+    return _expand(build.parents[2], rules, ".cpython-" + python[0]["version"].replace(".", "") + "-darwin.so")
 
 
 def check_sources(plan, source, generated, units):

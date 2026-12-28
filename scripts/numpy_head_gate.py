@@ -218,10 +218,15 @@ def _metadata_identity(pkg_info: Path) -> tuple[str, str]:
     return name, version
 
 
-def _resolve_source(entry: dict[str, object], meson_build: Path) -> Path:
+def _resolve_source(entry: dict[str, object], meson_build: Path, generated_root=None) -> Path:
     source = Path(str(entry.get("file") or ""))
     if not source.is_absolute():
         source = meson_build / source
+    if generated_root is not None:
+        # Do not follow a symlink or read a stale generated file in Meson's tree.
+        source = Path(os.path.normpath(source))
+        if source.is_relative_to(meson_build):
+            return generated_root / source.relative_to(meson_build)
     return source.resolve()
 
 
@@ -324,7 +329,7 @@ def _source_digest(
     return digest.hexdigest()
 
 
-def build_plan(source_root: Path, *, source_links=None) -> GatePlan:
+def build_plan(source_root: Path, *, source_links=None, generated_root=None) -> GatePlan:
     source_root = source_root.resolve()
     meson_build = source_root / "build" / "pcc-package" / "meson-build"
     compile_commands = meson_build / "compile_commands.json"
@@ -341,7 +346,7 @@ def build_plan(source_root: Path, *, source_links=None) -> GatePlan:
         if not _is_historical_core_surface(output):
             continue
         action = CompileAction(
-            source=_resolve_source(raw_entry, meson_build),
+            source=_resolve_source(raw_entry, meson_build, generated_root),
             original_output=output,
             command=_entry_command(raw_entry, source_root, meson_build),
             cwd=meson_build,

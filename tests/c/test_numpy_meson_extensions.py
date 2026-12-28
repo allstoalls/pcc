@@ -5,8 +5,9 @@ import shutil
 
 import pytest
 
-from scripts import numpy_compile_census as census, numpy_head_gate as head
+from scripts import numpy_api_targets as api, numpy_compile_census as census, numpy_head_gate as head
 from scripts import numpy_meson_extensions as modules, numpy_meson_objects as plans
+from scripts.numpy_source_frontier import inventory_digest
 
 STOCK = Path(__file__).resolve().parents[2] / "projects/numpy-2.4.4"
 SUFFIX = ".cpython-314-darwin.so"
@@ -54,6 +55,16 @@ def test_stock_darwin_object_plan_without_a_configured_tree(source):
     evidence = plans.evidence(plan)
     assert evidence["links_sha256"] == "ea72f4ec7c70458e7a02299874725ebaa495c4d3ce8e1da1dac65fa06ed34e27"
     assert evidence["inputs_sha256"] == "5b10a9ffe475c8a19380f532c4ef3e60e365df78a130a83ffcf2f9e2de1613c8"
+    assert len(plan.templates) == 77 and len(set(plan.templates.values())) == 38
+    assert inventory_digest(plan.templates) == "416fd980a0c2ee1ac8246329374721ec6ae2e3f0f42c5dcf35aa294d4ba9fdbe"
+    assert list(plan.api_targets.items()) == list(api.TARGETS.items())
+    assert len(plan.cython) == 9
+    assert {tuple(flags) for flags, _ in plan.cython.values()} == {
+        ("-M", "--fast-fail", "-3", "-Xfreethreading_compatible=True"),
+    }
+    assert {path.name for _, path in plan.cython.values() if not path.is_absolute()} == {
+        "_bounded_integers.pyx", "_generator.pyx", "mtrand.pyx",
+    }
 
 
 @pytest.mark.parametrize("change", ["changed", "indirect"])
@@ -100,7 +111,11 @@ def test_ninja_reference_does_not_need_introspection_targets(graph):
         assert objects == (target + ".p/input.c.o", SUPPORT)
         assert args == (("-framework", "Accelerate") if module in LIBRARIES else ())
     modules.check_consumers(links, census.read_units(graph, graph))
-    plan = head.build_plan(graph.parents[2], source_links=links)
+    fresh = graph.parents[2] / "generated"
+    fresh.mkdir()
+    (fresh / "input.c").write_text("int fresh;\n")
+    plan = head.build_plan(graph.parents[2], source_links=links, generated_root=fresh)
+    assert {action.source for action in plan.compile_surface} == {fresh / "input.c"}
     assert plan.module_target == "numpy/_core/_multiarray_umath" + SUFFIX
     assert plan.link_closure_outputs == links[plan.module_target][1]
 

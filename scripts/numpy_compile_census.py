@@ -25,7 +25,7 @@ Two choices make the numbers comparable between machines:
   follows C89 there and assumes ``int``, which loses a floating or pointer
   result, so such a unit is listed as ``implicit``.
 
-The build directory supplies compiler flags, platform options and generator edges.
+The build directory supplies compiler flags and platform options.
 A Darwin link with Cython replay derives the ordered extension objects from
 the original Meson declarations and generates the CPU, public and private
 configuration headers in an empty tree using the selected compiler.
@@ -503,6 +503,7 @@ def main(argv=None):
     source = build.parents[2]
     target = host_target_triple()
     fresh = bool(options.link_runtime and options.cython)
+    object_plan = None
     archive = compiler_digest = None
     if options.link_runtime:
         from pcc.backend.macho_shared import validate_link_args, validate_target
@@ -519,7 +520,6 @@ def main(argv=None):
 
             object_plan = objects.configured_plan(build)
             extensions = object_plan.links
-            validate_plan(build_plan(source, source_links=extensions))
         else:
             validate_plan(build_plan(source))
             extensions = {module: (name, module_link_inputs(build, name)[1], core_framework_args(build, module))
@@ -543,7 +543,7 @@ def main(argv=None):
     from scripts import numpy_private_abi as private, numpy_public_abi as abi
 
     expand_templates = bool(options.link_runtime or (options.cython and not options.only))
-    jobs = templates.destinations(build) if expand_templates else {}
+    jobs = object_plan.templates if fresh else (templates.destinations(build) if expand_templates else {})
     if fresh:
         (generated / abi.OUTPUT).parent.mkdir(parents=True)
     else:
@@ -575,18 +575,22 @@ def main(argv=None):
     if expand_templates:
         api_targets = api.render(
             build, generated, compiler=compiler, archive=archive or options.linux_config_runtime,
+            source_plan=object_plan,
         )
         api.check_consumers(source, generated, units)
         src_templates = templates.render_sources(
             build, generated, jobs, compiler=compiler, archive=archive or options.linux_config_runtime,
+            source_plan=object_plan,
         )
+    if fresh:
+        validate_plan(build_plan(source, source_links=extensions, generated_root=generated))
     if options.cython:
         from scripts.numpy_cython_replay import regenerate
 
         replay = regenerate(build, generated, units, options.cython,
                             reference=options.cython_reference, limited_api=options.cython_limited_api,
                             zstd=options.cython_zstd, compiler=compiler,
-                            archive=archive or options.linux_config_runtime)
+                            archive=archive or options.linux_config_runtime, source_plan=object_plan)
     elif options.cython_limited_api:
         for unit in units:
             if unit["output"].endswith(".pyx.c.o"):
