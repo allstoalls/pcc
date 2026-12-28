@@ -12,6 +12,7 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import (
     _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
 )
+from pcc.frontends.python.builtin_function_values import _target_names
 from pcc.frontends.python.pipeline_import_policy import (
     compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
 )
@@ -665,7 +666,9 @@ class ModuleGlobalLoweringMixin:
                 if isinstance(s, Assign):
                     target_ty = s.annotation if s.annotation is not None else s.value.ty
                     for t in s.targets:
-                        if isinstance(t, Name) and t.ident in global_names:
+                        if not isinstance(t, Name):
+                            self._declare_unpacked_globals(t, global_names)
+                        elif t.ident in global_names:
                             if (
                                 isinstance(target_ty, IntType)
                                 and self._int_expr_needs_exact_object_boundary(
@@ -733,10 +736,14 @@ class ModuleGlobalLoweringMixin:
                     pending.append(s.body)
                     continue
                 if isinstance(s, For):
+                    self._declare_unpacked_globals(s.target, global_names)
                     pending.append(s.else_body)
                     pending.append(s.body)
                     continue
                 if isinstance(s, With):
+                    for _context, target in s.items:
+                        if target is not None:
+                            self._declare_unpacked_globals(target, global_names)
                     pending.append(s.body)
                     continue
                 if isinstance(s, Try):
@@ -751,6 +758,18 @@ class ModuleGlobalLoweringMixin:
                                 self._module_del_target_names = set()
                             self._module_del_target_names.add(h.name)
                     pending.append(s.body)
+
+    def _declare_unpacked_globals(self, target, global_names: set[str]) -> None:
+        """Give the ``global_names`` that ``target`` binds their storage.
+
+        A loop, a with statement and an unpacking take whatever a value
+        holds, so a global that no plain assignment has declared yet can
+        hold any object.
+        """
+        bound: set[str] = set()
+        _target_names(target, bound)
+        for name in sorted(bound.intersection(global_names)):
+            self._ensure_module_global_name(name, DynType(name="dyn"))
 
     def _declare_module_globals_for(self, stmt: Assign) -> None:
         """Allocate globals for every name bound by a module assignment.

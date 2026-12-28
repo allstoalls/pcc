@@ -364,6 +364,14 @@ class ComprehensionLoweringMixin:
         saved_global_names = self._current_global_names
         self._current_param_names = saved_param_names.difference(comp_bound_names)
         self._current_global_names = saved_global_names.difference(comp_bound_names)
+        saved_module_globals = self._module_globals
+        if self.current_func_def is None and not comp_bound_names.isdisjoint(saved_module_globals):
+            # At module scope a target would take the global of its name as
+            # its slot. The table is a copy, so that the global keeps its
+            # place in the order in which the module releases them.
+            self._module_globals = {
+                name: entry for name, entry in saved_module_globals.items() if name not in comp_bound_names
+            }
         _MISSING = object()
         cpy_flags = self._cpy_env_flags
         exact_flags = self._exact_int_env_flags
@@ -466,6 +474,10 @@ class ComprehensionLoweringMixin:
             self._cpy_operand_cleanup_block = outer_cpy_error
             self._current_param_names = saved_param_names
             self._current_global_names = saved_global_names
+            for name, entry in self._module_globals.items():
+                if name not in saved_module_globals:
+                    saved_module_globals[name] = entry
+            self._module_globals = saved_module_globals
             # Restore the enclosing scope's bindings for every comprehension
             # target name: delete names that did not exist before the
             # comprehension, and reinstate the prior slot/type for names that

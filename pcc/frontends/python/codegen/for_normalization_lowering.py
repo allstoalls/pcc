@@ -234,7 +234,9 @@ class ForNormalizationLoweringMixin:
         """Leave a name or a tuple that the loop forms below can bind.
 
         Every other target (``for box.x in items``, ``for d[k] in items``,
-        ``for i, *rest in enumerate(items)``) stores each item by assignment.
+        ``for i, *rest in enumerate(items)``) stores each item by assignment,
+        and so does a name that the function declares global: the loops bind
+        the function's own names.
         """
         target = stmt.target
         if isinstance(target, ListExpr):
@@ -252,8 +254,13 @@ class ForNormalizationLoweringMixin:
                 is_async=stmt.is_async,
             )
         if _for_is_name(target):
+            if target.ident in self._current_global_names:
+                return self._normalise_for_tuple_target(stmt)
             return stmt
         if _for_is_tuple_expr(target):
+            for element in target.elems:
+                if _for_is_name(element) and element.ident in self._current_global_names:
+                    return self._normalise_for_tuple_target(stmt)
             if not self._for_iter_is_enumerate(stmt):
                 return stmt
             if len(target.elems) == 2 and _for_is_name(target.elems[0]) and (
