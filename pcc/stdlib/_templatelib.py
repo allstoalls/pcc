@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import _pcc_type_alias as _alias
 
-_set = object.__setattr__
-
 
 def _refuse_store(self, name):
     if name in type(self).__slots__ or name == "values":
@@ -39,10 +37,10 @@ class Interpolation:
                 raise TypeError("Interpolation() argument 'conversion' must be str, not " + type(conversion).__name__)
             if conversion not in ("s", "a", "r"):
                 raise ValueError("Interpolation() argument 'conversion' must be one of 's', 'a' or 'r'")
-        _set(self, "value", value)
-        _set(self, "expression", expression)
-        _set(self, "conversion", conversion)
-        _set(self, "format_spec", format_spec)
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "expression", expression)
+        object.__setattr__(self, "conversion", conversion)
+        object.__setattr__(self, "format_spec", format_spec)
 
     def __setattr__(self, name, value):
         _refuse_store(self, name)
@@ -112,8 +110,8 @@ class Template:
                 raise TypeError("Template.__new__ *args need to be of type 'str' or 'Interpolation', got "
                                 + type(part).__name__)
         strings.append(text)
-        _set(self, "strings", tuple(strings))
-        _set(self, "interpolations", tuple(interpolations))
+        object.__setattr__(self, "strings", tuple(strings))
+        object.__setattr__(self, "interpolations", tuple(interpolations))
 
     @property
     def values(self):
@@ -153,17 +151,17 @@ class Template:
 
 def _interpolation(value, expression, conversion, format_spec):
     """The Interpolation of a literal, whose parts need no check."""
-    made = Interpolation.__new__(Interpolation)
-    _set(made, "value", value)
-    _set(made, "expression", expression)
-    _set(made, "conversion", conversion)
-    _set(made, "format_spec", format_spec)
+    made = object.__new__(Interpolation)
+    object.__setattr__(made, "value", value)
+    object.__setattr__(made, "expression", expression)
+    object.__setattr__(made, "conversion", conversion)
+    object.__setattr__(made, "format_spec", format_spec)
     return made
 
 
 def _template(strings, interpolations):
     """The Template of a literal: one more string than interpolations."""
-    made = Template.__new__(Template)
-    _set(made, "strings", strings)
-    _set(made, "interpolations", interpolations)
+    made = object.__new__(Template)
+    object.__setattr__(made, "strings", strings)
+    object.__setattr__(made, "interpolations", interpolations)
     return made

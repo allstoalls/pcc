@@ -61,3 +61,18 @@ def by_package():
 
 
 print(by_package())
+
+
+def capture(token):
+    return t"{token!r:>6}"
+
+
+held = []
+first = capture(held)
+second = capture(held)
+a = first.interpolations[0]
+b = second.interpolations[0]
+print(first is second, a is b, a.value is held, b.value is held)
+held.append(42)
+print(first.values, second.values, a.expression, a.conversion, a.format_spec)
+print(attempt(lambda: delattr(first, "strings")), attempt(lambda: setattr(a, "expression", "other")))
