@@ -65,7 +65,7 @@ def test_source_install_and_cache_file_operations_need_no_commands(tmp_path, mon
     assert not moved.exists()
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes and symlinks")
+@pytest.mark.pcc_gate(unavailable="POSIX file modes and symlinks" if os.name == "nt" else None)
 def test_install_tree_keeps_symlinks_and_does_not_write_through_an_overlay(tmp_path, monkeypatch):
     from pcc.driver import cli_bootstrap as cli
 

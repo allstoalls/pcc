@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import random
 import re
-import sys
 
 import pytest
 
@@ -20,7 +19,7 @@ from test_x86_mir_selection import BOTH, WINDOWS, _body
 TRIPLE = 'target triple = "x86_64-unknown-linux-gnu"\n'
 WORD = 1 << 64
 SIZE, MIDDLE = 2048, 1024
-NATIVE = pytest.mark.skipif(sys.platform != "linux", reason="runs the program")
+NATIVE = pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 
 
 def signed(value, bits):
@@ -232,11 +231,8 @@ def _program(seed, functions=40):
             + "  ret i32 0\nbad:\n  ret i32 1\n}\n")
 
 
-@NATIVE
 @pytest.mark.parametrize("seed", range(8))
-def test_random_memory_steps_do_what_python_does(monkeypatch, tmp_path, seed):
-    from tests.c.test_self_backend_x86_64_aggregate_stores import _run_owned_program
-
+def test_random_memory_steps_emit_the_requested_forms(monkeypatch, seed):
     monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
     program = _program(seed)
     assembly = x64.emit_x86_64_linux_asm(program)
@@ -244,4 +240,12 @@ def test_random_memory_steps_do_what_python_does(monkeypatch, tmp_path, seed):
     assert re.search(r"\[r\w+ \+ r\w+\*[248] [+-] \d+\]", assembly)
     assert re.search(r"\n  (add|sub|and|or|xor) (BYTE|WORD|DWORD|QWORD) PTR \[", assembly)
     assert re.search(r"\n  test (BYTE|WORD|DWORD) PTR \[", assembly)
-    _run_owned_program(program, tmp_path)
+
+
+@NATIVE
+@pytest.mark.parametrize("seed", range(8))
+def test_random_memory_steps_do_what_python_does(monkeypatch, tmp_path, seed):
+    from tests.c.test_self_backend_x86_64_aggregate_stores import _run_owned_program
+
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
+    _run_owned_program(_program(seed), tmp_path)

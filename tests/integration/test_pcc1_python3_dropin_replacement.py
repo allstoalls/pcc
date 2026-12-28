@@ -27,8 +27,10 @@ from tests.integration.test_pcc1_hostless_distribution import (
 
 pytestmark = [
     pytest.mark.integration,
-    pytest.mark.pcc_gate(probe="pcc1"),
-    pytest.mark.skipif(host_target_triple() not in TARGETS, reason="outside the replacement matrix"),
+    pytest.mark.pcc_gate(
+        unavailable="outside the replacement matrix" if host_target_triple() not in TARGETS else None,
+        probe="pcc1",
+    ),
 ]
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
