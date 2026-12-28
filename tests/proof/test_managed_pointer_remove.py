@@ -104,6 +104,8 @@ class RemoveTable(Table):
         self.moves=0
         self.stays=0
         self.other_hits=0
+        self.settled_hits=0
+        self.beyond_hits=0
         self.trace=[]
         assert self.env["pcc_gc_managed_pointer_index_remove"](key)==1
         assert self.events[-1]==("count",sum(self.residents.values()))
@@ -123,6 +125,9 @@ class RemoveTable(Table):
         physical=before[:]
         hole=hit.index
         trace=[]
+        mask=self.cap-1
+        zero_distance=next(d for d in range(1,self.cap) if not before[(hit.index+d)&mask])
+        zero=(hit.index+zero_distance)&mask
         for distance in range(1,self.cap):
             q=(hit.index+distance)&(self.cap-1)
             key=physical[q]
@@ -131,6 +136,24 @@ class RemoveTable(Table):
             home_key=hashptr(key)&(self.cap-1)
             roster=[(home_key+d)&(self.cap-1) for d in range(self.cap)]
             assert managed_probe(roster,physical.__getitem__,key)==Hit(q)
+            assert distance<zero_distance and physical[zero]==0
+            # The original empty anchor makes actual settled and far-side
+            # residents' paths end before every subsequent pre-empty scan.
+            for j,target in enumerate(physical):
+                if not target or j==hole:
+                    continue
+                offset=(j-hit.index)&mask
+                if not (offset<distance or offset>zero_distance):
+                    continue
+                home_target=hashptr(target)&mask
+                target_roster=[(home_target+d)&mask for d in range(self.cap)]
+                assert managed_probe(target_roster,physical.__getitem__,target)==Hit(j)
+                assert ((j-home_target)&mask)<((zero-home_target)&mask)
+                assert ((j-home_target)&mask)<((q-home_target)&mask)
+                if offset<distance:
+                    self.settled_hits+=1
+                else:
+                    self.beyond_hits+=1
             if model.move_selected(self.cap,home_key,hole,q,key):
                 for j,target in enumerate(physical):
                     if not target or j==hole or target==key:
@@ -167,6 +190,8 @@ def test_actual_backshift_wrap_and_multiset(cap):
     moves=0
     stays=0
     other_hits=0
+    settled_hits=0
+    beyond_hits=0
     for _ in range(30):
         t=RemoveTable(cap)
         keys=rng.sample(range(8,8192,8),cap//2)
@@ -176,9 +201,11 @@ def test_actual_backshift_wrap_and_multiset(cap):
             moves+=t.remove(key)
             stays+=t.stays
             other_hits+=t.other_hits
+            settled_hits+=t.settled_hits
+            beyond_hits+=t.beyond_hits
             assert t.remove(key)==0
         assert t.count==0 and not any(t.tables[t.slots])
-    assert moves>0 and stays>0 and other_hits>0
+    assert moves>0 and stays>0 and other_hits>0 and settled_hits>0 and beyond_hits>0
 
 
 def test_actual_wrapped_cluster_moves_all_residents_and_misses_do_not_write():
@@ -287,3 +314,25 @@ def test_false_move_changes_unrelated_hit_rejected():
                                 "pcc.proof.managed_pointer_remove_path",
                                 head+"def actual_move_keeps_other_hit("+
                                 tail.replace(old,old.replace("Hit(index)","Hit(probe)")))
+
+@pytest.mark.parametrize("theorem", ["settled_actual_hit_before_scan", "beyond_empty_actual_hit_before_scan"])
+def test_false_anchor_order_rejected(theorem):
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    head,tail=source.split("def "+theorem+"(",1)
+    old="distance(power_two(bits),home,index)<distance(power_two(bits),home,scan),True]:"
+    assert old in tail
+    with pytest.raises(CheckError):
+        Session()._check_source("<false anchor path>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                head+"def "+theorem+"("+tail.replace(old,old.replace("<",">"),1))
+
+
+def test_false_protected_move_destination_rejected():
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    head,tail=source.split("def protected_actual_move(",1)
+    old="lambda q:moved_word(read,hole,scan,q),read(index)),Hit(index)]:"
+    assert tail.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false protected lookup>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                head+"def protected_actual_move("+tail.replace(old,old.replace("Hit(index)","Hit(scan)")))

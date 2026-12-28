@@ -449,12 +449,31 @@ int main(void) {
      * each unselected slot, clear only the private copy's logical hole,
      * then require the real native lookup to keep the original hit. */
     int64_t current=hole, stays=0, other_hits=0;
+    int64_t zero_distance=1, settled_hits=0, beyond_hits=0;
+    while(zero_distance<cap && prior[(hole+zero_distance)&mask]) zero_distance++;
+    if(zero_distance==cap) return 33;
+    int64_t anchor=(hole+zero_distance)&mask;
     for(int64_t d=1;d<cap;d++) {
         int64_t q=(hole+d)&mask;
         PyObject *key=expected[q];
         if(!key) break;
         int64_t home=pcc_gc_index_py_hash_ptr(key)&mask;
         if(pcc_gc_managed_pointer_find_slot(expected,cap,key)!=q) return 27;
+        if(d>=zero_distance || expected[anchor]) return 34;
+        /* Derive the later-hole distance from actual residents and the
+         * unchanged first empty slot, not from a supplied path assumption. */
+        for(int64_t j=0;j<cap;j++) {
+            PyObject *other=expected[j];
+            if(!other || j==current) continue;
+            int64_t offset=(j-hole)&mask;
+            if(offset>=d && offset<=zero_distance) continue;
+            int64_t base=pcc_gc_index_py_hash_ptr(other)&mask;
+            if(pcc_gc_managed_pointer_find_slot(expected,cap,other)!=j ||
+               ((j-base)&mask)>=((anchor-base)&mask) ||
+               ((j-base)&mask)>=((q-base)&mask)) return 35;
+            if(offset<d) settled_hits++;
+            else beyond_hits++;
+        }
         if(((q-home)&mask)>=((q-current)&mask)) {
             /* Every other reachable key whose search path ends before the
              * new hole must remain reachable. Check the precise premise
@@ -488,7 +507,7 @@ int main(void) {
             stays++;
         }
     }
-    if(!stays || !other_hits) return 29;
+    if(!stays || !other_hits || !settled_hits || !beyond_hits) return 29;
     expected[current]=NULL;
     if(pcc_gc_managed_pointer_index_remove(removed)!=1 || pcc_py_gc_managed_pointer_count!=count-1 ||
        pcc_py_gc_managed_pointer_slots!=table || table[hole]!=moved) return 17;
@@ -519,7 +538,7 @@ int main(void) {
     if(pcc_resume_world()!=0) return 23;
     for(int i=0;i<ROOTS;i++) pcc_gc_store_root(&roots[i],NULL);
     pcc_gc_frame_leave(roots);
-    printf("managed backshift %lld %lld %lld %lld\n",(long long)count,(long long)hole,(long long)stays,(long long)other_hits);
+    printf("managed backshift %lld %lld %lld %lld %lld %lld\n",(long long)count,(long long)hole,(long long)stays,(long long)other_hits,(long long)settled_hits,(long long)beyond_hits);
     return 42;
 }
 """
@@ -530,6 +549,6 @@ int main(void) {
 def test_actual_managed_pointer_remove_moves_live_key_and_preserves_every_other_identity(tmp_path,pcc_runtime_archive):
     result=run_witness(tmp_path,"managed-backshift",REMOVE_PROGRAM,pcc_runtime_archive)
     fields=result.split()
-    assert fields[:2]==[b"managed",b"backshift"] and len(fields)==6
-    assert int(fields[2])>=256 and int(fields[3])>=0 and int(fields[4])>0 and int(fields[5])>0
+    assert fields[:2]==[b"managed",b"backshift"] and len(fields)==8
+    assert int(fields[2])>=256 and int(fields[3])>=0 and all(int(x)>0 for x in fields[4:])
     print(result.decode().strip())

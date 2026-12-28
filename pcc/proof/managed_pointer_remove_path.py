@@ -5,8 +5,11 @@ hole. A moved key reaches the new slot; a nonselected key is still
 reachable with the current logical hole cleared. A move also preserves
 other actual hits whose paths end before the new hole, provided that the
 overwritten slot is not the resident's slot and the moved key differs.
-These are per-step results, not yet the global scan invariant or proof of
-every resident's final lookup chain.
+The first unchanged empty slot also proves that actual settled or
+far-side hits avoid a later pre-empty scan slot. Distinct actual hits
+justify distinct keys, so protected moves preserve those hits without
+assuming a separate key inequality or probe-distance premise.
+The complete scan invariant and every resident's final chain still remain.
 """
 from __future__ import annotations
 from pcc.proof.allocator_probe_roster_source import distance, power_two, physical_index, roster_from
@@ -368,3 +371,167 @@ def actual_move_keeps_other_hit(bits: Nat,home: Nat,hole: Nat,probe: Nat,index: 
     exact: Eq[managed_probe(roster,filled,filled(index)),Hit(index)]=rewrite(same,prior)
     reached=clear_after_hit(bits,home,probe,index,filled,h,p,idx,filled_live,before,exact)
     return trans(sym(cong(lambda key:managed_probe(roster,lambda q:moved_word(read,hole,probe,q),key),same)),reached)
+
+def actual_hit_before_empty(bits: Nat,home: Nat,index: Nat,zero: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],idx: Eq[index<power_two(bits),True],
+        z: Eq[zero<power_two(bits),True],live: Eq[read(index)==0,False],empty: Eq[read(zero),0],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(index)),Hit(index)]) -> Eq[
+        distance(power_two(bits),home,index)<distance(power_two(bits),home,zero),True]:
+    cap=power_two(bits)
+    di=distance(cap,home,index)
+    dz=distance(cap,home,zero)
+    match physical_exhaustive(bits,home,index,h,idx):
+        case Both(ib,ia):
+            match physical_exhaustive(bits,home,zero,h,z):
+                case Both(zb,za):
+                    match known(di<dz):
+                        case Inl(before):
+                            return before
+                        case Inr(not_before):
+                            match known(dz<di):
+                                case Inl(earlier):
+                                    exact=trans(hit,sym(cong(Hit,ia)))
+                                    match prefix_from_actual_hit(bits,home,0,cap,di,dz,read,read(index),
+                                        h,linear(),earlier,linear(ib),ib,exact):
+                                        case Both(nonempty,_):
+                                            value=trans(cong(read,za),empty)
+                                            return absurd(true_is_false(read(physical_index(bits,home,dz))==0,
+                                                nat_eq_of_eq(read(physical_index(bits,home,dz)),0,value),nonempty))
+                                case Inr(not_earlier):
+                                    same: Eq[di,dz]=linear(not_before,not_earlier)
+                                    slot=trans(sym(ia),trans(cong(lambda d:physical_index(bits,home,d),same),za))
+                                    value=trans(cong(read,slot),empty)
+                                    return absurd(true_is_false(read(index)==0,nat_eq_of_eq(read(index),0,value),live))
+
+
+def forward_distance_sum(cap: Nat,origin: Nat,a: Nat,b: Nat,
+        o: Eq[origin<cap,True],ha: Eq[a<cap,True],hb: Eq[b<cap,True],
+        before: Eq[distance(cap,origin,a)<distance(cap,origin,b),True]) -> Eq[
+        distance(cap,origin,a)+distance(cap,a,b),distance(cap,origin,b)]:
+    match cyclic_triangle(cap,origin,a,b,o,ha,hb):
+        case Inl(same):
+            return same
+        case Inr(wrapped):
+            bad: Empty=linear(wrapped,before,distance_inside(cap,a,b,ha,hb))
+            return absurd(bad)
+
+
+def wrapped_distance_sum(cap: Nat,origin: Nat,a: Nat,b: Nat,
+        o: Eq[origin<cap,True],ha: Eq[a<cap,True],hb: Eq[b<cap,True],
+        after: Eq[distance(cap,origin,b)<distance(cap,origin,a),True]) -> Eq[
+        distance(cap,origin,a)+distance(cap,a,b),cap+distance(cap,origin,b)]:
+    match cyclic_triangle(cap,origin,a,b,o,ha,hb):
+        case Inl(same):
+            bad: Empty=linear(same,after)
+            return absurd(bad)
+        case Inr(wrapped):
+            return wrapped
+
+
+def settled_probe_precedes_scan(cap: Nat,home: Nat,origin: Nat,index: Nat,scan: Nat,zero: Nat,
+        h: Eq[home<cap,True],o: Eq[origin<cap,True],i: Eq[index<cap,True],
+        s: Eq[scan<cap,True],z: Eq[zero<cap,True],
+        settled: Eq[distance(cap,origin,index)<distance(cap,origin,scan),True],
+        scan_before_zero: Eq[distance(cap,origin,scan)<distance(cap,origin,zero),True],
+        avoids_empty: Eq[distance(cap,home,index)<distance(cap,home,zero),True]) -> Eq[
+        distance(cap,home,index)<distance(cap,home,scan),True]:
+    scan_wrap=wrapped_distance_sum(cap,origin,scan,index,o,s,i,settled)
+    zero_wrap=wrapped_distance_sum(cap,origin,zero,index,o,z,i,linear(settled,scan_before_zero))
+    closer: Eq[distance(cap,zero,index)<distance(cap,scan,index),True]=linear(scan_wrap,zero_wrap,scan_before_zero)
+    zero_out: Eq[distance(cap,home,zero)<=distance(cap,home,index),False]=linear(avoids_empty)
+    zero_back=trans(on_search_path(cap,home,zero,index,h,z,i),zero_out)
+    scan_back: Eq[distance(cap,scan,index)<=distance(cap,home,index),False]=linear(zero_back,closer)
+    scan_out=trans(sym(on_search_path(cap,home,scan,index,h,s,i)),scan_back)
+    return linear(scan_out)
+
+
+def settled_actual_hit_before_scan(bits: Nat,home: Nat,origin: Nat,index: Nat,scan: Nat,zero: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],o: Eq[origin<power_two(bits),True],
+        i: Eq[index<power_two(bits),True],s: Eq[scan<power_two(bits),True],z: Eq[zero<power_two(bits),True],
+        settled: Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan),True],
+        scan_before_zero: Eq[distance(power_two(bits),origin,scan)<distance(power_two(bits),origin,zero),True],
+        live: Eq[read(index)==0,False],empty: Eq[read(zero),0],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(index)),Hit(index)]) -> Eq[
+        distance(power_two(bits),home,index)<distance(power_two(bits),home,scan),True]:
+    return settled_probe_precedes_scan(power_two(bits),home,origin,index,scan,zero,h,o,i,s,z,settled,
+        scan_before_zero,actual_hit_before_empty(bits,home,index,zero,read,h,i,z,live,empty,hit))
+
+
+def beyond_empty_actual_hit_before_scan(bits: Nat,home: Nat,origin: Nat,index: Nat,scan: Nat,zero: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],o: Eq[origin<power_two(bits),True],
+        i: Eq[index<power_two(bits),True],s: Eq[scan<power_two(bits),True],z: Eq[zero<power_two(bits),True],
+        scan_before_zero: Eq[distance(power_two(bits),origin,scan)<distance(power_two(bits),origin,zero),True],
+        beyond: Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True],
+        live: Eq[read(index)==0,False],empty: Eq[read(zero),0],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(index)),Hit(index)]) -> Eq[
+        distance(power_two(bits),home,index)<distance(power_two(bits),home,scan),True]:
+    cap=power_two(bits)
+    scan_sum=forward_distance_sum(cap,origin,scan,index,o,s,i,linear(scan_before_zero,beyond))
+    zero_sum=forward_distance_sum(cap,origin,zero,index,o,z,i,beyond)
+    closer: Eq[distance(cap,zero,index)<distance(cap,scan,index),True]=linear(scan_sum,zero_sum,scan_before_zero)
+    avoids_empty=actual_hit_before_empty(bits,home,index,zero,read,h,i,z,live,empty,hit)
+    zero_out: Eq[distance(cap,home,zero)<=distance(cap,home,index),False]=linear(avoids_empty)
+    zero_back=trans(on_search_path(cap,home,zero,index,h,z,i),zero_out)
+    scan_back: Eq[distance(cap,scan,index)<=distance(cap,home,index),False]=linear(zero_back,closer)
+    return linear(trans(sym(on_search_path(cap,home,scan,index,h,s,i)),scan_back))
+
+def actual_distinct_hits_different(bits: Nat,index: Nat,scan: Nat,read: Fn[Nat,Nat],home: Fn[Nat,Nat],
+        apart: Eq[scan==index,False],
+        resident: Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),read,read(index)),Hit(index)],
+        selected: Eq[managed_probe(roster_from(bits,home(read(scan)),0,power_two(bits)),read,read(scan)),Hit(scan)]) -> Eq[
+        read(scan)==read(index),False]:
+    match known(read(scan)==read(index)):
+        case Inr(different):
+            return different
+        case Inl(same):
+            eq=nat_eq_true(read(scan),read(index),same)
+            old=cong(lambda key:managed_probe(roster_from(bits,home(key),0,power_two(bits)),read,key),eq)
+            same_index=cong(hit_position,trans(sym(selected),trans(old,resident)))
+            return absurd(true_is_false(scan==index,nat_eq_of_eq(scan,index,same_index),apart))
+
+
+def actual_other_move_from_order(bits: Nat,hole: Nat,scan: Nat,index: Nat,read: Fn[Nat,Nat],home: Fn[Nat,Nat],
+        h: Eq[home(read(index))<power_two(bits),True],idx: Eq[index<power_two(bits),True],
+        p: Eq[scan<power_two(bits),True],live: Eq[read(index)==0,False],moved_live: Eq[read(scan)==0,False],
+        apart_hole: Eq[index==hole,False],
+        before: Eq[distance(power_two(bits),home(read(index)),index)<distance(power_two(bits),home(read(index)),scan),True],
+        resident: Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),read,read(index)),Hit(index)],
+        selected: Eq[managed_probe(roster_from(bits,home(read(scan)),0,power_two(bits)),read,read(scan)),Hit(scan)]) -> Eq[
+        managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:moved_word(read,hole,scan,q),read(index)),Hit(index)]:
+    cap=power_two(bits)
+    match known(scan==index):
+        case Inl(same):
+            eq=nat_eq_true(scan,index,same)
+            equal=cong(lambda q:distance(cap,home(read(index)),q),eq)
+            bad: Empty=linear(before,equal)
+            return absurd(bad)
+        case Inr(apart_scan):
+            return actual_move_keeps_other_hit(bits,home(read(index)),hole,scan,index,read,h,idx,p,live,moved_live,
+                actual_distinct_hits_different(bits,index,scan,read,home,apart_scan,resident,selected),apart_hole,before,resident)
+
+
+def protected_actual_move(bits: Nat,origin: Nat,hole: Nat,scan: Nat,zero: Nat,index: Nat,
+        read: Fn[Nat,Nat],home: Fn[Nat,Nat],
+        h: Eq[home(read(index))<power_two(bits),True],o: Eq[origin<power_two(bits),True],
+        i: Eq[index<power_two(bits),True],s: Eq[scan<power_two(bits),True],z: Eq[zero<power_two(bits),True],
+        scan_before_zero: Eq[distance(power_two(bits),origin,scan)<distance(power_two(bits),origin,zero),True],
+        protected: Or[Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan),True],
+            Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]],
+        live: Eq[read(index)==0,False],moved_live: Eq[read(scan)==0,False],
+        empty: Eq[read(zero),0],apart_hole: Eq[index==hole,False],
+        resident: Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),read,read(index)),Hit(index)],
+        selected: Eq[managed_probe(roster_from(bits,home(read(scan)),0,power_two(bits)),read,read(scan)),Hit(scan)]) -> Eq[
+        managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:moved_word(read,hole,scan,q),read(index)),Hit(index)]:
+    match protected:
+        case Inl(settled):
+            before=settled_actual_hit_before_scan(bits,home(read(index)),origin,index,scan,zero,read,h,o,i,s,z,
+                settled,scan_before_zero,live,empty,resident)
+            return actual_other_move_from_order(bits,hole,scan,index,read,home,h,i,s,live,moved_live,apart_hole,
+                before,resident,selected)
+        case Inr(beyond):
+            before=beyond_empty_actual_hit_before_scan(bits,home(read(index)),origin,index,scan,zero,read,h,o,i,s,z,
+                scan_before_zero,beyond,live,empty,resident)
+            return actual_other_move_from_order(bits,hole,scan,index,read,home,h,i,s,live,moved_live,apart_hole,
+                before,resident,selected)
