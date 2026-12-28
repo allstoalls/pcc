@@ -788,6 +788,53 @@ def test_inherited_metaclass_matches_cpython(tmp_path, threaded_pcc_runtime_arch
     _run_both(tmp_path, _inherited_modules(tmp_path), threaded_pcc_runtime_archive)
 
 
+def _method_parameter_modules(tmp_path):
+    # Like ctypes.CDLL.__init__, the method defines a class derived from
+    # another module and uses self as the receiver in its body (4.2.2).
+    return _write(tmp_path, '''
+from lib import Base
+
+class Owner:
+    def __init__(self, number):
+        self.number = number
+
+    def build(self):
+        class Local(Base):
+            seen = self.number
+        class Shadow(Base):
+            seen = self.number
+        return Local.seen, Shadow.seen, self.number
+
+print(Owner(17).build())
+''', '''
+class Alternate:
+    number = 31
+
+class Meta(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        if name == "Shadow":
+            return {"self": Alternate()}
+        return {}
+
+class Base(metaclass=Meta):
+    pass
+''')
+
+
+def test_prepared_class_checks_its_mapping_before_borrowing_an_outer_parameter(tmp_path):
+    names = _method_parameter_modules(tmp_path)
+    reference = subprocess.check_output([sys.executable, str(tmp_path / "main.py")], timeout=15)
+    assert reference == b"(17, 31, 17)\n"
+    unit = _ir(tmp_path, names).split("; ---- module: main ----")[1].split("; ---- module:")[0]
+    assert len(re.findall(r"call [^\n]*@py_obj_subscript\(", unit)) >= 2
+
+
+@pytest.mark.integration
+def test_method_parameter_in_a_prepared_class_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
+    _run_both(tmp_path, _method_parameter_modules(tmp_path), threaded_pcc_runtime_archive)
+
+
 def _replaced_base_modules(tmp_path):
     """A decorator can replace an unrelated class by one with a metaclass.
     Keep the runtime diagnostic when this was not known before the body."""

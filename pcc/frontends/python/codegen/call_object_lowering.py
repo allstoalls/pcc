@@ -400,6 +400,12 @@ def stable_parameter_operand_source(host, expr):
             and not getattr(host, "_generator_ctx_stack", ())
             and getattr(host, "current_func_def", None) is not None
             and expr.ident not in closure_boxed_parameters(host, host.current_func_def)):
+        # The class mapping can shadow even a parameter of the enclosing
+        # method. Its binding marker is not an owning slot. LOAD_NAME will
+        # retry with the outer environment on a mapping miss.
+        context = getattr(host, "_class_namespace_context", None)
+        if context is not None and context[0] is host.current_function:
+            return None
         source = host._slot_call_name_source(expr)
         if source is not None and source[1]:
             if not hasattr(host, "_slot_call_borrowed_operands"):
