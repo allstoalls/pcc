@@ -35,22 +35,35 @@ def _make_parameters(args):
     """The type variables in ``args`` in order of first appearance: an
     argument with ``__typing_subst__`` (a TypeVar) or the ``__parameters__``
     of another alias; a type contributes none (CPython _Py_make_parameters)."""
-    parameters = []
+    # Type variables are identified by identity. Neither equality nor hashing
+    # is part of their substitution protocol.
+    parameters = {}
     for argument in args:
         if isinstance(argument, type):
             continue
+        # An exact alias delegates this hook to its origin. Ask the current
+        # origin directly, while preserving overrides on alias subclasses.
+        target = argument.__origin__ if type(argument) is GenericAlias else argument
         if isinstance(argument, tuple):
             found = _make_parameters(argument)
-        elif hasattr(argument, "__typing_subst__"):
+        elif hasattr(target, "__typing_subst__"):
             found = (argument,)
         else:
             found = getattr(argument, "__parameters__", ())
             if not isinstance(found, tuple):
                 found = ()
         for parameter in found:
-            if parameter not in parameters:
-                parameters.append(parameter)
-    return tuple(parameters)
+            parameters[id(parameter)] = parameter
+    return tuple(parameters.values())
+
+
+def _parameters(alias):
+    """Discover parameters on the first successful read of this alias."""
+    result = alias._parameters
+    if result is None:
+        result = _make_parameters(alias.__args__)
+        alias._parameters = result
+    return result
 
 
 # What an alias does not read from its origin.
@@ -66,13 +79,14 @@ class GenericAlias:
 E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,)."""
 
     __module__ = "types"
+    __parameters__ = property(_parameters)
 
     def __init__(self, origin, args):
         if not isinstance(args, tuple):
             args = (args,)
         self.__origin__ = origin
         self.__args__ = args
-        self.__parameters__ = _make_parameters(args)
+        self._parameters = None
         self.__unpacked__ = False
 
     def __getitem__(self, items):
@@ -93,19 +107,20 @@ E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,)."""
                             + str(len(items)) + ", expected " + str(len(parameters)))
         substitution = {}
         for index in range(len(parameters)):
-            substitution[parameters[index]] = items[index]
+            substitution[id(parameters[index])] = items[index]
         arguments = []
         for argument in self.__args__:
             if isinstance(argument, type):
                 arguments.append(argument)
                 continue
-            subst = getattr(argument, "__typing_subst__", None)
+            target = argument.__origin__ if type(argument) is GenericAlias else argument
+            subst = getattr(target, "__typing_subst__", None)
             if subst is not None:
-                arguments.append(subst(substitution[argument]))
+                arguments.append(subst(substitution[id(argument)]))
                 continue
             inner = getattr(argument, "__parameters__", ())
             if isinstance(inner, tuple) and inner:
-                arguments.append(argument[tuple(substitution[x] for x in inner)])
+                arguments.append(argument[tuple(substitution[id(x)] for x in inner)])
             else:
                 arguments.append(argument)
         return GenericAlias(self.__origin__, tuple(arguments))
@@ -185,10 +200,11 @@ class Union:
 E.g. for int | str"""
 
     __module__ = "typing"
+    __parameters__ = property(_parameters)
 
     def __init__(self, args):
         self.__args__ = args
-        self.__parameters__ = _make_parameters(args)
+        self._parameters = None
 
     def __class_getitem__(cls, items):
         if items == ():
@@ -203,9 +219,10 @@ E.g. for int | str"""
 
     def __getitem__(self, items):
         """``(int | T)[str]``: substitute the type variables."""
-        alias = GenericAlias(tuple, self.__args__)
         if not self.__parameters__:
             raise TypeError(repr(self) + " is not a generic class")
+        alias = GenericAlias(tuple, self.__args__)
+        alias._parameters = self.__parameters__
         return _union_of(alias[items].__args__)
 
     def __repr__(self):

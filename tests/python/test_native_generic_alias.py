@@ -14,8 +14,11 @@ that module in every program that subscripts a builtin generic type.
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import runpy
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -60,7 +63,108 @@ print(isinstance(First(), First | None), isinstance(3, First | Second), 1 | 2, {
 '''
 
 
-@pytest.mark.parametrize("program", (PROGRAM, USER_CLASS_UNION), ids=("aliases", "user_class_union"))
+PARAMETERS = '''events = []
+
+class Inspect:
+    @property
+    def __parameters__(self):
+        events.append("inspect")
+        return ()
+
+class Variable:
+    def __eq__(self, other):
+        events.append("equal")
+        return True
+
+    def __typing_subst__(self, value):
+        events.append("substitute")
+        return value
+
+probe = Inspect()
+alias = list[probe]
+print("created", events)
+print("read", alias.__parameters__, alias.__parameters__, events)
+first, second = Variable(), Variable()
+template = dict[first, list[second]]
+parameters = template.__parameters__
+print(len(parameters), parameters[0] is first, parameters[1] is second)
+print(template[int, str], events)
+print(list[int] is list[int], (int | str) is (int | str))
+'''
+
+
+@pytest.fixture
+def aliases(monkeypatch):
+    """Execute the provider directly, recording its native registration."""
+    registered = []
+    extern = types.ModuleType("pcc.extern")
+    extern.c_obj = extern.c_void = None
+
+    def bind(name, args, result):
+        assert name == "py_register_type_alias_constructors"
+        return lambda *constructors: registered.append(constructors)
+
+    extern.extern = bind
+    monkeypatch.setitem(sys.modules, "pcc.extern", extern)
+    source = Path(__file__).resolve().parents[2] / "pcc/stdlib/_pcc_type_alias.py"
+    module = runpy.run_path(str(source))
+    assert registered == [(module["GenericAlias"], module["_union"], module["Union"])]
+    return types.SimpleNamespace(**module)
+
+
+def test_alias_parameter_discovery_is_lazy_retriable_and_identity_based(aliases):
+    class Argument:
+        reads = 0
+
+        @property
+        def __parameters__(self):
+            self.reads += 1
+            if self.reads == 1:
+                raise RuntimeError("first read")
+            return ()
+
+    for constructor in (types.GenericAlias, aliases.GenericAlias):
+        item = Argument()
+        inner = constructor(list, item)
+        union = inner | str
+        assert item.reads == 0
+        with pytest.raises(RuntimeError, match="first read"):
+            union.__parameters__
+        assert union.__parameters__ == inner.__parameters__ == ()
+        assert item.reads == 2
+
+        class Variable:
+            def __eq__(self, other):
+                raise AssertionError("unexpected parameter comparison")
+
+            def __typing_subst__(self, value):
+                return value
+
+        first, second = Variable(), Variable()
+        pair = constructor(dict, (first, constructor(tuple, (second, first))))
+        params = pair.__parameters__
+        assert len(params) == 2 and params[0] is first and params[1] is second
+        assert pair.__parameters__ is params
+        key, value = pair[bytes, int].__args__
+        assert key is bytes and value.__args__ == (int, bytes)
+
+
+def test_nested_alias_observes_the_origins_current_substitution_hook(aliases):
+    for constructor in (types.GenericAlias, aliases.GenericAlias):
+        class Origin:
+            pass
+
+        inner = constructor(Origin, int)
+        assert constructor(list, inner).__parameters__ == ()
+        Origin.__typing_subst__ = staticmethod(lambda value: str)
+        outer = constructor(list, inner)
+        assert outer.__parameters__[0] is inner
+        Origin.__typing_subst__ = staticmethod(lambda value: bytes)
+        assert outer[int].__args__ == (bytes,)
+
+
+@pytest.mark.parametrize("program", (PROGRAM, USER_CLASS_UNION, PARAMETERS),
+                         ids=("aliases", "user_class_union", "parameters"))
 def test_generic_alias_program_matches_cpython(tmp_path, program):
     from pcc.frontends.python.pipeline import compile_python
 
