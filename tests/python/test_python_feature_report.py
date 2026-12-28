@@ -39,6 +39,30 @@ def test_counts_under_both_drivers_and_excludes_paths():
     assert "measured | 1.250 | 1.250" in text
 
 
+def test_native_ranking_keeps_small_only_misses_and_excludes_pcc0_and_ties():
+    sizes = (64, 256, 1024)
+    values = {
+        "b": (4, 5, 21), "a": (31, 20, 21), "peak": (6, 7, 22),
+        "small": (13, 7, 9), "mid": (8, 14, 10), "tie": (10, 10, 10), "fast": (7, 7, 7),
+    }
+    rows = {(name, n): {"pcc1": time, "pcc0": 900, "cpython": 10}
+            for name, series in values.items() for n, time in zip(sizes, series)}
+    large, small = report.native_slowdowns(rows, sizes)
+    assert [name for name, _ in large] == ["peak", "a", "b"]
+    assert [name for name, _ in small] == ["mid", "small"]
+    table = list(report._native_ranking(rows, sizes))
+    assert "1 | `peak` | 2.2000 | 0.7000 | 0.6000 | 22.00 | 10.00 | +12.00" in table
+    assert "2 | `small` | 0.9000 | 0.7000 | 1.3000 | 9.00 | 10.00 | -1.00" in table
+    data = receipt()
+    assert "Slower at 1024 (0)" in report.render([data], CASES)
+    del data["inputs"]["drivers"]["pcc1"]
+    del data["groups"]["measured"]["compile"]["pcc1"]
+    for result in data["groups"]["measured"]["results"]:
+        for field in ("checksums", "samples_ns", "ns_per_iteration", "relative_time"):
+            del result[field]["pcc1"]
+    assert "Slower pcc1" not in report.render([data], CASES)
+
+
 def test_joins_disjoint_groups_only():
     data = receipt()
     other = copy.deepcopy(data)

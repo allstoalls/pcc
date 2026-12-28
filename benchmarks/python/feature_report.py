@@ -88,6 +88,49 @@ def collect(reports, registry):
     return rows, builds, failed
 
 
+def native_slowdowns(rows, sizes):
+    """Rank pcc1 output by the largest size, then list small-only misses.
+
+    Ratios use the unrounded medians. An exact tie is neither a win nor a
+    slowdown. A case appears once, even when all three sizes are slower.
+    """
+    large, small = [], []
+    for name, count in rows:
+        if count != sizes[-1]:
+            continue
+        ratios = tuple(rows[name, n]["pcc1"] / rows[name, n]["cpython"] for n in sizes)
+        if ratios[-1] > 1:
+            large.append((name, ratios))
+        elif max(ratios) > 1:
+            small.append((name, ratios))
+    large.sort(key=lambda item: (-item[1][-1], item[0]))
+    small.sort(key=lambda item: (-max(item[1]), item[0]))
+    return large, small
+
+
+def _native_ranking(rows, sizes):
+    large, small = native_slowdowns(rows, sizes)
+    yield ""
+    yield "## Slower pcc1 programs"
+    yield ""
+    yield (f"Both time columns and the difference are ns per iteration at {sizes[-1]}. "
+           "Only the first table is ranked by that size. Small differences may be noise.")
+    for label, entries in ((f"Slower at {sizes[-1]}", large),
+                           ("Slower only at smaller sizes, ranked by peak ratio", small)):
+        yield ""
+        yield f"### {label} ({len(entries)})"
+        if entries:
+            yield ""
+            yield " | ".join(["Rank", "Case", *(f"Ratio at {n}" for n in reversed(sizes)),
+                              "pcc1 ns", "CPython ns", "Extra ns"])
+            yield " | ".join(["---:", "---", *["---:"] * (len(sizes) + 3)])
+        for rank, (name, ratios) in enumerate(entries, 1):
+            sample = rows[name, sizes[-1]]
+            native, reference = sample["pcc1"], sample["cpython"]
+            yield " | ".join([str(rank), f"`{name}`", *(f"{r:.4f}" for r in reversed(ratios)),
+                              f"{native:.2f}", f"{reference:.2f}", f"{native-reference:+.2f}"])
+
+
 def render(reports, registry):
     rows, builds, failed = collect(reports, registry)
     report = reports[0]
@@ -127,6 +170,8 @@ def render(reports, registry):
     for driver in drivers:
         lines.append(f"- {driver} had a lower median at all three sizes in "
                      f"{summary[driver]} of {checked} measured cases.")
+    if "pcc1" in drivers:
+        lines.extend(_native_ranking(rows, sizes))
     lines.extend(["", "## Execution", "",
                   " | ".join(["Group", "Case", f"CPython ns at {sizes[-1]}",
                               *(f"{d} at {' / '.join(map(str, sizes))}" for d in drivers)]),
