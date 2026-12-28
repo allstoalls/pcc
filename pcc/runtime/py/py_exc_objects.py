@@ -93,6 +93,12 @@ py_decref            = extern("py_decref",            (c_ptr,),                 
 py_str_new           = extern("py_str_new",           (c_ptr, c_int64),            c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,),                  c_ptr)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
+py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
+py_exc_set_traceback = extern("py_exc_set_traceback", (c_ptr, c_ptr), c_int64)
+py_cleanup_one_root_preserving_exception = extern(
+    "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void
+)
+py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_gc_alloc         = extern("pcc_gc_alloc",         (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr), c_ptr)
@@ -110,6 +116,7 @@ pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void
 define_global_i32("pcc_exc_construct_borrowed_frame_map", -2)
 define_global_i32("pcc_exc_construct_owned_frame_map", 2)
 define_global_i32("pcc_exc_state_owned_frame_map", 1)
+define_global_i32("pcc_exc_group_borrowed_map", -2)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_store_ptr_plan_init = extern("pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void)
 pcc_gc_store_ptr_plan_commit_locked = extern("pcc_gc_store_ptr_plan_commit_locked", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -580,6 +587,54 @@ def py_exc_get_context(exc):
     return context
 
 
+@c_abi_export("py_exc_group_copy_metadata")
+def py_exc_group_copy_metadata(source, derived) -> None:
+    """Copy the BaseException state of a group after its derive hook.
+
+    The traceback and chain are builtin state, independent of attribute
+    overrides. Notes still go through normal attribute access in the caller.
+    A hook may return an existing group. Replacing any of its old fields can
+    run a finalizer, so reload both groups between stores and keep the new
+    reference in a registered slot until its retaining store has finished.
+    """
+    groups = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(groups, 0, source)
+    store_ptr(groups, C_POINTER_SIZE, derived)
+    pcc_gc_frame_enter(global_addr("pcc_exc_group_borrowed_map"), groups)
+    item = stack_alloc(C_POINTER_SIZE)
+    store_ptr(item, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_exc_state_owned_frame_map"), item)
+    target = ptr_add(groups, C_POINTER_SIZE)
+    rc: int = py_exc_state_ensure_slot(target)
+    # A source without a traceback leaves an existing target's traceback
+    # alone. Context and cause, in contrast, are always replaced.
+    if rc == 0 and py_exc_traceback_len(load_ptr(groups, 0)) != 0:
+        store_ptr(item, 0, py_exc_traceback_object(load_ptr(groups, 0)))
+        if ptr_is_null(load_ptr(item, 0)) != 0:
+            rc = -1
+        elif ptr_eq(load_ptr(item, 0), global_load_ptr("py_None")) == 0:
+            rc = py_exc_set_traceback(py_exc_state(load_ptr(target, 0)), load_ptr(item, 0))
+        py_cleanup_one_root_preserving_exception(item)
+    if rc == 0:
+        store_ptr(item, 0, py_exc_get_context(load_ptr(groups, 0)))
+        value = load_ptr(item, 0)
+        if ptr_eq(value, global_load_ptr("py_None")) != 0:
+            value = null()
+        py_exc_set_context(load_ptr(target, 0), value)
+        pcc_gc_store_root(item, null())
+        store_ptr(item, 0, py_exc_get_cause(load_ptr(groups, 0)))
+        value = load_ptr(item, 0)
+        if ptr_eq(value, global_load_ptr("py_None")) != 0:
+            value = null()
+        # Setting even a missing cause suppresses implicit context.
+        py_exc_set_cause(load_ptr(target, 0), value)
+        pcc_gc_store_root(item, null())
+    else:
+        py_runtime_error_if_unset(cstr("exception group"), cstr("cannot copy derived exception state"))
+    pcc_gc_frame_leave(item)
+    pcc_gc_frame_leave(groups)
+
+
 @c_abi_export("py_exc_traceback_len")
 def py_exc_traceback_len(exc) -> int:
     if ptr_is_null(exc):
@@ -667,6 +722,36 @@ py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 define_global_i32("pcc_unicode_borrowed_map", -2)
 define_global_i32("pcc_unicode_owned_map", 8)
+
+
+@c_abi_export("py_exc_group_classify")
+def py_exc_group_classify(items) -> int:
+    """Classify the tuple snapshot for BaseExceptionGroup.__new__.
+
+    Return 1 for Exception children only, 0 if a BaseException outside
+    Exception occurs, or -(index + 1) for the first non-exception. Use
+    the same real class identities as except. A user-provided __class__
+    cannot turn an arbitrary value into a group member.
+    """
+    if ptr_is_null(items) != 0 or _type_of(items) != PY_TYPE_TUPLE:
+        return -1
+    # Looking up existing classes and walking their MROs never allocates.
+    base = py_exc_builtin_class_if_made(0)
+    exception = py_exc_builtin_class_if_made(1)
+    count: int = py_tuple_len(items)
+    index: int = 0
+    only_exceptions: int = 1
+    while index < count:
+        child = pcc_gc_load_ptr(items, ptr_add(items, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
+        # py_exc_matches accepts classes as well as instances.
+        if ptr_is_null(child) != 0 or _type_of(child) == PY_TYPE_CLASS:
+            return -1 - index
+        if py_exc_matches(child, exception) == 0:
+            if py_exc_matches(child, base) == 0:
+                return -1 - index
+            only_exceptions = 0
+        index = index + 1
+    return only_exceptions
 
 
 def _next_exc_family(family: int) -> int:

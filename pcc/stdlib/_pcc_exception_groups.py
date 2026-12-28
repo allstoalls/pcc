@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from _pcc_type_alias import GenericAlias as _GenericAlias
 
-from pcc.extern import c_obj, c_void, extern
+from pcc.extern import c_int64, c_obj, c_void, extern
 
 _set_handled = extern("py_handled_context_set", (c_obj,), c_void)
+_classify = extern("py_exc_group_classify", (c_obj,), c_int64)
+_init_exception = extern("py_exc_init", (c_obj, c_int64, c_obj, c_obj), c_int64)
+_copy_metadata = extern("py_exc_group_copy_metadata", (c_obj, c_obj), c_void)
 
 
 def _is_sequence(value):
@@ -48,9 +51,7 @@ def _subset(group, exceptions):
     result = group.derive(exceptions)
     if not isinstance(result, BaseExceptionGroup):
         raise TypeError("derive must return an instance of BaseExceptionGroup")
-    result.__traceback__ = group.__traceback__
-    result.__context__ = group.__context__
-    result.__cause__ = group.__cause__
+    _copy_metadata(group, result)
     notes = getattr(group, "__notes__", None)
     if notes is not None and _is_sequence(notes):
         # Each part has its own list, so a note added to one stays there.
@@ -96,17 +97,17 @@ class BaseExceptionGroup(BaseException):
         if not isinstance(message, str):
             raise TypeError("BaseExceptionGroup.__new__() argument 1 must be str, "
                             f"not {type(message).__name__}")
-        if not _is_sequence(exceptions):
+        kind = type(exceptions)
+        plain = kind is list or kind is tuple
+        if not plain and not _is_sequence(exceptions):
             raise TypeError("second argument (exceptions) must be a sequence")
         items = tuple(exceptions)
         if not items:
             raise ValueError("second argument (exceptions) must be a non-empty sequence")
-        only_exceptions = True
-        for index, item in enumerate(items):
-            if not isinstance(item, BaseException):
-                raise ValueError(f"Item {index} of second argument (exceptions) is not an exception")
-            if not isinstance(item, Exception):
-                only_exceptions = False
+        only_exceptions = _classify(items)
+        if only_exceptions < 0:
+            index = -1 - only_exceptions
+            raise ValueError(f"Item {index} of second argument (exceptions) is not an exception")
         if cls is BaseExceptionGroup:
             if only_exceptions:
                 cls = ExceptionGroup
@@ -118,13 +119,16 @@ class BaseExceptionGroup(BaseException):
         self._message = message
         self._exceptions = items
         # The caller can change its own sequence later.
-        self._shown = None if isinstance(exceptions, (list, tuple)) else repr(exceptions)
+        self._shown = None if plain or isinstance(exceptions, (list, tuple)) else repr(exceptions)
         return self
 
     def __init__(self, *args, **kwargs):
         if kwargs:
             raise TypeError(f"{type(self).__name__}() takes no keyword arguments")
-        BaseException.__init__(self, *args)
+        # BaseException's initializer consumes the positional tuple directly.
+        # Keep the descriptor's own diagnostic for a bad unbound receiver.
+        if _init_exception(self, 0, args, kwargs) == -2:
+            BaseException.__init__(self, *args)
 
     @property
     def message(self):

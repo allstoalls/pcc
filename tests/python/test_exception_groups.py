@@ -17,22 +17,108 @@ from pathlib import Path
 import pytest
 
 from pcc.frontends.python.py_lift import parse_and_lift
+from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
+    PY_TYPE_CLASS,
+    PY_TYPE_INSTANCE,
+    PY_TYPE_TUPLE,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
+)
 from tests.python import parser_tree_as_ast
+from tests.python.runtime_body_model import RUNTIME, load_functions
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PROGRAM = _ROOT / "tests" / "fixtures" / "native" / "exception_groups.py"
 
 
 @pytest.fixture
-def port(monkeypatch):
+def group_runtime():
+    """Run the native group helpers using CPython's BaseException slots."""
+    null = object()
+    frames = []
+
+    def tag(value):
+        if type(value) is tuple:
+            return PY_TYPE_TUPLE
+        return PY_TYPE_CLASS if issubclass(type(value), type) else PY_TYPE_INSTANCE
+
+    def leave(slots):
+        assert frames.pop() is slots
+        if len(slots) == C_POINTER_SIZE:
+            assert slots[0] is null
+
+    def init_exception(exc, family, args, kwargs):
+        assert family == 0
+        BaseException.__init__(exc, *args, **kwargs)
+        return 0
+
+    def matches(value, cls):
+        actual = value if tag(value) == PY_TYPE_CLASS else type(value)
+        return issubclass(actual, cls)
+
+    def assign(field, exc, value):
+        field.__set__(exc, None if value is null else value)
+        return 0
+
+    def traceback_length(exc):
+        return int(BaseException.__traceback__.__get__(exc) is not None)
+
+    def load_item(owner, offset):
+        return owner[(offset - PYTUPLEOBJECT_ITEMS_OFFSET) // C_POINTER_SIZE]
+
+    def load_slot(slots, offset):
+        if type(slots) is tuple:
+            slots, start = slots
+            offset += start
+        return slots[offset]
+
+    names = ("py_exc_group_classify", "py_exc_group_copy_metadata")
+    runtime = load_functions(RUNTIME / "py_exc_objects.py", names, {
+        "null": lambda: null,
+        "ptr_is_null": lambda value: value is null,
+        "ptr_eq": lambda left, right: left is right,
+        "global_load_ptr": lambda name: {"py_None": None}[name],
+        "global_addr": lambda name: name,
+        "stack_alloc": lambda size: [null] * size,
+        "store_ptr": lambda slots, offset, value: slots.__setitem__(offset, value),
+        "load_ptr": load_slot,
+        "ptr_add": lambda ptr, offset: offset if type(ptr) is tuple else (ptr, offset),
+        "pcc_gc_frame_enter": lambda name, slots: frames.append(slots),
+        "pcc_gc_frame_leave": leave,
+        "pcc_gc_store_root": lambda slot, value: slot.__setitem__(0, value),
+        "py_cleanup_one_root_preserving_exception": lambda slot: slot.__setitem__(0, null),
+        "_type_of": tag,
+        "py_exc_matches": matches,
+        "py_exc_builtin_class_if_made": (BaseException, Exception).__getitem__,
+        "py_tuple_len": len,
+        "pcc_gc_load_ptr": load_item,
+        "py_exc_init": init_exception,
+        "py_exc_state_ensure_slot": lambda slot: 0,
+        "py_exc_state": lambda exc: exc,
+        "py_exc_traceback_len": traceback_length,
+        "py_exc_traceback_object": BaseException.__traceback__.__get__,
+        "py_exc_get_context": BaseException.__context__.__get__,
+        "py_exc_get_cause": BaseException.__cause__.__get__,
+        "py_exc_set_traceback": lambda exc, tb: assign(BaseException.__traceback__, exc, tb),
+        "py_exc_set_context": lambda exc, value: assign(BaseException.__context__, exc, value),
+        "py_exc_set_cause": lambda exc, value: assign(BaseException.__cause__, exc, value),
+    }, local_helpers=False)
+    yield runtime
+    assert frames == []
+
+
+@pytest.fixture
+def port(monkeypatch, group_runtime):
     """pcc's module, with CPython's setter for the handled exception."""
     set_handled = ctypes.pythonapi.PyErr_SetHandledException
     set_handled.argtypes, set_handled.restype = [ctypes.py_object], None
     extern = types.ModuleType("pcc.extern")
-    extern.c_obj = extern.c_void = None
+    extern.c_int64 = extern.c_obj = extern.c_void = None
     registered = []
 
     def bind(name, arguments, result):
+        if name in ("py_exc_group_classify", "py_exc_group_copy_metadata", "py_exc_init"):
+            return group_runtime[name]
         if name == "py_handled_context_set":
             return set_handled
         if name == "py_register_type_alias_constructors":
@@ -83,6 +169,79 @@ def test_split_keeps_metadata(port):
             assert part.__traceback__ is caught.__traceback__
             assert (part.__cause__, part.__context__) == (cause, caught.__context__)
             assert part.__notes__ == ["note"] and part.__notes__ is not caught.__notes__
+
+
+def test_split_only_uses_attribute_hooks_for_notes(port):
+    log = []
+    names = ("__context__", "__cause__", "__traceback__", "__notes__")
+
+    class Watched(port.ExceptionGroup):
+        def __getattribute__(self, name):
+            if name in names:
+                log.append(("get", name))
+            return object.__getattribute__(self, name)
+
+        def __setattr__(self, name, value):
+            if name in names:
+                log.append(("set", name))
+            object.__setattr__(self, name, value)
+
+        def derive(self, excs):
+            log.append(("derive", type(excs)))
+            return Watched(self.message, excs)
+
+    source = Watched("top", [ValueError(), KeyError()])
+    source.__notes__ = ["top"]
+    log.clear()
+    accepted, rest = source.split(ValueError)
+    assert log == [("derive", list), ("get", "__notes__"), ("set", "__notes__")] * 2
+    accepted.add_note("accepted")
+    assert rest.__notes__ == source.__notes__ == ["top"]
+    assert accepted.__notes__ == ["top", "accepted"]
+
+
+def test_metadata_reloads_groups_after_releasing_old_fields(group_runtime):
+    enter = group_runtime["pcc_gc_frame_enter"]
+    set_context = group_runtime["py_exc_set_context"]
+    source = ExceptionGroup("source", [ValueError()])
+    target = ExceptionGroup("target", [KeyError()])
+    current_source = ExceptionGroup("current", [ValueError()])
+    current_target = ExceptionGroup("current", [KeyError()])
+    current_source.__cause__ = KeyError("new")
+    slots = []
+
+    def register(name, frame):
+        enter(name, frame)
+        if name == "pcc_exc_group_borrowed_map":
+            slots.append(frame)
+
+    def replace_context(exc, value):
+        set_context(exc, value)
+        # A release can park. Model a collector rewriting both inputs.
+        slots[0][0], slots[0][C_POINTER_SIZE] = current_source, current_target
+
+    group_runtime.update(pcc_gc_frame_enter=register, py_exc_set_context=replace_context)
+    group_runtime["py_exc_group_copy_metadata"](source, target)
+    assert current_target.__cause__ is current_source.__cause__
+    assert not target.__suppress_context__
+
+
+def test_metadata_failure_releases_owners_before_return(group_runtime):
+    errors = []
+    group_runtime.update(
+        cstr=lambda text: text,
+        py_exc_set_traceback=lambda state, tb: -1,
+        py_runtime_error_if_unset=lambda owner, message: errors.append(owner),
+    )
+    old = KeyError()
+    target = ExceptionGroup("target", [old])
+    target.__cause__ = old
+    try:
+        raise ExceptionGroup("source", [ValueError()])
+    except ExceptionGroup as source:
+        group_runtime["py_exc_group_copy_metadata"](source, target)
+    assert errors == ["exception group"]
+    assert target.__cause__ is old
 
 
 @pytest.mark.parametrize("name", ["BaseExceptionGroup", "ExceptionGroup"])

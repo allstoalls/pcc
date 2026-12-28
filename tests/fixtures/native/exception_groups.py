@@ -29,6 +29,21 @@ class Indexed:
         return (ValueError("first"), TypeError("second"))[index]
 
 
+class Pretender:
+    @property
+    def __class__(self):
+        return ValueError
+
+
+class Reuse(ExceptionGroup):
+    def derive(self, excs):
+        return self.target
+
+    @property
+    def __cause__(self):
+        raise AssertionError("split must read the actual exception chain")
+
+
 def construct():
     one = ValueError(1)
     show(ExceptionGroup, "a", [one])
@@ -41,6 +56,7 @@ def construct():
                  ("a", [KeyboardInterrupt()]), ("a", {one}), ("a", {0: one}), ("a", [one], 3)):
         show(ExceptionGroup, *args)
     show(Mine, "m", [SystemExit()])
+    show(BaseExceptionGroup, "bad", [KeyboardInterrupt(), one, Pretender()])
     print(ExceptionGroup("a", Indexed()).exceptions)
     group = ExceptionGroup("g", [one])
     print(group.message, group.exceptions, group.args, isinstance(group, Exception), group.exceptions[0] is one)
@@ -51,6 +67,34 @@ def construct():
             print(error)
     print([kind.__name__ for kind in Mine.__mro__], ExceptionGroup.__module__, BaseExceptionGroup.__name__)
     print(type(BaseExceptionGroup("a", [one])) is ExceptionGroup, issubclass(ExceptionGroup, Exception))
+
+
+def derived_state():
+    one = ValueError(1)
+    items = [one, TypeError(2)]
+    group = Reuse("source", items)
+    items[0] = OSError(3)
+    print(group.args[1] is items, group.exceptions[0] is one)
+    group.__init__("changed")
+    print(group.args, group.message, group.exceptions[0] is one)
+    target = ExceptionGroup("existing", [one])
+    try:
+        try:
+            raise LookupError("old context")
+        except LookupError:
+            raise target from ValueError("old cause")
+    except ExceptionGroup:
+        saved = target.__traceback__
+    group.target = target
+    group.add_note("source note")
+    part = group.subgroup(ValueError)
+    print(part is target, part.__traceback__ is saved, part.__cause__, part.__context__,
+          part.__suppress_context__, part.__notes__, part.__notes__ is group.__notes__)
+    try:
+        raise group from KeyError("new cause")
+    except Reuse:
+        part = group.subgroup(ValueError)
+        print(part.__traceback__ is group.__traceback__, repr(part.__cause__))
 
 
 def select():
@@ -65,7 +109,7 @@ def select():
     show(tree.split, (ValueError, 3))
     coded = Coded("c", [ValueError(1), TypeError(2)], 42)
     match, rest = coded.split(TypeError)
-    print(type(match).__name__, match.code, rest.code, repr(match))
+    print(type(match).__name__, match.code, rest.code, repr(match), coded.args[2])
 
     visited = []
     one = ValueError("one")
@@ -143,6 +187,7 @@ def bad_types():
 
 
 construct()
+derived_state()
 select()
 for error in (ValueError(1), OSError(5), ZeroDivisionError("z"), ExceptionGroup("g", [ValueError(1), ValueError(2)]),
               ExceptionGroup("g", [ValueError(1), TypeError(2), OSError(3)]),
