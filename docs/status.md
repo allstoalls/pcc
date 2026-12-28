@@ -105,8 +105,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
 5. **P0, NumPy and the value model.** Both pcc0 and pcc1 must independently build and link unmodified
    NumPy from source, [import it](https://github.com/allstoalls/pcc/issues/155) and pass its own tests.
    No Clang, prebuilt extensions or libpython. Only the pcc0 host and separate reference may use CPython.
-   Both [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) generated the
-   [private header](https://github.com/allstoalls/pcc/issues/278). Next derive the Meson build plan from source.
+   Both [macOS arm64 builds](developer-reference.md#configured-scalar-builds-of-numpy-244) generated the [private header](https://github.com/allstoalls/pcc/issues/278).
+   The [source plan](https://github.com/allstoalls/pcc/issues/305) matches all 19 extensions and 177 objects.
+   Derive the remaining generator rules and compiler options, then repeat both builds and application checks.
    Linux needs native [halffloat.cpp](https://github.com/allstoalls/pcc/issues/217),
    [generator](https://github.com/allstoalls/pcc/issues/216) and [shared library](https://github.com/allstoalls/pcc/issues/210) checks.
    Preserve [explicit layouts and arbitrary-precision integers](https://github.com/allstoalls/pcc/issues/182),
@@ -129,16 +130,15 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    to a native program with CPython's verdicts; the build by pcc1 remains. Take a named branch when requested. For “推进架构演进”
    use the [architecture order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
    Repair semantic failures, then verify shared calls, equivalent IR and the ordinary compiler path before pass tuning.
-7. **CPython replacement and standard library.** Retain issues 157–170. Use the
-   [user benchmarks](../benchmarks/bench_pcc_user.py) to compare pcc1 with pcc0 on compilation and
-   CPython on script and executable runs. Report cold and repeat costs, peak memory and slower cases.
-8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and
-   matching public behavior across pcc, python -m pcc and pcc1. Compare the
-   same source, workers and cache state. On the maintainer's M2 Max, target at
-   most 500 seconds per stage, including execution checks; elsewhere compare
-   against Stage1 on the same host. Keep the shared 3,600-second integration
-   budget and compare Stage2 time and peak RSS against Stage1. GPU M2 and the
-   proof checker's P3 depend on current pcc1.
+7. **CPython replacement and standard library.** Retain issues 157–170. Run the [CPython 3.15.3 matrix](../tests/python/test_pcc1_cpython_language_matrix.py)
+   with both compilers. Check installed pcc1 in the [python3 role](../tests/integration/test_pcc1_python3_dropin_replacement.py).
+   [Compare](../benchmarks/bench_pcc_user.py) pcc1 compilation with pcc0 and script and executable runs with
+   CPython. Report cold and repeat costs, peak memory and slower cases.
+8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and matching public behavior
+   across pcc, python -m pcc and pcc1. Use identical sources, workers and cache state. Compare Stage2
+   time and peak RSS against Stage1 on the same host. Keep the shared 3,600-second integration budget
+   and the M2 Max target of 500 seconds per stage including execution checks. GPU M2 and the proof
+   checker's P3 need current pcc1. [The Stage1 dict.pop fix](https://github.com/allstoalls/pcc/issues/306) passed a single worker replay.
    [Self-host](https://github.com/allstoalls/pcc/issues/200) ·
    [CLI parity](https://github.com/allstoalls/pcc/issues/199)
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and
