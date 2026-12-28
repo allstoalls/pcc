@@ -889,7 +889,8 @@ def host_binder(monkeypatch):
     """
     import pcc.unsafe as unsafe
     # Declaration-only intrinsics reserve native storage at module load. The
-    # binder model never reads that storage; execution intrinsics stay strict.
+    # binder model reads only the three standard singleton roots below;
+    # all other execution intrinsics stay strict.
     for name in ("define_thread_local_i32", "define_global_i32",
                  "define_global_i64", "define_global_ptr_null"):
         monkeypatch.setattr(unsafe, name, lambda *args: None)
@@ -936,7 +937,16 @@ def host_binder(monkeypatch):
             return -1
         return 0
 
+    singleton_roots = {"py_None": none_value, "py_True": True, "py_False": False}
+
+    def pointer_equal(left, right):
+        # Tagged ints are immediate pointer words; bools have separate
+        # singleton identities and must not compare equal to int 0 or 1.
+        return int(left is right or (type(left) is int and type(right) is int and left == right))
+
     overrides = {
+        "global_load_ptr": singleton_roots.__getitem__,
+        "ptr_eq": pointer_equal,
         "null": lambda: None,
         "cstr": lambda value: value,
         "py_err_occurred": lambda: int(state["error"] is not None),
@@ -1034,3 +1044,15 @@ def test_factory_failure_releases_prior_bound_products(host_binder, keywords):
     assert str(state["error"]) == "factory failed"
     assert references[0]() is None
     assert finalized == [1]
+
+
+def test_signature_default_flags_use_distinct_singleton_and_tagged_identities(host_binder):
+    runtime, _, none_value, _ = host_binder
+    assert runtime.global_load_ptr("py_None") is none_value
+    assert runtime.global_load_ptr("py_True") is True
+    assert runtime.global_load_ptr("py_False") is False
+    assert not runtime.ptr_eq(True, 1)
+    assert not runtime.ptr_eq(False, 0)
+    assert [runtime._signature_default_kind(flag) for flag in (False, True, 0, 1, 2)] == [0, 1, 0, 1, 2]
+    with pytest.raises(KeyError):
+        runtime.global_load_ptr("unexpected_global")

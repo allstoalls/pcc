@@ -43,6 +43,7 @@ def _production_code():
         "_instance_reserved_owner_slot", "_dynamic_attr_slot", "_instance_dict_of",
         "_instance_fields_dict", "_instance_storage_slot_count",
         "_instance_builtin_payload_slot", "py_instance_copy_builtin_payload",
+        "py_bytearray_payload",
         "py_instance_new", "py_instance_dealloc",
     }
     flags = {"_ABSTRACT_CLASS_FLAG", "_DICT_INSTANCE_FIELDS_FLAG"}
@@ -89,6 +90,7 @@ class _Memory:
             "store_i32": lambda p, o, v: self.write(p, o, v, 4),
             "memset": self.memset,
             "_ptr_is_instance": lambda p: self.is_kind(p, "instance"),
+            "_is_c_object": lambda _p: 0,
             "_dealloc_ptr_is_instance": lambda p: self.is_kind(p, "instance"),
             "_ptr_is_class": lambda p: self.is_kind(p, "class"),
             "_ptr_can_have_header": lambda p: p is not None,
@@ -388,7 +390,10 @@ def test_container_mode_copies_builtin_payload_under_both_instances_locks():
     destination = model.ns["py_instance_new"](cls)
     payload_offset = model.abi["PYINSTANCEOBJECT_FIELDS_OFFSET"] + 3 * pointer
     payload = model.payload()
+    model.write(payload, model.abi["PYOBJECTHEADER_TYPE_TAG_OFFSET"], model.abi["PY_TYPE_BYTES"], 4)
+    assert model.ns["py_bytearray_payload"](source) is None
     model.write(source, payload_offset, payload)
+    assert model.ns["py_bytearray_payload"](source) is None
     model.retains.clear()
     model.graph_locks = 0
     model.ns["py_instance_copy_builtin_payload"](source, destination)
@@ -398,3 +403,34 @@ def test_container_mode_copies_builtin_payload_under_both_instances_locks():
     assert model.read_ptr(destination, payload_offset) is payload
     assert payload.data[0] == 2 and model.retains == Counter({payload: 1})
     assert not model.releases
+
+
+def test_mutable_builtin_payload_is_copied_not_shared_by_actual_dispatch():
+    model = _Memory(0)
+    cls = model.class_object(0, 0)
+    pointer = model.abi["C_POINTER_SIZE"]
+    base = model.abi["PYINSTANCEOBJECT_FIELDS_OFFSET"]
+    cls.data[model.abi["PYCLASSOBJECT_INSTANCE_SIZE_OFFSET"]] = base + 2 * pointer
+    source = model.ns["py_instance_new"](cls)
+    destination = model.ns["py_instance_new"](cls)
+    storage, copied = model.payload(), model.payload()
+    offset = model.abi["PYOBJECTHEADER_TYPE_TAG_OFFSET"]
+    for value in (storage, copied):
+        model.write(value, offset, model.abi["PY_TYPE_BYTEARRAY"], 4)
+    model.write(source, base + pointer, storage)
+    assert model.ns["py_bytearray_payload"](source) is storage
+    calls = []
+
+    def duplicate(value):
+        calls.append(value)
+        return copied
+
+    model.ns["py_bytearray_from_obj"] = duplicate
+    model.retains.clear()
+    model.ns["py_instance_copy_builtin_payload"](source, destination)
+    assert calls == [storage]
+    assert model.read_ptr(source, base + pointer) is storage
+    assert model.read_ptr(destination, base + pointer) is copied
+    assert storage.data[0] == copied.data[0] == 1
+    assert model.retains == Counter({copied: 1})
+    assert model.releases == Counter({copied: 1})
