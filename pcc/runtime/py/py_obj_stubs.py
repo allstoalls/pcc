@@ -4837,29 +4837,12 @@ def _str_lit3(b0: int, b1: int, b2: int):
     return out
 
 
-def _str_lit4(b0: int, b1: int, b2: int, b3: int):
-    buf = py_mem_alloc(5)
-    store_i8(buf, 0, b0)
-    store_i8(buf, 1, b1)
-    store_i8(buf, 2, b2)
-    store_i8(buf, 3, b3)
-    store_i8(buf, 4, 0)
-    out = py_str_new(buf, 4)
-    py_mem_free(buf)
-    return out
-
-
-def _str_false():
-    buf = py_mem_alloc(6)
-    store_i8(buf, 0, 70)
-    store_i8(buf, 1, 97)
-    store_i8(buf, 2, 108)
-    store_i8(buf, 3, 115)
-    store_i8(buf, 4, 101)
-    store_i8(buf, 5, 0)
-    out = py_str_new(buf, 5)
-    py_mem_free(buf)
-    return out
+def _bool_text(value):
+    # Both spellings are immortal Python literals. A NEW reference to one
+    # of them needs neither an allocation nor a refcount update.
+    if ptr_eq(value, global_load_ptr("py_True")):
+        return "True"
+    return "False"
 
 
 def _cat_take(acc, piece):
@@ -5180,11 +5163,7 @@ def _format_builtin_str(o, tag: int):
     if tag == PY_TYPE_NOTIMPLEMENTED:
         return py_str_new(cstr("NotImplemented"), 14)
     if tag == PY_TYPE_NONE:  # PY_TYPE_NONE
-        return _str_lit4(78, 111, 110, 101)  # 'None'
-    if tag == PY_TYPE_BOOL:  # PY_TYPE_BOOL
-        if ptr_eq(o, global_load_ptr("py_True")) != 0:
-            return _str_lit4(84, 114, 117, 101)  # 'True'
-        return _str_false()
+        return py_str_new(cstr("None"), 4)
     if tag == PY_TYPE_LIST:  # PY_TYPE_LIST
         return _format_list_str(o)
     if tag == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
@@ -5712,7 +5691,9 @@ def py_obj_repr(o):
     tag: int = _type_of(o)
     if tag == PY_TYPE_STR:  # PY_TYPE_STR
         return _obj_repr_str(o, 0)
-    if tag == PY_TYPE_NONE or tag == PY_TYPE_BOOL or tag == PY_TYPE_INT:
+    if tag == PY_TYPE_BOOL:
+        return _bool_text(o)
+    if tag == PY_TYPE_NONE or tag == PY_TYPE_INT:
         return py_obj_str(o)
     if pcc_capi_is_cext_type_tag(tag) != 0:
         cext = pcc_capi_cext_object_repr(o)
@@ -5780,6 +5761,8 @@ def py_obj_ascii(o):
     tag: int = _type_of(o)
     if tag == PY_TYPE_STR:
         return _obj_repr_str(o, 1)
+    if tag == PY_TYPE_BOOL:
+        return _bool_text(o)
     # Any other object: repr() with each non-ASCII character escaped, as by
     # the ascii codec's backslashreplace handler (containers included).
     text = py_obj_repr(o)
@@ -5821,6 +5804,8 @@ def py_obj_str(o):
         return o
     if tag == PY_TYPE_INT:  # PY_TYPE_INT
         return py_int_to_str_obj(o)
+    if tag == PY_TYPE_BOOL:
+        return _bool_text(o)
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
             return py_unicode_error_format(o, 0)
