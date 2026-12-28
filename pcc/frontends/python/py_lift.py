@@ -156,7 +156,7 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
     if mod.type_parameters:
         from pcc.frontends.python.type_parameters import lower_type_parameters
 
-        lower_type_parameters(mod, scope_bindings, LiftError)
+        lower_type_parameters(mod, scope_bindings)
     if mod.template_strings:
         mod.template_strings = False
         start = 0

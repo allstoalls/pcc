@@ -26,7 +26,7 @@ from copy import copy
 
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.type_parameter_names import (
-    ALIAS, EVALUATOR, GENERIC, LIST_PARAMETER, PARAMETER, PREFIX,
+    ALIAS, CLASS_CELL, CLASS_EVALUATOR, EVALUATOR, GENERIC, LIST_PARAMETER, PARAMETER, PREFIX,
 )
 
 _LIST_KINDS = ("ParamSpec", "TypeVarTuple")
@@ -42,15 +42,15 @@ class _Variable:
 
 
 class _Rewrite:
-    def __init__(self, reads: bool, collect, error) -> None:
+    def __init__(self, reads: bool, collect) -> None:
         self.reads = reads
         self.collect = collect
-        self.error = error
         self.count = 0
         self.in_annotation = 0
         self.uses_generic = False
         self.uses_typing = False
         self.uses_lists = False
+        self.uses_class_scope = False
         self.qualifier = ""  # what __qualname__ has before the name of a definition here
 
     # -- names -----------------------------------------------------------------
@@ -209,37 +209,27 @@ class _Rewrite:
             inside[parameter.name] = variable
         return variables, inside
 
-    def later(self, node, env: dict, class_names: dict, line: int, out: list):
+    def later(self, node, env: dict, class_scope: dict, line: int, out: list):
         """The name of a function that evaluates ``node`` in the scope around
         the definition; ``out`` gets its ``def``."""
         if node is None:
             return pp._None(line=line)
-        if class_names:
-            self.refuse_class_names(node, class_names, line)
         self.expr(node, env, env)
         from pcc.frontends.python.class_annotations import evaluate_function
 
         self.count += 1
         name = EVALUATOR + str(self.count)
-        out.append(evaluate_function(name, node, self.reads, line))
-        return _name(name, line)
+        owner = class_scope.get("owner", "")
+        out.append(evaluate_function(name, node, self.reads, line, owner))
+        if not owner:
+            return _name(name, line)
+        # Bind the cell, not the class name. A decorator may replace the
+        # class, and a later execution of this statement has its own cell.
+        self.uses_class_scope = True
+        cell = class_scope.setdefault("cell", CLASS_CELL + str(self.count))
+        return _call(CLASS_EVALUATOR, [_name(name, line), _name(cell, line)], line)
 
-    def refuse_class_names(self, node, class_names: dict, line: int) -> None:
-        # ``class C: Item = int; type A = Item``: the value is read after the
-        # class body has run, and a function in it does not see Item.
-        probe = _Rewrite(True, self.collect, self.error)
-        seen = {}
-        for name in class_names:
-            seen[name] = _Variable(name, None)
-        probe.expr(node, seen, {})
-        for name in seen:
-            if seen[name].evaluated:
-                raise self.error(
-                    "PCC-PY-TYPE-PARAMS-UNIMPLEMENTED: line " + str(line)
-                    + ": a type parameter or alias of a class body reads " + name + " of that body"
-                )
-
-    def assignments(self, variables, env: dict, class_names: dict) -> list:
+    def assignments(self, variables, env: dict, class_scope: dict) -> list:
         """``T = _type_parameter("T", bound, constraints, default)`` for each
         variable that something evaluates."""
         out = []
@@ -256,7 +246,7 @@ class _Rewrite:
                 line = parameter.line
                 made[variable.name] = []
                 if parameter.kind in _LIST_KINDS:
-                    default = self.later(parameter.default_value, env, class_names, line, made[variable.name])
+                    default = self.later(parameter.default_value, env, class_scope, line, made[variable.name])
                     args = [_text(parameter.kind, line), _text(parameter.name, line), default]
                     self.uses_lists = True
                     made[variable.name].append(_assign(variable.name, _call(LIST_PARAMETER, args, line), line))
@@ -268,9 +258,9 @@ class _Rewrite:
                     bound = None
                 args = [
                     _text(parameter.name, line),
-                    self.later(bound, env, class_names, line, made[variable.name]),
-                    self.later(constraints, env, class_names, line, made[variable.name]),
-                    self.later(parameter.default_value, env, class_names, line, made[variable.name]),
+                    self.later(bound, env, class_scope, line, made[variable.name]),
+                    self.later(constraints, env, class_scope, line, made[variable.name]),
+                    self.later(parameter.default_value, env, class_scope, line, made[variable.name]),
                 ]
                 self.uses_typing = True
                 made[variable.name].append(_assign(variable.name, _call(PARAMETER, args, line), line))
@@ -281,16 +271,16 @@ class _Rewrite:
 
     # -- statements ------------------------------------------------------------
 
-    def block(self, body, env: dict, inner: dict, hoisted, class_names: dict) -> list:
+    def block(self, body, env: dict, inner: dict, hoisted, class_scope: dict) -> list:
         """The statements of ``body``. A class body passes the list its hidden
         variables go to in ``hoisted``; other bodies keep their own."""
         out: list = []
         before = out if hoisted is None else hoisted
         for statement in body or ():
-            self.statement(statement, env, inner, before, hoisted, class_names, out)
+            self.statement(statement, env, inner, before, hoisted, class_scope, out)
         return out
 
-    def function(self, node, env: dict, inner: dict, before: list, class_names: dict, out: list) -> None:
+    def function(self, node, env: dict, inner: dict, before: list, class_scope: dict, out: list) -> None:
         self.exprs(node.decorators or (), env, inner)
         self.defaults(node.params, env, inner)
         parameters = node.type_params or ()
@@ -308,11 +298,11 @@ class _Rewrite:
         self.qualifier = qualifier + node.name + ".<locals>."
         node.body = self.block(node.body, own, own, None, {})
         self.qualifier = qualifier
-        reflects = self.reads and not node.decorators and not class_names
+        reflects = self.reads and not node.decorators and not class_scope
         for variable in variables:
             if reflects or node.decorators:
                 variable.evaluated = True
-        before.extend(self.assignments(variables, signature, class_names))
+        before.extend(self.assignments(variables, signature, class_scope))
         node.type_params = []
         out.append(node)
         if variables and reflects:
@@ -321,7 +311,7 @@ class _Rewrite:
                 target=target, value=_tuple(variables, node.line), annotation=None, line=node.line,
             ))
 
-    def class_(self, node, env: dict, inner: dict, before: list, class_names: dict, out: list) -> None:
+    def class_(self, node, env: dict, inner: dict, before: list, class_scope: dict, out: list) -> None:
         self.exprs(node.decorators or (), env, inner)
         variables, header = self.declare(node.type_params or (), env)
         self.arguments(node.bases, header, header)
@@ -333,9 +323,15 @@ class _Rewrite:
         hoisted: list = []
         qualifier = self.qualifier
         self.qualifier = qualifier + node.name + "."
-        body = self.block(node.body, self.without(visible, bound), visible, hoisted, bound)
+        namespace = {"owner": node.name}
+        body = self.block(node.body, self.without(visible, bound), visible, hoisted, namespace)
         self.qualifier = qualifier
-        before.extend(self.assignments(variables, header, class_names))
+        before.extend(self.assignments(variables, header, class_scope))
+        if "cell" in namespace:
+            cell = namespace["cell"]
+            line = node.line
+            before.append(_assign(cell, pp._List(elems=[pp._None(line=line)], line=line), line))
+            body.append(_assign("__classdictcell__", _name(cell, line), line))
         before.extend(hoisted)
         if variables:
             line = node.line
@@ -360,29 +356,29 @@ class _Rewrite:
         node.type_params = []
         out.append(node)
 
-    def alias(self, node, env: dict, before: list, class_names: dict, out: list) -> None:
+    def alias(self, node, env: dict, before: list, class_scope: dict, out: list) -> None:
         variables, scope = self.declare(node.type_params or (), env)
         for variable in variables:
             variable.evaluated = True
         line = node.line
         evaluator = []
-        value = self.later(node.value, scope, class_names, line, evaluator)
-        before.extend(self.assignments(variables, scope, class_names))
+        value = self.later(node.value, scope, class_scope, line, evaluator)
+        before.extend(self.assignments(variables, scope, class_scope))
         before.extend(evaluator)
         self.uses_typing = True
         args = [_text(self.qualifier + node.name, line), value, _tuple(variables, line),
                 _name("__name__", line)]
         out.append(_assign(node.name, _call(ALIAS, args, line), line))
 
-    def statement(self, node, env, inner, before, hoisted, class_names, out) -> None:
+    def statement(self, node, env, inner, before, hoisted, class_scope, out) -> None:
         if isinstance(node, pp._FuncDef):
-            self.function(node, env, inner, before, class_names, out)
+            self.function(node, env, inner, before, class_scope, out)
             return
         if isinstance(node, pp._ClassDef):
-            self.class_(node, env, inner, before, class_names, out)
+            self.class_(node, env, inner, before, class_scope, out)
             return
         if isinstance(node, pp._TypeAlias):
-            self.alias(node, env, before, class_names, out)
+            self.alias(node, env, before, class_scope, out)
             return
         out.append(node)
         if isinstance(node, pp._Assign):
@@ -396,27 +392,27 @@ class _Rewrite:
             self.expr(node.value, env, inner)
         elif isinstance(node, (pp._If, pp._While)):
             self.expr(node.cond, env, inner)
-            node.body = self.block(node.body, env, inner, hoisted, class_names)
-            node.else_body = self.block(node.else_body, env, inner, hoisted, class_names)
+            node.body = self.block(node.body, env, inner, hoisted, class_scope)
+            node.else_body = self.block(node.else_body, env, inner, hoisted, class_scope)
         elif isinstance(node, pp._For):
             self.expr(node.target, env, inner)
             self.expr(node.iter, env, inner)
-            node.body = self.block(node.body, env, inner, hoisted, class_names)
-            node.else_body = self.block(node.else_body, env, inner, hoisted, class_names)
+            node.body = self.block(node.body, env, inner, hoisted, class_scope)
+            node.else_body = self.block(node.else_body, env, inner, hoisted, class_scope)
         elif isinstance(node, pp._Try):
-            node.body = self.block(node.body, env, inner, hoisted, class_names)
+            node.body = self.block(node.body, env, inner, hoisted, class_scope)
             handlers = []
             for caught, name, body in node.handlers:
                 self.expr(caught, env, inner)
-                handlers.append((caught, name, self.block(body, env, inner, hoisted, class_names)))
+                handlers.append((caught, name, self.block(body, env, inner, hoisted, class_scope)))
             node.handlers = handlers
-            node.else_body = self.block(node.else_body, env, inner, hoisted, class_names)
-            node.finally_body = self.block(node.finally_body, env, inner, hoisted, class_names)
+            node.else_body = self.block(node.else_body, env, inner, hoisted, class_scope)
+            node.finally_body = self.block(node.finally_body, env, inner, hoisted, class_scope)
         elif isinstance(node, pp._With):
             for context, target in node.items:
                 self.expr(context, env, inner)
                 self.expr(target, env, inner)
-            node.body = self.block(node.body, env, inner, hoisted, class_names)
+            node.body = self.block(node.body, env, inner, hoisted, class_scope)
         elif isinstance(node, pp._Raise):
             self.expr(node.exc, env, inner)
             self.expr(node.cause, env, inner)
@@ -434,29 +430,31 @@ _CHILDREN = (
 )
 
 
-def copied(node, names: dict):
+def copied(node, names: dict, replacements=None):
     """A copy of an expression that rename_reads can change; ``names`` gets
     each name in it."""
     if isinstance(node, list):
-        return [copied(item, names) for item in node]
+        return [copied(item, names, replacements) for item in node]
     if isinstance(node, tuple):
-        return tuple([copied(item, names) for item in node])
+        return tuple([copied(item, names, replacements) for item in node])
     if node is None or isinstance(node, (str, int, float, bytes)):
         return node
     made = copy(node)
     if isinstance(node, pp._Name):
+        if replacements is not None and node.ident in replacements:
+            return replacements[node.ident]
         names[node.ident] = ""
         return made
     for field in _CHILDREN:
         if hasattr(made, field):
-            setattr(made, field, copied(getattr(made, field), names))
+            setattr(made, field, copied(getattr(made, field), names, replacements))
     return made
 
 
 def rename_reads(nodes, names, prefix: str) -> list:
     """Put ``prefix`` before the reads of ``names`` in the expressions
     ``nodes``, in place, and return the names that they read."""
-    rewrite = _Rewrite(True, None, None)
+    rewrite = _Rewrite(True, None)
     seen = {}
     for name in names:
         seen[name] = _Variable(prefix + name, None)
@@ -478,7 +476,7 @@ def rename_module_reads(module, names, prefix: str, collect) -> None:
     """Put ``prefix`` before the reads of ``names`` in a whole parser tree
     where they are the names of no binding of the module, in place.
     Annotations keep their names."""
-    rewrite = _ReadsOutsideAnnotations(True, collect, None)
+    rewrite = _ReadsOutsideAnnotations(True, collect)
     seen = {}
     for name in names:
         seen[name] = _Variable(prefix + name, None)
@@ -521,15 +519,14 @@ def _is_docstring(body) -> bool:
     return bool(body) and isinstance(body[0], pp._Expr) and isinstance(body[0].expr, pp._Str)
 
 
-def lower_type_parameters(module, collect, error) -> None:
+def lower_type_parameters(module, collect) -> None:
     """Rewrite ``module``, a parser tree, in place.
 
-    ``collect`` is py_lift's reader of the names a statement list binds and
-    ``error`` its exception class.
+    ``collect`` is py_lift's reader of the names a statement list binds.
     """
     if not module.type_parameters:
         return
-    rewrite = _Rewrite(module.type_parameters > 1, collect, error)
+    rewrite = _Rewrite(module.type_parameters > 1, collect)
     body = rewrite.block(module.body, {}, {}, None, {})
     start = 1 if _is_docstring(body) else 0
     while (start < len(body) and isinstance(body[start], pp._ImportFrom)
@@ -539,9 +536,10 @@ def lower_type_parameters(module, collect, error) -> None:
     if rewrite.uses_generic:
         imports.append(pp._ImportFrom(module="typing", names=[("Generic", GENERIC)], level=0, line=1))
     if rewrite.uses_typing:
-        imports.append(pp._ImportFrom(
-            module="_typing", names=[("_type_parameter", PARAMETER), ("_type_alias", ALIAS)], level=0, line=1,
-        ))
+        names = [("_type_parameter", PARAMETER), ("_type_alias", ALIAS)]
+        if rewrite.uses_class_scope:
+            names.append(("_class_evaluator", CLASS_EVALUATOR))
+        imports.append(pp._ImportFrom(module="_typing", names=names, level=0, line=1))
     if rewrite.uses_lists:
         imports.append(pp._ImportFrom(
             module="_typing_params", names=[("_list_parameter", LIST_PARAMETER)], level=0, line=1,

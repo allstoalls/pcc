@@ -2003,37 +2003,41 @@ def _class_fill_cell(cls) -> int:
     """Move ``__classcell__`` out of a new class's namespace and make it the
     ``__class__`` its methods see. 0, or -1 with TypeError set.
 
-    The cell for the namespace itself, ``__classdictcell__``, goes too; the
-    code that made the class fills it.
+    Lazy annotations and aliases read the actual class dict, including
+    updates after construction. Fill the cell before descriptor hooks run.
     """
     displaced = stack_alloc(C_POINTER_SIZE)
     found: int = _class_take_cell(cls, cstr("__classdictcell__"), displaced)
     if found > 0:
+        status: int = _fill_cell(py_class_attrs_dict(cls, 1), load_ptr(displaced, 0), 1)
         _class_attr_drop_displaced(load_ptr(displaced, 0))
+        if status != 0:
+            return -1
     if found >= 0:
         found = _class_take_cell(cls, cstr("__classcell__"), displaced)
     if found <= 0:
         return found
-    status: int = _fill_cell(cls, load_ptr(displaced, 0))
+    status = _fill_cell(cls, load_ptr(displaced, 0), 0)
     _class_attr_drop_displaced(load_ptr(displaced, 0))
     return status
 
 
-def _fill_cell(cls, cell) -> int:
-    """Store ``cls`` in the borrowed ``cell`` of a compiled class body, a list
-    of one item that is empty so far. 0, or -1 with TypeError set."""
+def _fill_cell(value, cell, namespace: int) -> int:
+    """Publish a class or its namespace to a borrowed one-slot closure cell."""
     if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
             or py_list_len(cell) != 1):
         shown = py_obj_type_name(cell)
         parts = stack_alloc(3 * C_POINTER_SIZE)
-        store_ptr(parts, 0, cstr("__classcell__ must be a nonlocal cell, not <class '"))
+        if namespace != 0:
+            store_ptr(parts, 0, cstr("__classdictcell__ must be a nonlocal cell, not <class '"))
+        else:
+            store_ptr(parts, 0, cstr("__classcell__ must be a nonlocal cell, not <class '"))
         store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
         store_ptr(parts, 2 * C_POINTER_SIZE, cstr("'>"))
         _super_raise_message(3, parts, 3)
         py_decref(shown)
         return -1
-    py_list_setitem(cell, 0, cls)
-    return 0
+    return py_list_setitem(cell, 0, value)
 
 
 def _namespace_take_cell(attrs, name):
@@ -2055,13 +2059,16 @@ def pcc_class_finish_native_type(cls, attrs, inherits_hook: int, keywords) -> in
     namespace ``attrs``: its ``__class__`` cell, the ``__set_name__`` hooks,
     and the ``__init_subclass__`` a base other than object defines when
     ``inherits_hook`` is 1. 0, or -1 with the exception set."""
-    unused = _namespace_take_cell(attrs, cstr("__classdictcell__"))
-    if ptr_is_null(unused) == 0:
-        py_decref(unused)
-    cell = _namespace_take_cell(attrs, cstr("__classcell__"))
+    names = _namespace_take_cell(attrs, cstr("__classdictcell__"))
     status: int = 0
+    if ptr_is_null(names) == 0:
+        status = _fill_cell(attrs, names, 1)
+        py_decref(names)
+        if status != 0:
+            return -1
+    cell = _namespace_take_cell(attrs, cstr("__classcell__"))
     if ptr_is_null(cell) == 0:
-        status = _fill_cell(cls, cell)
+        status = _fill_cell(cls, cell, 0)
         py_decref(cell)
     if status != 0 or py_err_occurred() != 0:
         return -1

@@ -485,6 +485,14 @@ class TypeAliasType:
 TypeAliasType.__module__ = "typing"
 
 
+def _class_evaluator(evaluator, namespace):
+    """Expose the one-argument evaluator while retaining this class's cell."""
+    def evaluate(format=1):
+        return evaluator(format, namespace[0])
+
+    return evaluate
+
+
 def _type_alias(qualname, evaluator, type_params, module):
     result = TypeAliasType(qualname.rpartition(".")[2], _unread, type_params=type_params, qualname=qualname, _module=module)
     result._evaluator = evaluator

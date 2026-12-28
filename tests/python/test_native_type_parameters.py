@@ -7,9 +7,12 @@ natively and compared with CPython.
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
 
-from pcc.frontends.python.py_lift import LiftError, parse_and_lift
+from pcc.frontends.python.py_lift import parse_and_lift
 from tests.python.test_match_class_patterns import _cpython, _native
 
 SCOPES = '''\
@@ -268,6 +271,113 @@ def test_programs_agree_with_cpython(tmp_path, program):
     assert _native(tmp_path, program) == expected
 
 
-def test_an_alias_of_a_class_body_name_is_reported():
-    with pytest.raises(LiftError, match="PCC-PY-TYPE-PARAMS-UNIMPLEMENTED"):
-        parse_and_lift("class C:\n    Item = int\n    type A = Item\n", "source.py", "source")
+def test_class_scope_alias_has_an_evaluator_and_a_namespace_cell():
+    module = parse_and_lift("class C:\n    Item = int\n    type A = Item\n", "source.py", "source")
+    cls = next(item for item in module.body if getattr(item, "name", None) == "C")
+    cell = cls.body[-1]
+    assert cell.targets[0].ident == "__classdictcell__"
+    assert cell.value.ident.startswith("_pcc_type_namespace_")
+    assert any(getattr(item, "name", "").startswith("_pcc_type_evaluator_") for item in module.body)
+
+
+# Language Reference 4.2.3 and 4.2.4. Compare execution inside the body,
+# in each construction hook and after the class name has been rebound.
+CLASS_ALIASES = r"""
+Item = "module"
+
+
+class Hook:
+    def __set_name__(self, cls, name):
+        cls.Item = "hook"
+        print("hook", cls.DuringHook.__value__)
+
+
+class Base:
+    Item = "base"
+
+    def __init_subclass__(cls):
+        print("init", cls.AtInit.__value__)
+
+
+class C(Base):
+    Item = int
+    type Early = Item
+    print("body", Early.__value__ is int)
+    type DuringHook = Item
+    type AtInit = Item
+    type Late = Item
+    type Forward = later
+    type Removed = Item
+    type Conditional = later if True else missing
+    type Deferred[T: Item = later] = T
+    type Missing = undefined
+    type Hidden = __token
+    __token = 23
+    later = str
+    hook = Hook()
+
+
+def make(n):
+    class Local:
+        value = n
+        type Alias = value
+    return Local.Alias
+
+
+class Descriptor:
+    def __get__(self, instance, owner):
+        raise AssertionError("the evaluator must read the raw namespace")
+
+
+class Owner:
+    entry = Descriptor()
+    type A = entry
+
+
+def replace(cls):
+    return cls.Result
+
+
+@replace
+class Replaced:
+    key = 37
+    type Result = key
+
+
+def check():
+    C.Item = "new"
+    print(C.Early.__value__ is int, C.Late.__value__, C.Forward.__value__ is str)
+    C.Item = "changed"
+    print(C.Late.__value__, C.Late.evaluate_value(), C.Conditional.__value__ is str)
+    param = C.Deferred.__type_params__[0]
+    print(param.__bound__, param.__default__ is str, C.Deferred.__value__ is param)
+    del C.Item
+    print(C.Removed.__value__, C.Hidden.__value__)
+    print(Owner.A.__value__ is Owner.__dict__["entry"], Replaced.__value__)
+    a, b = make(41), make(43)
+    print(a.__value__, b.__value__, a is not b)
+    try:
+        C.Missing.__value__
+    except NameError:
+        print("not bound")
+    C.undefined = 47
+    print(C.Missing.__value__, "__classdictcell__" in C.__dict__)
+    try:
+        type("Broken", (), {"__classdictcell__": 7})
+    except TypeError as error:
+        print(str(error))
+
+
+check()
+"""
+
+
+def test_class_scope_evaluation_matches_cpython(tmp_path, python_program_compiler, pcc_runtime_archive):
+    source = tmp_path / "aliases.py"
+    binary = tmp_path / "aliases.out"
+    source.write_text(CLASS_ALIASES, encoding="utf-8")
+    reference = subprocess.run([sys.executable, "-I", "-S", str(source)],
+                               timeout=20, check=True, capture_output=True)
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], timeout=20, capture_output=True)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, reference.stdout, reference.stderr)

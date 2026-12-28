@@ -65,6 +65,7 @@ from pcc.frontends.python.py_ast import (
     TupleExpr,
     TupleType,
 )
+from pcc.frontends.python.type_parameter_names import CLASS_CELL
 from pcc.ir.compat import ir
 
 _I64 = ir.IntType(64)
@@ -148,6 +149,15 @@ def _slots_need_namespace(cd, value) -> bool:
     return False
 
 
+def _namespace_cell(statement):
+    """The cell shared by the lazy evaluators of this class statement."""
+    if (isinstance(statement, Assign) and len(statement.targets) == 1
+            and isinstance(statement.targets[0], Name) and statement.targets[0].ident == "__classdictcell__"
+            and isinstance(statement.value, Name) and statement.value.ident.startswith(CLASS_CELL)):
+        return statement.value
+    return None
+
+
 def body_observes_namespace(cd) -> bool:
     """Whether the class body asks for its namespace, or its ``__slots__``
     has to be read there."""
@@ -165,6 +175,8 @@ def body_observes_namespace(cd) -> bool:
         elif isinstance(statement, ClassDef):
             reads = (statement.bases, statement.keywords, statement.decorators)
         elif isinstance(statement, Assign) and statement.has_value:
+            if _namespace_cell(statement) is not None:
+                return True
             for target in statement.targets:
                 if (isinstance(target, Name) and target.ident == "__slots__"
                         and _slots_need_namespace(cd, statement.value)):
@@ -477,6 +489,19 @@ def emit_namespace_class(lowering, cd, info):
     namespace = roots.hold(parent._new_slot_call_root("class.statement.namespace"))
     _runtime_call(parent, "py_metaclass_prepare", (metaclass, name, bases, keywords), namespace, span)
     cell = _class_cell(lowering, cd, info, roots)
+    # Before type.__new__ installs the finished class dict an evaluator
+    # called from the body sees the live mapping returned by __prepare__.
+    names = None
+    for statement in cd.body:
+        value = _namespace_cell(statement)
+        if value is not None:
+            names = roots.hold(parent._emit_slot_call_operand(value, "class.namespace.cell"))
+            status = parent._slot_call_runtime_call(
+                "py_list_setitem", (names, namespace), suffix_args=(ir.Constant(_I64, 0),),
+                argument_order=(0, 2, 1), span=span,
+            )
+            parent._slot_call_check_status(status, "class namespace cell", span)
+            break
     body = _Body(lowering, cd, info, roots, namespace)
     saved_abort = getattr(parent, "_class_definition_abort_context", None)
     parent._class_definition_abort_context = None
@@ -489,6 +514,8 @@ def emit_namespace_class(lowering, cd, info):
         # The roots of the body stay held, so an error of the class statement
         # itself leaves through the block that makes its entry.
         delegate_class_frame(parent)
+        if names is not None:
+            body.store("__classdictcell__", names, span)
         if cell is not None:
             body.store("__classcell__", cell, span)
         if written is not None and "__orig_bases__" not in info.namespace_names:
@@ -565,6 +592,8 @@ class _Body:
         names_attributes = False
         for index, statement in enumerate(cd.body):
             if isinstance(statement, Assign):
+                if _namespace_cell(statement) is not None:
+                    continue
                 for target in statement.targets:
                     if isinstance(target, Name) and target.ident == "__static_attributes__":
                         names_attributes = True

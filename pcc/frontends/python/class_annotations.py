@@ -135,18 +135,42 @@ def module_annotate_function(statements, texts):
     return _annotate_definition("__annotate__", before + _returned(statements, keys, values, ran, line), [], line)
 
 
-def evaluate_function(name, value, reads, line):
+def evaluate_function(name, value, reads, line, owner=""):
     """``def name(format=1)`` that returns ``value``, the bound, constraints or
     default of a type parameter or the value of a ``type`` statement. With
     ``reads`` it can give the source text too (annotationlib)."""
     def build(shown):
         return [pp._Return(value=shown[0], line=line)]
 
-    before = []
-    if reads:
-        before = with_fake_globals([value], lambda ident: _name(ident, line), build, line)
+    def read(ident):
+        if not owner:
+            return _name(ident, line)
+        key = mangle_private_name(owner, written_name(ident))
+        mapping = _name("_pcc_annotation_namespace", line)
+        fallback = mangle_private_name(owner, ident)
+        # A class namespace stores raw descriptors. getattr would bind them
+        # or consult the bases, neither of which is a lexical name lookup.
+        return pp._Ternary(
+            cond=pp._Compare(op="in", lhs=_text(key, line), rhs=mapping, line=line),
+            then_expr=pp._Subscript(obj=mapping, idx=_text(key, line), line=line),
+            else_expr=_name(fallback, line), line=line,
+        )
+
+    before = with_fake_globals([value], read, build, line) if reads else []
+    if owner:
+        # Substitute at the read site so short-circuit operands stay lazy.
+        # rename_reads understands lambda bodies and comprehension scopes.
+        names = {}
+        copied(value, names)
+        replacements = {}
+        for ident in rename_reads([value], list(names), _CLASS_VALUE):
+            replacements[_CLASS_VALUE + ident] = read(ident)
+        value = copied(value, {}, replacements)
     made = _annotate_definition(name, before + build([value]), [], line)
-    made.params = [("", "format", None, _number(1, line))]
+    if owner:
+        made.params = [("", "format", None, None), ("", "_pcc_annotation_namespace", None, None)]
+    else:
+        made.params = [("", "format", None, _number(1, line))]
     return made
 
 
