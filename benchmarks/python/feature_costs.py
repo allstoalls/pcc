@@ -79,9 +79,18 @@ def prepare(group, directory):
     for source, filename in [(FEATURES / "_run.py", "run.py"),
                              (FEATURES / (group + ".py"), "subject.py")]:
         shutil.copyfile(source, directory / filename)
-    support = FEATURES / (group.removesuffix("_xml") + "_support.py")
-    if support.exists():
-        shutil.copyfile(support, directory / support.name)
+    # Only copy helpers referenced by the selected group. A group name need
+    # not match the helper name (classes imports class_support).
+    imports = ast.walk(ast.parse((directory / "subject.py").read_bytes()))
+    local = set()
+    for node in imports:
+        if isinstance(node, ast.Import):
+            local.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            local.add(node.module)
+    for support in FEATURES.glob("*_support.py"):
+        if support.stem in local:
+            shutil.copyfile(support, directory / support.name)
     if group == "primitives":
         for name in ("primitive_ops.py", "primitive_receiver.py"):
             shutil.copyfile(HERE.parent / "handler" / name, directory / name)

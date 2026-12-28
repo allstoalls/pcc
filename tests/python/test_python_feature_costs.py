@@ -8,7 +8,7 @@ import pytest
 from benchmarks.python import feature_costs as costs
 
 
-@pytest.mark.parametrize("group", ["iteration", "operations", "primitives"])
+@pytest.mark.parametrize("group", sorted(costs.groups()))
 def test_individual_cost_cases_have_checked_answers(tmp_path, group):
     script = costs.prepare(group, tmp_path / "src")
     names = costs.groups()[group]
@@ -25,7 +25,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         [sys.executable, "-I", "-B", "-S", "-c", driver, str(script.parent), str(script), "64", "2"],
         capture_output=True, text=True, timeout=20,
     )
-    assert (result.returncode, result.stderr) == (0, "")
+    assert (result.returncode, result.stderr) == (0, ""), result.stderr
     rows = costs.parse_output(result.stdout, names, 64)
     assert all(elapsed == 1 for _, elapsed in rows.values())
     for name in names:
