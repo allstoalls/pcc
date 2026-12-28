@@ -128,7 +128,7 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
     return value
 
 
-def run_reference_cpp(units, tmp_path, standard='c++17'):
+def run_reference_cpp(units, tmp_path, standard='c++17', *, export_executable_symbols=False):
     """The same unchanged units built by the reference compiler."""
     directory = tmp_path / 'reference'
     directory.mkdir()
@@ -141,6 +141,10 @@ def run_reference_cpp(units, tmp_path, standard='c++17'):
         # Clang with libstdc++ needs the sized delete declarations and
         # libatomic for std::atomic<T>::is_lock_free().
         command.extend(['-fsized-deallocation', '-latomic'])
+        if export_executable_symbols:
+            # glibc's backtrace_symbols requires executable symbols in the
+            # dynamic symbol table; ordinary ELF executable links omit them.
+            command.append('-rdynamic')
     compiled = subprocess.run(command, capture_output=True, timeout=120)
     assert compiled.returncode == 0, compiled.stderr.decode('utf-8', 'replace')
     run = subprocess.run([str(directory / 'reference')], capture_output=True, timeout=10)

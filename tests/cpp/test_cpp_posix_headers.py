@@ -126,7 +126,8 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
-    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20',
+                             export_executable_symbols=name == 'frames') == expected
 
 
 @pytest.mark.parametrize('source', INVALID)
