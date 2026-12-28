@@ -254,6 +254,11 @@ def annotate_descendant_class_facts(native_exports):
             info[BASE_MODULES] = tuple(sorted({
                 str(records[base].get("owning_module") or owner) for base in parents.get(key, ())
             } - {owner}))
+            # A write may first be seen in this shard or only after the
+            # merge. Publish it after the descendant facts in either case,
+            # keeping the indexed bytes independent of worker grouping.
+            if ASSIGNED_METHODS in info:
+                info[ASSIGNED_METHODS] = info.pop(ASSIGNED_METHODS)
 
 
 # The class is of pcc's library, whose modules are compiled for any program.

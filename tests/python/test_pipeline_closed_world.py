@@ -100,3 +100,25 @@ def test_ast_dependency_rows_cover_relative_nested_and_ir_provider_imports():
             ("pkg.inner", "pcc.ir.ir", "pkg.dep"),
         ),
     )
+
+
+def test_class_export_bytes_do_not_depend_on_the_assignment_shard(tmp_path):
+    """An assignment may be seen by an export worker or only at the merge."""
+    from pcc.frontends.python.codegen.class_override_index import annotate_descendant_class_facts
+
+    def emit(name, same_worker):
+        entry = {"kind": "class", "class_name": "Reader", "owning_module": "library",
+                 "methods": ({"name": "read", "kind": "instance"},)}
+        exports = {"library": {"Reader": entry}}
+        writes = [("reader", "read")]
+        if same_worker:
+            pipeline_closed_world._closed_world_publish_assigned_methods(exports, writes)
+        annotate_descendant_class_facts(exports)
+        pipeline_closed_world._closed_world_publish_assigned_methods(exports, writes)
+        target = tmp_path / name
+        pipeline._write_native_exports_wire(str(target), exports, {}, module_dependencies={"library": ()})
+        assert entry["assigned_methods"] == ("read",)
+        assert entry["reassigned_methods"] == ("read",)
+        return target.read_bytes()
+
+    assert emit("together", True) == emit("separate", False)
