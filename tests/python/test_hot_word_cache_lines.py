@@ -44,7 +44,11 @@ GROUPS = [
     (
         "pcc/runtime/py/freestanding_thread_kernel_pthread.py",
         "pcc_thread_stop_flags_isolation",
-        ["pcc_thread_stop_requested", "pcc_thread_world_stop_py"],
+        [
+            "pcc_thread_stop_requested", "pcc_thread_world_stop_py",
+            # Read by every mutex/condition primitive; only fork writes it.
+            "pcc_fork_generation_py",
+        ],
     ),
 ]
 IDS = [group[1] for group in GROUPS]

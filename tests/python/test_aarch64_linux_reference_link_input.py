@@ -194,11 +194,38 @@ def test_owned_link_never_calls_reference_conversion(tmp_path, monkeypatch, targ
 
 
 @pytest.mark.parametrize("target", [TARGET, "x86_64-unknown-linux-gnu"])
-def test_owned_linux_import_request_fails_before_reference_conversion(tmp_path, monkeypatch, target):
+def test_owned_linux_import_request_preserves_owned_inputs(tmp_path, monkeypatch, target):
+    # Both Linux targets now publish their own C API. Neither may route an
+    # extension import through the host-reference object converter.
+    monkeypatch.setenv("CC", "reference-cc")
+    monkeypatch.setattr(emit, "write_aarch64_linux_reference_object", _unexpected)
+    monkeypatch.setattr(emit.subprocess, "run", _unexpected)
+    text = _ir(target)
+    calls = []
+
+    def observe(cmd, asm, output, runtime, extras, verbose, **kw):
+        calls.append(cmd)
+        assert asm is None and runtime == "runtime.a"
+        assert extras == ("external.o",)
+        assert kw["target_triple"] == target
+        assert kw["needs_native_extension_exports"] is True
+        assert kw["pcc_native_object_inputs"] == ()
+        paths = kw["pcc_asm_inputs"]
+        assert len(paths) == 1 and paths[0].endswith(".s")
+        assert Path(paths[0]).read_text() == _native(text)[1]
+        assert cmd.count(paths[0]) == cmd.count("runtime.a") == 1
+        assert "-capi-export" not in cmd and "-no-capi" not in cmd
+
+    _link([text], tmp_path, observe, mode="pcc")
+    assert len(calls) == 1
+
+
+def test_owned_windows_import_request_fails_before_reference_conversion(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC", "reference-cc")
     monkeypatch.setattr(emit, "write_aarch64_linux_reference_object", _unexpected)
     monkeypatch.setattr(emit.subprocess, "run", _unexpected)
     with pytest.raises(link.SelfBackendLinkError, match="native-extension imports require"):
-        _link([_ir(target)], tmp_path, _unexpected, mode="pcc", emitter=_unexpected)
+        _link([_ir("x86_64-pc-windows-msvc")], tmp_path, _unexpected, mode="pcc", emitter=_unexpected)
     assert list(tmp_path.iterdir()) == []
 
 
