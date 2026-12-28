@@ -55,6 +55,7 @@ def test_earlier_modes_do_not_expose_contains(mode):
 
 
 @pytest.mark.xdist_group(name="cpp-darwin-native")
+@pytest.mark.pcc_source_group(legacy="cpp-darwin-native", name="cpp-darwin-owned")
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 def test_cpp23_string_contains(tmp_path, monkeypatch):
     source = preprocess(PROGRAM, "-std=c++23")

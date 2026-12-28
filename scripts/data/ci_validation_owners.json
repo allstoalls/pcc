@@ -33,6 +33,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp23_dialect.py::test_cpp23_string_contains",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_aggregate_and_string_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[array-header]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -5710,6 +5717,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_filesystem.py::test_posix_filesystem_program",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_filesystem.py::test_recursive_walk_program",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_friend_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[friend-functions]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -8679,6 +8700,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_random_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[seed-sequence]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_range_loops.py::test_programs_run_natively_with_owned_compile_assemble_and_link[adl-only-positions]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

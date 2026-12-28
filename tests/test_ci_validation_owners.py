@@ -43,7 +43,7 @@ CPP_DARWIN_FEATURES = {
     "member_template_definitions": 19, "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5, "named_class_specializations": 6, "namespace_class_objects": 7,
     "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 6, "noexcept_operator": 3,
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "ordered_containers": 14, "outer_specializations": 1, "outside_definitions": 5, "outside_members": 2, "overload_sets": 1, "parameter_member_types": 5,
-    "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "posix_headers": 5, "pytorch_c10_script": 1, "qualified_member_access": 2, "qualified_template_types": 3, "random_header": 6, "range_loops": 12,
+    "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "posix_headers": 5, "pytorch_c10_script": 1, "qualified_member_access": 2, "qualified_template_types": 3, "random_header": 6, "range_loops": 13,
     "ranges_header": 3, "ratio_header": 1, "raw_strings": 3, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "regex_header": 11, "restricted_pointers": 1,
     "result_paths": 1, "retained_class_templates": 11, "returned_lists_and_function_names": 7, "rvalue_references": 34,
     "same_object_initialization": 18, "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
@@ -170,7 +170,7 @@ def cpp_darwin_rows():
     native_name = "test_programs_run_natively_with_owned_compile_assemble_and_link"
     assert {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests/cpp").glob("test_*.py")
             if "cpp-darwin-native" in path.read_text()} == {
-                f"tests/cpp/test_cpp_{stem}.py" for stem in (*counts, *CPP_DARWIN_FEATURES)}
+                f"tests/cpp/test_cpp_{stem}.py" for stem in (*counts, *CPP_DARWIN_FEATURES, "filesystem")} | {"tests/cpp/test_cpp23_dialect.py"}
     for stem, count in counts.items():
         module = f"tests/cpp/test_cpp_{stem}.py"
         tree = ast.parse((ROOT / module).read_text())
@@ -241,6 +241,30 @@ def cpp_darwin_rows():
                              "selected_by_repository": False,
                              "reference_activity": registry.get(module, {}).get(function.name, "unknown")})
         assert native == count, module
+    # New standalone owned Darwin executions use the same split resource
+    # group, with their reference and Linux IR checks left on Linux.
+    for filename, names in {
+        "test_cpp23_dialect.py": {"test_cpp23_string_contains"},
+        "test_cpp_filesystem.py": {"test_posix_filesystem_program", "test_recursive_walk_program"},
+    }.items():
+        module = f"tests/cpp/{filename}"
+        tree = ast.parse((ROOT / module).read_text())
+        grouped = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)
+                   and any(ast.unparse(m).startswith("pytest.mark.xdist_group(")
+                           for m in n.decorator_list)}
+        assert set(grouped) == names
+        for name, function in grouped.items():
+            assert {ast.unparse(m) for m in function.decorator_list} == {
+                "pytest.mark.xdist_group(name='cpp-darwin-native')",
+                "pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')",
+                "pytest.mark.pcc_gate(unavailable=UNAVAILABLE)",
+            }
+            node = module + "::" + name
+            rows.append({"file": module, "function": name, "nodeid": node, "canonical_nodeid": node,
+                         "lane": classify(module, name, False, registry), "groups": ["cpp-darwin-owned"],
+                         "gates": [{"unavailable": "requires an arm64 Darwin host for owned Mach-O execution"}],
+                         "selected_by_repository": False,
+                         "reference_activity": registry.get(module, {}).get(name, "unknown")})
     # These standalone Darwin variadic executions carry one pcc_gate and no
     # pcc_source_group. On the Linux inventory they are deselected with the
     # gate's reason; parse/error probes remain ordinary obligations.
@@ -398,8 +422,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1353 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1406 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 1357 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1410 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 450
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one

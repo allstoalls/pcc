@@ -107,6 +107,7 @@ def test_file_operations_lower_to_target_ir(target, mode):
 
 
 @pytest.mark.xdist_group(name="cpp-darwin-native")
+@pytest.mark.pcc_source_group(legacy="cpp-darwin-native", name="cpp-darwin-owned")
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 def test_posix_filesystem_program(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
@@ -124,6 +125,7 @@ def test_recursive_walk_lowers_to_target_ir(target):
 
 
 @pytest.mark.xdist_group(name="cpp-darwin-native")
+@pytest.mark.pcc_source_group(legacy="cpp-darwin-native", name="cpp-darwin-owned")
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 def test_recursive_walk_program(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
