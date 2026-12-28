@@ -422,6 +422,17 @@ def _utf8_codepoint_count(data, byte_len: int) -> int:
     end: i64 = i64(byte_len)
     count: i64 = 0
     at: i64 = 0
+    while at + 32 <= end:
+        first: i64 = i64(load_i64(data, at))
+        second: i64 = i64(load_i64(data, at + 8))
+        third: i64 = i64(load_i64(data, at + 16))
+        fourth: i64 = i64(load_i64(data, at + 24))
+        if ((first | second | third | fourth) & -9187201950435737472) == 0:
+            # Only ASCII: pcc/proof/character_count.py.
+            count = count + 32
+        else:
+            count = count + _utf8_word_starts(first) + _utf8_word_starts(second) + _utf8_word_starts(third) + _utf8_word_starts(fourth)
+        at = at + 32
     while at + 8 <= end:
         count = count + _utf8_word_starts(i64(load_i64(data, at)))
         at = at + 8
