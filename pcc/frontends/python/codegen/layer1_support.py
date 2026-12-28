@@ -132,6 +132,21 @@ def _absolute_import_from_module(stmt) -> str:
     return _import_from_module_or_empty(stmt)
 
 
+def _scaffold_import_module(host, stmt) -> str:
+    """Match the qualified provider the dependency closure replaces.
+
+    The closure drops pcc.ir.compat regardless of how the import was
+    spelled. Other relative imports still name ordinary package modules.
+    A relative name returned unchanged by the resolver has no package.
+    """
+    if not _import_from_level_or_zero(stmt):
+        return _import_from_module_or_empty(stmt)
+    resolved = host._resolve_relative_import(stmt)
+    if resolved == "pcc.ir.compat" and resolved != _import_from_module_or_empty(stmt):
+        return resolved
+    return ""
+
+
 def _split_scaffold_import(host, stmt):
     """The two parts of ``from M import ...``: the names that are compile-time
     markers, and those that the statement binds when it runs. A part without
@@ -140,10 +155,12 @@ def _split_scaffold_import(host, stmt):
     The package ``pcc.ir`` has one marker, ``ir``. Its other modules are
     compiled as those of any package, so importing one has to run it.
     """
-    module = _absolute_import_from_module(stmt)
+    module = _scaffold_import_module(host, stmt)
     if not host._is_extern_scaffold_import_module(module):
         return None, stmt
     if module != "pcc.ir":
+        if _import_from_level_or_zero(stmt):
+            return ImportFrom(stmt.span, module, stmt.names, 0), None
         return stmt, None
     markers = []
     modules = []

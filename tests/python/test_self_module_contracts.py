@@ -110,6 +110,28 @@ def _scaffold_contract_codegen(module_name, source="pass\n"):
     return L1CodeGen(module, emit_cpy_main_exitcode=False, ir_scaffold_mode="on")
 
 
+@pytest.mark.parametrize("name,source,provider", [
+    ("pcc.ir.objects", "from .compat import ir", True),
+    ("pcc.ir.functional.emission", "from ..compat import ir_c as ir", True),
+    ("user.ir.objects", "from .compat import ir", False),
+    ("user.ir.objects", "from .pcc.ir.compat import ir", False),
+])
+def test_only_the_resolved_ir_facade_selects_the_provider(name, source, provider):
+    from pcc.frontends.python.codegen.layer1_support import _split_scaffold_import
+
+    codegen = _scaffold_contract_codegen(name, source + "\n")
+    statement = codegen.ast_module.body[0]
+    assert codegen._scaffold_source_has_provider_binding() is provider
+    marker, runtime = _split_scaffold_import(codegen, statement)
+    if provider:
+        assert (marker.module, marker.names, marker.level) == ("pcc.ir.compat", statement.names, 0)
+        assert runtime is None
+        codegen.ir_scaffold_mode = "off"
+        assert _split_scaffold_import(codegen, statement) == (None, statement)
+    else:
+        assert marker is None and runtime is statement
+
+
 @pytest.mark.parametrize("module_name", ["pcc.ir.ir", "relocated.ir_provider"])
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("source,imported,unstable", [

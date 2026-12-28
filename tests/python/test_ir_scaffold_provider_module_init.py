@@ -125,6 +125,20 @@ _PACKAGE_MODULE_EXPECTED = (
 )
 
 
+# pcc.ir.objects imports the facade relatively. The compiled provider
+# must have the same identity as an absolute import in the caller.
+_RELATIVE_COMPAT = textwrap.dedent(
+    '''\
+    from pcc.ir.objects import FIRST, ir as relative
+    from pcc.ir.compat import ir
+
+    print(FIRST, relative is ir, relative.IntType(32) is ir.IntType(32))
+    '''
+)
+
+_RELATIVE_EXPECTED = "4 True True\n"
+
+
 # The source has to live inside the repo: the dependency closure walks
 # imports relative to the entry file's root, so a program written to a pytest
 # ``tmp_path`` never reaches ``pcc.ir`` and fails at link instead of
@@ -179,12 +193,18 @@ def test_package_modules_are_imported_beside_the_marker():
     assert _build_and_run("packagemodule", _PACKAGE_MODULE) == _PACKAGE_MODULE_EXPECTED
 
 
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_relative_import_binds_the_same_ir_provider():
+    assert _build_and_run("relativecompat", _RELATIVE_COMPAT) == _RELATIVE_EXPECTED
+
+
 def test_cpython_reference_behaviour(tmp_path):
     """Both contracts come from CPython, not from pcc's own output."""
     for name, program, expected in (
         ("compatonly", _COMPAT_ONLY, _COMPAT_ONLY_EXPECTED),
         ("compatdirect", _COMPAT_PLUS_DIRECT, _COMPAT_PLUS_DIRECT_EXPECTED),
         ("packagemodule", _PACKAGE_MODULE, _PACKAGE_MODULE_EXPECTED),
+        ("relativecompat", _RELATIVE_COMPAT, _RELATIVE_EXPECTED),
     ):
         source = tmp_path / f"{name}_ref.py"
         source.write_text(program, encoding="utf-8")

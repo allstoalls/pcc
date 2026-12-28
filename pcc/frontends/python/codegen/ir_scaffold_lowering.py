@@ -17,6 +17,7 @@ from pcc.frontends.python.codegen.self_module_contracts import (
 )
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.layer1_support import _scaffold_import_module
 from pcc.frontends.python.py_ast import (
     Arg,
     Attr,
@@ -784,11 +785,12 @@ class IrScaffoldLoweringMixin:
         unstable = False
         for statement in self.ast_module.body:
             owned_import = False
-            if isinstance(statement, ImportFrom) and statement.module == "pcc.ir.compat":
+            module = _scaffold_import_module(self, statement) if isinstance(statement, ImportFrom) else ""
+            if module == "pcc.ir.compat":
                 for imported, bound in statement.names:
                     if imported in ("ir", "ir_py", "ir_c") and (bound or imported) == "ir":
                         owned_import = True
-            if isinstance(statement, ImportFrom) and statement.module == "pcc.ir":
+            if module == "pcc.ir":
                 for imported, bound in statement.names:
                     if imported == "ir" and (bound or imported) == "ir":
                         owned_import = True

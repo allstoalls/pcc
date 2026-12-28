@@ -1410,6 +1410,7 @@ class ImportLoweringMixin:
         import_module = _absolute_import_from_module(stmt)
         markers, runtime_part = _split_scaffold_import(self, stmt)
         if markers is not None:
+            import_module = markers.module
             self._register_extern_scaffold_imports(markers)
             self._emit_ir_scaffold_provider_init(import_module, markers.names)
             if import_module == self._IR_RUNTIME_COMPAT_MODULE:
