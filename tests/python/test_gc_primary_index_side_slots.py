@@ -139,3 +139,53 @@ def test_object_cells_use_side_words_and_foreign_keys_use_the_hash(
         )
         assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
         assert ran.stdout == "side-slots-ok\n"
+
+
+EVERY_CELL = r'''
+    #include <stdint.h>
+    #include <stdio.h>
+    extern void *pcc_allocator_alloc_object(int64_t size);
+    extern void *pcc_allocator_object_side_slot(void *ptr, int64_t create);
+    extern void *pcc_allocator_object_side_slot_general(void *ptr, int64_t create);
+    static char *cells[4096];
+    int main(void) {
+        /* The usual way and the general one, for each size of cell, for the
+         * object, for each address before the next one and for a slab that
+         * has no side array yet. */
+        for (int64_t size = 16; size <= 1100; size += 16) {
+            int count = (int)(200000 / size) < 4096 ? (int)(200000 / size) : 4096;
+            for (int i = 0; i < count; i++) {
+                cells[i] = pcc_allocator_alloc_object(size);
+                if (!cells[i]) return 2;
+            }
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < count; i++) {
+                    void **slot = pcc_allocator_object_side_slot(cells[i], pass);
+                    if (slot != pcc_allocator_object_side_slot_general(cells[i], 0)) return 3;
+                    if (pass) {
+                        if (!slot || *slot) return 4;
+                        *slot = cells[i];
+                    }
+                    for (int inside = 1; inside < 48 && inside < size; inside += 5)
+                        if (pcc_allocator_object_side_slot(cells[i] + inside, pass)) return 5;
+                }
+            }
+            for (int i = 0; i < count; i++)
+                if (*(void **)pcc_allocator_object_side_slot(cells[i], 0) != cells[i]) return 6;
+        }
+        puts("every-cell-ok");
+        return 0;
+    }
+'''
+
+
+def test_the_usual_way_gives_each_cell_the_side_word_of_the_general_way(tmp_path, pcc_runtime_archive):
+    source, output = tmp_path / "every_cell.c", tmp_path / "every_cell"
+    source.write_text(textwrap.dedent(EVERY_CELL), encoding="utf-8")
+    built = run_c_build(
+        [os.environ.get("CC", "cc"), "-std=c11", "-pthread", f"-I{RUNTIME_DIR / 'include'}", str(source), str(pcc_runtime_archive), "-lm", "-o", str(output)],
+        capture_output=True, text=True, timeout=60,
+    )
+    assert built.returncode == 0, built.stdout + built.stderr
+    ran = subprocess.run([str(output)], capture_output=True, text=True, timeout=30)
+    assert (ran.returncode, ran.stdout) == (0, "every-cell-ok\n"), ran.stderr

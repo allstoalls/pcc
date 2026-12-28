@@ -705,6 +705,28 @@ define_global_i64_array(
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
+# 2**32 over the stride, rounded up, by the size of a cell: what turns a
+# division by it into a multiplication. Another number here costs time only,
+# because the quotient is multiplied back.
+define_global_i64_array(
+    "pcc_allocator_stride_reciprocals",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
 define_global_i32("pcc_allocator_granule_span_cache_fill", 1)
 define_global_i64("pcc_allocator_metadata_mapped", 0)
 # Live requested/usable bytes are kept in 64 shards, one 128-byte stride
@@ -2285,6 +2307,7 @@ def pcc_allocator_refill_small_object(usable: i64) -> c_ptr:
         cursor = ptr_add(cursor, stride)
         _initialize_compact_object(cursor, usable)
         initialized = initialized + 1
+    store_i64(global_addr("pcc_allocator_stride_reciprocals"), (logical_shift_right_i64(stride, 4) & 255) * 8, (4294967295 + stride) // stride)
     if _granule_register_slab_layout_locked(slab, 1, stride, OBJECT_PREFIX_COMPACT) < 0:
         # Failure-atomic registration published no metadata.  Reuse
         # THIS slab as a raw carve -- the mapping is already accounted, so
@@ -2442,6 +2465,31 @@ def pcc_allocator_object_side_slot(ptr, create: i64) -> c_ptr:
     array could not be mapped).  Side words belong to their user: the GC
     reads and writes them under its table lock.
     """
+    # The usual case: the span is in the cache of spans, its slab has the side
+    # array, and the cell's number comes from a multiplication that is checked.
+    # pcc/proof/side_slot.py: the same address as the general way gives.
+    address: i64 = ptr_diff(ptr, null())
+    cached: i64 = load_i64(global_addr("pcc_allocator_granule_span_cache"), (logical_shift_right_i64(address, 16) & 255) * 8)
+    if cached != 0:
+        span = int_to_ptr(cached)
+        slab_offset: i64 = address - load_i64(span, 16)
+        if slab_offset >= 0 and slab_offset < 65536 and load_i64(span, 0) == 1:
+            carve: i64 = slab_offset - load_i64(span, SPAN_PREFIX_OFFSET)
+            stride: i64 = load_i64(span, 8)
+            cell: i64 = logical_shift_right_i64(
+                carve * load_i64(global_addr("pcc_allocator_stride_reciprocals"), (logical_shift_right_i64(stride, 4) & 255) * 8), 32
+            )
+            if cell * stride == carve and cell < load_i64(span, 24):
+                side: i64 = atomic_load_i64(span, 40, "acquire")
+                if side != 0:
+                    return ptr_add(int_to_ptr(side), cell * 8)
+    return _object_side_slot_general(ptr, create)
+
+
+@c_abi_export("pcc_allocator_object_side_slot_general")
+def _object_side_slot_general(ptr, create: i64) -> c_ptr:
+    """pcc_allocator_object_side_slot for a span that is looked up, a slab
+    without the side array, and an address that is no cell's."""
     if ptr_is_null(ptr) != 0:
         return null()
     span = _granule_radix_span_key(

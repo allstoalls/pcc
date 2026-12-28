@@ -55,7 +55,7 @@ copies = [SPAN_PREFIX_OFFSET for SPAN_PREFIX_OFFSET in range(3)]
 def test_changed_exact_cell_guard_is_refused(tmp_path):
     # Text-only source variation; no modified runtime is built or run.
     tree = ast.parse(extract.SOURCE.read_text())
-    node = extract.function(tree, "pcc_allocator_object_side_slot")
+    node = extract.function(tree, "_object_side_slot_general")
     matches = [n for n in ast.walk(node) if isinstance(n,ast.Compare)
                and ast.unparse(n) == "cell * stride != carve_offset"]
     assert len(matches) == 1

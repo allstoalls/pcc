@@ -27,19 +27,19 @@ def require(ok, message):
 
 def translate(allocator=SOURCE):
     tree = ast.parse(Path(allocator).read_text())
-    node = function(tree, "pcc_allocator_object_side_slot")
+    node = function(tree, "_object_side_slot_general")
     validate_layout(tree, {
         **{name:("pcc.unsafe",name) for name in
            ("ptr_is_null","null","load_i64","load_ptr","ptr_diff","logical_shift_right_i64",
             "atomic_load_i64","atomic_store_i64","int_to_ptr","ptr_add")},
         "c_abi_export":("pcc.extern","c_abi_export"),
-        "pcc_allocator_object_side_slot":("function","pcc_allocator_object_side_slot"),
+        "_object_side_slot_general":("function","_object_side_slot_general"),
         "_granule_radix_span_key":("function","_granule_radix_span_key"),
         "_object_side_array_new_locked":("function","_object_side_array_new_locked"),
     }, PREFIX_LAYOUT)
     expected = ast.parse("""
-@c_abi_export("pcc_allocator_object_side_slot")
-def pcc_allocator_object_side_slot(ptr, create: i64) -> c_ptr:
+@c_abi_export("pcc_allocator_object_side_slot_general")
+def _object_side_slot_general(ptr, create: i64) -> c_ptr:
     if ptr_is_null(ptr) != 0:
         return null()
     span = _granule_radix_span_key(logical_shift_right_i64(ptr_diff(ptr, null()), 12))
