@@ -118,6 +118,16 @@ def construct():
     print("independent", left is not right, left is not whole, left + 3, type(right).__name__)
     print("real", Celsius(real), type(Celsius(real)).__name__)
     print("convert", I(Conversion()), F(Conversion()), I(True), I("12", base=8))
+    for number in (-6, -5, 0, 1024, 1025, (1 << 62) - 1, 1 << 62, -(1 << 63), whole, -whole):
+        instance = I(number)
+        first = int.__int__(instance)
+        second = int.__int__(instance)
+        print("integer identity", first, type(first) is int, first is number, first is second,
+              int.__int__(number) is number, int.__index__(instance) is first)
+    instance = F(real)
+    first = float.__float__(instance)
+    print("float identity", first, type(first) is float, first is real,
+          first is float.__float__(instance), float.__float__(real) is real)
 
 
 def half(x: float) -> float:

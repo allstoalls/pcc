@@ -42,6 +42,7 @@ from pcc.extern import extern, c_abi_export, c_double, c_ptr, c_int32, c_int64, 
 from pcc.runtime.py.py_abi_constants import (
     PYFLOATOBJECT_VALUE_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
@@ -65,6 +66,11 @@ from pcc.unsafe import (
 py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
 py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_int_new_heap = extern("py_int_new_heap", (c_int64,), c_ptr)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
+py_bigint_from_any = extern("py_bigint_from_any", (c_ptr,), c_ptr)
+py_bigint_to_pyobject = extern("py_bigint_to_pyobject", (c_ptr,), c_ptr)
+pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_int_bit_length = extern("py_int_bit_length", (c_ptr,), c_int64)
 py_int_bit_count = extern("py_int_bit_count", (c_ptr,), c_int64)
 py_int_to_bytes_args = extern("py_int_to_bytes_args", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -430,6 +436,30 @@ def _exact_int(receiver):
     return receiver
 
 
+def _number_result(value, owner: int, args, copy: int):
+    """NEW public int or float, distinct from a subclass's private payload.
+
+    The bound receiver in args is the object whose method was called. Only
+    an exact receiver can be its own result. __getnewargs__ always copies.
+    """
+    if copy == 0 and ptr_eq(value, pcc_gc_load_ptr(args, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))) != 0:
+        if owner == PY_TYPE_INT:
+            return _exact_int(value)
+        py_incref(value)
+        return value
+    if owner == PY_TYPE_FLOAT:
+        return py_float_from_f64(py_float_to_f64(value))
+    overflow = stack_alloc(4)
+    integer: int = py_int_to_i64(value, overflow)
+    if load_i32(overflow, 0) != 0:
+        return py_bigint_to_pyobject(py_bigint_from_any(value))
+    # CPython 3.15 shares these small integers. Other values need a fresh
+    # identity even if the value fits in a tagged machine word.
+    if integer >= -5 and integer <= 1024:
+        return py_int_from_i64(integer)
+    return py_int_new_heap(integer)
+
+
 def _new_bool(bit: int):
     """True or False for ``bit``, NEW (py_bool_from_bit lends the singleton)."""
     result = py_bool_from_bit(1 if bit != 0 else 0)
@@ -474,10 +504,10 @@ def _int_member(operation: int, receiver, args):
         return result
     if operation == _NUMBER_MEMBER_IS_INTEGER:
         return _new_bool(1)
-    value = _exact_int(receiver)
-    if ptr_is_null(value) != 0:
-        return null()
     if operation == _NUMBER_MEMBER_BIT_LENGTH or operation == _NUMBER_MEMBER_BIT_COUNT:
+        value = _exact_int(receiver)
+        if ptr_is_null(value) != 0:
+            return null()
         count: int = 0
         if operation == _NUMBER_MEMBER_BIT_LENGTH:
             count = py_int_bit_length(value)
@@ -485,6 +515,7 @@ def _int_member(operation: int, receiver, args):
             count = py_int_bit_count(value)
         py_decref(value)
         return py_int_from_i64(count)
+    value = _number_result(receiver, PY_TYPE_INT, args, 0)
     if operation == _NUMBER_MEMBER_AS_INTEGER_RATIO:
         return _pair(value, py_int_from_i64(1))
     # real, numerator and conjugate: the value as an exact int.
@@ -548,9 +579,8 @@ def _float_member(operation: int, receiver, args):
         return py_float_as_integer_ratio(receiver)
     if operation == _NUMBER_MEMBER_HEX:
         return _float_hex(load_i64(receiver, PYFLOATOBJECT_VALUE_OFFSET))
-    # real and conjugate: an exact float is its own value.
-    py_incref(receiver)
-    return receiver
+    # real and conjugate
+    return _number_result(receiver, PY_TYPE_FLOAT, args, 0)
 
 
 def _complex_member(operation: int, receiver):
@@ -707,11 +737,10 @@ def _single(value):
     return result
 
 
-def _to_float(value):
-    """float(value) of an exact int or float, NEW."""
-    if is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FLOAT:
-        py_incref(value)
-        return value
+def _to_float(value, owner: int, args):
+    """float(value) of an int or float receiver, NEW."""
+    if owner == PY_TYPE_FLOAT:
+        return _number_result(value, owner, args, 0)
     number: float = py_float_to_f64(value)
     if py_err_occurred() != 0:
         return null()
@@ -723,10 +752,10 @@ def _unary(operation: int, owner: int, value, args):
     if operation == _NUMBER_NEG:
         return py_obj_neg(value)
     if operation == _NUMBER_POS or operation == _NUMBER_COMPLEX:
-        if owner != PY_TYPE_INT:
+        if owner == PY_TYPE_COMPLEX:
             py_incref(value)
             return value
-        return _exact_int(value)
+        return _number_result(value, owner, args, 0)
     if operation == _NUMBER_ABS:
         return py_obj_abs(value)
     if operation == _NUMBER_BOOL:
@@ -735,7 +764,7 @@ def _unary(operation: int, owner: int, value, args):
             return null()
         return _new_bool(bit)
     if operation == _NUMBER_FLOAT:
-        return _to_float(value)
+        return _to_float(value, owner, args)
     if operation == _NUMBER_HASH:
         hashed: int = py_obj_hash(value)
         if py_err_occurred() != 0:
@@ -777,17 +806,13 @@ def _unary(operation: int, owner: int, value, args):
                     py_decref(receiver)
         py_decref(argument)
         return result
-    if owner == PY_TYPE_INT:
-        # __int__, __trunc__, __floor__, __ceil__, __index__ and
-        # __getnewargs__ of an int: its exact value.
-        if operation == _NUMBER_GETNEWARGS:
-            return _single(_exact_int(value))
-        return _exact_int(value)
     if operation == _NUMBER_GETNEWARGS:
         if owner == PY_TYPE_COMPLEX:
             return _pair(py_complex_real(value), py_complex_imag(value))
-        py_incref(value)
-        return _single(value)
+        return _single(_number_result(value, owner, args, 1))
+    if owner == PY_TYPE_INT:
+        # __int__, __trunc__, __floor__, __ceil__ and __index__
+        return _number_result(value, owner, args, 0)
     number: float = py_float_to_f64(value)
     if operation == _NUMBER_FLOOR:
         number = floor_c(number)

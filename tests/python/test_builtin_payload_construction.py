@@ -100,3 +100,95 @@ def test_payload_base_queries_use_actual_mro_identities():
     # Unpublished builtin roots are NULL, never a positive match.
     roots.update({name: None for name in roots})
     assert number(int) == number(float) == binary(bytes) == 0
+
+
+def test_numeric_conversion_identity_matches_cpython():
+    """Check repeated identity at both ends of the small and tagged ranges."""
+    class Integer(int):
+        pass
+
+    class Real(float):
+        pass
+
+    def unbox(value, overflow):
+        if not -(1 << 63) <= value < 1 << 63:
+            overflow[0] = 1
+            return 0
+        overflow[0] = 0
+        return value
+
+    def load(obj, offset):
+        if type(obj) is list:
+            return obj[offset]
+        return PY_TYPE_INT
+
+    def copy_int(value):
+        return int(str(value))
+
+    runtime = load_functions(RUNTIME / "py_number_members.py", [
+        "_unary", "_number_result", "_exact_int", "_to_float",
+    ], {
+        "pcc_gc_load_ptr": lambda obj, slot: obj[0],
+        "ptr_add": lambda ptr, offset: offset,
+        "ptr_eq": lambda left, right: left is right,
+        "py_incref": lambda obj: None,
+        "is_tagged_int": lambda value: -(1 << 62) <= value < 1 << 62,
+        "stack_alloc": lambda size: [None] * size,
+        "load_i32": load,
+        "py_int_to_i64": unbox,
+        "py_int_from_i64": int,
+        "py_int_new_heap": copy_int,
+        "py_bigint_from_any": copy_int,
+        "py_bigint_to_pyobject": int,
+        "py_float_to_f64": float,
+        "py_float_from_f64": lambda x: struct.unpack("d", struct.pack("d", x))[0],
+    }, local_helpers=False)
+    unary = runtime["_unary"]
+    integer = 48  # _NUMBER_INT falls through to _unary's integer case.
+    for value in (-6, -5, 0, 1024, 1025, -(1 << 62), (1 << 62) - 1, 1 << 62,
+                  -(1 << 63), (1 << 63) - 1, 1 << 63, 2**171 + 3, -(2**171 + 3)):
+        child = Integer(value)
+        assert unary(integer, PY_TYPE_INT, value, (value,)) is value
+        left = unary(integer, PY_TYPE_INT, value, (child,))
+        right = unary(integer, PY_TYPE_INT, value, (child,))
+        assert type(left) is int and left == value
+        assert (left is right) == (int.__int__(child) is int.__int__(child))
+        assert (left is value) == (int.__int__(child) is value)
+    real = runtime["_NUMBER_FLOAT"]
+    for value in (-0.0, float("inf"), float("nan")):
+        args = (Real(value),)
+        assert unary(real, PY_TYPE_FLOAT, value, (value,)) is value
+        result = unary(real, PY_TYPE_FLOAT, value, args)
+        assert result.hex() == value.hex() and result is not value
+        assert result is not unary(real, PY_TYPE_FLOAT, value, args)
+
+
+def test_bytes_conversion_identity_and_failed_tuple_cleanup():
+    class Binary(bytes):
+        pass
+
+    released = []
+    runtime = load_functions(RUNTIME / "py_bytes_members.py", ["_special_member"], {
+        "_arg": lambda items, index: items[index],
+        "ptr_eq": lambda left, right: left is right,
+        "ptr_is_null": lambda item: item is None,
+        "py_bytes_len": len,
+        "py_bytes_data_ptr": lambda item: item,
+        "py_bytes_new": lambda data, length: memoryview(data)[:length].tobytes(),
+        "py_incref": lambda item: None,
+        "py_decref": released.append,
+        "py_tuple_new": lambda size: None,
+    }, local_helpers=False)
+    convert = runtime["_special_member"]
+    operation = runtime["_BYTES_MEMBER_BYTES"]
+    for value in (b"", b"x", b"xy", b"x\x00y"):
+        child = Binary(value)
+        assert convert(operation, value, (value,)) is value
+        first = convert(operation, value, (child,))
+        second = convert(operation, value, (child,))
+        assert type(first) is bytes and first == value
+        assert (first is value) == (bytes.__bytes__(child) is value)
+        assert (first is second) == (bytes.__bytes__(child) is bytes.__bytes__(child))
+        assert convert(runtime["_BYTES_MEMBER_GETNEWARGS"], value, (child,)) is None
+        assert released.pop() == value
+    assert not released

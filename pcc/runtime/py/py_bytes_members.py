@@ -1755,14 +1755,23 @@ def _special_member(operation: int, receiver, args):
         return py_obj_repr(receiver)
     if operation == _BYTES_MEMBER_ITER:
         return py_obj_iter(receiver)
-    if operation == _BYTES_MEMBER_BYTES:
-        # bytes___bytes___impl: the exact bytes, a copy for a subclass.
-        py_incref(receiver)
-        return receiver
-    if operation == _BYTES_MEMBER_GETNEWARGS:
+    if operation == _BYTES_MEMBER_BYTES or operation == _BYTES_MEMBER_GETNEWARGS:
+        # A subclass returns a plain bytes copy. An exact bytes is its own
+        # __bytes__, and copies of length zero or one reuse the value.
+        value = receiver
+        length: int = py_bytes_len(receiver)
+        if length > 1 and (operation == _BYTES_MEMBER_GETNEWARGS or ptr_eq(receiver, _arg(args, 0)) == 0):
+            value = py_bytes_new(py_bytes_data_ptr(receiver), length)
+            if ptr_is_null(value) != 0:
+                return null()
+        else:
+            py_incref(value)
+        if operation == _BYTES_MEMBER_BYTES:
+            return value
         result = py_tuple_new(1)
         if ptr_is_null(result) == 0:
-            py_tuple_set_item(result, 0, receiver)
+            py_tuple_set_item(result, 0, value)
+        py_decref(value)
         return result
     value = _arg(args, 1)
     if operation >= _BYTES_MEMBER_EQ and operation <= _BYTES_MEMBER_GE:

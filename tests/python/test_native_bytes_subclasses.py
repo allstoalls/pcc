@@ -74,6 +74,12 @@ _PROGRAM = r'''
             return b"changed"
 
     print(B2(Override(data)), bytes.__new__(B2, "text", encoding="utf8"))
+    for value in (b"", b"x", b"xy", data):
+        item = B2(value)
+        left = bytes.__bytes__(item)
+        right = bytes.__bytes__(item)
+        print("bytes identity", left, type(left) is bytes, left is value, left is right,
+              bytes.__bytes__(value) is value, item.__getnewargs__()[0] is left)
     try:
         b + "s"
     except TypeError as e:
