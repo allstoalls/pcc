@@ -101,6 +101,12 @@ PROGRAM = textwrap.dedent(
     a = Box[int]
     print(a, a.__origin__ is Box, a.__args__, a.__parameters__, a is Box[int], a == Box[int], hash(a) == hash(Box[int]))
     print(Box[T], Box[T].__parameters__, Pair[int, T][str], Pair[T, U][int, str].__args__, Box[None], Box["Node"])
+    partial = Pair[int, T]
+    complete = partial[str]
+    print(complete is Pair[int, T][str], complete is Pair[int, str], complete is partial[str,],
+          complete().__orig_class__ is complete)
+    mutable = [str]
+    print(partial[mutable] is partial[mutable], partial[mutable].__args__[1] is mutable)
     print(WD[str], WD[str].__args__, a.__name__, a.__module__)
     b = Box[str]("x")
     print(type(b).__name__, b.item, b.__orig_class__)
@@ -143,6 +149,8 @@ OUTPUT = (
     "['Bare', 'Protocol', 'Generic', 'object'] True ['list', 'Generic'] (~T,)\n"
     "__main__.Box[int] True (<class 'int'>,) () True True True\n"
     "__main__.Box[~T] (~T,) __main__.Pair[int, str] (<class 'int'>, <class 'str'>) __main__.Box[NoneType] __main__.Box[ForwardRef('Node')]\n"
+    "True False False True\n"
+    "False True\n"
     "__main__.WD[str, int] (<class 'str'>, <class 'int'>) Box __main__\n"
     'Box x __main__.Box[str]\n'
     "TypeError: <class '__main__.IntBox'> is not a generic class\n"
@@ -293,6 +301,61 @@ def test_typing_import_with_a_compile_time_form_plans_no_cpython_global(imports)
     # typing's run-time TypeVar.
     assert ".cpy.modref." not in text
     assert len(_calls(text, "py_typing_attr")) >= 1
+
+
+def test_generic_resubscription_caches_successes_by_raw_arguments(monkeypatch):
+    from pcc.stdlib import _typing as provider
+
+    monkeypatch.setattr(provider, "_specializations", {})
+    t = provider.TypeVar("T")
+
+    class Box(provider.Generic[t]):
+        pass
+
+    template = Box[t]
+    specialize = provider._GenericAlias._specialize
+    calls = []
+
+    def tracked(alias, argument):
+        calls.append(argument)
+        return specialize(alias, argument)
+
+    monkeypatch.setattr(provider._GenericAlias, "_specialize", tracked)
+    first = template[str]
+    assert first is Box[t][str] and first is not Box[str]
+    assert first is not template[str,] and template[str,] is template[str,]
+    assert first().__orig_class__ is first
+    assert calls == [str, (str,)]
+    mutable = [int]
+    assert template[mutable] is not template[mutable]
+    assert calls[2:] == [mutable, mutable]
+    for _ in range(2):
+        with pytest.raises(TypeError, match="Too many"):
+            template[str, int]
+    assert calls[4:] == [(str, int), (str, int)]
+    with pytest.raises(TypeError, match="Too many") as raised:
+        template[mutable, str]
+    assert raised.value.__context__ is None
+
+
+def test_generic_resubscription_retires_the_least_recently_used_entry(monkeypatch):
+    from pcc.stdlib import _typing as provider
+
+    monkeypatch.setattr(provider, "_specializations", {})
+    t = provider.TypeVar("T")
+
+    class Box(provider.Generic[t]):
+        pass
+
+    template = Box[t]
+    kept = template[str]
+    oldest = template[int]
+    for i in range(126):
+        template[type("Argument" + str(i), (), {})]
+    assert template[str] is kept
+    template[bytes]
+    assert len(provider._specializations) == 128
+    assert template[str] is kept and template[int] is not oldest
 
 
 def test_reference_output(tmp_path):

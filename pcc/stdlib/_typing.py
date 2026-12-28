@@ -31,6 +31,11 @@ class _NoDefaultType:
 
 NoDefault = _NoDefaultType()
 _cache = {}
+# The bounded, ordered cache of typing._GenericAlias.__getitem__ is separate
+# from the one for class subscripts. Pair[T][int] and Pair[int] compare
+# equal but come from different subscriptions.
+_specializations = {}
+_SPECIALIZATION_LIMIT = 128
 # For calls that running source makes, typing.py puts a function here that
 # names the calling module; in compiled code the compiler passes the name.
 _callers = []
@@ -912,6 +917,31 @@ class _GenericAlias:
         return _union(other, self)
 
     def __getitem__(self, args):
+        # CPython's typing._tp_cache keys the original arguments, before
+        # converting a single argument into a tuple or resolving None.
+        # Unhashable substitutions (e.g. a list of parameters) remain legal.
+        key = (self, args)
+        try:
+            known = _specializations.pop(key, None)
+        except TypeError:
+            # An argument error below must not inherit this lookup failure
+            # as its exception context.
+            key = None
+        else:
+            if known is not None:
+                _specializations[key] = known
+                return known
+        result = self._specialize(args)
+        if key is None:
+            return result
+        # A substitution hook may itself subscribe an alias. Only install
+        # successful results and preserve a recursively installed entry.
+        _specializations.setdefault(key, result)
+        if len(_specializations) > _SPECIALIZATION_LIMIT:
+            del _specializations[next(iter(_specializations))]
+        return result
+
+    def _specialize(self, args):
         if self.__origin__ is Generic or self.__origin__ is Protocol:
             raise TypeError("Cannot subscript already-subscripted " + repr(self))
         if not self.__parameters__:
