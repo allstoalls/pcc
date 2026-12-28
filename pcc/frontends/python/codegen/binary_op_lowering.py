@@ -1246,6 +1246,8 @@ class BinaryOpLoweringMixin:
                 [lhs_obj, rhs_obj],
                 name=self._fresh("complex.binop"),
             )
+            # A new object, whatever the operator: its consumer releases it.
+            self._note_owned_object_value(result)
             # py_complex_div and py_complex_pow both raise ZeroDivisionError
             # on a zero divisor / zero-to-negative-or-complex-power.
             if op in ("/", "**"):

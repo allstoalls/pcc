@@ -216,11 +216,13 @@ class UnaryCallLoweringMixin:
                 obj = marshal.marshal_to_object(
                     self.builder, self.module, self.runtime, operand, ty
                 )
-                return self.builder.call(
+                negated = self.builder.call(
                     self.runtime["py_complex_neg"],
                     [obj],
                     name=self._fresh("complex.neg"),
                 )
+                self._note_owned_object_value(negated)
+                return negated
             if isinstance(ty, FloatType):
                 return self.builder.fneg(
                     self._f64_from_emitted(operand, expr.operand), name=self._fresh("fneg")
