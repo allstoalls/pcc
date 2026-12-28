@@ -322,6 +322,26 @@ class NameLoweringMixin:
             return False
         return builtin_call_needs_wrapper(name, expr)
 
+    def _loop_builtin_root(self, name):
+        """Borrow a published builtin for the lifetime of an ordinary call.
+
+        The runtime's registered builtin dictionary owns its winners and
+        never replaces them. A module's candidate can lose publication, so
+        only remember the returned object. Keep the slot private to this
+        activation and out of Python's locals and suspended frames.
+        """
+        if (not self.loop_stack or self.current_func_def is None or self._runtime_port_module
+                or self._suppress_implicit_gc_roots or self._generator_ctx_stack
+                or self.current_func_def.is_async or self._async_body_depth):
+            return None
+        label = ".builtin.published." + name
+        for key, slot in self._fn_gc_root_slot_registry.get(self.current_function.name, ()):
+            if key == label:
+                return slot
+        slot = self._alloca_in_entry(_CSTR, name=label, init_null=True)
+        self._ensure_borrowed_local_gc_root(label, slot, _CSTR)
+        return slot
+
     def _emit_builtin_function_value(self, name, wrapper, expr=None, module=None):
         """Publish the process-wide builtin function object for ``name``.
 
@@ -332,6 +352,23 @@ class NameLoweringMixin:
         """
         sink = self._slot_call_result_sink(expr) if expr is not None else None
         output = sink if sink is not None else self._new_slot_call_root("builtin.function.value")
+        cache = self._loop_builtin_root(name) if module is None else None
+        if cache is not None:
+            cached = self.builder.call(
+                self.runtime["pcc_gc_load_borrowed_ptr"],
+                [ir.Constant(_CSTR, None), self._as_gc_ptr(cache)],
+                name=self._fresh("builtin.cached"),
+            )
+            missing = self.builder.icmp_unsigned("==", cached, ir.Constant(_CSTR, None))
+            publish = self.current_function.append_basic_block(self._fresh("builtin.publish"))
+            reuse = self.current_function.append_basic_block(self._fresh("builtin.reuse"))
+            ready = self.current_function.append_basic_block(self._fresh("builtin.ready"))
+            self.builder.cbranch(missing, publish, reuse)
+            self.builder.position_at_end(reuse)
+            self.builder.call(self.runtime["py_incref"], [cached])
+            self._publish_slot_call_owned(output, cached, label="published builtin")
+            self.builder.branch(ready)
+            self.builder.position_at_end(publish)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -368,6 +405,10 @@ class NameLoweringMixin:
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
+        if cache is not None:
+            self.builder.store(self.builder.load(output), cache)
+            self.builder.branch(ready)
+            self.builder.position_at_end(ready)
         if sink is not None:
             return self.builder.load(output, name=self._fresh("builtin.function.current"))
         return self._take_slot_call_root(output)

@@ -285,6 +285,60 @@ exercise(select(True))
 '''
 
 
+LOOP_ALIASES = r'''
+class Row:
+    def __len__(self):
+        return 4
+
+    def __iter__(self):
+        return iter((8, 9))
+
+def replacement(row):
+    return -1
+
+def shadow(sum, row):
+    for i in range(2):
+        fn = sum
+        assert fn(row) == -1
+
+def probe(row, other):
+    calls = []
+    for i in range(6):
+        fn = sum
+        if i % 3 == 1:
+            fn = len
+        if i % 3 == 2:
+            fn = other
+        calls.append((fn is sum, fn is len, fn(row)))
+    return calls
+
+row = Row()
+shadow(replacement, row)
+for i in range(2):
+    assert probe(row, replacement) == [
+        (True, False, 17), (False, True, 4), (False, False, -1),
+    ] * 2
+'''
+
+
+def test_loop_borrows_only_published_builtin_functions():
+    from tests.python.test_shared_call_binding import _emit, _function
+
+    exec(LOOP_ALIASES, {})
+    text = _emit(LOOP_ALIASES)
+    body = _function(text)
+    for name in ("len", "sum"):
+        slot = ".builtin.published." + name
+        assert sum(slot in line and " = alloca " in line for line in body.splitlines()) == 1
+        assert any(slot in line and "@pcc_gc_frame_enter" in line and "borrowed" in line
+                   for line in body.splitlines())
+        assert any(slot in line and "@pcc_gc_load_borrowed_ptr(" in line
+                   for line in body.splitlines())
+    assert "@py_builtin_function_publish(" in body
+    assert "@py_obj_call_vector_borrowed_roots(" in body
+    assert ".builtin.published." not in _function(text, "user_binding_shadow")
+
+
 def test_sum_alias_binds_the_signature_before_iteration(capsys):
     from pcc.frontends.python.py_lift import parse_and_lift
     from tests.python.test_shared_call_binding import _emit, _function
@@ -313,6 +367,7 @@ PROGRAMS = [
     pytest.param(OBJECTS, id="objects"),
     pytest.param(DYNAMIC, id="dynamic-namespace"),
     pytest.param(SUM_ALIASES, id="sum-aliases"),
+    pytest.param(LOOP_ALIASES, id="loop-aliases"),
 ]
 
 
