@@ -113,13 +113,13 @@ _start:
 @pytest.mark.pcc_gate(
     probe=lambda: sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
 )
-def test_native_promoted_i64_homes_clear_poison_without_losing_raw_address(tmp_path):
+def test_native_i64_values_have_no_homes_and_keep_a_raw_address(tmp_path):
     from pcc.backend.elf_x86_64 import link_static_executable
     from pcc.backend.x86_64_asm_driver import assemble_file
 
-    # The two i64 inputs have distinct eight-byte local homes. Both actual
+    # The two i64 inputs live in registers that a call keeps, and have no place
+    # in the frame that would hold what an earlier activation left there. Both
     # values must survive observe, including a raw address carried as an int.
-    # Observe sees this activation's abandoned homes, not a returned frame.
     source = '''target triple = "x86_64-unknown-linux-gnu"
 declare void @observe(i64, i64)
 define i64 @probe(i64 %bits, i64 %delta) {
@@ -132,9 +132,7 @@ entry:
 }
 '''
     assembly = emit_self_asm(source, "x86_64-unknown-linux-gnu")
-    for offset in (8, 16):
-        accesses = [line for line in assembly.splitlines() if f"[rbp - {offset}]" in line]
-        assert accesses == [f"  mov QWORD PTR [rbp - {offset}], 0"]
+    assert "[rbp" not in assembly and "[rsp" not in assembly
     control = '''.intel_syntax noprefix
 .data
 .p2align 3
@@ -144,12 +142,6 @@ payload:
 .globl observe
 .type observe, @function
 observe:
-  mov rax, QWORD PTR [rbp - 8]
-  cmp rax, 0
-  jne .Lbad
-  mov rax, QWORD PTR [rbp - 16]
-  cmp rax, 0
-  jne .Lbad
   lea rax, payload[rip]
   cmp rdi, rax
   jne .Lbad

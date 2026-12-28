@@ -577,7 +577,7 @@ def test_pointer_retirement_excludes_reload_destination_metadata():
     assert "  mov QWORD PTR [rbp - 16], 0" not in out
 
 
-def test_final_emitter_retires_pointer_but_keeps_integer_pointer_roundtrip():
+def test_final_emitter_keeps_integer_pointer_roundtrip_in_one_register():
     from pcc.backend.self_backend_dispatch import emit_self_asm
     source = '''target triple = "x86_64-unknown-linux-gnu"
 declare void @consume(ptr)
@@ -591,10 +591,12 @@ entry:
 '''
     assembly = emit_self_asm(source, "x86_64-unknown-linux-gnu")
     assert "pcc_retire_" not in assembly
-    # The final emitter runs scratch retargeting and register-copy DCE. This
-    # check is intentionally on that output, not on the allocator alone.
-    assert any(line.strip() in ("mov ebx, 0", "mov r12d, 0", "mov r13d, 0")
-               for line in assembly.splitlines())
+    # The pointer and its number are one value, which the call keeps in a
+    # register: no copy stays in the frame or in a second register.
+    lines = [line.strip() for line in assembly.splitlines()]
+    assert "[rbp" not in assembly and "[rsp" not in assembly
+    assert lines.count("mov rbx, rdi") == 1 and lines.count("mov rax, rbx") == 1
+    assert not any(line.startswith("mov r1") for line in lines)
 
 
 @pytest.mark.parametrize("ty", [PTR, I64])
