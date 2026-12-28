@@ -254,8 +254,9 @@ def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
     # The runtime's own extension types publish the flag. Deallocation does
     # not depend on it: tp_dealloc runs for every extension type, as in
     # CPython (test_pcc_native_extension_loader.py runs both kinds).
-    # A slice is pcc's own object. PyType_Ready adds the READY bit.
-    for name in ("contextvar", "seqiter"):
+    # A slice and a context variable are pcc's own objects. PyType_Ready adds
+    # the READY bit.
+    for name in ("seqiter",):
         words = {}
 
         def store(_type, offset, value):
@@ -263,7 +264,7 @@ def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
 
         namespace = {
             "global_addr": str, "cstr": str, "function_addr": str,
-            "load_i64": lambda _type, _offset: 0, "store_i64": store, "store_ptr": store,
+            "atomic_load_i32": lambda _type, _offset, _order: 0, "store_i64": store, "store_ptr": store,
             "pcc_capi_cext_tag_for": lambda _type: 0, "_fill_methods": lambda: None,
             "PyType_Ready": lambda _type: 0,
         }
