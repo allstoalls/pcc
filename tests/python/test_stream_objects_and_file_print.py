@@ -85,12 +85,97 @@ print([(type(item.message).__name__, str(item.message)) for item in caught])
 """
 
 
+_PRINT_HOOKS = r'''
+import sys
+
+events = []
+
+class Output:
+    def write(self, value):
+        events.append(("first", value))
+    def flush(self):
+        events.append("flush")
+
+out = Output()
+def replacement(value):
+    events.append(("next", value))
+
+class Argument:
+    def __str__(self):
+        events.append("str")
+        out.write = replacement
+        return "text"
+
+class Separator(str):
+    def __str__(self):
+        events.append("separator")
+        return "|"
+
+class Flush:
+    def __bool__(self):
+        events.append("truth")
+        return True
+
+def operand(label, value):
+    events.append(label)
+    return value
+
+answer = print(operand("arg", Argument()), 7, file=operand("file", out),
+               sep=operand("sep", Separator("-")), flush=operand("flush arg", Flush()))
+print(answer is None, events)
+events.clear()
+
+class Failing:
+    @property
+    def write(self):
+        events.append("lookup")
+        raise ValueError("no writer")
+    def flush(self):
+        raise AssertionError("flushed after failure")
+
+try:
+    print(Argument(), file=Failing(), flush=Flush())
+except ValueError as error:
+    print(str(error), events)
+events.clear()
+try:
+    print(Argument(), file=out, sep=3, flush=Flush())
+except TypeError as error:
+    print(str(error), events)
+events.clear()
+
+class BadFlush:
+    def __bool__(self):
+        events.append("bad truth")
+        raise ValueError("flush flag")
+
+try:
+    print(Argument(), file=out, flush=BadFlush())
+except ValueError as error:
+    print(str(error), events)
+events.clear()
+
+class Redirect:
+    def __bool__(self):
+        events.append("redirect")
+        sys.stdout = out
+        return True
+
+previous = sys.stdout
+try:
+    print(42, file=None, flush=Redirect())
+finally:
+    sys.stdout = previous
+print(events)
+'''
+
+
 def test_stream_objects_file_methods_and_file_print_match_cpython(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / "prog.py"
     exe = tmp_path / "prog.out"
-    src.write_text(textwrap.dedent(SOURCE).lstrip(), encoding="utf-8")
+    src.write_text(textwrap.dedent(SOURCE).lstrip() + _PRINT_HOOKS, encoding="utf-8")
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
     native = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=60, cwd=str(tmp_path)

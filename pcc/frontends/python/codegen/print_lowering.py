@@ -409,11 +409,12 @@ class PrintLoweringMixin:
         The caller's post-call error check covers both (``py_print_to_file``
         leaves the write's exception pending).
         """
+        # Both destinations can borrow the module's immutable defaults.
+        if sep_obj is None:
+            sep_obj = self._emit_literal_str(" ")
+        if end_obj is None:
+            end_obj = self._emit_literal_str("\n")
         if file_obj is None:
-            if sep_obj is None:
-                sep_obj = self._emit_literal_str(" ")
-            if end_obj is None:
-                end_obj = self._emit_literal_str("\n")
             self.builder.call(
                 self.runtime["py_print_many"],
                 [args_tuple, sep_obj, end_obj],
@@ -425,8 +426,8 @@ class PrintLoweringMixin:
             [
                 file_obj,
                 args_tuple,
-                sep_obj if sep_obj is not None else null,
-                end_obj if end_obj is not None else null,
+                sep_obj,
+                end_obj,
                 flush_obj if flush_obj is not None else null,
             ],
             name=self._fresh("print.file"),

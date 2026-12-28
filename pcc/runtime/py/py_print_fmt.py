@@ -11,6 +11,7 @@ from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PY_TYPE_CONTINUATION, PY_TYPE_VIRTUAL_THREAD, PY_TYPE_VTHREAD_CHANNEL
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -29,9 +30,11 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.unsafe import (
     abi_constant,
     cstr,
+    define_global_i32,
     define_thread_local_ptr_null,
     frame_address,
     free,
+    global_addr,
     global_load_ptr,
     global_store_ptr,
     is_tagged_int,
@@ -40,6 +43,7 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     memcpy,
+    memset,
     null,
     ptr_add,
     ptr_eq,
@@ -57,6 +61,9 @@ py_bigint_to_cstr = extern("py_bigint_to_cstr", (c_ptr,), c_ptr)
 py_float_format_fixed = extern("py_float_format_fixed", (c_ptr, c_int64), c_ptr)
 py_float_repr_shortest = extern("py_float_repr_shortest", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -70,10 +77,15 @@ pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int6
 pcc_stdio_standard_output = extern("pcc_stdio_standard_output", (), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
-py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_load_method = extern("py_obj_load_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_loaded_method_owned_roots = extern(
+    "py_obj_call_loaded_method_owned_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+py_cleanup_four_roots_preserving_exception = extern(
+    "py_cleanup_four_roots_preserving_exception", (c_ptr, c_ptr, c_ptr, c_ptr), c_void)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
+py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
@@ -440,18 +452,20 @@ py_sys_stream_state = extern("py_sys_stream_state", (c_int64,), c_int64)
 py_sys_stream_object = extern("py_sys_stream_object", (c_int64,), c_ptr)
 
 
-def _print_to_assigned(args_tuple, sep, end) -> None:
+def _print_to_assigned(args_tuple, sep, end, flush: int) -> int:
     """print() after the program assigned to or deleted sys.stdout: nothing
     for None, RuntimeError for a deleted name, else the object's write()."""
     if py_sys_stream_state(1) == 2:
         py_raise_owned(py_exc_new(7, cstr("lost sys.stdout")))
-        return
+        return -1
     stream = py_sys_stream_object(1)
     if ptr_is_null(stream) != 0:
-        return
+        return -1
+    status: int = 0
     if ptr_eq(stream, global_load_ptr("py_None")) == 0:
-        py_print_to_file(stream, args_tuple, sep, end, null())
+        status = _print_file_body(stream, args_tuple, sep, end, flush)
     py_decref(stream)
+    return status
 
 
 @c_abi_export("py_print")
@@ -460,7 +474,7 @@ def py_print(o) -> None:
         args = py_tuple_new(1)
         if ptr_is_null(args) == 0:
             py_tuple_set_item(args, 0, o)
-            _print_to_assigned(args, null(), null())
+            _print_to_assigned(args, null(), null(), 0)
             py_decref(args)
         return
     _flush_stdio()
@@ -477,7 +491,7 @@ def py_print(o) -> None:
 @c_abi_export("py_print_many")
 def py_print_many(args_tuple, sep, end) -> None:
     if py_sys_stream_state(1) != 0:
-        _print_to_assigned(args_tuple, sep, end)
+        _print_to_assigned(args_tuple, sep, end, 0)
         return
     _flush_stdio()
     data = stack_alloc(4096)
@@ -522,7 +536,7 @@ def _print_file_text_arg(value, default, which):
     none = global_load_ptr("py_None")
     if ptr_is_null(value) != 0 or ptr_eq(value, none) != 0:
         return py_str_new(default, 1)
-    if _type_of(value) == PY_TYPE_STR:
+    if py_str_check(value) != 0:
         py_incref(value)
         return value
     name = py_obj_type_name(value)
@@ -556,27 +570,48 @@ def _print_cat(acc, piece):
     return out
 
 
-def _print_call_method(obj, name, arg) -> int:
-    """``obj.name(arg)`` (``obj.name()`` when ``arg`` is NULL); -1 on error."""
-    method = py_obj_getattr(obj, name)
-    if ptr_is_null(method) != 0:
-        return -1
-    n: int = 1
-    if ptr_is_null(arg) != 0:
-        n = 0
-    call_args = py_tuple_new(n)
-    if ptr_is_null(call_args) != 0:
-        py_decref(method)
-        return -1
-    if n == 1:
-        py_tuple_set_item(call_args, 0, arg)
-    result = py_obj_call(method, call_args, null())
-    py_decref(call_args)
-    py_decref(method)
-    if ptr_is_null(result) != 0:
-        return -1
-    py_decref(result)
-    return 0
+# Owning roots for the loaded method, optional receiver, argument and result.
+define_global_i32("pcc_print_method_frame_map", 4)
+
+
+def _print_call_method(obj, name, item) -> int:
+    """Resolve write before str(item), or flush with no argument."""
+    method = stack_alloc(4 * C_POINTER_SIZE)
+    memset(method, 0, 4 * C_POINTER_SIZE)
+    receiver = ptr_add(method, C_POINTER_SIZE)
+    argument = ptr_add(method, 2 * C_POINTER_SIZE)
+    result = ptr_add(method, 3 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_print_method_frame_map"), method)
+    count: int = 0 if ptr_is_null(item) != 0 else 1
+    if count == 0 or is_tagged_int(item) != 0 or _type_of(item) == PY_TYPE_STR:
+        # No user conversion can intervene. A plain Python method lends
+        # its receiver, while descriptors and instance overrides still
+        # resolve to their ordinary callable.
+        bound = stack_alloc(C_POINTER_SIZE)
+        store_ptr(method, 0, py_obj_load_method(obj, name, bound))
+        if ptr_is_null(load_ptr(bound, 0)) == 0:
+            pcc_gc_store_root(receiver, load_ptr(bound, 0))
+    else:
+        # A user __str__ can even replace the method being called.
+        store_ptr(method, 0, py_obj_getattr(obj, name))
+    status: int = -1
+    if ptr_is_null(load_ptr(method, 0)) == 0 and py_err_occurred() == 0:
+        if count != 0:
+            store_ptr(argument, 0, py_obj_str(item))
+        if count == 0 or ptr_is_null(load_ptr(argument, 0)) == 0:
+            sources = stack_alloc(C_POINTER_SIZE)
+            store_ptr(sources, 0, argument)
+            status = py_obj_call_loaded_method_owned_roots(method, receiver, sources, count, result)
+    if status != 0 or py_err_occurred() != 0:
+        py_cleanup_four_roots_preserving_exception(result, receiver, method, argument)
+        status = -1
+    else:
+        pcc_gc_store_root(argument, null())
+        pcc_gc_store_root(method, null())
+        pcc_gc_store_root(receiver, null())
+        pcc_gc_store_root(result, null())
+    pcc_gc_frame_leave(method)
+    return status
 
 
 @c_abi_export("py_print_to_file")
@@ -587,6 +622,20 @@ def py_print_to_file(file, args_tuple, sep, end, flush) -> int:
     ``file.flush()`` when ``flush`` is truthy.  ``file=None`` is stdout.
     -1 with an exception set on failure.
     """
+    # Argument Clinic evaluates flush before stream selection and before
+    # validating sep and end. Its truth test can replace sys.stdout.
+    requested: int = 0
+    if ptr_is_null(flush) == 0:
+        requested = py_obj_truthy(flush)
+        if py_err_occurred() != 0:
+            return -1
+    if ptr_is_null(file) != 0 or ptr_eq(file, global_load_ptr("py_None")) != 0:
+        if py_sys_stream_state(1) != 0:
+            return _print_to_assigned(args_tuple, sep, end, requested)
+    return _print_file_body(file, args_tuple, sep, end, requested)
+
+
+def _print_file_body(file, args_tuple, sep, end, flush: int) -> int:
     none = global_load_ptr("py_None")
     sep_s = _print_file_text_arg(sep, cstr(" "), cstr("sep"))
     if ptr_is_null(sep_s) != 0:
@@ -599,7 +648,7 @@ def py_print_to_file(file, args_tuple, sep, end, flush) -> int:
         py_print_many(args_tuple, sep_s, end_s)
         py_decref(sep_s)
         py_decref(end_s)
-        return 0
+        return -1 if py_err_occurred() != 0 else 0
     length: int = 0
     if ptr_is_null(args_tuple) == 0:
         length = load_i64(args_tuple, 16)
@@ -610,12 +659,7 @@ def py_print_to_file(file, args_tuple, sep, end, flush) -> int:
             rc = _print_call_method(file, cstr("write"), sep_s)
         if rc == 0:
             item = pcc_gc_load_ptr(args_tuple, ptr_add(args_tuple, 24 + i * 8))
-            text = py_obj_str(item)
-            if ptr_is_null(text) != 0:
-                rc = -1
-            else:
-                rc = _print_call_method(file, cstr("write"), text)
-                py_decref(text)
+            rc = _print_call_method(file, cstr("write"), item)
         i = i + 1
     if rc == 0:
         rc = _print_call_method(file, cstr("write"), end_s)
@@ -623,7 +667,6 @@ def py_print_to_file(file, args_tuple, sep, end, flush) -> int:
     py_decref(end_s)
     if rc != 0:
         return -1
-    if ptr_is_null(flush) == 0 and ptr_eq(flush, none) == 0:
-        if py_obj_truthy(flush) != 0:
-            return _print_call_method(file, cstr("flush"), null())
+    if flush != 0:
+        return _print_call_method(file, cstr("flush"), null())
     return 0
