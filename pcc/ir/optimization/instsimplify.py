@@ -30,6 +30,11 @@ full recursive simplifier:
                 address; a thread-local X keeps its GEP, whose one TLV call
                 each direct use would repeat. Preserve explicit address SSA
                 across later inlining of a nullable argument.
+    Null tests: the address of a stack slot, and one a constant number of
+                bytes behind a pointer, is not null: no object lies in the
+                last bytes of the address space (pcc/proof/field_address.py).
+                LLVM knows it of an ``inbounds`` address. The one collector
+                reads a slot through such a test for each field.
 
 Unsupported transformations leave their input unchanged. Upstream
 ``opt -passes=instsimplify`` is an external reference only, never an
@@ -82,6 +87,17 @@ _ICMP_RE = re.compile(
     """,
     re.VERBOSE,
 )
+
+
+_NULL_TEST_RE = re.compile(
+    r"^\s*%(?P<result>[\w.$-]+)\s*=\s*icmp\s+(?P<pred>eq|ne)\s+ptr\s+%(?P<address>[\w.$-]+)\s*,\s*null\s*$"
+)
+_STACK_SLOT_RE = re.compile(r"^\s*%(?P<result>[\w.$-]+)\s*=\s*alloca\s")
+_FIELD_ADDRESS_RE = re.compile(
+    r"^\s*%(?P<result>[\w.$-]+)\s*=\s*getelementptr\s+(?:inbounds\s+)?i8\s*,\s*ptr\s+%[\w.$-]+\s*,\s*i64\s+(?P<offset>\d+)\s*$"
+)
+#: Offsets below this are those of a field.
+_FIELDS = 1 << 32
 
 
 _SELECT_RE = re.compile(
@@ -441,6 +457,21 @@ def simplify_module_text(ir_text: str) -> tuple[str, bool]:
     return current, any_change
 
 
+def _addresses_in_objects(fn_text: str) -> set[str]:
+    """The names of addresses that are not null whatever they are computed from."""
+    names: set[str] = set()
+    for line in fn_text.splitlines():
+        if "alloca " in line:
+            slot = _STACK_SLOT_RE.match(line)
+            if slot is not None:
+                names.add(slot.group("result"))
+        elif "getelementptr " in line:
+            field = _FIELD_ADDRESS_RE.match(line)
+            if field is not None and 0 < int(field.group("offset")) < _FIELDS:
+                names.add(field.group("result"))
+    return names
+
+
 def _rewrite_function_text(fn_text: str, thread_locals: frozenset = frozenset()) -> tuple[str, bool]:
     replacements: dict[str, str] = {}
     kept: list[str] = []
@@ -462,6 +493,7 @@ def _rewrite_function_text(fn_text: str, thread_locals: frozenset = frozenset())
     gep_candidates: list[tuple[str, int, str]] = []
     # Collect definitions independently of textual block order. LLVM SSA
     # dominance does not require a defining block to appear earlier in text.
+    not_null = _addresses_in_objects(fn_text) if ", null" in fn_text else set()
     boolean_extensions: dict[str, tuple[str, str]] = {}
     integer_comparisons: dict[str, tuple[str, str, str, str]] = {}
     for line in fn_text.splitlines():
@@ -487,6 +519,12 @@ def _rewrite_function_text(fn_text: str, thread_locals: frozenset = frozenset())
                                     or gep.group("result") in foldable_global_geps):
                 gep_candidates.append((gep.group("result"), len(kept), gep.group("base")))
                 kept.append(line)
+                continue
+        if not_null and "icmp " in stripped:
+            test = _NULL_TEST_RE.match(stripped)
+            if test is not None and test.group("address") in not_null:
+                replacements[test.group("result")] = "false" if test.group("pred") == "eq" else "true"
+                changed = True
                 continue
         if "ptrtoint ptr null to " in stripped:
             zero = _NULL_ADDRESS_RE.match(stripped)
