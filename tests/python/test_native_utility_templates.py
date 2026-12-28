@@ -123,3 +123,41 @@ print(describe(Template("$name").substitute(name="visible")))
                             env={**os.environ, "PATH": "/nonexistent"})
     assert native.returncode == 0, native.stderr
     assert (native.stdout, native.stderr) == (expected.stdout, expected.stderr)
+
+
+def test_local_reexport_hides_class_definition(tmp_path, pcc_runtime_archive, python_program_compiler):
+    """A module class has its own class slot, even without a globals entry."""
+    (tmp_path / "original.py").write_text("""class Record:
+    def __init__(self, content):
+        self.template = content
+""")
+    (tmp_path / "provider.py").write_text("""from original import Record
+def describe(item):
+    return item.template
+""")
+    program = tmp_path / "consumer.py"
+    program.write_text("""class Record:
+    def __init__(self, content):
+        self.value = content
+
+def render(cache, text):
+    if not cache:
+        from provider import Record
+        cache.append(Record(text))
+    from provider import describe
+    return describe(cache[0])
+
+cache = []
+print(render(cache, "first"), render(cache, "ignored"))
+print(Record("outer").value, type(cache[0]) is Record)
+""")
+    expected = subprocess.run([sys.executable, "-E", "-s", str(program)], cwd=tmp_path,
+                              capture_output=True, check=True, timeout=15)
+    assert expected.stdout.splitlines() == [b"first first", b"outer False"]
+    binary = tmp_path / ("consumer.exe" if os.name == "nt" else "consumer")
+    python_program_compiler(str(program), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    native = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, timeout=15,
+                            env={**os.environ, "PATH": "/nonexistent"})
+    assert native.returncode == 0, native.stderr
+    assert (native.stdout, native.stderr) == (expected.stdout, expected.stderr)

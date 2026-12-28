@@ -1338,6 +1338,16 @@ class NativeModuleAliasMixin:
         return not (native_import_binds_value(import_module)
                     and import_module in getattr(self, "_sibling_module_inits", ()))
 
+    def _import_hides_class(self, local_name: str, src_module: str, info: dict) -> bool:
+        """A class declaration can own the short name without a globals slot."""
+        existing = self.class_lowering.classes.get(local_name)
+        if existing is None:
+            return False
+        # Re-exports can refer to the same class through different modules.
+        return (info.get("kind") != "class"
+                or existing.owning_module != info.get("owning_module", src_module)
+                or existing.export_class_name != info.get("class_name"))
+
     def _note_function_import_alias(self, local_name: str) -> None:
         """Record a function-local import that overwrites a module alias.
 
@@ -1801,7 +1811,8 @@ class NativeModuleAliasMixin:
                 or (
                     info.get("kind") in ("function", "class")
                     and (name_in(conflict_names, local_name) or local_name in self._module_globals
-                         or info.get("semantic_decorator") or is_builtin_name(local_name))
+                         or info.get("semantic_decorator") or is_builtin_name(local_name)
+                         or self._import_hides_class(local_name, src_module, info))
                 )
             ):
                 # A from-import executes a binding in this function's scope.
