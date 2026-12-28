@@ -1,16 +1,12 @@
-"""Classes deriving from builtin bytearray.
+"""A bytearray subclass owns mutable storage and its Python instance state.
 
-Python Language Reference 8.8 (class definitions) and the Data model: a
-class may derive from a builtin container, and its instances are containers
-of that type. Native pcc classes keep list, set and frozenset storage for
-subclasses of those builtins (tests/python/test_native_list_set_subclasses.py,
-tests/python/test_native_class_scope.py), dict item storage, and str, tuple
-and bytes payload views (tests/python/test_native_bytes_subclasses.py); no
-layout carries bytearray storage. Lowering rejects that base with a stable
-diagnostic (specs/features/python.json, python.classes.builtin-container-bases);
-a user class that happens to be named like it is still an ordinary base.
+Python Language Reference 8.8 and the Data Model on classes and the buffer
+protocol. A class shadowing bytearray keeps its own behavior.
 """
 from __future__ import annotations
+
+import subprocess
+import sys
 
 import pytest
 
@@ -25,14 +21,12 @@ def _generate(source):
     return str(codegen.generate(module))
 
 
-def test_builtin_container_base_is_rejected_explicitly():
-    from pcc.frontends.python.codegen.class_gen import ClassLoweringError
+def test_bytearray_base_keeps_the_builtin_in_the_class_layout():
+    from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY
 
-    with pytest.raises(ClassLoweringError) as raised:
-        _generate("class Derived(bytearray):\n    pass\n\n\nvalue = Derived()\n")
-    message = str(raised.value)
-    assert message.startswith("PCC-PY-BUILTIN-CONTAINER-BASE-UNIMPLEMENTED: ")
-    assert "'Derived'" in message and "'bytearray'" in message
+    text = _generate("class Derived(bytearray):\n    pass\n\n\nvalue = Derived()\n")
+    assert f"@py_builtin_type_for_tag(i64 {PY_TYPE_BYTEARRAY})" in text
+    assert "strict.nolib.stub" not in text
 
 
 def test_user_class_named_like_a_container_and_dict_bases_still_lower():
@@ -49,3 +43,87 @@ def test_other_missing_builtin_layouts_keep_an_explicit_diagnostic(name):
     with pytest.raises(ClassLoweringError, match="PCC-PY-BUILTIN-BASE-UNIMPLEMENTED") as error:
         _generate("class Child(" + name + "):\n    pass\n")
     assert repr(name) in str(error.value)
+
+
+PROGRAM = """
+import copy
+import gc
+
+class Data(bytearray):
+    pass
+
+class Packet(Data):
+    def __init__(self, values):
+        print("empty", len(self))
+        super().__init__(values)
+        self.kind = "packet"
+
+    def append(self, item):
+        super().append(item + 1)
+
+
+def check_views(item):
+    current = memoryview(item)
+    other = memoryview(current)
+    print(current.obj is item, other.obj is item, current.readonly, current.tobytes())
+    current[0] = 120
+    current.release()
+    gc.collect()
+    try:
+        item.append(4)
+    except BufferError as error:
+        print(type(error).__name__)
+    other.release()
+    item.append(4)
+    print(bytes(item))
+
+
+def main():
+    item = Data(b"ab")
+    before = item
+    print(type(item) is Data, isinstance(item, bytearray), issubclass(Data, bytearray))
+    print(str(item), repr(item), len(item), list(item), item[0], type(item[:]) is bytearray)
+    item += b"d"
+    item *= 2
+    print(item is before, item)
+    item[0] = 67
+    del item[2]
+    item[1:3] = b"ef"
+    bytearray.append(item, 88)
+    item.extend(b"y")
+    print(bytes(item), item.hex(), item.pop(), item.upper(), type(item.copy()) is bytearray)
+    print(type(Data.fromhex("41 42")) is Data, Data.fromhex("41 42"))
+    try:
+        hash(item)
+    except TypeError as error:
+        print(type(error).__name__, str(error))
+    check_views(item)
+    item.note = ["tag"]
+    independent = copy.copy(item)
+    independent[0] = 42
+    print(type(independent) is Data, independent.note is item.note, independent[0], item[0])
+    child = Packet(b"az")
+    child.append(47)
+    print(child.kind, repr(child), child.find(b"z"), child == b"az0")
+    check_views(child)
+    dynamic = type("Runtime", (bytearray,), {})
+    print(dynamic(b"xy"))
+    try:
+        type("Conflict", (bytearray, list), {})
+    except TypeError as error:
+        print(type(error).__name__, str(error))
+
+
+if __name__ == "__main__":
+    main()
+"""
+
+
+def test_bytearray_subclasses_match_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "bytearray_base.py"
+    source.write_text(PROGRAM, encoding="utf-8")
+    binary = source.with_suffix("")
+    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, check=True, timeout=15)
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], capture_output=True, timeout=30)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected.stdout, expected.stderr)

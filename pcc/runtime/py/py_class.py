@@ -71,6 +71,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYSTATICMETHODOBJECT_SIZE,
     PY_TYPE_BOOL,
     PY_TYPE_WEAKREF,
+    PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
@@ -144,6 +145,7 @@ py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
 py_threading_member = extern("py_threading_member", (c_ptr, c_ptr), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
@@ -2829,6 +2831,21 @@ def py_bytes_payload(value):
     return payload
 
 
+@c_abi_export("py_bytearray_payload")
+def py_bytearray_payload(value):
+    """The stable bytearray object of a subclass, borrowed. Its data can move."""
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0 or _is_c_object(value) != 0 or not _ptr_is_instance(value):
+        return null()
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    slot = _instance_builtin_payload_slot(value, cls)
+    if ptr_is_null(slot) == 0:
+        payload = pcc_gc_load_ptr(value, slot)
+        if (ptr_is_null(payload) == 0 and is_tagged_int(payload) == 0
+                and load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_BYTEARRAY):
+            return payload
+    return null()
+
+
 @c_abi_export("py_tuple_check")
 def py_tuple_check(value) -> int:
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
@@ -2852,6 +2869,15 @@ def py_instance_copy_builtin_payload(source, destination) -> None:
         return
     if (load_i32(load_ptr(source, PYINSTANCEOBJECT_CLS_OFFSET), PYOBJECTHEADER_FLAGS_OFFSET)
             & (PY_FLAG_CLASS_DICT_SUBCLASS | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS)) != 0:
+        return
+    storage = py_bytearray_payload(source)
+    if ptr_is_null(storage) == 0:
+        # An instance copy must never share mutable bytearray storage.
+        fresh = py_bytearray_from_obj(storage)
+        if ptr_is_null(fresh) == 0:
+            cls = load_ptr(destination, PYINSTANCEOBJECT_CLS_OFFSET)
+            pcc_gc_store_ptr(destination, _instance_builtin_payload_slot(destination, cls), fresh)
+            py_decref(fresh)
         return
     if _class_has_exception_base(load_ptr(source, PYINSTANCEOBJECT_CLS_OFFSET)) != 0:
         # An exception's payload is its mutable BaseException state, which

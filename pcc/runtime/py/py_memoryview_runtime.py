@@ -108,6 +108,7 @@ py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_bytes_member_call = extern("py_bytes_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_bytes_member_signature = extern("py_bytes_member_signature", (c_int64,), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
@@ -328,6 +329,17 @@ def _live(view) -> int:
     return 0
 
 
+def _count_export(base, delta: int) -> None:
+    """The view owns its exporter. Only the payload counts resize exclusions."""
+    tag: int = _tag(base)
+    if tag == PY_TYPE_BYTEARRAY:
+        py_bytearray_view_export(base, delta)
+    elif tag != PY_TYPE_BYTES and tag != -1:
+        storage = py_bytearray_payload(base)
+        if ptr_is_null(storage) == 0:
+            py_bytearray_view_export(storage, delta)
+
+
 def _new(base, ndim: int, itemsize: int, text, readonly: int):
     """A view object of ``base`` with its shape, strides, size and start
     still to be filled; NEW, or NULL with MemoryError."""
@@ -349,8 +361,7 @@ def _new(base, ndim: int, itemsize: int, text, readonly: int):
             store_i8(view, PYMEMORYVIEWOBJECT_FORMAT_OFFSET + index, load_i8(text, index))
             index = index + 1
     pcc_gc_store_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET), base)
-    if _tag(base) == PY_TYPE_BYTEARRAY:
-        py_bytearray_view_export(base, 1)
+    _count_export(base, 1)
     return view
 
 
@@ -429,7 +440,17 @@ def py_memoryview_new(source):
                 cstr("memoryview: a bytes-like object is required, not '"), source, cstr("'"))
         source = held
         tag = PY_TYPE_BYTES
-    view = _new(source, 1, 1, cstr("B"), 1 if tag == PY_TYPE_BYTES else 0)
+    return _storage_view(source, source, 1 if tag == PY_TYPE_BYTES else 0)
+
+
+@c_abi_export("py_bytearray_member_view")
+def py_bytearray_member_view(owner, storage):
+    """A writable view from bytearray.__buffer__ with its original receiver."""
+    return _storage_view(owner, storage, 0)
+
+
+def _storage_view(owner, source, readonly: int):
+    view = _new(owner, 1, 1, cstr("B"), readonly)
     if ptr_is_null(view) != 0:
         return null()
     # The export is counted, so the length and the storage are fixed now.
@@ -491,8 +512,7 @@ def py_memoryview_release(view) -> int:
     slot = ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET)
     base = pcc_gc_load_ptr(view, slot)
     store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, null())
-    if _tag(base) == PY_TYPE_BYTEARRAY:
-        py_bytearray_view_export(base, -1)
+    _count_export(base, -1)
     pcc_gc_store_ptr(view, slot, null())
     return 0
 
@@ -509,8 +529,7 @@ def py_dealloc_memoryview(view) -> None:
         pcc_memoryview_free_owned_buffer(buffer_view)
     base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
     if ptr_is_null(base) == 0:
-        if _tag(base) == PY_TYPE_BYTEARRAY:
-            py_bytearray_view_export(base, -1)
+        _count_export(base, -1)
         py_decref(base)
     pcc_gc_free_object_memory(view)
 
@@ -534,7 +553,8 @@ def py_memoryview_exporter(view):
     if _live(view) != 0:
         return null()
     base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
-    if _tag(base) != PY_TYPE_BYTES and _tag(base) != PY_TYPE_BYTEARRAY:
+    if (_tag(base) != PY_TYPE_BYTES and _tag(base) != PY_TYPE_BYTEARRAY
+            and ptr_is_null(py_bytearray_payload(base)) != 0):
         exporter = pcc_capi_managed_buffer_exporter(base)
         if ptr_is_null(exporter) == 0:
             py_incref(exporter)
@@ -672,7 +692,9 @@ def _describe(value, record) -> int:
             return 0
         leaf = py_bytes_payload(value)
         if ptr_is_null(leaf) != 0:
-            return 0
+            leaf = py_bytearray_payload(value)
+            if ptr_is_null(leaf) != 0:
+                return 0
     length: int = py_bytes_len(leaf)
     store_ptr(record, _REC_START, py_bytes_data_ptr(leaf))
     store_i64(record, _REC_NDIM, 1)

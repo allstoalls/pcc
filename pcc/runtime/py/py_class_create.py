@@ -49,6 +49,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYPROPERTYOBJECT_FSET_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PY_TYPE_BOOL,
+    PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
@@ -360,7 +361,7 @@ def _dealloc_ptr_is_instance(o) -> bool:
 
 
 def _class_payload_bases(cls) -> int:
-    """How many of str, tuple, int, float, bytes, dict, list, set, frozenset,
+    """How many of str, tuple, int, float, bytes, bytearray, dict, list, set, frozenset,
     property, staticmethod, classmethod and ReferenceType ``cls``'s MRO holds:
     each keeps its value or its items in the one appended payload owner, so
     two conflict."""
@@ -373,7 +374,8 @@ def _class_payload_bases(cls) -> int:
     while index < n_mro:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
-                or tag == PY_TYPE_BYTES or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_DICT
+                or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
                 or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_WEAKREF):
             count = count + 1

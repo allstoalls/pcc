@@ -170,6 +170,7 @@ py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
 py_member_owner = extern("py_member_owner", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_bytes_join_buffers = extern("py_bytes_join_buffers", (c_ptr, c_ptr), c_ptr)
 pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
@@ -1584,6 +1585,9 @@ def _bytes_data(obj):
     payload = py_bytes_payload(obj)
     if ptr_is_null(payload) == 0:
         return ptr_add(payload, PYBYTESOBJECT_DATA_OFFSET)
+    storage = py_bytearray_payload(obj)
+    if ptr_is_null(storage) == 0:
+        return _bytes_data(storage)
     return null()
 
 
@@ -2021,6 +2025,9 @@ def py_bytes_len(o) -> int:
     payload = py_bytes_payload(o)
     if ptr_is_null(payload) == 0:
         return load_i64(payload, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    storage = py_bytearray_payload(o)
+    if ptr_is_null(storage) == 0:
+        return _bytearray_length_exact(storage)
     return 0
 
 

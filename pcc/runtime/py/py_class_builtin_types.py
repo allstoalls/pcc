@@ -208,6 +208,8 @@ _instance_reserved_owner_slot = extern("pcc_class_instance_reserved_owner_slot",
 py_class_is_str_subclass = extern("py_class_is_str_subclass", (c_ptr,), c_int64)
 py_class_is_tuple_subclass = extern("py_class_is_tuple_subclass", (c_ptr,), c_int64)
 py_class_is_bytes_subclass = extern("py_class_is_bytes_subclass", (c_ptr,), c_int64)
+_class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_class_number_base = extern("py_class_number_base", (c_ptr,), c_int64)
 _instance_builtin_payload_slot = extern("pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
@@ -753,6 +755,8 @@ def _bytes_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         # A bytes subclass instance: the members compute on the exact
         # bytes it holds, as CPython's work on the bytes part of its layout.
         payload = py_bytes_payload(receiver)
+    elif owner == PY_TYPE_BYTEARRAY:
+        payload = py_bytearray_payload(receiver)
     if ptr_is_null(payload) != 0:
         # A slot wrapper (bytes.__add__) "requires" its type; a method
         # descriptor (bytes.upper) "doesn't apply to" another.
@@ -762,6 +766,10 @@ def _bytes_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         # The receiver keeps its payload; hold it across allocating helpers.
         py_incref(payload)
         result = py_bytes_member_call(operation, payload, args)
+        if owner == PY_TYPE_BYTEARRAY and ptr_eq(payload, receiver) == 0 and ptr_eq(result, payload) != 0:
+            # In-place methods return the original instance, not its private storage.
+            py_decref(result)
+            result = _object_new_ref(receiver)
         py_decref(payload)
     py_decref(receiver)
     return result
@@ -1029,6 +1037,19 @@ def _bytes_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _number_new(PY_TYPE_BYTES, args)
 
 
+def _instance_with_payload(cls, value):
+    """A new instance holding a reference to the value that the caller owns."""
+    instance = py_instance_new(cls)
+    if ptr_is_null(instance) == 0:
+        slot = _instance_builtin_payload_slot(instance, cls)
+        if ptr_is_null(slot) != 0:
+            _special_error(cstr("builtin subtype has no payload owner slot"))
+            py_decref(instance)
+            return null()
+        pcc_gc_store_ptr(instance, slot, value)
+    return instance
+
+
 @c_abi_export("pcc_bytearray_new_entry")
 def _bytearray_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     """``bytearray.__new__(cls, ...)``: an empty bytearray; only __init__
@@ -1039,13 +1060,19 @@ def _bytearray_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     result = null()
     if not _ptr_is_class(cls):
         _number_new_type_error(PY_TYPE_BYTEARRAY, cls, 0)
-    elif py_builtin_type_class_tag(cls) != PY_TYPE_BYTEARRAY:
+    elif _class_mro_holds(cls, global_load_ptr("pcc_type_cls_bytearray")) == 0:
         _number_new_type_error(PY_TYPE_BYTEARRAY, cls, 1)
     else:
         empty = py_tuple_new(0)
         if ptr_is_null(empty) == 0:
-            result = py_builtin_type_construct(PY_TYPE_BYTEARRAY, empty, null())
+            storage = py_builtin_type_construct(PY_TYPE_BYTEARRAY, empty, null())
             py_decref(empty)
+            if ptr_is_null(storage) == 0:
+                if ptr_eq(cls, global_load_ptr("pcc_type_cls_bytearray")) != 0:
+                    result = storage
+                else:
+                    result = _instance_with_payload(cls, storage)
+                    py_decref(storage)
     py_decref(cls)
     return result
 
@@ -1139,15 +1166,7 @@ def _number_new(tag: int, args: c_ptr) -> c_ptr:
                 if exact != 0:
                     result = value
                 else:
-                    instance = py_instance_new(cls)
-                    if ptr_is_null(instance) == 0:
-                        slot = _instance_builtin_payload_slot(instance, cls)
-                        if ptr_is_null(slot) != 0:
-                            _special_error(cstr("builtin subtype has no payload owner slot"))
-                            py_decref(instance)
-                        else:
-                            pcc_gc_store_ptr(instance, slot, value)
-                            result = instance
+                    result = _instance_with_payload(cls, value)
                     py_decref(value)
     py_decref(keywords)
     py_decref(positional)

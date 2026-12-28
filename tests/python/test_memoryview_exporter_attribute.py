@@ -28,14 +28,14 @@ class ViewModel:
             pcc_memoryview_free_owned_buffer=lambda buffer: pytest.fail("no buffer was made"),
             py_bytearray_view_export=self.export,
             py_bytes_len=lambda leaf: 3, py_bytes_data_ptr=lambda leaf: leaf + 64,
-            py_bytes_payload=lambda value: 0,
+            py_bytes_payload=lambda value: 0, py_bytearray_payload=lambda value: 0,
             py_incref=self.retain, py_decref=self.drop,
             py_err_occurred=lambda: int(bool(self.errors)),
             py_exc_new=lambda kind, message: (kind, message),
             py_raise_owned=self.errors.append,
         )
         load_functions(RUNTIME / "py_memoryview_runtime.py", {
-            "py_memoryview_new", "py_memoryview_release", "py_dealloc_memoryview",
+            "py_memoryview_new", "py_bytearray_member_view", "py_memoryview_release", "py_dealloc_memoryview",
             "py_memoryview_exporter", "py_memoryview_whole_base",
         }, self.ns)
         self.source = self.allocate(128, abi.PY_TYPE_BYTEARRAY if kind == "bytearray" else abi.PY_TYPE_BYTES, 0)
@@ -145,6 +145,25 @@ def test_release_gives_the_exporter_back_once(kind):
     for obj in (model.source, first, second, model.source):
         model.drop(obj)
     assert not model.live
+
+
+def test_subclass_views_keep_the_owner_and_count_exports_on_its_storage():
+    model = ViewModel("bytearray")
+    owner = model.allocate(128, abi.PY_TYPE_INSTANCE, 0)
+    model.ns["py_bytearray_payload"] = lambda obj: model.source if obj == owner else 0
+    first = model.ns["py_bytearray_member_view"](owner, model.source)
+    second = model.ns["py_memoryview_new"](first)
+    assert model.exports == {model.source: 2}
+    assert model.refs[owner] == 3
+    model.drop(first)
+    assert model.exports[model.source] == 1
+    answer = model.ns["py_memoryview_exporter"](second)
+    assert answer == owner
+    assert model.ns["py_memoryview_release"](second) == 0
+    assert model.exports[model.source] == 0
+    for obj in (owner, second, answer, model.source):
+        model.drop(obj)
+    assert not model.live and not model.errors
 
 
 def test_release_waits_for_a_c_buffer_record():

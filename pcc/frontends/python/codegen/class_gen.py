@@ -66,6 +66,7 @@ from typing import Optional, cast
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
+    PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
@@ -6946,28 +6947,18 @@ class ClassLowering:
                     name=self._fresh(".base.type"),
                 ))
                 continue
-            if (b.ident == "bytearray"
-                    and not self.parent._iterator_builtin_is_shadowed(b.ident)):
-                # An instance would need the container's own storage, which
-                # no native class layout provides; dropping the base like a
-                # foreign one made such instances empty plain objects.
-                raise ClassLoweringError(
-                    "PCC-PY-BUILTIN-CONTAINER-BASE-UNIMPLEMENTED: class "
-                    + repr(cd.name) + " subclasses builtin " + repr(b.ident)
-                    + ", whose native instances have no " + b.ident + " storage"
-                )
             if b.ident in ("str", "tuple") or (
-                    b.ident in ("int", "float", "bytes", "bool", "memoryview")
+                    b.ident in ("int", "float", "bytes", "bytearray", "bool", "memoryview")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # Canonical builtin bases participate in native C3 and layout;
-                # an instance keeps its str, tuple, int, float or bytes value
+                # an instance keeps its number, text, tuple or binary data
                 # in the appended payload owner. User classes with these
                 # names were resolved above. Creating the class raises
                 # TypeError for bool and memoryview, which accept no subclass.
                 base_tag = {
                     "str": PY_TYPE_STR, "tuple": PY_TYPE_TUPLE,
                     "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT,
-                    "bytes": PY_TYPE_BYTES, "bool": PY_TYPE_BOOL,
+                    "bytes": PY_TYPE_BYTES, "bytearray": PY_TYPE_BYTEARRAY, "bool": PY_TYPE_BOOL,
                     "memoryview": PY_TYPE_MEMORYVIEW,
                 }[b.ident]
                 base_values.append(builder.call(
@@ -9408,10 +9399,10 @@ class ClassLowering:
 
     def class_holds_builtin_value(self, info) -> bool:
         """Whether ``info`` (transitively) derives from int, float, str,
-        tuple, bytes or frozenset. The builtin's ``__new__`` gives such an instance its
+        tuple, bytes, bytearray or frozenset. The builtin's ``__new__`` gives such an instance its
         value, also when the call has no arguments."""
         for name in self._class_ancestor_names(info):
-            if name in ("int", "float", "str", "tuple", "bytes", "frozenset") and name not in self.classes:
+            if name in ("int", "float", "str", "tuple", "bytes", "bytearray", "frozenset") and name not in self.classes:
                 return True
         return False
 

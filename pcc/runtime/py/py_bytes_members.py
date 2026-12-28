@@ -148,7 +148,8 @@ py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
 py_bytes_fromhex = extern("py_bytes_fromhex", (c_ptr,), c_ptr)
 py_bytes_maketrans = extern("py_bytes_maketrans", (c_ptr, c_ptr), c_ptr)
-py_bytes_type_new = extern("py_bytes_type_new", (c_int64,), c_ptr)
+py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_builtin_type_construct = extern("py_builtin_type_construct", (c_int64, c_ptr, c_ptr), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_bytearray_append = extern("py_bytearray_append", (c_ptr, c_ptr), c_ptr)
@@ -158,6 +159,8 @@ py_bytearray_insert = extern("py_bytearray_insert", (c_ptr, c_ptr, c_ptr), c_ptr
 py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
 py_bytearray_reverse = extern("py_bytearray_reverse", (c_ptr,), c_void)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
+py_bytearray_member_view = extern("py_bytearray_member_view", (c_ptr, c_ptr), c_ptr)
+py_str_concat_parts = extern("py_str_concat_parts", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_memoryview_member_call = extern("py_memoryview_member_call", (c_int64, c_ptr, c_ptr), c_ptr)
 
 _EXC_VALUE_ERROR = 2
@@ -1567,7 +1570,7 @@ def py_bytes_member_call(operation: int, receiver, args):
     if operation == _BYTES_MEMBER_TAKE_BYTES:
         return _take_bytes_member(receiver, args)
     if operation == _BYTES_MEMBER_BUFFER:
-        return _buffer_member(receiver, _arg(args, 1))
+        return _buffer_member(receiver, _arg(args, 1), _arg(args, 0))
     if operation >= _BYTES_MEMBER_SETITEM:
         return _bytearray_member(operation, receiver, args)
     if operation >= _BYTES_MEMBER_LEN and operation <= _BYTES_MEMBER_BYTES:
@@ -1730,6 +1733,27 @@ def _repeat_member(receiver, value):
     return py_bytes_repeat(receiver, count)
 
 
+def _bytearray_subclass_repr(owner, storage):
+    value = py_bytes_from_obj(storage)
+    if ptr_is_null(value) != 0:
+        return null()
+    shown = py_obj_repr(value)
+    py_decref(value)
+    if ptr_is_null(shown) != 0:
+        return null()
+    name = py_obj_type_name(owner)
+    left = py_str_new(cstr("("), 1)
+    right = py_str_new(cstr(")"), 1)
+    result = null()
+    if ptr_is_null(name) == 0 and ptr_is_null(left) == 0 and ptr_is_null(right) == 0:
+        result = py_str_concat_parts(name, left, shown, right, null(), null())
+    py_decref(name)
+    py_decref(left)
+    py_decref(shown)
+    py_decref(right)
+    return result
+
+
 def _special_member(operation: int, receiver, args):
     """Bytes special method ``operation`` (41-60) on exact bytes ``receiver``, NEW."""
     if operation == _BYTES_MEMBER_LEN:
@@ -1740,6 +1764,8 @@ def _special_member(operation: int, receiver, args):
             return null()
         return py_int_from_i64(hashed)
     if operation == _BYTES_MEMBER_REPR or operation == _BYTES_MEMBER_STR:
+        if _tag(receiver) == PY_TYPE_BYTEARRAY and ptr_eq(receiver, _arg(args, 0)) == 0:
+            return _bytearray_subclass_repr(_arg(args, 0), receiver)
         # bytes_str is bytes_repr unless -b asks for a warning.
         return py_obj_repr(receiver)
     if operation == _BYTES_MEMBER_ITER:
@@ -1816,7 +1842,7 @@ def _same(receiver):
     return receiver
 
 
-def _buffer_member(receiver, flags):
+def _buffer_member(receiver, flags, owner):
     """__buffer__(flags): a memoryview of ``receiver``."""
     request: int = _size_argument(flags, 0)
     if py_err_occurred() != 0:
@@ -1825,6 +1851,8 @@ def _buffer_member(receiver, flags):
         return _raise(_EXC_OVERFLOW_ERROR, cstr("buffer flags out of range"))
     if (request & 1) != 0 and _tag(receiver) == PY_TYPE_BYTES:  # PyBUF_WRITABLE
         return _raise(_EXC_BUFFER_ERROR, cstr("Object is not writable."))
+    if _tag(receiver) == PY_TYPE_BYTEARRAY:
+        return py_bytearray_member_view(owner, receiver)
     return py_memoryview_new(receiver)
 
 
@@ -1857,7 +1885,7 @@ def py_bytes_fromhex_member(cls, tag: int, args):
     value = py_bytes_fromhex(_arg(args, 1))
     if ptr_is_null(value) != 0:
         return null()
-    if tag == PY_TYPE_BYTEARRAY:
+    if tag == PY_TYPE_BYTEARRAY and ptr_eq(cls, global_load_ptr("pcc_type_cls_bytearray")) != 0:
         copied = py_bytearray_from_obj(value)
         py_decref(value)
         return copied
@@ -2021,8 +2049,21 @@ def _allocated(receiver) -> int:
     return length + 1 if length > 0 else 0
 
 
-def _reduce_member(receiver, protocol: int):
-    """(bytearray, arguments, None), the arguments as text before protocol 3."""
+def _bytearray_state(owner):
+    method = py_obj_getattr(owner, cstr("__getstate__"))
+    if ptr_is_null(method) != 0:
+        return null()
+    empty = py_tuple_new(0)
+    state = null()
+    if ptr_is_null(empty) == 0:
+        state = py_obj_call(method, empty, null())
+        py_decref(empty)
+    py_decref(method)
+    return state
+
+
+def _reduce_member(receiver, protocol: int, owner):
+    """(type, arguments, state), the arguments as text before protocol 3."""
     count: int = 1
     if py_bytes_len(receiver) == 0:
         count = 0
@@ -2030,7 +2071,7 @@ def _reduce_member(receiver, protocol: int):
         count = 2
     result = py_tuple_new(3)
     arguments = py_tuple_new(count)
-    cls = py_bytes_type_new(PY_TYPE_BYTEARRAY)
+    cls = py_type_builtin(owner)
     if ptr_is_null(result) == 0 and ptr_is_null(arguments) == 0 and ptr_is_null(cls) == 0:
         if count == 1:
             content = py_bytes_from_obj(receiver)
@@ -2048,7 +2089,13 @@ def _reduce_member(receiver, protocol: int):
                 py_decref(encoding)
         py_tuple_set_item(result, 0, cls)
         py_tuple_set_item(result, 1, arguments)
-        py_tuple_set_item(result, 2, global_load_ptr("py_None"))
+        if ptr_eq(receiver, owner) != 0:
+            py_tuple_set_item(result, 2, global_load_ptr("py_None"))
+        elif py_err_occurred() == 0:
+            state = _bytearray_state(owner)
+            if ptr_is_null(state) == 0:
+                py_tuple_set_item(result, 2, state)
+                py_decref(state)
     if ptr_is_null(cls) == 0:
         py_decref(cls)
     if ptr_is_null(arguments) == 0:
@@ -2068,7 +2115,7 @@ def _bytearray_member(operation: int, receiver, args):
     if operation == _BYTES_MEMBER_SIZEOF:
         return py_int_from_i64(PYBYTEARRAYOBJECT_DATA_OFFSET + _allocated(receiver))
     if operation == _BYTES_MEMBER_REDUCE:
-        return _reduce_member(receiver, 2)
+        return _reduce_member(receiver, 2, _arg(args, 0))
     if operation == _BYTES_MEMBER_COPY:
         return py_bytearray_from_obj(receiver)
     if operation == _BYTES_MEMBER_CLEAR:
@@ -2087,7 +2134,7 @@ def _bytearray_member(operation: int, receiver, args):
     if operation == _BYTES_MEMBER_IMUL:
         return _irepeat_member(receiver, value)
     if operation == _BYTES_MEMBER_RELEASE_BUFFER:
-        return _release_buffer_member(receiver, value)
+        return _release_buffer_member(_arg(args, 0), value)
     if operation == _BYTES_MEMBER_APPEND:
         return py_bytearray_append(receiver, value)
     if operation == _BYTES_MEMBER_EXTEND:
@@ -2102,7 +2149,7 @@ def _bytearray_member(operation: int, receiver, args):
     if py_err_occurred() != 0:
         return null()
     if operation == _BYTES_MEMBER_REDUCE_EX:
-        return _reduce_member(receiver, number)
+        return _reduce_member(receiver, number, _arg(args, 0))
     position = py_int_from_i64(number)
     popped = py_bytearray_pop(receiver, position)
     py_decref(position)

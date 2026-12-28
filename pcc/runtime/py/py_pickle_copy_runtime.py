@@ -1072,6 +1072,9 @@ def _copy_instance(obj, memo, deep: int):
         if ptr_is_null(out) != 0:
             return null()
         py_instance_copy_builtin_payload(obj, out)
+        if py_err_occurred() != 0:
+            py_decref(out)
+            return null()
     if deep != 0 and _memo_set(memo, obj, out) != 0:
         py_decref(out)
         return null()
