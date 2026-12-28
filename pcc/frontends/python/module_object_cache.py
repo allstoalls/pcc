@@ -38,7 +38,9 @@ import shutil
 import sys
 import time
 
-from pcc.frontends.python.codegen.library_files import LIBRARY, library_path, library_root, library_source
+from pcc.frontends.python.codegen.library_files import (
+    LIBRARY, WHEEL, library_path, portable_file, portable_files,
+)
 from pcc.frontends.python.module_inputs import provides_module
 
 _SCHEMA = "pcc.module-object.v2"
@@ -167,8 +169,7 @@ class ProgramObjects:
         self._library = library
         self._library_common = library_common
         self._src_paths = src_paths
-        # The library directory that holds each module, or "".
-        self._roots = [library_root(str(path)) for path in src_paths]
+        self._roots, self._places = portable_files(src_paths)
         self._module_names = [str(name) for name in module_names]
         self._sibling_inits = [str(name) for name in sibling_inits]
         self._program = _digest("\n".join(self._module_names) + "\n\n" + "\n".join(self._sibling_inits))
@@ -181,7 +182,7 @@ class ProgramObjects:
         # The entry names the library's files for the modules that use them.
         self._entry_program = _digest("\n".join([
             self._program, json.dumps(start_calls) if start_calls else "",
-            "\n".join(self._roots),
+            "\n".join(self._roots), "\n".join(self._places),
         ]))
         self._ast_dir = ast_dir
         self._entry_module = entry_module
@@ -211,7 +212,7 @@ class ProgramObjects:
         object refers to the file's name; the entry's object has it."""
         if not self._roots[index] or self._module_names[index] == self._entry_module:
             return ""
-        return library_source(str(self._src_paths[index]))
+        return self._places[index]
 
     def _variants_directory(self, index: int, common: str = "") -> str:
         """The directory of this module's objects."""
@@ -263,7 +264,8 @@ class ProgramObjects:
         known = self._answers.get(kind + name)
         if known is None:
             if kind == "file":
-                known = _file_digest(library_path(name))
+                path = library_path(name)
+                known = _file_digest(path) if path else ""
             elif kind == "program":
                 known = "yes" if name in self._module_names else "no"
             elif kind == "inits":
@@ -385,13 +387,17 @@ class ProgramObjects:
                     return
                 kind, seen, name = fields
                 if kind == "file":
-                    name = library_source(name) or name
+                    name = portable_file(name, {})[1] or name
                 answer = self._answer(kind, name)
                 if not answer or (seen and seen != answer):
                     return
                 lines.append(kind + "\t" + answer + "\t" + name)
             with open(object_path, "rb") as stream:
                 contents = stream.read()
+            if self._places[index].startswith(WHEEL + "/") and self._roots[index].encode("utf-8") in contents:
+                # An extension dependency may still embed its installation.
+                # It must never travel to another package site.
+                return
             directory = self._variants_directory(index)
             os.makedirs(directory, exist_ok=True)
             body = "\n".join(lines)

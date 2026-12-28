@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import os
 
-from pcc.frontends.python.codegen.library_files import library_root, library_source
+from pcc.frontends.python.codegen.library_files import LIBRARY, portable_files
 from pcc.frontends.python.module_object_cache import (
     _bytes_digest, _digest, _file_digest, _keep_newest, installed, limit_size, open_shared, portable,
     program_settings,
@@ -44,8 +44,7 @@ class ProgramExports:
         self._library = library
         self._library_common = library_common
         self._src_paths = src_paths
-        # The library directory that holds each module, or "".
-        self._roots = [library_root(str(path)) for path in src_paths]
+        self._roots, self._places = portable_files(src_paths)
         self._names = [str(name) for name in module_names]
         self._known = set(self._names)
         self._program = _digest("\n".join(sorted(self._names)))
@@ -61,7 +60,7 @@ class ProgramExports:
         key = self._keys.get((index, common))
         if key is None:
             path = str(self._src_paths[index])
-            place = library_source(path)
+            place = self._places[index]
             key = _digest("\n".join([
                 common, self._names[index], place or path, place or os.path.abspath(path), _file_digest(path),
                 # A program of one module may choose its functions' ABI itself.
@@ -69,7 +68,7 @@ class ProgramExports:
                 # Its functions keep their annotations, and its enums stay
                 # classes, for a reader in another module. A library module
                 # does not ask (program_annotations).
-                "annotations" if not place and program_reads_annotations() else "",
+                "annotations" if not place.startswith(LIBRARY + "/") and program_reads_annotations() else "",
                 self._replaced.get(index, ""),
             ]))
             self._keys[(index, common)] = key
@@ -139,16 +138,19 @@ class ProgramExports:
     def _write(self, index: int, directory: str, name: str, names, stars, paths) -> None:
         temporary = ""
         try:
-            source = str(self._src_paths[index])
             root = self._roots[index]
             parts = []
             for path in paths:
                 with open(path, "rb") as stream:
                     part = stream.read()
+                if root and LIBRARY.encode("ascii") in part:
+                    # A user literal that already contains the relocation
+                    # marker would change on restore.
+                    return
                 parts.append(portable(part, root) if root else part)
             contents = b"".join(parts)
             header = [
-                _SCHEMA, _bytes_digest(contents), [len(part) for part in parts], names, stars, library_source(source),
+                _SCHEMA, _bytes_digest(contents), [len(part) for part in parts], names, stars, self._places[index],
             ]
             os.makedirs(directory, exist_ok=True)
             path = os.path.join(directory, name)

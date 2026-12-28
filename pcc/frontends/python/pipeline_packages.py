@@ -207,22 +207,18 @@ _SOURCE_RECEIPT_LIMIT = 65536
 _WHEEL_RECEIPT_LIMIT = 2 * 1024 * 1024
 
 
-def installed_source_kind(root: str) -> str:
-    """Classify the remaining Python work, never authorize a package or link.
-
-    A selected native wheel has already built its extensions. A source tree
-    with outstanding or mixed native work does not have that guarantee.
-    """
+def _installed_source_receipt(root: str):
+    """A completed native-mode installation with no pending build work."""
     try:
         with open(os.path.join(root, "pcc-package.json"), encoding="utf-8") as stream:
             text = stream.read(_WHEEL_RECEIPT_LIMIT + 1)
         if len(text) > _WHEEL_RECEIPT_LIMIT:
-            return ""
+            return None
         receipt = json.loads(text)
     except (OSError, ValueError, RecursionError):
-        return ""
+        return None
     if not isinstance(receipt, dict):
-        return ""
+        return None
     build = receipt.get("build_report")
     if not (
         receipt.get("manifest_schema") == PACKAGE_MANIFEST_SCHEMA
@@ -236,20 +232,86 @@ def installed_source_kind(root: str) -> str:
         and build.get("actions") == []
         and build.get("build_ownership") == "not-required"
     ):
+        return None
+    if len(text) > _SOURCE_RECEIPT_LIMIT and receipt.get("wheel_layout") != "site":
+        return None
+    return receipt
+
+
+def installed_source_kind(root: str) -> str:
+    """Classify the remaining Python work, never authorize a package or link.
+
+    A selected native wheel has already built its extensions. A source tree
+    with outstanding or mixed native work does not have that guarantee.
+    """
+    receipt = _installed_source_receipt(root)
+    if receipt is None:
         return ""
-    if (receipt.get("linkage_native_package_claim") is False and len(text) <= _SOURCE_RECEIPT_LIMIT
+    build = receipt["build_report"]
+    if (receipt.get("linkage_native_package_claim") is False and "wheel_layout" not in receipt
             and build.get("reason") in ("no_native_sources", "declarative_python_source")):
         return "source"
-    tags = receipt.get("wheel_tags")
-    if (receipt.get("linkage_native_package_claim") is True and build.get("reason") == "not_source_tree"
-            and receipt.get("ok") is True and receipt.get("wheel_layout") == "site"
-            and receipt.get("installed_path") == root
-            and receipt.get("link_libpython_edges") == []
-            and receipt.get("cpython_extension_abi_paths") == []
-            and isinstance(tags, dict) and tags.get("python_tag") == PCC_NATIVE_PYTHON_TAG
-            and tags.get("abi_tag") == PCC_NATIVE_ABI_TAG):
+    if receipt.get("linkage_native_package_claim") is True and _installed_wheel_at(receipt, root):
         return "wheel"
     return ""
+
+
+def _installed_wheel_at(receipt, root: str) -> bool:
+    tags = receipt.get("wheel_tags")
+    return (
+        receipt["build_report"].get("reason") == "not_source_tree"
+        and receipt.get("ok") is True and receipt.get("wheel_layout") == "site"
+        and receipt.get("installed_path") == root
+        and receipt.get("link_libpython_edges") == [] and receipt.get("cpython_extension_abi_paths") == []
+        and isinstance(tags, dict) and tags.get("python_tag") == PCC_NATIVE_PYTHON_TAG
+        and tags.get("abi_tag") == PCC_NATIVE_ABI_TAG
+    )
+
+
+def _wheel_inventory(root: str) -> tuple:
+    """The wheel identity and the source members owned by this receipt."""
+    receipt = _installed_source_receipt(root)
+    if receipt is None or not _installed_wheel_at(receipt, root):
+        return "", ()
+    digest = receipt.get("artifact_sha256")
+    files = receipt.get("wheel_files")
+    if (not isinstance(digest, str) or len(digest) != 64 or not isinstance(files, list)
+            or any(ch not in "0123456789abcdef" for ch in digest)):
+        return "", ()
+    members = set()
+    for file in files:
+        if not isinstance(file, str):
+            return "", ()
+        if file.endswith(".py"):
+            if file in members:
+                return "", ()
+            members.add(file)
+    return digest, members
+
+
+def installed_wheel_file(path: str, inventories: dict) -> tuple:
+    """Return (site, artifact digest) only for a named Python wheel member.
+
+    Keep the inventory for this one graph. The source's bytes are checked
+    separately for each cache key. Do not infer membership from a directory
+    called site-packages or from an adjacent .dist-info directory.
+    """
+    if not path or not path.endswith(".py"):
+        return "", ""
+    path = os.path.abspath(path)
+    root = package_site_package_root_for_src(path)
+    if root is None:
+        return "", ""
+    if root not in inventories:
+        inventories[root] = _module_lookup.look("wheel sources", root, _wheel_inventory)
+    digest, members = inventories[root]
+    if not digest or path not in members:
+        return "", ""
+    site = os.path.dirname(root)
+    # Do not publish the target of a link as the wheel's source.
+    if os.path.realpath(path) != os.path.join(os.path.realpath(site), os.path.relpath(path, site)):
+        return "", ""
+    return site, digest
 
 
 def package_site_package_root_for_module_name(

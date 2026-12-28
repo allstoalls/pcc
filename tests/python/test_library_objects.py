@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -216,3 +219,135 @@ def test_exports_and_trees_name_the_installation_that_reads_them(installation):
     assert other.exports().restore(1, *map(str, files))
     for restored in (files[0], other.work / "module_1.json"):
         assert json.loads(restored.read_text()) == {"files": [other.sources[1]]}
+
+
+def _wheel_member(installation, digest="f" * 64):
+    site = installation.work.parent / "site-packages"
+    root = site / "leaf"
+    root.mkdir(parents=True)
+    module = root / "__init__.py"
+    module.write_text("value = 1\n")
+    receipt = dict(
+        manifest_schema="pcc.package-manifest.v1", abi_mode="pcc-native",
+        ok=True, install_success=True, links_libpython=False, no_libpython_runtime=True,
+        uses_cpython_extension_abi=False, link_libpython_edges=[], cpython_extension_abi_paths=[],
+        wheel_layout="site", installed_path=str(root), artifact_sha256=digest,
+        wheel_tags=dict(python_tag="pcc3", abi_tag="pcc_native"),
+        build_report=dict(ok=True, actions=[], reason="not_source_tree", build_ownership="not-required"),
+        wheel_files=[str(module)],
+    )
+    (root / "pcc-package.json").write_text(json.dumps(receipt))
+    installation.monkeypatch.setenv("PCC_PACKAGE_SITE", str(site))
+    installation.sources[1] = str(module)
+    (installation.work / "module_1.json").write_text(json.dumps({"files": [str(module)]}))
+    return module
+
+
+def test_wheel_objects_and_exports_keep_the_current_site(installation):
+    source = _wheel_member(installation)
+    name = "<wheel>/" + "f" * 64 + "/leaf/__init__.py"
+    assert library_files.library_source(str(source)) == ""
+    assert library_files.portable_file(str(source), {}) == (str(source.parent.parent), name)
+    installation.compile(questions=("file\t\t" + str(source),))
+    tree = json.dumps({"files": [str(source)]})
+    paths = [installation.work / name for name in ("exports.json", "edges.json")]
+    paths[0].write_text(tree)
+    paths[1].write_text("{}")
+    installation.exports().store(1, *map(str, paths))
+    library = installation.release()
+    other = second(installation)
+    member = _wheel_member(other)
+    other.monkeypatch.setenv("PCC_LIBRARY_OBJECTS", str(library))
+    assert library_files.library_path(name) == str(member)
+    assert library_files.linked_library_files(other.sources, other.names, "app", "app") == [
+        ("leaf", str(member)),
+    ]
+    assert other.objects().read(1)[3] == b"object"
+    paths = [other.work / path.name for path in paths]
+    assert other.exports().restore(1, *map(str, paths))
+    for path in (paths[0], other.work / "module_1.json"):
+        assert json.loads(path.read_text()) == {"files": [str(member)]}
+    member.write_text("value = 2\n")
+    assert other.objects().read(1) is None
+    assert not other.exports().restore(1, *map(str, paths))
+
+
+def test_a_wheel_member_requires_an_exact_installation_and_artifact(installation):
+    previous = _wheel_member(installation)
+    installation.compile()
+    library = installation.release()
+    other = second(installation)
+    member = _wheel_member(other, "b" * 64)
+    other.monkeypatch.setenv("PCC_LIBRARY_OBJECTS", str(library))
+    assert other.objects().read(1) is None
+    assert library_files.library_path("<wheel>/" + "f" * 64 + "/leaf/__init__.py") == ""
+    receipt = member.parent / "pcc-package.json"
+    original = json.loads(receipt.read_text())
+    for changes in (
+        {"wheel_files": [str(previous)]}, {"artifact_sha256": "invalid"},
+        {"wheel_tags": {"abi_tag": "cp315"}}, {"installed_path": str(previous.parent)},
+        {"wheel_files": [str(member), str(member)]}, {"link_libpython_edges": ["libpython"]},
+    ):
+        receipt.write_text(json.dumps(dict(original, **changes)))
+        assert library_files.portable_file(str(member), {}) == ("", "")
+    receipt.write_text("{")
+    assert library_files.portable_file(str(member), {}) == ("", "")
+    assert library_files.portable_file(str(other.work / "app.py"), {}) == ("", "")
+
+
+def test_never_ship_wheel_code_that_keeps_a_build_path_or_a_literal_marker(installation):
+    source = _wheel_member(installation)
+    installation.compile(contents=b"pco:" + str(source).encode())
+    assert installation.objects().read(1) is None
+    paths = [installation.work / name for name in ("exports.json", "edges.json")]
+    paths[0].write_text(json.dumps({"constant": "<pcc>/note", "source": str(source)}))
+    paths[1].write_text("{}")
+    installation.exports().store(1, *map(str, paths))
+    assert not list((installation.root / "first" / "kept").rglob("*.pcx"))
+
+
+@pytest.mark.integration
+def test_relocated_wheel_file_in_an_executed_program(installation):
+    """Only the package is shared. Both modules must see this site's path."""
+    from pcc.tools.runtime_archive_provenance import program_codegen_checksum
+
+    def build(place, library):
+        member = _wheel_member(place)
+        member.write_text("def where():\n    return __file__\n")
+        main = place.work / "app.py"
+        main.write_text("import leaf\nprint(leaf.__file__)\nprint(leaf.where())\n")
+        profile = place.work / "cost.json"
+        out = place.work / "app"
+        env = dict(os.environ, PCC_LIBRARY_OBJECTS=str(library), PCC_NO_AUTO_PCC1="1",
+                   PYTHONPATH=str(Path(__file__).resolve().parents[2]))
+        env.pop("PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", None)
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "pcc", "--backend", "self", "--profile-json",
+             str(profile), str(main), "-o", str(out)],
+            env=env, cwd=place.work, capture_output=True, text=True, timeout=240,
+        )
+        assert result.returncode == 0, result.stderr
+        run = subprocess.run([str(out)], cwd=place.work, capture_output=True, text=True, timeout=30)
+        assert (run.returncode, run.stderr, run.stdout.splitlines()) == (0, "", [str(member)] * 2)
+        return json.loads(profile.read_text()), member
+
+    def hits(profile, key):
+        if isinstance(profile, dict):
+            if key in profile:
+                return profile[key]
+            for item in profile.values():
+                value = hits(item, key)
+                if value is not None:
+                    return value
+        return None
+
+    initial, member = build(installation, "off")
+    assert hits(initial, "multi_frontend_kept_object_hits") == 0
+    checksum = program_codegen_checksum("")
+    assert checksum
+    path = installation.release(compiler=checksum)
+    member.rename(member.with_suffix(".old"))
+    other = second(installation)
+    reused, _ = build(other, path)
+    assert hits(reused, "multi_frontend_kept_object_hits") == 1
+    assert hits(reused, "multi_frontend_kept_export_hits") == 1

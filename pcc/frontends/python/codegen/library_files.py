@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 
 from pcc.ir.compat import ir
+from pcc.frontends.python import pipeline_packages
 from pcc.frontends.python.pipeline_dependency_closure import (
     _native_stdlib_root_for_path, _pcc_package_dir_candidates,
 )
@@ -26,6 +27,7 @@ _I64 = ir.IntType(64)
 # Stands for the library's directory where only a name is wanted: in the keys
 # of kept objects and in debug information.
 LIBRARY = "<pcc>"
+WHEEL = "<wheel>"
 
 # How the symbols of the files begin, and what the entry defines beside them.
 SYMBOL = "pcc_library_file_"
@@ -44,12 +46,57 @@ def library_source(path: str) -> str:
     root = library_root(path)
     if not root:
         return ""
+    return _library_name(path, root)
+
+
+def _library_name(path: str, root: str) -> str:
     return LIBRARY + "/" + os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
+
+
+def portable_file(path: str, inventories: dict) -> tuple[str, str]:
+    """(Installation root, portable name) for a library or wheel source.
+
+    Keep library_source limited to pcc's own library. A wheel module has
+    ordinary program semantics even when its object can be shared.
+    """
+    root = library_root(path)
+    if root:
+        return root, _library_name(path, root)
+    site, digest = pipeline_packages.installed_wheel_file(path, inventories)
+    if not site:
+        return "", ""
+    relative = os.path.relpath(os.path.abspath(path), site).replace(os.sep, "/")
+    return site, WHEEL + "/" + digest + "/" + relative
+
+
+def portable_files(paths) -> tuple:
+    """The library and wheel locations used in one program."""
+    inventories = {}
+    roots = []
+    names = []
+    for path in paths:
+        root, name = portable_file(str(path), inventories)
+        roots.append(root)
+        names.append(name)
+    return roots, names
 
 
 def library_path(name: str) -> str:
     """The file of this installation for a ``library_source``; any other name
     is a path already."""
+    if name.startswith(WHEEL + "/"):
+        parts = name.split("/")
+        if len(parts) < 4 or any(part in ("", ".", "..") or "\\" in part or ":" in part for part in parts[2:]):
+            return ""
+        for site in pipeline_packages.package_site_roots():
+            path = os.path.join(site, *parts[2:])
+            if os.path.isfile(path):
+                # The first matching installed file must be the recorded
+                # member, even if a later site also provides this name.
+                if portable_file(path, {})[1] == name:
+                    return path
+                return ""
+        return ""
     if not name.startswith(LIBRARY + "/"):
         return name
     for package in _pcc_package_dir_candidates():
@@ -61,12 +108,13 @@ def linked_library_files(src_paths, module_names, module_name: str, entry_module
     """The ``(module, path)`` rows whose symbols this module uses or, as the
     program's entry, defines."""
     rows = []
+    inventories = {}
     for source, name in zip(src_paths, module_names):
         name = str(name)
         if name == entry_module or (module_name != entry_module and name != module_name):
             continue
         path = os.path.abspath(str(source))
-        if library_source(path):
+        if portable_file(path, inventories)[1]:
             rows.append((name, path))
     return rows
 
