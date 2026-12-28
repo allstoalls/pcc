@@ -160,3 +160,63 @@ def test_init_is_skipped_when_new_returns_a_foreign_object(tmp_path):
     """
     out = _build_and_run(tmp_path, "class_new_foreign", _FOREIGN_NEW)
     assert out.strip() == "other"
+
+
+_DYNAMIC = """
+class Ticket:
+    def __new__(cls, item, *, owner):
+        self = object.__new__(cls)
+        self.original = item
+        self.owner = owner
+        return self
+
+    def __init__(self, item, *, owner):
+        print(type(self).__name__, self.owner is owner, self.original is item)
+
+class Child(Ticket):
+    pass
+
+class Bad:
+    def __new__(cls):
+        return object.__new__(cls)
+
+    def __init__(self):
+        return 3
+
+class Raises:
+    def __new__(cls):
+        return object.__new__(cls)
+
+    def __init__(self):
+        raise LookupError("cannot initialize")
+
+class Assigned:
+    pass
+
+def construct(kind, item):
+    return kind(item, owner=item)
+
+def check(kind):
+    try:
+        kind()
+    except (TypeError, LookupError) as error:
+        print(type(error).__name__, str(error))
+
+item = []
+print(construct(Child, item).original is item)
+check(Bad)
+check(Raises)
+Assigned.__new__ = 17
+check(Assigned)
+"""
+
+
+def test_dynamic_constructors_keep_arguments_and_reject_bad_results(tmp_path):
+    output = _build_and_run(tmp_path, "dynamic_ctor", _DYNAMIC)
+    assert output.splitlines() == [
+        "Child True True",
+        "True",
+        "TypeError __init__() should return None, not 'int'",
+        "LookupError cannot initialize",
+        "TypeError 'int' object is not callable",
+    ]

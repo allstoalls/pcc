@@ -394,6 +394,7 @@ py_user_delitem_dispatch = extern(
 )
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_super_type_init = extern("py_super_type_init", (c_ptr,), c_void)
 py_func_get_code_metadata = extern("py_func_get_code_metadata", (c_ptr,), c_ptr)
@@ -9185,28 +9186,30 @@ def _class_call_new(callable_obj, args, kwargs):
 
 def _class_call_new_method(new_method, callable_obj, args, kwargs):
     """``new_method(cls, *args, **kwargs)``."""
-    argc: int = 0
-    if ptr_is_null(args) == 0:
-        argc = py_tuple_len(args)
-    full_args = py_tuple_new(argc + 1)
-    if ptr_is_null(full_args) != 0:
-        return _require_call_result(
-            null(),
-            cstr("py_tuple_new"),
-            cstr("class __new__ could not allocate its argument tuple"),
-        )
-    py_tuple_set_item(full_args, 0, callable_obj)
-    index: int = 0
-    while index < argc:
-        item = py_tuple_get(args, index)
-        py_tuple_set_item(full_args, index + 1, item)
-        py_decref(item)
-        index = index + 1
-    if load_i32(new_method, 8) == PY_TYPE_FUNC:
-        created = py_func_call_kwargs(new_method, full_args, kwargs)
+    if _type_of(new_method) == PY_TYPE_FUNC:
+        created = py_obj_call_method_kwargs(new_method, callable_obj, args, kwargs)
     else:
+        # An assigned callable need not be a function. Pass cls explicitly
+        # and keep the full object call protocol, including TypeError.
+        argc: int = 0
+        if ptr_is_null(args) == 0:
+            argc = py_tuple_len(args)
+        full_args = py_tuple_new(argc + 1)
+        if ptr_is_null(full_args) != 0:
+            return _require_call_result(
+                null(),
+                cstr("py_tuple_new"),
+                cstr("class __new__ could not allocate its argument tuple"),
+            )
+        py_tuple_set_item(full_args, 0, callable_obj)
+        index: int = 0
+        while index < argc:
+            item = py_tuple_get(args, index)
+            py_tuple_set_item(full_args, index + 1, item)
+            py_decref(item)
+            index = index + 1
         created = py_obj_call(new_method, full_args, kwargs)
-    py_decref(full_args)
+        py_decref(full_args)
     return _require_call_result(
         created,
         cstr("class __new__"),
@@ -9444,43 +9447,20 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
                 return null()
             return inst
         if ptr_is_null(init_method) == 0:
-            if is_tagged_int(init_method) == 0:
-                if load_i32(init_method, 8) == PY_TYPE_FUNC:  # PY_TYPE_FUNC
-                    n: int = 0
-                    if ptr_is_null(args) == 0:
-                        n = py_tuple_len(args)
-                    full_args = py_tuple_new(n + 1)
-                    if ptr_is_null(full_args) != 0:
-                        _require_call_result(
-                            null(),
-                            cstr("py_tuple_new"),
-                            cstr(
-                                "bound method call could not allocate its argument tuple"
-                            ),
-                        )
-                        py_decref(inst)
-                        return null()
-                    py_tuple_set_item(full_args, 0, inst)
-                    i: int = 0
-                    while i < n:
-                        item = py_tuple_get(args, i)
-                        py_tuple_set_item(full_args, i + 1, item)
-                        py_decref(item)
-                        i = i + 1
-                    out = py_func_call_kwargs(init_method, full_args, kwargs)
-                    if ptr_is_null(out) != 0:
-                        _require_call_result(
-                            null(),
-                            cstr("class __init__"),
-                            cstr(
-                                "class __init__ returned NULL without setting an exception"
-                            ),
-                        )
-                    py_decref(full_args)
-                    if ptr_is_null(out) != 0:
-                        py_decref(inst)
-                        return null()
+            if _type_of(init_method) == PY_TYPE_FUNC:
+                out = py_obj_call_method_kwargs(init_method, inst, args, kwargs)
+                if ptr_is_null(out) != 0:
+                    py_decref(inst)
+                    return _require_call_result(
+                        null(), cstr("class __init__"),
+                        cstr("class __init__ returned NULL without setting an exception"),
+                    )
+                if ptr_eq(out, global_load_ptr("py_None")) == 0:
+                    py_raise_type_named_error(cstr("__init__() should return None, not '"), out, cstr("'"))
                     py_decref(out)
+                    py_decref(inst)
+                    return null()
+                py_decref(out)
         elif (load_i32(made_class, PYOBJECTHEADER_FLAGS_OFFSET) & _EXCEPTION_SUBCLASS_CLASS_FLAG) != 0:
             return _exception_base_init(inst, made_class, args, kwargs)
         return inst
