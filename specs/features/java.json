@@ -3541,7 +3541,7 @@
           },
           {
             "path": "pcc/frontends/java/source_annotation_metadata.py",
-            "sha256": "1c5ed633926bbbb75353054e5baaf1a522cc1d930ca30a44c408bf8f092d3088"
+            "sha256": "c170a456d9203c76270c0f6f2ecdc4591238efa8c72e1dbcc3019922df60067c"
           },
           {
             "path": "pcc/frontends/java/source_class_model.py",
@@ -4189,7 +4189,7 @@
           },
           {
             "path": "pcc/frontends/java/source_annotation_metadata.py",
-            "sha256": "1c5ed633926bbbb75353054e5baaf1a522cc1d930ca30a44c408bf8f092d3088"
+            "sha256": "c170a456d9203c76270c0f6f2ecdc4591238efa8c72e1dbcc3019922df60067c"
           },
           {
             "path": "pcc/frontends/java/source_class_model.py",
