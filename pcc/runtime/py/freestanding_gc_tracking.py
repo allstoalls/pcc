@@ -938,6 +938,14 @@ def _tracked_growth(tracked: i64) -> None:
     live: i64 = atomic_load_i64(
         global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"
     )
+    if tracked < live and load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+        # CPython's count of new objects falls with each one that dies, but not
+        # below zero. Counting on from the old level would let garbage wait
+        # until the program has made as many objects again as it dropped.
+        atomic_store_i64(
+            global_addr("pcc_gc_tracked_after_collect"), 0, tracked, "relaxed"
+        )
+        return
     growth: i64 = threshold
     if live > growth and load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
         # Without generations every collection walks the heap: wait for it
