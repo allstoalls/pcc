@@ -166,8 +166,11 @@ def lower_annotation_scopes(mod: pp._Module) -> None:
                 isinstance(mod.body[start], pp._Expr) and isinstance(mod.body[start].expr, pp._Str)
                 or isinstance(mod.body[start], pp._ImportFrom) and mod.body[start].module == "__future__"):
             start += 1
+        # The parser has already checked the field text and conversion. Use
+        # the same literal constructors as eval, leaving public calls alone.
         mod.body.insert(start, pp._ImportFrom(
-            module="_templatelib", names=[("_template", TEMPLATE), ("Interpolation", INTERPOLATION)], level=0, line=1))
+            module="_templatelib", names=[("_template", TEMPLATE), ("_interpolation", INTERPOLATION)],
+            level=0, line=1))
 
 
 def _is_raw(body) -> bool:
