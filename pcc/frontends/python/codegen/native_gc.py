@@ -107,11 +107,13 @@ class NativeGcLoweringMixin:
             )
             return self._emit_bit_as_bool_object(enabled_i32, "gc.isenabled")
         if kind in ("gc.is_tracked", "gc.is_finalized") and len(args) == 1:
+            asked = self._emit_as_object(args[0])
             tracked = self.builder.call(
                 self.runtime["py_" + kind.replace(".", "_")],
-                [self._emit_as_object(args[0])],
+                [asked],
                 name=self._fresh(kind + ".i64"),
             )
+            self._gc_release_if_owned(asked, args[0])
             tracked_i32 = self.builder.trunc(
                 tracked,
                 _I32,
@@ -158,20 +160,24 @@ class NativeGcLoweringMixin:
             self._note_owned_object_value(result)
             return result
         if kind == "gc.get_referents" and len(args) == 1:
+            asked = self._emit_as_object(args[0])
             result = self.builder.call(
                 self.runtime["py_gc_get_referents"],
-                [self._emit_as_object(args[0])],
+                [asked],
                 name=self._fresh("gc.referents"),
             )
             self._note_owned_object_value(result)
+            self._gc_release_if_owned(asked, args[0])
             return result
         if kind == "gc.get_referrers" and len(args) == 1:
+            asked = self._emit_as_object(args[0])
             result = self.builder.call(
                 self.runtime["py_gc_get_referrers"],
-                [self._emit_as_object(args[0])],
+                [asked],
                 name=self._fresh("gc.referrers"),
             )
             self._note_owned_object_value(result)
+            self._gc_release_if_owned(asked, args[0])
             return result
         if kind == "gc.set_threshold" and 1 <= len(args) <= 3:
             values = [

@@ -337,6 +337,34 @@ def test_gc_results_are_operands_directly(tmp_path):
     ]
 
 
+def test_questions_about_a_temporary_keep_nothing(tmp_path):
+    """An argument that only the call holds dies with it."""
+    result = _compile_and_run(tmp_path, """
+        import gc
+
+        class Asked:
+            def __init__(self, name):
+                self.name = name
+
+            def __del__(self):
+                print("gone", self.name)
+
+        def main() -> None:
+            print(gc.is_tracked(Asked("is_tracked")))
+            print(gc.is_finalized(Asked("is_finalized")))
+            print("get_referents" in gc.get_referents(Asked("get_referents")))
+            print(len(gc.get_referrers(Asked("get_referrers"))))
+            holder = [Asked("held")]
+            print(gc.is_tracked(holder[0]), holder[0].name)
+        if __name__ == "__main__":
+            main()
+        """)
+    assert result.stdout.strip().split("\n") == [
+        "gone is_tracked", "True", "gone is_finalized", "False", "gone get_referents", "True",
+        "gone get_referrers", "0", "True held", "gone held",
+    ]
+
+
 # ---------------------------------------------------------------------------
 # gc.freeze / gc.unfreeze (CPython 3.7+)
 # ---------------------------------------------------------------------------
