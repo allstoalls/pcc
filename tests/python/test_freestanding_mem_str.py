@@ -453,8 +453,8 @@ int main(void) {
     }
 
     for (n = 0; n <= 210; ++n) {
-        for (shift = -24; shift <= 24; ++shift) {
-            size_t from = 64;
+        for (shift = -90; shift <= 80; ++shift) {
+            size_t from = 92;
             size_t to = (size_t)((int)from + shift);
             for (i = 0; i < sizeof(work); ++i) work[i] = (unsigned char)(i * 13u + n);
             mix_u64(memmove(work + to, work + from, n) == work + to);
@@ -462,7 +462,7 @@ int main(void) {
         }
     }
 
-    for (n = 0; n <= 96; ++n) {
+    for (n = 0; n <= 210; ++n) {
         for (dst_off = 0; dst_off < 8; ++dst_off) {
             int value = (int)n * 19 - 700 + (int)dst_off;
             for (i = 0; i < sizeof(dst); ++i) dst[i] = (unsigned char)(255u - i);

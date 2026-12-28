@@ -28,32 +28,54 @@ __pcc_freestanding__ = True
 
 @c_abi_export("memcpy")
 def pcc_memcpy(dst, src, size: i64) -> c_ptr:
-    # Eight words per iteration, then one.  A byte-at-a-time copy left `memmove` as the
+    # Eight words per iteration, then two.  A byte-at-a-time copy left `memmove` as the
     # #2 leaf (562 of ~10000 samples) when pcc1 compiles a real module; every
     # string, list-grow and object copy in the runtime funnels through here.
+    # Two words are loaded before one is stored, from addresses that differ
+    # by constants, so that one instruction moves a pair; with more of them
+    # at a time a short copy would have registers to save.
     # The tail is one more word ending at `size` (it may overlap the last
     # loop word), and a copy below 16 bytes is a first and a last word (or
     # 4-byte half) read before either is stored: str.join copied its short
     # parts at five instructions a byte.
     if size >= 16:
         last: i64 = load_i64(src, size - 8)
-        index: i64 = 0
-        limit: i64 = size - 8
-        blocks: i64 = limit - 56
-        while index < blocks:
-            store_i64(dst, index, load_i64(src, index))
-            store_i64(dst, index + 8, load_i64(src, index + 8))
-            store_i64(dst, index + 16, load_i64(src, index + 16))
-            store_i64(dst, index + 24, load_i64(src, index + 24))
-            store_i64(dst, index + 32, load_i64(src, index + 32))
-            store_i64(dst, index + 40, load_i64(src, index + 40))
-            store_i64(dst, index + 48, load_i64(src, index + 48))
-            store_i64(dst, index + 56, load_i64(src, index + 56))
-            index = index + 64
-        while index < limit:
-            store_i64(dst, index, load_i64(src, index))
-            index = index + 8
-        store_i64(dst, size - 8, last)
+        source = src
+        target = dst
+        rest: i64 = size - 8
+        while rest > 56:
+            word0: i64 = load_i64(source, 0)
+            word1: i64 = load_i64(source, 8)
+            store_i64(target, 0, word0)
+            store_i64(target, 8, word1)
+            word0 = load_i64(source, 16)
+            word1 = load_i64(source, 24)
+            store_i64(target, 16, word0)
+            store_i64(target, 24, word1)
+            word0 = load_i64(source, 32)
+            word1 = load_i64(source, 40)
+            store_i64(target, 32, word0)
+            store_i64(target, 40, word1)
+            word0 = load_i64(source, 48)
+            word1 = load_i64(source, 56)
+            store_i64(target, 48, word0)
+            store_i64(target, 56, word1)
+            source = ptr_add(source, 64)
+            target = ptr_add(target, 64)
+            rest = rest - 64
+        while rest > 8:
+            word0 = load_i64(source, 0)
+            word1 = load_i64(source, 8)
+            store_i64(target, 0, word0)
+            store_i64(target, 8, word1)
+            source = ptr_add(source, 16)
+            target = ptr_add(target, 16)
+            rest = rest - 16
+        if rest > 0:
+            store_i64(target, 0, load_i64(source, 0))
+        # The last word begins `rest` bytes from the target, a few before it
+        # when the last pair reached into that word.
+        store_i64(ptr_add(target, rest), 0, last)
         return dst
     if size >= 8:
         head: i64 = load_i64(src, 0)
@@ -84,8 +106,8 @@ def pcc_mempcpy(dst, src, size: i64) -> c_ptr:
 def pcc_memmove(dst, src, size: i64) -> c_ptr:
     # Below 16 bytes every word is read before any is stored, so overlap in
     # either direction is safe. Longer copies run forward (dst below src, or
-    # disjoint) or backward, eight words at a time and then one; the word the
-    # loops do not reach is read before they store anything and stored last.
+    # disjoint) or backward, eight words at a time and then two, as memcpy; the
+    # word the loops do not reach is read before they store anything and stored last.
     if size < 16:
         if size >= 8:
             head: i64 = load_i64(src, 0)
@@ -114,40 +136,78 @@ def pcc_memmove(dst, src, size: i64) -> c_ptr:
     delta: i64 = ptr_diff(dst, src)
     if delta <= 0 or delta >= size:
         last: i64 = load_i64(src, size - 8)
-        forward: i64 = 0
-        forward_limit: i64 = size - 8
-        forward_blocks: i64 = forward_limit - 56
-        while forward < forward_blocks:
-            store_i64(dst, forward, load_i64(src, forward))
-            store_i64(dst, forward + 8, load_i64(src, forward + 8))
-            store_i64(dst, forward + 16, load_i64(src, forward + 16))
-            store_i64(dst, forward + 24, load_i64(src, forward + 24))
-            store_i64(dst, forward + 32, load_i64(src, forward + 32))
-            store_i64(dst, forward + 40, load_i64(src, forward + 40))
-            store_i64(dst, forward + 48, load_i64(src, forward + 48))
-            store_i64(dst, forward + 56, load_i64(src, forward + 56))
-            forward = forward + 64
-        while forward < forward_limit:
-            store_i64(dst, forward, load_i64(src, forward))
-            forward = forward + 8
-        store_i64(dst, size - 8, last)
+        source = src
+        target = dst
+        rest: i64 = size - 8
+        while rest > 56:
+            word0: i64 = load_i64(source, 0)
+            word1: i64 = load_i64(source, 8)
+            store_i64(target, 0, word0)
+            store_i64(target, 8, word1)
+            word0 = load_i64(source, 16)
+            word1 = load_i64(source, 24)
+            store_i64(target, 16, word0)
+            store_i64(target, 24, word1)
+            word0 = load_i64(source, 32)
+            word1 = load_i64(source, 40)
+            store_i64(target, 32, word0)
+            store_i64(target, 40, word1)
+            word0 = load_i64(source, 48)
+            word1 = load_i64(source, 56)
+            store_i64(target, 48, word0)
+            store_i64(target, 56, word1)
+            source = ptr_add(source, 64)
+            target = ptr_add(target, 64)
+            rest = rest - 64
+        while rest > 8:
+            word0 = load_i64(source, 0)
+            word1 = load_i64(source, 8)
+            store_i64(target, 0, word0)
+            store_i64(target, 8, word1)
+            source = ptr_add(source, 16)
+            target = ptr_add(target, 16)
+            rest = rest - 16
+        if rest > 0:
+            store_i64(target, 0, load_i64(source, 0))
+        # The last word begins `rest` bytes from the target, a few before it
+        # when the last pair reached into that word.
+        store_i64(ptr_add(target, rest), 0, last)
         return dst
     # Overlapping and dst > src: copy downward.
     first: i64 = load_i64(src, 0)
-    back: i64 = size
-    while back > 64:
-        back = back - 64
-        store_i64(dst, back + 56, load_i64(src, back + 56))
-        store_i64(dst, back + 48, load_i64(src, back + 48))
-        store_i64(dst, back + 40, load_i64(src, back + 40))
-        store_i64(dst, back + 32, load_i64(src, back + 32))
-        store_i64(dst, back + 24, load_i64(src, back + 24))
-        store_i64(dst, back + 16, load_i64(src, back + 16))
-        store_i64(dst, back + 8, load_i64(src, back + 8))
-        store_i64(dst, back, load_i64(src, back))
-    while back > 8:
-        back = back - 8
-        store_i64(dst, back, load_i64(src, back))
+    source = ptr_add(src, size)
+    target = ptr_add(dst, size)
+    rest = size - 8
+    while rest > 56:
+        source = ptr_add(source, -64)
+        target = ptr_add(target, -64)
+        word0 = load_i64(source, 48)
+        word1 = load_i64(source, 56)
+        store_i64(target, 48, word0)
+        store_i64(target, 56, word1)
+        word0 = load_i64(source, 32)
+        word1 = load_i64(source, 40)
+        store_i64(target, 32, word0)
+        store_i64(target, 40, word1)
+        word0 = load_i64(source, 16)
+        word1 = load_i64(source, 24)
+        store_i64(target, 16, word0)
+        store_i64(target, 24, word1)
+        word0 = load_i64(source, 0)
+        word1 = load_i64(source, 8)
+        store_i64(target, 0, word0)
+        store_i64(target, 8, word1)
+        rest = rest - 64
+    while rest > 8:
+        source = ptr_add(source, -16)
+        target = ptr_add(target, -16)
+        word0 = load_i64(source, 0)
+        word1 = load_i64(source, 8)
+        store_i64(target, 0, word0)
+        store_i64(target, 8, word1)
+        rest = rest - 16
+    if rest > 0:
+        store_i64(target, -8, load_i64(source, -8))
     store_i64(dst, 0, first)
     return dst
 
@@ -175,10 +235,23 @@ def pcc_memset(dst, value: i64, size: i64) -> c_ptr:
     if size >= 16:
         cursor = dst
         last_pair = ptr_add(dst, size - 16)
-        while ptr_diff(cursor, last_pair) < 0:
+        rest: i64 = size - 16
+        while rest >= 48:
+            store_i64(cursor, 0, word)
+            store_i64(cursor, 8, word)
+            store_i64(cursor, 16, word)
+            store_i64(cursor, 24, word)
+            store_i64(cursor, 32, word)
+            store_i64(cursor, 40, word)
+            store_i64(cursor, 48, word)
+            store_i64(cursor, 56, word)
+            cursor = ptr_add(cursor, 64)
+            rest = rest - 64
+        while rest > 0:
             store_i64(cursor, 0, word)
             store_i64(cursor, 8, word)
             cursor = ptr_add(cursor, 16)
+            rest = rest - 16
         store_i64(last_pair, 0, word)
         store_i64(last_pair, 8, word)
         return dst
