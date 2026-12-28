@@ -32,7 +32,8 @@ from pcc.package.metadata_paths import (
     archive_metadata_texts, distribution_requirements, package_metadata_paths,
 )
 from pcc.package.wheel_payload import (
-    cached_install_source, install_wheel_payload, installed_payloads_live, store_wheel,
+    bundled_wheel_source, cached_install_source, install_wheel_payload,
+    installed_payloads_live, store_wheel,
 )
 
 from pcc.stdlib import _pcc_url
@@ -413,14 +414,11 @@ def _resolve_spec_with_origin(
     index_urls: list[str] | tuple[str, ...] = (),
     *,
     abi: str = "pcc-native",
+    allow_bundled: bool = True,
 ) -> tuple[Path | None, str | None]:
     candidate = Path(spec).expanduser()
     if candidate.exists():
         return candidate.resolve(), "direct"
-    projects = _repo_root() / "projects"
-    matches = sorted(projects.glob(spec + "-*")) if projects.exists() else []
-    if matches:
-        return matches[-1].resolve(), "projects"
     linked, origin = _find_links_artifact_with_origin(spec, find_links, abi=abi)
     if linked is not None:
         return linked, origin
@@ -432,6 +430,14 @@ def _resolve_spec_with_origin(
             matches = sorted(cache_dir.glob(spec + "-*" + suffix))
             if matches:
                 return matches[-1].resolve(), "cache"
+    if allow_bundled and not index_urls and not find_links:
+        bundled = bundled_wheel_source(spec, abi, _cached_digest)
+        if bundled is not None:
+            return Path(bundled), "bundled-wheel"
+    projects = _repo_root() / "projects"
+    matches = sorted(projects.glob(spec + "-*")) if projects.exists() else []
+    if matches:
+        return matches[-1].resolve(), "projects"
     if cache_dir is not None and index_urls:
         downloaded = _download_index_artifact(spec, cache_dir, index_urls, abi=abi)
         if downloaded is not None:
@@ -1306,7 +1312,10 @@ def _install_prepared_package(
     install_native_package_claim = False
     linkage_native_package_claim = bool(linkage.get("native_package_claim"))
 
-    if install_ok:
+    # The installed compiler already owns an immutable copy of a bundled
+    # wheel. Avoid duplicating both the archive and its unpacked site.
+    cache_install = install_ok and resolved_from != "bundled-wheel"
+    if cache_install:
         cache.mkdir(parents=True, exist_ok=True)
         source_is_cache_record = False
         try:
@@ -1348,7 +1357,7 @@ def _install_prepared_package(
             installed_payloads[0] if installed_payloads else str(install_root)
         ),
         "installed_payloads": installed_payloads,
-        "cache_record": str(cache_record),
+        "cache_record": str(cache_record) if cache_install else None,
         "links_libpython": bool(linkage.get("links_libpython")),
         "no_libpython_runtime": bool(linkage.get("no_libpython_runtime")),
         "link_libpython_edges": list(linkage.get("link_libpython_edges", [])),
@@ -1373,7 +1382,7 @@ def _install_prepared_package(
     manifest_path.write_text(
         json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
     )
-    if install_ok:
+    if cache_install:
         (cache_record / "pcc-package.json").write_text(
             json.dumps(manifest, indent=2, sort_keys=True),
             encoding="utf-8",

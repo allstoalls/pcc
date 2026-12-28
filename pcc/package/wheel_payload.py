@@ -147,6 +147,68 @@ def store_wheel(source: str, cache: str, digest: str, checksum) -> None:
         os.replace(copy, dest)
 
 
+def _bundled_wheel_dir() -> str:
+    """Use only the installed compiler, never a project or a search path."""
+    import sys
+
+    if sys.implementation.name != "pcc":
+        package = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return os.path.join(package, "runtime", "wheels")
+
+    from pcc.driver.paths import (
+        bootstrap_append_install_prefix_candidates, native_executable_paths,
+        pcc_dir_has_source_files,
+    )
+
+    candidates = []
+    for executable in native_executable_paths():
+        prefix = os.path.dirname(os.path.dirname(executable))
+        bootstrap_append_install_prefix_candidates(candidates, prefix)
+    for package in candidates:
+        if pcc_dir_has_source_files(package):
+            return os.path.join(package, "runtime", "wheels")
+    return ""
+
+
+def bundled_wheel_source(spec: str, abi: str, checksum):
+    """Resolve one exact, compatible distribution provided by python-cc."""
+    from pcc.package.environment import native_wheel_compatible
+    from pcc.package.schema import distribution_filename_fields, wheel_tag_fields
+
+    if abi != "pcc-native":
+        return None
+    root = _bundled_wheel_dir()
+    if not root or not os.path.isdir(root):
+        return None
+    if os.path.islink(root):
+        raise ValueError("linked PCC wheel directory")
+    name, pin, version = spec.partition("==")
+    key = name.lower().replace("_", "-")
+    match = None
+    for digest in os.listdir(root):
+        if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            continue
+        folder = os.path.join(root, digest)
+        if os.path.islink(folder) or not os.path.isdir(folder):
+            raise ValueError("invalid PCC wheel directory " + digest)
+        for filename in os.listdir(folder):
+            if not filename.endswith(".whl"):
+                continue
+            project, release = distribution_filename_fields(filename)
+            if project.lower().replace("_", "-") != key or (pin and release != version):
+                continue
+            tags = wheel_tag_fields(filename)
+            if not native_wheel_compatible(tags[1], tags[2], tags[3]):
+                continue
+            path = os.path.join(folder, filename)
+            if match is not None:
+                raise ValueError("ambiguous bundled wheel for " + spec)
+            if os.path.islink(path) or not os.path.isfile(path) or checksum(path) != digest:
+                raise ValueError("invalid bundled wheel " + filename)
+            match = path
+    return match
+
+
 def cached_install_source(cache: str, spec: str, abi: str, checksum):
     """A wheel receipt names a wheel. Its folder is not a source project."""
     import json

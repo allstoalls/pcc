@@ -157,6 +157,63 @@ def _native_wheel_tag() -> str:
     )
 
 
+def _check_package_wheel(wheel: Path, target: str) -> str:
+    """Admit a PCC wheel and its PEP 427 records before shipping it."""
+    import base64
+    import csv
+    from email.parser import BytesParser
+    from io import StringIO
+    import re
+    from zipfile import ZipFile
+
+    match = re.fullmatch(
+        r"([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*)-([0-9][\w.+]*)-(pcc3-pcc_native-([\w]+))\.whl",
+        wheel.name, re.ASCII,
+    )
+    if not match:
+        raise ValueError(f"expected a pcc-native wheel: {wheel.name}")
+    project, version, tag, platform_tag = match.groups()
+    platform = target.removeprefix("py3-none-").replace("manylinux_2_17_", "linux_")
+    # A package can need newer system libraries than the compiler. Its
+    # minimum is checked again on the installation host before selection.
+    if platform_tag != platform:
+        mac = re.fullmatch(r"macosx_([0-9]{2})_0_(arm64|x86_64)", platform_tag)
+        if (not mac or platform != "macosx_12_0_" + mac[2]
+                or int(mac[1]) < 12 or 15 < int(mac[1]) < 26):
+            raise ValueError(f"package target does not match {target}: {wheel.name}")
+    key = project.lower().replace("_", "-")
+    info = f"{project}-{version}.dist-info/"
+    with ZipFile(wheel) as source:
+        parser = BytesParser()
+        metadata = parser.parsebytes(source.read(info + "METADATA"), headersonly=True)
+        layout = parser.parsebytes(source.read(info + "WHEEL"), headersonly=True)
+        if (metadata.get("Name", "").lower().replace("_", "-") != key
+                or metadata.get("Version") != version or layout.get_all("Tag") != [tag]
+                or layout.get("Root-Is-Purelib", "").lower() != "false"):
+            raise ValueError(f"wheel metadata mismatch: {wheel.name}")
+        record = info + "RECORD"
+        entries = {}
+        for entry in source.infolist():
+            name = entry.filename
+            if (name in entries or "\\" in name or ":" in name
+                    or any(part in ("", ".", "..") for part in name.split("/"))
+                    or (entry.external_attr >> 16) & 0o170000 == 0o120000
+                    or ".cpython-" in name or ".abi3." in name):
+                raise ValueError(f"invalid PCC wheel member: {name}")
+            if name == record:
+                entries[name] = ["", ""]
+            else:
+                data = source.read(entry)
+                checksum = base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+                entries[name] = ["sha256=" + checksum.decode().rstrip("="), str(len(data))]
+        for name, digest, size in csv.reader(StringIO(source.read(record).decode())):
+            if entries.pop(name, None) != [digest, size]:
+                raise ValueError(f"wheel RECORD mismatch: {name}")
+        if entries:
+            raise ValueError(f"incomplete wheel RECORD: {wheel.name}")
+    return key
+
+
 class CustomBuildHook(BuildHookInterface):
     """Hatchling hook: build the pcc-Python runtime archive + native pcc1."""
 
@@ -273,11 +330,42 @@ class CustomBuildHook(BuildHookInterface):
         self.app.display_info("bundled native pcc1 binary at .data/scripts/pcc1")
 
         # ---- 3. the compiled library modules ----
-        library = self._library_objects(root, out_binary, self._wheel_payload_dir(archive))
+        stage = self._wheel_payload_dir(archive)
+        self._package_wheels(stage, build_data)
+        library = self._library_objects(root, out_binary, stage)
         if library is not None:
             rel = "pcc/runtime/library/" + library.name
             build_data.setdefault("force_include", {})[str(library)] = rel
             self.app.display_info(f"bundled library objects: {rel} ({library.stat().st_size} bytes)")
+
+    def _package_wheels(self, stage: Path, build_data) -> None:
+        """Optionally include offline, content-addressed native distributions."""
+        selected = os.environ.get("PCC_BUILD_WHEELHOUSE")
+        if selected is None:
+            return
+        root = Path(selected).expanduser()
+        if not selected or root.is_symlink() or not root.is_dir():
+            raise ValueError("PCC_BUILD_WHEELHOUSE must be a wheel directory")
+        wheels = sorted(root.glob("*.whl"))
+        if not wheels:
+            raise ValueError("PCC_BUILD_WHEELHOUSE contains no wheels")
+        folder = stage / "wheels"
+        folder.mkdir()
+        projects = set()
+        for wheel in wheels:
+            if wheel.is_symlink() or not wheel.is_file():
+                raise ValueError(f"expected a regular wheel file: {wheel}")
+            frozen = folder / wheel.name
+            shutil.copyfile(wheel, frozen)
+            key = _check_package_wheel(frozen, build_data["tag"])
+            if key in projects:
+                raise ValueError(f"multiple bundled wheels for {key}")
+            projects.add(key)
+            with frozen.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            dest = f"pcc/runtime/wheels/{digest}/{wheel.name}"
+            build_data.setdefault("force_include", {})[str(frozen)] = dest
+            self.app.display_info(f"bundled pcc-native wheel: {dest}")
 
     def _library_objects(self, root: Path, pcc1: Path, stage: Path) -> Path | None:
         """The compiled library modules of this wheel's compiler and target."""

@@ -1168,3 +1168,131 @@ def test_hatch_forces_rebuild_for_untrusted_manifest(
     assert forces == [True]
     verify_runtime_archive_manifest(archive, runtime_root=runtime_root)
     assert str(manifest) in build_data["force_include"]
+
+
+def _packaged_wheel(root, *, version="1.0", content=b"number = 42\n", valid=True):
+    """Small PEP 427 archive for exercising the wheel hook and both installers."""
+    import base64
+    import hashlib
+    import zipfile
+    from pcc.package.metadata import pcc_native_wheel_tag
+
+    stem = "site_demo-" + version
+    tag = pcc_native_wheel_tag()
+    wheel = root / f"{stem}-{tag}.whl"
+    metadata = f"Metadata-Version: 2.2\nName: site-demo\nVersion: {version}\n"
+    header = f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: {tag}\n"
+    rows = []
+    with zipfile.ZipFile(wheel, "x") as archive:
+        for path, data in (
+            ("site_demo/__init__.py", content),
+            (stem + ".dist-info/METADATA", metadata.encode()),
+            (stem + ".dist-info/WHEEL", header.encode()),
+        ):
+            archive.writestr(path, data)
+            digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+            rows.append(f"{path},sha256={digest},{len(data)}\n")
+        record = stem + ".dist-info/RECORD"
+        rows.append(record + ",,\n")
+        archive.writestr(record, "".join(rows if valid else rows[1:]))
+    return wheel
+
+
+@pytest.mark.parametrize("driver", ["host", "bootstrap"])
+def test_bundled_native_wheel_is_resolved_at_install_time(tmp_path, monkeypatch, capsys, driver):
+    import hashlib
+    from pcc.driver import cli_bootstrap as cli
+    from pcc.package import install, pip_shim, wheel_payload
+
+    module = _load_hatch_build(monkeypatch)
+    hook = _new_build_hook(module, tmp_path)
+    root = tmp_path / "inputs"
+    root.mkdir()
+    wheel = _packaged_wheel(root)
+    monkeypatch.setenv("PCC_BUILD_WHEELHOUSE", str(root))
+    data = {"tag": module._native_wheel_tag()}
+    hook._package_wheels(tmp_path, data)
+    ((frozen, member),) = data["force_include"].items()
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    assert member == "pcc/runtime/wheels/" + digest + "/" + wheel.name
+    wheel.write_bytes(b"changed after packaging")
+    bundled = tmp_path / member
+    bundled.parent.mkdir(parents=True)
+    shutil.copyfile(frozen, bundled)
+    monkeypatch.setattr(wheel_payload, "_bundled_wheel_dir", lambda: str(bundled.parents[1]))
+    monkeypatch.chdir(tmp_path)
+    from pcc.package.environment import default_package_site
+
+    cache = tmp_path / "cache"
+    monkeypatch.delenv("PCC_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("PCC_PACKAGE_SITE", raising=False)
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
+    monkeypatch.setenv("PCC_PACKAGE_CACHE", str(cache))
+    site = Path(default_package_site())
+    assert site.is_relative_to(tmp_path / ".venv" / ".pcc")
+
+    def run(name):
+        args = ["install", name, "--no-index", "--json"]
+        if driver == "host":
+            return pip_shim.pip_install_plan(args)
+        capsys.readouterr()
+        cli._run_native_pip_shim_from_pcc1(args)
+        return json.loads(capsys.readouterr().out)
+
+    assert not site.exists()
+    assert not run("site-demo==2.0")["ok"]
+    assert not site.exists()
+    answer = run("site-demo")
+    assert answer["ok"] and not answer["acquisitions"], answer
+    item, = answer["installs"]
+    assert item["resolved_from"] == "bundled-wheel"
+    assert item["install_action"] == "installed" and item["cache_record"] is None
+    assert item["artifact_sha256"] == digest and Path(item["source_path"]) == bundled
+    package = site / "site_demo" / "__init__.py"
+    assert package.read_text() == "number = 42\n"
+    before = package.stat()
+    assert run("site_demo==1.0")["installs"][0]["install_action"] == "already-satisfied"
+    assert (before.st_ino, before.st_mtime_ns) == (package.stat().st_ino, package.stat().st_mtime_ns)
+    assert not list(cache.rglob("*.whl")) and not list(cache.rglob("pcc-package.json"))
+    assert not (cache / "site_demo" / "__init__.py").exists()
+
+    def resolve(**overrides):
+        if driver == "host":
+            return install._resolve_spec_with_origin("site-demo", cache, **overrides)[0]
+        return cli._native_resolve_install_source_result("site-demo", str(cache), **overrides)[0]
+
+    assert resolve(allow_bundled=False) is None
+    assert resolve(abi="cpython-compat") is None
+    local = _packaged_wheel(tmp_path, version="2.0")
+    assert Path(resolve(find_links=[str(tmp_path)])) == local
+    monkeypatch.setenv("PCC_PLATFORM_TAG", "other_arch")
+    assert resolve() is None
+    monkeypatch.delenv("PCC_PLATFORM_TAG")
+    bundled.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="invalid bundled wheel"):
+        resolve()
+    failure = run("site-demo")
+    assert not failure["ok"] and "invalid bundled wheel" in failure["error"]
+    assert not failure["installs"] and package.read_text() == "number = 42\n"
+
+
+def test_hatch_rejects_ambiguous_or_unverified_bundles(tmp_path, monkeypatch):
+    module = _load_hatch_build(monkeypatch)
+    hook = _new_build_hook(module, tmp_path)
+    root = tmp_path / "inputs"
+    root.mkdir()
+    monkeypatch.setenv("PCC_BUILD_WHEELHOUSE", str(root))
+    data = {"tag": module._native_wheel_tag()}
+    with pytest.raises(ValueError, match="contains no wheels"):
+        hook._package_wheels(tmp_path, data)
+    wheel = _packaged_wheel(root)
+    with pytest.raises(ValueError, match="target does not match"):
+        module._check_package_wheel(wheel, "py3-none-other_arch")
+    _packaged_wheel(root, version="1.1")
+    with pytest.raises(ValueError, match="multiple bundled wheels"):
+        hook._package_wheels(tmp_path, data)
+    corrupt = _packaged_wheel(root, version="2.0", valid=False)
+    with pytest.raises(ValueError, match="incomplete wheel RECORD"):
+        module._check_package_wheel(corrupt, data["tag"])
+    with pytest.raises(ValueError, match="expected a pcc-native wheel"):
+        module._check_package_wheel(root / "sample-1.0-cp315-cp315-win_amd64.whl", data["tag"])

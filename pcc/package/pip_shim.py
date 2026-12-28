@@ -277,13 +277,18 @@ def pip_install_plan(args: list[str]) -> dict[str, object]:
     acquired_install_origins: dict[str, str] = {}
     acquisitions: list[dict[str, object]] = []
     for package in packages:
-        local_source, origin = _resolve_spec_with_origin(
-            package,
-            cache,
-            find_links,
-            index_urls=(),
-            abi=abi,
-        )
+        try:
+            local_source, origin = _resolve_spec_with_origin(
+                package, cache, find_links, index_urls=(), abi=abi,
+                allow_bundled=not index_urls and acquire_mode != "host",
+            )
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "command": command, "error": str(exc),
+                    "packages": packages, "installs": [], "acquisitions": acquisitions}
+        if local_source is not None and origin == "bundled-wheel":
+            install_specs.append(str(local_source))
+            acquired_install_origins[str(local_source.resolve())] = origin
+            continue
         project_shadowed_by_online_acquire = (
             origin == "projects" and acquire_mode != "offline"
         )

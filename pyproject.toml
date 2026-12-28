@@ -32,7 +32,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-exclude = ["projects/", "c_tests/", "tests/"]
+exclude = ["projects/", "c_tests/", "tests/", "/pcc/runtime/wheels"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["pcc", "utils"]
@@ -47,6 +47,7 @@ exclude = [
     "/pcc/runtime/libpy_runtime_pcc_py.a.target",
     "/pcc/runtime/libpy_runtime_pcc_py.a.wheel",
     "/pcc/runtime/library",
+    "/pcc/runtime/wheels",
 ]
 # Make sure non-.py files needed by the runtime build / lazy first-run
 # rebuild are part of the wheel. hatchling auto-includes the package

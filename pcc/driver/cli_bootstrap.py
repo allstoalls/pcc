@@ -36,7 +36,8 @@ from pcc.package.metadata_paths import (
     archive_metadata_texts, distribution_requirements, package_metadata_paths,
 )
 from pcc.package.wheel_payload import (
-    cached_install_source, install_wheel_payload, installed_payloads_live, store_wheel,
+    bundled_wheel_source, cached_install_source, install_wheel_payload,
+    installed_payloads_live, store_wheel,
 )
 from pcc.package.configure_header import main as _configure_header_main
 
@@ -6106,12 +6107,17 @@ def _run_native_pip_shim_from_pcc1(module_args) -> int:
             continue
         try:
             local = _native_resolve_install_source_result(
-                spec, cache_dir, find_links, abi, []
+                spec, cache_dir, find_links, abi, [], not index_urls and acquire_mode != "host"
             )
         except Exception as exc:
             acquisition_failed = True
             acquisition_error = type(exc).__name__ + ": " + str(exc)
             break
+        if local[1] == "bundled-wheel":
+            install_packages.append(local[0])
+            acquired_install_origins.append([local[0], local[1]])
+            k += 1
+            continue
         looks_local = False
         if _native_find_from(spec, "/", 0) >= 0 or spec.startswith("."):
             looks_local = True
@@ -7486,6 +7492,7 @@ def _native_resolve_install_source_result(
     find_links=None,
     abi: str = "pcc-native",
     index_urls=None,
+    allow_bundled=True,
 ):
     if os.path.exists(spec):
         return [os.path.abspath(spec), "direct"]
@@ -7500,6 +7507,10 @@ def _native_resolve_install_source_result(
                                    _native_owned_file_sha256)
     if direct is not None:
         return [os.path.abspath(direct), "cache"]
+    if allow_bundled and not index_urls and not find_links:
+        bundled = bundled_wheel_source(spec, abi, _native_owned_file_sha256)
+        if bundled is not None:
+            return [bundled, "bundled-wheel"]
     path = _native_package_path(spec, None)
     if path is not None:
         return [path, "projects"]
@@ -8934,7 +8945,7 @@ def _native_install_manifest_json(
             and incompatible_native_wheel(source)):
         return ('{"error": "wheel_tag_not_pcc_native_compatible", "ok": false, "spec": '
                 + _json_str(spec) + "}")
-    if os.path.exists(spec):
+    if os.path.exists(spec) or resolved_from == "bundled-wheel":
         name = _native_package_basename(source if source is not None else spec)
     else:
         name = _native_normalized_package_name(spec)
@@ -9011,7 +9022,8 @@ def _native_install_manifest_json(
             and ((not uses_cpython_abi) or abi == "cpython-compat")
             and build_ok
         )
-        if install_ok:
+        cache_install = install_ok and resolved_from != "bundled-wheel"
+        if cache_install:
             if install_source is not None:
                 original = os.path.abspath(install_source)
                 if os.path.isfile(original) and original.lower().endswith(".whl"):
@@ -9031,7 +9043,7 @@ def _native_install_manifest_json(
             abi, native_artifact_count > 0, links_libpython, uses_cpython_abi
         )
         manifest += ', "build_report": ' + build_report
-        manifest += ', "cache_record": ' + _json_str(cache_record)
+        manifest += ', "cache_record": ' + _json_str_or_null(cache_record if cache_install else None)
         manifest += ', "cpython_extension_abi_paths": ' + _json_str_list(
             cpython_abi_paths
         )
@@ -9082,7 +9094,7 @@ def _native_install_manifest_json(
         manifest += "}"
         with open(manifest_path, "w", encoding="utf-8") as fh:
             fh.write(manifest)
-        if install_ok:
+        if cache_install:
             with open(
                 os.path.join(cache_record, "pcc-package.json"), "w", encoding="utf-8"
             ) as fh:

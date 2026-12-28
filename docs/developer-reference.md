@@ -100,6 +100,23 @@ shortcut. The cache retains the exact wheel. Installing from that cache
 checks the archive digest before reading dependencies and importing its
 contents into a new site. See the [offline wheel checks](../tests/python/test_owned_wheel_install.py).
 
+A distributor can set `PCC_BUILD_WHEELHOUSE` to a directory with one
+PCC-native wheel per project when building the binary distribution.
+The default build includes none. The build verifies each archive's
+metadata, target and RECORD and packages it under its SHA-256. The
+outer package installs no third-party import tree. Both `pcc -m pip`
+and `pcc1 -m pip` resolve a name or exact pin against this collection
+after local paths and cache entries, before contacting the default index.
+Explicit index and find-links options bypass the collection. A missing
+version or incompatible platform continues through normal resolution.
+A digest mismatch aborts installation.
+
+The install report uses `resolved_from="bundled-wheel"` and
+`cache_record=null`. The archive already lives with the installed
+compiler. Only the selected PCC environment receives its unpacked files.
+The installer still checks extension linkage and keeps the site receipt.
+Running the package is a separate check.
+
 The native wheel tag describes the code PCC emits. On macOS arm64 it is
 `pcc3-pcc_native-macosx_12_0_arm64`, matching the linker's minimum system
 version. On Linux the extension platform names the actual architecture.
@@ -564,6 +581,11 @@ not exercise pip's source builder or establish import success.
 PCC1_BINARY="$PCC1" PCC_RUNTIME_ARCHIVE="$PCC_RUNTIME_ARCHIVE" \
   gtimeout 360s uv run --frozen python -m scripts.numpy_install_site "$OUT"
 ```
+
+Add `--wheel-dir "$WHEELS"` to keep the verified wheel for distribution.
+Use separate directories for each compiler. Repeating the export from
+an intact installation checks the original inputs and receipts and never
+overwrites an existing archive.
 
 Set `PCC_NUMPY_SITE="$OUT/installed"` for the application checks. Only that
 directory is on the package search path at compile time. The gate verifies
