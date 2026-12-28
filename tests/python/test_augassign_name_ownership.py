@@ -66,6 +66,39 @@ def exercise():
     gc.collect()
     print(events)
 
+class FlagReceiver:
+    def __iadd__(self, item):
+        assert item is True
+        return 19
+
+class Reflected:
+    def __radd__(self, other):
+        gc.collect()
+        return other + (1 << 89)
+
+def updates(seed, values):
+    total = seed
+    for item in values:
+        total += item
+    return total
+
+def subtract(seed, values):
+    total = seed
+    for item in values:
+        total -= item
+    return total
+
+def rebinding():
+    total = 9
+    total += (total := 4)
+    assert total == 13
+    def replace():
+        nonlocal total
+        total = 100
+        return 3
+    total += replace()
+    return total
+
 def grow(count):
     out = bytearray(b'abc')
     out += b'd'
@@ -77,6 +110,11 @@ def grow(count):
 
 def main():
     exercise()
+    print(updates(0, [True, False, 3, -4]))
+    print(updates((1 << 62) - 1, [True, 1, -2]))
+    print(subtract(-(1 << 62), [True, -1, 3]))
+    print(updates(FlagReceiver(), [True, False]), updates(2, [Reflected()]))
+    print(rebinding())
     print(grow(3) == bytearray(b'abcd' + struct.pack('<II', 1, 2) * 3))
 
 main()
@@ -121,3 +159,23 @@ def test_generic_augassign_owns_results_and_parameter_branches(
         )
         assert result.returncode == 0, (backend, result.stdout, result.stderr)
         assert result.stdout == expected + f'augassign-owners-ok {backend}\n'
+
+
+
+def test_private_accumulator_keeps_existing_owner_and_generic_dispatch():
+    from tests.python.test_shared_call_binding import _emit, _function
+
+    source = """def probe(seed, operation, n):
+    total = seed
+    for i in range(n):
+        total += operation(i)
+    return total
+"""
+    body = _function(_emit(source))
+    assert "accumulator.current" in body
+    assert "augassign.input" not in body and "augassign.result" not in body
+    assert body.count("@py_obj_inplace_op(") == 1
+    assert body.count("@py_obj_call_vector_borrowed_roots(") == 1
+    for rhs in ("(total := operation(i))", "((total := 2) + operation(i))"):
+        rebound = _function(_emit(source.replace("operation(i)", rhs)))
+        assert "accumulator.current" not in rebound

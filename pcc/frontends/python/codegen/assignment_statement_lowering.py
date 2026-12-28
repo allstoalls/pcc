@@ -51,7 +51,8 @@ from pcc.frontends.python.py_ast import (
     TupleType,
 )
 from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.call_object_lowering import frame_operand_sources
+from pcc.frontends.python.codegen.call_object_lowering import frame_operand_sources, name_keeps_operand
+from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import _names_read_in_lambdas
 from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local, mark_local_bound
@@ -203,6 +204,67 @@ def _assign_list_elem(ty):
         return DynType(name="dyn")
 
 
+def _emit_private_integer_update(host, stmt, op):
+    """Keep a private accumulator in its own slot across the RHS.
+
+    Only two immediate integers can replace a local without a release,
+    allocation or write barrier. The slow arm receives the original objects
+    and owns the result before any user code can run in a finalizer.
+    """
+    if (op not in ("+", "-") or not isinstance(stmt.target.ty, (DynType, IntType))
+            or not isinstance(stmt.value.ty, (DynType, IntType, BoolType))
+            or stmt.target.ident in host._borrowed_gc_rooted_local_names
+            or not name_keeps_operand(host, stmt.target, (stmt.value,))):
+        return False
+    slot = host._frame_root_slot_for_operand(stmt.target)
+    flag = host._owned_local_flag_for(stmt.target.ident, slot)
+    if flag is None or host._slot_call_root_is_registered(slot):
+        return False
+
+    # check_local_bound ran before entering this lowering. A closure cell,
+    # global, generator or assignment into the same name never reaches it.
+    rhs = host._emit_slot_call_read_operand(stmt.value, "augassign.value")
+    builder = host.builder
+    left = builder.load(slot, name=host._fresh("accumulator.current"))
+    right = builder.load(rhs, name=host._fresh("accumulator.value"))
+    # bool is an int for + and -, but a custom __iadd__ must see the actual
+    # singleton. Normalize only the speculative arithmetic operand.
+    true = builder.load(declare_runtime_global(host.module, "py_True"))
+    false = builder.load(declare_runtime_global(host.module, "py_False"))
+    immediate = builder.select(builder.icmp_unsigned("==", right, true),
+                               host._emit_int_literal_object(1), right)
+    immediate = builder.select(builder.icmp_unsigned("==", right, false),
+                               host._emit_int_literal_object(0), immediate)
+    slow = host._append_unlikely_block("accumulator.generic")
+    done = host.current_function.append_basic_block(host._fresh("accumulator.done"))
+    value = host._emit_tagged_int_fast_path(op, left, immediate, slow)
+    builder.store(value, slot)
+    builder.store(ir.Constant(_I1, 1), flag)
+    builder.branch(done)
+
+    builder.position_at_end(slow)
+    previous = host._current_try_err_block()
+    target = previous if previous is not None else host._ensure_fn_err_exit()
+    saved_cpy = host._cpy_operand_cleanup_block
+    result = host._new_slot_call_root("accumulator.replacement")
+    try:
+        host._try_err_block = host._slot_call_cleanup_block((rhs, result), target)
+        host._cpy_operand_cleanup_block = host._try_err_block
+        host._slot_call_runtime_call(
+            "py_obj_inplace_op", (slot, rhs), result_slot=result,
+            suffix_args=(ir.Constant(_I64, _INPLACE_OP_CODES[op]),), span=stmt.span,
+        )
+        host._store_unpack_root_target(stmt.target, result, DynType(name="dyn"))
+        host._release_slot_call_roots((result,))
+    finally:
+        host._try_err_block = previous
+        host._cpy_operand_cleanup_block = saved_cpy
+    builder.branch(done)
+    builder.position_at_end(done)
+    host._release_slot_call_roots((rhs,))
+    return True
+
+
 def _emit_rooted_name_augassign(host, stmt, op, declared):
     """Own both operands and replace the binding through the root protocol."""
     code = _INPLACE_OP_CODES.get(op)
@@ -212,6 +274,8 @@ def _emit_rooted_name_augassign(host, stmt, op, declared):
     if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
             and not isinstance(stmt.value.ty, (FloatType, ComplexType))):
         host._guard_integer_power_operand_provenance(stmt.target, stmt.value)
+    if names is None and _emit_private_integer_update(host, stmt, op):
+        return
     if code is None:
         result = host._emit_slot_call_operand(combined, "augassign.result")
         roots = [result]
