@@ -114,3 +114,23 @@ def test_overflow_builtins_compare_the_exact_result(tmp_path):
 def test_overflow_predicates_only_ask(tmp_path):
     result = _run(tmp_path, PREDICATE)
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+
+def test_mixed_width_mul_overflow_predicate_matches_unbounded_integer_oracle(tmp_path):
+    # GCC torture pr123864 is self-checking. Older GCC versions return false
+    # even when this exact signed result overflows. Keep its original program
+    # in the self-checking manifest bucket and independently check the values
+    # using unbounded integers, not the potentially broken host compiler.
+    values = [0, 2**31, 2**31 + 1, -2**31, -2**31 - 1]
+    source = r"""
+#include <stdio.h>
+static int probe(long long x) { return __builtin_mul_overflow_p(x, ~0U, x); }
+int main(void) {
+    long long values[] = {0, 2147483648LL, 2147483649LL, -2147483648LL, -2147483649LL};
+    for (int i = 0; i < 5; ++i) printf("%d\n", probe(values[i]));
+    return 0;
+}
+"""
+    expected = "".join(str(int(not -(2**63) <= x * (2**32 - 1) < 2**63)) + "\n" for x in values)
+    result = _run(tmp_path, source)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")
