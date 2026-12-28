@@ -430,7 +430,8 @@ def test_export_closure_bytes_follow_dependency_closure(tmp_path):
     assert scheduler.export_closure_bytes(str(legacy), ["a"]) is None
 
 
-def test_frontend_cost_model_reads_export_closure(tmp_path, monkeypatch):
+@pytest.mark.parametrize("siblings", [(), ("pkg", "pkg.tools")])
+def test_frontend_cost_model_reads_export_closure(tmp_path, siblings):
     exports = tmp_path / "native_exports.json"
     names = ["root", "leaf"]
     _write_indexed_exports(
@@ -444,19 +445,18 @@ def test_frontend_cost_model_reads_export_closure(tmp_path, monkeypatch):
         with ast.open("wb") as stream:
             stream.truncate(size)
         manifest = tmp_path / (str(index) + ".manifest")
-        manifest.write_text("\n".join(
-            ["pcc.frontends.python.codegen_worker.v4", "result", "out", str(exports),
-             "codegen", str(tmp_path), "root", "off", "on", "0", "0", str(len(names))]
-            + [str(i) + "\t" + name + "\tsrc.py" for i, name in enumerate(names)]
-            + ["1", str(index)]
-        ) + "\n")
+        worker_policy.write_worker_manifest(
+            str(manifest), "result", "out", str(exports), str(tmp_path),
+            ["root.py", "leaf.py"], names, [index], entry_module="root",
+            sibling_inits=siblings, ir_scaffold_mode="on", verbose=False,
+        )
         manifests.append(str(manifest))
     floors, _order = scheduler._frontend_floors_and_order(["a", "b"], manifests)
     expected = [
         scheduler.indexed_frontend_floor_bytes(sizes[0], closure_bytes=5000000),
         scheduler.indexed_frontend_floor_bytes(sizes[1], closure_bytes=2000000),
     ]
-    assert sorted(floors) == sorted(expected)
+    assert floors == expected
 
 
 def test_auto_describes_each_assigned_ast_for_measured_pool(tmp_path, monkeypatch):

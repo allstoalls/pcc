@@ -153,9 +153,11 @@ def pco_groups(sidecar_sizes, tree_budget, cpu_budget):
 def _manifest_module_name(lines, index):
     """Module name at ``index`` in a v4 worker manifest's module table, or ""."""
     try:
-        sibling_count = int(lines[10])
-        table = 12 + sibling_count
-        if int(lines[table - 1]) <= index:
+        # In v4 the module table follows the verbose flag, with the
+        # sibling count first. Do not parse the first sibling as a count.
+        sibling_count = int(lines[9])
+        table = 11 + sibling_count
+        if sibling_count < 0 or index < 0 or int(lines[table - 1]) <= index:
             return ""
         parts = lines[table + index].split("\t", 2)
     except (IndexError, ValueError):
