@@ -2,11 +2,13 @@
 base's methods see, when those come from this module or another one."""
 from __future__ import annotations
 
+import re
 import subprocess
+import sys
 
 import pytest
 
-from tests.python.test_unproven_receiver_field_access import _run_both
+from tests.python.test_unproven_receiver_field_access import _ir, _run_both
 
 
 _HOOKS_LIB = '''
@@ -717,21 +719,109 @@ def test_class_creation_matches_cpython(tmp_path, threaded_pcc_runtime_archive, 
     _run_both(tmp_path, _write(tmp_path, main, lib), threaded_pcc_runtime_archive)
 
 
-@pytest.mark.integration
-def test_a_skipped_metaclass_new_is_an_error(tmp_path, threaded_pcc_runtime_archive):
-    """The class statement cannot call ``__new__`` of a metaclass that a base
-    of another module gives it, and says so instead of ignoring it."""
-    from pcc.frontends.python.pipeline import compile_python_multi
+def _inherited_modules(tmp_path):
+    """3.3.3.2-6: select the inherited metaclass before executing the body."""
+    names = _write(tmp_path, '''
+import lib
+from lib import Base
+from bridge import Middle as Alias
 
-    names = _write(tmp_path, "from lib import Base\n\n\nclass Kid(Base):\n    pass\n", '''
+seed = "module"
+class Kid(Base):
+    pass
+class Qualified(lib.Base):
+    seen = seed
+class Again(Qualified):
+    seen = seed
+class Leaf(Alias):
+    seen = seed
+
+for cls in (Kid, Qualified, Again, Leaf):
+    print(cls.stamp, cls.seen, type(cls) is lib.Meta)
+''', '''
+from hooks import Meta
+class Base(metaclass=Meta):
+    seen = seed
+''')
+    (tmp_path / "hooks.py").write_text('''
+class Meta(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        print("prepare", name)
+        return {"seed": name + "!"}
+    def __new__(mcls, name, bases, ns):
+        print("new", name, ns.get("seen", "-"))
+        ns["stamp"] = name
+        return super().__new__(mcls, name, bases, ns)
+    def __init__(cls, name, bases, ns):
+        print("init", name, cls.stamp)
+        super().__init__(name, bases, ns)
+''', encoding="utf-8")
+    (tmp_path / "bridge.py").write_text("import lib\nclass Middle(lib.Base):\n    seen = seed\n", encoding="utf-8")
+    return [*names, "bridge", "hooks"]
+
+
+def test_inherited_metaclass_selects_the_namespace_route(tmp_path):
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+    from tests.owned_ir_validation import verify_ir_bundle
+
+    names = _inherited_modules(tmp_path)
+    reference = subprocess.run([sys.executable, str(tmp_path / "main.py")], capture_output=True, text=True, timeout=15)
+    assert (reference.returncode, reference.stderr) == (0, "")
+    assert reference.stdout.splitlines()[-4:] == [
+        "Kid Base! True", "Qualified Qualified! True", "Again Again! True", "Leaf Leaf! True"]
+    text = _ir(tmp_path, names)
+    verify_ir_bundle(text, target=host_target_triple())
+    for name, count in (("lib", 1), ("bridge", 1), ("main", 4)):
+        unit = text.split("; ---- module: " + name + " ----")[1].split("; ---- module:")[0]
+        calls = re.findall(r"call [^\n]*@py_(metaclass_for_bases|metaclass_prepare|obj_subscript|metaclass_call)\(", unit)
+        expected = ["metaclass_for_bases", "metaclass_prepare", "obj_subscript", "metaclass_call"] * count
+        if name == "main":
+            expected.pop(2)  # Kid's body is just pass. Only the others read seed.
+        assert calls == expected
+        assert not re.search(r"call [^\n]*@py_class_new\(", unit)
+        assert not re.search(r"call [^\n]*@py_class_metaclass_init\(", unit)
+
+
+@pytest.mark.integration
+def test_inherited_metaclass_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
+    _run_both(tmp_path, _inherited_modules(tmp_path), threaded_pcc_runtime_archive)
+
+
+def _replaced_base_modules(tmp_path):
+    """A decorator can replace an unrelated class by one with a metaclass.
+    Keep the runtime diagnostic when this was not known before the body."""
+    return _write(tmp_path, "from lib import Base\n\n\nclass Kid(Base):\n    pass\n", '''
 class Meta(type):
     def __new__(m, name, bases, ns):
         return type.__new__(m, name, bases, dict(ns, made=1))
 
 
-class Base(metaclass=Meta):
+class Replacement(metaclass=Meta):
     pass
+
+
+def replace(cls):
+    return Replacement
+
+
+@replace
+class Base:
+    body = "__module__" in locals()
 ''')
+
+
+def test_a_dynamic_layout_alone_keeps_the_unseen_metaclass_check(tmp_path):
+    text = _ir(tmp_path, _replaced_base_modules(tmp_path))
+    unit = text.split("; ---- module: main ----")[1].split("; ---- module:")[0]
+    assert re.search(r"call [^\n]*@py_class_metaclass_init\([^\n]*i64 1\)", unit)
+
+
+@pytest.mark.integration
+def test_a_skipped_metaclass_new_is_an_error(tmp_path, threaded_pcc_runtime_archive):
+    from pcc.frontends.python.pipeline import compile_python_multi
+
+    names = _replaced_base_modules(tmp_path)
     native = tmp_path / "native"
     compile_python_multi([str(tmp_path / (name + ".py")) for name in names], str(native),
                          entry_module="main", module_names=names, backend="self",

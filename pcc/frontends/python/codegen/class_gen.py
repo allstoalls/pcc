@@ -2294,7 +2294,7 @@ class ClassInfo:
         # attributes in the instance dictionary.
         self.runtime_bases: tuple = ()
         # Whether only the running program knows the class's metaclass, which
-        # a base that is a run-time value has.
+        # a run-time base value or another module's class can supply.
         self.run_time_metaclass = False
         self.dynamic_layout = False
         # ``__slots__`` of a dynamic-layout class, laid out when its class
@@ -3449,7 +3449,8 @@ class ClassLowering:
         info.metaclass_name = metaclass_name
         info.calls_metaclass = calls_metaclass
         info.run_time_metaclass = run_time_metaclass
-        info.ordinary_metaclass = metaclass_is_ordinary(self, cd, metaclass_name, info.runtime_bases)
+        info.ordinary_metaclass = not run_time_metaclass and metaclass_is_ordinary(
+            self, cd, metaclass_name, info.runtime_bases)
         if calls_metaclass:
             info.namespace_names = bound_namespace_names(cd.body)
         info.dataclass_frozen = bool(dataclass_options.get("frozen", False))
@@ -5157,6 +5158,7 @@ class ClassLowering:
         has_valueclass_export = False
         extern_valueclass = False
         extern_runtime_layout = False
+        extern_inherited_metaclass = False
         extern_attribute_names = ()
         native_table = getattr(self.parent, "_native_module_exports", None)
         if isinstance(native_table, dict):
@@ -5168,6 +5170,7 @@ class ClassLowering:
                     and class_export.get("kind") == "class"
                 ):
                     extern_runtime_layout = bool(class_export.get("runtime_layout", False))
+                    extern_inherited_metaclass = bool(class_export.get("inherited_metaclass", False))
                     extern_attribute_names = class_export.get(CLASS_ATTRIBUTE_NAMES, ())
                     if (class_export.get("owning_module", owning_module) == owning_module
                             and class_export.get("class_name", class_name) == class_name
@@ -5284,6 +5287,7 @@ class ClassLowering:
         info.valueclass = extern_valueclass
         # Built from run-time base values: no compile-time MRO or layout.
         info.dynamic_layout = extern_runtime_layout
+        info.run_time_metaclass = extern_inherited_metaclass or extern_runtime_layout
         info.attribute_names = frozenset(extern_attribute_names)
         info.field_names = list(effective_field_names)
         if not isinstance(field_types, tuple):

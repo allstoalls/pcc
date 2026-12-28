@@ -273,7 +273,7 @@ def _namespace_names(lowering, info, statements) -> tuple:
     for name in info.namespace_names:
         names.append(name)
     if not info.ordinary_metaclass and (
-            info.metaclass_name is None
+            info.run_time_metaclass or info.metaclass_name is None
             or _metaclass_has_hook(lowering, info.metaclass_name, ("__prepare__",))):
         for name in class_scope_reads(statements):
             if (name not in names and name not in SENTINEL_NAMES and not name.startswith("__pcc_")

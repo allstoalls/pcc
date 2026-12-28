@@ -396,6 +396,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 runtime_layout = True
             if base_info.get("asks_metaclass", False):
                 asks_metaclass = True
+            if base_info.get("inherited_metaclass", False):
+                info["inherited_metaclass"] = True
             if base_info.get("protocol_metaclass", False):
                 protocol_metaclass = True
             append_fields(base_info)

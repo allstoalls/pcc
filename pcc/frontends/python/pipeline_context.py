@@ -1246,13 +1246,18 @@ def build_closed_world_context(
             dynamic_field_layout = body_binds_new
             # isinstance() with this class may have to ask its metaclass.
             asks_metaclass = False
+            # A consumer cannot see the metaclass expression or its hooks.
+            # Record when its subclasses must select a metaclass before
+            # running their bodies. ABC and Protocol checks alone do not.
+            inherited_metaclass = False
             for key, value in _py_ast_field_value(stmt, "keywords", ()):
-                if key == "metaclass":
+                if key in ("metaclass", "**"):
                     asks_metaclass = True
                     # ABCMeta itself changes neither the instance layout nor
                     # what calling the class returns.
-                    if abc_class_role(value, import_origins, rebound_names) != "ABCMeta":
+                    if key == "**" or abc_class_role(value, import_origins, rebound_names) != "ABCMeta":
                         dynamic_field_layout = True
+                        inherited_metaclass = True
                 elif key not in ("total", "closed", "extra_items"):
                     dynamic_field_layout = True
             if body_observes_namespace(stmt):
@@ -1302,6 +1307,8 @@ def build_closed_world_context(
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
             }
+            if inherited_metaclass:
+                exports[stmt_name]["inherited_metaclass"] = True
             if subscripted_bases:
                 exports[stmt_name]["subscripted_bases"] = tuple(subscripted_bases)
             attribute_names = class_attribute_names(stmt_name, stmt_body)
