@@ -81,7 +81,6 @@ def test_coroutine_pointer_results_guard_silent_null_before_cleanup():
         "coroutine construction could not allocate arguments tuple",
         "coroutine entry returned NULL without setting an exception",
         "py_await received NULL awaitable",
-        "__await__ could not allocate its argument tuple",
         "__await__ returned NULL without setting an exception",
     )
     for source in (py_source,):
@@ -89,13 +88,13 @@ def test_coroutine_pointer_results_guard_silent_null_before_cleanup():
         for message in messages:
             assert message in source
 
-    for source, call, guard, cleanup in ((
-            py_source,
-            "iterator = py_obj_call(method, args, global_load_ptr(\"py_None\"))",
-            "_coroutine_require_result(",
-            "py_decref(args)",
-        ),):
-        call_pos = source.index(call)
-        guard_pos = source.index(guard, call_pos)
-        cleanup_pos = source.index(cleanup, call_pos)
-        assert call_pos < guard_pos < cleanup_pos
+    # Both callers use the same guarded, type-based slot. The named
+    # dispatcher now owns the argument lifetime. No bound method or tuple
+    # should have to be released before a silent NULL is diagnosed here.
+    run = py_source.split("def py_await(awaitable):", 1)[1].split("def _bad_await_result(", 1)[0]
+    assert run.index("iterator = py_await_iterator(awaitable)") < run.index("py_decref(iterator)")
+    adapter = py_source.split("def py_await_iterator(awaitable):", 1)[1].split("def _awaits_as_coroutine", 1)[0]
+    call = adapter.index("iterator = py_user_special_dispatch(")
+    guard = adapter.index("_coroutine_require_result(", call)
+    assert call < guard < adapter.index("py_decref(iterator)")
+    assert "py_tuple_new(" not in adapter and "py_obj_getattr(" not in adapter

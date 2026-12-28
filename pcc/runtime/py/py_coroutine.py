@@ -23,7 +23,9 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GEN_INLINE_FRAME,
     PY_TYPE_COROUTINE,
     PY_TYPE_EXC,
+    PY_TYPE_FILE,
     PY_TYPE_GEN,
+    PY_TYPE_ITER,
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
@@ -61,7 +63,12 @@ py_class_new_builtin = extern(
 )
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch",
+    (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
+)
+py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
+pcc_capi_cext_object_is_iterator = extern("pcc_capi_cext_object_is_iterator", (c_ptr,), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -921,38 +928,14 @@ def py_await(awaitable):
             cstr("py_await"),
             cstr("py_await received NULL awaitable"),
         )
-    if is_tagged_int(awaitable) == 0:
-        tag: int = _type_of(awaitable)
-        if tag == PY_TYPE_COROUTINE:  # PY_TYPE_COROUTINE
-            return py_coroutine_run(awaitable)
-        if tag == PY_TYPE_GEN:  # PY_TYPE_GEN
-            return _await_iterator(awaitable)
-    method = py_obj_getattr(awaitable, cstr("__await__"))
-    if not ptr_is_null(method):
-        args = py_tuple_new(0)
-        if ptr_is_null(args):
-            _coroutine_require_result(
-                null(),
-                cstr("py_tuple_new"),
-                cstr("__await__ could not allocate its argument tuple"),
-            )
-            py_decref(method)
-            return null()
-        iterator = py_obj_call(method, args, global_load_ptr("py_None"))
-        _coroutine_require_result(
-            iterator,
-            cstr("__await__"),
-            cstr("__await__ returned NULL without setting an exception"),
-        )
-        py_decref(args)
-        py_decref(method)
-        if ptr_is_null(iterator):
-            return null()
-        result = _await_iterator(iterator)
-        py_decref(iterator)
-        return result
-    py_obj_raise_not_awaitable(awaitable)
-    return null()
+    if is_tagged_int(awaitable) == 0 and _type_of(awaitable) == PY_TYPE_COROUTINE:
+        return py_coroutine_run(awaitable)
+    iterator = py_await_iterator(awaitable)
+    if ptr_is_null(iterator):
+        return null()
+    result = _await_iterator(iterator)
+    py_decref(iterator)
+    return result
 
 
 def _bad_await_result(awaitable, iterator, coroutine: int) -> None:
@@ -987,42 +970,39 @@ def py_await_iterator(awaitable):
         if tag == PY_TYPE_COROUTINE or tag == PY_TYPE_GEN and _awaits_as_coroutine(awaitable) != 0:
             py_incref(awaitable)
             return awaitable
-    method = null()
-    if is_tagged_int(awaitable) == 0:
-        method = py_obj_getattr(awaitable, cstr("__await__"))
-    if ptr_is_null(method):
-        py_clear_exception()
-        py_obj_raise_not_awaitable(awaitable)
-        return null()
-    args = py_tuple_new(0)
-    if ptr_is_null(args):
-        py_decref(method)
-        return null()
-    iterator = py_obj_call(method, args, global_load_ptr("py_None"))
-    py_decref(args)
-    py_decref(method)
+    # Special method lookup ignores instance attributes. Dispatch owns
+    # descriptor binding, arguments and the NEW iterator across callbacks.
+    handled = stack_alloc(8)
+    store_i64(handled, 0, 0)
+    iterator = py_user_special_dispatch(
+        awaitable, cstr("__await__"), null(), null(), 0, 0, null(), handled,
+    )
     if ptr_is_null(iterator):
-        return null()
-    # __await__ returns an iterator, not another coroutine or arbitrary value.
-    fits: int = 0
+        if load_i64(handled, 0) == 0:
+            py_obj_raise_not_awaitable(awaitable)
+            return null()
+        return _coroutine_require_result(
+            iterator, cstr("__await__"), cstr("__await__ returned NULL without setting an exception"),
+        )
+    # PyIter_Check asks for a next slot. Calling iter() here could execute
+    # arbitrary code, or reject a valid iterator without an __iter__ method.
     coroutine: int = 0
     if is_tagged_int(iterator) == 0:
-        if _type_of(iterator) == PY_TYPE_COROUTINE:
-            coroutine = 1
-        elif _type_of(iterator) == PY_TYPE_GEN:
+        kind: int = _type_of(iterator)
+        if kind == PY_TYPE_GEN:
             coroutine = _awaits_as_coroutine(iterator)
-    if coroutine == 0:
-        checked = py_obj_iter(iterator)
-        if ptr_is_null(checked):
-            py_clear_exception()
-        else:
-            fits = ptr_eq(checked, iterator)
-            py_decref(checked)
-    if fits == 0:
-        _bad_await_result(awaitable, iterator, coroutine)
-        py_decref(iterator)
-        return null()
-    return iterator
+            if coroutine == 0:
+                return iterator
+        elif kind == PY_TYPE_COROUTINE:
+            coroutine = 1
+        elif kind == PY_TYPE_ITER or kind == PY_TYPE_FILE:
+            return iterator
+        elif (py_obj_special_present(iterator, cstr("__next__")) != 0
+                or pcc_capi_cext_object_is_iterator(iterator) != 0):
+            return iterator
+    _bad_await_result(awaitable, iterator, coroutine)
+    py_decref(iterator)
+    return null()
 
 
 def _awaits_as_coroutine(generator) -> int:
