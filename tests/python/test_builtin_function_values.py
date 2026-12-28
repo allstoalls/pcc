@@ -226,10 +226,93 @@ def main():
 main()
 '''
 
+SUM_ALIASES = r'''
+import builtins
+from builtins import sum as imported_sum
+
+events = []
+
+class Items:
+    def __iter__(self):
+        events.append("iter")
+        return iter((3, 4))
+
+class Broken:
+    def __iter__(self):
+        events.append("broken")
+        raise ValueError("iteration failed")
+
+def shadow(sum):
+    fn = sum
+    return fn((3, 4))
+
+def select(flag):
+    fn = len
+    if flag:
+        fn = sum
+    return fn
+
+def exercise(fn):
+    assert fn is imported_sum and fn is builtins.sum
+    assert select(False) is len and shadow(len) == 2
+    items = Items()
+    assert fn(items) == fn(items, 0) == fn(items, start=0) == 7
+    assert fn(items, 5) == fn(items, start=5) == 12
+    assert events == ["iter"] * 5
+    marker = object()
+    assert fn((), start=marker) is marker
+    assert fn((), None) is None
+    for args, kwargs in (
+        ((), {}), ((), {"start": 4}), ((), {"iterable": items}),
+        ((items, 0, 1), {}), ((items, 0), {"start": 1}),
+        ((items,), {"iterable": items}), ((items,), {"unknown": 1}),
+    ):
+        events.clear()
+        try:
+            fn(*args, **kwargs)
+        except TypeError as error:
+            print(str(error))
+        else:
+            raise AssertionError("invalid call succeeded")
+        assert not events
+    try:
+        fn(Broken(), start=0)
+    except ValueError as error:
+        assert str(error) == "iteration failed"
+    assert events == ["broken"]
+
+exercise(select(True))
+'''
+
+
+def test_sum_alias_binds_the_signature_before_iteration(capsys):
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from tests.python.test_shared_call_binding import _emit, _function
+
+    exec(SUM_ALIASES, {})
+    assert len(capsys.readouterr().out.splitlines()) == 7
+    source = ("def probe(row, flag):\n"
+              "    fn = len\n"
+              "    if flag:\n"
+              "        fn = sum\n"
+              "    return fn(row)\n")
+    module = parse_and_lift(source, "binding.py", "binding")
+    wrapper, = [fn for fn in module.body if getattr(fn, "name", "") == "__pcc_builtin_value_sum"]
+    formals = [arg for arg in wrapper.args if arg.name]  # Exclude the '/' marker.
+    assert [(a.name, a.kind) for a in formals] == [("iterable", "pos_only"), ("start", "pos")]
+    assert formals[1].default.value == 0
+    text = _emit(source)
+    body = _function(text, "user_binding___pcc_builtin_value_sum")
+    assert "@py_builtin_sum(" in body
+    assert "__pcc_builtin_clinic" not in text
+    assert "@py_obj_call_vector_borrowed_roots(" in _function(text)
+
+
 PROGRAMS = [
     pytest.param(VALUES, id="values"),
     pytest.param(OBJECTS, id="objects"),
     pytest.param(DYNAMIC, id="dynamic-namespace"),
+    pytest.param(SUM_ALIASES, id="sum-aliases"),
 ]
 
 

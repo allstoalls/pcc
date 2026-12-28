@@ -283,14 +283,11 @@ _SOURCES = {
               "    if values[1] is None:\n"
               "        return round(values[0])\n"
               "    return round(values[0], values[1])\n"),
-    "sum": (("clinic",),
-            "def " + BUILTIN_VALUE_PREFIX + "sum(*args, **kwargs):\n"
-            "    if len(args) == 0:\n"
-            "        raise TypeError(\"sum() takes at least 1 positional argument (0 given)\")\n"
-            "    values = __pcc_builtin_clinic(\"sum\", args, kwargs, (\"iterable\", \"start\"), 1, 1)\n"
-            "    if len(args) < 2 and \"start\" not in kwargs:\n"
-            "        return sum(values[0])\n"
-            "    return sum(values[0], values[1])\n"),
+    # The builtin binder supplies the same integer zero as sum(iterable)
+    # and diagnoses invalid calls before touching the iterable.
+    "sum": ((),
+            "def " + BUILTIN_VALUE_PREFIX + "sum(iterable, /, start=0):\n"
+            "    return sum(iterable, start)\n"),
     "aiter": (("exactly_one",),
               "def " + BUILTIN_VALUE_PREFIX + "aiter(*args, **kwargs):\n"
               "    __pcc_builtin_exactly_one(\"aiter\", args, kwargs)\n"
