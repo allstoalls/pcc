@@ -1198,15 +1198,17 @@ def _packaged_wheel(root, *, version="1.0", content=b"number = 42\n", valid=True
     return wheel
 
 
-def test_library_build_uses_only_the_frozen_wheel_and_its_portable_members(tmp_path, monkeypatch):
+def test_library_build_uses_only_the_frozen_wheel_and_its_portable_members(tmp_path, monkeypatch, capsys):
     import hashlib
+    import zlib
     from scripts import build_library_objects as builder
 
     module = _load_hatch_build(monkeypatch)
     hook = _new_build_hook(module, tmp_path)
     original = tmp_path / "inputs"
     original.mkdir()
-    wheel = _packaged_wheel(original)
+    example = b"Example\n>>> show('/home/example/site-packages/module')\n"
+    wheel = _packaged_wheel(original, content=b'"""' + example + b'"""\nnumber = 42\n')
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
     monkeypatch.setenv("PCC_BUILD_WHEELHOUSE", str(original))
     monkeypatch.delenv("PCC_BUILD_LIBRARY_OBJECTS")
@@ -1232,7 +1234,7 @@ def test_library_build_uses_only_the_frozen_wheel_and_its_portable_members(tmp_p
     environment = {"VIRTUAL_ENV": "outer", "HOME": "outer", "PCC_PACKAGE_SITE": "outer"}
     programs, places = builder.prepare_wheelhouse(folder, work, environment)
     place = f"<wheel>/{digest}/site_demo/__init__.py"
-    assert programs == ["site_demo"] and places == {place}
+    assert programs == ["site_demo"] and set(places) == {place}
     assert "VIRTUAL_ENV" not in environment and environment["HOME"] == str(work / "home")
     site = Path(environment["PCC_PACKAGE_SITE"])
     assert site.parent == work
@@ -1244,18 +1246,22 @@ def test_library_build_uses_only_the_frozen_wheel_and_its_portable_members(tmp_p
     cache = tmp_path / "objects"
     key = cache / "ab" / "abc"
     key.mkdir(parents=True)
-    (key / "module.pcm").write_text("object\t" + place + "\n\nobject")
-    (key / "exports.pcx").write_text(json.dumps(["exports", place]) + "\n{}")
+    (key / "module.pcm").write_bytes(b"object\t" + place.encode() + b"\n\n" + example)
+    (key / "exports.pcx").write_text(json.dumps(["exports", place]) + "\n" + json.dumps(example.decode()))
     (key / "other.pcm").write_text("object\t" + place.replace(digest, "a" * 64) + "\n")
     (key / "absent.pcx").write_text(json.dumps(["exports", place.replace("__init__", "other")]))
     assert not builder.kept_library_files(cache)
-    assert [row[1] for row in builder.kept_library_files(cache, places)] == ["exports.pcx", "module.pcm"]
+    kept = builder.kept_library_files(cache, places)
+    assert [row[1] for row in kept] == ["exports.pcx", "module.pcm"]
+    for _, name, packed in kept:
+        assert zlib.decompress(packed) == (key / name).read_bytes()
     for name, leak in (("module.pcm", b"/old/site-packages/site_demo/"), ("exports.pcx", b"/home/old/")):
         path = key / name
         clean = path.read_bytes()
         path.write_bytes(clean + leak)
-        with pytest.raises(ValueError, match="nonportable wheel record"):
-            builder.kept_library_files(cache, places)
+        remaining = builder.kept_library_files(cache, places)
+        assert {row[1] for row in remaining} == {"exports.pcx", "module.pcm"} - {name}
+        assert f"omitting nonportable record: {place} ({name})" in capsys.readouterr().err
         path.write_bytes(clean)
 
 

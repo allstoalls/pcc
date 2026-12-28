@@ -173,7 +173,7 @@ def _wheel_programs(members: set[Path]) -> list[str]:
                   if not any(parts[:i] in names for i in range(1, len(parts))))
 
 
-def prepare_wheelhouse(directory: Path, work: Path, environment: dict) -> tuple[list[str], set[str]]:
+def prepare_wheelhouse(directory: Path, work: Path, environment: dict) -> tuple[list[str], dict[str, Path]]:
     """Give the compiler only the wheels installed into this build's site."""
     from pcc.driver.cli_bootstrap import _native_install_manifest_json
     from pcc.package.environment import current_platform_tag
@@ -197,7 +197,7 @@ def prepare_wheelhouse(directory: Path, work: Path, environment: dict) -> tuple[
     frozen.mkdir()
     projects = set()
     members = set()
-    places = set()
+    places = {}
     for source in wheels:
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"expected a regular wheel file: {source}")
@@ -219,15 +219,48 @@ def prepare_wheelhouse(directory: Path, work: Path, environment: dict) -> tuple[
                 raise ValueError(f"conflicting wheel member: {member}")
             members.add(member)
             if member.suffix == ".py":
-                places.add(f"<wheel>/{digest}/{member.as_posix()}")
+                places[f"<wheel>/{digest}/{member.as_posix()}"] = site / member
     return _wheel_programs(members), places
 
 
-def kept_library_files(cache: Path, wheel_places=(), private_roots=()) -> list[tuple[str, str, bytes]]:
+_LOCAL_PATHS = (b"/site-packages/", b"\\site-packages\\", b"/Users/", b"/home/", b"\\Users\\",
+                b"/root/", b"/private/var/folders/", b"/.pcc/environments/")
+
+
+def _portable_record(data: bytes, source: Path | None, private: list[bytes]) -> bool:
+    """Actual build roots are forbidden, even in documentation."""
+    if any(prefix in data for prefix in private):
+        return False
+    if not any(prefix in data for prefix in _LOCAL_PATHS):
+        return True
+    if source is None:
+        return False
+    # A package may document a sample installation. Discount only complete
+    # example docstrings from this wheel's source, never a path by itself.
+    # Objects keep the literal, and exported trees may keep the cleaned JSON.
+    import ast
+    try:
+        tree = ast.parse(source.read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        literal = ast.get_docstring(node, clean=False)
+        if not literal or ">>> " not in literal or "\n" not in literal:
+            continue
+        for text in (literal, ast.get_docstring(node)):
+            data = data.replace(text.encode("utf-8"), b"")
+            data = data.replace(json.dumps(text)[1:-1].encode("ascii"), b"")
+    return not any(prefix in data for prefix in _LOCAL_PATHS)
+
+
+def kept_library_files(cache: Path, wheel_places=None, private_roots=()) -> list[tuple[str, str, bytes]]:
     """Keep stdlib modules and portable sources of this build's verified wheels."""
     from pcc.frontends.python import library_objects
 
-    blocked = [b"/site-packages/", b"\\site-packages\\", b"/Users/", b"/home/", b"\\Users\\"]
+    sources = wheel_places or {}
+    blocked = []
     for root in private_roots:
         if root == root.parent:
             continue
@@ -241,13 +274,14 @@ def kept_library_files(cache: Path, wheel_places=(), private_roots=()) -> list[t
                 place = first.decode("utf-8", "surrogateescape").rstrip("\n").split("\t")[-1]
             else:
                 place = json.loads(first)[-1]
-            if not place.startswith("<pcc>/") and place not in wheel_places:
+            if not place.startswith("<pcc>/") and place not in sources:
                 return None
             data = first + stream.read()
         # Check the same bytes we pack. A portable header cannot authorize an
         # old install path in the recorded inputs, AST or native object.
-        if (wheel_places or private_roots) and any(prefix in data for prefix in blocked):
-            raise ValueError(f"nonportable wheel record: {path.name}")
+        if wheel_places is not None and not _portable_record(data, sources.get(place), blocked):
+            print(f"omitting nonportable record: {place} ({path.name})", file=sys.stderr)
+            return None
         return path.parent.name, path.name, library_objects.pack(data)
 
     paths = [path for path in sorted(cache.glob("??/*/*"))
@@ -287,10 +321,10 @@ def main() -> int:
         environment["PCC_PY_FRONTEND_JOBS"] = str(options.jobs)
     failures = 0
     try:
-        wheel_modules, places, private = [], set(), ()
+        wheel_modules, places, private = [], None, ()
         if options.wheelhouse is not None:
             wheel_modules, places = prepare_wheelhouse(options.wheelhouse, work, environment)
-            private = (work, Path.home(), options.wheelhouse.expanduser().resolve())
+            private = (work, ROOT, cache, Path.home(), options.wheelhouse.expanduser().resolve())
         programs = list(options.modules) or list(TOGETHER) + public_modules() + wheel_modules
         # The first programs bring most modules; the others mostly find them.
         rows = [compile_program(programs[0], work, 0, environment)]
