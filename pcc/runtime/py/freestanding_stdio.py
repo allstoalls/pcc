@@ -668,8 +668,17 @@ def fread(buffer, size: i64, count: i64, stream) -> i64:
         )
         return 0
     total = wrapping_mul_i64(size, count)
+    delivered: i64 = 0
+    if (flags & abi_constant("stdio.flag.pushback_present")) != 0:
+        store_i8(buffer, 0, (flags >> abi_constant("stdio.flag.pushback_shift")) & 255)
+        flags = flags & ~abi_constant("stdio.flag.pushback_mask")
+        store_i64(stream, abi_constant("stdio.file.flags_offset"), flags)
+        delivered = 1
+    if delivered == total:
+        return count
     received = read(
-        load_i64(stream, abi_constant("stdio.file.fd_offset")), buffer, total
+        load_i64(stream, abi_constant("stdio.file.fd_offset")),
+        ptr_add(buffer, delivered), total - delivered
     )
     if received < 0:
         # Darwin's -1 comes with errno set. Linux returns -errno, and its
@@ -681,7 +690,7 @@ def fread(buffer, size: i64, count: i64, stream) -> i64:
             abi_constant("stdio.file.flags_offset"),
             flags | abi_constant("stdio.flag.error"),
         )
-        return 0
+        return unsigned_div_i64(delivered, size)
     if received == 0:
         store_i64(
             stream,
@@ -700,7 +709,7 @@ def fread(buffer, size: i64, count: i64, stream) -> i64:
                 1,
             ),
         )
-    return unsigned_div_i64(received, size)
+    return unsigned_div_i64(delivered + received, size)
 
 
 @c_abi_export("fgetc")
@@ -709,6 +718,46 @@ def fgetc(stream) -> i64:
     if fread(byte, 1, 1, stream) != 1:
         return -1
     return load_i8(byte, 0) & 255
+
+
+@c_abi_typed_export("ungetc", "i32", ("i32", "ptr"))
+def ungetc(character: i64, stream) -> i64:
+    if character == -1 or ptr_is_null(stream) or load_i64(
+        stream, abi_constant("stdio.file.magic_offset")
+    ) != abi_constant("stdio.file.magic"):
+        return -1
+    flags = load_i64(stream, abi_constant("stdio.file.flags_offset"))
+    if (flags & abi_constant("stdio.flag.readable")) == 0 or (
+        flags & abi_constant("stdio.flag.pushback_present")
+    ) != 0:
+        return -1
+    byte: i64 = character & 255
+    flags = (flags & ~abi_constant("stdio.flag.eof")) | abi_constant("stdio.flag.pushback_present")
+    flags = flags | (byte << abi_constant("stdio.flag.pushback_shift"))
+    store_i64(stream, abi_constant("stdio.file.flags_offset"), flags)
+    return byte
+
+
+@c_abi_typed_export("feof", "i32", ("ptr",))
+def feof(stream) -> i64:
+    if ptr_is_null(stream) or load_i64(
+        stream, abi_constant("stdio.file.magic_offset")
+    ) != abi_constant("stdio.file.magic"):
+        return 0
+    if (load_i64(stream, abi_constant("stdio.file.flags_offset")) & abi_constant("stdio.flag.eof")) != 0:
+        return 1
+    return 0
+
+
+@c_abi_typed_export("clearerr", "void", ("ptr",))
+def clearerr(stream) -> None:
+    if ptr_is_null(stream) or load_i64(
+        stream, abi_constant("stdio.file.magic_offset")
+    ) != abi_constant("stdio.file.magic"):
+        return
+    flags = load_i64(stream, abi_constant("stdio.file.flags_offset"))
+    flags = flags & ~(abi_constant("stdio.flag.eof") | abi_constant("stdio.flag.error"))
+    store_i64(stream, abi_constant("stdio.file.flags_offset"), flags)
 
 
 @c_abi_typed_export("getc", "i32", ("ptr",))
@@ -760,6 +809,11 @@ def fseek(stream, offset: i64, whence: i64) -> i64:
             flags | abi_constant("stdio.flag.error"),
         )
         return -1
+    if whence == 1 and (flags & abi_constant("stdio.flag.pushback_present")) != 0:
+        if offset == -9223372036854775808:
+            pcc_errno_set(22)
+            return -1
+        offset = offset - 1
     append_seek_position: i64 = -1
     if (
         whence == 1
@@ -818,7 +872,7 @@ def fseek(stream, offset: i64, whence: i64) -> i64:
     store_i64(
         stream,
         abi_constant("stdio.file.flags_offset"),
-        flags & ~abi_constant("stdio.flag.eof"),
+        flags & ~(abi_constant("stdio.flag.eof") | abi_constant("stdio.flag.pushback_mask")),
     )
     store_i64(
         stream,
@@ -869,6 +923,8 @@ def ftell(stream) -> i64:
         return -1
     if buffered > 0:
         position = position + buffered
+    if position > 0 and (flags & abi_constant("stdio.flag.pushback_present")) != 0:
+        position = position - 1
     return position
 
 
@@ -1952,6 +2008,111 @@ def printf(format) -> i64:
     result = _format_core(null(), 0, _standard_output(), format, cursor)
     va_end(cursor)
     return result
+
+
+# Narrow C-locale stream token input. The shared pushback byte preserves
+# the first unmatched delimiter for the next stdio operation, including on
+# nonseekable descriptors. Numeric stream conversions remain separate.
+@c_abi_export("pcc_stdio_stream_scan_space")
+def _stream_scan_space(ch: i64) -> bool:
+    return ch == 32 or (ch >= 9 and ch <= 13)
+
+
+@c_abi_export("pcc_stdio_scan_tokens")
+def _stream_scan_tokens(stream, format, cursor) -> i64:
+    fmt: i64 = 0
+    assigned: i64 = 0
+    converted: i64 = 0
+    while True:
+        directive: i64 = load_i8(format, fmt) & 255
+        if directive == 0:
+            return assigned
+        if _stream_scan_space(directive):
+            ch: i64 = fgetc(stream)
+            while _stream_scan_space(ch):
+                ch = fgetc(stream)
+            if ch >= 0:
+                ungetc(ch, stream)
+            fmt = fmt + 1
+            continue
+        if directive != 37:
+            ch = fgetc(stream)
+            if ch < 0:
+                return -1 if converted == 0 else assigned
+            if ch != directive:
+                ungetc(ch, stream)
+                return assigned
+            fmt = fmt + 1
+            continue
+        fmt = fmt + 1
+        directive = load_i8(format, fmt) & 255
+        if directive == 37:
+            ch = fgetc(stream)
+            if ch < 0:
+                return -1 if converted == 0 else assigned
+            if ch != 37:
+                ungetc(ch, stream)
+                return assigned
+            fmt = fmt + 1
+            continue
+        suppress: i64 = 0
+        if directive == 42:
+            suppress = 1
+            fmt = fmt + 1
+            directive = load_i8(format, fmt) & 255
+        width: i64 = 0
+        while directive >= 48 and directive <= 57:
+            if width > 214748364:
+                return assigned
+            width = width * 10 + directive - 48
+            fmt = fmt + 1
+            directive = load_i8(format, fmt) & 255
+        if directive != 115 and directive != 99:
+            return assigned
+        if directive == 99 and width == 0:
+            width = 1
+        ch = fgetc(stream)
+        if directive == 115:
+            while _stream_scan_space(ch):
+                ch = fgetc(stream)
+        if ch < 0:
+            return -1 if converted == 0 else assigned
+        destination = null()
+        if suppress == 0:
+            destination = va_arg_ptr(cursor)
+        consumed: i64 = 0
+        while ch >= 0:
+            if directive == 115 and _stream_scan_space(ch):
+                ungetc(ch, stream)
+                break
+            if suppress == 0:
+                store_i8(destination, consumed, ch)
+            consumed = consumed + 1
+            if width != 0 and consumed == width:
+                break
+            ch = fgetc(stream)
+        if directive == 99 and consumed != width:
+            return -1 if converted == 0 else assigned
+        if suppress == 0:
+            if directive == 115:
+                store_i8(destination, consumed, 0)
+            assigned = assigned + 1
+        converted = 1
+        fmt = fmt + 1
+
+
+@c_abi_typed_export("fscanf", "i32", ("ptr", "ptr"))
+@c_abi_variadic_export("fscanf")
+def fscanf(stream, format) -> i64:
+    cursor = va_start()
+    result = _stream_scan_tokens(stream, format, cursor)
+    va_end(cursor)
+    return result
+
+
+@c_abi_typed_export("vfscanf", "i32", ("ptr", "ptr", "ptr"))
+def vfscanf(stream, format, ap) -> i64:
+    return _stream_scan_tokens(stream, format, va_cursor(ap))
 
 
 @c_abi_export("popen")

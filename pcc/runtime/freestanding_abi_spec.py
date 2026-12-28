@@ -124,6 +124,10 @@ ABI_SPEC: dict[str, int] = {
     "stdio.flag.standard": 16,
     "stdio.flag.append": 32,
     "stdio.flag.borrowed_descriptor": 64,
+    # One guaranteed ungetc byte in the existing flag word. No FILE layout change.
+    "stdio.flag.pushback_present": 128,
+    "stdio.flag.pushback_shift": 8,
+    "stdio.flag.pushback_mask": 65408,
     "stdio.flag.input_standard": 17,
     "stdio.flag.output_standard": 18,
 }
