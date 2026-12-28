@@ -58,16 +58,29 @@ def quoteattr(data, entities={}):
     the optional entities parameter.  The keys and values must all be
     strings; each key will be replaced with its corresponding value.
     """
-    entities = {**entities, '\n': '&#10;', '\r': '&#13;', '\t':'&#9;'}
+    # Snapshot before any replace callback. Updating an existing key leaves
+    # it at its original position, which can affect later replacements.
+    entities = {**entities}
+    trailing = True
+    for key in entities:
+        if type(key) is not str or key in ('\n', '\r', '\t'):
+            trailing = False
+            break
+    if not trailing:
+        entities['\n'] = '&#10;'
+        entities['\r'] = '&#13;'
+        entities['\t'] = '&#9;'
     data = escape(data, entities)
+    if trailing:
+        data = data.replace('\n', '&#10;')
+        data = data.replace('\r', '&#13;')
+        data = data.replace('\t', '&#9;')
     if '"' in data:
         if "'" in data:
-            data = '"%s"' % data.replace('"', "&quot;")
+            data = data.replace('"', "&quot;")
         else:
-            data = "'%s'" % data
-    else:
-        data = '"%s"' % data
-    return data
+            return "'%s'" % data
+    return '"%s"' % data
 
 
 def _gettextwriter(out, encoding):

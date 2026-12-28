@@ -19,6 +19,17 @@ print(entities["\n"])
 for value in ("", "<tag>", "&amp;gt;", "\r\n", 'a"b', "a'b", "\"'&", "π\t水"):
     for mapping in ({}, {"π": "pi", "p": "P"}, {"\r": "CR", "&": "!", ";": "."}):
         print([call(value, mapping) for call in (html_escape, unescape, quoteattr)], mapping)
+
+# An override keeps its original position. A new control character is
+# escaped only after all the caller's substitutions have run.
+print(quoteattr("x\t", {"\t": "ignored", "&#9;": "tab", "x": "\t"}))
+print(quoteattr("x", {"x": "\n\r\t", "&#10;": "before"}))
+replacements = {"a": "ok"}
+class Mutating:
+    def replace(self, old, new):
+        replacements.clear()
+        return "a\t".replace(old, new)
+print(quoteattr(Mutating(), replacements), replacements)
 """
 
 
