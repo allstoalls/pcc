@@ -840,6 +840,13 @@ class UnaryCallLoweringMixin:
             return self._emit_slot_call_object(expr, "str." + attr.name)
         if builtin_name == "tuple" and attr.name in _TUPLE_NAMESPACE_METHODS:
             return self._emit_slot_call_object(expr, "tuple." + attr.name)
+        if (builtin_name == "list" and attr.name == "__contains__"
+                and len(expr.args) == 2 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)
+                and self._native_builtin_value_for_name(builtin_name) == "builtins.list"):
+            # The unbound descriptor checks the receiver's list storage,
+            # including when a subclass overrides the membership operator.
+            return self._emit_owned_operand_runtime_call(expr, "py_list_contains_member", 2)
         if attr.name == "__new__":
             if (
                 builtin_name in (

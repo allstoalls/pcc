@@ -3649,6 +3649,18 @@ def _container_bool(value: int):
     return py_bool_from_bit(1 if value != 0 else 0)
 
 
+@c_abi_export("py_list_contains_member")
+def py_list_contains_member(receiver, item):
+    """Two positional arguments to list.__contains__, owned by the caller."""
+    storage = _container_member_storage(receiver, PY_TYPE_LIST, cstr("list"), cstr("__contains__"))
+    if ptr_is_null(storage) != 0:
+        return null()
+    found: int = py_obj_contains(storage, item)
+    if py_err_occurred() != 0:
+        return null()
+    return _container_bool(found)
+
+
 def _container_compare(storage, other, tag: int, op: int):
     """list/set rich comparison: NotImplemented for another kind of operand.
     A set and a frozenset compare as sets."""

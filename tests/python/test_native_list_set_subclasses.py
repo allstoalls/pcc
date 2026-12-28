@@ -63,6 +63,35 @@ contains = getattr(list, "__contains__")
 print(contains(exports, "implicit"), hasattr(list, "__contains__"))
 show("wrong receiver", lambda: contains((), "implicit"))
 show("missing item", lambda: contains([]))
+show("direct receiver", lambda: list.__contains__((), "implicit"))
+show("direct arity", lambda: list.__contains__([]))
+show("direct keyword", lambda: list.__contains__([], item=2))
+print("unpacked", list.__contains__([7], *(7,)))
+
+
+class Probe:
+    def __eq__(self, other):
+        events.append("compare")
+        if other == 99:
+            raise ValueError("comparison failed")
+        values.clear()
+        values.append(-1)
+        values.append(other)
+        return False
+
+
+def operand(name, value):
+    events.append(name)
+    return value
+
+
+events = []
+probe = Probe()
+values = [probe]
+print("identity", list.__contains__(values, probe) is True, events)
+show("compare error", lambda: list.__contains__(values, 99))
+print("mutated", list.__contains__(operand("list", values), operand("item", 41)) is True, events, values)
+print("absent", list.__contains__(values, 7) is False)
 getitem = getattr(list, "__getitem__")
 show("wrong getitem receiver", lambda: getitem((), 0))
 show("missing index", lambda: getitem([]))
@@ -139,6 +168,20 @@ def test_container_subclasses_lower_natively_and_mark_their_classes():
     text = _strict_ir(PROGRAM)
     assert "strict.nolib.stub" not in text
     assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 5
+
+
+def test_unbound_list_contains_direct_call_and_binding_controls():
+    from tests.python.test_shared_call_binding import _emit, _function
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
+    body = _function(_emit("def probe(row, item):\n    return list.__contains__(row, item)\n"))
+    _assert_immediate_publication(body, "py_list_contains_member")
+    assert "@py_obj_getattr(" not in body and "@py_obj_call_vector_borrowed_roots(" not in body
+    for operands in ("row", "row, item=item", "row, *item", "row, item, item"):
+        body = _function(_emit(f"def probe(row, item):\n    return list.__contains__({operands})\n"))
+        assert "@py_list_contains_member(" not in body, operands
+    shadowed = _function(_emit("def probe(list, row, item):\n    return list.__contains__(row, item)\n"))
+    assert "@py_list_contains_member(" not in shadowed
 
 
 def test_list_and_set_subclass_program_matches_cpython(tmp_path):

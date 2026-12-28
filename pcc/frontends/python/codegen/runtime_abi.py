@@ -644,6 +644,7 @@ def _runtime_signatures_part_15():
     "py_list_clear": (_VOID, [_PYOBJ], False),
     "py_obj_clear": (_VOID, [_PYOBJ], False),
     "py_list_contains": (_I64, [_PYOBJ, _PYOBJ], False),
+    "py_list_contains_member": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_list_index": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_list_index_range": (_I64, [_PYOBJ, _PYOBJ, _I64, _I64], False),
     "py_list_count": (_I64, [_PYOBJ, _PYOBJ], False),
