@@ -68,6 +68,9 @@ _SPECIAL_EQ = 0
 _SPECIAL_DEL = 16
 _SPECIAL_HASH = 17
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
+py_raise_named_error = extern("py_raise_named_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
@@ -103,6 +106,7 @@ py_gen_finalize = extern("py_gen_finalize", (c_ptr,), c_void)
 py_gen_finalize_pending = extern("py_gen_finalize_pending", (c_ptr,), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 strlen = extern("strlen", (c_ptr,), c_int64)
+strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_diagnostics_runtime_log_event_code = extern("pcc_diagnostics_runtime_log_event_code", (c_int32, c_int32, c_int64, c_int64, c_ptr), c_void)
 py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
@@ -633,20 +637,48 @@ def py_user_next_dispatch(o):
     return py_user_special_dispatch(o, cstr("__next__"), null(), null(), 0, 0, null(), null())
 
 
-@c_abi_export("py_obj_async_iter")
-def py_obj_async_iter(o):
-    """The asynchronous iterator ``async for`` steps over ``o`` (Language
-    Reference 8.9.2): ``type(o).__aiter__(o)``, NEW, or NULL with an
-    exception. Its class must have ``__anext__``."""
+def _call_async_method(receiver, method, prefix, suffix):
+    """Bind once on the type, distinguishing an absent method from an error."""
     handled = stack_alloc(8)
     store_i64(handled, 0, 0)
-    iterator = py_user_special_dispatch(o, cstr("__aiter__"), null(), null(), 0, 0, null(), handled)
-    if load_i64(handled, 0) == 0:
-        if py_err_occurred() == 0:
-            py_raise_type_named_error(
-                cstr("'async for' requires an object with __aiter__ method, got "), o, cstr(""))
-        return null()
-    if ptr_is_null(iterator) == 0 and py_obj_special_present(iterator, cstr("__anext__")) == 0:
+    result = py_user_special_dispatch(receiver, method, null(), null(), 0, 10, null(), handled)
+    if load_i64(handled, 0) == 0 and py_err_occurred() == 0:
+        py_raise_type_named_error(prefix, receiver, suffix)
+    elif load_i64(handled, 0) == 3 and py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) != 0:
+        # A descriptor that could not bind reports the missing slot. An
+        # AttributeError raised by the bound method itself must escape as-is.
+        py_clear_exception()
+        detail = cstr(" does not have __aiter__ method")
+        if strcmp(method, cstr("__anext__")) == 0:
+            detail = cstr(" does not have __anext__ method")
+        py_raise_named_error(6, cstr("object "), receiver, detail)
+    return result
+
+
+@c_abi_export("py_async_has_next")
+def py_async_has_next(iterator) -> int:
+    """Test for a next slot without invoking an __anext__ descriptor."""
+    return py_obj_special_present(iterator, cstr("__anext__"))
+
+
+@c_abi_export("py_builtin_aiter_call")
+def py_builtin_aiter_call(iterable):
+    """NEW result. _pcc_async.aiter validates it and formats qualified names."""
+    return _call_async_method(iterable, cstr("__aiter__"), cstr("'"), cstr("' object is not an async iterable"))
+
+
+@c_abi_export("py_builtin_anext")
+def py_builtin_anext(iterator):
+    """NEW awaitable, including for anext(iterator, default)."""
+    return _call_async_method(iterator, cstr("__anext__"), cstr("'"), cstr("' object is not an async iterator"))
+
+
+@c_abi_export("py_obj_async_iter")
+def py_obj_async_iter(o):
+    """NEW iterator for async for, or NULL with the original exception."""
+    iterator = _call_async_method(
+        o, cstr("__aiter__"), cstr("'async for' requires an object with __aiter__ method, got "), cstr(""))
+    if ptr_is_null(iterator) == 0 and py_async_has_next(iterator) == 0:
         py_raise_type_named_error(
             cstr("'async for' received an object from __aiter__ that does not implement __anext__: "),
             iterator, cstr(""))
@@ -657,16 +689,9 @@ def py_obj_async_iter(o):
 
 @c_abi_export("py_obj_async_next")
 def py_obj_async_next(iterator):
-    """``type(iterator).__anext__(iterator)``: the NEW awaitable ``async for``
-    waits for, or NULL with an exception."""
-    handled = stack_alloc(8)
-    store_i64(handled, 0, 0)
-    awaitable = py_user_special_dispatch(
-        iterator, cstr("__anext__"), null(), null(), 0, 0, null(), handled)
-    if load_i64(handled, 0) == 0 and py_err_occurred() == 0:
-        py_raise_type_named_error(
-            cstr("'async for' requires an iterator with __anext__ method, got "), iterator, cstr(""))
-    return awaitable
+    """NEW awaitable for async for, or NULL with the original exception."""
+    return _call_async_method(
+        iterator, cstr("__anext__"), cstr("'async for' requires an iterator with __anext__ method, got "), cstr(""))
 
 
 @c_abi_export("py_user_del_pending")

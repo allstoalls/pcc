@@ -11,6 +11,11 @@ from pcc.extern import c_int64, c_obj, c_ptr, c_void, extern
 # coroutine that awaits it there is no frame.
 __pcc_recursion_counts__ = ()
 
+# Type-level lookup is shared with async for. Only the messages differ.
+_call_aiter = extern("py_builtin_aiter_call", (c_ptr,), c_obj)
+_call_anext = extern("py_builtin_anext", (c_ptr,), c_obj)
+_has_anext = extern("py_async_has_next", (c_ptr,), c_int64)
+
 # (coroutine, None, the exception to raise where it is suspended)
 _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
 
@@ -362,20 +367,15 @@ def _type_name(kind):
 
 
 def aiter(iterable):
-    kind = type(iterable)
-    if not hasattr(kind, "__aiter__"):
-        raise TypeError("'" + kind.__name__ + "' object is not an async iterable")
-    iterator = kind.__aiter__(iterable)
-    if not hasattr(type(iterator), "__anext__"):
-        raise TypeError(_type_name(kind) + ".__aiter__() must return an async iterator, not " + _type_name(type(iterator)))
+    iterator = _call_aiter(iterable)
+    if not _has_anext(iterator):
+        raise TypeError(_type_name(type(iterable)) + ".__aiter__() must return an async iterator, not "
+                        + _type_name(type(iterator)))
     return iterator
 
 
 def anext(iterator):
-    kind = type(iterator)
-    if not hasattr(kind, "__anext__"):
-        raise TypeError("'" + kind.__name__ + "' object is not an async iterator")
-    return kind.__anext__(iterator)
+    return _call_anext(iterator)
 
 
 async def anext_or_default(waited, default):

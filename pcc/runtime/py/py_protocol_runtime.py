@@ -3312,12 +3312,17 @@ def _named_dispatch(obj, arg0, arg1, name, rname, nargs: int, mode: int, convers
     if ptr_is_null(scalar) == 0:
         store_i64(scalar, 0, 0)
     py_tls_exc_swap_slot(ptr_add(slots, _NAMED_OLD_ERROR * C_POINTER_SIZE))
+    # Conversion 10 returns a new object like 0, but lets the caller
+    # distinguish a descriptor lookup error from a method exception.
+    lookup_status: int = 1 if conversion == 3 or conversion == 10 else 0
+    if conversion == 10:
+        conversion = 0
     status: int = _named_body(slots, tokens, borrowed, name, rname, nargs, mode, conversion, scalar, local_handled)
     if status != 0:
         py_runtime_error_if_unset(cstr("named protocol"), cstr("protocol dispatch failed without an exception"))
         if ptr_is_null(scalar) == 0:
             store_i64(scalar, 0, 0)
-        if conversion != 3 or load_i64(local_handled, 0) != 3:
+        if lookup_status == 0 or load_i64(local_handled, 0) != 3:
             store_i64(local_handled, 0, 1)
     _write_handled(handled, load_i64(local_handled, 0))
     py_tls_exc_swap_slot(ptr_add(slots, _NAMED_ERROR * C_POINTER_SIZE))
@@ -3347,7 +3352,7 @@ def _named_dispatch(obj, arg0, arg1, name, rname, nargs: int, mode: int, convers
 def _named_direct_result(receiver, result, conversion: int, scalar, handled):
     """What py_user_special_dispatch answers for the new ``result`` of a
     selected method, or for its exception when that is NULL."""
-    if ptr_is_null(result) != 0 or conversion == 0:
+    if ptr_is_null(result) != 0 or conversion == 0 or conversion == 10:
         return result
     if conversion == 7:
         if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
@@ -3368,7 +3373,8 @@ def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int,
     Scalar conversions: 1 length, 2 truth, 3 bool, 4 hash, 5 discard.
     Conversion 6 validates a string; 7 treats NotImplemented as absence.
     Conversion 8 validates __float__, with __index__ fallback, into an f64.
-    Conversion 3 reports handled=3 when the lookup of __bool__ itself failed.
+    Conversions 3 and 10 report handled=3 when descriptor lookup failed.
+    Conversion 10 preserves the NEW object result of conversion 0.
     An absent method is handled=0; selected
     None, descriptor errors and callback failures all remain handled=1.
     ``name`` is a constant string.
