@@ -126,6 +126,7 @@ def test_only_standalone_index_harness_links_isolated_dependencies(
         return subprocess.CompletedProcess(argv, 0, "gc-index-ok\n", "")
 
     monkeypatch.setattr(harness.subprocess, "run", record_command)
+    monkeypatch.setattr(harness, "run_c_build", record_command)
     harness._build_and_run_harness(
         tmp_path, "index", ["index-or-runtime.o"], standalone=standalone,
     )
