@@ -80,9 +80,17 @@ def edit_string(s):
     s=exact(s,'from pcc.unsafe import (\n    memmove,','from pcc.unsafe import (\n    frame_address,\n    load_i64,\n    memmove,')
     marker='@c_abi_export("py_str_new")'
     s=exact(s,marker,'pcc_perf_string_note = extern("pcc_perf_string_note", (c_int32, c_int64, c_int64), c_void)\n\n\n'+marker)
-    def edit(f):
-        return exact(f,'    return s\n','    pcc_perf_string_note(1, load_i64(frame_address(), 8), PYSTROBJECT_SIZE + byte_len + 1)\n    return s\n')
-    return edit_fn(s,'py_str_new',edit)
+    # The public wrappers now share one allocating implementation. Observe
+    # only successful allocations, not the shared empty/ASCII image return.
+    # Keep the frame address at the public entry so the caller is attributed.
+    def edit(f, call):
+        return exact(f, '    return '+call+'\n',
+                     '    s = '+call+'\n'
+                     '    if ptr_is_null(s) == 0:\n'
+                     '        pcc_perf_string_note(1, load_i64(frame_address(), 8), PYSTROBJECT_SIZE + byte_len + 1)\n'
+                     '    return s\n')
+    s=edit_fn(s,'py_str_new',lambda f:edit(f,'_str_new(utf8, byte_len, -1)'))
+    return edit_fn(s,'py_str_new_ascii',lambda f:edit(f,'_str_new(data, byte_len, byte_len)'))
 
 def overlay_source(relative, raw):
     if relative not in OWNERS:raise ValueError('not an allocation diagnostic source: '+relative)

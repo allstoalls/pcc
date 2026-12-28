@@ -30,7 +30,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
                     "cwd": gate.ROOT,
                     "env": dict(environment, PCC_WORKER_TREE_BUDGET_BYTES="17179869184"),
                     "log_path": directory / "target.stdout",
-                    "timeout": 3600,
+                    "timeout": 9000,
                     "rss_limit": 17179869184,
                 })
                 running = json.loads((directory / "result.json").read_text())
@@ -54,7 +54,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
         self.assertEqual(record["status"], "FAIL")
         self.assertEqual(record["error"], type(error).__name__ + ": " + str(error))
         self.assertEqual(record["seconds"], active_seconds + cleanup_seconds)
-        self.assertEqual(record["requested_timeout"], 3600)
+        self.assertEqual(record["requested_timeout"], 9000)
         self.assertEqual(record["requested_rss_limit"], 17179869184)
         self.assertIs(record["outer_performance_lock"], False)
         self.assertNotIn("returncode", record)
@@ -65,7 +65,7 @@ class WindowsGuardReceiptTests(unittest.TestCase):
         return record, owner_elapsed
 
     def test_guard_errors_record_cleanup_and_the_original_exception(self):
-        for error, active in ((TimeoutError("stage deadline exceeded"), 3600), (OSError("launch failed"), 2.0),
+        for error, active in ((TimeoutError("stage deadline exceeded"), 9000), (OSError("launch failed"), 2.0),
                               (RuntimeError("process-tree RSS cap exceeded"), 2.0),
                               (KeyboardInterrupt("interrupted"), 2.0)):
             with self.subTest(error=type(error).__name__):

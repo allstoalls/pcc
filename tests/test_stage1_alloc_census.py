@@ -472,3 +472,34 @@ def test_owned_root_parent_requires_exact_direct_target_and_owner(tmp_path):
     image[21:25]=struct.pack('<i',48-(20+5));ip.write_bytes(image);write_map()
     canonical,head,strings,owned=decode.map_sites(ip,mp,sites,None,parents)
     assert owned[0]['caller']=='UNKNOWN'
+
+
+def test_string_overlay_counts_only_successful_allocating_public_calls():
+    import ast
+    raw = (ROOT / 'pcc/runtime/py/py_str.py').read_text()
+    tree = ast.parse(sources.edit_string(raw))
+    public = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+              and node.name in ('py_str_new', 'py_str_new_ascii')]
+    for fn in public:
+        fn.decorator_list = []
+    calls, notes = [], []
+
+    def allocate(data, size, chars):
+        calls.append((data, size, chars))
+        return 1234 if size != 3 and size >= 0 else 0
+
+    env = dict(_str_new=allocate, ptr_is_null=lambda p: p == 0,
+               pcc_ascii_image_text=lambda p, n: 99 if n in (0, 1) else 0,
+               PYSTROBJECT_SIZE=48, frame_address=lambda: 100,
+               load_i64=lambda p, offset: 777,
+               pcc_perf_string_note=lambda *args: notes.append(args))
+    exec(compile(ast.Module(body=public, type_ignores=[]), '<instrumented str>', 'exec'), env)
+    assert env['py_str_new'](0, -1) == 99
+    assert env['py_str_new'](1, 1) == 99
+    assert calls == notes == []
+    assert env['py_str_new'](0, 1) == 1234
+    assert env['py_str_new'](1, 3) == 0
+    assert env['py_str_new_ascii'](1, -1) == 0
+    assert env['py_str_new_ascii'](1, 2) == 1234
+    assert calls == [(0, 1, -1), (1, 3, -1), (1, -1, -1), (1, 2, 2)]
+    assert notes == [(1, 777, 50), (1, 777, 51)]
