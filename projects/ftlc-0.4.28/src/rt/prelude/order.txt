@@ -1,0 +1,47 @@
+# MIT License, see LICENSE
+# Copyright (c) 2026 Rysana, Inc.
+
+# The C++ prelude (prelude_source) is these files joined in this order (the build joins them): the prelude
+# depends on declaration order, and the joined text is what the library image is built from. One name per line;
+# a second word names the one OS whose prelude has the file; blank lines and lines starting with # are ignored.
+core.hpp
+iosfwd.hpp
+utility.hpp
+adaptors.hpp
+map_set.hpp
+unordered.hpp
+algorithm.hpp
+memory.hpp
+algorithm_more.hpp
+array_optional.hpp
+sequences.hpp
+exceptions.hpp
+vocabulary.hpp
+format.hpp
+random.hpp
+chrono.hpp
+ranges.hpp
+type_traits.hpp
+regex.hpp
+valarray.hpp
+iostream.hpp
+streambuf.hpp
+locale.hpp
+codecvt.hpp
+wide_streams.hpp
+wide_files.hpp
+threads.hpp
+wide_format.hpp
+coroutine.hpp
+filesystem.hpp
+c_headers.hpp
+apple.hpp macos
+cmath.hpp
+intrinsics.hpp
+posix.hpp
+alloc_containers.hpp
+alloc_nodes.hpp
+regex_wide.hpp
+mdspan_flat.hpp
+debug.hpp
+sha256.hpp

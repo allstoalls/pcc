@@ -32,8 +32,10 @@ def test_a_clone_is_copied_from_its_objects_and_not_from_its_worktree(tmp_path):
     git("init", "-q")
     (tmp_path / "run.cmd").write_bytes(b"line\n")
     (tmp_path / "AGENTS.md").write_text("instructions of another project")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/agents.md").write_text("also active on case-insensitive systems")
     git("add", ".")
     git("commit", "-q", "-m", "one")
     (tmp_path / "run.cmd").write_bytes(b"line\r\n")
     members = dict((name, value) for name, _, value in pins.clone_members(tmp_path, git("rev-parse", "HEAD^{tree}")))
-    assert members == {"run.cmd": b"line\n", "AGENTS.md": None}
+    assert members == {"run.cmd": b"line\n", "AGENTS.md": None, "docs/agents.md": None}

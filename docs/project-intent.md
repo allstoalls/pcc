@@ -33,6 +33,11 @@ pcc is written in Python and exists for Python. Python support, the Python
 runtime and self-hosting take precedence over every other source language, in
 priorities, design choices and shared machine time. (Maintainer, 2026-12-24.)
 
+Keep the implementation simple and idiomatic in Python. Use other compilers
+as source targets and design references. Judge the results by the time and
+memory ordinary Python programs need and by how faithfully they run.
+(Maintainer, 2026-12-28.)
+
 ## The source languages are a closed list
 
 The maintainer fixed this list on 2026-12-24. No language is added to it.
@@ -41,7 +46,7 @@ The maintainer fixed this list on 2026-12-24. No language is added to it.
 | --- | --- | --- |
 | Python | pcc itself, NumPy, PyTorch | yes |
 | C | SQLite, PostgreSQL, nginx, Lua and the other C projects under `projects/` | yes |
-| C++ | TinyXML2, then the C++ of NumPy and PyTorch | yes |
+| C++ | TinyXML2, the C++ of NumPy and PyTorch, and [FTLC](../projects/ftlc-0.4.28/PCC-README.md) | yes |
 | Rust | uv | yes |
 | Go | the `math/bits` package of Go | yes |
 | Java | Apache Spark (`projects/spark-4.3.0`) | yes |

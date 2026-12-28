@@ -25,9 +25,17 @@ PROJECTS = ROOT / "projects"
 ADDED = ("PCC-README.md", "pcc-source-lock.json")
 # These would act on this repository: Git would rewrite pinned bytes, and a
 # coding agent would follow another project's working instructions.
-OMITTED = (".gitattributes", "AGENTS.md", "CLAUDE.md")
+# A lower-case agents.md also applies on case-insensitive filesystems.
+OMITTED = (".gitattributes", "AGENTS.md", "agents.md", "CLAUDE.md")
 
 RELEASES = {
+    "ftlc-0.4.28": {
+        "languages": ["C++", "C"], "repository": "https://github.com/rysana-os/ftlc", "tag": "0.4.28",
+        "revision": "17864652475cad8da4daf2b5b71571fd75eecd27",
+        "license": "MIT with runtime exception, Apache-2.0 WITH LLVM-exception (see LICENSE)",
+        "git_tree": "b378c858362219689e55ea765df39f7b6e81b1c3",
+        "prebuilt": [],
+    },
     "spark-4.3.0": {
         "languages": ["Scala", "Java"], "repository": "https://github.com/apache/spark", "tag": "v4.3.0",
         "revision": "98bc0212c94705434471627068f41e374ccab143", "license": "Apache-2.0",

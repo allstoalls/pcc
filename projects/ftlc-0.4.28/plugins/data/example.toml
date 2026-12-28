@@ -1,0 +1,5 @@
+name = "shop"
+port = 8080
+
+[limits]
+max_items = 3

@@ -1,0 +1,33 @@
+# MIT License, see LICENSE
+# Copyright (c) 2026 Rysana, Inc.
+
+# The target-neutral C runtime is these files joined in this order (the build joins them; the target runtime puts
+# rt/os/<os>_sys.h before them and rt/arch/<arch>.c, rt/os/<os>.c after). One name per line; blank lines and
+# lines starting with # are ignored.
+core.c
+malloc.c
+stdio_out.c
+printf.c
+input.c
+string.c
+cstring.c
+charconv.c
+regex.c
+threads.c
+time.c
+math.c
+math_exp_log.c
+math_trig2.c
+math_float.c
+math_gamma.c
+math_complex.c
+x87_bits.c
+softfloat.c
+math_f128.c
+softfloat_text.c
+vector.c
+wchar.c
+posix.c
+posix_more.c
+wide_io.c
+sha256.c
