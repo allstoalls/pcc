@@ -29,21 +29,37 @@ class CompileGroup:
 
 
 @dataclass(frozen=True)
+class ApiGenerator:
+    """A script or a module run with numpy/_core on its Python search path."""
+    module: str | None
+    inputs: tuple[str, ...]
+    outputs: tuple[str, ...]
+    prerequisite: str | None
+
+
+@dataclass(frozen=True)
 class ObjectPlan:
     links: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]]
     # Each translation unit names an input below either the generated or source root.
     inputs: dict[str, tuple[bool, str]]
     templates: dict[str, str] = field(default_factory=dict)
-    api_targets: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    api_generators: dict[str, ApiGenerator] = field(default_factory=dict)
     cython: dict[Path, tuple[list[str], Path]] = field(default_factory=dict)
     groups: dict[str, CompileGroup] = field(default_factory=dict)
+
+    @property
+    def api_targets(self):
+        return {script: job.outputs for script, job in self.api_generators.items()}
 
 
 def _arguments(body):
     """The selected calls have one keyword per line. Inspect only the AST."""
     expression = re.sub(r"^( +)(\w+) *:", r"\1\2=", body, flags=re.M)
     call = ast.parse("rule(" + expression + ")", mode="eval").body
-    return call.args, {kw.arg: kw.value for kw in call.keywords}
+    options = {kw.arg: kw.value for kw in call.keywords}
+    if len(options) != len(call.keywords) or None in options:
+        raise ValueError("unexpected or duplicate NumPy Meson option")
+    return call.args, options
 
 
 def _flatten(node, row):
@@ -193,33 +209,89 @@ def _multitargets(plan, rules):
             for key, members in variants.items()}
 
 
-def _custom_targets(plan, rules):
-    """The core has one shared template and four API generators."""
+def _codegen_files(core):
+    """NumPy 2.5.5 uses one local package for all four module invocations."""
     from scripts import numpy_api_targets as api
-    from scripts.numpy_source_api import MULTIARRAY
+    from scripts.numpy_source_api import GENAPI, LEDGER, PREFIX
+
+    assignments = re.findall(r"^ *(codegen_files|codegen_env) *\+?=", core, re.M)
+    if not assignments:
+        return ()
+    if assignments != ["codegen_files", "codegen_env"]:
+        raise ValueError("unexpected NumPy code generator declarations")
+    files, = re.findall(r"^codegen_files = (\[.*?^\])$", core, re.M | re.S)
+    env, = re.findall(r"^codegen_env = (\{.*?^\})$", core, re.M | re.S)
+    if ast.unparse(ast.parse(env, mode="eval")) != "{'PYTHONPATH': meson.current_source_dir()}":
+        raise ValueError("unexpected NumPy code generator search path")
+    inputs = tuple(api.CORE + name for name in ast.literal_eval(files))
+    required = {*api.TARGETS, GENAPI, LEDGER, PREFIX + "__init__.py", PREFIX + "ufunc_docstrings.py"}
+    if len(inputs) != len(required) or set(inputs) != required:
+        raise ValueError("unexpected NumPy code generator dependencies")
+    return inputs
+
+
+def _custom_targets(plan, rules):
+    """Read generator declarations independently of whole-release admission."""
+    from scripts import numpy_api_targets as api
+    from scripts.numpy_source_api import MULTIARRAY, PREFIX, UMATH
 
     core = rules["numpy/_core/meson.build"]
-    for body in re.findall(r"^\w+ = custom_target\((.*?)^\)$", core, re.M | re.S):
-        _, kwargs = _arguments(body)
-        inputs = [ast.literal_eval(item) for item in _flatten(kwargs["input"], ())]
+    shared = _codegen_files(core)
+    producers = {}
+    for binding, body in re.findall(r"^(\w+) = custom_target\((.*?)^\)$", core, re.M | re.S):
+        args, kwargs = _arguments(body)
+        if "output" not in kwargs or not isinstance(kwargs.get("command"), ast.List):
+            raise ValueError("missing NumPy target command or output")
+        inputs = ()
+        if "input" in kwargs:
+            inputs = tuple(api.CORE + ast.literal_eval(item) for item in _flatten(kwargs["input"], ()))
         outputs = tuple(ast.literal_eval(item) for item in _flatten(kwargs["output"], ()))
         command = kwargs["command"].elts
-        source = api.CORE + inputs[0]
-        if command[0].id == "src_file_cli":
-            if len(inputs) != 1 or outputs != (Path(source).stem,) or not source.endswith(".h.src"):
+        if len(command) < 4:
+            raise ValueError("incomplete NumPy target command")
+        if ast.unparse(command[0]) == "src_file_cli":
+            if len(inputs) != 1 or outputs != (Path(inputs[0]).stem,) or not inputs[0].endswith(".h.src"):
                 raise ValueError("unexpected shared NumPy template")
-            plan.templates[api.CORE + outputs[0]] = source
+            plan.templates[api.CORE + outputs[0]] = inputs[0]
             continue
-        if command[0].id != "py" or source in plan.api_targets:
+        if (ast.unparse(command[0]) != "py" or binding in producers or len(args) != 1
+                or not outputs or ast.literal_eval(args[0]) != Path(outputs[0]).stem):
+            raise ValueError("unexpected NumPy API target")
+        options = set(kwargs) - {"output", "command", "install", "install_dir", "install_tag"}
+        module = None
+        if shared:
+            if (options != {"depend_files", "env"}
+                    or ast.unparse(kwargs["depend_files"]) != "codegen_files"
+                    or ast.unparse(kwargs["env"]) != "codegen_env"):
+                raise ValueError("unexpected NumPy module generator inputs")
+            module = ast.literal_eval(command[2])
+            if not isinstance(module, str) or not re.fullmatch(r"code_generators\.\w+", module):
+                raise ValueError("unexpected NumPy generator module")
+            source = api.CORE + module.replace(".", "/") + ".py"
+            inputs = shared
+            expected = ("-m", module)
+        else:
+            if not inputs or options != {"input"}:
+                raise ValueError("unexpected NumPy script generator inputs")
+            source = inputs[0]
+            extra = (PREFIX + "ufunc_docstrings.py",) if source == api.DOC else ()
+            if inputs != (source, *extra):
+                raise ValueError(f"unexpected NumPy generator inputs: {source}")
+            expected = ("@INPUT0@" if extra else "@INPUT@",)
+        if source not in api.TARGETS or source in plan.api_generators:
             raise ValueError(f"unexpected NumPy generator: {source}")
-        expected = [inputs[0]]
-        if source == api.DOC:
-            expected.append("code_generators/ufunc_docstrings.py")
-        if inputs != expected:
-            raise ValueError(f"unexpected NumPy generator inputs: {source}")
-        if source == MULTIARRAY and ast.unparse(command[-1]) != "src_umath_api_c":
-            raise ValueError("missing NumPy multiarray dependency")
-        plan.api_targets[source] = outputs
+        expected += ("-o", "@OUTPUT@" if len(outputs) == 1 else "@OUTDIR@")
+        prerequisite = None
+        if source == MULTIARRAY:
+            if producers.get(ast.unparse(command[-1])) != UMATH:
+                raise ValueError("missing NumPy multiarray dependency")
+            prerequisite, = plan.api_generators[UMATH].outputs
+            command = command[:-1]
+            expected += ("--ignore",)
+        if tuple(map(ast.literal_eval, command[1:])) != expected:
+            raise ValueError(f"unexpected NumPy generator command: {source}")
+        producers[binding] = source
+        plan.api_generators[source] = ApiGenerator(module, inputs, outputs, prerequisite)
     if list(plan.api_targets.items()) != list(api.TARGETS.items()):
         raise ValueError("unexpected NumPy API generator order or products")
 

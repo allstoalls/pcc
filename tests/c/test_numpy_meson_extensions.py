@@ -7,6 +7,7 @@ import pytest
 
 from scripts import numpy_api_targets as api, numpy_compile_census as census, numpy_head_gate as head
 from scripts import numpy_meson_extensions as modules, numpy_meson_objects as plans
+from scripts import numpy_source_api as source_api
 from scripts.numpy_source_frontier import inventory_digest
 
 STOCK = Path(__file__).resolve().parents[2] / "projects/numpy-2.4.4"
@@ -58,6 +59,9 @@ def test_stock_darwin_object_plan_without_a_configured_tree(source):
     assert len(plan.templates) == 77 and len(set(plan.templates.values())) == 38
     assert inventory_digest(plan.templates) == "416fd980a0c2ee1ac8246329374721ec6ae2e3f0f42c5dcf35aa294d4ba9fdbe"
     assert list(plan.api_targets.items()) == list(api.TARGETS.items())
+    assert all(job.module is None for job in plan.api_generators.values())
+    assert plan.api_generators[api.DOC].inputs == (api.DOC, source_api.PREFIX + "ufunc_docstrings.py")
+    assert plan.api_generators[source_api.MULTIARRAY].prerequisite == "__umath_generated.c"
     assert len(plan.cython) == 9
     assert {tuple(flags) for flags, _ in plan.cython.values()} == {
         ("-M", "--fast-fail", "-3", "-Xfreethreading_compatible=True"),
@@ -65,6 +69,53 @@ def test_stock_darwin_object_plan_without_a_configured_tree(source):
     assert {path.name for _, path in plan.cython.values() if not path.is_absolute()} == {
         "_bounded_integers.pyx", "_generator.pyx", "mtrand.pyx",
     }
+
+
+def test_module_api_targets_bind_the_local_package_and_the_umath_producer():
+    # NumPy 2.5.5's declaration form, independent of the full 2.4.4 release pin.
+    files = ("__init__", "genapi", "generate_numpy_api", "generate_ufunc_api",
+             "generate_umath_doc", "generate_umath", "numpy_api", "ufunc_docstrings")
+    core = "codegen_files = [\n" + "".join(f"  'code_generators/{name}.py',\n" for name in files)
+    core += "]\ncodegen_env = {\n  'PYTHONPATH': meson.current_source_dir(),\n}\n"
+    for name, script, outputs in (
+        ("src_umath_api_c", "generate_umath", "__umath_generated.c"),
+        ("src_umath_doc_h", "generate_umath_doc", "_umath_doc_generated.h"),
+        ("src_numpy_api", "generate_numpy_api", ["__multiarray_api.c", "__multiarray_api.h"]),
+        ("src_ufunc_api", "generate_ufunc_api", ["__ufunc_api.c", "__ufunc_api.h"]),
+    ):
+        single = isinstance(outputs, str)
+        label = Path(outputs if single else outputs[0]).stem
+        dest = "@OUTPUT@" if single else "@OUTDIR@"
+        ignore = ", '--ignore', src_umath_api_c" if name == "src_numpy_api" else ""
+        core += (
+            f"{name} = custom_target('{label}',\n  output: {outputs!r},\n"
+            "  depend_files: codegen_files,\n  env: codegen_env,\n"
+            f"  command: [py, '-m', 'code_generators.{script}', '-o', '{dest}'{ignore}],\n)\n"
+        )
+
+    def parse(text):
+        plan = plans.ObjectPlan({}, {})
+        plans._custom_targets(plan, {"numpy/_core/meson.build": text})
+        return plan
+
+    plan = parse(core)
+    assert list(plan.api_targets.items()) == list(api.TARGETS.items())
+    for source, job in plan.api_generators.items():
+        assert job.module == "code_generators." + Path(source).stem
+        assert job.inputs == tuple(source_api.PREFIX + name + ".py" for name in files)
+        assert job.prerequisite == ("__umath_generated.c" if source == source_api.MULTIARRAY else None)
+    for original, replacement in (
+        ("genapi.py", "numpy_api.py"),
+        ("current_source_dir()", "current_build_dir()"),
+        ("depend_files: codegen_files", "depend_files: []"),
+        ("env: codegen_env,", ""),
+        ("code_generators.generate_umath'", "code_generators.generate_ufunc_api'"),
+        ("@OUTDIR@", "@OUTPUT@"),
+        ("'--ignore', src_umath_api_c", "'--ignore', src_umath_doc_h"),
+        ("__ufunc_api.h", "__multiarray_api.h"),
+    ):
+        with pytest.raises(ValueError, match="NumPy"):
+            parse(core.replace(original, replacement, 1))
 
 
 @pytest.mark.parametrize("change", ["changed", "indirect"])
