@@ -124,7 +124,7 @@ class MethodCallFallbackLoweringMixin:
             if not literal:
                 function = self.current_function
                 done = function.append_basic_block(self._fresh("numeric.method.done"))
-                if inline and attr.name in ("bit_length", "bit_count"):
+                if inline and not self._float_tree_general and attr.name in ("bit_length", "bit_count"):
                     boxed = self._append_unlikely_block("numeric.method.boxed")
                     magnitude = tagged_magnitude(self, receiver, boxed)
                     publish_tagged(self, bit_query(self, attr.name, magnitude), output)

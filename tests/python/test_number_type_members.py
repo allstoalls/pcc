@@ -174,6 +174,28 @@ def literals():
 def float_literals():
     return float.is_integer(0.0), float.is_integer(2.5), float.is_integer(9007199254740992.0)
 
+def arithmetic(value):
+    total = 0
+    total += int.bit_count(value) + 2 * int.bit_length(value) - float.is_integer(4.0)
+    return total
+
+def difference(first, second):
+    total = 0
+    total += int.bit_count(first) - int.bit_length(second)
+    return total
+
+def wide_product(value):
+    total = 0
+    total += int.bit_count(value) * 1152921504606846976
+    return total
+
+def conditional_name(first, ready):
+    if ready:
+        second = 2
+    total = 0
+    total += int.bit_length(first) + int.bit_count(second)
+    return total
+
 class Number(int):
     def bit_count(self):
         return -1
@@ -201,6 +223,11 @@ def once(value):
 def measured(value):
     return int.bit_count(once(value))
 
+def ordered(value):
+    total = 0
+    total += int.bit_count(value) + int.bit_length(once(2))
+    return total
+
 def binding(which):
     if which == 0:
         return int.bit_length()
@@ -220,6 +247,17 @@ for value in (False, True, 0, -255, -(2 ** 62), 2 ** 62 - 1, 2 ** 62, -(2 ** 62 
               -(2 ** 257 + 3), Number(-255)):
     a, b = counts(value)
     print(a, b, type(a) is int, type(b) is int)
+    print("arithmetic", arithmetic(value), difference(7, value))
+print("product", wide_product(255))
+for first in (0.5, 2):
+    try:
+        conditional_name(first, False)
+    except (TypeError, UnboundLocalError) as error:
+        print("order", type(error).__name__)
+try:
+    ordered(1.5)
+except TypeError:
+    print("no side effects", events)
 for value in (-0.0, 1.25, 2.0, float("inf"), float("nan"), Real(9.0)):
     answer = integral(value)
     print(answer, type(answer) is bool)
@@ -284,6 +322,20 @@ def test_numeric_descriptors_guard_exact_receivers_and_preserve_binding(tmp_path
         assert "@py_float_is_integer(" not in body("float_literals")
     else:
         assert body("float_literals").count("@py_float_is_integer(") == 3
+    for name in ("wide_product", "conditional_name", "ordered"):
+        assert "query.tree." not in body(name)
+    for name, inputs in (("arithmetic", 1), ("difference", 2)):
+        code = body(name)
+        if not inline:
+            assert "query.tree." not in code
+            continue
+        assert code.count("label %query.tree.slow.") == inputs
+        assert code.count("label %query.tagged.") == inputs
+        fast = re.findall(r"^query\.tagged\.[^:]+:\n((?:  [^\n]*\n)*)", code, re.M)
+        assert len(fast) == inputs
+        calls = re.findall(r"\bcall\b[^\n]*@([\w.]+)\(", "".join(fast))
+        assert sorted(calls) == ["llvm.ctlz.i64", "llvm.ctpop.i64"]
+        assert "@py_int_bit_length(" in code and "@py_int_bit_count(" in code
 
 
 @pytest.mark.pcc_gate(probe="self_backend")
@@ -294,6 +346,9 @@ def test_numeric_descriptors_match_cpython(tmp_path):
     assert "(True, False, True)" in expected
     assert "63 1 True True" in expected and "62 62 True True" in expected
     assert "258 3 True True" in expected
+    assert "arithmetic -1 3" in expected and "arithmetic 23 -5" in expected
+    assert "product 9223372036854775808" in expected
+    assert "order TypeError\norder UnboundLocalError\nno side effects []" in expected
     assert "-1 custom ('shadow int', 'shadow float')" in expected
     assert "descriptor 'is_integer' for 'float' objects doesn't apply to a 'int' object" in expected
     assert expected.endswith("['read', 'read', 'read']\n")

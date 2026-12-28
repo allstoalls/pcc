@@ -30,6 +30,7 @@ from pcc.frontends.python.py_ast import (
     UnaryOp,
 )
 from pcc.frontends.python.codegen.float_tree_lowering import emit_boxed_float_tree, float_tree_names
+from pcc.frontends.python.codegen.numeric_query_lowering import emit_query_tree, query_tree_names
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     frame_operand_sources,
@@ -399,11 +400,13 @@ class BinaryOpLoweringMixin:
     def _emit_slot_call_binary(self, expr, label, runtime_name):
         """The NEW result of a binary operation in a root of its own."""
         names = float_tree_names(self, expr)
+        queries = None if names is not None else query_tree_names(self, expr)
         output = self._new_slot_call_root(label + ".result")
-        if names is None:
+        if names is None and queries is None:
             return self._emit_slot_call_binary_general(expr, label, runtime_name, output)
-        slow = self.current_function.append_basic_block(name=self._fresh("float.tree.slow"))
-        join = self.current_function.append_basic_block(name=self._fresh("float.tree.join"))
+        prefix = "float.tree" if queries is None else "query.tree"
+        slow = self.current_function.append_basic_block(name=self._fresh(prefix + ".slow"))
+        join = self.current_function.append_basic_block(name=self._fresh(prefix + ".join"))
         previous = self._current_try_err_block()
         saved_cpy = self._cpy_operand_cleanup_block
         self._try_err_block = self._slot_call_cleanup_block(
@@ -411,12 +414,16 @@ class BinaryOpLoweringMixin:
         )
         self._cpy_operand_cleanup_block = self._try_err_block
         try:
-            emit_boxed_float_tree(self, expr, names, slow, output)
+            if queries is not None:
+                emit_query_tree(self, expr, queries, slow, output)
+            else:
+                emit_boxed_float_tree(self, expr, names, slow, output)
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
         self.builder.branch(join)
         self.builder.position_at_end(slow)
+        # Do not recursively speculate inside either tree's general arm.
         self._float_tree_general = True
         try:
             self._emit_slot_call_binary_general(expr, label, runtime_name, output)
