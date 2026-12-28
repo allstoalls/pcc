@@ -6,7 +6,7 @@ from pcc.proof.extract_allocator_hash_probe import SOURCE, translate as validate
 from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
-RETIRE = "8e8a92d6c8a06ba40871c3d2502f5ee3461137bfc7ebea5896ba6bae8e4a2603"
+RETIRE = "6b9e9c04198e3ae2d1e62ffb96e8c9107f8d56c3af88972821bb7a64dbedfd0e"
 
 
 def translate(allocator=SOURCE):

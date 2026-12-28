@@ -25,6 +25,8 @@ def test_actual_retirement_projection():
     ("if slot >= 0:", "if slot > 0:"),
     ("slot * 8, -1", "(slot+1) * 8, -1"),
     ("base_key + page_index)", "base_key)"),
+    ("logical_shift_right_i64(base_key + page_index, 4) & 4095",
+     "logical_shift_right_i64(base_key + page_index, 4) & 255"),
 ])
 def test_changed_retirement_rejected(tmp_path,old,new):
     text=extract.SOURCE.read_text()
