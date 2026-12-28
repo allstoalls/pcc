@@ -93,6 +93,13 @@ class RepeatMemory(PercentMemory):
         for at in range(count):
             self.store_byte(target.owner, target.offset + at, self.byte(source.owner, source.offset + at))
 
+    def fill(self, target, value, count):
+        for at in range(count):
+            if isinstance(target, Field):
+                self.store_byte(target.owner, target.offset + at, value)
+            elif at % 8 == 0:
+                self.store(target, at, None)
+
     def ptr(self, base, offset):
         if isinstance(base, Handle):
             return Field(base, offset)
@@ -220,6 +227,17 @@ class RepeatMemory(PercentMemory):
                 return 0
             return int(result)
 
+        def int_to_i64(value, overflow):
+            # An exact int is read as it is: no code of the program runs.
+            number = self.object(value)['data']
+            if not -(1 << 63) <= number < 1 << 63:
+                self.store(overflow, 0, 1)
+                return 0
+            return number
+
+        def increment(value):
+            self.object(value)['refs'] += 1
+
         def has_index(value):
             # CPython's _PyIndex_Check: an int, a bool, or a modeled
             # __index__ owner (index_callback).
@@ -307,6 +325,8 @@ class RepeatMemory(PercentMemory):
             py_bytes_from_obj=self.bytes_copy,
             py_bytearray_from_obj=mutable_copy,
             py_index_i64_checked_slots=index_checked,
+            py_int_to_i64=int_to_i64, py_incref=increment, memset=self.fill,
+            py_str_len=lambda value: len(self.object(value)['data'].decode()),
             py_obj_has_index=has_index, py_raise_type_named_error=type_named_error,
             py_obj_mul=generic, py_obj_special_call_slots=special,
             pcc_capi_is_cext_type_tag=lambda tag: 0,
@@ -407,7 +427,7 @@ def test_count_rejection_keeps_input_owners(count):
     # sequence_repeat checks the index protocol before converting the count.
     assert model.pending == (
         ('type-error', "can't multiply sequence by non-int of type 'float'")
-        if isinstance(count, float) else 'index-overflow'
+        if isinstance(count, float) else (15, 'Python int too large to convert to C ssize_t')
     )
     model.close()
 

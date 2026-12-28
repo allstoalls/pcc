@@ -38,6 +38,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     is_tagged_int,
+    load_i8,
     load_i32,
     load_i64,
     load_ptr,
@@ -48,8 +49,10 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     stack_alloc,
+    store_i32,
     store_i64,
     store_ptr,
+    untag_int,
 )
 
 
@@ -61,6 +64,7 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_incref = extern("py_incref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -71,10 +75,12 @@ py_obj_special_call_slots = extern(
 )
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
 py_tuple_repeat = extern("py_tuple_repeat", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
+py_str_len = extern("py_str_len", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
@@ -131,72 +137,96 @@ def _mul_drop(slots: c_ptr, index: int) -> None:
     py_tls_exc_swap_slot(error)
 
 
-def _mul_sequence_items(slots: c_ptr, source_index: int, tag: int, count: int) -> int:
-    """The new list or tuple, copied in one transaction on the source."""
-    source = load_ptr(slots, source_index * C_POINTER_SIZE)
-    if tag == PY_TYPE_LIST:
-        store_ptr(slots, _MUL_RESULT * C_POINTER_SIZE, py_list_repeat(source, count))
-    else:
-        store_ptr(slots, _MUL_RESULT * C_POINTER_SIZE, py_tuple_repeat(source, count))
-    return _mul_adopt(slots, _MUL_RESULT)
-
-
-def _mul_sequence_bytes(slots: c_ptr, source_index: int, tag: int, count: int) -> int:
-    source = ptr_add(slots, source_index * C_POINTER_SIZE)
-    result = ptr_add(slots, _MUL_RESULT * C_POINTER_SIZE)
-    snapshot = ptr_add(slots, _MUL_SNAPSHOT * C_POINTER_SIZE)
-    # Immutable sources need only an independent owner. Mutable bytearray
-    # becomes immutable bytes before its payload is traversed repeatedly.
-    if tag == PY_TYPE_BYTEARRAY:
-        store_ptr(snapshot, 0, py_bytes_from_obj(load_ptr(source, 0)))
-        if _mul_adopt(slots, _MUL_SNAPSHOT) != 0:
-            return -1
-    elif _mul_copy(slots, _MUL_SNAPSHOT, source) != 0:
-        return -1
+def _mul_text(output, source, tag: int, count: int) -> int:
+    """Put ``count`` times the exact str or bytes ``source`` into the empty
+    root ``output``, or raise and leave it empty. The source cannot change, and
+    the caller keeps it. The new object is in its root before it is filled."""
     data_offset: int = PYBYTESOBJECT_DATA_OFFSET
     length_offset: int = PYBYTESOBJECT_BYTE_LEN_OFFSET
     if tag == PY_TYPE_STR:
         data_offset = PYSTROBJECT_DATA_OFFSET
         length_offset = PYSTROBJECT_BYTE_LEN_OFFSET
-    length: int = load_i64(load_ptr(snapshot, 0), length_offset)
-    if length < 0:
-        return _mul_error(7, cstr("invalid sequence length"))
+    length: int = load_i64(source, length_offset)
     if count < 0:
         count = 0
-    if length > 0 and count > _MUL_MAX_INDEX // length:
-        return _mul_error(19 if tag == PY_TYPE_BYTEARRAY else 15, cstr("repeated sequence is too large"))
+    if count == 1 or length == 0:
+        py_incref(source)
+        store_ptr(output, 0, source)
+        return 0
+    if count > (_MUL_MAX_INDEX - data_offset - 1) // length:
+        if tag == PY_TYPE_BYTES:
+            return _mul_error(15, cstr("repeated bytes are too long"))
+        if count > _MUL_MAX_INDEX // py_str_len(source):
+            return _mul_error(15, cstr("repeated string is too long"))
+        return _mul_error(19, cstr("repeated string is too large"))
     total: int = length * count
-    if total > _MUL_MAX_INDEX - data_offset - 1:
-        return _mul_error(19, cstr("repeated sequence is too large"))
-    if tag != PY_TYPE_BYTEARRAY and (count == 1 or length == 0):
-        return _mul_copy(slots, _MUL_RESULT, source)
     if tag == PY_TYPE_STR:
-        store_ptr(result, 0, py_str_new(null(), total))
+        store_ptr(output, 0, py_str_new(null(), total))
     else:
-        store_ptr(result, 0, py_bytes_new(null(), total))
-    if _mul_adopt(slots, _MUL_RESULT) != 0:
-        return -1
+        store_ptr(output, 0, py_bytes_new(null(), total))
+    result = load_ptr(output, 0)
+    if ptr_is_null(result) != 0:
+        return _mul_error(7, cstr("multiplication returned NULL without an exception"))
     if total > 0:
-        # The source once, then all that is there, twice as much each time.
-        target = ptr_add(load_ptr(result, 0), data_offset)
-        memcpy(target, ptr_add(load_ptr(snapshot, 0), data_offset), length)
-        filled: int = length
-        while filled < total:
-            chunk: int = filled if filled <= total - filled else total - filled
-            memcpy(ptr_add(target, filled), target, chunk)
-            filled = filled + chunk
+        _mul_fill(ptr_add(result, data_offset), ptr_add(source, data_offset), length, total)
     if tag == PY_TYPE_STR:
-        codepoints: int = load_i64(load_ptr(snapshot, 0), PYSTROBJECT_CP_LEN_OFFSET)
+        codepoints: int = load_i64(source, PYSTROBJECT_CP_LEN_OFFSET)
         if codepoints >= 0:
-            store_i64(load_ptr(result, 0), PYSTROBJECT_CP_LEN_OFFSET, codepoints * count)
-    elif tag == PY_TYPE_BYTEARRAY:
-        temporary = ptr_add(slots, _MUL_TEMP * C_POINTER_SIZE)
-        store_ptr(temporary, 0, py_bytearray_from_obj(load_ptr(result, 0)))
-        if _mul_adopt(slots, _MUL_TEMP) != 0:
-            return -1
-        _mul_drop(slots, _MUL_RESULT)
-        if pcc_gc_root_move(result, temporary) != 0:
-            return _mul_error(7, cstr("bytearray result transfer failed"))
+            store_i64(result, PYSTROBJECT_CP_LEN_OFFSET, codepoints * count)
+    return 0
+
+
+def _mul_fill(target, source, length: int, total: int) -> None:
+    """The ``length`` bytes of ``source`` until ``total`` bytes are there."""
+    if length == 1:
+        memset(target, load_i8(source, 0) & 255, total)
+        return
+    # The source once, then all that is there, twice as much each time.
+    memcpy(target, source, length)
+    filled: int = length
+    while filled < total:
+        chunk: int = filled if filled <= total - filled else total - filled
+        memcpy(ptr_add(target, filled), target, chunk)
+        filled = filled + chunk
+
+
+def _mul_bytearray(slots: c_ptr, source_index: int, count: int) -> int:
+    source = ptr_add(slots, source_index * C_POINTER_SIZE)
+    result = ptr_add(slots, _MUL_RESULT * C_POINTER_SIZE)
+    # Mutable bytearray becomes immutable bytes before its payload is
+    # traversed repeatedly.
+    snapshot = ptr_add(slots, _MUL_SNAPSHOT * C_POINTER_SIZE)
+    store_ptr(snapshot, 0, py_bytes_from_obj(load_ptr(source, 0)))
+    if _mul_adopt(slots, _MUL_SNAPSHOT) != 0:
+        return -1
+    length: int = load_i64(load_ptr(snapshot, 0), PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    if length < 0:
+        return _mul_error(7, cstr("invalid sequence length"))
+    if length > 0 and count > (_MUL_MAX_INDEX - PYBYTESOBJECT_DATA_OFFSET - 1) // length:
+        return _mul_error(19, cstr("repeated sequence is too large"))
+    if _mul_text(result, load_ptr(snapshot, 0), PY_TYPE_BYTES, count) != 0:
+        return -1
+    temporary = ptr_add(slots, _MUL_TEMP * C_POINTER_SIZE)
+    store_ptr(temporary, 0, py_bytearray_from_obj(load_ptr(result, 0)))
+    if _mul_adopt(slots, _MUL_TEMP) != 0:
+        return -1
+    _mul_drop(slots, _MUL_RESULT)
+    if pcc_gc_root_move(result, temporary) != 0:
+        return _mul_error(7, cstr("bytearray result transfer failed"))
+    return 0
+
+
+def _mul_at_once(output, source, tag: int, count: int) -> int:
+    """Put ``count`` times the str, bytes, list or tuple ``source`` that a root
+    of the caller keeps into the empty root ``output``, or raise."""
+    if tag == PY_TYPE_LIST:
+        store_ptr(output, 0, py_list_repeat(source, count))
+    elif tag == PY_TYPE_TUPLE:
+        store_ptr(output, 0, py_tuple_repeat(source, count))
+    else:
+        return _mul_text(output, source, tag, count)
+    if ptr_is_null(load_ptr(output, 0)) != 0:
+        return _mul_error(7, cstr("multiplication returned NULL without an exception"))
     return 0
 
 
@@ -255,12 +285,22 @@ def _mul_body(slots: c_ptr) -> int:
         py_raise_type_named_error(cstr("can't multiply sequence by non-int of type '"),
                                   load_ptr(count_slot, 0), cstr("'"))
         return -1
-    count: int = py_index_i64_checked_slots(count_slot)
+    count: int = 0
+    if count_tag == PY_TYPE_INT:
+        overflow = stack_alloc(4)
+        store_i32(overflow, 0, 0)
+        count = py_int_to_i64(load_ptr(count_slot, 0), overflow)
+        if load_i32(overflow, 0) != 0:
+            if tag == PY_TYPE_STR and load_i64(load_ptr(source, 0), PYSTROBJECT_BYTE_LEN_OFFSET) > 0:
+                return _mul_error(15, cstr("Python int too large to convert to C ssize_t"))
+            return _mul_error(15, cstr("cannot fit 'int' into an index-sized integer"))
+    else:
+        count = py_index_i64_checked_slots(count_slot)
     if py_err_occurred() != 0:
         return -1
-    if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
-        return _mul_sequence_items(slots, source_index, tag, count)
-    return _mul_sequence_bytes(slots, source_index, tag, count)
+    if tag == PY_TYPE_BYTEARRAY:
+        return _mul_bytearray(slots, source_index, count)
+    return _mul_at_once(result, load_ptr(source, 0), tag, count)
 
 
 @c_abi_export("py_obj_mul_slots")
@@ -286,6 +326,11 @@ def py_obj_mul_slots(left_owner: c_ptr, right_owner: c_ptr, output_owner: c_ptr)
             # caller's roots keep both of them for it.
             store_ptr(output_owner, 0, py_obj_mul(left, right))
             return 0 if ptr_is_null(load_ptr(output_owner, 0)) == 0 else -1
+        # A sequence and a small int: nothing calls back here either.
+        if is_tagged_int(right) != 0 and left_kind != PY_TYPE_BYTEARRAY and _mul_is_sequence(left_kind) != 0:
+            return _mul_at_once(output_owner, left, left_kind, untag_int(right))
+        if is_tagged_int(left) != 0 and right_kind != PY_TYPE_BYTEARRAY and _mul_is_sequence(right_kind) != 0:
+            return _mul_at_once(output_owner, right, right_kind, untag_int(left))
     slots = stack_alloc(_MUL_SLOT_COUNT * C_POINTER_SIZE)
     memset(slots, 0, _MUL_SLOT_COUNT * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_binary_mul_owned_map"), slots)
