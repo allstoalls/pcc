@@ -241,3 +241,16 @@ _start:
         output.write_bytes(link_static_executable([entry, parse_relocatable(payload)]))
         output.chmod(0o755)
         assert subprocess.run([str(output)], capture_output=True, timeout=10).returncode == 42
+
+
+def test_the_address_of_no_object_is_zero():
+    source = '''define i1 @f(ptr %p) {
+entry:
+  %asked = ptrtoint ptr %p to i64
+  %none = ptrtoint ptr null to i64
+  %same = icmp eq i64 %asked, %none
+  ret i1 %same
+}
+'''
+    output, changed = simplify_module_text(source)
+    assert changed and "null" not in output and "icmp eq i64 %asked, 0" in output, output

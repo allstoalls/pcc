@@ -95,6 +95,7 @@ _SELECT_RE = re.compile(
     re.VERBOSE,
 )
 
+_NULL_ADDRESS_RE = re.compile(r"^\s*%(?P<result>[-\w.$]+) = ptrtoint ptr null to i\d+(?:, ![^\n]*)?$")
 _IDENTITY_BITCAST_RE = re.compile(
     r"^\s*%(?P<result>[\w.$-]+)\s*=\s*bitcast\s+"
     r"(?P<source_type>ptr|i\d+)\s+(?P<value>[^\s,]+)\s+to\s+"
@@ -486,6 +487,12 @@ def _rewrite_function_text(fn_text: str, thread_locals: frozenset = frozenset())
                                     or gep.group("result") in foldable_global_geps):
                 gep_candidates.append((gep.group("result"), len(kept), gep.group("base")))
                 kept.append(line)
+                continue
+        if "ptrtoint ptr null to " in stripped:
+            zero = _NULL_ADDRESS_RE.match(stripped)
+            if zero is not None:
+                replacements[zero.group("result")] = "0"
+                changed = True
                 continue
         if "bitcast " in stripped:
             identity = _IDENTITY_BITCAST_RE.match(stripped)
