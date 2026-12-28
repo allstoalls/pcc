@@ -770,8 +770,6 @@ class _Builder:
         local = set()
         free = set()
         is_class = block.kind == "class"
-        inner_bound = set(bound or ()) if is_class else set()
-        inner_declared = set(declared) if is_class else None
         for name in block.symbols:
             flags = block.symbols[name]
             if flags & GLOBAL:
@@ -803,6 +801,13 @@ class _Builder:
                 names[name] = self.resolved(name, bound, around)
                 if names[name] == FREE_NAME:
                     free.add(name)
+        # A leaf has no children that can capture locals, request
+        # cells or contribute inlined names. Its own directives above
+        # still have to be validated and resolved.
+        if not block.children and not is_class:
+            return free
+        inner_bound = set(bound or ()) if is_class else set()
+        inner_declared = set(declared) if is_class else None
         if is_class:
             inner_bound.update(_CLASS_CELLS)
         else:

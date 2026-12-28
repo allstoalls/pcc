@@ -223,14 +223,13 @@ class code(_CodeType):
     __module__ = "builtins"
 
     def __new__(cls):
-        return object.__new__(cls)
+        return _new_code(cls)
 
     def __init__(self):
         self._name = ""
         self._qualname = ""
         self._filename = ""
         self._first = 1
-        self._shift = 0             # what replace() moved the lines by
         self._flags = 0
         self._argcount = 0
         self._posonly = 0
@@ -254,9 +253,6 @@ class code(_CodeType):
         self._comprehensions = ()
         self._loops = ()            # calls of a builtin function with a generator expression
         self._repeats = ()          # the jumps back of comprehensions
-        self._version = 0           # -1 if _pcc_watch marks some of _ops
-        self._watch = None
-        self._definition = 0        # for _pcc_frames.described
 
     @property
     def co_name(self):
@@ -459,7 +455,7 @@ class code(_CodeType):
                 changes[name] = value
             else:
                 raise TypeError("replace() got an unexpected keyword argument '" + name + "'")
-        code = Code()
+        code = _new_code(Code)
         code._name = changes.get("co_name", self._name)
         code._qualname = changes.get("co_qualname", self._qualname)
         code._filename = changes.get("co_filename", self._filename)
@@ -475,7 +471,9 @@ class code(_CodeType):
         code._varnames = self._varnames
         code._cellvars = self._cellvars
         code._freevars = self._freevars
-        code._ops = _unmarked(self)
+        # Monitoring marks instructions in place, even if both objects
+        # were unmonitored when replace() was called.
+        code._ops = self._ops.copy() if self._watch is None else _unmarked(self)
         code._args = self._args
         code._data = self._data
         code._places = self._places
@@ -536,6 +534,21 @@ def _same_constants(first, second):
 
 Code = code
 
+
+def _new_code(cls):
+    """Allocate the state that is fresh for every code object.
+
+    Compiling, replacing and restoring each fill in the whole instruction
+    stream and its tables. Only an empty Code() needs the default tables.
+    """
+    made = object.__new__(cls)
+    made._shift = 0       # line adjustment from replace()
+    made._version = 0     # -1 while _pcc_watch marks instructions
+    made._watch = None
+    made._definition = 0  # for _pcc_frames.described
+    return made
+
+
 # The fields of a code object that marshal writes as they are.
 _STORED = (
     "_name", "_qualname", "_first", "_shift", "_flags", "_argcount", "_posonly", "_kwonly", "_parameters",
@@ -576,7 +589,7 @@ def stored(code, filename=None):
 def restored(values, filename=""):
     """The code object that ``stored`` made ``values`` of."""
     fields, instructions, consts, inside, own = values
-    code = Code()
+    code = _new_code(Code)
     for name, value in zip(_STORED, fields, strict=True):
         setattr(code, name, value)
     code._filename = filename = filename if own is None else own
@@ -584,9 +597,9 @@ def restored(values, filename=""):
     for index, value in inside:
         code._consts[index] = restored(value, filename)
     numbers = _unpacked(instructions)
-    ops = code._ops
-    args = code._args
-    places = code._places
+    ops = code._ops = []
+    args = code._args = []
+    places = code._places = []
     line = 0
     at = 0
     while at < len(numbers):
@@ -805,7 +818,7 @@ class _Compiler:
         for name in unit.freevars:
             shown.append((name, len(unit.slot_names), True))
             unit.slot_names.append(name)
-        code = Code()
+        code = _new_code(Code)
         code._name = unit.name
         code._qualname = unit.qualname
         code._filename = self.filename

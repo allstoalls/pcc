@@ -91,6 +91,27 @@ def test_indirect_eval_does_not_make_up_a_missing_frame(text):
         _INTERPRETER._eval(text)
 
 
+def test_compiled_code_replacement_has_private_marks_and_round_trips():
+    import _pcc_compile as compiler
+
+    api = _INTERPRETER
+    original = api.compile_string("(lambda n: n + 1)(x)", "private.py", 258)
+    clone = original.replace(co_filename="copied.py", co_firstlineno=11)
+    restored = compiler.restored(compiler.stored(original))
+    assert clone._ops is not original._ops and restored._ops is not original._ops
+    assert set(vars(compiler.Code())) == set(vars(original)) == set(vars(clone)) == set(vars(restored))
+    assert original._ops[0] > 0
+    clone._ops[0] *= -1
+    clone._watch = object()
+    clean = clone.replace()
+    assert original._ops == restored._ops == clean._ops
+    assert clean._shift == 10 and clean._watch is None and clean._version == clean._definition == 0
+    for obj in original, restored, clean:
+        assert api.eval_code(obj, {"x": 5}, None) == 6
+    with pytest.raises(SyntaxError, match="no binding"):
+        api.compile_string("def f():\n    nonlocal not_here\n", "private.py", 257)
+
+
 def test_compiled_code_is_not_read_again_and_uses_fresh_namespaces(monkeypatch):
     api = _INTERPRETER
     expr = api.compile_string("x + len(names)", "test_expr.py", 258)
@@ -235,6 +256,30 @@ def test_native_program_gives_cpython_results(tmp_path):
         kind, index, separate, real = real.split(" ", 3)
         assert ours.startswith(" ".join((kind, index, separate)) + " "), ours
         assert _without_implementation(ours.split(" ", 3)[3]) == _without_implementation(real), source
+
+
+def test_native_code_replacement_and_scope_resolution(tmp_path):
+    expected, native = _compile_and_run(
+        tmp_path, "compiled_code", """
+import marshal
+
+program = compile("(lambda a: a + x)(3)", "source.py", "eval")
+other = program.replace(co_filename="changed.py", co_firstlineno=5)
+restored = marshal.loads(marshal.dumps(program))
+print(program is other, restored is program)
+for current in (program, other, restored):
+    print(current.co_filename, current.co_firstlineno, eval(current, {"x": 7}))
+
+def check():
+    body = "def outer(n):\\n    def inner():\\n        nonlocal n\\n        n += 1\\n        return n\\n    return inner"
+    space = {}
+    exec(compile(body, "closure.py", "exec"), space)
+    increment = space["outer"](5)
+    print(increment(), increment())
+
+check()
+""")
+    assert native == expected
 
 
 def test_native_wrappers_take_cpython_arguments(tmp_path):
