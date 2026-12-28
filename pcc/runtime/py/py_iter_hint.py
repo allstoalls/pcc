@@ -10,7 +10,8 @@ runtime needs no estimate, but the methods that give it are the program's.
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    C_POINTER_SIZE, PY_FLAG_ITER_DICT, PY_FLAG_ITER_SET, PY_TYPE_ITER, PY_TYPE_MEMORYVIEW,
+    C_POINTER_SIZE, PY_FLAG_ITER_DICT, PY_FLAG_ITER_SET, PY_TYPE_GEN, PY_TYPE_INSTANCE, PY_TYPE_ITER, PY_TYPE_MEMORYVIEW,
+    PY_TYPE_USER_CLASS_START,
     PY_TYPE_BOOL, PY_TYPE_INT, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
 
@@ -41,6 +42,7 @@ pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_incref = extern("py_incref", (c_ptr,), c_void)
 py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
@@ -183,13 +185,49 @@ def _check_hint(source, hint) -> None:
         py_raise_named_error(2, cstr(""), source, cstr(".__length_hint__() must return a non-negative int"))
 
 
+def _object_of_iterator(source):
+    """The object of the program that a sequence iterator goes through, a NEW
+    reference, or NULL."""
+    if is_tagged_int(source) != 0 or load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_ITER:
+        return null()
+    if load_i64(source, 24) < 0:  # iter(callable, sentinel)
+        return null()
+    found = pcc_gc_load_ptr(source, ptr_add(source, 16))
+    if ptr_is_null(found) != 0 or is_tagged_int(found) != 0:
+        return null()
+    tag: int = load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return null()
+    py_incref(found)
+    return found
+
+
+def _asks_nothing(source) -> int:
+    """1 for a generator and for the builtin iterators whose length CPython
+    gets, if they have one, without the program's code or an exception."""
+    if is_tagged_int(source) != 0:
+        return 0
+    if load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_GEN:
+        return 1
+    kind: int = py_iter_adapter_kind(source)
+    return 1 if kind >= 0 and kind != _REVERSED and kind != _LONGRANGE_ITER else 0
+
+
 @c_abi_export("py_iterable_ask_length")
 def py_iterable_ask_length(source_slot) -> int:
     """Call the ``__len__``, else the ``__length_hint__``, of the iterable in a
     slot that keeps it alive. 0, or -1 with the exception. CPython sizes the
     result with the answer; a TypeError means that there is none."""
+    if _asks_nothing(load_ptr(source_slot, 0)) != 0:
+        return 0
     handled = stack_alloc(C_POINTER_SIZE)
     store_i64(handled, 0, 0)
+    stepped = _object_of_iterator(load_ptr(source_slot, 0))
+    if ptr_is_null(stepped) == 0:
+        # CPython's iterator over an object with __getitem__ asks the object.
+        py_user_len_dispatch(stepped, handled)
+        py_decref(stepped)
+        return 0 if py_err_occurred() == 0 or _type_error_ignored() != 0 else -1
     py_user_len_dispatch(load_ptr(source_slot, 0), handled)
     if py_err_occurred() != 0:
         if _type_error_ignored() == 0:

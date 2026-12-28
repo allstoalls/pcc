@@ -102,6 +102,8 @@ py_tuple_len         = extern("py_tuple_len",         (c_ptr,),                 
 
 py_dict_view_contains = extern("py_dict_view_contains", (c_ptr, c_int64, c_ptr), c_int64)
 py_dict_view_kind = extern("py_dict_view_kind", (c_ptr,), c_int64)
+py_range_contains = extern("py_range_contains", (c_ptr, c_ptr), c_int64)
+py_range_is = extern("py_range_is", (c_ptr,), c_int64)
 py_dict_view_list = extern("py_dict_view_list", (c_ptr,), c_ptr)
 py_dict_contains     = extern("py_dict_contains",     (c_ptr, c_ptr),              c_int64)
 py_dict_get          = extern("py_dict_get",          (c_ptr, c_ptr),              c_ptr)
@@ -3522,6 +3524,8 @@ def py_obj_contains(container, item) -> int:
         view: int = py_dict_view_kind(container)
         if view >= 0:
             return py_dict_view_contains(container, view, item)
+        if py_range_is(container) != 0:
+            return 1 if py_range_contains(container, item) > 0 else 0
         # ``item in cls`` calls the metaclass's __contains__ (enum classes).
         selected = stack_alloc(8)
         store_i64(selected, 0, 0)

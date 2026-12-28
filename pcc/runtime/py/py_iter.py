@@ -842,7 +842,10 @@ def _obj_iter_body(o, unpacking: int):
     view: int = py_dict_view_kind(o)
     if view >= 0:
         return py_dict_view_iter(o, view)
-    if py_iter_adapter_kind(o) >= 0:
+    kind: int = _lazy_kind(o)
+    if kind == _RANGE_CLASS:
+        return py_range_iter(o)
+    if kind >= 0:
         # map, filter, zip, enumerate and reversed are their own iterators.
         py_incref(o)
         return o
@@ -1506,10 +1509,8 @@ def py_iter_adapter_class_kind(cls) -> int:
     return -1
 
 
-@c_abi_export("py_iter_adapter_kind")
-def py_iter_adapter_kind(o) -> int:
-    """Which lazy builtin iterator ``o`` is, or -1 for any other object
-    (a range included: it is iterable, not an iterator)."""
+def _lazy_kind(o) -> int:
+    """Which lazy builtin iterator ``o`` is, _RANGE_CLASS for a range, or -1."""
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return -1
     tag: int = load_i32(o, 8)
@@ -1517,9 +1518,16 @@ def py_iter_adapter_kind(o) -> int:
         return -1
     if pcc_capi_is_cext_type_tag(tag) != 0:
         return -1
-    kind: int = py_iter_adapter_class_kind(
+    return py_iter_adapter_class_kind(
         pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
     )
+
+
+@c_abi_export("py_iter_adapter_kind")
+def py_iter_adapter_kind(o) -> int:
+    """Which lazy builtin iterator ``o`` is, or -1 for any other object
+    (a range included: it is iterable, not an iterator)."""
+    kind: int = _lazy_kind(o)
     if kind == _RANGE_CLASS:
         return -1
     return kind
@@ -2464,15 +2472,6 @@ def py_range_is(o) -> int:
     return 1 if py_iter_adapter_class_kind(cls) == _RANGE_CLASS else 0
 
 
-def _range_store(o, name, value) -> int:
-    """Store one attribute of a range; on failure release ``o`` and return -1."""
-    if py_instance_setattr(o, name, value) != 0:
-        py_runtime_error_if_unset(cstr("range"), cstr("state store failed"))
-        py_decref(o)
-        return -1
-    return 0
-
-
 def _range_make(start, stop, step):
     """A NEW range of the ints ``start``, ``stop`` and ``step`` (borrowed;
     step is not 0), or NULL."""
@@ -2480,38 +2479,63 @@ def _range_make(start, stop, step):
     if ptr_is_null(length) != 0:
         return null()
     made = _adapter_new(_RANGE_CLASS)
-    if ptr_is_null(made) == 0:
-        if _range_store(made, cstr("start"), start) != 0:
-            made = null()
-    if ptr_is_null(made) == 0:
-        if _range_store(made, cstr("stop"), stop) != 0:
-            made = null()
-    if ptr_is_null(made) == 0:
-        if _range_store(made, cstr("step"), step) != 0:
-            made = null()
-    if ptr_is_null(made) == 0:
-        if _range_store(made, cstr("__pcc_len__"), length) != 0:
-            made = null()
+    if (ptr_is_null(made) == 0 and is_tagged_int(start) != 0 and is_tagged_int(stop) != 0
+            and is_tagged_int(step) != 0 and is_tagged_int(length) != 0):
+        # Small ints own nothing, and nobody else has the new object.
+        _state_set_int(made, _RANGE_FIELD_START, untag_int(start))
+        _state_set_int(made, _RANGE_FIELD_STOP, untag_int(stop))
+        _state_set_int(made, _RANGE_FIELD_STEP, untag_int(step))
+        _state_set_int(made, _RANGE_FIELD_LEN, untag_int(length))
+        return made
+    if ptr_is_null(made) == 0 and _adapter_store(made, _RANGE_FIELD_START, start) != 0:
+        made = null()
+    if ptr_is_null(made) == 0 and _adapter_store(made, _RANGE_FIELD_STOP, stop) != 0:
+        made = null()
+    if ptr_is_null(made) == 0 and _adapter_store(made, _RANGE_FIELD_STEP, step) != 0:
+        made = null()
+    if ptr_is_null(made) == 0 and _adapter_store(made, _RANGE_FIELD_LEN, length) != 0:
+        made = null()
     py_decref(length)
     return made
 
 
-def _range_arg(args, index: int):
-    """range()'s argument ``index`` through __index__, as range_new's
-    PyNumber_Index: a NEW int, or NULL with its TypeError."""
-    value = py_tuple_get(args, index)
-    if ptr_is_null(value) != 0:
+@c_abi_export("py_range_to")
+def py_range_to(stop):
+    """range(stop)."""
+    return py_range_stepping(tag_int(0), stop, tag_int(1))
+
+
+@c_abi_export("py_range_between")
+def py_range_between(start, stop):
+    """range(start, stop)."""
+    return py_range_stepping(start, stop, tag_int(1))
+
+
+@c_abi_export("py_range_stepping")
+def py_range_stepping(start, stop, step):
+    """range(start, stop, step) of any objects (borrowed), as range_new: each
+    goes through __index__ in turn. A NEW range, or NULL with an error."""
+    result = null()
+    first = py_obj_index(start)
+    if ptr_is_null(first) != 0:
         return null()
-    result = py_obj_index(value)
-    py_decref(value)
+    second = py_obj_index(stop)
+    if ptr_is_null(second) == 0:
+        third = py_obj_index(step)
+        if ptr_is_null(third) == 0:
+            if _int_sign(third) == 0:
+                py_raise_owned(py_exc_new(2, cstr("range() arg 3 must not be zero")))
+            else:
+                result = _range_make(first, second, third)
+            py_decref(third)
+        py_decref(second)
+    py_decref(first)
     return result
 
 
-def _range_checked(start, stop, step):
-    if _int_sign(step) == 0:
-        py_raise_owned(py_exc_new(2, cstr("range() arg 3 must not be zero")))
-        return null()
-    return _range_make(start, stop, step)
+def _tuple_word(items, index: int):
+    """The item of a tuple, borrowed."""
+    return pcc_gc_load_ptr(items, ptr_add(items, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
 
 
 def _range_call(args, kwargs):
@@ -2531,29 +2555,13 @@ def _range_call(args, kwargs):
         store_i8(message, length, 0)
         py_raise_owned(py_exc_new(3, message))
         return null()
-    first = _range_arg(args, 0)
-    if ptr_is_null(first) != 0:
-        return null()
+    # The arguments never change, and the caller keeps them.
+    first = _tuple_word(args, 0)
     if count == 1:
-        made = _range_checked(tag_int(0), first, tag_int(1))
-        py_decref(first)
-        return made
-    second = _range_arg(args, 1)
-    if ptr_is_null(second) != 0:
-        py_decref(first)
-        return null()
-    third = tag_int(1)
-    if count == 3:
-        third = _range_arg(args, 2)
-        if ptr_is_null(third) != 0:
-            py_decref(first)
-            py_decref(second)
-            return null()
-    result = _range_checked(first, second, third)
-    py_decref(first)
-    py_decref(second)
-    py_decref(third)
-    return result
+        return py_range_to(first)
+    if count == 2:
+        return py_range_between(first, _tuple_word(args, 1))
+    return py_range_stepping(first, _tuple_word(args, 1), _tuple_word(args, 2))
 
 
 @c_abi_export("py_range_bound_i64")
@@ -2595,13 +2603,13 @@ _RANGE_FIELDS = 4
 def _range_fields(r, fields) -> int:
     """Load r's start, stop, step and length into ``fields``: 0, or -1
     with an error and nothing held."""
-    start = py_obj_getattr(r, cstr("start"))
+    start = py_instance_get_field(r, _RANGE_FIELD_START)
     store_ptr(fields, _RANGE_FIELD_START * C_POINTER_SIZE, start)
-    stop = py_obj_getattr(r, cstr("stop"))
+    stop = py_instance_get_field(r, _RANGE_FIELD_STOP)
     store_ptr(fields, _RANGE_FIELD_STOP * C_POINTER_SIZE, stop)
-    step = py_obj_getattr(r, cstr("step"))
+    step = py_instance_get_field(r, _RANGE_FIELD_STEP)
     store_ptr(fields, _RANGE_FIELD_STEP * C_POINTER_SIZE, step)
-    length = py_obj_getattr(r, cstr("__pcc_len__"))
+    length = py_instance_get_field(r, _RANGE_FIELD_LEN)
     store_ptr(fields, _RANGE_FIELD_LEN * C_POINTER_SIZE, length)
     if (ptr_is_null(start) == 0 and ptr_is_null(stop) == 0
             and ptr_is_null(step) == 0 and ptr_is_null(length) == 0):
@@ -2623,11 +2631,31 @@ def _range_field(fields, index: int):
     return load_ptr(fields, index * C_POINTER_SIZE)
 
 
+@c_abi_export("py_range_small_numbers")
+def py_range_small_numbers(o, numbers) -> int:
+    """1 with the start, the step and the length in ``numbers`` when ``o`` is a
+    range of nothing but small ints, else 0."""
+    if _lazy_kind(o) != _RANGE_CLASS:
+        return 0
+    # The numbers of a range never change, and small ones own nothing.
+    start = _state_word(o, _RANGE_FIELD_START)
+    stop = _state_word(o, _RANGE_FIELD_STOP)
+    step = _state_word(o, _RANGE_FIELD_STEP)
+    length = _state_word(o, _RANGE_FIELD_LEN)
+    if (is_tagged_int(start) == 0 or is_tagged_int(stop) == 0 or is_tagged_int(step) == 0
+            or is_tagged_int(length) == 0):
+        return 0
+    store_i64(numbers, 0, untag_int(start))
+    store_i64(numbers, 8, untag_int(step))
+    store_i64(numbers, 16, untag_int(length))
+    return 1
+
+
 @c_abi_export("py_range_len")
 def py_range_len(r) -> int:
     """len(r): the length, or -1 with CPython's OverflowError when it does
     not fit a Py_ssize_t."""
-    length = py_obj_getattr(r, cstr("__pcc_len__"))
+    length = py_instance_get_field(r, _RANGE_FIELD_LEN)
     if ptr_is_null(length) != 0:
         return -1
     overflow = stack_alloc(4)
@@ -2643,7 +2671,7 @@ def py_range_len(r) -> int:
 @c_abi_export("py_range_bool")
 def py_range_bool(r) -> int:
     """bool(r): 1 or 0, -1 with an error; no length is too large."""
-    length = py_obj_getattr(r, cstr("__pcc_len__"))
+    length = py_instance_get_field(r, _RANGE_FIELD_LEN)
     if ptr_is_null(length) != 0:
         return -1
     result: int = 1 if _int_sign(length) != 0 else 0
@@ -2816,6 +2844,16 @@ def _range_position(r, x):
     """The index of the int ``x`` in ``r`` as CPython's range_contains_long
     and range_index find it: a NEW int, tag_int(-1) when ``x`` is not in
     ``r``, or NULL with an error."""
+    numbers = stack_alloc(3 * 8)
+    if is_tagged_int(x) != 0 and py_range_small_numbers(r, numbers) != 0:
+        beyond: int = untag_int(x) - load_i64(numbers, 0)
+        stride: int = load_i64(numbers, 8)
+        if stride < 0:
+            beyond = -beyond
+            stride = -stride
+        if beyond >= 0 and beyond % stride == 0 and beyond // stride < load_i64(numbers, 16):
+            return tag_int(beyond // stride)
+        return tag_int(-1)
     value = py_obj_index(x)
     if ptr_is_null(value) != 0:
         return null()
@@ -3091,6 +3129,15 @@ def _range_slice(fields, sl):
 @c_abi_export("py_range_getitem")
 def py_range_getitem(r, key):
     """r[key]: a NEW int for an index, a NEW range for a slice."""
+    numbers = stack_alloc(3 * 8)
+    if is_tagged_int(key) != 0 and py_range_small_numbers(r, numbers) != 0:
+        place: int = untag_int(key)
+        items: int = load_i64(numbers, 16)
+        if place < 0:
+            place = place + items
+        if place >= 0 and place < items:
+            # No item is beyond the stop, a small int.
+            return tag_int(load_i64(numbers, 0) + place * load_i64(numbers, 8))
     indexing: int = _range_index_operand(key)
     if indexing == 0 and py_obj_is_slice(key) == 0:
         message = stack_alloc(160)

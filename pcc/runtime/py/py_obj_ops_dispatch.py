@@ -376,6 +376,10 @@ py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_view_class_kind = extern("py_dict_view_class_kind", (c_ptr,), c_int64)
 py_dict_view_kind = extern("py_dict_view_kind", (c_ptr,), c_int64)
+py_range_bool = extern("py_range_bool", (c_ptr,), c_int64)
+py_range_getitem = extern("py_range_getitem", (c_ptr, c_ptr), c_ptr)
+py_range_is = extern("py_range_is", (c_ptr,), c_int64)
+py_range_len = extern("py_range_len", (c_ptr,), c_int64)
 py_dict_view_len = extern("py_dict_view_len", (c_ptr,), c_int64)
 py_dict_view_new = extern("py_dict_view_new", (c_ptr, c_int64), c_ptr)
 py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
@@ -1061,6 +1065,8 @@ def py_obj_truthy(o) -> int:
     # A class's truth is its metaclass's __bool__/__len__: the special lookup
     # on a class object resolves its metaclass, as CPython's type slots do.
     if _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
+        if py_range_is(o) != 0:
+            return 1 if py_range_bool(o) > 0 else 0
         return py_user_truth(o)
     return 1
 
@@ -2690,6 +2696,8 @@ def py_obj_len(o) -> int:
     if _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
         if py_dict_view_kind(o) >= 0:
             return py_dict_view_len(o)
+        if py_range_is(o) != 0:
+            return py_range_len(o)
         # len(cls) calls the metaclass's __len__ (enum classes).
         return py_user_len_dispatch(o, null())
     return 0
@@ -2718,6 +2726,8 @@ def py_builtin_len(o) -> int:
             cext_len: int = pcc_capi_cext_object_length(o)
             if cext_len >= 0 or py_err_occurred() != 0:
                 return cext_len
+        elif py_range_is(o) != 0:
+            return py_range_len(o)
         elif _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
             handled = stack_alloc(8)
             store_i64(handled, 0, 0)
@@ -2901,6 +2911,8 @@ def py_obj_getitem(o, k):
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:
         return py_bytes_getitem(o, k)
     if _is_instance_tag(tag) != 0 or tag == PY_TYPE_CLASS:
+        if py_range_is(o) != 0:
+            return py_range_getitem(o, k)
         # cls[key] calls the metaclass's __getitem__ (enum classes).
         return py_user_getitem_dispatch(o, k)
     if tag == PY_TYPE_NONE and pcc_capi_is_type_object_value(o) != 0:

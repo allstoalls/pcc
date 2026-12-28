@@ -12,6 +12,10 @@ one run behind another one or behind the items of a list.
 ``pcc_gc_share_steps`` takes every so many-th item, or fills every so many-th
 place: ``one_after_the_other`` says that with steps of one word it fills a run.
 
+``_list_extend_numbers`` gives a list the small ints of a range, which own
+nothing. ``each_number_once`` says that each of the places behind the items is
+written once, and ``the_items_stay`` that none of an item is.
+
 The terms come from the source of the function, where a digest pins what else
 it and its callers do.
 """
@@ -20,8 +24,8 @@ from __future__ import annotations
 from pcc.proof.arithmetic import add_assoc, add_comm, nat_eq_true, suc_add, suc_mul, zero_add
 from pcc.proof.prelude import Eq, Refl, cong, decided, sym, trans
 from pcc.proof.runtime import Bool, Nat, impossible, linear, rewrite
-from pcc.proof.set_words import never, once, times, upto
-from pcc.proof.shared_run_source import both, copies, item_of, more_at_once, one_more, places, step_from, step_to
+from pcc.proof.set_words import later, never, once, times, upto
+from pcc.proof.shared_run_source import both, copies, item_of, more_at_once, number_to, one_more, places, step_from, step_to
 
 
 # -- owners ---------------------------------------------------------------------
@@ -210,3 +214,32 @@ def behind_all(place: Nat, index: Nat, words: Nat, behind: Eq[index + words <= p
 def no_other_place(place: Nat, count: Nat, copies_made: Nat, behind: Eq[count * copies_made <= place, True]) -> Eq[
     times(place, places(0, count, count, copies_made)), 0]:
     return trans(one_run(place, 0, count, copies_made), behind_all(place, 0, count * copies_made, linear(behind)))
+
+
+# -- small ints -----------------------------------------------------------------
+
+def numbered(length: Nat, index: Nat, rounds: Nat) -> list[Nat]:
+    """The places that the rounds of _list_extend_numbers write."""
+    match rounds:
+        case 0:
+            return []
+        case _:
+            return [number_to(length, index), *numbered(length, index + 1, rounds - 1)]
+
+
+def numbers_follow(length: Nat, index: Nat, rounds: Nat) -> Eq[numbered(length, index, rounds), upto(length + index, rounds)]:
+    match rounds:
+        case 0:
+            return Refl()
+        case _:
+            return cong(lambda rest: [length + index, *rest], numbers_follow(length, index + 1, rounds - 1))
+
+
+def each_number_once(place: Nat, length: Nat, count: Nat, behind: Eq[length <= place, True], within: Eq[place < length + count, True]) -> Eq[
+    times(place, numbered(length, 0, count)), 1]:
+    return rewrite(numbers_follow(length, 0, count), once(place, length, count, behind, within))
+
+
+def the_items_stay(place: Nat, length: Nat, count: Nat, before: Eq[place < length, True]) -> Eq[
+    times(place, numbered(length, 0, count)), 0]:
+    return rewrite(numbers_follow(length, 0, count), later(place, length, count, before))

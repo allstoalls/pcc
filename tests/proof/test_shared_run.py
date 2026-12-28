@@ -24,6 +24,13 @@ OWNED = '''                while owned < times:
 '''
 
 
+ROOM = '            if length + count <= load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):\n'
+LONGER = '''                store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)
+                status = 0
+'''
+NUMBER = 'store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(start + index * step))'
+
+
 def altered(name, old, new):
     text = (extract.RUNTIME / name).read_text(encoding='utf-8')
     assert text.count(old) == 1, (old, text.count(old))
@@ -64,6 +71,29 @@ def test_a_wrong_place_or_count_has_no_proof(old, new):
     assert Path(error.value.path).name == 'shared_run.py'
 
 
+@pytest.mark.parametrize('new', [
+    NUMBER.replace('(length + index)', 'index'),
+    NUMBER.replace('(length + index)', '(length + index + 1)'),
+    NUMBER.replace('(length + index)', 'length'),
+])
+def test_a_small_int_at_a_wrong_place_has_no_proof(new):
+    generated = extract.translate(altered('py_list.py', NUMBER, new))
+    session = Session()
+    session._check_source('<altered shared run>', 'pcc.proof.shared_run_source', generated)
+    with pytest.raises(CheckError) as error:
+        session.load('pcc.proof.shared_run')
+    assert Path(error.value.path).name == 'shared_run.py'
+
+
+@pytest.mark.parametrize('new', [
+    NUMBER.replace('tag_int(start + index * step)', 'start'),
+    NUMBER.replace('+ index * step', '+ step'),
+])
+def test_another_word_than_a_small_int_needs_a_review(new):
+    with pytest.raises(Unsupported):
+        extract.translate(altered('py_list.py', NUMBER, new))
+
+
 @pytest.mark.parametrize('name,old,new', [
     ('py_obj.py', OWNED, OWNED.replace('owned + 1', 'owned + 2')),
     ('py_obj.py', OWNED, OWNED.replace('while', 'if')),
@@ -71,8 +101,10 @@ def test_a_wrong_place_or_count_has_no_proof(old, new):
     ('py_obj.py', 'if alone == 0 or _count_more_alone(value, times) == 0:', 'if _count_more_alone(value, times) == 0:'),
     ('py_obj.py', 'if alone == 0 or _count_more_alone(value, 1) == 0:', 'if alone == 0 or _count_more_alone(value, 2) == 0:'),
     ('py_list.py', 'pcc_gc_share_steps(items, step_v, count, out_items, 1)', 'pcc_gc_share_steps(items, step_v, want, out_items, 1)'),
-    ('py_list.py', '            if length + count <= load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):\n', '            if count > 0:\n'),
-    ('py_list.py', 'store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)', 'store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, count)'),
+    ('py_list.py', ROOM + '                pcc_gc_share_run(', '            if count > 0:\n                pcc_gc_share_run('),
+    ('py_list.py', ROOM + '                items = ', '            if count > 0:\n                items = '),
+    ('py_list.py', LONGER + '        _list_unlock_pair(a, source_locked)', LONGER.replace('length + count', 'count') + '        _list_unlock_pair(a, source_locked)'),
+    ('py_list.py', LONGER + '        _list_unlock(a)', LONGER.replace('length + count', 'count') + '        _list_unlock(a)'),
     ('py_tuple.py', '    out = _tuple_new_or_raise(left + right)\n', '    out = _tuple_new_or_raise(left)\n'),
     ('py_tuple.py', '    if count <= _TUPLE_MOST_ITEMS // length:\n', '    if count > 0:\n'),
 ])

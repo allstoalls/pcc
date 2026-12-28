@@ -2500,7 +2500,13 @@ def _range_install(cls, member: int) -> int:
 @c_abi_export("py_range_class_new")
 def py_range_class_new():
     """A new builtin class ``range`` with its members, or NULL."""
-    cls = py_class_new_builtin(cstr("range"), null(), 0, null(), 0)
+    # The fields of _range_make, in its order.
+    fields = stack_alloc(4 * C_POINTER_SIZE)
+    store_ptr(fields, 0, cstr("start"))
+    store_ptr(fields, C_POINTER_SIZE, cstr("stop"))
+    store_ptr(fields, 2 * C_POINTER_SIZE, cstr("step"))
+    store_ptr(fields, 3 * C_POINTER_SIZE, cstr("__pcc_len__"))
+    cls = py_class_new_builtin(cstr("range"), null(), 0, fields, 4)
     if ptr_is_null(cls) != 0:
         return null()
     member: int = 0

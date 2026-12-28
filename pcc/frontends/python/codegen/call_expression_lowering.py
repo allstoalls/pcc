@@ -1119,7 +1119,12 @@ class CallExpressionLoweringMixin:
     def _emit_range_object_call(self, expr: Call) -> ir.Value:
         """range(...) as a value: the range class called with the call's
         arguments, a lazy range object (loops over range(...) keep their
-        native induction lowering and never come here)."""
+        native induction lowering and never come here). A call with one to
+        three plain arguments makes the range without the class's call."""
+        maker = {1: "py_range_to", 2: "py_range_between", 3: "py_range_stepping"}.get(len(expr.args))
+        if (maker is not None and not expr.kwargs and self._split_starstar_kwargs_unpack(expr.args) is None
+                and not any(self._is_starred_unpack_expr(argument) for argument in expr.args)):
+            return self._emit_owned_operand_runtime_call(expr, maker, len(expr.args))
         return self._emit_builtin_class_call(
             expr, "py_iter_adapter_type",
             (ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"]),), "range",

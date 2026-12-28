@@ -68,6 +68,7 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     wrapping_mul_i64,
+    tag_int,
 )
 
 py_incref            = extern("py_incref",            (c_ptr,),                     c_void)
@@ -808,6 +809,9 @@ _SET_CONSTRUCTOR_RESULT = 1
 _SET_CONSTRUCTOR_ERROR = 2
 _SET_CONSTRUCTOR_SLOT_COUNT = 3
 _SET_CONSTRUCTOR_SLOT_BYTES = 8
+# A larger range gives its items one by one.
+_SET_RANGE_MOST = 16777216
+py_range_small_numbers = extern("py_range_small_numbers", (c_ptr, c_ptr), c_int64)
 
 define_global_i32("pcc_set_constructor_borrowed_map", -1)
 define_global_i32("pcc_set_constructor_owned_map", 3)
@@ -833,6 +837,8 @@ def _set_constructor_drop(slots: c_ptr, tokens: c_ptr, index: int) -> None:
 @c_abi_export("py_set_from_iterable")
 def py_set_from_iterable(src):
     plain = _set_of_plain(src)
+    if ptr_is_null(plain) != 0 and py_err_occurred() == 0:
+        plain = _set_of_range(src)
     if ptr_is_null(plain) == 0 or py_err_occurred() != 0:
         return plain
     borrowed = stack_alloc(_SET_CONSTRUCTOR_SLOT_BYTES)
@@ -2166,6 +2172,29 @@ def _set_of_plain(source):
         return null()
     differ: int = 1 if _ptr_is_set(source) or load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT else 0
     return _set_of_words(words, load_i64(count, 0), differ)
+
+
+def _set_of_range(source):
+    """set(source) for a range of small ints; NULL without an exception for
+    any other source."""
+    numbers = stack_alloc(3 * 8)
+    if py_range_small_numbers(source, numbers) == 0:
+        return null()
+    start: int = load_i64(numbers, 0)
+    step: int = load_i64(numbers, 8)
+    count: int = load_i64(numbers, 16)
+    if count > _SET_RANGE_MOST:
+        return null()
+    items = malloc(count * 8 + 8)
+    if ptr_is_null(items) != 0:
+        return null()
+    index: int = 0
+    while index < count:
+        store_ptr(items, index * 8, tag_int(start + index * step))
+        index = index + 1
+    result = py_set_from_static_items(items, count)
+    free(items)
+    return result
 
 
 @c_abi_export("py_set_from_static_items")

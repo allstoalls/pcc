@@ -161,6 +161,7 @@ py_int_mod = extern("py_int_mod", (c_ptr, c_ptr), c_ptr)
 py_int_divmod_slots = extern("py_int_divmod_slots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_neg = extern("py_int_neg", (c_ptr,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
+py_range_small_numbers = extern("py_range_small_numbers", (c_ptr, c_ptr), c_int64)
 py_int_sub = extern("py_int_sub", (c_ptr, c_ptr), c_ptr)
 py_int_and = extern("py_int_and", (c_ptr, c_ptr), c_ptr)
 py_int_pow = extern("py_int_pow", (c_ptr, c_ptr), c_ptr)
@@ -2818,6 +2819,28 @@ def _sum_refused_start(start):
     return null()
 
 
+def _sum_of_range(source):
+    """The sum of a range, a small int, when no step to it can leave the
+    machine integers: fewer than 2**29 items within 2**31. Else NULL."""
+    numbers = stack_alloc(3 * 8)
+    if py_range_small_numbers(source, numbers) == 0:
+        return null()
+    start: int = load_i64(numbers, 0)
+    count: int = load_i64(numbers, 16)
+    if count == 0:
+        return tag_int(0)
+    if count > 536870912 or start > 2147483648 or start < -2147483648:
+        return null()
+    step: int = load_i64(numbers, 8)
+    if count > 1 and (step > 4294967296 or step < -4294967296):
+        return null()
+    way: int = (count - 1) * step
+    last: int = start + way
+    if last > 2147483648 or last < -2147483648:
+        return null()
+    return tag_int(((start + last) * count) // 2)
+
+
 @c_abi_export("py_builtin_sum")
 def py_builtin_sum(iterable, start):
     """sum(iterable, start) as CPython 3.15's builtin_sum_impl; a NULL start
@@ -2831,6 +2854,10 @@ def py_builtin_sum(iterable, start):
     compensated sum per part, and the first other item continues in the
     generic + loop.
     """
+    if ptr_is_null(start) != 0 or is_tagged_int(start) != 0:
+        total = _sum_of_range(iterable)
+        if ptr_is_null(total) == 0:
+            return total if ptr_is_null(start) != 0 else py_int_add(start, total)
     it = py_obj_iter(iterable)
     if ptr_is_null(it) != 0:
         return null()

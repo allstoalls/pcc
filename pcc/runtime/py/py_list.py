@@ -53,7 +53,7 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_i8,
-    store_ptr,
+    store_ptr, tag_int,
     untag_int,
 )
 
@@ -108,6 +108,7 @@ py_str_eq = extern("py_str_eq", (c_ptr, c_ptr), c_int32)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_iterable_ask_length = extern("py_iterable_ask_length", (c_ptr,), c_int64)
+py_range_small_numbers = extern("py_range_small_numbers", (c_ptr, c_ptr), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -2141,6 +2142,35 @@ def _list_extend_locked(list_slot, source_slot, tag: int) -> int:
     return status
 
 
+def _list_extend_numbers(list_slot, numbers) -> int:
+    """Append the small ints of a range, given by its start, step and length,
+    in one transaction. They are words without an owner. Returns what
+    _list_extend_locked does."""
+    start: int = load_i64(numbers, 0)
+    step: int = load_i64(numbers, 8)
+    count: int = load_i64(numbers, 16)
+    status: int = 1
+    while status == 1:
+        a = load_ptr(list_slot, 0)
+        if count > _LIST_MOST_ITEMS or ptr_is_null(_grow_if_needed(a, load_i64(a, PYLISTOBJECT_LENGTH_OFFSET) + count)) != 0:
+            return -1
+        _list_lock(a)
+        if not _list_shape_ok(a, -113):
+            status = -2
+        else:
+            length: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
+            if length + count <= load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):
+                items = load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET)
+                index: int = 0
+                while index < count:
+                    store_ptr(items, (length + index) * C_POINTER_SIZE, tag_int(start + index * step))
+                    index = index + 1
+                store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)
+                status = 0
+        _list_unlock(a)
+    return status
+
+
 @c_abi_export("pcc_list_body_py_list_extend")
 def _native_body_py_list_extend(_native_inputs) -> None:
     a = load_ptr(_native_inputs, 0 * 8)
@@ -2174,6 +2204,11 @@ def _native_body_py_list_extend(_native_inputs) -> None:
         return
     a = load_ptr(list_slot, 0)
     b = load_ptr(source_slot, 0)
+    numbers = stack_alloc(3 * 8)
+    if py_range_small_numbers(b, numbers) != 0:
+        if _list_extend_numbers(list_slot, numbers) == -1:
+            py_raise_owned(py_exc_new(19, cstr("list extend: out of memory")))
+        return
     # CPython copies the items of a set, a dict or a dict view in one step,
     # so another thread's change cannot fall between two of them.
     listed = null()

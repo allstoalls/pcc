@@ -201,6 +201,7 @@ class _ConstructorModel:
                     py_set_new=self.new, py_set_update=self.update,
                     # Sources of plain keys take a way of their own.
                     _set_of_plain=lambda _source: None,
+                    _set_of_range=lambda _source: None,
                     _set_call_error=error,
                     pcc_platform_abort=lambda: pytest.fail('constructor owner invariant failed'))
 

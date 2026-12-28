@@ -700,6 +700,9 @@ def _runtime_signatures_part_16():
     "py_slice_new": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_slice_type": (_PYOBJ, [], False),
     "py_iter_adapter_type": (_PYOBJ, [_I64], False),
+    "py_range_to": (_PYOBJ, [_PYOBJ], False),
+    "py_range_between": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_range_stepping": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_range_bound_i64": (_I64, [_PYOBJ], False),
     "py_range_check_step": (_I64, [_I64], False),
     # ---- Set -------------------------------------------------------

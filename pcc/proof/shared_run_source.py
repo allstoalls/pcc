@@ -34,6 +34,11 @@ def step_to(index: Nat, out_step: Nat) -> Nat:
     return index * out_step
 
 
+def number_to(length: Nat, index: Nat) -> Nat:
+    """The place that a round of _list_extend_numbers writes."""
+    return length + index
+
+
 def copies(place: Nat, count: Nat, times: Nat) -> list[Nat]:
     """The places that get one item, from the first one on."""
     match times:
