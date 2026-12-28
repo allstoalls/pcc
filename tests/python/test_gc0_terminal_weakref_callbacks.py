@@ -1,8 +1,8 @@
 """Terminal weakref callbacks clear siblings before reentrant user code.
 
 Specification: weakref.ref callback ordering and PEP 442 disposal step 1.
-The acyclic target exercises GC0's immediate terminal-deallocation path;
-producer-thread exit also makes the same program collectable by GC1-4.
+CPython 3.15.3 clears callback attributes in PyObject_ClearWeakRefs and
+preserves them in cyclic collection.
 """
 
 import textwrap
@@ -27,6 +27,22 @@ PROGRAM = textwrap.dedent("""\
     class Item:
         pass
 
+    class Handler:
+        def __init__(self, name):
+            self.name = name
+
+        def __call__(self, ref):
+            events.append('call ' + self.name)
+            refs.clear()
+
+        def __del__(self):
+            events.append('release ' + self.name)
+
+    def make_last_owners():
+        target = Item()
+        refs.append(weakref.ref(target, Handler('old')))
+        refs.append(weakref.ref(target, Handler('new')))
+
     def older_callback(ref):
         events.append('older')
         events.append(ref() is None)
@@ -37,6 +53,9 @@ PROGRAM = textwrap.dedent("""\
     def newer_callback(ref):
         events.append('newer')
         events.append(refs[0]() is None)
+        events.append(refs[0].__callback__ is None)
+        events.append(ref.__callback__ is None)
+        events.append(refs[1].__callback__ is unrelated_callback)
         # The global chain's next node refers to a different, live target.
         # Its final owner disappears here, as do both same-target owners.
         refs.clear()
@@ -50,19 +69,38 @@ PROGRAM = textwrap.dedent("""\
         refs.append(weakref.ref(unrelated, unrelated_callback))
         refs.append(weakref.ref(target, newer_callback))
 
+    def cyclic_callback(ref):
+        events.append((ref is refs[0], refs[0].__callback__ is cyclic_callback,
+                       refs[1].__callback__ is cyclic_callback))
+
+    def make_cycle():
+        target = Item()
+        target.self = target
+        refs.append(weakref.ref(target, cyclic_callback))
+        refs.append(weakref.ref(target, cyclic_callback))
+
     def main():
         worker = threading.Thread(target=produce)
         worker.start()
         worker.join()
+        expected = ['newer', True, True, True, True, 'older', True]
         for attempt in range(8):
             gc.collect()
-            if len(events) == 4:
+            if len(events) == len(expected):
                 break
-        assert events == ['newer', True, 'older', True], events
+        assert events == expected, events
         assert refs == []
         keep.clear()
         gc.collect()
-        assert events == ['newer', True, 'older', True], events
+        assert events == expected, events
+        events.clear()
+        make_last_owners()
+        assert events == ['call new', 'call old', 'release old', 'release new'], events
+        assert refs == []
+        events.clear()
+        make_cycle()
+        gc.collect()
+        assert events == [(False, True, True), (True, True, True)], events
         print('TERMINAL_WEAKREF_CALLBACKS_OK')
 
     main()

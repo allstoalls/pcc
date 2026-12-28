@@ -130,6 +130,7 @@ pcc_diagnostics_runtime_log_event_code = extern("pcc_diagnostics_runtime_log_eve
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
@@ -139,7 +140,8 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 _PENDING_WEAK_NEXT: int = 0
 _PENDING_WEAK_ROOT: int = 8
 _PENDING_WEAK_REF: int = 16
-_PENDING_WEAK_BYTES: int = 24
+_PENDING_WEAK_CALLBACK: int = 24
+_PENDING_WEAK_BYTES: int = 32
 _PENDING_WEAK_HEAD: int = 0
 _PENDING_WEAK_TAIL: int = 8
 _TRACING_WEAK_SWEEP_CANDIDATE: int = 1024
@@ -898,15 +900,16 @@ def py_weakref_eq(a, b) -> int:
     return result
 
 
-def _weakref_run_callback(wr, forget: int) -> None:
+def _weakref_run_callback(wr, detached) -> None:
     """Report callback errors, preserving the caller's pending exception.
-    ``forget``: as in CPython, a ref whose target died by its count has no
-    ``__callback__`` any more, while a collection leaves it."""
-    callback = pcc_gc_load_ptr(wr, ptr_add(wr, _WEAKREF_CALLBACK))
+    A terminal queue already owns the callback. A cycle collection leaves
+    the callback on the weakref and needs a temporary reference here."""
+    callback = detached
+    if ptr_is_null(callback) != 0:
+        callback = pcc_gc_load_ptr(wr, ptr_add(wr, _WEAKREF_CALLBACK))
+        if ptr_is_null(callback) == 0:
+            py_incref(callback)
     if ptr_is_null(callback) == 0:
-        py_incref(callback)
-        if forget != 0:
-            pcc_gc_store_ptr(wr, ptr_add(wr, _WEAKREF_CALLBACK), null())
         shown = _stands_for(wr)
         saved = stack_alloc(_WEAK_CALLBACK_EXCEPTION_BYTES)
         store_ptr(saved, _WEAK_CALLBACK_EXCEPTION_ROOT, null())
@@ -943,14 +946,18 @@ def _weakref_run_callback(wr, forget: int) -> None:
             py_tls_exc_swap_slot(saved)
         if registered != 0:
             pcc_gc_note_frame_leave_local(saved)
-        py_decref(callback)
+        if ptr_is_null(detached) != 0:
+            py_decref(callback)
 
 
 def _drop_callback_queue(pending) -> None:
-    """Release every hold of an unrun queue; no callback runs."""
+    """Release a prepared or completed queue, callback before its weakref."""
     while ptr_is_null(pending) == 0:
         entry = pending
         pending = load_ptr(entry, _PENDING_WEAK_NEXT)
+        callback = load_ptr(entry, _PENDING_WEAK_CALLBACK)
+        if ptr_is_null(callback) == 0:
+            py_decref(callback)
         py_decref(load_ptr(entry, _PENDING_WEAK_ROOT))
         free(entry)
 
@@ -974,6 +981,7 @@ def _queue_callback_hold(wr, pending_cell) -> int:
     held = _stands_for(wr)
     store_ptr(entry, _PENDING_WEAK_ROOT, held)
     store_ptr(entry, _PENDING_WEAK_REF, wr)
+    store_ptr(entry, _PENDING_WEAK_CALLBACK, null())
     py_incref(held)
     tail = load_ptr(pending_cell, 8)
     if ptr_is_null(tail) != 0:
@@ -984,15 +992,38 @@ def _queue_callback_hold(wr, pending_cell) -> int:
     return 0
 
 
-def _run_callback_queue(pending, forget: int) -> None:
-    """Run each held callback once, then drop its hold."""
+def _detach_terminal_callbacks(pending) -> None:
+    """Transfer the strong edges only after all queue allocations succeeded.
+
+    CPython's PyObject_ClearWeakRefs clears every callback attribute before
+    running the first callback. The graph lock keeps these slots stable and
+    the take neither changes the count nor runs user code.
+    """
+    while ptr_is_null(pending) == 0:
+        wr = load_ptr(pending, _PENDING_WEAK_REF)
+        callback = pcc_gc_take_slot(ptr_add(wr, _WEAKREF_CALLBACK))
+        store_ptr(pending, _PENDING_WEAK_CALLBACK, callback)
+        pending = load_ptr(pending, _PENDING_WEAK_NEXT)
+
+
+def _run_callback_queue(pending) -> None:
+    """Match the different lifetimes in immediate and cyclic disposal."""
+    completed = null()
     while ptr_is_null(pending) == 0:
         entry = pending
         pending = load_ptr(entry, _PENDING_WEAK_NEXT)
-        held = load_ptr(entry, _PENDING_WEAK_ROOT)
-        _weakref_run_callback(load_ptr(entry, _PENDING_WEAK_REF), forget)
-        py_decref(held)
-        free(entry)
+        detached = load_ptr(entry, _PENDING_WEAK_CALLBACK)
+        _weakref_run_callback(load_ptr(entry, _PENDING_WEAK_REF), detached)
+        if ptr_is_null(detached) != 0:
+            py_decref(load_ptr(entry, _PENDING_WEAK_ROOT))
+            free(entry)
+        else:
+            # PyObject_ClearWeakRefs keeps all pairs until the last call
+            # returns. Its tuple then drops them in reverse order, which
+            # a callback object's __del__ can observe. Reuse the links.
+            store_ptr(entry, _PENDING_WEAK_NEXT, completed)
+            completed = entry
+    _drop_callback_queue(completed)
 
 
 def _callback_can_run(wr) -> int:
@@ -1028,7 +1059,7 @@ def py_weakref_run_queued_callbacks(pending_cell, gc0: int) -> None:
     pending = load_ptr(pending_cell, 0)
     store_ptr(pending_cell, 0, null())
     store_ptr(pending_cell, 8, null())
-    _run_callback_queue(pending, 0)
+    _run_callback_queue(pending)
 
 
 @c_abi_export("py_weakref_invalidate_gc0_candidates")
@@ -1243,8 +1274,10 @@ def _weakref_invalidate_gc0_target(target) -> None:
         _gc0_hold_target_callbacks(late, target, pending_cell)
         _gc0_clear_target(global_load_ptr("py_weakref_head"), target)
         _gc0_clear_target(late, target)
+    pending = load_ptr(pending_cell, 0)
+    _detach_terminal_callbacks(pending)
     pcc_py_gc_minor_graph_unlock()
-    _run_callback_queue(load_ptr(pending_cell, 0), 1)
+    _run_callback_queue(pending)
 
 
 @c_abi_export("py_weakref_invalidate")

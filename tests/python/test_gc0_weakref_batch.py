@@ -100,9 +100,10 @@ class WeakBatch:
         names = {"_py_none", "_unlink", "py_weakref_new", "py_dealloc_weakref",
                  "_weakref_run_callback", "py_weakref_invalidate_gc0_candidates",
                  "py_weakref_clear_gc0_candidates",
-                 "py_weakref_invalidate", "py_weakref_call", "_incref_unless_dying"}
+                 "py_weakref_invalidate", "py_weakref_call", "py_weakref_callback", "_incref_unless_dying"}
         # Model targets are bare addresses without a type header.
         ns["_weakref_target_refused"] = lambda target: 0
+        load_functions(SOURCE.with_name("freestanding_gc_root_operations.py"), {"pcc_gc_take_slot"}, ns)
         load_functions(SOURCE, names, ns)
         self.ns = ns
 
@@ -311,6 +312,8 @@ def test_all_candidate_targets_clear_before_callback_and_dead_weakref_is_silent(
     refs = (dead, live_a, live_b)
     def observe(wr):
         assert all(model.load(item, 16) == 0 for item in refs)
+        # A cycle keeps the callback attributes even after losing its targets.
+        assert [model.load(item, 24) for item in refs] == [0x8000, 0x8100, 0x8200]
     model.callbacks[0x8100] = model.callbacks[0x8200] = observe
     assert model.batch() == 2
     assert model.calls == [live_b, live_a]
@@ -412,6 +415,9 @@ def test_terminal_target_clears_all_refs_before_callback_without_a_cycle():
     def observe(wr):
         assert all(model.ns["py_weakref_call"](ref) == model.none
                    for ref in (older, silent, newer))
+        assert model.ns["py_weakref_callback"](older) == model.none
+        assert model.ns["py_weakref_callback"](newer) == model.none
+        assert model.load(unrelated, 24) == 0x8200
         assert model.load(unrelated, 16) == unrelated_target
 
     model.callbacks[0x8000] = model.callbacks[0x8100] = observe
@@ -420,15 +426,12 @@ def test_terminal_target_clears_all_refs_before_callback_without_a_cycle():
     assert not model.candidates  # Immediate terminal death, not GC0's batch.
     refs = (older, silent, unrelated, newer)
     assert all(model.refcounts[ref] == 1 and ref not in model.freed for ref in refs)
-    assert model.raw_freed == model.allocated
+    assert model.raw_freed == model.allocated[::-1]
     assert len(model.allocated) == len(model.tuple_allocated) == 2
     assert model.managed_allocated == [*refs, *model.tuple_allocated]
     assert model.managed_freed == model.tuple_allocated
     assert not model.tuples
-    assert model.freed == [
-        model.tuple_allocated[0], model.allocated[0],
-        model.tuple_allocated[1], model.allocated[1],
-    ]
+    assert model.freed == [*model.tuple_allocated, *model.allocated[::-1]]
     events_before = list(model.events)
     freed_before = list(model.freed)
     model.ns["py_weakref_invalidate"](target)
@@ -453,8 +456,16 @@ def test_terminal_callback_can_drop_the_next_ref_and_replace_the_chain():
         model.ns["py_weakref_invalidate"](target)
 
     model.callbacks[0x8100] = drop_refs
+    model.callbacks[0x8000] = lambda wr: model.events.append(("last callback", wr))
     model.ns["py_weakref_invalidate"](target)
     assert model.calls == [newer, older]
+    # The queued pair owns its callable and weakref across every callback,
+    # even when the first one drops both external weakref owners.
+    last_call = model.events.index(("last callback", older))
+    releases = [event[1] for event in model.events[last_call + 1:]
+                if event[0] == "release" and event[1] in (0x8000, 0x8100)]
+    assert releases == [0x8000, 0x8100]
+    assert model.freed.index(older) < model.freed.index(newer)
     assert model.refcounts[older] == model.refcounts[newer] == 0
     assert older in model.freed and newer in model.freed
     assert model.head == replacement[0]
@@ -491,6 +502,7 @@ def test_terminal_queue_oom_preserves_targets_and_rolls_back_holds(failure):
         model.ns["py_weakref_invalidate"](target)
     assert all(model.load(ref, 16) == target and model.refcounts[ref] == 1
                for ref in refs)
+    assert [model.load(ref, 24) for ref in refs] == [0x8000, 0x8100]
     assert model.calls == [] and model.freed == model.allocated
 
 
@@ -740,12 +752,15 @@ def test_directory_invalidation_visits_only_the_dying_targets_refs():
     def observe(wr):
         assert all(model.ns["py_weakref_call"](ref) == model.none
                    for ref in (older, silent, newer))
+        assert model.ns["py_weakref_callback"](older) == model.none
+        assert model.ns["py_weakref_callback"](newer) == model.none
         assert all(model.load(ref, 16) == obj for ref, obj in zip(others, unrelated))
 
     model.callbacks[0x8000] = model.callbacks[0x8100] = observe
     model.target_reads = 0
     model.ns["py_weakref_invalidate"](target)
     assert model.calls == [newer, older]
+    assert model.refcounts[0x8000] == model.refcounts[0x8100] == 1
     # One read per own ref to hold callbacks and one to clear, plus the
     # callbacks' own checks; none of the 40 unrelated refs is examined
     # outside them.

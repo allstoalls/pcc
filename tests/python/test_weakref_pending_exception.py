@@ -65,7 +65,8 @@ class CallbackBoundaryModel:
             cstr=lambda text: text,
             py_err_report_unraisable=self.report,
         )
-        load_functions(RUNTIME / "py_weakref.py", {"_weakref_run_callback"}, self.ns)
+        load_functions(RUNTIME / "freestanding_gc_root_operations.py", {"pcc_gc_take_slot"}, self.ns)
+        load_functions(RUNTIME / "py_weakref.py", {"_run_callback_queue", "_detach_terminal_callbacks"}, self.ns)
         load_functions(RUNTIME / "py_exc_tls.py", {"py_clear_exception"}, self.ns)
 
     def load(self, base, offset=0):
@@ -186,7 +187,18 @@ class CallbackBoundaryModel:
         self.aborted += 1  # Returning double tests explicit production returns.
 
     def run(self, ref=WEAKREF, forget=0):
-        self.ns["_weakref_run_callback"](ref, forget)
+        if forget:
+            # The weakref owns one callback before the terminal queue takes it.
+            self.ref(self.load(ref, 24), 1)
+            self.ref(ref, 1)
+            entry = self.stack_alloc(self.ns["_PENDING_WEAK_CALLBACK"] + 8)
+            self.store(entry, self.ns["_PENDING_WEAK_REF"], ref)
+            self.store(entry, self.ns["_PENDING_WEAK_ROOT"], ref)
+            self.ns["free"] = lambda pointer: None
+            self.ns["_detach_terminal_callbacks"](entry)
+            self.ns["_run_callback_queue"](entry)
+        else:
+            self.ns["_weakref_run_callback"](ref, 0)
 
     def assert_finished(self, pending=True):
         assert self.pending == (OUTER if pending else 0)
@@ -226,6 +238,7 @@ def test_callback_attribute_goes_away_only_when_the_count_reached_zero(forget):
     model.run(forget=forget)
     model.assert_finished()
     assert model.attribute == [0 if forget else CALLBACK] and model.load(WEAKREF, 24) == model.attribute[0]
+    assert model.refcounts[CALLBACK] == 0
 
 
 def test_tuple_allocation_failure_restores_outer_error():
