@@ -117,11 +117,53 @@ def test_stdin_mode_materializes_all_input_and_uses_dash_argv0(
     ]
 
 
+@pytest.mark.parametrize("args,argv0", [([], ""), (["--"], ""), (["-"], "-")])
+def test_redirected_stdin_distinguishes_implicit_and_explicit_source(
+    monkeypatch, tmp_path, args, argv0,
+):
+    cli, _, calls, scratch = _fake_execution(monkeypatch, tmp_path)
+    source = "import sys\nprint(sys.argv)\n"
+    monkeypatch.setattr(cli.sys, "stdin", io.StringIO(source))
+    assert cli.bootstrap_cli_main(args) == 0
+    assert (scratch / "__pcc_stdin__.py").read_text(encoding="utf-8") == source
+    assert calls[-1][1:] == [cli._PYTHON_ARGV0_MARKER, "stdin", argv0]
+    assert cli.bootstrap_cli_main(args) == 0  # EOF
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("entry", ["command", "stdin", "module"])
+def test_python_request_keeps_compiler_option_names_as_program_arguments(
+    monkeypatch, tmp_path, entry,
+):
+    cli, compiled, calls, _ = _fake_execution(monkeypatch, tmp_path)
+    source = "if True:\n    print(42)\n"
+    args = ["--help", "--no-cache", "-o", "file", "--", "two words"]
+    if entry == "command":
+        request = ["-c", "  if True:\n      print(42)\n"]
+    elif entry == "stdin":
+        request = ["-"]
+        monkeypatch.setattr(cli.sys, "stdin", io.StringIO(source))
+    else:
+        module = tmp_path / "entry.py"
+        module.write_text(source, encoding="utf-8")
+        monkeypatch.setattr(cli, "_find_module_entry_source", lambda name: (str(module), None))
+        request = ["-m", "entry"]
+    assert cli.bootstrap_cli_main(request + args) == 0
+    assert len(compiled) == len(calls) == 1
+    assert Path(compiled[0][0]).read_text(encoding="utf-8") == source
+    assert calls[0][4:] == args
+
+
 def test_no_argument_interactive_request_fails_closed_without_compilation(
     monkeypatch, capsys
 ):
     import pcc.driver.cli_bootstrap as cli
 
+    class Terminal(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(cli.sys, "stdin", Terminal())
     monkeypatch.setattr(
         cli,
         "_observed_compile_python",
@@ -303,7 +345,7 @@ def test_module_runner_reuses_cached_script_pipeline_with_module_argv0(
     assert cli._run_compiled_python_module_from_pcc1("pkg", ["tail"]) == 7
     assert calls == [
         (
-            [str(source), "tail"],
+            [str(source), "--", "tail"],
             {"_logical_argv0": str(source), "_module_name": "pkg.__main__"},
         )
     ]
@@ -333,6 +375,18 @@ def test_command_restart_keeps_original_mode_before_materialization(
 
     assert cli.bootstrap_cli_main(["-c", "print(1)", "tail"]) == 23
     assert seen == [["-c", "print(1)", "tail"]]
+
+
+def test_implicit_stdin_restart_happens_before_reading_the_pipe(monkeypatch):
+    import pcc.driver.cli_bootstrap as cli
+
+    source = io.StringIO("print(7)\n")
+    monkeypatch.setattr(cli.sys, "stdin", source)
+    monkeypatch.setattr(cli, "apply_locked_environment_resource_defaults", lambda: {"jobs": "2"})
+    monkeypatch.setattr(cli, "_restart_with_locked_environment_defaults",
+                        lambda args, defaults: 23 if args == [] else 1)
+    assert cli.bootstrap_cli_main([]) == 23
+    assert source.tell() == 0
 
 
 # What pcc does with the command lines of python3. Every case runs under
@@ -391,8 +445,12 @@ def pcc_command(request):
     (("outer/inner/start.py",), None),
     (("-c", "import sys; print(__name__, __package__, sys.argv)", "x", "-y"), None),
     (("-", "x"), "import sys\nprint(__name__, __package__, sys.argv)\n"),
+    ((), "import sys\nprint(sys.argv, repr(sys.path[0]))\nsys.exit(7)\n"),
+    (("-c", "   import sys; print(sys.argv)", "--help", "-o", "--"), None),
+    (("-m", "start", "--help", "-o", "--"), None),
 ], ids=("script", "exit-status", "module", "package", "file-of-package", "beyond-package",
-        "namespace-package", "parents-first", "file-of-inner-package", "command", "stdin"))
+        "namespace-package", "parents-first", "file-of-inner-package", "command", "stdin",
+        "implicit-stdin", "dedent-and-command-args", "module-args"))
 def test_command_line_matches_cpython(arguments, text, tmp_path, pcc_command, pcc_runtime_archive):
     for name, source in _COMMAND_LINE_FILES.items():
         path = tmp_path / name

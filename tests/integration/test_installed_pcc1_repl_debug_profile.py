@@ -152,6 +152,13 @@ def test_installed_pcc1_cli_traceback_and_tooling_contract(
     assert native_stdin.stdout.splitlines()[:3] == oracle_stdin.stdout.splitlines()[:3]
     assert native_stdin.stdout.splitlines()[3] == str(pcc1)
 
+    redirected = inline + "; sys.exit(7)\n"
+    native_plain = _run([str(pcc1)], cwd=work, env=env, input_text=redirected)
+    oracle_plain = _run([sys.executable], cwd=work, input_text=redirected)
+    assert native_plain.returncode == oracle_plain.returncode == 7, native_plain.stderr
+    assert native_plain.stdout.splitlines()[:3] == oracle_plain.stdout.splitlines()[:3]
+    assert native_plain.stdout.splitlines()[3] == str(pcc1)
+
     package = work / "tooling_module"
     package.mkdir()
     (package / "__init__.py").write_text("", encoding="utf-8")
@@ -223,8 +230,26 @@ def test_installed_pcc1_cli_traceback_and_tooling_contract(
         "pcc1/pcc-native/self/no-libpython"
     )
 
+    # A closed or redirected input stream is a program source. Only an
+    # actual terminal exercises the interactive diagnostic.
+    if os.name == "nt":
+        # Like the Windows CRT, the owned isatty recognises character devices.
+        master, terminal = -1, os.open(os.devnull, os.O_RDONLY)
+    else:
+        master, terminal = os.openpty()
+    try:
+        interactive = subprocess.run(
+            [str(pcc1)], cwd=work, env=env, stdin=terminal,
+            capture_output=True, text=True, timeout=30,
+        )
+    finally:
+        os.close(terminal)
+        if master >= 0:
+            os.close(master)
+    assert interactive.returncode == 2
+    assert "PCC-CPY-UNSUPPORTED-L3-TOOLING-INTERACTIVE-REPL" in interactive.stderr
+
     unsupported = (
-        ([], "PCC-CPY-UNSUPPORTED-L3-TOOLING-INTERACTIVE-REPL"),
         (["-m", "pdb"], "PCC-CPY-UNSUPPORTED-L3-TOOLING-DEBUGGER"),
         (["-m", "cProfile"], "PCC-CPY-UNSUPPORTED-L3-TOOLING-PROFILER"),
         (["-m", "coverage"], "PCC-CPY-UNSUPPORTED-L3-TOOLING-COVERAGE"),

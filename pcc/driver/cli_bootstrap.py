@@ -201,6 +201,7 @@ Options:
   -m MODULE [ARGS...]       Compile and run a Python module through pcc1.
   -c COMMAND [ARGS...]      Compile and run a Python command through pcc1.
   - [ARGS...]               Compile and run Python source read from stdin.
+                            With no arguments, read redirected stdin as well.
   --backend BACKEND         Native emission backend: self (default).
   --python-library          Emit a Python library module without @main.
   -g, --debug               Emit DWARF line information.
@@ -507,19 +508,22 @@ def _read_python_stdin_source() -> str:
     return "".join(chunks)
 
 
-def _run_inline_python_request(kind: str, source: str, program_args) -> int:
+def _run_inline_python_request(kind: str, source: str, program_args, *, implicit_stdin=False) -> int:
     """Materialize command/stdin source and reuse the strict script pipeline."""
     if kind not in ("command", "stdin"):
         raise ValueError("unsupported inline Python execution mode: " + str(kind))
-    td = _make_bootstrap_run_tempdir("pcc1-python-input-")
-    old_package_site = str(os.environ.get("PCC_PACKAGE_SITE") or "")
-    old_disable_cache = str(os.environ.get("PCC_DISABLE_PY_RUN_CACHE") or "")
     if kind == "command":
+        from textwrap import dedent
+
+        source = dedent(source)
         filename = "__pcc_command__.py"
         logical_argv0 = "-c"
     else:
         filename = "__pcc_stdin__.py"
-        logical_argv0 = "-"
+        logical_argv0 = "" if implicit_stdin else "-"
+    td = _make_bootstrap_run_tempdir("pcc1-python-input-")
+    old_package_site = str(os.environ.get("PCC_PACKAGE_SITE") or "")
+    old_disable_cache = str(os.environ.get("PCC_DISABLE_PY_RUN_CACHE") or "")
     path = os.path.join(td, filename)
     status = 1
     try:
@@ -534,7 +538,9 @@ def _run_inline_python_request(kind: str, source: str, program_args) -> int:
             fh.write(source)
             if source and not source.endswith("\n"):
                 fh.write("\n")
-        forwarded = [path]
+        # Everything after the command or stdin selector belongs to the
+        # program, including any literal "--" and compiler option spellings.
+        forwarded = [path, "--"]
         i = 0
         while i < len(program_args):
             forwarded.append(program_args[i])
@@ -9279,7 +9285,7 @@ def _run_compiled_python_module_from_pcc1(module_name: str, module_args) -> int:
         return 1
     if os.path.basename(src) == "__main__.py" and _split_module_name(module_name)[-1] != "__main__":
         module_name += ".__main__"  # of a package
-    forwarded = [src]
+    forwarded = [src, "--"]
     i = 0
     while i < len(module_args):
         forwarded.append(module_args[i])
@@ -10346,7 +10352,8 @@ def _bootstrap_cli_main_impl(
     # first use. A header or artifact argument never selects a C compilation.
     if len(raw_argv) > 0 and raw_argv[0] in ("inspect", "bindgen"):
         return _run_c_cli(raw_argv)
-    if len(raw_argv) == 0:
+    implicit_stdin = not raw_argv or (len(raw_argv) == 1 and raw_argv[0] == "--")
+    if implicit_stdin and sys.stdin.isatty():
         _write_text(
             "Error: PCC-CPY-UNSUPPORTED-L3-TOOLING-INTERACTIVE-REPL: "
             "interactive REPL execution is not yet owned by pcc1; "
@@ -10354,6 +10361,17 @@ def _bootstrap_cli_main_impl(
             err=True,
         )
         return 2
+    if implicit_stdin or raw_argv[0] == "-":
+        applied_defaults = apply_locked_environment_resource_defaults()
+        restarted = _restart_with_locked_environment_defaults(raw_argv, applied_defaults)
+        if restarted is not None:
+            return restarted
+        source = _read_python_stdin_source()
+        if not source:
+            return 0
+        return _run_inline_python_request(
+            "stdin", source, raw_argv[1:], implicit_stdin=implicit_stdin
+        )
     if raw_argv[0] == "-c":
         if len(raw_argv) < 2:
             _write_text("Error: -c requires a command", err=True)
@@ -10366,17 +10384,6 @@ def _bootstrap_cli_main_impl(
         if restarted is not None:
             return restarted
         return _run_inline_python_request("command", raw_argv[1], raw_argv[2:])
-    if raw_argv[0] == "-":
-        applied_defaults = apply_locked_environment_resource_defaults()
-        restarted = _restart_with_locked_environment_defaults(
-            raw_argv,
-            applied_defaults,
-        )
-        if restarted is not None:
-            return restarted
-        return _run_inline_python_request(
-            "stdin", _read_python_stdin_source(), raw_argv[1:]
-        )
     if len(raw_argv) > 0 and raw_argv[0] == "env":
         if len(raw_argv) not in (2, 3) or raw_argv[1] != "info":
             _write_text("Error: expected `pcc1 env info [--json]`", err=True)
