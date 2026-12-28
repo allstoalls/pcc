@@ -36,15 +36,16 @@ EXTENSION = r"""
 static int once(Py_UCS4 *next) { return (int)(*next)++; }
 
 static PyObject *masks(PyObject *self, PyObject *args) {
-    PyObject *result = PyBytes_FromStringAndSize(NULL, 2 * 0x110000);
+    PyObject *result = PyBytes_FromStringAndSize(NULL, 3 * 0x110000);
     if (result == NULL) return NULL;
     char *out = PyBytes_AsString(result);
     for (Py_UCS4 ch = 0; ch < 0x110000; ch++) {
-        out[2 * ch] = (char)((Py_UNICODE_ISLOWER(ch) != 0) | (Py_UNICODE_ISUPPER(ch) != 0) << 1
+        out[3 * ch] = (char)((Py_UNICODE_ISLOWER(ch) != 0) | (Py_UNICODE_ISUPPER(ch) != 0) << 1
             | (Py_UNICODE_ISTITLE(ch) != 0) << 2 | (Py_UNICODE_ISALPHA(ch) != 0) << 3
             | (Py_UNICODE_ISDECIMAL(ch) != 0) << 4 | (Py_UNICODE_ISDIGIT(ch) != 0) << 5
             | (Py_UNICODE_ISNUMERIC(ch) != 0) << 6 | (Py_UNICODE_ISSPACE(ch) != 0) << 7);
-        out[2 * ch + 1] = (char)(Py_UNICODE_ISALNUM(ch) != 0);
+        out[3 * ch + 1] = (char)(Py_UNICODE_ISALNUM(ch) != 0);
+        out[3 * ch + 2] = (char)(Py_UNICODE_TODECIMAL(ch) + 1);
     }
     return result;
 }
@@ -57,8 +58,10 @@ static PyObject *edges(PyObject *self, PyObject *args) {
         Py_UCS4 ch = outside[i];
         found += Py_UNICODE_ISLOWER(ch) || Py_UNICODE_ISUPPER(ch) || Py_UNICODE_ISTITLE(ch) || Py_UNICODE_ISALPHA(ch)
             || Py_UNICODE_ISDECIMAL(ch) || Py_UNICODE_ISDIGIT(ch) || Py_UNICODE_ISNUMERIC(ch)
-            || Py_UNICODE_ISSPACE(ch) || Py_UNICODE_ISALNUM(ch);
+            || Py_UNICODE_ISSPACE(ch) || Py_UNICODE_ISALNUM(ch) || Py_UNICODE_TODECIMAL(ch) != -1;
     }
+    Py_UCS4 digit = 0xFF15;
+    if (Py_UNICODE_TODECIMAL(once(&digit)) != 5 || digit != 0xFF16) found++;
     Py_UCS4 next = 'a';
     int yes = Py_UNICODE_ISALNUM(once(&next)) && Py_UNICODE_ISALPHA(once(&next)) && Py_UNICODE_ISLOWER(once(&next));
     return PyLong_FromLong(found * 1000 + (yes ? 100 : 0) + (long)(next - 'a'));
@@ -91,7 +94,8 @@ def _lookup(name="_in_ranges"):
                     if isinstance(node, ast.FunctionDef) and node.name == name)
     code = next(const for const in compile(ast.Module([function], []), str(RUNTIME), "exec").co_consts
                 if isinstance(const, types.CodeType) and const.co_name == function.name)
-    return types.FunctionType(code, {"load_i32": lambda table, offset: table[offset // 4]})
+    defaults = tuple(ast.literal_eval(node) for node in function.args.defaults)
+    return types.FunctionType(code, {"load_i32": lambda table, offset: table[offset // 4]}, argdefs=defaults)
 
 
 def test_tables_are_what_the_generator_writes():
@@ -117,6 +121,19 @@ def test_runtime_lookup_matches_cpython_on_every_range_boundary():
             assert lookup(values, len(values) // 2, code) == 0, (name, code)
 
 
+def test_decimal_values_include_adjacent_sets_and_exclude_nondecimal_digits():
+    _same_unicode_version()
+    ranges = _tables()["pcc_unicode_decimal_ranges"]
+    lookup = _lookup()
+    probes = {ord("²"), ord("Ⅵ"), 0x10FFFF}
+    for lower, upper in zip(ranges[::2], ranges[1::2], strict=True):
+        probes.update(range(lower - 1, upper + 1))
+    for code in probes:
+        assert lookup(ranges, len(ranges) // 2, code, 1) == unicodedata.decimal(chr(code), -1)
+    for code in (-1, 0x110000, 2 ** 31 - 1):
+        assert lookup(ranges, len(ranges) // 2, code, 1) == -1
+
+
 def test_case_mappings_match_cpython_around_every_row():
     # _PyUnicode_ToLowercase and _PyUnicode_ToUppercase give the first
     # character of the full mapping, as CPython's do.
@@ -136,11 +153,12 @@ def test_case_mappings_match_cpython_around_every_row():
 def _expected():
     predicates = {name: predicate for name, _, predicate in generator.PROPERTIES}
     ordered = [predicates[name] for name in MACROS]
-    expected = bytearray(2 * 0x110000)
+    expected = bytearray(3 * 0x110000)
     for code in range(0x110000):
         char = chr(code)
-        expected[2 * code] = sum(bool(predicate(char)) << bit for bit, predicate in enumerate(ordered))
-        expected[2 * code + 1] = char.isalnum()
+        expected[3 * code] = sum(bool(predicate(char)) << bit for bit, predicate in enumerate(ordered))
+        expected[3 * code + 1] = char.isalnum()
+        expected[3 * code + 2] = unicodedata.decimal(char, -1) + 1
     return bytes(expected)
 
 
@@ -168,5 +186,5 @@ def test_extension_macros_match_cpython_for_every_code_point(tmp_path, pcc_runti
     assert (run.returncode, run.stdout, run.stderr) == (0, "103\n", "")
     actual, expected = output.read_bytes(), _expected()
     assert len(actual) == len(expected)
-    different = [hex(index // 2) for index in range(len(expected)) if actual[index] != expected[index]]
+    different = [hex(index // 3) for index in range(len(expected)) if actual[index] != expected[index]]
     assert different == []

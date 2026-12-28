@@ -1208,6 +1208,7 @@ Py_UCS4 pcc_capi_unicode_read(int kind, const void *data, Py_ssize_t index);
 int _PyUnicode_IsWhitespace(Py_UCS4 ch);
 int _PyUnicode_IsDigit(Py_UCS4 ch);
 int _PyUnicode_IsDecimalDigit(Py_UCS4 ch);
+int _PyUnicode_ToDecimalDigit(Py_UCS4 ch);
 int _PyUnicode_IsNumeric(Py_UCS4 ch);
 int _PyUnicode_IsLowercase(Py_UCS4 ch);
 int _PyUnicode_IsUppercase(Py_UCS4 ch);
@@ -1216,6 +1217,7 @@ int _PyUnicode_IsAlpha(Py_UCS4 ch);
 #define Py_UNICODE_ISSPACE(ch) _PyUnicode_IsWhitespace(ch)
 #define Py_UNICODE_ISDIGIT(ch) _PyUnicode_IsDigit(ch)
 #define Py_UNICODE_ISDECIMAL(ch) _PyUnicode_IsDecimalDigit(ch)
+#define Py_UNICODE_TODECIMAL(ch) _PyUnicode_ToDecimalDigit(ch)
 #define Py_UNICODE_ISNUMERIC(ch) _PyUnicode_IsNumeric(ch)
 #define Py_UNICODE_ISLOWER(ch) _PyUnicode_IsLowercase(ch)
 #define Py_UNICODE_ISUPPER(ch) _PyUnicode_IsUppercase(ch)

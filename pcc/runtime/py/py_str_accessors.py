@@ -372,6 +372,7 @@ _unicode_is_alpha = extern("_PyUnicode_IsAlpha", (c_int32,), c_int32)
 _unicode_is_xid_start = extern("_PyUnicode_IsXidStart", (c_int32,), c_int32)
 _unicode_is_xid_continue = extern("_PyUnicode_IsXidContinue", (c_int32,), c_int32)
 _unicode_is_decimal = extern("_PyUnicode_IsDecimalDigit", (c_int32,), c_int32)
+_unicode_to_decimal = extern("_PyUnicode_ToDecimalDigit", (c_int32,), c_int32)
 _unicode_is_digit = extern("_PyUnicode_IsDigit", (c_int32,), c_int32)
 _unicode_is_numeric = extern("_PyUnicode_IsNumeric", (c_int32,), c_int32)
 _unicode_is_lower = extern("_PyUnicode_IsLowercase", (c_int32,), c_int32)
@@ -2677,13 +2678,31 @@ def py_str_isdecimal(s) -> int:
     return py_str_isdigit(s)
 
 
-def _decimal_digit(codepoint: int) -> int:
-    """The digit a decimal character stands for. Every set of digits is ten
-    adjacent code points from its zero, and adjacent sets follow each other."""
-    first: int = codepoint
-    while _unicode_is_decimal(first - 1) != 0:
-        first = first - 1
-    return (codepoint - first) % 10
+@c_abi_export("py_decimal_ascii_span")
+def py_decimal_ascii_span(data, n: int, out) -> int:
+    """Write at most n bytes to caller storage, without allocating."""
+    count: int = 0
+    i: int = 0
+    while i < n:
+        c: int = load_i8(data, i) & 0xFF
+        width: int = 1
+        if c >= 128:
+            width = _utf8_ws_width(data, i, n)
+            c = 32
+            if width == 0:
+                packed: int = _utf8_decode_non_ascii(data, i, n)
+                width = packed & 7
+                c = 63
+                if packed != 0:
+                    digit: int = _unicode_to_decimal(packed >> 3)
+                    if digit >= 0:
+                        c = 48 + digit
+        store_i8(out, count, c)
+        count = count + 1
+        i = i + width
+        if width == 0 or c == 63:
+            i = n
+    return count
 
 
 @c_abi_export("py_str_decimal_text")
@@ -2698,25 +2717,7 @@ def py_str_decimal_text(s):
     if ptr_is_null(out) != 0:
         py_raise_owned(py_exc_new(19, cstr("number text conversion: out of memory")))
         return null()
-    count: int = 0
-    i: int = 0
-    while i < n:
-        c: int = load_i8(data, i) & 0xFF
-        width: int = 1
-        if c >= 128:
-            width = _utf8_ws_width(data, i, n)
-            c = 32
-            if width == 0:
-                packed: int = _utf8_decode_non_ascii(data, i, n)
-                width = packed & 7
-                c = 63
-                if packed != 0 and _unicode_is_decimal(packed >> 3) != 0:
-                    c = 48 + _decimal_digit(packed >> 3)
-        store_i8(out, count, c)
-        count = count + 1
-        i = i + width
-        if width == 0 or c == 63:
-            i = n
+    count: int = py_decimal_ascii_span(data, n, out)
     result = py_str_new(out, count)
     free(out)
     return result

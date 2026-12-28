@@ -91,6 +91,7 @@ py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_decimal_text = extern("py_str_decimal_text", (c_ptr,), c_ptr)
+py_decimal_ascii_span = extern("py_decimal_ascii_span", (c_ptr, c_int64, c_ptr), c_int64)
 py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_slice = extern("py_str_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
@@ -1017,6 +1018,16 @@ def py_obj_as_int_object(obj, base: int):
     return null()
 
 
+def _short_text_int(source: c_ptr, length: int, base: int):
+    """Try exact str digits without building another str for Unicode."""
+    direct = _short_ascii_int(source, length, base)
+    if ptr_is_null(direct) == 0 or length > 64 or _beyond_ascii(source, length) == 0:
+        return direct
+    digits = stack_alloc(64)
+    count: int = py_decimal_ascii_span(source, length, digits)
+    return _short_ascii_int(digits, count, base)
+
+
 @c_abi_export("py_obj_as_int_object_args")
 def py_obj_as_int_object_args(obj, base_obj):
     """Boxed int arguments preserve omitted base and callback-safe receivers."""
@@ -1027,8 +1038,8 @@ def py_obj_as_int_object_args(obj, base_obj):
         base: int = 10
         if is_tagged_int(base_obj) != 0:
             base = untag_int(base_obj)
-        direct = _short_ascii_int(ptr_add(obj, PYSTROBJECT_DATA_OFFSET),
-                                  load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET), base)
+        direct = _short_text_int(ptr_add(obj, PYSTROBJECT_DATA_OFFSET),
+                                 load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET), base)
         if ptr_is_null(direct) == 0:
             return direct
     slots = stack_alloc(16)

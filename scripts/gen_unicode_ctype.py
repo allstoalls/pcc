@@ -83,6 +83,11 @@ def render() -> str:
                      "def %s(code: int) -> int:\n"
                      "    return _in_ranges(global_addr(\"pcc_unicode_%s_ranges\"), %d, code)\n\n\n"
                      % (symbol, symbol, name, len(values) // 2))
+        if name == "decimal":
+            parts.append('@c_abi_typed_export("_PyUnicode_ToDecimalDigit", "i32", ("i32",))\n'
+                         'def _PyUnicode_ToDecimalDigit(code: int) -> int:\n'
+                         '    return _in_ranges(global_addr("pcc_unicode_decimal_ranges"), %d, code, 1)\n\n\n'
+                         % (len(values) // 2))
     for name, symbol, mapping in MAPPINGS:
         values = mapping_rows(mapping)
         parts.append(table("pcc_unicode_%s_rows" % name, values))

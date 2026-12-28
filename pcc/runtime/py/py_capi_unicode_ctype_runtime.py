@@ -22,18 +22,24 @@ from pcc.extern import c_abi_typed_export
 from pcc.unsafe import define_global_i32_array, global_addr, load_i32
 
 
-def _in_ranges(table, count: int, code: int) -> int:
+def _in_ranges(table, count: int, code: int, decimal: int = 0) -> int:
+    """For decimal values return the offset within a run of ten digits.
+
+    Neighbouring digit sets, such as the mathematical alphabets, share
+    one range. Other properties only need membership.
+    """
     low: int = 0
     high: int = count
     while low < high:
         middle: int = (low + high) // 2
-        if code < load_i32(table, middle * 8):
+        first: int = load_i32(table, middle * 8)
+        if code < first:
             high = middle
         elif code >= load_i32(table, middle * 8 + 4):
             low = middle + 1
         else:
-            return 1
-    return 0
+            return (code - first) % 10 if decimal != 0 else 1
+    return -1 if decimal != 0 else 0
 
 
 def _mapped(table, count: int, code: int) -> int:
@@ -216,6 +222,11 @@ define_global_i32_array(
 @c_abi_typed_export("_PyUnicode_IsDecimalDigit", "i32", ("i32",))
 def _PyUnicode_IsDecimalDigit(code: int) -> int:
     return _in_ranges(global_addr("pcc_unicode_decimal_ranges"), 72, code)
+
+
+@c_abi_typed_export("_PyUnicode_ToDecimalDigit", "i32", ("i32",))
+def _PyUnicode_ToDecimalDigit(code: int) -> int:
+    return _in_ranges(global_addr("pcc_unicode_decimal_ranges"), 72, code, 1)
 
 
 define_global_i32_array(
