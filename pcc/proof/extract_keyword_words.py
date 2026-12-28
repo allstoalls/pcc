@@ -5,11 +5,13 @@ argument. It sets the bit of a word that owns its value: the value of a
 keyword from a mapping, the tuple made for ``*args`` and the dictionary made
 for ``**kwargs``. One loop releases those words when the call goes
 to the binder after all, and one in ``_vector_finish_owned`` when the function
-has returned.
+has returned. ``_vector_plain_defaults`` takes the place of the first function
+for a call without keywords whose other formals have plain defaults: it writes
+those borrowed words and leaves the mask of its caller empty.
 
 This translator reads from the source which bit the first loop sets, which
 bit and which word the other two take, where each loop starts and how it
-steps. A digest covers everything else in the two functions, in their caller
+steps. A digest covers everything else in the three functions, in their caller
 and in the two functions that make a tuple and a dictionary. After a change there, review the projection and run this module with
 ``--locks``. A mask is a list of its set bits; it has room for them, because
 a frame has at most eight words. ``named`` and ``plain`` stand for what the
@@ -24,7 +26,7 @@ import sys
 
 SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_func.py'
 FUNCTIONS = ('_vector_bind_rest', '_vector_finish_owned', '_vector_call_bound',
-             '_vector_rest_tuple', '_vector_rest_mapping')
+             '_vector_rest_tuple', '_vector_rest_mapping', '_vector_plain_defaults')
 CONSTANTS = ('_VECTOR_FRAME_BYTES', '_VECTOR_FRAME_CAPTURES_SLOT', '_VECTOR_FRAME_ARGS_SLOT')
 
 
@@ -110,6 +112,23 @@ def release(body, test, position):
     return start, step, held, word(call.args[0])
 
 
+def written(body):
+    """Where the loop that writes the plain defaults starts, how it steps and
+    which word it writes. The loop before it asks about the same formals."""
+    asking, start, step = loop(body, 'index < arity', 0)
+    require((start, step) == ('given', 'index + 1'), 'formals asked about')
+    node, start, step = loop(body, 'index < arity', 1)
+    require(len(node.body) == 2 and isinstance(node.body[0], ast.Expr), 'plain default store')
+    call = node.body[0].value
+    require(isinstance(call, ast.Call) and ast.unparse(call.func) == 'store_ptr' and len(call.args) == 3
+            and ast.unparse(call.args[0]) == 'frame'
+            and ast.unparse(call.args[2]) == '_tuple_borrow_known(defaults, index)', 'plain default')
+    offset = call.args[1]
+    require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Mult) and isinstance(offset.left, ast.BinOp)
+            and ast.unparse(offset.left.left) == '_VECTOR_FRAME_ARGS_SLOT', 'plain default word')
+    return start, step, taken(offset.left, 'right')
+
+
 def project(text=None):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8') if text is None else text)
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in FUNCTIONS}
@@ -131,6 +150,7 @@ def project(text=None):
         'bound': (step, bit(owning[0].value.right)),
         'refused': release(bind, 'index < arity', 1),
         'finished': release(finish, 'index < _VECTOR_FRAME_MAX_ARGS', 0),
+        'written': written(functions['_vector_plain_defaults'].body),
         'words': words.value,
     }
     locks = {name: digest(node) for name, node in functions.items()}
@@ -144,8 +164,9 @@ LOCKS = {
     '_vector_finish_owned': 'b1eacf05d3712aeb1351dd75a0b83617df031279651e744b6742e1418a39d307',
     '_vector_rest_tuple': '9e88a8b447ec66a14281fe15b673365cb4966cbc0c4d5709069dea5b8efb7268',
     '_vector_rest_mapping': 'd123c1de0d5a1a5f77c4dda80187f567a68b49b3eda69fd90718d8fd61630a1e',
+    '_vector_plain_defaults': 'ed1fa475e56bd90b556788e62fc94c445d6848e673c1d9dae290bd979741b01a',
     '_vector_bind_rest': '30329ba6f697d70ca1a83b2f2478b815aef0d2be0bf35d2ea835ea641a72ecc3',
-    '_vector_call_bound': 'f36faa6b0f6867ebef1fbcb2af92d5aba7695a99f19be8cb7e6bb486d7f4417f',
+    '_vector_call_bound': '23b5b67f3b7e339ae329ae100274d90850b8ae93ec38ccf65a1e612b8728745e',
     '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
     '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
     '_VECTOR_FRAME_ARGS_SLOT': 'dcce64221460ae02ade35eabf689c8afe44d59a36c7cf9a2a9db244a4284ded2',
@@ -163,6 +184,19 @@ def {name}(owned: list[Nat], index: Nat, words: Nat) -> list[Nat]:
 
 
 def {name}_from(given: Nat) -> Nat:
+    return {start}
+'''
+
+WRITTEN = '''
+def written(index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            return [{word}, *written({step}, words - 1)]
+
+
+def written_from(given: Nat) -> Nat:
     return {start}
 '''
 
@@ -205,6 +239,8 @@ def translate(text=None):
     for name in ('refused', 'finished'):
         start, step, held, released = terms[name]
         out.append(WALK.format(name=name, start=start, step=step, held=held, word=released))
+    start, step, position = terms['written']
+    out.append(WRITTEN.format(start=start, step=step, word=position))
     out.append(f'\ndef finished_words() -> Nat:\n    return {terms["words"]}\n')
     return '\n'.join(out)
 

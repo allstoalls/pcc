@@ -6356,6 +6356,8 @@ def _builtin_getattr_for_call(o, name, out_self):
     if ptr_is_null(method) == 0:
         store_ptr(out_self, 0, o)
         return method
+    if py_err_occurred() != 0:
+        return null()
     return py_obj_getattr(o, name)
 
 

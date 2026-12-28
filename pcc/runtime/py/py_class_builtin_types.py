@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
     C_POINTER_SIZE,
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
@@ -556,15 +557,61 @@ def _str_type_member_names():
     return cstr(' count startswith endswith find __len__ upper lower capitalize swapcase title casefold strip lstrip rstrip split rsplit partition rpartition translate removeprefix removesuffix rjust ljust center zfill expandtabs join replace rfind index rindex encode splitlines isdigit isalpha isspace isalnum isupper islower isascii isidentifier isprintable isnumeric isdecimal istitle format format_map __add__ __mul__ __rmul__ __mod__ __rmod__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __contains__ __getitem__ __hash__ __repr__ __str__ __iter__ __format__ __getnewargs__ maketrans ')
 
 
+# The vector descriptors {entry(frame), formals} of the members of str, bytes
+# and bytearray, the numbers and memoryview that take one to four positional
+# arguments, receiver first, and of those whose fourth is keyword-only, as
+# int.to_bytes' signed is (256 more, as native_vector_shape counts).
+define_global_i64_array("pcc_str_member_descriptors", 0, 1, 0, 2, 0, 3, 0, 4, 0, 260)
+define_global_i64_array("pcc_bytes_member_descriptors", 0, 1, 0, 2, 0, 3, 0, 4, 0, 260)
+define_global_i64_array("pcc_number_member_descriptors", 0, 1, 0, 2, 0, 3, 0, 4, 0, 260)
+define_global_i64_array("pcc_view_member_descriptors", 0, 1, 0, 2, 0, 3, 0, 4, 0, 260)
+
+
+# The kinds of a signature's formals, as in py_func.
+_FORMAL_POSITIONAL_ONLY = 1
+_FORMAL_KEYWORD_ONLY = 2
+
+
+def _member_takes_slots(function, signature, descriptors, entry) -> None:
+    """Let a call give the member ``function`` its arguments in the slots of
+    a vector frame, which ``entry`` reads, if ``descriptors`` has one for its
+    ``signature``. Any other member keeps the tuple of its arguments."""
+    kinds = load_ptr(signature, PYTUPLEOBJECT_ITEMS_OFFSET + 2 * C_POINTER_SIZE)
+    count: int = load_i64(kinds, PYTUPLEOBJECT_LEN_OFFSET)
+    if count < 1 or count > 4:
+        return
+    index: int = 0
+    while index < count:
+        kind: int = py_int_value_i64(load_ptr(kinds, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
+        if kind > _FORMAL_POSITIONAL_ONLY and (kind != _FORMAL_KEYWORD_ONLY or index != 3):
+            return
+        if kind == _FORMAL_KEYWORD_ONLY:
+            count = 5
+            break
+        index = index + 1
+    descriptor = ptr_add(descriptors, (count - 1) * 2 * C_POINTER_SIZE)
+    store_ptr(descriptor, 0, entry)
+    py_func_set_vector_entry(function, descriptor)
+
+
 @c_abi_export("pcc_str_member_entry")
 def _str_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _str_member_answer(captures, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+
+
+@c_abi_export("pcc_str_member_frame_entry")
+def _str_member_frame_entry(frame: c_ptr) -> c_ptr:
+    """The same from a vector frame: the captures tuple, then the arguments."""
+    return _str_member_answer(load_ptr(frame, 0), ptr_add(frame, C_POINTER_SIZE))
+
+
+def _str_member_answer(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """Call a str member with the words of its arguments at ``args``."""
     # Operation is an immediate tagged integer; read it before any safepoint.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
     if operation == _STR_MEMBER_MAKETRANS:
         return py_str_maketrans_member(args)
-    receiver = py_tuple_get(args, 0)
-    if ptr_is_null(receiver) != 0:
-        return null()
+    receiver = load_ptr(args, 0)
     result = null()
     text = py_str_payload(receiver)
     if ptr_is_null(text) != 0:
@@ -577,7 +624,6 @@ def _str_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         py_incref(text)
         result = py_str_member_call(operation, text, args)
         py_decref(text)
-    py_decref(receiver)
     return result
 
 
@@ -661,6 +707,9 @@ def _str_type_install_member(slots, tokens, operation: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("string member allocation failed"))
+    _member_takes_slots(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE),
+        load_ptr(slots, _STR_TYPE_SIGNATURE * C_POINTER_SIZE),
+        global_addr("pcc_str_member_descriptors"), function_addr("pcc_str_member_frame_entry"))
     if py_str_member_takes_receiver(operation) != 0:
         descriptor = global_addr("pcc_str_member_receiver_descriptor")
         store_ptr(descriptor, 0, function_addr("pcc_str_member_receiver_entry"))
@@ -714,6 +763,14 @@ def _bytearray_type_member_names():
     return cstr(' take_bytes __alloc__ __delitem__ __hash__ __iadd__ __imul__ __init__ __reduce__ __reduce_ex__ __release_buffer__ __setitem__ __sizeof__ clear copy remove resize ')
 
 
+def _bytes_direct_names(tag: int):
+    """The members that bind without the type object (py_obj_ops_dispatch),
+    and that a call loads from the type like any other."""
+    if tag == PY_TYPE_BYTEARRAY:
+        return cstr(' find append extend insert pop reverse ')
+    return cstr(' find ')
+
+
 def _bytes_type_special_names():
     """The special methods only the bytes type's namespace answers for."""
     return cstr(' __hash__ __getnewargs__ __bytes__ ')
@@ -733,22 +790,29 @@ def _bytes_type_name(tag: int):
 
 @c_abi_export("pcc_bytes_member_entry")
 def _bytes_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _bytes_member_answer(captures, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+
+
+@c_abi_export("pcc_bytes_member_frame_entry")
+def _bytes_member_frame_entry(frame: c_ptr) -> c_ptr:
+    """The same from a vector frame: the captures tuple, then the arguments."""
+    return _bytes_member_answer(load_ptr(frame, 0), ptr_add(frame, C_POINTER_SIZE))
+
+
+def _bytes_member_answer(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """Call a bytes or bytearray member with the words of its arguments."""
     # Operation and owning tag are immediate tagged integers.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
     owner: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE))
     binding: int = py_bytes_member_binding(operation)
     if binding == 2:
         return py_bytes_maketrans_member(args)
-    receiver = py_tuple_get(args, 0)
-    if ptr_is_null(receiver) != 0:
-        return null()
+    receiver = load_ptr(args, 0)
     result = null()
     payload = null()
     if binding == 1:
         # A classmethod: the receiver is the class the descriptor bound.
-        result = py_bytes_fromhex_member(receiver, owner, args)
-        py_decref(receiver)
-        return result
+        return py_bytes_fromhex_member(receiver, owner, args)
     if is_tagged_int(receiver) == 0 and load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET) == owner:
         payload = receiver
     elif owner == PY_TYPE_BYTES:
@@ -771,7 +835,6 @@ def _bytes_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             py_decref(result)
             result = _object_new_ref(receiver)
         py_decref(payload)
-    py_decref(receiver)
     return result
 
 
@@ -798,6 +861,9 @@ def _bytes_type_install_member(slots, tokens, operation: int, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("bytes member allocation failed"))
+    _member_takes_slots(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE),
+        load_ptr(slots, _STR_TYPE_SIGNATURE * C_POINTER_SIZE),
+        global_addr("pcc_bytes_member_descriptors"), function_addr("pcc_bytes_member_frame_entry"))
     value_slot = ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)
     binding: int = py_bytes_member_binding(operation)
     if binding != 0:
@@ -977,12 +1043,21 @@ def _number_member_receiver(receiver, owner: int) -> int:
 
 @c_abi_export("pcc_number_member_entry")
 def _number_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _number_member_answer(captures, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+
+
+@c_abi_export("pcc_number_member_frame_entry")
+def _number_member_frame_entry(frame: c_ptr) -> c_ptr:
+    """The same from a vector frame: the captures tuple, then the arguments."""
+    return _number_member_answer(load_ptr(frame, 0), ptr_add(frame, C_POINTER_SIZE))
+
+
+def _number_member_answer(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """Call a member of a number type with the words of its arguments."""
     # Operation and owning tag are immediate tagged integers.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
     owner: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE))
-    receiver = py_tuple_get(args, 0)
-    if ptr_is_null(receiver) != 0:
-        return null()
+    receiver = load_ptr(args, 0)
     result = null()
     if py_number_member_is_class(operation) != 0:
         # A classmethod: the receiver is the class the descriptor bound.
@@ -998,7 +1073,6 @@ def _number_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         if ptr_is_null(exact) == 0:
             result = py_number_member_call(operation, owner, exact, args)
             py_decref(exact)
-    py_decref(receiver)
     return result
 
 
@@ -1009,11 +1083,20 @@ _VIEW_MEMBER_LAST = 38
 
 @c_abi_export("pcc_memoryview_member_entry")
 def _memoryview_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _memoryview_member_answer(captures, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+
+
+@c_abi_export("pcc_memoryview_member_frame_entry")
+def _memoryview_member_frame_entry(frame: c_ptr) -> c_ptr:
+    """The same from a vector frame: the captures tuple, then the arguments."""
+    return _memoryview_member_answer(load_ptr(frame, 0), ptr_add(frame, C_POINTER_SIZE))
+
+
+def _memoryview_member_answer(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """Call a member of memoryview with the words of its arguments."""
     # Operation and owning tag are immediate tagged integers.
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
-    receiver = py_tuple_get(args, 0)
-    if ptr_is_null(receiver) != 0:
-        return null()
+    receiver = load_ptr(args, 0)
     result = null()
     if py_memoryview_member_is_class(operation) != 0:
         result = py_memoryview_class_member_call(receiver, args)
@@ -1023,7 +1106,6 @@ def _memoryview_member_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         _member_receiver_error(kind, cstr("memoryview"), py_memoryview_member_name(operation), receiver)
     else:
         result = py_memoryview_member_call(operation, receiver, args)
-    py_decref(receiver)
     return result
 
 
@@ -1353,6 +1435,13 @@ def _number_type_install_member(slots, tokens, operation: int, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("number member allocation failed"))
+    descriptors = global_addr("pcc_number_member_descriptors")
+    frame_entry = function_addr("pcc_number_member_frame_entry")
+    if viewed != 0:
+        descriptors = global_addr("pcc_view_member_descriptors")
+        frame_entry = function_addr("pcc_memoryview_member_frame_entry")
+    _member_takes_slots(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE),
+        load_ptr(slots, _STR_TYPE_SIGNATURE * C_POINTER_SIZE), descriptors, frame_entry)
     value_slot = ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)
     if data != 0 or classmethod != 0:
         if data != 0:
@@ -1812,7 +1901,8 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
     ``True.bit_length(1)`` then names int, the defining type, where the
     bound ``getattr(True, "bit_length")`` names bool. NULL without an error
     for a data attribute, a classmethod, ``__new__``, a name the type lacks
-    or a type object not built yet; the caller then binds as before."""
+    or a type object not built yet; the caller then binds as before. NULL with
+    an error when the type cannot be built."""
     tag: int = PY_TYPE_INT
     if is_tagged_int(receiver) == 0:
         tag = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
@@ -1829,7 +1919,16 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
         return null()
     cls = load_ptr(root, 0)
     if ptr_is_null(cls) != 0:
-        return null()
+        # The other members' first use makes the type.
+        if tag != PY_TYPE_BYTEARRAY and tag != PY_TYPE_BYTES:
+            return null()
+        if _names_contain(_bytes_direct_names(tag), name) == 0:
+            return null()
+        made = py_bytes_type_new(tag)
+        if ptr_is_null(made) != 0:
+            return null()
+        py_decref(made)
+        cls = load_ptr(root, 0)
     # A method found here before. A write to any class retires the record.
     known = _attr_res_find(cls, name, _ATTR_RES_METHOD)
     if ptr_is_null(known) == 0:
@@ -1846,7 +1945,9 @@ def py_builtin_method_for_call(receiver: c_ptr, name: c_ptr) -> c_ptr:
         table = _str_type_member_names()
     elif tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
         table = _bytes_type_member_names()
-        if tag == PY_TYPE_BYTEARRAY and _names_contain(_bytearray_type_member_names(), name) != 0:
+        if _names_contain(_bytes_direct_names(tag), name) != 0:
+            table = _bytes_direct_names(tag)
+        elif tag == PY_TYPE_BYTEARRAY and _names_contain(_bytearray_type_member_names(), name) != 0:
             table = _bytearray_type_member_names()
         elif tag == PY_TYPE_BYTES and _names_contain(_bytes_type_special_names(), name) != 0:
             table = _bytes_type_special_names()

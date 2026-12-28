@@ -40,9 +40,9 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_double, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYFLOATOBJECT_VALUE_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
-    PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
@@ -55,6 +55,7 @@ from pcc.unsafe import (
     load_i8,
     load_i32,
     load_i64,
+    load_ptr,
     null,
     ptr_add,
     ptr_eq,
@@ -80,7 +81,6 @@ py_float_as_integer_ratio = extern("py_float_as_integer_ratio", (c_ptr,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
-py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -436,13 +436,23 @@ def _exact_int(receiver):
     return receiver
 
 
+def _argument(args, index: int):
+    """Bound argument ``index``, NEW. ``args`` points at the words of a
+    member's arguments, receiver first: the items of the argument tuple, or
+    the slots of a vector call. The caller keeps them until the call returns."""
+    value = load_ptr(args, index * C_POINTER_SIZE)
+    if ptr_is_null(value) == 0:
+        py_incref(value)
+    return value
+
+
 def _number_result(value, owner: int, args, copy: int):
     """NEW public int or float, distinct from a subclass's private payload.
 
     The bound receiver in args is the object whose method was called. Only
     an exact receiver can be its own result. __getnewargs__ always copies.
     """
-    if copy == 0 and ptr_eq(value, pcc_gc_load_ptr(args, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))) != 0:
+    if copy == 0 and ptr_eq(value, load_ptr(args, 0)) != 0:
         if owner == PY_TYPE_INT:
             return _exact_int(value)
         py_incref(value)
@@ -493,9 +503,9 @@ def _int_member(operation: int, receiver, args):
         value = _exact_int(receiver)
         if ptr_is_null(value) != 0:
             return null()
-        length = py_tuple_get(args, 1)
-        order = py_tuple_get(args, 2)
-        signed_value = py_tuple_get(args, 3)
+        length = _argument(args, 1)
+        order = _argument(args, 2)
+        signed_value = _argument(args, 3)
         result = py_int_to_bytes_args(value, length, order, signed_value)
         py_decref(signed_value)
         py_decref(order)
@@ -647,7 +657,7 @@ def _arithmetic(code: int, left, right):
 
 def _binary(operation: int, owner: int, value, args):
     """A forward or reflected arithmetic or bitwise operator."""
-    other_arg = py_tuple_get(args, 1)
+    other_arg = _argument(args, 1)
     if ptr_is_null(other_arg) != 0:
         return null()
     other = _operand(other_arg, owner)
@@ -674,7 +684,7 @@ def _binary(operation: int, owner: int, value, args):
     result = null()
     modulus = null()
     if code == _ARITH_POW:
-        modulus = py_tuple_get(args, 2)
+        modulus = _argument(args, 2)
     if ptr_is_null(modulus) == 0 and ptr_eq(modulus, global_load_ptr("py_None")) == 0:
         exact_modulus = _operand(modulus, owner)
         if ptr_is_null(exact_modulus) != 0:
@@ -693,7 +703,7 @@ def _binary(operation: int, owner: int, value, args):
 
 def _compare(operation: int, owner: int, value, args):
     """A rich comparison: a bool, or NotImplemented for another type."""
-    other_arg = py_tuple_get(args, 1)
+    other_arg = _argument(args, 1)
     if ptr_is_null(other_arg) != 0:
         return null()
     other = _operand(other_arg, owner)
@@ -785,7 +795,7 @@ def _unary(operation: int, owner: int, value, args):
     if operation == _NUMBER_SIZEOF:
         return py_int_from_i64(py_obj_sizeof(value))
     if operation == _NUMBER_ROUND or operation == _NUMBER_FORMAT:
-        argument = py_tuple_get(args, 1)
+        argument = _argument(args, 1)
         if ptr_is_null(argument) != 0:
             return null()
         result = null()
@@ -795,12 +805,12 @@ def _unary(operation: int, owner: int, value, args):
             spec = py_str_payload(argument)
             if ptr_is_null(spec) == 0 and py_str_byte_len(spec) == 0:
                 # An empty spec is str(self), so a subclass's __str__ answers.
-                receiver = py_tuple_get(args, 0)
+                receiver = _argument(args, 0)
                 if ptr_is_null(receiver) == 0:
                     result = py_obj_str(receiver)
                     py_decref(receiver)
             else:
-                receiver = py_tuple_get(args, 0)
+                receiver = _argument(args, 0)
                 if ptr_is_null(receiver) == 0:
                     result = py_obj_format_for(value, argument, receiver)
                     py_decref(receiver)
@@ -826,7 +836,7 @@ def _unary(operation: int, owner: int, value, args):
 def py_number_member_call(operation: int, owner: int, receiver, args):
     """Member ``operation`` of the type ``owner`` (PY_TYPE_INT, PY_TYPE_FLOAT
     or PY_TYPE_COMPLEX) on the exact value of a receiver of that type; ``args``
-    is the bound argument tuple, receiver first. NEW, or NULL with the
+    points at the words of its bound arguments, receiver first. NEW, or NULL with the
     exception set."""
     if operation >= _NUMBER_COMPARE_FIRST and operation < _NUMBER_NEG:
         return _compare(operation, owner, receiver, args)
@@ -855,15 +865,15 @@ def _from_number(owner: int, number):
 def py_number_class_member_call(operation: int, owner: int, cls, args):
     """int.from_bytes, float.fromhex or the from_number of float and complex
     (``owner`` is the type's tag) for the class ``cls`` the classmethod
-    bound; ``args`` is the bound argument tuple, cls first. The exact type
+    bound; ``args`` points at the words of its bound arguments, cls first. The exact type
     gets the value; a subclass gets cls(value), as CPython builds it. NEW,
     or NULL with the exception set."""
     exact = global_load_ptr("pcc_type_cls_int")
     value = null()
     if operation == _NUMBER_FROM_BYTES:
-        data = py_tuple_get(args, 1)
-        order = py_tuple_get(args, 2)
-        signed_value = py_tuple_get(args, 3)
+        data = _argument(args, 1)
+        order = _argument(args, 2)
+        signed_value = _argument(args, 3)
         if ptr_is_null(data) == 0 and ptr_is_null(order) == 0 and ptr_is_null(signed_value) == 0:
             truth: int = py_obj_truthy(signed_value)
             if py_err_occurred() == 0:
@@ -878,13 +888,13 @@ def py_number_class_member_call(operation: int, owner: int, cls, args):
         exact = global_load_ptr("pcc_type_cls_float")
         if owner == PY_TYPE_COMPLEX:
             exact = global_load_ptr("pcc_type_cls_complex")
-        number = py_tuple_get(args, 1)
+        number = _argument(args, 1)
         if ptr_is_null(number) == 0:
             value = _from_number(owner, number)
             py_decref(number)
     else:
         exact = global_load_ptr("pcc_type_cls_float")
-        text = py_tuple_get(args, 1)
+        text = _argument(args, 1)
         if ptr_is_null(text) == 0:
             value = py_float_fromhex(text)
             py_decref(text)

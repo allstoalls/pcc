@@ -23,6 +23,11 @@ REFUSE = '''    index = given
             pcc_gc_store_root(word, null())
         index = index + 1
 '''
+PLAIN = '''    index = given
+    while index < arity:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, _tuple_borrow_known(defaults, index))
+        index = index + 1
+'''
 
 
 def altered(old, new):
@@ -52,6 +57,9 @@ def test_the_theorems_check():
     (REFUSE, REFUSE.replace('_SLOT + index)', '_SLOT + (index + 1))')),
     (REFUSE, REFUSE.replace('(1, index)', '(1, 0)')),
     (REFUSE, REFUSE.replace('index = index + 1', 'index = index + 2')),
+    (PLAIN, PLAIN.replace('index = given', 'index = given + 1')),
+    (PLAIN, PLAIN.replace('_SLOT + index)', '_SLOT + (index + 1))')),
+    (PLAIN, PLAIN.replace('index = index + 1', 'index = index + 2')),
 ])
 def test_a_wrong_release_has_no_proof(old, new):
     generated = extract.translate(altered(old, new))
@@ -65,6 +73,12 @@ def test_a_wrong_release_has_no_proof(old, new):
 
 @pytest.mark.parametrize('old,new', [
     (REFUSE, ''),
+    (PLAIN, ''),
+    (PLAIN, PLAIN.replace('(defaults, index)', '(defaults, given)')),
+    ('                or ptr_eq(_tuple_borrow_known(has_defaults, index), marked) == 0\n', ''),
+    ('                or ptr_is_null(_tuple_borrow_known(defaults, index)) != 0):', '                ):'),
+    ('if given < arity and named == 0 and count == 0:', 'if given < arity and count == 0:'),
+    ('if filled == 0 and (given < arity or named != 0 or count > 0):', 'if given < arity or named != 0 or count > 0:'),
     (OWNED, 'owned = logical_shift_left_i64(1, index)'),
     ('''            if owns != 0:
                 ''' + OWNED + '''

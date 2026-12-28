@@ -2364,6 +2364,10 @@ def _cleanup_signature_parts(names, kinds, has_defaults, defaults) -> None:
 def _signature_default_kind(flag) -> int:
     # Ordinary signatures keep bool flags. Only the explicitly synthesized
     # dataclass signature uses integer 2 to denote a captured factory.
+    if ptr_eq(flag, global_load_ptr("py_True")) != 0:
+        return 1
+    if ptr_eq(flag, global_load_ptr("py_False")) != 0:
+        return 0
     if is_tagged_int(flag) != 0:
         return py_int_value_i64(flag)
     if ptr_is_null(flag) == 0 and load_i32(flag, 8) == PY_TYPE_INT:
@@ -3110,6 +3114,37 @@ def _vector_rest_mapping(names, kinds, given: int, arity: int, kwargs, words, co
     return made
 
 
+def _vector_plain_defaults(frame, captures, given: int, arity: int) -> int:
+    """_vector_bind_rest for a call without keywords whose other formals all
+    have a plain default: 1 with them in the frame, or 0 with those words
+    empty as before. The frame borrows them, as there."""
+    sig = _tuple_borrow_known(captures, 1)
+    if _signature_valid(sig) == 0:
+        return 0
+    kinds = _tuple_borrow_known(sig, 2)
+    has_defaults = _tuple_borrow_known(sig, 3)
+    defaults = _tuple_borrow_known(sig, 4)
+    if _is_tuple(kinds) == 0 or _is_tuple(has_defaults) == 0 or _is_tuple(defaults) == 0:
+        return 0
+    if (load_i64(kinds, PYTUPLEOBJECT_LEN_OFFSET) != arity or load_i64(has_defaults, PYTUPLEOBJECT_LEN_OFFSET) != arity
+            or load_i64(defaults, PYTUPLEOBJECT_LEN_OFFSET) != arity):
+        return 0
+    marked = global_load_ptr("py_True")
+    index: int = given
+    while index < arity:
+        kind = _tuple_borrow_known(kinds, index)
+        if (ptr_eq(kind, int_to_ptr(7)) != 0 or ptr_eq(kind, int_to_ptr(9)) != 0
+                or ptr_eq(_tuple_borrow_known(has_defaults, index), marked) == 0
+                or ptr_is_null(_tuple_borrow_known(defaults, index)) != 0):
+            return 0
+        index = index + 1
+    index = given
+    while index < arity:
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, _tuple_borrow_known(defaults, index))
+        index = index + 1
+    return 1
+
+
 def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, count: int, rest) -> int:
     """Fill the words of the formals that got no positional argument.
 
@@ -3295,7 +3330,10 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
         index = index + 1
     owned: int = 0
     named: int = 1 if _is_none_or_null(kwargs) == 0 else 0
-    if given < arity or named != 0 or count > 0:
+    filled: int = 0
+    if given < arity and named == 0 and count == 0:
+        filled = _vector_plain_defaults(frame, captures, given, arity)
+    if filled == 0 and (given < arity or named != 0 or count > 0):
         rest = stack_alloc(_VECTOR_REST_WORDS * C_POINTER_SIZE)
         store_ptr(rest, 0, args)
         store_ptr(rest, C_POINTER_SIZE, sources)

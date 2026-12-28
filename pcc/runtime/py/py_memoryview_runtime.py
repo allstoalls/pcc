@@ -27,6 +27,7 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_double, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYINTOBJECT_DIGITS_OFFSET,
     PYINTOBJECT_NDIGITS_OFFSET,
     PYINTOBJECT_SIGN_OFFSET,
@@ -2126,6 +2127,16 @@ def _compare_member(operation: int, view, value):
     return result
 
 
+def _argument(args, index: int):
+    """Bound argument ``index``, NEW. ``args`` points at the words of a
+    member's arguments, receiver first: the items of the argument tuple, or
+    the slots of a vector call. The caller keeps them until the call returns."""
+    value = load_ptr(args, index * C_POINTER_SIZE)
+    if ptr_is_null(value) == 0:
+        py_incref(value)
+    return value
+
+
 def _call(operation: int, view, args, first):
     """Methods and special methods; ``first`` is the first argument after
     the receiver (borrowed), or NULL."""
@@ -2142,7 +2153,7 @@ def _call(operation: int, view, args, first):
             return null()
         return _tolist(view, 0, _start(view))
     if operation == _VIEW_CAST:
-        shape = py_tuple_get(args, 2)
+        shape = _argument(args, 2)
         given = shape
         if ptr_eq(shape, _no_shape()) != 0:
             given = null()
@@ -2152,8 +2163,8 @@ def _call(operation: int, view, args, first):
     if operation == _VIEW_TOREADONLY:
         return _toreadonly_member(view)
     if operation == _VIEW_INDEX:
-        start = py_tuple_get(args, 2)
-        stop = py_tuple_get(args, 3)
+        start = _argument(args, 2)
+        stop = _argument(args, 3)
         position = _index_member(view, first, start, stop)
         py_decref(start)
         py_decref(stop)
@@ -2173,7 +2184,7 @@ def _call(operation: int, view, args, first):
     if operation == _VIEW_GETITEM:
         return py_memoryview_getitem(view, first)
     if operation == _VIEW_SETITEM:
-        value = py_tuple_get(args, 2)
+        value = _argument(args, 2)
         stored: int = py_memoryview_setitem(view, first, value)
         py_decref(value)
         if stored != 0:
@@ -2207,13 +2218,13 @@ def _call(operation: int, view, args, first):
 
 @c_abi_export("py_memoryview_member_call")
 def py_memoryview_member_call(operation: int, view, args):
-    """Member ``operation`` of an exact memoryview, NEW. ``args`` holds the
-    receiver first."""
+    """Member ``operation`` of an exact memoryview, NEW. ``args`` points at the
+    words of its bound arguments, receiver first."""
     if operation <= _VIEW_CONTIGUOUS:
         return _data_member(operation, view)
     first = null()
     if _formal_count(operation) > 1 or operation == _VIEW_HEX:
-        first = py_tuple_get(args, 1)
+        first = _argument(args, 1)
     result = _call(operation, view, args, first)
     if ptr_is_null(first) == 0:
         py_decref(first)
@@ -2223,7 +2234,7 @@ def py_memoryview_member_call(operation: int, view, args):
 @c_abi_export("py_memoryview_class_member_call")
 def py_memoryview_class_member_call(cls, args):
     """memoryview.__class_getitem__(key): a types.GenericAlias, NEW."""
-    key = py_tuple_get(args, 1)
+    key = _argument(args, 1)
     result = py_builtin_generic_alias(cls, key)
     py_decref(key)
     return result

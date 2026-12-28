@@ -59,6 +59,7 @@ class StringMemory(Memory):
         self.globals = {}
         self.primitive_calls = []
         self.vector_names = set()
+        self.slot_names = set()
         self.events = []
         self.ns.update(vars(abi))
         self.ns.update(c_ptr=object, c_int64=int, c_int32=int, c_void=object)
@@ -121,10 +122,10 @@ class StringMemory(Memory):
             "_special_tuple_new","_special_lookup_locked","_class_dict_base","_special_name_equal",
             "_special_bind_attribute","_function_binds_instance","_special_bool_classmethod","py_str_getattr","py_str_type_new","_builtin_text_getattr",
             "py_instance_bind_method","_instance_bind_method_body","_wrap_bound_captures",
-            "_bound_signature","_func_signature","_func_signature_valid"}
+            "_bound_signature","_func_signature","_func_signature_valid","_member_takes_slots"}
         body=[]
         for node in _runtime_tree("py_class.py").body:
-            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_NUMBER_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_")) for t in node.targets):body.append(node)
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_NUMBER_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_","_FORMAL_")) for t in node.targets):body.append(node)
             elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_str_member_","_bound_signature_"))):
                 node.decorator_list=[];body.append(node)
         exec(_compile_once(body,PORT),self.ns)
@@ -145,8 +146,26 @@ class StringMemory(Memory):
             if isinstance(n,ast.FunctionDef):n.decorator_list=[]
         exec(_compile_once(body,p),self.ns)
 
+    def member_signature(self, operation):
+        """A signature whose kinds are those of a few members, else of a
+        receiver and one argument, both positional only."""
+        name = (["count", "startswith", "endswith", "find", "__len__"] + list(str_member_names()))[operation]
+        kinds = {"split": (1, 0, 0), "format": (1, 3, 4)}.get(name, (1, 1))
+        result = self.new_tuple(5)
+        if result is not None:
+            table = Block()
+            table.fields[abi.PYTUPLEOBJECT_LEN_OFFSET] = len(kinds)
+            for index, kind in enumerate(kinds):
+                table.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + index * 8] = kind
+            result.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + 2 * 8] = table
+        return result
+
     def vector_entry(self, function, descriptor):
-        assert self.read(descriptor,0) == "pcc_str_member_receiver_entry"
+        entry = self.read(descriptor,0)
+        if entry == "pcc_str_member_frame_entry":
+            self.slot_names.add(str(function.fields[72]))
+            return
+        assert entry == "pcc_str_member_receiver_entry"
         self.vector_names.add(str(function.fields[72]))
 
     def global_addr(self, name):
@@ -503,7 +522,7 @@ class CanonicalStringMemory(StringMemory):
             # py_str_accessors exports: the member names and a fresh
             # binder signature (an owned tuple) per operation.
             "py_str_member_name":lambda operation:str_member_names()[operation-5],
-            "py_str_member_signature":lambda operation:self.new_tuple(5),
+            "py_str_member_signature":self.member_signature,
             "_names_contain":lambda table,name:int(name in table.split()),
         })
 
@@ -595,6 +614,9 @@ def test_canonical_string_class_owns_supported_method_family(phase):
     assert mem.initializations == 1
     assert {"upper", "strip", "split", "splitlines", "istitle"} <= mem.vector_names
     assert not {"count", "replace", "join", "__len__"} & mem.vector_names
+    # The first five have entries of their own, and a member with *args or
+    # **kwargs keeps the tuple of its arguments.
+    assert mem.slot_names == set(mem.installed[5:]) - {"format"}
     methods=result.fields[abi.PYCLASSOBJECT_METHODS_OFFSET]
     # A staticmethod is a namespace entry only.
     for index in range(len(mem.installed)-1):

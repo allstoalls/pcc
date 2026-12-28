@@ -16,6 +16,7 @@ __pcc_runtime_port__ = True
 from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PYLISTOBJECT_ITEMS_OFFSET,
@@ -5571,11 +5572,10 @@ def py_str_member_signature(operation: int):
 
 
 def _member_arg(args, index: int):
-    """Bound argument ``index``, borrowed from the live argument tuple."""
-    value = py_tuple_get(args, index)
-    if ptr_is_null(value) == 0:
-        py_decref(value)
-    return value
+    """Bound argument ``index``, borrowed. ``args`` points at the words of a
+    member's arguments, receiver first: the items of the argument tuple, or
+    the slots of a vector call. The caller keeps them until the call returns."""
+    return load_ptr(args, index * C_POINTER_SIZE)
 
 
 def _member_text_arg(value, prefix, suffix):

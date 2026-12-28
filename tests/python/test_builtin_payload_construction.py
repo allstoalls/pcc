@@ -128,7 +128,7 @@ def test_numeric_conversion_identity_matches_cpython():
     runtime = load_functions(RUNTIME / "py_number_members.py", [
         "_unary", "_number_result", "_exact_int", "_to_float",
     ], {
-        "pcc_gc_load_ptr": lambda obj, slot: obj[0],
+        "load_ptr": lambda args, offset: args[offset // 8],
         "ptr_add": lambda ptr, offset: offset,
         "ptr_eq": lambda left, right: left is right,
         "py_incref": lambda obj: None,

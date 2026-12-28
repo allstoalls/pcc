@@ -26,12 +26,14 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYBYTEARRAYOBJECT_CAPACITY_OFFSET,
     PYBYTEARRAYOBJECT_DATA_OFFSET,
     PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
@@ -48,6 +50,7 @@ from pcc.unsafe import (
     load_i8,
     load_i32,
     load_i64,
+    load_ptr,
     memcpy,
     null,
     ptr_add,
@@ -664,11 +667,10 @@ def _later_member_formals(signature, operation: int) -> int:
 
 
 def _arg(args, index: int):
-    """Bound argument ``index``, borrowed from the live argument tuple."""
-    value = py_tuple_get(args, index)
-    if ptr_is_null(value) == 0:
-        py_decref(value)
-    return value
+    """Bound argument ``index``, borrowed. ``args`` points at the words of a
+    member's arguments, receiver first: the items of the argument tuple, or
+    the slots of a vector call. The caller keeps them until the call returns."""
+    return load_ptr(args, index * C_POINTER_SIZE)
 
 
 def _tag(value) -> int:
@@ -875,7 +877,7 @@ def _affix_member(operation: int, receiver, args):
         count: int = py_tuple_len(affix)
         index: int = 0
         while index < count:
-            item = _arg(affix, index)
+            item = _arg(ptr_add(affix, PYTUPLEOBJECT_ITEMS_OFFSET), index)
             if _require_bytes_like(item) != 0:
                 return null()
             if _tail_match(receiver, item, start, end, at_end) != 0:

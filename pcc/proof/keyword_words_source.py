@@ -55,5 +55,17 @@ def finished_from(given: Nat) -> Nat:
     return 0
 
 
+def written(index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            return [index, *written(index + 1, words - 1)]
+
+
+def written_from(given: Nat) -> Nat:
+    return given
+
+
 def finished_words() -> Nat:
     return 8

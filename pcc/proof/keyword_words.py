@@ -12,6 +12,10 @@ released after the function has returned.
 
 Both lists equal ``bound``: the same words, in order, each once. So the counts
 of the values are what they were, and a borrowed word is never released.
+A call without keywords whose other formals have plain defaults goes by
+``written`` instead, which lists the words that ``_vector_plain_defaults``
+writes: all formals from ``given`` on. Its mask is empty, as ``bound`` would
+have it for such a call, and so nothing is released.
 The terms come from the source of the two functions. That a set bit is an
 element of the list, that the frame stays registered meanwhile, and that the
 lookup and the two makers return an owned reference are premises.
@@ -20,7 +24,7 @@ from __future__ import annotations
 
 from pcc.proof.arithmetic import monus_back, nat_eq_refl, nat_eq_true, zero_add
 from pcc.proof.keyword_words_source import (
-    bound, finished, finished_from, finished_words, holds, refused, refused_from,
+    bound, finished, finished_from, finished_words, holds, refused, refused_from, written, written_from,
 )
 from pcc.proof.prelude import Eq, Refl, cong, decided, monus, sym, trans
 from pcc.proof.runtime import Bool, Fn, Nat, impossible, linear, rewrite
@@ -139,6 +143,40 @@ def finished_call_releases_what_it_owns(
     return trans(same_walk(owned, 0, 8), trans(
         cong(lambda n: refused(owned, 0, n), sym(whole)),
         walked_from(named, plain, 0, given, given, words, more, linear())))
+
+
+def formals(index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return []
+        case _:
+            return [index, *formals(index + 1, words - 1)]
+
+
+def plain_words(index: Nat, words: Nat) -> Eq[written(index, words), formals(index, words)]:
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return cong(lambda tail: [index, *tail], plain_words(index + 1, words - 1))
+
+
+def plain_call_fills_every_formal(given: Nat, words: Nat) -> Eq[written(written_from(given), words), formals(given, words)]:
+    """No formal after the positional ones is left without its default."""
+    return plain_words(given, words)
+
+
+def plain_call_owns_nothing(index: Nat, words: Nat) -> Eq[bound(lambda k: False, lambda k: True, index, words), []]:
+    """The mask 0 of a plain call is the one that _vector_bind_rest makes."""
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            return plain_call_owns_nothing(index + 1, words - 1)
+
+
+def plain_call_releases_nothing(given: Nat) -> Eq[finished([], finished_from(given), finished_words()), []]:
+    return trans(same_walk([], 0, 8), nothing_owned(0, 8))
 
 
 def positional_words_stay_borrowed(
