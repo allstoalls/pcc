@@ -1,0 +1,65 @@
+"""Host checks for C API benchmark inputs. No compiler or extension is invoked."""
+import ast
+import hashlib
+import importlib
+import json
+
+import pytest
+
+from benchmarks.python import capi_features as capi
+
+
+def test_capi_feature_coverage_and_counted_calls():
+    inventory = json.loads((capi.ROOT / "specs/features/python.json").read_bytes())
+    rows = {row["id"]: row for row in inventory["features"] if row["id"].startswith("python.capi-")}
+    cases = capi.cases()
+    assert cases.keys() == rows.keys()
+    assert {name: case.phase for name, case in cases.items() if case.program is None} == {
+        "python.capi-visit-pointer-slot": "compile",
+        "python.capi-module-state": "link",
+        "python.capi-exception-exports": "link",
+        "python.capi-mutex": "runtime",
+    }
+    for feature, case in cases.items():
+        assert case.source_file in {test.split("::")[0] for test in rows[feature]["tests"]}
+        if case.program is None:
+            assert case.reason and case.expected_64 is None
+
+    capsule = capi.capsule_case()
+    assert capsule.feature not in cases
+    for case in [*cases.values(), capsule]:
+        if case.module is None:
+            continue
+        owner = importlib.import_module(case.source_file[:-3].replace("/", "."))
+        assert case.source_sha256 == hashlib.sha256(owner.EXTENSION.encode()).hexdigest()
+        assert f"PyInit_{case.module}(" in owner.EXTENSION
+        assert case.symbols and all(s.startswith("_") for s in case.symbols)
+        if case.program is None:
+            continue
+        assert case.phase == "runtime" and case.expected_64 > 0
+        tree = ast.parse(case.program)
+        compile(tree, case.feature, "exec")
+        operation, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "op"]
+        loop, = [node for node in operation.body if isinstance(node, ast.For)]
+        assert ast.unparse(loop.iter) == "range(count)"
+        assert any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                   and ast.unparse(node.func.value) == case.module for node in ast.walk(loop))
+    assert "_PyBuffer_Release" in cases["python.capi-buffer-slots"].symbols
+    assert "_PyNumber_MatrixMultiply" in cases["python.capi-matrix-slots"].symbols
+    assert "_PyFloat_AsDouble" in cases["python.capi-extension-scalars"].symbols
+    assert "_PyCapsule_GetDestructor" in capsule.symbols
+
+
+def test_changed_capi_producer_and_nonempty_output_are_rejected_before_build(tmp_path, monkeypatch):
+    from tests.python import test_capi_buffer_slots as owner
+
+    case = capi.cases()["python.capi-buffer-slots"]
+    previous = tmp_path / "existing.so"
+    previous.write_bytes(b"keep")
+    with pytest.raises(ValueError, match="empty output"):
+        capi.reference(case, tmp_path)
+    assert previous.read_bytes() == b"keep"
+    monkeypatch.setattr(owner, "EXTENSION", owner.EXTENSION + "\n")
+    with pytest.raises(ValueError, match="changed extension producer"):
+        capi.prepare(case, tmp_path / "out", tmp_path / "absent.a")
+    assert not (tmp_path / "out").exists()
