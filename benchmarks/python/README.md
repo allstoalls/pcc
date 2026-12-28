@@ -8,6 +8,7 @@ Use a fresh output directory under the shared process-tree guard in
 
 ```sh
 uv run --frozen python -m benchmarks.python.feature_costs --inventory
+uv run --frozen python -m benchmarks.python.feature_costs --builtins
 uv run --frozen python -m benchmarks.python.feature_costs --syntax
 uv run --frozen python -m benchmarks.python.feature_costs \
   --source-root "$ROOT" --archive "$PCC_RUNTIME_ARCHIVE" --pcc1 "$PCC1" \
@@ -38,6 +39,15 @@ operation outside that inventory. The primitives reuse the handler's actual
 Python functions. Neither a case nor a timing certifies the whole feature.
 The inventory distinguishes runtime cases, unsupported syntax, C extensions,
 and integration requirements. A feature without a case remains visible.
+
+The builtin index maps each of the 73 [Python 3.15 builtin functions and
+types](https://docs.python.org/3.15/builtins/functions.html) to an operation
+that calls it. This includes frozendict and sentinel. The site group runs
+the reference with site enabled for help, with the user site disabled. Stream
+cases use a fixed input buffer or read their own source. The breakpoint
+case installs and restores a local hook. No interactive input is required.
+Use the per-group times to interpret construction, iteration and result use
+together. A single call shape cannot certify every accepted argument.
 
 The syntax index reads the running [CPython AST](https://docs.python.org/3.15/library/ast.html)
 and names the files with examples of each statement, expression, operator,

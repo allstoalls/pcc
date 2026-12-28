@@ -1,4 +1,5 @@
 """Functional checks of the CPython side and the timing report. No benchmark runs."""
+import ast
 import json
 import subprocess
 import sys
@@ -22,7 +23,7 @@ time.perf_counter_ns = itertools.count(1).__next__
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
     result = subprocess.run(
-        [sys.executable, "-I", "-B", "-S", "-c", driver, str(script.parent), str(script), "64", "2"],
+        [*costs.reference_command(group, script)[:-1], "-I", "-c", driver, str(script.parent), str(script), "64", "2"],
         capture_output=True, text=True, timeout=20,
     )
     assert (result.returncode, result.stderr) == (0, ""), result.stderr
@@ -32,6 +33,39 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         assert rows[name, 64][0] != rows[name, 1024][0] or name in {
             "core.primitive.dict_set",
         }
+
+
+def test_each_documented_builtin_has_its_own_call():
+    # https://docs.python.org/3.15/builtins/functions.html
+    # Discover the public callables in a fresh interpreter with no site
+    # hooks. Exception classes have their own reference chapter.
+    source = """
+import builtins
+for name, value in vars(builtins).items():
+    if (not name.startswith('_') or name == '__import__') and callable(value):
+        if not isinstance(value, type) or not issubclass(value, BaseException):
+            print(name)
+"""
+    run = subprocess.run([sys.executable, "-I", "-S", "-c", source],
+                         capture_output=True, text=True, check=True, timeout=10)
+    inventory = costs.builtin_inventory()
+    assert set(inventory) == set(run.stdout.splitlines()) | {"help"}
+    assert [k for k, row in inventory.items() if row["site"]] == ["help"]
+    seen = set()
+    for group in {row["group"] for row in inventory.values()}:
+        assert ("-S" in costs.reference_command(group, "run.py")) == (group != "builtin_site")
+        tree = ast.parse((costs.FEATURES / (group + ".py")).read_bytes())
+        funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        cases, = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                  if any(isinstance(t, ast.Name) and t.id == "CASES" for t in n.targets)]
+        for key, entry in zip(cases.keys, cases.values, strict=True):
+            name = ast.literal_eval(key).removeprefix("core.builtin.")
+            func = funcs[entry.elts[0].id]
+            assert (group, func.name) not in seen
+            seen.add((group, func.name))
+            assert any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                       and n.func.id == name for n in ast.walk(func)), name
+    assert len(seen) == len(inventory)
 
 
 def test_each_language_node_has_source_outside_the_runner():

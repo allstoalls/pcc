@@ -48,6 +48,26 @@ def groups():
     return result
 
 
+def builtin_inventory():
+    """Index dedicated calls, separate from incidental uses in the harness."""
+    result = {}
+    for group, names in groups().items():
+        for name in names:
+            if name.startswith("core.builtin."):
+                builtin = name.removeprefix("core.builtin.")
+                result[builtin] = dict(feature=name, group=group, site=group == "builtin_site")
+    return dict(sorted(result.items()))
+
+
+def reference_command(group, program):
+    # Only help() comes from site. Keep user site packages disabled for
+    # every reference, including this one.
+    flags = ["-B", "-s"]
+    if group != "builtin_site":
+        flags.append("-S")
+    return [sys.executable, *flags, str(program)]
+
+
 def syntax_inventory():
     """Index syntax in workload source, excluding the runner and CASES.
 
@@ -204,7 +224,7 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
         program = prepare(group, out / "src")
         libraries = ()
     paths = [*program.parent.glob("*.py"), *libraries, archive, Path(sys.executable), Path(__file__)]
-    commands = {"cpython": [sys.executable, "-B", "-s", "-S", str(program)]}
+    commands = {"cpython": reference_command(group, program)}
     build = {}
     paths.extend(Path(driver[0]) for driver in drivers.values())
     inputs = {str(p): sha256_path(p) for p in paths}
@@ -262,6 +282,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     listing = parser.add_mutually_exclusive_group()
     listing.add_argument("--inventory", action="store_true")
+    listing.add_argument("--builtins", action="store_true", help="index individual Python builtin calls")
     listing.add_argument("--syntax", action="store_true", help="index grammar nodes in workload source")
     parser.add_argument("--pcc1", type=Path)
     parser.add_argument("--source-root", type=Path)
@@ -278,8 +299,9 @@ def main(argv=None):
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=420)
     args = parser.parse_args(argv)
-    if args.inventory or args.syntax:
-        print(json.dumps(syntax_inventory() if args.syntax else inventory(), indent=2))
+    if args.inventory or args.syntax or args.builtins:
+        rows = builtin_inventory() if args.builtins else syntax_inventory() if args.syntax else inventory()
+        print(json.dumps(rows, indent=2))
         return
     if not (args.source_root and args.archive and args.out):
         parser.error("supply --source-root, --archive and a fresh --out")

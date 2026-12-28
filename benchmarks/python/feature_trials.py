@@ -67,7 +67,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     if source_files("base") != source_files("control"):
         raise ValueError("control compiler sources differ from base")
     builds, images = {}, {}
-    commands = {"cpython": [sys.executable, "-s", "-S", "-B", str(program)]}
+    commands = {"cpython": costs.reference_command(group, program)}
     for arm in ARMS:
         driver = [str(compilers[arm])] if native else [sys.executable, "-B", "-m", "pcc"]
         # The compiler embeds the filenames of imported standard-library
