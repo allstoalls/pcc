@@ -68,6 +68,8 @@ define_global_ptr_null("pcc_gc_middle_blocks")
 # the objects collected, the objects examined and the microseconds spent.
 define_global_i64_array("pcc_gc_generation_stats", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 define_global_i64("pcc_gc_tracked_after_full", 0)
+# The same, but lowered to what is left when many of them died since.
+define_global_i64("pcc_gc_tracked_full_base", 0)
 define_global_i64("pcc_gc_young_log_chunks", 0)
 # Retired full-view blocks, protected by the stopped world.
 define_global_ptr_null("pcc_gc_young_handover_blocks")

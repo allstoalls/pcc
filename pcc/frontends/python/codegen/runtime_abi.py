@@ -1881,6 +1881,7 @@ FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
         "pcc_gc_full_candidates_found",
         "pcc_gc_full_work_done",
         "pcc_gc_tracked_after_full",
+        "pcc_gc_tracked_full_base",
         "pcc_gc_young_log_chunks",
         "pcc_gc_full_work_due",
         "pcc_gc_full_worker_batches",

@@ -18,15 +18,24 @@ FILES = (extract_generations.OBJECTS, extract_generations.TRACKING, extract_gene
 
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIM = '''
-from pcc.proof.generations import after_young, as_cpython, looked_at_again, member, one_node, only_what_lives, selected, soon
-from pcc.proof.generations_source import Step, Young, due, noted, rejoined, running
+from pcc.proof.generations import after_young, as_cpython, counted_from_there, looked_at_again, member, never_less, one_node, only_what_lives, selected, soon
+from pcc.proof.generations_source import Step, Young, based, due, noted, pended, rejoined, running
 from pcc.proof.prelude import Eq, Refl
 from pcc.proof.runtime import Bool, Fn, Int, Nat
 
 
-def cpython_picks_it(young: Int, middle: Int, tracked: Int, after: Int, quarter: Int, first: Int, second: Int) -> Eq[
-        due(young, middle, tracked, after, quarter, first, second), selected(young, middle, tracked - after, quarter, first, second)]:
-    return as_cpython(young, middle, tracked, after, quarter, first, second)
+def cpython_picks_it(young: Int, middle: Int, pending: Int, quarter: Int, first: Int, second: Int) -> Eq[
+        due(young, middle, pending, quarter, first, second), selected(young, middle, pending, quarter, first, second)]:
+    return as_cpython(young, middle, pending, quarter, first, second)
+
+
+def it_is_a_count(base: Int, tracked: Int) -> Eq[0 <= pended(base, tracked), True]:
+    return never_less(base, tracked)
+
+
+def a_drop_does_not_delay(base: Int, dropped: Int, later: Int, less: Eq[dropped < base, True], more: Eq[dropped <= later, True]) -> Eq[
+        pended(based(base, dropped), later), later - dropped]:
+    return counted_from_there(base, dropped, later, less, more)
 
 
 def the_rule(count1: Int, count2: Int, pending: Int, quarter: Int, first: Int, second: Int) -> Eq[
@@ -34,9 +43,9 @@ def the_rule(count1: Int, count2: Int, pending: Int, quarter: Int, first: Int, s
     return Refl()
 
 
-def a_young_one_alone(young: Int, middle: Int, tracked: Int, after: Int, quarter: Int, first: Int, second: Int,
-                      alone: Eq[due(young, middle, tracked, after, quarter, first, second), 0]) -> Eq[first < young, False]:
-    return soon(young, middle, tracked, after, quarter, first, second, alone)
+def a_young_one_alone(young: Int, middle: Int, pending: Int, quarter: Int, first: Int, second: Int,
+                      alone: Eq[due(young, middle, pending, quarter, first, second), 0]) -> Eq[first < young, False]:
+    return soon(young, middle, pending, quarter, first, second, alone)
 
 
 def what_was_kept_joins(cell: Fn[Nat, Bool], large: Fn[Nat, Bool], tracked: Fn[Nat, Bool], x: Nat, kept: list[Nat], middle: list[Nat],
@@ -69,13 +78,14 @@ def test_the_theorems_say_that_the_generations_are_those_of_cpython():
 def test_the_rule_on_numbers():
     for young in range(9, 13):
         for middle in range(9, 13):
-            for tracked in (90, 124, 125, 126, 400):
-                assert due(young, middle, tracked, 100, 25, 10, 10) == selected(young, middle, tracked - 100, 25, 10, 10)
-    assert [due(11, 11, 125, 100, 25, 10, 10), due(11, 11, 124, 100, 25, 10, 10), due(10, 11, 124, 100, 25, 10, 10)] == [2, 1, 0]
+            for pending in (0, 24, 25, 26, 300):
+                assert due(young, middle, pending, 25, 10, 10) == selected(young, middle, pending, 25, 10, 10)
+    assert [due(11, 11, 25, 25, 10, 10), due(11, 11, 24, 25, 10, 10), due(10, 11, 24, 25, 10, 10)] == [2, 1, 0]
 
 
 @pytest.mark.parametrize(("old", "new"), [
     ("threshold2 < middle_runs", "threshold2 <= middle_runs"),
+    ("return tracked if tracked < base else base", "return base"),
     ("return middle if full else append(kept, middle)", "return append(kept, middle)"),
     ("(cell(address) or large(address)) and tracked(address)", "tracked(address)"),
     ("        case Begin():\n            return []", "        case Begin():\n            return middle"),
@@ -91,6 +101,7 @@ def test_other_generations_are_not_proved(old, new):
 
 @pytest.mark.parametrize(("name", "old", "new"), [
     (extract_generations.OBJECTS, "    if young_runs > load_i32(global_addr(\"py_gc_threshold1\"), 0):\n", "    if young_runs > 10:\n"),
+    (extract_generations.OBJECTS, "    if tracked < base:\n", "    if tracked < 0:\n"),
     (extract_generations.TRACKING, "                if middle != 0:\n                    _middle_note(obj)\n", "                _middle_note(obj)\n"),
     (extract_generations.FULL, "    pcc_gc_middle_drop()\n", ""),
     (extract_generations.SIEVE, "        pcc_gc_middle_note(obj)\n", "        pass\n"),

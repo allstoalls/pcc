@@ -87,7 +87,7 @@ return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 
 READ = {
     "young_runs": "young_runs",
     "middle_runs": "middle_runs",
-    "tracked - after_full": "tracked - after_full",
+    "pending": "pending",
     "after_full // 4": "quarter",
     'load_i32(global_addr("py_gc_threshold1"), 0)': "threshold1",
     'load_i32(global_addr("py_gc_threshold2"), 0)': "threshold2",
@@ -130,6 +130,13 @@ if ptr_is_null(obj) == 0:
     store_i32(obj, 12, load_i32(obj, 12) & ~young)
     if middle != 0:
         pcc_gc_middle_note(obj)
+"""
+PENDING = """
+base: int = atomic_load_i64(global_addr("pcc_gc_tracked_full_base"), 0, "relaxed")
+if tracked < base:
+    atomic_store_i64(global_addr("pcc_gc_tracked_full_base"), 0, tracked, "relaxed")
+    return 0
+return tracked - base
 """
 STARTS = """
 store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD)
@@ -198,6 +205,8 @@ def translate(root=RUNTIME):
     has(sieve, "pcc_gc_young_sieve", SIEVE_KEEPS)
     has(sieve, "_keep", SIEVE_NOTES)
     has(full, "_start", STARTS)
+    if [ast.unparse(node) for node in statements(objects["_gc_full_pending"])] != normal(PENDING):
+        raise Unsupported("_gc_full_pending")
     for name in sorted(os.listdir(root)):
         if name.endswith(".py") and name != "freestanding_gc_state.py":
             with open(os.path.join(root, name), encoding="utf-8") as handle:
@@ -222,9 +231,19 @@ from pcc.proof.lists import append
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat
 
 
-def due(young_runs: Int, middle_runs: Int, tracked: Int, after_full: Int, quarter: Int, threshold1: Int, threshold2: Int) -> Nat:
+def due(young_runs: Int, middle_runs: Int, pending: Int, quarter: Int, threshold1: Int, threshold2: Int) -> Nat:
     """``_gc_generation_due``; ``quarter`` is ``after_full // 4``."""
     return @@DUE@@
+
+
+def pended(base: Int, tracked: Int) -> Int:
+    """``_gc_full_pending``: what has come since the last full collection."""
+    return 0 if tracked < base else tracked - base
+
+
+def based(base: Int, tracked: Int) -> Int:
+    """The level that it is counted from afterwards."""
+    return tracked if tracked < base else base
 
 
 class Step(Data):

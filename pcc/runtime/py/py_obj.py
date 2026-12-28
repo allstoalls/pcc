@@ -1868,16 +1868,28 @@ def _gc_verdict_generation(handed: int) -> int:
     return 0
 
 
-def _gc_generation_due(young_runs: int, middle_runs: int, tracked: int, after_full: int) -> int:
+def _gc_generation_due(young_runs: int, middle_runs: int, pending: int, after_full: int) -> int:
     # CPython's gc_select_generation. The middle generation is due after more
     # than threshold1 young collections, and a full collection after more than
-    # threshold2 of the middle one, once the tracked population has grown by
-    # a quarter since the last one. pcc/proof/generations.py.
-    if middle_runs > load_i32(global_addr("py_gc_threshold2"), 0) and tracked - after_full >= after_full // 4:
+    # threshold2 of the middle one, once a quarter of what the last one left
+    # has come to the tracked population since. pcc/proof/generations.py.
+    if middle_runs > load_i32(global_addr("py_gc_threshold2"), 0) and pending >= after_full // 4:
         return 2
     if young_runs > load_i32(global_addr("py_gc_threshold1"), 0):
         return 1
     return 0
+
+
+def _gc_full_pending(tracked: int) -> int:
+    # What has come to the tracked population since the last full collection.
+    # CPython's count of it falls with nothing that dies, so this one starts
+    # again from what a big drop leaves: garbage would wait otherwise until
+    # the program is as large as before.
+    base: int = atomic_load_i64(global_addr("pcc_gc_tracked_full_base"), 0, "relaxed")
+    if tracked < base:
+        atomic_store_i64(global_addr("pcc_gc_tracked_full_base"), 0, tracked, "relaxed")
+        return 0
+    return tracked - base
 
 
 def _gc_maybe_auto_collect() -> None:
@@ -1931,6 +1943,7 @@ def _gc_maybe_auto_collect() -> None:
     pcc_gc_tracked_count_flush()
     tracked_now: int = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
     after_full: int = atomic_load_i64(global_addr("pcc_gc_tracked_after_full"), 0, "relaxed")
+    pending_full: int = _gc_full_pending(tracked_now)
     young_runs: int = load_i32(global_addr("pcc_gc_backend0_young_collections"), 0)
     if completed == 0 and paced != 0:
         # The request came from the full collection's pacing: a young
@@ -1947,7 +1960,7 @@ def _gc_maybe_auto_collect() -> None:
         middle_runs: int = load_i32(global_addr("pcc_gc_backend0_middle_collections"), 0)
         due: int = 0
         if load_i32(global_addr("pcc_gc_full_phase"), 0) == 0 and completed == 0:
-            due = _gc_generation_due(young_runs, middle_runs, tracked_now, after_full)
+            due = _gc_generation_due(young_runs, middle_runs, pending_full, after_full)
         if completed != 0:
             pcc_gc_young_request_set(3)
             pcc_gc_collect(_gc_verdict_generation(completed))
@@ -1980,10 +1993,9 @@ def _gc_maybe_auto_collect() -> None:
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)
             store_i32(global_addr("pcc_gc_backend0_middle_collections"), 0, 0)
             pcc_gc_tracked_count_flush()
-            atomic_store_i64(
-                global_addr("pcc_gc_tracked_after_full"), 0,
-                atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire"), "relaxed",
-            )
+            left: int = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
+            atomic_store_i64(global_addr("pcc_gc_tracked_after_full"), 0, left, "relaxed")
+            atomic_store_i64(global_addr("pcc_gc_tracked_full_base"), 0, left, "relaxed")
         elif due == 2 and stepped == 0 and pcc_gc_backend0_full_begin() != 0:
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)
             store_i32(global_addr("pcc_gc_backend0_middle_collections"), 0, 0)

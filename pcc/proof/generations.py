@@ -1,7 +1,10 @@
 """The automatic collections go through three generations, as those of CPython do.
 
 ``as_cpython``: the generation that is due is the one that CPython's
-``gc_select_generation`` picks for the same counts. ``soon``: a young
+``gc_select_generation`` picks for the same counts. ``never_less``: what the
+runtime takes for CPython's count of the new old objects does not fall below
+zero, and after a big drop it grows again with the first ones that come, from
+``counted_from_there``. ``soon``: a young
 collection runs alone only while no more than ``threshold1`` ran before it.
 
 ``looked_at_again``: what a young collection keeps is young once more in the
@@ -22,7 +25,7 @@ premise.
 from __future__ import annotations
 
 from pcc.proof.arithmetic import nat_eq_true
-from pcc.proof.generations_source import Begin, Finish, Middle, Step, Young, due, noted, rejoined, running
+from pcc.proof.generations_source import Begin, Finish, Middle, Step, Young, based, due, noted, pended, rejoined, running
 from pcc.proof.lists import append
 from pcc.proof.loops import known
 from pcc.proof.prelude import Eq, Inl, Inr, Refl, absurd, subst, sym
@@ -52,10 +55,28 @@ def turned(a: Int, b: Int) -> Eq[b <= a, not (a < b)]:
             return rewrite(other, linear(other))
 
 
-def as_cpython(young_runs: Int, middle_runs: Int, tracked: Int, after_full: Int, quarter: Int, threshold1: Int, threshold2: Int) -> Eq[
-        due(young_runs, middle_runs, tracked, after_full, quarter, threshold1, threshold2),
-        selected(young_runs, middle_runs, tracked - after_full, quarter, threshold1, threshold2)]:
-    return rewrite(turned(tracked - after_full, quarter), Refl())
+def as_cpython(young_runs: Int, middle_runs: Int, pending: Int, quarter: Int, threshold1: Int, threshold2: Int) -> Eq[
+        due(young_runs, middle_runs, pending, quarter, threshold1, threshold2),
+        selected(young_runs, middle_runs, pending, quarter, threshold1, threshold2)]:
+    return rewrite(turned(pending, quarter), Refl())
+
+
+def never_less(base: Int, tracked: Int) -> Eq[0 <= pended(base, tracked), True]:
+    match known(tracked < base):
+        case Inl(less):
+            return rewrite(less, Refl())
+        case Inr(other):
+            return rewrite(other, linear(other))
+
+
+def counted_from_there(base: Int, dropped: Int, later: Int, less: Eq[dropped < base, True], more: Eq[dropped <= later, True]) -> Eq[
+        pended(based(base, dropped), later), later - dropped]:
+    """After a drop to ``dropped`` objects a later population counts from there."""
+    match known(later < dropped):
+        case Inl(under):
+            return absurd(linear(under, more))
+        case Inr(other):
+            return rewrite(less, rewrite(other, Refl()))
 
 
 def neither(full: Bool, middle: Bool, alone: Eq[2 if full else (1 if middle else 0), 0]) -> Eq[middle, False]:
@@ -70,9 +91,9 @@ def neither(full: Bool, middle: Bool, alone: Eq[2 if full else (1 if middle else
                     return Refl()
 
 
-def soon(young_runs: Int, middle_runs: Int, tracked: Int, after_full: Int, quarter: Int, threshold1: Int, threshold2: Int,
-         alone: Eq[due(young_runs, middle_runs, tracked, after_full, quarter, threshold1, threshold2), 0]) -> Eq[threshold1 < young_runs, False]:
-    return neither(threshold2 < middle_runs and quarter <= tracked - after_full, threshold1 < young_runs, alone)
+def soon(young_runs: Int, middle_runs: Int, pending: Int, quarter: Int, threshold1: Int, threshold2: Int,
+         alone: Eq[due(young_runs, middle_runs, pending, quarter, threshold1, threshold2), 0]) -> Eq[threshold1 < young_runs, False]:
+    return neither(threshold2 < middle_runs and quarter <= pending, threshold1 < young_runs, alone)
 
 
 def in_first(x: Nat, places: list[Nat], more: list[Nat], there: Eq[member(x, places), True]) -> Eq[member(x, append(places, more)), True]:

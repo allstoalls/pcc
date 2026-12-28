@@ -193,7 +193,7 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
     assert expected["pcc_gc_backend0_subset_pairs"] == ("define_global_ptr_null", None)
     assert expected["pcc_gc_backend0_subset_count"] == ("define_global_i64", 0)
     assert expected["pcc_gc_refcount_atomic"] == ("define_global_i32", 0)
-    for word in ("pcc_gc_tracked_after_collect", "pcc_gc_tracked_after_full", "pcc_gc_young_log_chunks"):
+    for word in ("pcc_gc_tracked_after_collect", "pcc_gc_tracked_after_full", "pcc_gc_tracked_full_base", "pcc_gc_young_log_chunks"):
         assert expected[word] == ("define_global_i64", 0)
         assert word in FREESTANDING_GC_I64_GLOBALS
     # Three generations of four words, listed one initial value each.

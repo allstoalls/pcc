@@ -11,9 +11,19 @@ from pcc.proof.lists import append
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat
 
 
-def due(young_runs: Int, middle_runs: Int, tracked: Int, after_full: Int, quarter: Int, threshold1: Int, threshold2: Int) -> Nat:
+def due(young_runs: Int, middle_runs: Int, pending: Int, quarter: Int, threshold1: Int, threshold2: Int) -> Nat:
     """``_gc_generation_due``; ``quarter`` is ``after_full // 4``."""
-    return 2 if threshold2 < middle_runs and quarter <= tracked - after_full else (1 if threshold1 < young_runs else (0))
+    return 2 if threshold2 < middle_runs and quarter <= pending else (1 if threshold1 < young_runs else (0))
+
+
+def pended(base: Int, tracked: Int) -> Int:
+    """``_gc_full_pending``: what has come since the last full collection."""
+    return 0 if tracked < base else tracked - base
+
+
+def based(base: Int, tracked: Int) -> Int:
+    """The level that it is counted from afterwards."""
+    return tracked if tracked < base else base
 
 
 class Step(Data):
