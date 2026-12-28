@@ -151,6 +151,8 @@ def test_all_stock_source_templates(tmp_path, owner, pcc_runtime_archive):
     compiler = Path(os.environ["PCC1_BINARY"]) if owner == "pcc1" else None
     generated = tmp_path.resolve() / "out/generated"
     proof = templates.render_sources(build, generated, jobs, compiler=compiler, archive=pcc_runtime_archive)
+    work = generated.parent / "source-renderer"
+    assert not list(work.rglob(".cache/pcc"))
     assert proof["renderer"]["owner"] == owner
     assert proof["renderer"]["compiler_sha256"] == (digest(compiler) if compiler else None)
     assert proof["renderer"]["runtime_sha256"] == digest(pcc_runtime_archive)

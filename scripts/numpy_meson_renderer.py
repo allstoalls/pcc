@@ -76,7 +76,11 @@ def built_renderer(driver, *, compiler, archive, package=None, work=None):
         work,
     )
     env.update(HOME=str(work), TMPDIR=str(work), TEMP=str(work), TMP=str(work))
+    # Each generator is built once in its own home. The translation-unit
+    # --no-cache flag does not cover Python module or link caches.
     build = dict(env, PCC_NO_AUTO_PCC1="1", PYTHONDONTWRITEBYTECODE="1",
+                 PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
+                 PCC_RUNTIME_LINK_CACHE_DIR="off",
                  PCC_SOURCE_ROOT=str(ROOT), PCC_REPO_ROOT=str(ROOT),
                  PCC_PY_FRONTEND_IR_CACHE_DIR=str(work / "ir"),
                  PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(work / "objects"))
