@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pcc.package.schema import PCC_CAPI_HEADERS, pcc_native_extension_suffix
+from pcc.package.schema import PCC_CAPI_HEADERS, darwin_extension_name, pcc_native_extension_suffix
 
 from .build_plan import (
     BuildCommand,
@@ -73,6 +73,12 @@ _NINJA_BUILD_RE = re.compile(r"^build\s+(.+?):\s+(\S+)(?:\s+(.*))?$")
 
 
 def _repo_root() -> Path:
+    if sys.implementation.name == "pcc":
+        from pcc.driver.paths import resolve_pcc_dir_from_environment
+
+        # A distributed compiler carries the build-time __file__. Use the
+        # headers and runtime of the package from which it was launched.
+        return Path(resolve_pcc_dir_from_environment(__file__)).parent
     # build_exec.py lives at <root>/pcc/package/build_exec.py.
     return Path(__file__).resolve().parents[2]
 
@@ -948,6 +954,37 @@ def _admit_owned_object_replacement(output: Path) -> None:
         raise ValueError("refuse to replace a non-object source/header input: " + str(output)) from exc
 
 
+def _owned_extension_output(root, link_output, abi_mode, libraries, library_dirs, meson_target):
+    """Admit only a native extension with a complete set of local objects."""
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
+    if (abi_mode != "pcc-native" or host_target_triple() != "arm64-apple-darwin"
+            or libraries or library_dirs or meson_target):
+        raise ValueError("owned extension linking requires macOS arm64 pcc-native objects without external link inputs")
+    path = Path(link_output)
+    if not path.is_absolute():
+        path = root / path
+    if not darwin_extension_name(path.name):
+        raise ValueError("expected an explicit pcc-native extension filename")
+    if root not in path.parents or ".." in path.parts or path.resolve() != path:
+        raise ValueError("extension destination must lie inside the source tree without symlinks")
+    if path.is_symlink() or path.exists():
+        raise ValueError("extension destination must be fresh: " + str(path))
+    return path
+
+
+def _validate_owned_extension(path):
+    from pcc.diagnostics.artifact_inspect import inspect_artifact
+
+    image = inspect_artifact(path)
+    if (image["format"], image["architecture"], image["kind"]) != ("mach-o", "aarch64", "shared-library"):
+        raise ValueError("owned linker did not produce an arm64 Mach-O shared library")
+    report = linkage_report(artifacts=[str(path)], abi_mode="pcc-native")
+    if not report["ok"] or report["diagnostics"] or not report["native_package_claim"]:
+        raise ValueError("invalid pcc-native extension linkage: " + str(report["diagnostics"]))
+    return report
+
+
 def _execute_owned_build_actions(
     name, path, *, include_dirs, execute, regenerate_cython, run_f2py,
     link_output, abi_mode, from_compile_commands, from_meson_introspection,
@@ -991,8 +1028,14 @@ def _execute_owned_build_actions(
         diagnose("PCC-PKG-OWNED-F2PY-UNAVAILABLE", "f2py source generation has no owned execution provider")
     if libraries and link_output is None:
         diagnose("PCC-PKG-OWNED-LIBRARY-LINK-UNAVAILABLE", "requested libraries require an owned native link action")
+    extension = None
     if link_output is not None:
-        diagnose("PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE", "native package shared-library linking has no cross-platform owned provider; C object compilation remains available")
+        try:
+            extension = _owned_extension_output(
+                root, link_output, abi_mode, libraries, library_dirs, meson_target,
+            )
+        except ValueError as exc:
+            diagnose("PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE", str(exc))
     if enforce_generated_c:
         for row in generated:
             if row["status"] in {"missing", "stale"}:
@@ -1104,6 +1147,8 @@ def _execute_owned_build_actions(
             continue
         try:
             argv = _owned_compile_argv(command, root, output, abi_mode)
+            if extension is not None:
+                argv.insert(1, "--target=arm64-apple-darwin")
             for directory in include_dirs:
                 include = Path(directory).expanduser()
                 if not include.is_absolute():
@@ -1130,6 +1175,22 @@ def _execute_owned_build_actions(
             row["stderr"] = str(exc)
             diagnose("PCC-PKG-OWNED-COMPILE-OPTION-UNAVAILABLE", str(exc))
             continue
+    linkage = None
+    if extension is not None and not diagnostics:
+        objects = [str(item[3]) for item in prepared_actions]
+        if not objects:
+            diagnose("PCC-PKG-BUILD-COMMANDS-MISSING", "owned extension has no compile actions")
+        else:
+            # Preserve the ABI-tagged basename through staging. The native
+            # linker uses it to require PyInit_<module> and the verified C API.
+            argv = ["--backend=self", "--target=arm64-apple-darwin", "--emit-shared", str(extension)]
+            argv.extend("--link-arg=" + path for path in objects[1:])
+            argv.append(objects[0])
+            row = {"kind": "native_link", "command": (compiler_command or ["pcc"]) + argv,
+                   "source": None, "output": str(extension), "status": "planned",
+                   "returncode": None, "stdout": "", "stderr": "", "execution_owner": "pcc"}
+            actions.append(row)
+            prepared_actions.append((row, argv, None, extension))
     # Admit the whole batch before writing either copied headers or objects.
     # In particular, a later graph row cannot overwrite an earlier source.
     if capi_dir is not None:
@@ -1154,16 +1215,18 @@ def _execute_owned_build_actions(
             continue
         output.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with tempfile.TemporaryDirectory(prefix="pcc-owned-build-") as scratch:
-                staged = os.path.join(scratch, "output.o")
+            linking = row["kind"] == "native_link"
+            with tempfile.TemporaryDirectory(prefix="pcc-owned-build-", dir=str(output.parent)) as scratch:
+                staged = os.path.join(scratch, output.name if linking else "output.o")
                 compile_argv = list(argv)
-                compile_argv[compile_argv.index("--emit-obj") + 1] = staged
+                compile_argv[compile_argv.index("--emit-shared" if linking else "--emit-obj") + 1] = staged
                 row["executed_command"] = compiler_command + compile_argv
                 # --backend=self still admits the explicit system-as oracle.
                 # Owned package mode must instead select the CLI's fail-closed
                 # owned object writer, without changing the caller's environment.
                 compiler_environment = os.environ.copy()
                 compiler_environment["PCC_SELF_OBJ"] = "pcc"
+                compiler_environment["PCC_SELF_LINK"] = "pcc"
                 compiler_environment["PCC_SOURCE_ROOT"] = str(_repo_root())
                 compiler_environment["PCC_REPO_ROOT"] = str(_repo_root())
                 process = subprocess.run(
@@ -1175,8 +1238,15 @@ def _execute_owned_build_actions(
                 row["stderr"] = process.stderr or ""
                 if (process.returncode == 0 and os.path.isfile(staged)
                         and not os.path.islink(staged) and os.path.getsize(staged) > 0):
-                    _admit_owned_object_replacement(output)
+                    if linking:
+                        checked = _validate_owned_extension(staged)
+                        _owned_extension_output(root, output, abi_mode, libraries, library_dirs, meson_target)
+                    else:
+                        _admit_owned_object_replacement(output)
                     os.replace(staged, str(output))
+                    if linking:
+                        linkage = checked
+                        linkage["scans"][0]["path"] = str(output)
                     row["status"] = "passed"
                 else:
                     row["status"] = "failed"
@@ -1187,7 +1257,8 @@ def _execute_owned_build_actions(
             row["status"] = "failed"
             row["stderr"] = str(exc)
         if row["status"] != "passed":
-            diagnose("PCC-PKG-BUILD-ACTION-FAILED", "owned C/C++ object action did not complete: " + str(source))
+            action = "owned extension link" if row["kind"] == "native_link" else "owned C/C++ object action"
+            diagnose("PCC-PKG-BUILD-ACTION-FAILED", action + " did not complete: " + str(source or output))
     ok = not diagnostics and all(row["status"] in {"passed", "planned"} for row in actions)
     return {"ok": ok, "name": name, "path": str(root), "execute": execute,
             "build_backend": "pcc-self", "build_mode_requested": "owned", "build_ownership": "owned",
@@ -1202,7 +1273,7 @@ def _execute_owned_build_actions(
             "jobs": jobs, "effective_jobs": 1, "timeout": timeout,
             "timeout_enforcement": "owned-process-deadline",
             "generated_c_provenance": generated, "actions": actions, "diagnostics": diagnostics,
-            "vendor_bindings": [], "linkage": None, "toolchain": {"owner": "pcc"}, "build_plan": plan.as_dict()}
+            "vendor_bindings": [], "linkage": linkage, "toolchain": {"owner": "pcc"}, "build_plan": plan.as_dict()}
 
 
 def execute_build_actions(

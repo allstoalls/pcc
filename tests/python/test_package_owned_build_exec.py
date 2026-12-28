@@ -86,6 +86,76 @@ def test_owned_unimplemented_boundaries_never_run_external_tools(tmp_path, monke
     assert not any(row["status"] == "passed" for row in report["actions"])
 
 
+def test_owned_extension_rejects_unadmitted_outputs_before_compilation(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_targets
+
+    root = _source(tmp_path).resolve()
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
+    monkeypatch.setattr(build_exec.subprocess, "run", lambda *a, **k: pytest.fail("unexpected child"))
+    suffix = build_exec.pcc_native_extension_suffix("macosx_arm64")
+    saved = root / ("old" + suffix)
+    saved.write_bytes(b"input")
+    for output, options in [
+        (saved, {}),
+        (root.parent / ("outside" + suffix), {}),
+        ("../escape" + suffix, {}),
+        ("other.so", {}),
+        ("other" + suffix, {"libraries": ["blas"]}),
+        ("other" + suffix, {"library_dirs": ["lib"]}),
+    ]:
+        report = build_exec.execute_build_actions("demo", root, execute=True, link_output=output, **options)
+        assert not report["ok"]
+        assert report["diagnostics"][0]["code"] == "PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE"
+        assert not (root / "build").exists()
+    assert saved.read_bytes() == b"input"
+
+
+@pytest.mark.pcc_gate(platforms=("darwin",))
+def test_owned_extension_reuses_verified_linker_for_fresh_objects(tmp_path, monkeypatch, pcc_runtime_archive):
+    from pcc.diagnostics.artifact_inspect import inspect_artifact
+    from tests.integration.test_pcc1_hostless_distribution import _write_native_sdist
+
+    _write_native_sdist(tmp_path)
+    root = tmp_path / "hostless-native-1.0"
+    _, output = cli_bootstrap._native_single_package_extension_target(str(root))
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    monkeypatch.setenv("PCC_SELF_LINK", "cc")
+    monkeypatch.setenv("PATH", "")
+    report = build_exec.execute_build_actions("hostless-native", root, execute=True, link_output=output)
+    assert report["ok"], report["actions"]
+    assert [row["kind"] for row in report["actions"]] == ["c_compile", "native_link"]
+    compile_row, link_row = report["actions"]
+    assert compile_row["output"] == link_row["command"][-1]
+    assert Path(link_row["executed_command"][link_row["command"].index("--emit-shared") + 1]).name == Path(output).name
+    assert report["linkage"]["native_package_claim"] is True
+    assert report["linkage"]["links_libpython"] is False
+    assert report["host_free_build_claim"] is False  # This invocation used host pcc0.
+    assert inspect_artifact(root / output)["kind"] == "shared-library"
+
+
+def test_failed_owned_compile_never_links_a_stale_object(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_targets
+
+    root = _source(tmp_path).resolve()
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
+    calls = []
+
+    def failed_compile(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "compile error")
+
+    monkeypatch.setattr(build_exec.subprocess, "run", failed_compile)
+    output = "answer" + build_exec.pcc_native_extension_suffix("macosx_arm64")
+    obj = root / "build/pcc-package/owned/answer.c.o"
+    obj.parent.mkdir(parents=True)
+    obj.write_bytes(b"stale")
+    report = build_exec.execute_build_actions("demo", root, execute=True, link_output=output)
+    assert not report["ok"] and len(calls) == 1
+    assert [row["status"] for row in report["actions"]] == ["failed", "blocked"]
+    assert obj.read_bytes() == b"stale"
+    assert not (root / output).exists()
+
+
 def test_native_entry_uses_shared_parser_without_corrupting_package_name(tmp_path, monkeypatch, capsys):
     received = []
     def execute(name, path, **kwargs):

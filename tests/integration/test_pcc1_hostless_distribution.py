@@ -319,6 +319,16 @@ def test_installed_distribution_builds_and_runs_packages_with_host_tools_blocked
     assert native_manifest["build_report"]["build_ownership"] == "owned"
     assert native_manifest["build_report"]["host_assisted"] is False
     assert native_manifest["build_report"]["host_python"] is None
+    report = native_manifest["build_report"]
+    assert report["host_free_build_claim"] is True
+    assert [row["kind"] for row in report["actions"]] == ["c_compile", "native_link"]
+    compilation, link = report["actions"]
+    assert compilation["status"] == link["status"] == "passed"
+    assert compilation["executed_command"][0] == link["executed_command"][0] == str(pcc1)
+    include, = venv.glob("lib/python*/site-packages/pcc/runtime/include")
+    assert "--cpp-arg=-I" + str(include) in compilation["executed_command"]
+    assert report["linkage"]["native_package_claim"] is True
+    assert report["linkage"]["links_libpython"] is False
 
     source = work / "app.py"
     source.write_text(
