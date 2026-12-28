@@ -11,7 +11,7 @@ from pcc.proof.session import CheckError, Session
 from pcc.proof.ways import RUNTIME, Unsupported
 
 PROOF = Path(attr_site_source.__file__).parent
-FILES = (extract_attr_site.SOURCE, extract_attr_site.CONSTANTS, extract_attr_site.READER, extract_attr_site.MAKER)
+FILES = (extract_attr_site.SOURCE, extract_attr_site.CONSTANTS, extract_attr_site.READER, extract_attr_site.MAKER, extract_attr_site.DICTS)
 CLASSES = extract_attr_site.SOURCE
 
 
@@ -147,8 +147,11 @@ def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wron
     ("py_obj_getattr_at", "load_i32(site, 12) == _ATTR_RES_FIELD", "load_i32(site, 12) != _ATTR_RES_METHOD"),
     ("py_obj_getattr_at", "pcc_gc_retain_alone(field) != 0", "tag != 0"),
     # The instance's own function of the name comes first.
-    ("py_obj_load_method_at", "ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", "ptr_is_null(o) == 0"),
-    ("py_obj_method_has_native_entry_at", "\n                and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", ""),
+    ("py_obj_load_method_at", "_nothing_own(o, name, site) != 0", "ptr_is_null(o) == 0"),
+    ("py_obj_method_has_native_entry_at", "\n                and _nothing_own(o, name, site) != 0", ""),
+    # A dict that has the name, and another name's hash.
+    ("_nothing_own", "    return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))", "    return 1"),
+    ("_nothing_own", "load_i64(site, 24)", "load_i64(site, 16)"),
     ("py_obj_method_has_native_entry_at", " and ptr_is_null(load_ptr(method, 80)) != 0", ""),
     # An entry that no place noted, one with a key that another str can have the address of,
     # one of another dict, and an object with a dict that is no dict.
@@ -174,3 +177,13 @@ def test_another_runtime_does_not_check(tmp_path, function, old, new):
 def test_another_compiler_does_not_check(tmp_path, name, function, old, new):
     with pytest.raises((CheckError, Unsupported)):
         checked_with(extract_attr_site.translate(package=compiler_with(tmp_path, name, function, old, new)))
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("if _dict_probe_fast0(d, text, 3, h, insert_slot, length) != -1:", "if _dict_probe_fast0(d, text, 3, h, insert_slot, length) >= 0:"),
+    ("return 1 if load_i64(insert_slot, 0) >= 0 else 0", "return 1"),
+    ("    if not _ptr_is_dict(d):\n        return 0\n", ""),
+])
+def test_a_lookup_that_cannot_tell_does_not_say_that_the_name_is_missing(tmp_path, old, new):
+    with pytest.raises(Unsupported):
+        extract_attr_site.translate(runtime_with(tmp_path, extract_attr_site.DICTS, "pcc_dict_lacks_name", old, new))

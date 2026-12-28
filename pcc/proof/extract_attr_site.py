@@ -18,6 +18,7 @@ from pcc.proof.extract_attr_load import CONSTANTS, READER, RUNTIME, SOURCE, call
 from pcc.proof.ways import Unsupported, Ways, functions_of, written
 
 MAKER = "py_class_create.py"
+DICTS = "py_dict.py"
 PACKAGE = os.path.dirname(os.path.dirname(RUNTIME))
 COMPILER = os.path.join("ir", "ir.py")
 NAMES = os.path.join("frontends", "python", "codegen", "runtime_abi.py")
@@ -69,9 +70,15 @@ if _site_knows(o, site) != 0:
             return value
 return pcc_obj_getattr_by_record(o, name, site)
 ''',
+    "_nothing_own": '''
+own = _instance_dict_of(o, load_ptr(site, 0))
+if ptr_is_null(own) != 0:
+    return 1
+return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))
+''',
     "py_obj_load_method_at": '''
 if _site_knows(o, site) != 0:
-    if load_i32(site, 12) == _ATTR_RES_METHOD and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+    if load_i32(site, 12) == _ATTR_RES_METHOD and _nothing_own(o, name, site) != 0:
         method = load_ptr(site, 16)
         if pcc_gc_retain_alone(method) != 0:
             {method_write}
@@ -102,8 +109,19 @@ KNOWN = {
     "pcc_gc_counts_alone()": True, "ptr_is_null(o)": "(not address)", "is_tagged_int(o)": "(not address)", "tag != PY_TYPE_INSTANCE": "(not plain)",
     "tag < PY_TYPE_USER_CLASS_START": "below", "tag >= PY_TYPE_CEXT_TAG_BASE": "beyond",
     "ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET))": "same_class", "load_i32(site, 8) == _class_attr_cache_epoch()": "same_epoch",
-    "ptr_is_null(_instance_dict_of(o, load_ptr(site, 0)))": "bare",
 }
+#: Whether the instance has nothing of its own for the name: no dict, or for a method no such key in it.
+NO_DICT = {"ptr_is_null(_instance_dict_of(o, load_ptr(site, 0)))": "bare"}
+NOTHING_OWN = {"_nothing_own(o, name, site)": "bare"}
+#: Of py_dict.py: 1 only where the probe found a free place for the name, and so no key that is equal.
+LACKS_NAME = '''
+if not _ptr_is_dict(d):
+    return 0
+insert_slot = stack_alloc(8)
+if _dict_probe_fast0(d, text, 3, h, insert_slot, length) != -1:
+    return 0
+return 1 if load_i64(insert_slot, 0) >= 0 else 0
+'''
 TAG = "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)"
 QUESTIONS = ("address", "plain", "below", "beyond", "same_class", "same_epoch", "method", "same_code", "free", "bare")
 
@@ -173,13 +191,15 @@ def translate(root=RUNTIME, package=PACKAGE):
             bound_receiver, own_receiver = _receiver_writes(functions[name].body)
         elif lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
+    if lines(functions_in(module_of(root, DICTS))["pcc_dict_lacks_name"].body) != texts(LACKS_NAME):
+        raise Unsupported("pcc_dict_lacks_name")
     entry = Ways(functions, {
-        **KNOWN, "load_i32(site, 12) == _ATTR_RES_METHOD": "method", "ptr_eq(load_ptr(method, 56), entry)": "same_code", "ptr_is_null(load_ptr(method, 80))": "free",
+        **KNOWN, **NOTHING_OWN, "load_i32(site, 12) == _ATTR_RES_METHOD": "method", "ptr_eq(load_ptr(method, 56), entry)": "same_code", "ptr_is_null(load_ptr(method, 80))": "free",
     }, {}, quiet=(TAG, "method = load_ptr(site, 16)"), into=("_site_knows",), stops={
         "return pcc_obj_method_has_native_entry_by_record(o, name, entry, site)": ("declined", None),
     })
     store = Ways(functions, {
-        **KNOWN, "pcc_gc_store_alone(ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value)": (True, "Put()"),
+        **KNOWN, **NO_DICT, "pcc_gc_store_alone(ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value)": (True, "Put()"),
     }, {}, quiet=(TAG,), into=("_site_knows",), stops={"return pcc_obj_setattr_by_record(o, name, value, site)": ("declined", None)})
     text = MODEL.format(
         own=one_name_and_one_use(package), head=head_is_read(functions, numbers), only=nobody_else(root, functions),
@@ -200,7 +220,7 @@ Written by ``python -m pcc.proof.extract_attr_site``. Do not edit: change the
 runtime and write it again. ``known``: the process has one thread, the object is
 an instance and the place has the record of its class and of this epoch, which
 is what ``address`` to ``same_epoch`` say for the other two entries; ``bare``: the
-instance has no dict. The questions of an entry are those of ``lone_field_source.py``.
+instance has no dict, or, for a method, a lookup in it finds nothing of that name. The questions of an entry are those of ``lone_field_source.py``.
 """
 from __future__ import annotations
 

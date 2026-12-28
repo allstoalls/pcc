@@ -296,6 +296,7 @@ pcc_capi_held_value = extern("pcc_capi_held_value", (c_ptr, c_int64), c_ptr)
 pcc_cached_name_key = extern("pcc_cached_name_key", (c_ptr,), c_ptr)
 pcc_dict_place_of_name = extern("pcc_dict_place_of_name", (c_ptr, c_ptr), c_int64)
 pcc_dict_value_at_place = extern("pcc_dict_value_at_place", (c_ptr, c_ptr, c_int64), c_ptr)
+pcc_dict_lacks_name = extern("pcc_dict_lacks_name", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
@@ -2270,12 +2271,22 @@ def py_obj_getattr_at(o, name, site):
     return pcc_obj_getattr_by_record(o, name, site)
 
 
+def _nothing_own(o, name, site) -> int:
+    """Whether `o`, an instance of the class that the site knows, has no dict
+    of its own or finds nothing of this name in it. The record has the hash
+    and the length of the name."""
+    own = _instance_dict_of(o, load_ptr(site, 0))
+    if ptr_is_null(own) != 0:
+        return 1
+    return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))
+
+
 @c_abi_export("py_obj_load_method_at")
 def py_obj_load_method_at(o, name, out_self, site):
-    """py_obj_load_method at a site: a method of a class whose instance has no
-    dict of its own, or what that dict has."""
+    """py_obj_load_method at a site: a method of a class whose instance has
+    nothing of that name in a dict of its own, or what that dict has."""
     if _site_knows(o, site) != 0:
-        if load_i32(site, 12) == _ATTR_RES_METHOD and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
+        if load_i32(site, 12) == _ATTR_RES_METHOD and _nothing_own(o, name, site) != 0:
             method = load_ptr(site, 16)
             if pcc_gc_retain_alone(method) != 0:
                 store_ptr(out_self, 0, o)
@@ -2297,7 +2308,7 @@ def py_obj_method_has_native_entry_at(o, name, entry, site) -> int:
     if _site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD:
         method = load_ptr(site, 16)
         if (ptr_eq(load_ptr(method, 56), entry) != 0 and ptr_is_null(load_ptr(method, 80)) != 0
-                and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0):
+                and _nothing_own(o, name, site) != 0):
             return 1
     return pcc_obj_method_has_native_entry_by_record(o, name, entry, site)
 

@@ -174,3 +174,65 @@ def test_instance_callable_does_not_reuse_the_last_receiver(tmp_path, python_pro
     python_program_compiler(str(source), str(native), backend="self", runtime_archive=str(pcc_runtime_archive))
     ran = subprocess.run([str(native)], capture_output=True, text=True, timeout=30)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, wanted.stdout, "")
+
+
+NOTHING_OF_THE_NAME = '''
+class Node:
+    count = 0
+
+    def step(self, by=1):
+        self.count += by
+        return self.count
+
+    def other(self):
+        return type(self).__name__, self.step(10)
+
+
+class Leaf(Node):
+    def step(self, by=1):
+        return -super().step(by)
+
+
+def walk(nodes):
+    # One place for each call: the method of a class whose instances have a
+    # dict of their own, which may or may not have the name.
+    return [(node.step(), node.step(by=2), node.other()) for node in nodes]
+
+
+def own(by=1):
+    return "own", by
+
+
+nodes = [Node(), Leaf(), Node()]
+print(walk(nodes))
+for size in range(40):
+    # Grown and rebuilt tables, with names that share places and tables with holes.
+    for node in nodes:
+        setattr(node, "name" + str(size), size)
+        setattr(node, "stp" + chr(97 + size % 26), size)
+        if size % 3 == 0:
+            delattr(node, "name" + str(size))
+    if size % 5 == 0:
+        nodes[0].step = own
+        print(walk(nodes)[0][:2], walk(nodes)[1:])
+        del nodes[0].step
+    print(walk(nodes))
+nodes[1].__dict__["step"] = own
+nodes[2].__dict__ = {"other": lambda: "swapped", 5: "five"}
+print(walk(nodes))
+nodes[2].__dict__.clear()
+print(walk(nodes), [bound.step() for bound in nodes for _ in range(2)])
+Node.step = lambda self, by=1: 1000 * by
+print(walk(nodes))
+del nodes[1].step
+print(walk(nodes), nodes[1].__dict__.get("step"))
+'''
+
+
+def test_a_method_is_found_past_a_dict_without_its_name(tmp_path, python_program_compiler, pcc_runtime_archive):
+    source, native = tmp_path / "nothing.py", tmp_path / "nothing"
+    source.write_text(NOTHING_OF_THE_NAME, encoding="utf-8")
+    wanted = subprocess.run([sys.executable, "-B", str(source)], capture_output=True, text=True, timeout=30, check=True)
+    python_program_compiler(str(source), str(native), backend="self", runtime_archive=str(pcc_runtime_archive))
+    ran = subprocess.run([str(native)], capture_output=True, text=True, timeout=30)
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, wanted.stdout, "")

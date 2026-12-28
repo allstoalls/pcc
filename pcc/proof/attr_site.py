@@ -286,7 +286,7 @@ def field_answers(known: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own,
 def method_answers(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bool, yes: Eq[decided(method_at(known, kind, bare, counted)), True]) -> Eq[
     method_at(known, kind, bare, counted), from_record(True, True, True, kind, bound, counted, Lacks(), True, False, False)
 ]:
-    """The same for a method. ``bare``: the instance has no dict of its own, and so no such name there."""
+    """The same for a method. ``bare``: the instance has no dict of its own, or a lookup in it finds no such name."""
     match known, kind:
         case (True, Method()):
             match bare, counted:

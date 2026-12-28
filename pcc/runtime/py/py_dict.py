@@ -1654,6 +1654,19 @@ def pcc_dict_name_value_alone(d, text, length: int, h: int, result_slot) -> int:
     return _dict_value_alone(d, text, 3, h, length, result_slot)
 
 
+@c_abi_export("pcc_dict_lacks_name")
+def pcc_dict_lacks_name(d, text, length: int, h: int) -> int:
+    """1 when ``d`` is a dict without the str with these bytes, whose hash is
+    ``h``; 0 when it has it or only the rooted path can tell. For a caller
+    that knows that no other thread runs."""
+    if not _ptr_is_dict(d):
+        return 0
+    insert_slot = stack_alloc(8)
+    if _dict_probe_fast0(d, text, 3, h, insert_slot, length) != -1:
+        return 0
+    return 1 if load_i64(insert_slot, 0) >= 0 else 0
+
+
 def _dict_value_alone(d, key, kind: int, h: int, length: int, result_slot) -> int:
     """_dict_get_gc0_locked, or pcc_dict_get_name_bytes, for the only thread:
     nothing changes the table between the probe and the count, so it takes no

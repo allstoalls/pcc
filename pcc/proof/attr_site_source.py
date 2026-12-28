@@ -4,7 +4,7 @@ Written by ``python -m pcc.proof.extract_attr_site``. Do not edit: change the
 runtime and write it again. ``known``: the process has one thread, the object is
 an instance and the place has the record of its class and of this epoch, which
 is what ``address`` to ``same_epoch`` say for the other two entries; ``bare``: the
-instance has no dict. The questions of an entry are those of ``lone_field_source.py``.
+instance has no dict, or, for a method, a lookup in it finds nothing of that name. The questions of an entry are those of ``lone_field_source.py``.
 """
 from __future__ import annotations
 
