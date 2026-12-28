@@ -190,7 +190,44 @@ def test_two_flags_of_one_slot_are_asked(monkeypatch):
     assert _counts(_finish(module))["alloca"] == 2
 
 
-_OBSERVED = ("external store", "phi", "stale branch", "stale call")
+_BORROWED = (
+    "writer", "zero offset", "spilled address", "selected address",
+    "frame address", "unpack vector read",
+)
+_OBSERVED = ("external store", "phi", "stale branch", "stale call") + _BORROWED
+
+
+def _borrow(module, b, slot, value, change, frame):
+    """Write through another name for the slot, leaving the ownership bit alone."""
+    zero = ir.Constant(I64, 0)
+    if change in ("writer", "frame address"):
+        passed = slot if frame is None else frame
+        writer = ir.Function(
+            module, ir.FunctionType(ir.VoidType(), [passed.type, PTR]), name="write_borrowed"
+        )
+        body = ir.IRBuilder(writer.append_basic_block("entry"))
+        address = writer.args[0] if frame is None else body.gep(writer.args[0], [zero, zero])
+        body.store(writer.args[1], address)
+        body.ret_void()
+        b.call(writer, [passed, value])
+    elif change == "zero offset":
+        b.store(value, b.gep(slot, [zero]))
+    elif change == "spilled address":
+        address = b.alloca(slot.type)
+        b.store(slot, address)
+        b.store(value, b.load(address))
+    elif change == "unpack vector read":
+        roots = b.alloca(ir.ArrayType(slot.type, 1))
+        unpack = ir.Function(
+            module, ir.FunctionType(I64, [PTR, roots.type, I64, I64]), name="py_unpack_into_roots"
+        )
+        ir.IRBuilder(unpack.append_basic_block("entry")).ret(zero)
+        b.store(slot, b.gep(roots, [zero, zero]))
+        b.call(unpack, [value, roots, ir.Constant(I64, 1), zero])
+        b.store(value, b.load(b.gep(roots, [zero, zero])))
+    else:
+        other = b.alloca(PTR)
+        b.store(value, b.select(b.icmp_unsigned("!=", value, NULL), slot, other))
 
 
 def _release_probe(monkeypatch, target, passes, change, condition):
@@ -199,6 +236,12 @@ def _release_probe(monkeypatch, target, passes, change, condition):
     _runtime(module, bodies=True)
     function, b = _function(module, "probe", [I64, PTR])
     names = _Names(module, function, b, 1)
+    frame = None
+    if change == "frame address":
+        frame = b.alloca(ir.ArrayType(PTR, 2))
+        zero = ir.Constant(I64, 0)
+        names.slots[0] = b.gep(frame, [zero, zero])
+        b.store(NULL, names.slots[0])
     slot, flag = names.slots[0], names.flags[0]
     early, join, release, after = (names.block(s) for s in ("early", "join", "release", "after"))
     old, new = ir.Constant(I64, 7), ir.Constant(I64, 33)
@@ -207,6 +250,8 @@ def _release_probe(monkeypatch, target, passes, change, condition):
     names.fill(0, function.args[1])
     b.branch(join)
     b.position_at_end(join)
+    if change in _BORROWED:
+        _borrow(module, b, slot, function.args[1], change, frame)
     owned = b.load(flag)
     if change in ("stale branch", "stale call"):
         names.fill(0, function.args[1])
@@ -225,7 +270,7 @@ def _release_probe(monkeypatch, target, passes, change, condition):
         result = b.phi(I64)
         result.add_incoming(old, join)
         result.add_incoming(new, release)
-    elif change in ("stale branch", "stale call"):
+    elif change in ("stale branch", "stale call") or change in _BORROWED:
         result = b.select(b.icmp_unsigned("==", b.load(slot), NULL), new, old)
     else:
         result = b.load(function.args[1])
@@ -252,6 +297,50 @@ def test_observable_release_keeps_its_condition(monkeypatch, target, change):
     join = kernel.block_names.index("join2")
     assert kernel.block_phi_fact(join).second == 1
     assert kernel.terminator_successor_count(join) == 2
+
+
+def test_grouped_python_roots_can_still_be_unpacked(monkeypatch):
+    """A private address vector used only for unpacking does not escape."""
+    from pcc.frontends.python import type_infer
+    from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.ir.optimization import indexed_flags
+
+    source = """
+def assign(pair, condition):
+    if condition:
+        x = 'held'
+    x, y = pair
+    return x, y
+
+def iterate(pairs, condition):
+    if condition:
+        x = 'held'
+    for x, y in pairs:
+        print(x, y)
+"""
+    typed = type_infer.infer_module(parse_and_lift(source, "paired.py", "paired"))
+    implied = indexed_flags._implied
+    folded = {}
+
+    def checked(function, builder, live, ends, edges, ways, facts, answers):
+        bits = implied(function, builder, live, ends, edges, ways, facts, answers)
+        folded[function.name] = {
+            builder.seed.value_names[slot].split(".")[0]
+            for slot, bit in facts.bits.items() if bits & bit
+        }
+        return bits
+
+    monkeypatch.setattr(indexed_flags, "_implied", checked)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    codegen = L1CodeGen(typed, ir_scaffold_mode="on")
+    codegen._target_triple = "arm64-apple-darwin"
+    codegen.module._direct_indexed_passes = ("mem2reg", "sroa")
+    codegen._generate_initial_module()
+    _finish(codegen.module)
+    for function in ("user_paired_assign", "user_paired_iterate"):
+        assert {"x", "y"} <= folded[function]
 
 
 def test_a_returned_ownership_word_is_observable(monkeypatch):

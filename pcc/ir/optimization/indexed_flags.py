@@ -12,7 +12,11 @@ begins, so it serves the flags that an error's landing reads too.
 from __future__ import annotations
 
 from pcc.backend.self_backend_analysis import is_local_value_ref
-from pcc.backend.self_backend_call_flags import CALL_FLAG_INDIRECT
+from pcc.backend.self_backend_call_flags import (
+    CALL_FLAG_FRAME_ENTER,
+    CALL_FLAG_FRAME_LEAVE,
+    CALL_FLAG_INDIRECT,
+)
 from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ALLOCA,
     PARSED_INSTRUCTION_KIND_BINOP,
@@ -20,6 +24,7 @@ from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_BR_COND,
     PARSED_INSTRUCTION_KIND_CALL,
     PARSED_INSTRUCTION_KIND_CAST,
+    PARSED_INSTRUCTION_KIND_GEP,
     PARSED_INSTRUCTION_KIND_LOAD,
     PARSED_INSTRUCTION_KIND_STORE,
 )
@@ -144,17 +149,20 @@ _CLEARS = ("pcc_gc_store_root", "pcc_gc_clear_root")
 _TAKES_OWNED_WORD = ("py_unpack_into_roots", "py_obj_private_for_unpack")
 
 
-def _slot_names(seed) -> dict[int, int]:
-    """One value for each slot of an array in the frame, whatever names it."""
+def _slot_names(seed):
+    """The canonical slot and the containing array of each constant frame address."""
     first: dict[tuple[int, int], int] = {}
     names: dict[int, int] = {}
+    groups: dict[int, int] = {}
     for index in range(len(seed.gep_scalars) // 8):
         head: CompilerInt4 = seed.gep_header(index)
         root = head.third
         if root < 0 or seed.alloca_type_ids[root] < 0:
             continue
         span: CompilerInt4 = seed.gep_span(index)
-        if span.first != 2:
+        ty = seed.types[seed.alloca_type_ids[root]]
+        if (span.first != 2 or not ty.is_array or ty.elem is None or not ty.elem.is_ptr
+                or seed.types[head.first] != ty):
             continue
         outer: CompilerInt2 = seed.gep_index(head.fourth)
         inner: CompilerInt2 = seed.gep_index(head.fourth + 1)
@@ -163,13 +171,14 @@ def _slot_names(seed) -> dict[int, int]:
         if const_int_from_value(seed.texts[-outer.second - 1]) != 0:
             continue
         place = const_int_from_value(seed.texts[-inner.second - 1])
-        if place is None:
+        if place is None or place < 0 or place >= ty.count:
             continue
         key = (root, place)
         if key not in first:
             first[key] = span.third
         names[span.third] = first[key]
-    return names
+        groups[span.third] = root
+    return names, groups
 
 
 def _call_values(seed, payload: int) -> list[int]:
@@ -205,8 +214,14 @@ def _cleared(seed, payload: int, names) -> int:
 class _Uses:
     """What a function does with its flags and with the slots of its frame."""
 
-    def __init__(self, names: dict[int, int]) -> None:
+    def __init__(self, names: dict[int, int], groups: dict[int, int], facts: _Facts) -> None:
         self.names: dict[int, int] = names
+        self.groups: dict[int, int] = groups
+        # Charge each use of an address to a known operation. A use left
+        # over can write through an alias, even in a different block.
+        self.left: list[int] = facts.uses.copy()
+        self.vectors: set[int] = set()
+        self.spills: dict[int, dict[int, int]] = {}
         # The slot that a flag speaks of: the way out of a function after an
         # error passes both to pcc_gc_clear_owned_root.
         self.slots: dict[int, int] = {}
@@ -231,6 +246,24 @@ class _Uses:
                 self.refused |= bits
             self.words.clear()
 
+    def check_addresses(self, facts: _Facts) -> None:
+        """Reject unaccounted uses of a slot, a sibling or the frame itself."""
+        # unpack_root_arguments stores addresses in an array. Each element
+        # address has exactly one use, its store. The array has just those
+        # GEPs and one unpack call, so nobody can load the addresses back.
+        for vector, sources in self.spills.items():
+            if (vector in self.vectors and self.left[vector] == 0
+                    and facts.uses[vector] == len(sources) + 1
+                    and facts.seed.types[facts.seed.alloca_type_ids[vector]].count == len(sources)):
+                for source in sources.values():
+                    self.left[source] -= 1
+        for address, group in self.groups.items():
+            if self.left[address]:
+                self.left[group] = 1
+        for bit, slot in self.slots.items():
+            if self.left[self.groups.get(slot, slot)]:
+                self.refused |= bit
+
 
 _FILLED = 0     # a value other than null goes to a slot
 _EMPTIED = 1    # a slot gets null
@@ -240,17 +273,48 @@ _ASKED = 4      # a flag is read, or the block is left
 _OTHER = 5      # anything else that can be seen
 
 
+def _root_argument(callee: str, flags: int, index: int, size: int) -> bool:
+    """Only the runtime's root operands have the ownership contract."""
+    if flags & CALL_FLAG_FRAME_ENTER:
+        return size == 2 and index == 1
+    if flags & CALL_FLAG_FRAME_LEAVE:
+        return size == 1 and index == 0
+    if flags:
+        return False
+    if callee == "py_obj_private_for_unpack":
+        return size == 5 and index == 0
+    if size != 2:
+        return False
+    if callee == "pcc_gc_root_move":
+        return True
+    return index == 0 and callee in (
+        "pcc_gc_clear_owned_root", "pcc_gc_store_root", "pcc_gc_store_root_take",
+        "pcc_gc_store_root_known", "pcc_gc_store_root_take_known", "py_obj_private_for_next",
+    )
+
+
 def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
     header: CompilerInt4 = seed.header(payload)
     callee = "" if header.third & CALL_FLAG_INDIRECT else seed.texts[header.second]
     values = _call_values(seed, payload)
     emptied = _cleared(seed, payload, uses.names)
     if emptied >= 0:
+        uses.left[values[0]] -= 1
         events.append((_EMPTIED, emptied, 0))
         return
     for index, value in enumerate(values):
         if value < 0:
             continue
+        if _root_argument(callee, header.third, index, len(values)):
+            uses.left[value] -= 1
+        elif (not header.third and seed.alloca_type_ids[value] >= 0 and index == len(values) - 3
+                and ((callee == "py_unpack_into_roots" and index == 1)
+                     or (callee == "py_obj_private_for_unpack" and index == 2))):
+            ty = seed.types[seed.alloca_type_ids[value]]
+            count: CompilerInt4 = seed.args.get4_unchecked(header.fourth + index + 1)
+            if ty.is_array and values[index + 1] < 0 and const_int_from_value(seed.texts[count.third]) == ty.count:
+                uses.vectors.add(value)
+                uses.left[value] -= 1
         slot = uses.names.get(value, value)
         if slot in slots:
             events.append((_PASSED, slot, 0))
@@ -270,12 +334,17 @@ def _use_in_record(builder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slot
     """One instruction that is no call."""
     seed = builder.seed
     kind = meta.first
+    if kind == PARSED_INSTRUCTION_KIND_GEP and meta.third in uses.groups:
+        uses.left[uses.groups[meta.third]] -= 1
+        return
     if meta.second >= 0 and not meta.fourth and kind in (
         PARSED_INSTRUCTION_KIND_LOAD, PARSED_INSTRUCTION_KIND_STORE,
         PARSED_INSTRUCTION_KIND_CAST, PARSED_INSTRUCTION_KIND_BINOP,
     ):
         raw: CompilerInt4 = seed.instruction_record(meta.second)
         if kind == PARSED_INSTRUCTION_KIND_LOAD:
+            if raw.third >= 0 and seed.types[raw.first].is_ptr:
+                uses.left[raw.third] -= 1
             if raw.third in facts.bits:
                 uses.word(facts, meta.third, facts.bits[raw.third])
                 events.append((_ASKED, facts.bits[raw.third], meta.third))
@@ -287,9 +356,17 @@ def _use_in_record(builder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slot
                 return
             slot = uses.names.get(raw.fourth, raw.fourth)
             if slot in slots:
+                if seed.types[raw.first].is_ptr:
+                    uses.left[raw.fourth] -= 1
                 # Writing a root address into the unpack vector prepares its
                 # mask. A store into a root itself invalidates a saved mask.
-                if uses.names.get(raw.second, raw.second) not in slots:
+                if (raw.fourth in uses.groups and facts.uses[raw.fourth] == 1
+                        and uses.names.get(raw.second, raw.second) in slots):
+                    group = uses.groups[raw.fourth]
+                    if group not in uses.spills:
+                        uses.spills[group] = {}
+                    uses.spills[group][slot] = raw.second
+                else:
                     uses.end_words()
                 empty = raw.second < 0 and seed.texts[-raw.second - 1] == "null"
                 events.append((_EMPTIED if empty else _FILLED, slot, 0))
@@ -311,7 +388,12 @@ def _use_in_record(builder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slot
 
 def _uses_of(function, builder, live, ends, ways, facts: _Facts) -> _Uses:
     seed = builder.seed
-    uses = _Uses(_slot_names(seed))
+    names, groups = _slot_names(seed)
+    uses = _Uses(names, groups, facts)
+    for index in range(1, len(builder.error_landing_scalars), 2):
+        landing = builder.error_landing_scalars.get_unchecked(index)
+        if landing >= 0:
+            uses.left[landing] += 1
     slots = set(uses.names.values())
     for value, type_id in enumerate(seed.alloca_type_ids):
         if type_id >= 0 and seed.types[type_id].is_ptr:
@@ -343,6 +425,7 @@ def _uses_of(function, builder, live, ends, ways, facts: _Facts) -> _Uses:
             # observable. This also works when a use precedes its definition
             # in the function's block list.
             uses.end_words()
+    uses.check_addresses(facts)
     return uses
 
 
