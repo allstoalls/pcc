@@ -32,12 +32,16 @@ def append_stage1_admission(path, line, *, os):
 
 def start_worker(argv, env, *, subprocess, sys):
     """Start one worker in its own process group."""
+    from pcc.frontends.python.worker_process_fork_server import compiler_environment, fork_worker
+
+    worker = None if sys.platform == "win32" else fork_worker(argv, env)
+    if worker is not None:
+        return worker
+    if list(argv[1:3]) == ["-m", "pcc"]:
+        env = compiler_environment(env)
     if sys.platform == "win32":
         return subprocess.Popen(argv, env=env, creationflags=512)
-    from pcc.frontends.python.worker_process_fork_server import fork_worker
-
-    worker = fork_worker(argv, env)
-    return subprocess.Popen(argv, env=env, process_group=0) if worker is None else worker
+    return subprocess.Popen(argv, env=env, process_group=0)
 
 
 def _signal_group(process, number, *, os, subprocess, sys):

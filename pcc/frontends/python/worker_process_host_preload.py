@@ -110,9 +110,11 @@ def try_run(commands, tasks, width, tree_budget, observations, trace_path, diagn
         result_path = os.path.join(directory, "result.json")
         with open(request_path, "x", encoding="utf-8") as stream:
             json.dump(request, stream)
+        from pcc.frontends.python.worker_process_fork_server import compiler_environment
+
         subprocess.run(
             [sys.executable, "-B", "-m", __name__, _BROKER, request_path, result_path],
-            env=base, check=True,
+            env=compiler_environment(base), check=True,
         )
         with open(result_path, encoding="utf-8") as stream:
             result = json.load(stream)

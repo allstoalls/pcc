@@ -78,7 +78,8 @@ def package(tmp_path, monkeypatch):
     (root / "pcc/frontends/python/worker_process_fork_server.py").write_text(
         Path(fork_server.__file__).read_text())
     (root / "pcc/__main__.py").write_text(ENTRY)
-    monkeypatch.chdir(root)  # -m looks in the working directory first
+    monkeypatch.setattr(fork_server, "_PACKAGE_PARENT", str(root))
+    monkeypatch.chdir(root)
     monkeypatch.setenv("PYTHONPATH", str(root))
     monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH", raising=False)
     monkeypatch.delenv("PCC_PY_FRONTEND_JOBS", raising=False)
@@ -188,6 +189,23 @@ def test_another_environment_takes_a_server_of_its_own(package, tmp_path):
     assert other.wait(timeout=20) == 0 and fork_server._server is not server
     assert report(tmp_path / "b")["names"] == ["PCC_FORK_OTHER"]
     assert server._process.returncode == 0
+
+
+@pytest.mark.parametrize("guard", [{}, {"PCC_WORKER_TREE_STATE_PATH": "/guard"}], ids=["forked", "interpreter"])
+def test_a_pcc_directory_here_is_not_the_compiler(package, tmp_path, monkeypatch, guard):
+    """A program in another checkout is compiled by the caller's compiler."""
+    other = tmp_path / "other"
+    (other / "pcc/frontends/python").mkdir(parents=True)
+    for name in ("__init__.py", "__main__.py", "frontends/__init__.py", "frontends/python/__init__.py",
+                 "frontends/python/worker_process_fork_server.py"):
+        (other / "pcc" / name).write_text("raise SystemExit(77)\n")
+    monkeypatch.chdir(other)
+    monkeypatch.setenv("PYTHONPATH", str(other))
+    worker = host_pool.start_worker(command("ok", tmp_path / "a"), dict(os.environ, **guard),
+                                    subprocess=subprocess, sys=sys)
+    assert worker.wait(timeout=20) == 0
+    assert isinstance(worker, subprocess.Popen) == bool(guard)
+    assert report(tmp_path / "a")["cwd"] == str(other)
 
 
 def test_a_server_started_early_serves_the_first_worker(package, tmp_path, monkeypatch):

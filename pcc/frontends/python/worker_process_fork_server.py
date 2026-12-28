@@ -45,7 +45,17 @@ _WORKER_ENV = frozenset((
 ))
 _GUARD_ENV = "PCC_WORKER_TREE_STATE_PATH"
 _OFF_ENV = "PCC_HOST_FORK_WORKERS"
+_PACKAGE_PARENT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _server = None
+
+
+def compiler_environment(env):
+    """``env`` for ``python -m pcc`` to be this compiler. Plain ``-m`` prefers
+    a ``pcc`` directory below the current directory, which can be another
+    checkout, and then its workers made parts of the program."""
+    earlier = env.get("PYTHONPATH", "")
+    return dict(env, PYTHONSAFEPATH="1",
+                PYTHONPATH=_PACKAGE_PARENT + (os.pathsep + earlier if earlier else ""))
 
 
 class ForkedWorker:
@@ -92,7 +102,7 @@ class _Server:
         try:
             self._process = subprocess.Popen(
                 [executable, "-m", __name__, str(theirs.fileno())],
-                env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                env=compiler_environment(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 pass_fds=(theirs.fileno(),),
             )
         except OSError:
