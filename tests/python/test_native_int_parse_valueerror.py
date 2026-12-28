@@ -1,12 +1,7 @@
 """int(str) invalid input -> ValueError (not silent 0) under no-libpython.
 
-int('xyz') returned 0 silently (a WRONG result, worse than uncatchable):
-py_int_from_cstr already returns NULL on invalid input, but the frontend
-(numeric_builtin_lowering int(str) paths) unboxed the NULL to 0. Fix: runtime
-py_int_from_cstr_or_raise (py_int_parse.c + port .py) raises ValueError when
-py_int_from_cstr returns NULL; the frontend routes int(str) to it (both StrType
-and DynType paths) and emits the post-call err check so the bad value never
-propagates and try/except can catch it. Valid parses are unaffected.
+Typed and dynamic string conversions must use the full Python value,
+including embedded NULs, and check for exceptions before unboxing.
 
 Compiles + runs under ``--backend self`` in DEFAULT
 runtime mode (pcc-Python ports — the goal mode).
@@ -77,6 +72,8 @@ def test_int_parse_invalid_raises_uncaught_no_libpython(tmp_path):
 # ``int(<str>, <base>)``. Every case must raise ValueError under CPython so the
 # expected message is derived from CPython itself (no hard-coded strings).
 _MESSAGE_CASES = [
+    (r"'12\x0034'", None),
+    (r"'３\x00'", None),
     ("'xyz'", None),        # invalid literal for int() with base 10: 'xyz'
     ("''", None),           # empty -> ...base 10: ''
     ("'12x'", None),        # trailing junk -> ...base 10: '12x'

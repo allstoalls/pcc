@@ -196,14 +196,9 @@ class NumericBuiltinLoweringMixin:
         if not isinstance(arg.ty, StrType):
             return None
         s_obj = self._emit_expr(arg)
-        cstr = self.builder.call(
-            self.runtime["py_str_utf8"],
-            [s_obj],
-            name=self._fresh("int.obj.cstr"),
-        )
         boxed = self.builder.call(
-            self.runtime["py_int_from_cstr_or_raise"],
-            [cstr, base_val],
+            self.runtime["py_obj_as_int_object"],
+            [s_obj, base_val],
             name=self._fresh("int.obj.parse"),
         )
         self._emit_post_call_err_check(getattr(expr, "span", None))
@@ -294,12 +289,9 @@ class NumericBuiltinLoweringMixin:
         )
 
         self.builder.position_at_end(str_bb)
-        cstr = self.builder.call(
-            self.runtime["py_str_utf8"], [obj], name=self._fresh("int.dynobj.cstr")
-        )
         str_obj = self.builder.call(
-            self.runtime["py_int_from_cstr_or_raise"],
-            [cstr, base_val],
+            self.runtime["py_obj_as_int_object"],
+            [obj, base_val],
             name=self._fresh("int.dynobj.parse"),
         )
         self._emit_post_call_err_check(getattr(expr, "span", None))
@@ -419,25 +411,13 @@ class NumericBuiltinLoweringMixin:
             return self._emit_float_to_i64_lane(v, expr)
         if isinstance(arg_ty, StrType):
             s_obj = self._emit_expr(arg)
-            cstr = self.builder.call(
-                self.runtime["py_str_utf8"],
-                [s_obj],
-                name=self._fresh("int.cstr"),
-            )
             boxed = self.builder.call(
-                self.runtime["py_int_from_cstr_or_raise"],
-                [cstr, base_val],
+                self.runtime["py_obj_as_int_object"],
+                [s_obj, base_val],
                 name=self._fresh("int.parse"),
             )
-            # py_int_from_cstr_or_raise raises ValueError on invalid input
-            # (py_int_from_cstr returned NULL, which would otherwise unbox to 0
-            # -> int('xyz') silently became 0). It raises the CPython-accurate
-            # message from the (string, base) it receives: either
-            # "int() base must be >= 2 and <= 36, or 0" for a bad base, or
-            # "invalid literal for int() with base <base>: <repr(s)>" for a bad
-            # literal — so ``base_val`` must be the original base argument.
-            # Emit the err check so try/except can catch it and the bad value
-            # never propagates.
+            # Pass the actual string, including any embedded NUL, and
+            # check the conversion before projecting it to a scalar.
             self._emit_post_call_err_check(getattr(expr, "span", None))
             # Unbox to native i64 via the existing marshal helper.
             return marshal.marshal_from_object(
@@ -494,14 +474,9 @@ class NumericBuiltinLoweringMixin:
             self.builder.cbranch(is_str, str_bb, non_str_bb)
 
             self.builder.position_at_end(str_bb)
-            cstr = self.builder.call(
-                self.runtime["py_str_utf8"],
-                [obj],
-                name=self._fresh("int.dyn.cstr"),
-            )
             boxed = self.builder.call(
-                self.runtime["py_int_from_cstr_or_raise"],
-                [cstr, base_val],
+                self.runtime["py_obj_as_int_object"],
+                [obj, base_val],
                 name=self._fresh("int.dyn.parse"),
             )
             # ValueError on invalid input (was silent 0); the helper builds the

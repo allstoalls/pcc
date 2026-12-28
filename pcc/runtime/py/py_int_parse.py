@@ -520,22 +520,16 @@ def _base_prefix(source: c_ptr, start: int, end: int) -> int:
 def _short_ascii_int(source: c_ptr, length: int, base: int):
     """A tagged result or a decline without allocation, callbacks or errors.
 
-    Accept ASCII padding, an optional sign, a matching prefix and single
-    separators between digits. Leave uncertain cases and all errors to the
-    ordinary parser.
+    Read only plain digits with an optional sign and matching base prefix.
+    A decline leaves separators, whitespace, Unicode, digit limits and the
+    exact exception text to the ordinary parser.
     """
     if length < 1 or length > 64 or (base != 0 and (base < 2 or base > 36)):
         return null()
     head: int = load_i8(source, 0)
     start: int = 0
-    if head <= 32:
-        while start < length and _ascii_int_space(_byte_at(source, start)) != 0:
-            start = start + 1
-        if start >= length:
-            return null()
-        head = load_i8(source, start)
     if head == 45 or head == 43:
-        start = start + 1
+        start = 1
     if start >= length:
         return null()
     if load_i8(source, start) == 48 and start + 1 < length:
@@ -550,21 +544,11 @@ def _short_ascii_int(source: c_ptr, length: int, base: int):
             return null()
     if base == 0:
         base = 10
-    first: int = start
     value: int = 0
     while start < length:
         ch: int = load_i8(source, start)
         digit: int = ch - 48
         if digit < 0 or digit > 9:
-            if ch == 95 and start > first and start + 1 < length:
-                start = start + 1
-                ch = load_i8(source, start)
-            elif ch <= 32 and start > first:
-                while start < length and _ascii_int_space(_byte_at(source, start)) != 0:
-                    start = start + 1
-                if start == length:
-                    break
-                return null()
             digit = _digit_value(ch)
             if digit < 0:
                 return null()
@@ -826,6 +810,10 @@ def _int_from_text(value, text, base: int):
         return null()
     source = py_str_utf8(text)
     length: int = py_str_byte_len(text)
+    if base == 10 and length <= 64:
+        decimal = _short_decimal(source, length)
+        if ptr_is_null(decimal) == 0 or py_err_occurred() != 0:
+            return decimal
     if _beyond_ascii(source, length) != 0:
         plain = py_str_decimal_text(text)
         if ptr_is_null(plain):
@@ -899,17 +887,24 @@ def py_int_from_cstr_or_raise(s: c_ptr, base: int):
             py_raise_owned(py_exc_new(2, cstr("int() base must be >= 2 and <= 36, or 0")))
             return null()
     v = null()
-    if ptr_is_null(s) == 0 and _beyond_ascii(s, _cstr_length(s)) != 0:
-        text = py_str_new(s, _cstr_length(s))
+    length: int = 0
+    if ptr_is_null(s) == 0:
+        length = _cstr_length(s)
+        if base == 10 and length <= 64:
+            decimal = _short_decimal(s, length)
+            if ptr_is_null(decimal) == 0 or py_err_occurred() != 0:
+                return decimal
+    if _beyond_ascii(s, length) != 0:
+        text = py_str_new(s, length)
         if ptr_is_null(text) != 0:
             return null()
         v = _int_from_text(text, text, base)
         py_decref(text)
         return v
-    if ptr_is_null(s) == 0 and _too_many_digits(s, _cstr_length(s), base) != 0:
+    if ptr_is_null(s) == 0 and _too_many_digits(s, length, base) != 0:
         return null()
     if ptr_is_null(s) == 0 and _needs_counted_parse(s, base) != 0:
-        v = _parse_counted_ascii_int(s, _cstr_length(s), base)
+        v = _parse_counted_ascii_int(s, length, base)
         if ptr_is_null(v) == 0 or py_err_occurred() != 0:
             return v
     else:
@@ -1060,14 +1055,49 @@ def _bounded_decimal(source: c_ptr, length: int):
     return _integer_digits(digits, first, length, 10, 1 if head == 45 else 0)
 
 
-def _short_text_int(source: c_ptr, length: int, base: int):
-    """Try exact str digits without building another str for Unicode."""
-    direct = _short_ascii_int(source, length, base)
-    if ptr_is_null(direct) == 0 or length > 64 or _beyond_ascii(source, length) == 0:
-        return direct
-    digits = stack_alloc(64)
-    count: int = py_decimal_ascii_span(source, length, digits)
-    return _short_ascii_int(digits, count, base)
+def _short_decimal(source: c_ptr, length: int):
+    """Read a short decimal string, including Unicode digits and padding.
+
+    This entry has the original byte count. The common explicit-base
+    conversion can keep its simpler digit loop.
+    """
+    if length < 1 or length > 64:
+        return null()
+    if _beyond_ascii(source, length) != 0:
+        digits = stack_alloc(64)
+        length = py_decimal_ascii_span(source, length, digits)
+        source = digits
+    if length >= 19:
+        wide = _bounded_decimal(source, length)
+        if ptr_is_null(wide) == 0 or py_err_occurred() != 0:
+            return wide
+    start: int = 0
+    while start < length and _ascii_int_space(_byte_at(source, start)) != 0:
+        start = start + 1
+    while start < length and _ascii_int_space(_byte_at(source, length - 1)) != 0:
+        length = length - 1
+    if start >= length:
+        return null()
+    head: int = _byte_at(source, start)
+    if head == 45 or head == 43:
+        start = start + 1
+    if start == length:
+        return null()
+    first: int = start
+    value: int = 0
+    while start < length:
+        ch: int = _byte_at(source, start)
+        if ch == 95 and start > first and start + 1 < length:
+            start = start + 1
+            ch = _byte_at(source, start)
+        # A value below 2**58 stays tagged after appending any digit.
+        if ch < 48 or ch > 57 or value >> 58 != 0:
+            return null()
+        value = value * 10 + ch - 48
+        start = start + 1
+    if head == 45:
+        value = -value
+    return tag_int(value)
 
 
 @c_abi_export("py_obj_as_int_object_args")
@@ -1080,13 +1110,8 @@ def py_obj_as_int_object_args(obj, base_obj):
         base: int = 10
         if is_tagged_int(base_obj) != 0:
             base = untag_int(base_obj)
-        length: int = load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET)
-        data = ptr_add(obj, PYSTROBJECT_DATA_OFFSET)
-        if base == 10 and length >= 19 and length <= 64:
-            wide = _bounded_decimal(data, length)
-            if ptr_is_null(wide) == 0 or py_err_occurred() != 0:
-                return wide
-        direct = _short_text_int(data, length, base)
+        direct = _short_ascii_int(ptr_add(obj, PYSTROBJECT_DATA_OFFSET),
+                                  load_i64(obj, PYSTROBJECT_BYTE_LEN_OFFSET), base)
         if ptr_is_null(direct) == 0:
             return direct
     slots = stack_alloc(16)

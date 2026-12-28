@@ -393,7 +393,7 @@ def probe(callback=None, text: str = "") -> bool:
     if proven:
         callee = _body(text, "parse")
         producer = re.search(
-            r"(%[^ ]+) = call ptr [^\n]*@py_int_from_cstr_or_raise\(", callee,
+            r"(%[^ ]+) = call ptr [^\n]*@py_obj_as_int_object\(", callee,
         )
         assert producer is not None
         # The caller consumes exactly the owner returned by the parser, not

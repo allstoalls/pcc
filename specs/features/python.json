@@ -3200,7 +3200,7 @@
       "scope": "Read ASCII digits and separators with base detection or bases 2 through 36. Return arbitrary-precision integers and set the end pointer in the original source. Check adjacent base-32 constants, errors and a null output pointer.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4323d8652b24814ca7b0d5f1ebd01d7454d41859ca7ed8e1ba80f241f8dd5b5c",
+        "source_revision": "sha256:564f1145db920f214be18a1e6a45aae980107f6bea6e56167e9fa4832b2dd1c3",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_str_conv_runtime.py",
@@ -3208,7 +3208,7 @@
           },
           {
             "path": "pcc/runtime/py/py_int_parse.py",
-            "sha256": "116e3f4ca0e766d139aaa1a10df8b568d5c704ff233292f536e8f2e604a9d5f3"
+            "sha256": "e408853b488e88b482b4f0802722ff38395ee01637367eb72998718ab36bcb16"
           },
           {
             "path": "utils/fake_libc_include/Python.h",
@@ -3600,11 +3600,11 @@
       "scope": "Use the extension type’s nb_int and nb_float slots, with nb_index as a fallback. Exercise a result wider than 64 bits, PyFloat_AsDouble, callback exceptions and nonnumeric return values.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b1e95fd8f6323c76d65d24c4e830f1334d5c07bdd690a0da99cea72b07ba6a4d",
+        "source_revision": "sha256:69724cbd0ba179006e23fdb9cbe4cfb1dc02f3a83e8df23200afdda8c0b3c36a",
         "sources": [
           {
             "path": "pcc/runtime/py/py_int_parse.py",
-            "sha256": "116e3f4ca0e766d139aaa1a10df8b568d5c704ff233292f536e8f2e604a9d5f3"
+            "sha256": "e408853b488e88b482b4f0802722ff38395ee01637367eb72998718ab36bcb16"
           },
           {
             "path": "pcc/runtime/py/py_format_runtime.py",

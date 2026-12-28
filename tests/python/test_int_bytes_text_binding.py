@@ -363,10 +363,11 @@ def test_short_integer_parser_admits_only_complete_tagged_results():
     for source, base in (("0", 0), ("-0", 0), ("+12", 10), ("0b", 16), ("-0Xb", 16),
                          ("0Xffff", 0), ("+0B01", 2), ("-0o77", 0), ("zZ", 36)):
         assert attempt(source, base) == int(source, base)
-    for source, base in (("1_2", 10), (" \t-3_4 \r", 10), ("+z_Z", 36), ("+0x1_F", 0),
-                         (" \f+23\v", 8), ("\n42 ", 0)):
-        assert attempt(source, base) == int(source, base)
+    decimal = model.ns["_short_decimal"]
+    for source in ("1_2", " \t-3_4 \r", " \f+23\v", "\n42 ", "000", "+0", "-0"):
+        assert decimal(_Pointer(owner=source.encode()), len(source)) == int(source)
     for source in ("1__2", "1_ 2", "0x_2", "_1", "+ 1", "1 2", "1_\t", "1_", "  ", " +", "2\x00 "):
+        assert decimal(_Pointer(owner=source.encode()), len(source)) is None
         assert attempt(source, 0) is None
     for base in (0, *range(2, 37)):
         for ch in (chr(i) for i in range(128)):
@@ -598,6 +599,8 @@ def main():
         convert(value, 0)
         convert(value, 10)
     print(float("٢.５"), int("𝟝𝟠"), int("１２３", 4))
+    for text, base in (("+z_Z", 36), ("+0x1_F", 0), (" +23 ", 8)):
+        convert(text, base)
     for value in ("-4611686018427387904", "4611686018427387904", "9" * 64, "8" * 65,
                   " " + "7" * 35, "-1_2_3", "0" * 60 + "42", "1" * 20 + "\x00"):
         convert(value, 10)
