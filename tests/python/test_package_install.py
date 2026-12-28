@@ -414,8 +414,9 @@ def test_local_install_can_build_source_before_overlay(tmp_path):
     ) == "VALUE = 2\n"
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
 @pytest.mark.parametrize("ninja_available", [False, True])
-def test_real_ninja_prerequisite_deselects_only_the_host_reference_node(ninja_available):
+def test_real_ninja_prerequisite_deselects_only_the_host_reference_node(monkeypatch, platform, ninja_available):
     """Exercise the existing collection policy, not a fake build-tool run."""
     import ast
     from types import SimpleNamespace
@@ -424,24 +425,33 @@ def test_real_ninja_prerequisite_deselects_only_the_host_reference_node(ninja_av
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                     and node.name == "test_local_install_can_build_source_before_overlay")
-    marker = next(node for node in function.decorator_list if isinstance(node, ast.Call)
-                  and isinstance(node.func, ast.Attribute) and node.func.attr == "pcc_gate")
+    markers = [node for node in function.decorator_list if isinstance(node, ast.Call)
+               and isinstance(node.func, ast.Attribute) and node.func.attr == "pcc_gate"]
+    # The real gate has separate platform and tool requirements. Do not
+    # silently drop a requirement or rely on source decorator order.
+    assert len(markers) == 2
+    by_requirement = {tuple(keyword.arg for keyword in marker.keywords): marker
+                      for marker in markers}
+    assert set(by_requirement) == {("platforms",), ("unavailable",)}
     requested = []
     def which(name):
         requested.append(name)
         return "/fixture-tools/ninja" if ninja_available else None
-    mark = eval(compile(ast.Expression(marker), __file__, "eval"),
-                {"pytest": pytest, "shutil": SimpleNamespace(which=which)}).mark
+    namespace = {"pytest": pytest, "shutil": SimpleNamespace(which=which)}
+    marks = [eval(compile(ast.Expression(marker), __file__, "eval"), namespace).mark
+             for marker in reversed(markers)]
     assert requested == ["ninja"]
+    monkeypatch.setattr(gates, "_gate_sys", SimpleNamespace(platform=platform))
     node = "tests/python/test_package_install.py::" + function.name
     ordinary = SimpleNamespace(nodeid="ordinary_install", iter_markers=lambda name: iter(()))
-    reference = SimpleNamespace(nodeid=node, iter_markers=lambda name: iter((mark,)))
+    reference = SimpleNamespace(nodeid=node, iter_markers=lambda name: iter(marks))
     items = [ordinary, reference]
     deselected = []
     config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items)))
     gates.pytest_collection_modifyitems(config, items)
-    assert items == ([ordinary, reference] if ninja_available else [ordinary])
-    assert deselected == ([] if ninja_available else [reference])
+    allowed = platform in ("linux", "darwin") and ninja_available
+    assert items == ([ordinary, reference] if allowed else [ordinary])
+    assert deselected == ([] if allowed else [reference])
 
 
 def test_cython_tool_wrapper_does_not_discover_the_package_project():
