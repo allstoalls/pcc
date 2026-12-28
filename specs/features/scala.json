@@ -25,18 +25,21 @@
       "chapter_ids": [
         "SLS-9"
       ],
-      "scope": "Compile a static main method in a Scala object via the shared Java source and IR models. Managed classes and traits have separate source checks.",
+      "scope": "Select the main object of the primary Scala file and compile explicitly supplied Scala source dependencies through the shared Java semantic and IR models. Managed startup remains separate.",
       "tests": [
         "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Scala]",
         "tests/scala/test_source.py::test_scala_main_reaches_the_shared_output_intrinsic",
         "tests/java/test_source_spark_project.py::test_the_cli_rejects_a_scala_library_without_main",
-        "tests/python/test_native_scala_cli_boundary.py::test_pcc1_rejects_a_scala_library_without_main"
+        "tests/python/test_native_scala_cli_boundary.py::test_pcc1_rejects_a_scala_library_without_main",
+        "tests/scala/test_source.py::test_cli_dependency_cannot_supply_the_primary_entry_or_be_overwritten",
+        "tests/scala/test_spark_exit.py::test_spark_source_dependency_through_cli[pcc0]",
+        "tests/scala/test_spark_exit.py::test_spark_source_dependency_through_cli[pcc1]"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "05c75257ab355a05e0d5a48f058cc7aeab9c40bc",
+        "source_revision": "296452098c027d3eed275a8b2d8090efbdf9cbec",
         "sources": [
           {
             "path": "pcc/driver/cli_language_entry.py",
@@ -44,15 +47,15 @@
           },
           {
             "path": "pcc/driver/cli_core.py",
-            "sha256": "5f9dc79d1e2b948711225158c099b444efb03591a9601c0fd3538a54707a4003"
+            "sha256": "83307eaf633cd430a5c087e0be6aac6c7556677af23c406959da7c90a956b065"
           },
           {
             "path": "pcc/driver/cli_java_program.py",
-            "sha256": "ae868424690b6d2ae42fc6b390673947be61cb337d172b0fee4d6e1fe9dc0f43"
+            "sha256": "506d6d7b03dde1962cc0abbe20f5fd9456074623d27cb0340a02de84c03a764c"
           },
           {
             "path": "pcc/frontends/scala/source.py",
-            "sha256": "ac2142211d9da1348d49f54ec6ac26b39279a1de01fe45321b0d297dcb1c0ffd"
+            "sha256": "0dcb05695690ba04a77621635371987e6a4f11299450c32fb98a77f8efd6aa02"
           },
           {
             "path": "pcc/frontends/scala/model.py",
@@ -73,7 +76,7 @@
         "feature_id": "scala.cli.program-entry",
         "source": {
           "path": "pcc/frontends/scala/source.py",
-          "sha256": "ac2142211d9da1348d49f54ec6ac26b39279a1de01fe45321b0d297dcb1c0ffd"
+          "sha256": "0dcb05695690ba04a77621635371987e6a4f11299450c32fb98a77f8efd6aa02"
         },
         "reason": "A program needs a uniquely selected entry object."
       }

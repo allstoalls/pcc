@@ -60,6 +60,12 @@ Accept with source-level conformance inputs, relevant licensed tests and unmodif
 
 ### Scala and Apache Spark
 
+Use `pcc Main.scala --depends-on Library.scala -o program` for a static entry
+with source dependencies. Repeat `--depends-on` for individual Scala files.
+The primary file supplies the entry object. All units undergo type and access
+checks. The [exit-code case](../tests/scala/test_spark_exit.py) uses Spark's
+original Scala file. Managed startup and a local Spark job are separate targets.
+
 The user chose Apache Spark on 2026-12-24 as the Java target, with NumPy's
 rule: pcc alone builds it from source and passes its own tests. Spark 4.3.0
 has 860 production files in Java and 3,307 in Scala 2.13, so it needs a Scala
