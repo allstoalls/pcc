@@ -48,13 +48,14 @@ def _cfa_offset(value: int) -> bytes:
 
 @dataclass
 class X86CfiProcedure:
-    start: int
     symbol: str
-    pc: int
     state_depth: int = 0
-    rows: bytearray = field(default_factory=bytearray)
+    # Each row's place in the text, [position, paddings before it], and what
+    # it says. The last place is the end. Places move when jumps get shorter.
+    places: list = field(default_factory=list)
+    codes: list = field(default_factory=list)
 
-    def row(self, pc: int, op: str, args: list[int]) -> None:
+    def row(self, place: list, op: str, args: list[int]) -> None:
         if op == ".cfi_def_cfa" and len(args) == 2:
             code = bytes((0x0C, _reg(args[0]))) + _cfa_offset(args[1])
         elif op == ".cfi_def_cfa_register" and len(args) == 1:
@@ -78,21 +79,30 @@ class X86CfiProcedure:
             code = b"\x0b"
         else:
             raise X86EncodeError(f"DWARF CFI directive outside the finite dialect: {op!r}")
-        self.rows.extend(_advance(pc - self.pc))
-        self.rows.extend(code)
-        self.pc = pc
+        self.places.append(place)
+        self.codes.append(code)
 
-    def finish(self, end: int, fde_offset: int) -> bytes:
-        size = end - self.start
-        if self.state_depth or not 0 < size < 1 << 31 or end < self.pc:
+    def close(self, end: list) -> None:
+        self.places.append(end)
+
+    def finish(self, start: int, fde_offset: int) -> bytes:
+        rows = bytearray()
+        last = start
+        for place, code in zip(self.places, self.codes):
+            rows.extend(_advance(place[0] - last))
+            rows.extend(code)
+            last = place[0]
+        end = self.places[-1][0]
+        size = end - start
+        if self.state_depth or not 0 < size < 1 << 31 or end < last:
             raise X86EncodeError("unbalanced or invalid DWARF CFI procedure")
         # In .eh_frame the CIE pointer is the positive backward delta from
         # the CIE-pointer field. The link owner fills the pcrel PC at +8.
-        length = 13 + len(self.rows)  # CIE ptr, start, range, augmentation length
+        length = 13 + len(rows)  # CIE ptr, start, range, augmentation length
         padding = (-length - 4) % 8
         return (
             struct.pack("<IIIIB", length + padding, fde_offset + 4, 0, size, 0)
-            + self.rows
+            + rows
             + b"\0" * padding
         )
 

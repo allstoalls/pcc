@@ -75,7 +75,7 @@ def test_only_runtime_objects_test_the_word(monkeypatch, passes):
     data, names = text_of(private)
     assert names == ["pcc_sole_thread"]
     # cmp dword ptr [rip+word], 0; jg over one byte; the prefix
-    assert len(re.findall(rb"\x83\x3d\x00{4}\x00\x0f\x8f\x01\x00{3}\xf0", data)) == 2
+    assert len(re.findall(rb"\x83\x3d\x00{4}\x00\x7f\x01\xf0", data)) == 2
     monkeypatch.setenv("PCC_SELF_X86_SOLE_THREAD_LOCKS", "0")
     assert emit_runtime_object(COUNTER, LINUX, "py_list") == private
     assert emit_owned_object(COUNTER, LINUX) == application

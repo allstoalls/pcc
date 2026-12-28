@@ -363,15 +363,13 @@ def test_owned_encoding_releases_copied_stack_map_payload(monkeypatch):
     assert actual == expected
 
 
-def test_compact_pending_relocation_preserves_frozen_value_contract():
+def test_compact_pending_relocation_is_a_value_whose_place_moves():
     record = assembler._PendingRelocation('.text', 4, 'target', 2, -4)
     assert record == assembler._PendingRelocation('.text', 4, 'target', 2, -4)
-    assert hash(record) == hash(assembler._PendingRelocation('.text', 4, 'target', 2, -4))
     assert replace(record, addend=8) == assembler._PendingRelocation('.text', 4, 'target', 2, 8)
     assert not hasattr(record, '__dict__')
-    with pytest.raises(FrozenInstanceError):
-        record.offset = 9
-    assert record.offset == 4
+    record.offset = 9  # Shorter jumps before it move it.
+    assert record == assembler._PendingRelocation('.text', 9, 'target', 2, -4)
 
 
 def test_undefined_symbol_discovery_does_not_copy_all_defined_names(monkeypatch):
@@ -469,7 +467,7 @@ references:
     assert symbols['local_fn'].type == elf.STT_FUNC
     assert symbols['local_fn'].size == 1
     assert symbols['global_fn'].binding == elf.STB_GLOBAL
-    assert symbols['entry'].size == 21
+    assert symbols['entry'].size == 18
     assert symbols['sized_target'].size == 8
     for name in ('plain_target', 'sized_target', 'typed_target'):
         assert symbols[name].type == elf.STT_OBJECT
@@ -530,8 +528,8 @@ probe:
     first = assembler.assemble_file(text)
     section = next(section for section in first.sections if section.name == '.text')
     assert section.data.hex() == (
-        'e800000000e800000000e905000000e900000000'
-        '0f85e6ffffff0f85e0ffffffc3'
+        'e800000000e800000000eb02eb00'
+        '75f075eec3'
     )
     assert [(rel.offset, first.symbols[rel.symbol_index].name, rel.addend)
             for rel in section.relocations] == [(1, 'external', -4), (6, 'external', -4)]
@@ -740,7 +738,7 @@ def test_reference_validation_precedes_deferred_zero_fills(monkeypatch):
     assert obj.sections[0].data == bytes(70000) + (70000).to_bytes(4, 'little') + b'\xc3'
 
 
-def test_local_branch_patches_preserve_signed_rel32_values():
+def test_local_branch_patches_preserve_signed_values():
     text = '''.intel_syntax noprefix
 .text
 .Lself:
@@ -752,7 +750,7 @@ def test_local_branch_patches_preserve_signed_rel32_values():
 '''
     obj = assembler.assemble_file(text)
     assert obj.sections[0].data == bytes.fromhex(
-        'e9 fb ff ff ff' 'e9 00 00 00 00' '0f 85 f0 ff ff ff' 'e8 f5 ff ff ff'
+        'eb fe' 'eb 00' '75 fa' 'e8 f9 ff ff ff'
     )
     assert obj.sections[0].relocations == ()
 
@@ -775,6 +773,7 @@ def test_label_dense_sections_match_two_pass_driver(run_length):
         text += '.Lblock' + str(index) + ':\n' + '  nop\n' * run_length
         text += '  jmp .Lblock' + str((index + 5) % 12) + '\n'
     sections, _order, _symbols, labels = assembler._encode_file(text, assembler._OperandParseCache())
-    assert len(labels) == 12 and len(sections['.text'].branches) == 12
+    # A jump with a near label is written already and leaves nothing to patch.
+    assert len(labels) == 12 and len(sections['.text'].branches) == (0 if run_length < 9 else 12)
     expected = elf.emit_relocatable(_two_pass().assemble_file(text))
     assert elf.emit_relocatable(assembler.assemble_file(text)) == expected

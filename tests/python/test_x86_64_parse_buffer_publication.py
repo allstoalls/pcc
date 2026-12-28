@@ -23,6 +23,7 @@ import pytest
 from pcc.backend import coff_x86_64 as coff
 from pcc.backend import elf_x86_64 as elf
 from pcc.backend import x86_64_asm_driver as assembler
+from tests.python.x86_short_jump_text import with_short_jumps
 
 
 DATA = Path(__file__).with_name("data")
@@ -76,7 +77,7 @@ def _assert_frozen_identity(raw, digest):
     assert hashlib.sha256(normalized).hexdigest() == digest
 
 
-def _two_pass():
+def _two_pass(short_jumps=True):
     raw = TWO_PASS.read_bytes()
     _assert_frozen_identity(raw, TWO_PASS_SHA256)
     spec = importlib.util.spec_from_loader("pcc.backend._x86_64_asm_driver_two_pass", loader=None)
@@ -89,7 +90,8 @@ def _two_pass():
         exec(compile(raw.decode("utf-8"), str(TWO_PASS), "exec"), module.__dict__)
     finally:
         sys.modules.pop(spec.name, None)
-    return module
+    # The frozen driver writes only long jumps; the text says which are short.
+    return with_short_jumps(module) if short_jumps else module
 
 
 def _outcome(build):
@@ -292,8 +294,8 @@ def test_cases_cover_patched_and_relocated_label_references():
     # RIP-relative .Lback reference stays a relocation, as GAS-style output.
     assert relocated == [".Lback", ".Ldata_label", "entry", "external"]
     assert ".Lforward" not in symbols and "helper" not in symbols
-    # jmp .Lforward: 5 + cmp 3 + jne 6 + three calls 15 + jmp 5 = 29 bytes.
-    assert text.data.startswith(bytes.fromhex("e9 1d 00 00 00"))
+    # jmp .Lforward: cmp 3 + jne 2 + three calls 15 + jmp to a public name 5 = 25 bytes.
+    assert text.data.startswith(bytes.fromhex("eb 19"))
     data = assembler.assemble_file(_CASES["forward-differences"]).sections
     table = next(section for section in data if section.name == ".data")
     assert table.data == struct.pack("<IHBQ", 6, 1, 0, 5)
@@ -313,7 +315,7 @@ def test_each_instruction_is_encoded_once_at_its_final_offset(monkeypatch):
     instructions = [line.strip() for line in text.splitlines()
                     if line.startswith("  ") and not line.strip().startswith(".")]
     observed_calls = []
-    for driver in (assembler, _two_pass()):
+    for driver in (assembler, _two_pass(short_jumps=False)):
         calls = []
         real = driver.encode_instruction
 

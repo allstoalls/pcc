@@ -21,7 +21,9 @@ class _GrowingPayload:
         self.data.extend(raw)
 
     def finish(self):
-        return bytes(self.data)
+        done = bytes(self.data)
+        self.data.clear()
+        return done
 
 
 @pytest.mark.parametrize("sizes", [(), (0,), (1, 2, 3), (8191, 1, 2),

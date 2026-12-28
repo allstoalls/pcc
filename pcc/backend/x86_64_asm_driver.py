@@ -6,11 +6,13 @@ data, instructions, and RELA records become an ``ElfObject`` without invoking
 ``as``/``cc``.  Any dialect growth fails closed and must be added together with
 an encoder differential.
 
-Every instruction has a PC-independent length: branches are always rel32 and
-whatever else depends on the PC is a relocation.  One pass therefore places
-and encodes each line at its final section offset.  References that may name
-a label defined later are written as zeros and patched at the end: direct
-branches to a local label of their own section and ``.long a - b`` differences.
+Every instruction is placed with a PC-independent length: branches as rel32,
+and whatever else depends on the PC is a relocation.  One pass therefore places
+and encodes each line.  Jumps to a near label then get their short form and
+the section moves together (x86_64_short_jumps).  References that may name a
+label defined later are written as zeros and patched at the end: the remaining
+direct branches to a local label of their own section and ``.long a - b``
+differences.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from .elf_x86_64 import (
     ElfSymbol,
 )
 from .self_backend_literals import BYTE_DATA_LINE_WIDTH
+from .x86_64_short_jumps import shorten
 from .x86_64_symbol_names import object_symbol_name
 from .x86_64_encode import (
     X86EncodeError,
@@ -58,7 +61,7 @@ class _SymbolMeta:
     size: int | None = None
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class _PendingRelocation:
     section_name: str
     offset: int
@@ -257,6 +260,11 @@ class _SectionBuild:
         # direct branches, which bind to a local label of this section.
         self.relocations: list[_PendingRelocation] = []
         self.branches: list[int] = []
+        # [index in relocations, instruction length] of each jump.
+        self.jumps: list[tuple[int, int]] = []
+        # Each padding of an executable section: its start, size, alignment
+        # as a power of two, fill, and the labels defined before it.
+        self.pads: list[tuple[int, int, int, int, int]] = []
         self.differences: list[_PendingDifference] = []
 
 
@@ -297,7 +305,8 @@ class X86ModuleBuilder:
         self.order: list[str] = []
         self.symbols: dict[str, _SymbolMeta] = {}
         self.labels: dict[str, tuple[str, int]] = {}
-        self.sizes: dict[str, int] = {}
+        # The end of each symbol that .size measures: [section, position, paddings before it].
+        self.sizes: dict[str, list] = {}
         # Encoding never resolves a label: every target is a relocation first.
         self.no_labels: dict[str, tuple[str, int]] = {}
         self.current: _SectionBuild | None = None
@@ -310,7 +319,7 @@ class X86ModuleBuilder:
         self.unwind_line_count = 0
         self.unwind_current: list | None = None
         self.cfi_current = None
-        self.cfi_section = None
+        self.cfi_procedures: list = []
         self.cfi_count = 0
 
     def append_literal_bytes(self, data: bytes) -> None:
@@ -360,10 +369,13 @@ class X86ModuleBuilder:
                         section_name=current.name, operand_cache=operand_cache,
                     )
                     if encoded.relocations:
-                        branch = _is_branch_mnemonic(line.partition(" ")[0].lower())
+                        mnemonic = line.partition(" ")[0].lower()
+                        branch = _is_branch_mnemonic(mnemonic)
                         for relocation in encoded.relocations:
                             if branch:
                                 current.branches.append(len(current.relocations))
+                                if mnemonic != "call":
+                                    current.jumps.append((len(current.relocations), len(encoded.code)))
                             current.relocations.append(_PendingRelocation(
                                 current.name, relocation.offset, relocation.symbol,
                                 relocation.type, relocation.addend,
@@ -442,16 +454,16 @@ class X86ModuleBuilder:
                         raise X86EncodeError(
                             f".size references non-local symbol {pieces[0]!r}"
                         )
-                    computed_size = current.size - start[1]
-                    if meta.size is not None and meta.size != computed_size:
+                    if meta.size is not None and not current.jumps and meta.size != current.size - start[1]:
+                        # With no jump that may get shorter the size is known here.
                         raise X86EncodeError(
                             f"conflicting .size directives for {pieces[0]!r}"
                         )
-                    if pieces[0] in sizes and sizes[pieces[0]] != computed_size:
+                    if pieces[0] in sizes and sizes[pieces[0]][1] != current.size:
                         raise X86EncodeError(
                             f"inconsistent location size for {pieces[0]!r}"
                         )
-                    sizes[pieces[0]] = computed_size
+                    sizes[pieces[0]] = [current.name, current.size, len(current.pads)]
                 else:
                     size = _parse_int(pieces[1])
                     if size < 0:
@@ -476,6 +488,8 @@ class X86ModuleBuilder:
                     raise X86EncodeError(f"bad .p2align fill: {line!r}")
                 current.align = max(current.align, 1 << log2)
                 padding = _align(current.size, log2) - current.size
+                if current.flags & SHF_EXECINSTR:
+                    current.pads.append((current.size, padding, log2, fill, len(current.labels)))
                 if current.type != SHT_NOBITS:
                     current.payload.append(bytes((fill,)) * padding)
                 current.size += padding
@@ -566,7 +580,7 @@ class X86ModuleBuilder:
         self.saw_syntax = saw_syntax
 
     def _cfi_line(self, line: str, section: _SectionBuild | None) -> None:
-        from .x86_64_dwarf_cfi import _CIE, X86CfiProcedure
+        from .x86_64_dwarf_cfi import X86CfiProcedure
 
         if self.unwind or section is None or section.name != ".text":
             raise X86EncodeError("DWARF CFI is only supported in ELF .text")
@@ -582,26 +596,34 @@ class X86ModuleBuilder:
                 raise X86EncodeError(f"duplicate assembly label {symbol!r}")
             self.labels[symbol] = (section.name, section.size)
             section.labels.append(symbol)
-            self.cfi_current = X86CfiProcedure(section.size, symbol, section.size)
+            self.cfi_current = X86CfiProcedure(symbol)
             self.cfi_count += 1
             return
         if proc is None:
             raise X86EncodeError("DWARF CFI directive outside a procedure")
         if op == ".cfi_endproc" and not raw:
-            cfi = self.cfi_section
-            if cfi is None:
-                cfi = _SectionBuild(".eh_frame", SHT_PROGBITS, SHF_ALLOC, 8)
-                _append_data(cfi, _CIE)
-                self.cfi_section = cfi
-            offset = cfi.size
-            _append_data(cfi, proc.finish(section.size, offset))
-            cfi.relocations.append(_PendingRelocation(
-                cfi.name, offset + 8, proc.symbol, R_X86_64_PC32, 0,
-            ))
+            proc.close([section.size, len(section.pads)])
+            self.cfi_procedures.append(proc)
             self.cfi_current = None
             return
         args = [_parse_int(item) for item in _data_items(raw)] if raw else []
-        proc.row(section.size, op, args)
+        proc.row([section.size, len(section.pads)], op, args)
+
+    def _finish_cfi(self) -> None:
+        """The unwind table, once the places in the text are final."""
+        from .x86_64_dwarf_cfi import _CIE
+
+        cfi = _SectionBuild(".eh_frame", SHT_PROGBITS, SHF_ALLOC, 8)
+        _append_data(cfi, _CIE)
+        for proc in self.cfi_procedures:
+            offset = cfi.size
+            _append_data(cfi, proc.finish(self.labels[proc.symbol][1], offset))
+            cfi.relocations.append(_PendingRelocation(
+                cfi.name, offset + 8, proc.symbol, R_X86_64_PC32, 0,
+            ))
+        self.cfi_procedures = []
+        self.sections[".eh_frame"] = cfi
+        self.order.append(".eh_frame")
 
     def _unwind_line(self, raw_line: str) -> str:
         # Mirrors the COFF text pass: every kept line counts, a directive
@@ -642,16 +664,20 @@ class X86ModuleBuilder:
             raise X86EncodeError("unterminated unwind procedure")
         if self.cfi_current is not None:
             raise X86EncodeError("unterminated DWARF CFI procedure")
-        if self.cfi_section is not None and ".eh_frame" not in self.sections:
-            self.sections[".eh_frame"] = self.cfi_section
-            self.order.append(".eh_frame")
         if not self.saw_syntax:
             raise X86EncodeError(
                 "owned x86 assembly must begin with .intel_syntax noprefix"
             )
-        # A computed size may precede the explicit declaration it must match.
         symbols = self.symbols
-        for symbol, size in self.sizes.items():
+        for section in self.sections.values():
+            shorten(section, self.labels, symbols, self.sizes, [
+                place for proc in self.cfi_procedures for place in proc.places
+            ] if section.name == ".text" else [])
+        if self.cfi_procedures:
+            self._finish_cfi()
+        # A computed size may precede the explicit declaration it must match.
+        for symbol, end in self.sizes.items():
+            size = end[1] - self.labels[symbol][1]
             meta = symbols[symbol]
             if meta.size is not None and meta.size != size:
                 raise X86EncodeError(f"conflicting .size directives for {symbol!r}")
