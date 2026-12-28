@@ -722,7 +722,7 @@
       "scope": "A bytearray subclass owns mutable storage and keeps its Python instance identity. This covers inherited construction and super(), in-place updates, indexing and slices, selected binary methods, hash refusal and an override, independent shallow copies, writable memoryview export and release, dynamic type() and incompatible layouts. A user class named bytearray remains an ordinary base. The host compiler's native program was compared with CPython. Native pcc1 and full-feature acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:9587d23070f7ab12864c5c40df68c80e39ca1733c12c30a6d2e220f7d84b3f80",
+        "source_revision": "sha256:1dc95cb48bcf822ceb3371a6374eb67e1d6de080b1ba081bfbe6cead90682ab4",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -730,7 +730,7 @@
           },
           {
             "path": "pcc/runtime/py/py_bytes_members.py",
-            "sha256": "92db171fde59d01600890649f9caae3cdd9a51cbd4a7730d662c93157f24097f"
+            "sha256": "6f108abe409068135331bdacfa28a2e2f9c0e670f114a6812ab6b37ea26e5c5b"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -750,7 +750,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "ffc73f99ffe61bbb7ad17524bf792a1b5177714d30011792916789e79bcf0dea"
+            "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           },
           {
             "path": "pcc/runtime/py/py_pickle_copy_runtime.py",
@@ -777,7 +777,7 @@
       "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:de0da02a1b2eebacfea30b787d7bb211cc231e680df4b577e613adf8be986fb9",
+        "source_revision": "sha256:f03f752db825041058154707bd056ddf56b6b9b5c0894b02d7751a9d485d83aa",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -797,7 +797,7 @@
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "c48844cbaa49a67475ae90f90e433f052dc9c6957113e4b8de83ceb49469b00b"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           }
         ]
       },
@@ -1062,7 +1062,7 @@
       "scope": "Subscripting list, tuple, dict, set or type builds types.GenericAlias with __origin__, __args__ and __parameters__ (the type variables of the arguments in order of first appearance, also inside nested aliases); subscripting an alias with parameters substitutes them (list[T][int], dict[T, list[U]][str, float]) and raises CPython's TypeError for an alias without parameters and for a wrong count; X | Y over types and None builds the union type (typing.Union in 3.15) with order-insensitive equality, duplicate collapse and isinstance/issubclass support. pcc/stdlib/types.py implements both; the runtime imports it on first use and the dependency scan includes it for builtin generic subscripts. Host-pcc0 native program differential against CPython is present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7fa2a35476be0df60fc78570c091d23a73c355d18c8abe868acdeea1fc97cf7c",
+        "source_revision": "sha256:bf6d2b7e21ee80eb82b2770436a7126fd3865f31797229bc633b681b3cc7c7f9",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_import_scan.py",
@@ -1074,7 +1074,7 @@
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "d33b4560888cae81f21f57af121d89c21fcdad57d88c894f5b165f850e72c8c2"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           },
           {
             "path": "pcc/stdlib/_pcc_type_alias.py",
@@ -1106,7 +1106,7 @@
       "scope": "abc.ABC is a real class in the MRO with metaclass abc.ABCMeta. A managed class gets a frozenset of __abstractmethods__ from marked namespace values (functions, classmethod, staticmethod and property accessors decorated with abstractmethod) and inherited names still resolving to abstract values. This includes cross-module inheritance and three-argument type() over a managed base. Abstractness follows the actual metaclass, including subclasses and rebinding, not the spelling of an import. object.__new__ refuses an abstract class with CPython's TypeError message; builtin str, tuple, exception and container subclasses retain their exemptions. Assigning or deleting __abstractmethods__ updates abstractness. Deprecated abstract decorators mark names but do not implement the full descriptor protocol. Module-level decorators, virtual subclass registration and __subclasshook__ are outside this scope. Host-pcc0 IR and native differential tests are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:63c9b274cbc260924d1df42827affbe35370f072a6eac26035b98a6f76227bce",
+        "source_revision": "sha256:90689b2032ad9d9e3c54b7dee2db6d7410a1c51375161da69fec2e27df5e1b45",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/attr_load_lowering.py",
@@ -1146,7 +1146,7 @@
           },
           {
             "path": "pcc/runtime/py/py_set.py",
-            "sha256": "0feeb0ab5bd7677d50c0171bcd2daeada7cde03e43277132ff5b39a58d1ef12c"
+            "sha256": "e7eb8a2b9bc7d903673c4a65e6160335a11a9da46e7f3669967e1807244ed490"
           },
           {
             "path": "pcc/frontends/python/codegen/generation_lowering.py",
@@ -1162,7 +1162,7 @@
           },
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           }
         ]
       },
@@ -1322,7 +1322,7 @@
       "scope": "A class statement whose bases include a class (of this or another compiled module, or a run-time base) calls super(cls, cls).__init_subclass__() after __set_name__ and before abc's class-creation step and the class decorators; three-argument type() does the same. An exception from the hook propagates from the class statement and the class stays intact. C[key] on a class whose metaclass has no __getitem__ calls C.__class_getitem__(key), inherited through the MRO; without one it raises TypeError \"type 'C' is not subscriptable\". Both methods are implicitly class methods. Gaps: class keyword arguments other than metaclass (passed to __init_subclass__) are rejected at compile time; a plain function that a three-argument type() namespace installs under either name binds to the class when called but stays a function in C.__dict__. Host-pcc0 IR obligations and a native program matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1a530c21d8010f5168b8df995b3e51c74e8ca8f8b82368b66adb56a93598f118",
+        "source_revision": "sha256:b2f2d9579c709d7be798932328485fd57bea35ed9f4e7449c121a082c7c05e3c",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -1346,7 +1346,7 @@
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           }
         ]
       },
@@ -1595,7 +1595,7 @@
       "scope": "The str type's format and format_map members implement the format string grammar for any receiver the compiler does not lower natively: templates held in variables, *args and **kwargs, automatic and manual numbering and the error for mixing them, .attribute and [element_index] chains, !r/!s/!a, nested replacement fields in format specs with CPython's recursion limit, str subclasses, str.format(t, ...) and bound or getattr access, with CPython's error messages. Field indices written in non-ASCII decimal digits are treated as names, and str.format() without a receiver raises the native binder's message. Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5536f9d3f41a79a9ffbd2eb44404c29195133a1264050a30ee8bb2450d2c3999",
+        "source_revision": "sha256:b991186f3dc76010abf2ba6ab4877b365061d8360211f3f405113982a30ba08d",
         "sources": [
           {
             "path": "pcc/runtime/py/py_format_runtime.py",
@@ -1603,7 +1603,7 @@
           },
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -1637,11 +1637,11 @@
       "scope": "The str type's namespace holds __add__, __mul__, __rmul__, __mod__, __rmod__, __eq__, __ne__, __lt__, __le__, __gt__, __ge__, __contains__, __getitem__, __hash__, __repr__, __str__, __iter__, __format__ and __getnewargs__ as native members (py_str_accessors operations 47-65, py_class._str_type_fill) beside __len__'s descriptor, so str.NAME(a, b), \"a\".NAME(b), getattr and a str subclass's MRO lookup reach one implementation that computes on the exact str the receiver holds: concatenation and repetition (__index__ counts), %-formatting with __rmod__'s NotImplemented for a non-str template, comparisons answering NotImplemented for a non-str, membership, indexing and slicing, hashing equal to hash(), repr, the exact str of __str__ and __getnewargs__, iteration and format specs. A receiver of another type raises CPython's slot-wrapper (\"descriptor '__add__' requires a 'str' object but received a 'int'\", also __len__) or method-descriptor (\"descriptor '__format__' for 'str' objects doesn't apply to a 'bytes' object\", also count, find, startswith, endswith) TypeError. The operators read a str subclass operand by its value: \"a\" + S(\"b\") unless the subclass defines __radd__, S(\"b\") in \"abc\", \"-\".join([S(\"a\")]); a non-str needle raises \"'in <string>' requires string as left operand, not int\" (it read the needle as a str before) and a non-str right operand of + raises \"can only concatenate str (not \\\"int\\\") to str\". A slot wrapper reports its argument count as CPython's wrappers do (\"expected 1 argument, got 0\", \"wrapper __add__() takes no keyword arguments\"). Gaps: vars(str) is not native. Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:29f5d014316d00bb02b7654510604ef5bf301502638fdaae79d7078dee96d0a3",
+        "source_revision": "sha256:68d342af6494fb282c879817a3796e8e63ec59accde4a29b3fc51526f7875110",
         "sources": [
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -1696,11 +1696,11 @@
       "scope": "seq[key], seq[key] = v and del seq[key] for list, tuple, str, bytes, bytearray and list subclasses, through dynamic and annotated receivers and the list-subclass container members, convert the key as CPython's sequence subscripts do (py_protocol_runtime.py_sequence_index_i64): an int, a bool or an object whose class defines __index__ names a position, a value outside the platform index range raises IndexError \"cannot fit 'T' into an index-sized integer\", and any other key raises the type's TypeError (\"list indices must be integers or slices, not str\", tuple, \"string indices must be integers, not 'str'\", byte and bytearray). del lst[i] out of range raises \"list assignment index out of range\" and del bytearray[i] deletes one byte. Gaps: range(n) is a list, so its subscripts give list messages; explicit list.__getitem__ and tuple.__getitem__ member calls on built-in receivers are not lowered. Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:368b4665d83dc9dd978050aef2ff8e5a160b04709872eed60203e0aa011889c5",
+        "source_revision": "sha256:acfcf4de6b00f82b5b2615df8883ae951590f8e754713d70cd2c68a6edd0e2c9",
         "sources": [
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
@@ -1708,11 +1708,11 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "ffc73f99ffe61bbb7ad17524bf792a1b5177714d30011792916789e79bcf0dea"
+            "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           },
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -1738,7 +1738,7 @@
       "scope": "The int type's namespace holds real, imag, numerator and denominator (properties whose getter is a native function) and conjugate, bit_length, bit_count, to_bytes, as_integer_ratio and is_integer; the float type's holds real, imag, conjugate, as_integer_ratio, is_integer and hex (py_number_members, py_class.py_number_type_new). bool reaches int's members through its base. getattr, hasattr, attribute reads on receivers of unknown static type, bound methods, type(x).name(x) and format fields (\"{0.real}\") on tagged, big and negative ints, bools and floats (zeros, subnormals, infinities, NaN) give CPython's values and errors: CPython's argument messages (python.builtins.member-argument-errors), to_bytes's signature and errors, the descriptor TypeError for a receiver of another type and AttributeError for a name the type lacks. A call through the int or float name (int.bit_length(5), int.__add__(3, 4)) and a method call on a statically int, bool or float receiver reach the same native members; int and float subclasses inherit them (python.classes.int-float-subclasses). A direct method call loads the unbound member (py_class.py_builtin_method_for_call), so True.bit_length(1) names int, the defining type, while the bound getattr(True, \"bit_length\")(1) names bool. int.from_bytes and float.fromhex are classmethods in the namespaces (bool.from_bytes and True.from_bytes construct bool). Slot wrappers report argument counts as CPython's do (\"expected 1 argument, got 0\", \"expected 1 or 2 arguments, got 3\", \"wrapper __add__() takes no keyword arguments\"); int.__repr__(True) is '1'. Gaps: type(x).real is a property object, not a getset_descriptor; int.from_bytes accepts only bytes-like operands, so a list of ints, another iterable or a __bytes__ object raises TypeError \"from_bytes expects a bytes object\" (CPython converts them, and an int raises \"cannot convert 'int' object to bytes\"). Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8e98b3ad0a7a690d5e6956f5945f79da99e201803f2e94a12595bfddc51d608f",
+        "source_revision": "sha256:15ab0c0532eba8d80bfdb004df5b6579bf32d62bd8caa75188b0c8cfcd59a656",
         "sources": [
           {
             "path": "pcc/runtime/py/py_number_members.py",
@@ -1770,7 +1770,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "ffc73f99ffe61bbb7ad17524bf792a1b5177714d30011792916789e79bcf0dea"
+            "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           }
         ]
       },
@@ -1793,11 +1793,11 @@
       "scope": "__index__, __round__ and __missing__ defined in the namespace of a class built with three-argument type(), inherited from one, or assigned to a class after creation are found by implicit special-method lookup, as for a class statement: operator.index, hex, bin, sequence subscripts and stores, slice bounds, sequence repetition, text method bounds, round() with and without digits, and a dict subclass's __missing__ (py_protocol_runtime._special_call over py_user_special_dispatch, presence through py_obj_special_present; both read each MRO owner's namespace before its native table). An absent member keeps CPython's TypeError or KeyError. Gaps: type() with a dict or list base does not mark the class as a builtin subclass, so its instances are not subscriptable; range() of an object with __index__ ignores it; a slice bound without __index__ raises the operator.index message, and a str slice ignores it; a lambda with *args or **kwargs binds its arguments wrongly. Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:157da02592f86d24deeb0f9a000c5da1266bb35a20b78eab9e94fd4bcbce12fa",
+        "source_revision": "sha256:dce092d62c0c56fd27da2b7cc29c7d1dd83373d316bc160b124cb211f9364b6a",
         "sources": [
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -1876,7 +1876,7 @@
       "scope": "A class deriving from int or float keeps the builtin type in its MRO and holds the exact int or float in the appended payload slot (py_class.py_number_payload), as tuple subclasses do; two payload bases (int with str, float with tuple) raise CPython's instance lay-out conflict. The int and float type namespaces hold __new__ (a staticmethod: int.__new__(I, v), super().__new__(cls, v) in an overriding __new__, the argument and type errors) and the arithmetic, reflected, bitwise, comparison and conversion dunders (__add__ .. __rpow__, __and__ .. __rrshift__, __eq__ .. __ge__, __neg__, __pos__, __abs__, __invert__, __bool__, __int__, __float__, __index__, __trunc__, __floor__, __ceil__, __round__, __hash__, __repr__, __format__, __getnewargs__) as native members (py_number_members), so arithmetic and comparison with ints, floats and other subclasses, overriding methods with super(), int.__add__(3, 4), (5).__add__(3), hashing, dict and set keys, sorting, str/repr/format, %-formatting, sequence indexing and repetition, range bounds (any __index__ object), math functions and int/float-typed parameters read the value. int.from_bytes and float.fromhex are classmethods (py_number_members.py_number_class_member_call): I.from_bytes(b, \"big\") and F.fromhex(s) give cls(value), so an overriding __new__ runs, with from_bytes's signature and fromhex's positional-only errors. Slot wrappers report argument counts as CPython's do (\"expected 1 argument, got 0\"), and int.__repr__(True) is '1'. Gaps: int.from_bytes accepts only bytes-like operands (python.numbers.type-members). Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:6ff69f3084a946ac281a3962aa5918f496fd2fc12bcf80416b08fec783fec62b",
+        "source_revision": "sha256:ef6bbfe31f210c64845b35d7cf55d967f9e3f84575c71e117b7e0eb985f19bcc",
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -1896,7 +1896,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "ffc73f99ffe61bbb7ad17524bf792a1b5177714d30011792916789e79bcf0dea"
+            "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           },
           {
             "path": "pcc/runtime/py/py_int_convert.py",
@@ -1966,7 +1966,7 @@
       "scope": "A class deriving from bytes keeps the builtin type in its MRO and holds the exact bytes in the appended payload slot (py_class.py_bytes_payload), as int, float, str and tuple subclasses do; a second payload base raises CPython's instance lay-out conflict. The bytes type namespace holds __new__ (a staticmethod: bytes.__new__(B, v), super().__new__(cls, v) in an overriding __new__, its type errors), find, and the special methods __len__, __add__, __mul__, __rmul__, __mod__, __rmod__, the comparisons, __contains__, __getitem__, __hash__, __repr__, __str__, __iter__, __getnewargs__ and __bytes__ (py_bytes_members operations 41-61, which bytes.__len__(b) and the like call natively); its other methods take the instance's payload, so methods, operators, hashing, dict and set keys, sorting, bytes(), str()/repr() and copying read the value, and an inherited operation returns plain bytes. bytes-like consumers (concatenation from either side, join, bytearray(), %b, search arguments, memoryview()) read the payload's buffer. Gaps: a memoryview of an instance has the held bytes, not the instance, as its .obj. Host-pcc0 native program differential against CPython is present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:97ad97b3a87bce4300d9293740b8e0e969014916a660259904d9aee906ea2399",
+        "source_revision": "sha256:f765dda4ab2a4145b3ebe4e4b6a004e4c3da50daab77ecbf07a11c55cb0b8369",
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
@@ -1974,11 +1974,11 @@
           },
           {
             "path": "pcc/runtime/py/py_bytes_members.py",
-            "sha256": "92db171fde59d01600890649f9caae3cdd9a51cbd4a7730d662c93157f24097f"
+            "sha256": "6f108abe409068135331bdacfa28a2e2f9c0e670f114a6812ab6b37ea26e5c5b"
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "ffc73f99ffe61bbb7ad17524bf792a1b5177714d30011792916789e79bcf0dea"
+            "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
@@ -2032,10 +2032,10 @@
           },
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           }
         ],
-        "source_revision": "sha256:58272365583fb6a6c3766135ba77419e27d04df17fc0749a00f929cddb3eb327"
+        "source_revision": "sha256:a83fcdbfc96a2fa9a892f802f1b9d78ce8a7fdb0898d14c482b04508c8d4859f"
       },
       "acceptance": [],
       "tests": [
@@ -2059,14 +2059,14 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           },
           {
             "path": "scripts/generate_unicode_upper_data.py",
             "sha256": "0a5b7a364e88e7b74f9e007ecda07ba2976682de4a6cf85e369e1872f5e4e4e2"
           }
         ],
-        "source_revision": "sha256:841a30539baeeb5034e3c86fd21cf204e2edc50794ddd4cfcb683df90437a256"
+        "source_revision": "sha256:a8287e85f529dc712558f2179f807756f4eeaea1e9c487a07f461755a85ba91b"
       },
       "acceptance": [],
       "tests": [
@@ -3159,7 +3159,7 @@
       "scope": "Route +=, *=, /=, //=, >>= and matrix multiplication through the native number protocol. Exercise list identity, NotImplemented and reflected methods. Decode sized ASCII and Latin-1 spans with embedded nulls and check error handling.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2bf2f0872311242886ead820c6f2a0280f28c3002ccb2c9fd090b28c441c60f9",
+        "source_revision": "sha256:1be6db7b73484b236cbdb2b12b02452a1f21abb72f28706b13a0b08c80afe71b",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_number_runtime.py",
@@ -3167,7 +3167,7 @@
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           },
           {
             "path": "pcc/runtime/py/py_capi_unicode_runtime.py",
@@ -3175,7 +3175,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "ffc73f99ffe61bbb7ad17524bf792a1b5177714d30011792916789e79bcf0dea"
+            "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           },
           {
             "path": "utils/fake_libc_include/Python.h",
@@ -3270,11 +3270,11 @@
       "scope": "Look up Unicode 17 names, aliases and named sequences using the native database. Support case-insensitive ASCII spellings and byte names, and report invalid names and argument types.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:c4e211263fa08206d4610fc33d91aa99673226ea1e5133e7f5ea8753f203e5d4",
+        "source_revision": "sha256:85f76d1d0240debefa7bb972a46d5b2a209c8ee4a00801e9c0f2ad66bb862eb3",
         "sources": [
           {
             "path": "pcc/runtime/py/py_str_accessors.py",
-            "sha256": "c5f4640a5c6f095fe8e2147f46411cf99a958da3c1422322fc9c436b450746e5"
+            "sha256": "49c11ae5543654c50d9732a83aaf4f923cbeb5ba3476abff42c292501f52c6d7"
           },
           {
             "path": "pcc/stdlib/unicodedata.py",
@@ -3525,11 +3525,11 @@
       "scope": "Use nb_matrix_multiply for @ and PyNumber_MatrixMultiply. Exercise both operand orders, a Python left method, a reflected Python method after NotImplemented, and an error from the C slot.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:470782e47ffd5438ebe41e0c8d2920e96f40836ec56f154ec583839f45e6977f",
+        "source_revision": "sha256:99df5c54a43731dec858cb4bf1b8d3451823b09b0464254e41012b693e36f4c0",
         "sources": [
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "488bd445ef841b7694bb7a18f0e76323074511aa382df0383980ecacf78c9452"
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           },
           {
             "path": "pcc/runtime/py/py_capi_cext_runtime.py",
