@@ -740,6 +740,38 @@ def codegen_chunk_count(
     return src_count
 
 
+def _module_table(src_paths, module_names, sibling_inits):
+    lines = [str(len(sibling_inits)) + "\n"]
+    for name in sibling_inits:
+        lines.append(str(name) + "\n")
+    lines.append(str(len(src_paths)) + "\n")
+    for index, source in enumerate(src_paths):
+        lines.append(str(index) + "\t" + str(module_names[index]) + "\t" + str(source) + "\n")
+    return "".join(lines)
+
+
+class WorkerManifestBatch:
+    """Serialize one graph per compiler batch, keeping the v4/v5 files independent."""
+
+    def __init__(self):
+        self.inputs = None
+        self.table = ""
+
+    def write(self, *args, **options):
+        options["_batch"] = self
+        write_worker_manifest(*args, **options)
+
+    def module_table(self, src_paths, module_names, sibling_inits):
+        # The producer owns lists of strings. Snapshot the sequences so an
+        # in-place change cannot make the next worker use an earlier graph.
+        inputs = tuple(src_paths), tuple(module_names), tuple(sibling_inits)
+        if inputs != self.inputs:
+            table = _module_table(src_paths, module_names, sibling_inits)
+            self.inputs = inputs
+            self.table = table
+        return self.table
+
+
 def write_worker_manifest(
     path: str,
     result_path: str,
@@ -759,6 +791,7 @@ def write_worker_manifest(
     checkpoint_build_digest: str = "",
     checkpoint_graph_digest: str = "",
     checkpoint_skip_indices=(),
+    _batch=None,
 ) -> None:
     if checkpoint_root:
         _validate_checkpoint_manifest(
@@ -783,21 +816,10 @@ def write_worker_manifest(
         stream.write(entry_module + "\n")
         stream.write(ir_scaffold_mode + "\n")
         stream.write("1\n" if verbose else "0\n")
-        stream.write(str(len(sibling_inits)) + "\n")
-        for module_name in sibling_inits:
-            stream.write(str(module_name) + "\n")
-        stream.write(str(len(src_paths)) + "\n")
-        index = 0
-        while index < len(src_paths):
-            stream.write(
-                str(index)
-                + "\t"
-                + str(module_names[index])
-                + "\t"
-                + str(src_paths[index])
-                + "\n"
-            )
-            index += 1
+        if _batch is None:
+            stream.write(_module_table(src_paths, module_names, sibling_inits))
+        else:
+            stream.write(_batch.module_table(src_paths, module_names, sibling_inits))
         stream.write(str(len(assigned_indices)) + "\n")
         for index in assigned_indices:
             stream.write(str(index) + "\n")
@@ -842,7 +864,53 @@ def _validate_checkpoint_manifest(
 
 def read_worker_manifest(path: str):
     with open(path, "r", encoding="utf-8") as stream:
-        lines = stream.read().splitlines()
+        return _parse_worker_manifest(stream.read().splitlines())
+
+
+class _AdmissionManifests:
+    """A pool-private reader for repeated singleton v4 inputs.
+
+    Only the result path and final ordinal may differ. Read every file,
+    compare the entire intervening text and keep hashing each original
+    file. A different table goes through the normal parser and reinstalls
+    its symbol mapping. No partially verified table survives a failure.
+    """
+
+    def __init__(self):
+        self.table = ""
+        self.manifest = None
+
+    def read(self, path):
+        with open(path, "r", encoding="utf-8") as stream:
+            text = stream.read()
+        header = WORKER_MANIFEST_V4 + "\n"
+        start = len(header)
+        if text.startswith(header) and text.endswith("\n"):
+            end = text.find("\n", start)
+            if end >= start:
+                result = text[start:end]
+                if self.table and text.startswith(self.table, end):
+                    index = text[end + len(self.table):-1]
+                    if (index.isascii() and index.isdigit() and len(index) <= 18
+                            and result.splitlines() == [result]):
+                        current = dict(self.manifest)
+                        current["result_path"] = result
+                        current["assigned_indices"] = [int(index)]
+                        return current
+        self.table = ""
+        self.manifest = None
+        current = _parse_worker_manifest(text.splitlines())
+        indices = current["assigned_indices"]
+        if len(indices) == 1:
+            first = header + current["result_path"]
+            last = str(indices[0]) + "\n"
+            if text.startswith(first + "\n") and text.endswith("\n1\n" + last):
+                self.table = text[len(first):-len(last)]
+                self.manifest = current
+        return current
+
+
+def _parse_worker_manifest(lines):
     position = 0
     if not lines or lines[0] not in (
         WORKER_MANIFEST_V1,
@@ -1261,6 +1329,9 @@ def resource_tasks_for_commands(commands):
             return _native_backend_emit_tasks(commands, own_prefixes)
     tasks = []
     input_hashes = {}
+    read_manifest = read_worker_manifest
+    if sys.implementation.name == "pcc" and len(commands) > 1:
+        read_manifest = _AdmissionManifests().read
     for command in commands:
         argv = shlex.split(command)
         if worker_arg not in argv:
@@ -1269,7 +1340,7 @@ def resource_tasks_for_commands(commands):
         if position < 1 or argv.count(worker_arg) != 1 or len(argv) != position + 2:
             raise FrontendWorkerContractError("frontend worker requires one manifest argument")
         path = argv[position + 1]
-        manifest = read_worker_manifest(path)
+        manifest = read_manifest(path)
         indices = manifest["assigned_indices"]
         source_sizes = [_artifact_size(manifest["src_paths"][index]) for index in indices]
         ast_sizes = []

@@ -3522,7 +3522,7 @@ def _build_python_frontend_shared_exports_parallel(
         build_contextual_host_export_surface=(
             _contextual_host_export_surface
         ),
-        write_manifest=_write_python_frontend_worker_manifest,
+        write_manifest=_pipeline_frontend_workers.WorkerManifestBatch().write,
         shell_quote_arg=_shell_quote_arg,
         worker_arg=_PY_FRONTEND_WORKER_ARG,
         worker_env_prefix=_python_frontend_worker_env_prefix,
@@ -3815,7 +3815,7 @@ def _compile_python_multi_codegen_parallel_uncached(
             build_shared_exports_callback=(
                 _build_python_frontend_shared_exports_parallel
             ),
-            write_manifest=_write_python_frontend_worker_manifest,
+            write_manifest=_pipeline_frontend_workers.WorkerManifestBatch().write,
             shell_quote_arg=_shell_quote_arg,
             worker_arg=_PY_FRONTEND_WORKER_ARG,
             worker_env_prefix=_python_frontend_worker_env_prefix,
@@ -3852,7 +3852,7 @@ def _compile_python_multi_codegen_parallel_uncached(
             build_shared_exports_callback=(
                 _build_python_frontend_shared_exports_parallel
             ),
-            write_manifest=_write_python_frontend_worker_manifest,
+            write_manifest=_pipeline_frontend_workers.WorkerManifestBatch().write,
             shell_quote_arg=_shell_quote_arg,
             worker_arg=_PY_FRONTEND_WORKER_ARG,
             worker_env_prefix=_python_frontend_worker_env_prefix,
