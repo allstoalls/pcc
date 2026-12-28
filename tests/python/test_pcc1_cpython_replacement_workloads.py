@@ -101,6 +101,25 @@ def test_level_one_pins_an_unchanged_pure_python_service_lifecycle():
     assert "gc-thirty-minute-load" in workload["required_gates"]
 
 
+def test_service_environment_cannot_import_from_the_callers_checkout(tmp_path, monkeypatch):
+    from tests.integration.test_pcc1_pure_python_service_replacement import _service_environment
+
+    variables = ("PYTHONPATH", "PCC_REPO_ROOT", "PCC_PACKAGE_SITE", "PCC_PPROXY_SOURCE",
+                 "PCC_SOURCE_ROOT", "PCC_ENVIRONMENT", "PCC_DATA_HOME")
+    for name in variables:
+        monkeypatch.setenv(name, "outside")
+    monkeypatch.setenv("PATH", "outside")
+    archive = tmp_path / "runtime.a"
+    env, log = _service_environment(tmp_path, archive)
+    assert not set(variables).intersection(env)
+    assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
+    assert env["VIRTUAL_ENV"] == str(tmp_path / "venv")
+    assert env["PATH"] == str(tmp_path / "host-command-guard")
+    assert Path(env["PCC_HOST_PYTHON"]).parent == Path(env["PATH"])
+    assert Path(env["PCC_HOST_PCC"]).parent == Path(env["PATH"])
+    assert env["PCC_FORBIDDEN_HOST_LOG"] == str(log)
+
+
 def test_level_two_pins_numpy_torch_simplejson_build_and_archive_workloads():
     payload = load_workload_catalog()
     level_two = {

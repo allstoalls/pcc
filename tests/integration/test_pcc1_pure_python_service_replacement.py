@@ -26,6 +26,8 @@ import time
 
 import pytest
 
+from scripts.verify_nolibpython import check_native_linkage
+from tests.integration.test_pcc1_hostless_distribution import _guarded_hostless_env
 from tests.python.pcc1_gate import find_current_pcc1
 
 
@@ -390,21 +392,20 @@ def _install_report(process: subprocess.CompletedProcess[str]) -> dict[str, obje
     return json.loads(process.stdout[start:])
 
 
-def _assert_no_libpython(path: Path) -> None:
-    if sys.platform == "darwin":
-        command = ["otool", "-L", str(path)]
-    else:
-        command = ["readelf", "-d", str(path)]
-    result = subprocess.run(
-        command,
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=30,
+def _service_environment(tmp_path: Path, pcc_runtime_archive: Path):
+    pcc_env, forbidden = _guarded_hostless_env(tmp_path, tmp_path / "venv")
+    pcc_env["PATH"] = str(tmp_path / "host-command-guard")
+    pcc_env.update(
+        {
+            "PCC_RUNTIME_ARCHIVE": str(pcc_runtime_archive),
+            "PCC_RUNTIME_CC": "pcc",
+            "PCC_RUNTIME_HIGH": "py",
+            "PCC_PACKAGE_CACHE": str(tmp_path / "package-cache"),
+            "PCC_PY_RUN_CACHE_DIR": str(tmp_path / "run-cache"),
+            "PCC_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS": "600",
+        }
     )
-    lowered = result.stdout.lower()
-    assert "libpython" not in lowered
-    assert "python3" not in lowered
+    return pcc_env, forbidden
 
 
 def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
@@ -425,37 +426,17 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
     )
     assert oracle_version.stdout.strip() == "3.15.3"
 
-    pcc_env = os.environ.copy()
-    for name in ("LC_ALL", "PYTHONPATH", "PCC_PACKAGE_SITE", "PCC_DATA_HOME", "PCC_ENVIRONMENT", "PCC_PPROXY_SOURCE"):
-        pcc_env.pop(name, None)
-    pcc_env.update(
-        {
-            "VIRTUAL_ENV": str(tmp_path / "venv"),
-            "PCC_HOST_PYTHON": "/usr/bin/false",
-            "PCC_HOST_PCC": "/usr/bin/false",
-            "PCC_COMPAT_PYTHON": "/usr/bin/false",
-            "PCC_RUNTIME_ARCHIVE": str(pcc_runtime_archive),
-            "PCC_RUNTIME_CC": "pcc",
-            "PCC_RUNTIME_HIGH": "py",
-            "PCC_PACKAGE_CACHE": str(tmp_path / "package-cache"),
-            "PCC_PY_RUN_CACHE_DIR": str(tmp_path / "run-cache"),
-            "PCC_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS": "600",
-        }
-    )
-    deny_bin = tmp_path / "deny-host-python"
-    deny_bin.mkdir()
-    for name in ("python", "python3"):
-        denied = deny_bin / name
-        denied.write_text("#!/bin/sh\nexit 97\n", encoding="utf-8")
-        denied.chmod(0o755)
-    pcc_env["PATH"] = str(deny_bin) + os.pathsep + pcc_env.get("PATH", "")
+    check_native_linkage(pcc1)
+    pcc_env, forbidden = _service_environment(tmp_path, pcc_runtime_archive)
     install = subprocess.run(
         [str(pcc1), "-m", "pip", "install", "--build=owned", str(source)],
+        cwd=tmp_path,
         env=pcc_env,
         text=True,
         capture_output=True,
         timeout=300,
     )
+    assert not forbidden.exists(), forbidden.read_text(encoding="utf-8")
     assert install.returncode == 0, install.stdout + install.stderr
     report = _install_report(install)
     assert report["ok"] is True
@@ -484,27 +465,24 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
             origin_port=origin.port,
             startup_timeout=30.0,
         )
-        for backend in ("0",):
-            run_env = dict(pcc_env)
-            run_env["PCC_GC_BACKEND"] = backend
-            actual = _exercise_service(
-                [str(pcc1), "-m", "pproxy"],
-                cwd=tmp_path,
-                env=run_env,
-                origin_port=origin.port,
-                startup_timeout=600.0,
-            )
-            assert actual["before_reload"] == expected["before_reload"]
-            assert actual["after_reload"] == expected["after_reload"]
-            assert actual["socks_before_reload"] == expected["socks_before_reload"]
-            assert actual["socks_after_reload"] == expected["socks_after_reload"]
-            assert actual["status"] == expected["status"] == {"status": "ok"}
-            assert actual["reload"] == expected["reload"] == {"result": "ok"}
-            child_executables = [
-                Path(shlex.split(command)[0]).name.lower()
-                for command in actual["descendants"]
-            ]
-            assert not any(name.startswith("python") for name in child_executables)
+        actual = _exercise_service(
+            [str(pcc1), "-m", "pproxy"],
+            cwd=tmp_path,
+            env=pcc_env,
+            origin_port=origin.port,
+            startup_timeout=600.0,
+        )
+        assert actual["before_reload"] == expected["before_reload"]
+        assert actual["after_reload"] == expected["after_reload"]
+        assert actual["socks_before_reload"] == expected["socks_before_reload"]
+        assert actual["socks_after_reload"] == expected["socks_after_reload"]
+        assert actual["status"] == expected["status"] == {"status": "ok"}
+        assert actual["reload"] == expected["reload"] == {"result": "ok"}
+        child_executables = [
+            Path(shlex.split(command)[0]).name.lower()
+            for command in actual["descendants"]
+        ]
+        assert not any(name.startswith("python") for name in child_executables)
     finally:
         origin.close()
 
@@ -514,4 +492,5 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
         if path.is_file() and os.access(path, os.X_OK)
     ]
     assert len(artifacts) == 1, artifacts
-    _assert_no_libpython(artifacts[0])
+    assert not forbidden.exists(), forbidden.read_text(encoding="utf-8")
+    check_native_linkage(artifacts[0])
