@@ -91,11 +91,10 @@ def test_hash_rehash_copies_owners_before_publishing_and_unlocks_before_free():
         assert "py_obj_eq" not in _body(filename,"_rehash_find_empty_slot")
 
 
-def test_list_extend_publishes_only_initialized_owners_then_finishes_unlocked():
+def test_list_extend_publishes_only_initialized_owners():
     body = _body("py_list.py","_list_extend_locked")
-    _order(body,"_list_lock_pair(", "pcc_gc_store_ptr_plan_commit_locked(",
-           "store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + committed)", "_list_unlock_pair(",
-           "pcc_gc_store_ptr_plan_finish(")
+    _order(body, "_grow_if_needed(", "_list_lock_pair(", "pcc_gc_share_run(",
+           "store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)", "_list_unlock_pair(")
 
 
 def test_list_growth_validates_old_storage_and_releases_it_after_publication():

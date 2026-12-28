@@ -7,7 +7,7 @@ slicing into user-runtime executables.
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYTUPLEOBJECT_ITEMS_OFFSET, PY_TYPE_TUPLE
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -31,8 +31,10 @@ py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
-py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+py_incref = extern("py_incref", (c_ptr,), c_void)
+pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
+pcc_slice_count = extern("pcc_slice_count", (c_int64, c_int64, c_int64), c_int64)
+pcc_tuple_track_if_needed = extern("pcc_tuple_track_if_needed", (c_ptr, c_int64), c_void)
 _pcc_debug_bad_incref = extern("pcc_debug_bad_incref", (c_ptr, c_int32), c_void)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 
@@ -79,21 +81,6 @@ def _is_none_or_null(o) -> int:
     if ptr_eq(o, global_load_ptr("py_None")):
         return 1
     return 0
-
-
-def _slice_count(lo_v: int, hi_v: int, step_v: int) -> int:
-    count: int = 0
-    if step_v > 0:
-        i: int = lo_v
-        while i < hi_v:
-            count = count + 1
-            i = i + step_v
-    else:
-        i: int = lo_v
-        while i > hi_v:
-            count = count + 1
-            i = i + step_v
-    return count
 
 
 @c_abi_export("py_tuple_slice")
@@ -173,25 +160,23 @@ def py_tuple_slice(tuple_ptr, lo, hi, step):
         if hi_v >= length:
             hi_v = length - 1
 
-    out = py_tuple_new(_slice_count(lo_v, hi_v, step_v))
+    count: int = pcc_slice_count(lo_v, hi_v, step_v)
+    if step_v == 1 and count == length:
+        # The whole of a tuple is the tuple, as in CPython.
+        py_incref(tuple_ptr)
+        return tuple_ptr
+    out = py_tuple_new(count)
     if ptr_is_null(out):
         return null()
-    j: int = 0
-    if step_v > 0:
-        i: int = lo_v
-        while i < hi_v:
-            v = pcc_gc_load_ptr(tuple_ptr, ptr_add(tuple_ptr, 24 + i * 8))
-            py_tuple_set_item(out, j, v)
-            j = j + 1
-            i = i + step_v
+    # The items of a tuple do not change, so no lock keeps them.
+    source = ptr_add(tuple_ptr, PYTUPLEOBJECT_ITEMS_OFFSET + lo_v * C_POINTER_SIZE)
+    items = ptr_add(out, PYTUPLEOBJECT_ITEMS_OFFSET)
+    if step_v == 1:
+        pcc_gc_share_run(source, count, 1, items)
     else:
-        i: int = lo_v
-        while i > hi_v:
-            if i < 0 or i >= length:
-                hi_v = i
-            else:
-                v = pcc_gc_load_ptr(tuple_ptr, ptr_add(tuple_ptr, 24 + i * 8))
-                py_tuple_set_item(out, j, v)
-                j = j + 1
-                i = i + step_v
+        index: int = 0
+        while index < count:
+            pcc_gc_share_run(ptr_add(source, index * step_v * C_POINTER_SIZE), 1, 1, ptr_add(items, index * C_POINTER_SIZE))
+            index = index + 1
+    pcc_tuple_track_if_needed(out, count)
     return out

@@ -15,6 +15,7 @@ __pcc_runtime_port__ = True
 from pcc import i64
 from pcc.extern import extern, c_abi_export, c_double, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -2421,6 +2422,55 @@ def pcc_gc_retain_alone(value) -> int:
         return 0
     store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + 1)
     return 1
+
+
+def _count_more_alone(value, more: int) -> int:
+    """Count ``more`` references to ``value``, an object, as so many calls of
+    pcc_gc_retain_alone do; 0 when py_incref has to look at it, and then
+    nothing is counted. The caller has asked pcc_gc_counts_alone."""
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if not (
+        (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+        or tag == PY_TYPE_CPY_HANDLE
+        or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
+    ):
+        return 0
+    if (load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        return 1
+    count: int = load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET)
+    if count < 0:
+        return 0
+    store_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET, count + more)
+    return 1
+
+
+@c_abi_export("pcc_gc_share_run")
+def pcc_gc_share_run(items, count: int, times: int, out) -> None:
+    """Fill ``out`` with the ``count`` items at ``items``, ``times`` times one
+    after the other, each place with an owner of its own.
+
+    This is py_incref and a store for each place. The caller keeps the items
+    meanwhile, by the lock of their container or because no other thread can
+    change it, and ``out`` is room that owns nothing and that nobody reads
+    yet. Nothing here runs code of the program. pcc/proof/shared_run.py.
+    """
+    alone: int = pcc_gc_counts_alone()
+    index: int = 0
+    while index < count:
+        value = load_ptr(items, index * C_POINTER_SIZE)
+        if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
+            if alone == 0 or _count_more_alone(value, times) == 0:
+                owned: int = 0
+                while owned < times:
+                    py_incref(value)
+                    owned = owned + 1
+        place: int = index
+        filled: int = 0
+        while filled < times:
+            store_ptr(out, place * C_POINTER_SIZE, value)
+            place = place + count
+            filled = filled + 1
+        index = index + 1
 
 
 @c_abi_export("pcc_gc_hold_alone")

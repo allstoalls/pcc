@@ -24,17 +24,10 @@ SOURCE = ROOT / 'pcc/runtime/py/py_binary_repeat_runtime.py'
 
 class RepeatMemory(PercentMemory):
     def __init__(self, *, relocate=True, failure=None, copy_failure=None,
-                 lease_failure=None, method=None, index=None, mutation=None,
-                 snapshot_failure=1, allocation_failure=None):
+                 lease_failure=None, method=None, index=None, mutation=None):
         self.method = method
         self.index_callback = index
         self.mutation = mutation
-        self.locked = False
-        self.snapshot_attempts = 0
-        self.snapshot_failure = snapshot_failure
-        self.allocation_failure = allocation_failure
-        self.allocations = 0
-        self.plans = {}
         self.frame_stack = []
         self.barriers = []
         super().__init__(SOURCE, relocate=relocate, failure=failure,
@@ -58,10 +51,6 @@ class RepeatMemory(PercentMemory):
                     self.park()
                     return _function(*args)
                 self.env[node.name] = entry
-
-    def park(self):
-        if not self.locked:
-            super().park()
 
     def load(self, base, offset=0):
         if isinstance(base, Field):
@@ -182,20 +171,30 @@ class RepeatMemory(PercentMemory):
             assert obj['children'][index] is None
             self.object(child)['refs'] += 1
             obj['children'][index] = child.identity
-            if self.failure == 'snapshot-store' and obj['role'] == 'snapshot' and index == 1:
-                self.pending = 'snapshot-store-error'
 
-        def list_new(count):
+        def repeat(value, count):
+            """py_list_repeat and py_tuple_repeat: one transaction on the
+            source, whose own tests are test_whole_lists_match_cpython and
+            tests/proof/test_shared_run.py."""
             self.park()
-            return self.new(ABI['PY_TYPE_LIST'], None, 'result', pending=True)
-
-        def list_append(value, child):
-            self.park()
-            obj = self.object(value)
-            self.object(child)['refs'] += 1
-            obj['children'].append(child.identity)
-            if self.failure == 'append':
-                self.pending = 'append-error'
+            source = self.object(value)
+            if source['tag'] == ABI['PY_TYPE_TUPLE'] and (count == 1 or not source['children']):
+                source['refs'] += 1
+                return value
+            result = self.new(source['tag'], None, 'result', pending=True)
+            if result is None:
+                return None
+            for identity in source['children'] * count:
+                self.objects[identity]['refs'] += 1
+                self.object(result)['children'].append(identity)
+            if self.mutation == 'replace':
+                caller_error = self.pending
+                children, source['children'] = source['children'], []
+                for identity in children:
+                    self.decref(self.current(identity))
+                # This writer owns another thread's exception state.
+                self.pending = caller_error
+            return result
 
         def bytes_new(pointer, count, tag):
             self.park()
@@ -253,61 +252,6 @@ class RepeatMemory(PercentMemory):
             self.store(output, 0, result)
             return 0
 
-        def snapshot(source, output, length, plans):
-            self.park()
-            self.snapshot_attempts += 1
-            before = self.object(self.load(source))
-            assert self.frames.get(output) == (length if length else -1)
-            borrowed = output + length * 8
-            assert self.frames.get(borrowed) == -1
-            if self.mutation == 'retry' and self.snapshot_attempts == 1:
-                child = self.make(99, 'item')
-                before['children'].append(child.identity)
-            if len(before['children']) != length:
-                return -2
-            self.locked = True
-            status = 0
-            for index, identity in enumerate(before['children']):
-                if self.failure == 'snapshot-copy' and index == self.snapshot_failure:
-                    status = -1
-                    break
-                self.objects[identity]['refs'] += 1
-                self.store(borrowed, 0, self.current(identity))
-                self.store(output, index * 8, self.load(borrowed))
-                self.store(borrowed, 0, None)
-                self.plans[plans + index * 128] = identity
-            assert self.load(borrowed) is None
-            self.locked = False
-            if self.mutation == 'replace':
-                caller_error = self.pending
-                children = before['children']
-                before['children'] = []
-                for identity in children:
-                    self.decref(self.current(identity))
-                # This writer owns another thread's exception state. Its
-                # finalizers cannot replace the snapshot caller's TLS.
-                self.pending = caller_error
-                self.events.append('source-replaced')
-            return status
-
-        def finish(plan):
-            self.park()
-            identity = self.plans.get(plan)
-            if identity is not None:
-                # The copied child is owned by its registered snapshot root.
-                assert self.objects[identity]['refs'] > 0
-
-        def memory_free(value):
-            self.park()
-            self.events.append('free')
-
-        def memory_alloc(size):
-            self.park()
-            self.allocations += 1
-            if self.allocations == self.allocation_failure:
-                return None
-            return self.alloc(size)
-
         def mutable_copy(value):
             self.park()
             return self.new(ABI['PY_TYPE_BYTEARRAY'], bytearray(self.object(value)['data']), 'mutable-result', pending=True)
@@ -328,7 +272,7 @@ class RepeatMemory(PercentMemory):
 
         def enter(frame_map, base):
             self.park()
-            count = 8 if frame_map == 8 else self.load(frame_map)
+            count = self.env['_MUL_SLOT_COUNT'] if frame_map == 8 else self.load(frame_map)
             assert isinstance(count, int)
             self.frames[base] = count
             self.frame_stack.append(base)
@@ -350,7 +294,7 @@ class RepeatMemory(PercentMemory):
             pcc_gc_store_root=self.drop,
             pcc_gc_note_slot_write_barrier=barrier,
             py_tuple_new=tuple_new, py_tuple_set_item=tuple_set,
-            py_list_new=list_new, py_list_append=list_append,
+            py_list_repeat=repeat, py_tuple_repeat=repeat,
             py_str_new=lambda pointer, count: bytes_new(pointer, count, ABI['PY_TYPE_STR']),
             py_bytes_new=lambda pointer, count: bytes_new(pointer, count, ABI['PY_TYPE_BYTES']),
             py_bytes_from_obj=self.bytes_copy,
@@ -359,12 +303,8 @@ class RepeatMemory(PercentMemory):
             py_obj_has_index=has_index, py_raise_type_named_error=type_named_error,
             py_obj_mul=generic, py_obj_special_call_slots=special,
             pcc_capi_is_cext_type_tag=lambda tag: 0,
-            pcc_list_snapshot_commit_slots=snapshot,
-            pcc_gc_backend=lambda: 4,
-            pcc_gc_store_root_plan_finish=finish,
             pcc_gc_frame_enter=enter, pcc_gc_frame_leave=leave,
             pcc_gc_publish_initialized=lambda value: self.park(),
-            malloc=memory_alloc, free=memory_free,
             py_exc_new=error, py_raise_owned=raise_owned,
             pcc_platform_abort=lambda: pytest.fail('unexpected abort'),
         )
@@ -429,13 +369,11 @@ def test_numeric_route_keeps_full_values(left, right):
     model.close()
 
 
-@pytest.mark.parametrize('mutation', ('replace', 'retry'))
-def test_list_snapshot_has_one_consistent_version(mutation):
-    model = RepeatMemory(mutation=mutation)
+def test_a_repeated_list_keeps_its_items_when_the_source_loses_them():
+    model = RepeatMemory(mutation='replace')
     status, result = model.run([1, 2], 3)
-    expected = [1, 2, 99] if mutation == 'retry' else [1, 2]
-    assert status == 0 and model.value(result) == expected * 3
-    assert model.snapshot_attempts == (2 if mutation == 'retry' else 1)
+    assert status == 0 and model.value(result) == [1, 2] * 3
+    assert model.value(model.load(model.caller)) == []
     model.close()
 
 
@@ -467,10 +405,10 @@ def test_count_rejection_keeps_input_owners(count):
     model.close()
 
 
-@pytest.mark.parametrize('failure', ('snapshot-copy', 'snapshot-store', 'append', 'result'))
-def test_partial_failure_cleanup_preserves_original_error(failure):
-    model = RepeatMemory(failure=failure)
-    status, _ = model.run([1, 2], 3)
+@pytest.mark.parametrize('value', ([1, 2], (1, 2), 'ab', b'ab'))
+def test_failed_result_preserves_original_error(value):
+    model = RepeatMemory(failure='result')
+    status, _ = model.run(value, 3)
     assert status == -1 and model.pending != 'disposal-error'
     model.close()
 
@@ -491,8 +429,8 @@ def test_aliasing_operands_have_independent_owners():
 
 
 def test_fresh_results_run_no_root_barrier():
-    # The one collector keeps no store barrier: the snapshot and output
-    # allocations are rooted by their slots alone (item 2 (d) step 2).
+    # The one collector keeps no store barrier: the output allocation is
+    # rooted by its slot alone (item 2 (d) step 2).
     model = RepeatMemory()
     status, result = model.run([1, 2], 3)
     assert status == 0 and model.value(result) == [1, 2, 1, 2, 1, 2]
@@ -504,29 +442,8 @@ def test_owned_map_matches_semantic_slot_layout():
     module = ast.parse(SOURCE.read_text())
     count = next(node.value.value for node in module.body if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_MUL_SLOT_COUNT' for t in node.targets))
     calls = [node for node in module.body if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == 'define_global_i32']
-    assert count == 8 and len(calls) == 1
+    assert count == 7 and len(calls) == 1
     assert calls[0].value.args[1].id == '_MUL_SLOT_COUNT'
-
-
-@pytest.mark.parametrize('position', (0, 1, 2))
-@pytest.mark.parametrize('mutate', (None, 'replace'))
-def test_snapshot_failure_at_each_position_finishes_all_plans(position, mutate):
-    model = RepeatMemory(failure='snapshot-copy', snapshot_failure=position, mutation=mutate)
-    status, _ = model.run([1, 2, 3], 2)
-    assert status == -1 and model.pending != 'disposal-error'
-    assert model.snapshot_attempts == 1
-    assert len(model.plans) == position
-    model.close()
-
-
-# Two raw allocations remain (plans, children); the token array went with
-# the leases (item 2 (d) U8).
-@pytest.mark.parametrize('allocation', (1, 2))
-def test_snapshot_raw_allocation_failure_cleans_unregistered_scratch(allocation):
-    model = RepeatMemory(allocation_failure=allocation)
-    status, _ = model.run([1, 2], 2)
-    assert status == -1 and model.pending[0] == 19
-    model.close()
 
 
 @pytest.mark.parametrize('source_index', (0, 1))

@@ -681,6 +681,7 @@ def _runtime_signatures_part_16():
     # ---- Tuple -----------------------------------------------------
     "py_tuple_new": (_PYOBJ, [_I64], False),
     "py_tuple_from_list": (_PYOBJ, [_PYOBJ], False),
+    "py_tuple_from_object": (_PYOBJ, [_PYOBJ], False),
     "py_tuple_from_splat": (_PYOBJ, [_PYOBJ], False),
     "py_tuple_loop_source": (_PYOBJ, [_PYOBJ], False),
     "py_tuple_set_item": (_VOID, [_PYOBJ, _I64, _PYOBJ], False),

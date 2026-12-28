@@ -57,6 +57,7 @@ EXTERN_DEFAULTS = {
     # A modeled process has other threads, so each short way of a process with
     # one thread says no and the ordinary way goes on.
     "pcc_gc_counts_alone": lambda: 0,
+    "pcc_publish_counts_alone": lambda: None,
     "pcc_gc_retain_alone": lambda value: 0,
     "pcc_gc_hold_alone": lambda value: 0,
     "pcc_gc_store_alone": lambda slot, value: 0,

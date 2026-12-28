@@ -18,7 +18,6 @@ from pcc.frontends.python.py_ast import (
     TupleType,
 )
 from pcc.frontends.python.builtin_function_values import walrus_target_names
-from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_TUPLE
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, builtin_name_is_rebound
 
@@ -35,9 +34,10 @@ class ListBuiltinLoweringMixin:
         """Build a sequence in a caller-owned output before any cleanup.
 
         Every runtime operand is independently owned. A list always copies;
-        tuple's exact-tuple edge keeps identity with a second owned reference.
-        General iteration and partially-filled list cleanup belong to extend;
-        the tuple conversion consumes neither its list nor its elements.
+        general iteration and the cleanup of a partly filled list belong to
+        extend. py_tuple_from_object returns an exact tuple itself, with a
+        second owned reference. The tuple conversion consumes neither its list
+        nor its elements.
         """
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
@@ -64,7 +64,7 @@ class ListBuiltinLoweringMixin:
                 # transaction; it reports a match before the general operand
                 # path tries to resolve map/filter as ordinary callables.
                 sequence = output
-                if tuple_result:
+                if tuple_result and isinstance(arg, Call):
                     sequence = self._new_slot_call_root(label + ".items")
                     roots.append(sequence)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -83,38 +83,18 @@ class ListBuiltinLoweringMixin:
                     roots.append(source)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
-                    done = None
-                    if tuple_result:
-                        tag = self._slot_call_runtime_call(
-                            "py_obj_type_tag", (source,), span=expr.span,
-                        )
-                        exact_tuple = self.builder.icmp_signed(
-                            "==", tag, ir.Constant(_I64, PY_TYPE_TUPLE),
-                        )
-                        alias = self.current_function.append_basic_block(self._fresh(label + ".alias"))
-                        copy = self.current_function.append_basic_block(self._fresh(label + ".copy"))
-                        done = self.current_function.append_basic_block(self._fresh(label + ".ready"))
-                        self.builder.cbranch(exact_tuple, alias, copy)
-                        self.builder.position_at_end(alias)
-                        self._slot_call_copy_source(output, source, span=expr.span)
-                        self._slot_call_note_published(output)
-                        self.builder.branch(done)
-                        self.builder.position_at_end(copy)
-                    self._slot_call_runtime_call(
-                        "py_list_new", (), result_slot=sequence,
-                        suffix_args=(ir.Constant(_I64, 0),), span=expr.span,
-                    )
-                    self._slot_call_runtime_call(
-                        "py_list_extend_items" if tuple_result else "py_list_extend",
-                        (sequence, source), span=expr.span,
-                    )
                     if tuple_result:
                         self._slot_call_runtime_call(
-                            "py_tuple_from_list", (sequence,), result_slot=output,
-                            span=expr.span,
+                            "py_tuple_from_object", (source,), result_slot=output, span=expr.span,
                         )
-                        self.builder.branch(done)
-                        self.builder.position_at_end(done)
+                    else:
+                        self._slot_call_runtime_call(
+                            "py_list_new", (), result_slot=sequence,
+                            suffix_args=(ir.Constant(_I64, 0),), span=expr.span,
+                        )
+                        self._slot_call_runtime_call(
+                            "py_list_extend", (sequence, source), span=expr.span,
+                        )
                 self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
             if sink is None:
                 return self._take_slot_call_root(output)

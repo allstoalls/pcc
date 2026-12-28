@@ -1,4 +1,4 @@
-"""List-to-tuple conversion keeps current addresses across moving-GC gates."""
+"""List-to-tuple conversion owns what it copies, across collection points."""
 from __future__ import annotations
 
 import os
@@ -43,19 +43,16 @@ class _TupleMemory(ConfiguredConsumer, _GetterMemory):
             "py_exc_new": self.new_exception,
         })
         self.load("pcc/runtime/py/py_tuple.py")
-        self.namespace.update({"py_tuple_new": self.new_tuple,
-                               "py_tuple_set_item": self.set_item})
-        original_get = self.namespace["py_list_get"]
-
-        def get(lst, index):
-            assert lst.alive, "stale input at py_list_get"
-            if self.fail == "get" and index == 1:
-                self.operation_error = self.error = self.make(abi.PY_TYPE_EXC)
-                return None
-            return original_get(lst, index)
-
-        self.namespace["py_list_get"] = get
+        self.namespace.update({"py_tuple_new": self.new_tuple, "pcc_gc_share_run": self.share_run,
+                               "py_gc_track": lambda value: None})
         self.configure_consumer()
+
+    def share_run(self, items, count, times, out):
+        """py_incref and a store for each place; pcc/proof/shared_run.py."""
+        for place in range(count * times):
+            item = self.read(items, place % count * 8)
+            self.incref(item)
+            self.write(out, place * 8, item)
 
     def zero(self, slot, _byte, size):
         for offset in range(0, size, 8):
@@ -87,7 +84,7 @@ class _TupleMemory(ConfiguredConsumer, _GetterMemory):
     def new_tuple(self, size):
         self.gc("allocation")
         if self.fail == "allocation":
-            # The real py_tuple_new returns NULL with no pending exception.
+            self.raise_owned(self.new_exception(19, "tuple: out of memory"))
             return None
         self.out = self.make(abi.PY_TYPE_TUPLE)
         self.out.fields[abi.PYTUPLEOBJECT_LEN_OFFSET] = size
@@ -96,18 +93,6 @@ class _TupleMemory(ConfiguredConsumer, _GetterMemory):
     def new_exception(self, _tag, _message):
         self.operation_error = self.make(abi.PY_TYPE_EXC)
         return self.operation_error
-
-    def set_item(self, out, index, item):
-        self.gc("store")
-        assert out.alive, "stale output at py_tuple_set_item"
-        if isinstance(item, _Object):
-            assert item.alive, "stale item at py_tuple_set_item"
-        if self.fail == "set" and index == 1:
-            self.operation_error = self.error = self.make(abi.PY_TYPE_EXC)
-            return
-        self.incref(item)
-        self.write(out, abi.PYTUPLEOBJECT_ITEMS_OFFSET + index * 8, item)
-        self.gc("publish")
 
     def decref(self, value):
         assert self.depth == 0, "finalizers must run outside the graph lease"
@@ -176,60 +161,34 @@ def test_tuple_conversion_accepts_tagged_elements_and_null_input(backend):
 
 
 @pytest.mark.parametrize("backend", (0,))
-@pytest.mark.parametrize("fail", ("allocation", "get", "set"))
-@pytest.mark.parametrize("phase", ("unregister", "graph_unlock", "decref"))
-def test_tuple_conversion_releases_partial_output_and_preserves_error(backend, fail, phase):
-    memory = _TupleMemory(backend=backend, phase=phase, fail=fail)
+def test_failed_tuple_conversion_keeps_the_items_and_the_error(backend):
+    memory = _TupleMemory(backend=backend, fail="allocation")
     assert memory.convert() is None
     assert memory.error is not None and memory.error.alive
     assert memory.error.tag == abi.PY_TYPE_EXC and memory.error.references == 1
     assert memory.error is memory.operation_error
     assert memory.item.references == 2
-    if memory.out is not None:
-        assert not memory.resolve(memory.out).alive
     memory.assert_balanced()
 
 
 @pytest.mark.parametrize("backend", (0,))
-@pytest.mark.parametrize("prior_pin", (False, True))
-@pytest.mark.parametrize("resurrect", (False, True))
-def test_tuple_conversion_release_transfers_owner_before_finalizer(backend, prior_pin, resurrect):
-    memory = _TupleMemory(backend=backend, prior_pin=prior_pin, count=1)
-    slot = _Slots(8)
-    slot.fields[0] = memory.item
-    handle = memory.register(slot)
-    events = []
+def test_tuple_conversion_starts_again_when_the_list_has_changed(backend):
+    memory = _TupleMemory(backend=backend, count=3)
+    made = []
+    original_new = memory.namespace["py_tuple_new"]
 
-    def finalize(value):
-        assert value is memory.item and value.alive
-        assert memory.depth == memory.pins == 0
-        assert slot.fields[0] is None
-        assert bool(value.flags & abi.PY_FLAG_GC_PINNED) == prior_pin
-        value.references -= 1
-        assert value.references == 0
-        events.append("finalizer")
-        if resurrect:
-            value.references += 1
-        else:
-            events.append("weakref")
-            value.alive = False
+    def shorter_meanwhile(size):
+        result = original_new(size)
+        made.append(result)
+        if len(made) == 1:
+            memory.lst.fields[abi.PYLISTOBJECT_LENGTH_OFFSET] = 2
+        return result
 
-    memory.namespace["py_decref"] = finalize
-    memory.namespace["_tuple_conversion_release_slot"](slot)
-    memory.unregister(handle)
-    assert events == (["finalizer"] if resurrect else ["finalizer", "weakref"])
-    assert memory.item.references == int(resurrect)
-    memory.assert_balanced()
-
-
-@pytest.mark.parametrize("backend", (0,))
-def test_tuple_conversion_error_survives_reentrant_cleanup(backend):
-    memory = _TupleMemory(backend=backend, phase="decref", fail="get")
-    memory.cleanup_error = True
-    assert memory.convert() is None
-    assert memory.error is memory.operation_error
-    assert memory.error.alive and memory.error.references == 1
-    assert memory.item.references == 2
+    memory.namespace["py_tuple_new"] = shorter_meanwhile
+    result = memory.convert()
+    assert [value.alive for value in made] == [False, True] and result is made[1]
+    assert memory.read(result, abi.PYTUPLEOBJECT_LEN_OFFSET) == 2
+    assert memory.item.references == 3 + 2
     memory.assert_balanced()
 
 

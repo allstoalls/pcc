@@ -2,7 +2,8 @@
 
 The public entry consumes owning slot addresses, not borrowed raw operands.
 Legacy numeric/user dispatch keeps its existing semantics. Builtin sequences
-use a checked index and a rooted snapshot before allocating their output.
+use a checked index; a list or tuple is repeated in one transaction, bytes and
+text from a rooted snapshot.
 """
 
 __pcc_runtime_port__ = True
@@ -18,14 +19,10 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
-    PYLISTOBJECT_LENGTH_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_CP_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
-    PYTUPLEOBJECT_ITEMS_OFFSET,
-    PYTUPLEOBJECT_LEN_OFFSET,
-    PYTUPLEOBJECT_SIZE,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -38,7 +35,6 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.unsafe import (
     cstr,
     define_global_i32,
-    free,
     global_addr,
     global_load_ptr,
     is_tagged_int,
@@ -46,7 +42,6 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_ptr,
-    malloc,
     memset,
     null,
     ptr_add,
@@ -54,7 +49,6 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
     store_i8,
-    store_i32,
     store_i64,
     store_ptr,
 )
@@ -65,13 +59,6 @@ pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 pcc_gc_root_move = extern("pcc_gc_root_move", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
-pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_gc_store_root_plan_finish = extern("pcc_gc_store_root_plan_finish", (c_ptr,), c_void)
-pcc_list_snapshot_commit_slots = extern(
-    "pcc_list_snapshot_commit_slots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64
-)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -85,10 +72,10 @@ py_obj_special_call_slots = extern(
 )
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
+py_tuple_repeat = extern("py_tuple_repeat", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
-py_list_new = extern("py_list_new", (c_int64,), c_ptr)
-py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
@@ -99,12 +86,10 @@ _MUL_LEFT = 0
 _MUL_RIGHT = 1
 _MUL_SNAPSHOT = 2
 _MUL_ARGS = 3
-_MUL_ITEM = 4
-_MUL_RESULT = 5
-_MUL_TEMP = 6
-_MUL_ERROR = 7
-_MUL_SLOT_COUNT = 8
-_MUL_ROOT_COPY_PLAN_BYTES = 128
+_MUL_RESULT = 4
+_MUL_TEMP = 5
+_MUL_ERROR = 6
+_MUL_SLOT_COUNT = 7
 _MUL_MAX_INDEX = 9223372036854775807
 
 define_global_i32("pcc_binary_mul_owned_map", _MUL_SLOT_COUNT)
@@ -147,120 +132,14 @@ def _mul_drop(slots: c_ptr, index: int) -> None:
     py_tls_exc_swap_slot(error)
 
 
-def _mul_snapshot_list(slots: c_ptr, source_index: int) -> int:
-    """Copy one list version into registered roots before heap publication.
-
-    Scratch storage and its owning/borrowed frames exist before locking.
-    Each split copy retains into an empty root; no lease is taken.
-    Heap tuple stores and every plan finish occur after outermost unlock.
-    """
-    source = ptr_add(slots, source_index * C_POINTER_SIZE)
-    snapshot = ptr_add(slots, _MUL_SNAPSHOT * C_POINTER_SIZE)
-    error = ptr_add(slots, _MUL_ERROR * C_POINTER_SIZE)
-    frame_map = stack_alloc(8)
-    borrowed_map = ptr_add(frame_map, 4)
-    store_i32(borrowed_map, 0, -1)
-    while True:
-        length: int = load_i64(load_ptr(source, 0), PYLISTOBJECT_LENGTH_OFFSET)
-        # Keep the tuple constructor's admitted length and a signed i32 map.
-        if length < 0 or length > 134217728:
-            return _mul_error(19, cstr("repeated list is too large"))
-        plans = null()
-        children = malloc((length + 1) * C_POINTER_SIZE)
-        if length > 0:
-            plans = malloc(length * _MUL_ROOT_COPY_PLAN_BYTES)
-            if ptr_is_null(plans) != 0 or ptr_is_null(children) != 0:
-                free(children)
-                free(plans)
-                return _mul_error(19, cstr("list snapshot allocation failed"))
-            memset(plans, 0, length * _MUL_ROOT_COPY_PLAN_BYTES)
-        elif ptr_is_null(children) != 0:
-            return _mul_error(19, cstr("list snapshot allocation failed"))
-        memset(children, 0, (length + 1) * C_POINTER_SIZE)
-        borrowed = ptr_add(children, length * C_POINTER_SIZE)
-        if length > 0:
-            store_i32(frame_map, 0, length)
-            pcc_gc_frame_enter(frame_map, children)
-        pcc_gc_frame_enter(borrowed_map, borrowed)
-        # Configuration is ready before any locked split-copy entry.
-        pcc_gc_backend()
-        status: int = pcc_list_snapshot_commit_slots(source, children, length, plans)
-        py_tls_exc_swap_slot(error)
-        index: int = 0
-        while index < length:
-            pcc_gc_store_root_plan_finish(ptr_add(plans, index * _MUL_ROOT_COPY_PLAN_BYTES))
-            index += 1
-        py_clear_exception()
-        py_tls_exc_swap_slot(error)
-        if status == 0:
-            store_ptr(snapshot, 0, py_tuple_new(length))
-            if _mul_adopt(slots, _MUL_SNAPSHOT) != 0:
-                status = -1
-            index = 0
-            while index < length and status == 0:
-                py_tuple_set_item(load_ptr(snapshot, 0), index, load_ptr(children, index * C_POINTER_SIZE))
-                if py_err_occurred() != 0:
-                    status = -1
-                index += 1
-        # Independent roots remain registered through tuple allocation/stores,
-        # every partial failure and all potentially reentrant retirement.
-        py_tls_exc_swap_slot(error)
-        index = length
-        while index > 0:
-            index -= 1
-            pcc_gc_store_root(ptr_add(children, index * C_POINTER_SIZE), null())
-        pcc_gc_frame_leave(borrowed)
-        if length > 0:
-            pcc_gc_frame_leave(children)
-        free(children)
-        free(plans)
-        py_clear_exception()
-        py_tls_exc_swap_slot(error)
-        if status == 0:
-            return 0
-        if status != -2:
-            return _mul_error(7, cstr("list snapshot ownership failed"))
-    return -1
-
-
 def _mul_sequence_items(slots: c_ptr, source_index: int, tag: int, count: int) -> int:
-    source = ptr_add(slots, source_index * C_POINTER_SIZE)
-    snapshot = ptr_add(slots, _MUL_SNAPSHOT * C_POINTER_SIZE)
-    result = ptr_add(slots, _MUL_RESULT * C_POINTER_SIZE)
-    item = ptr_add(slots, _MUL_ITEM * C_POINTER_SIZE)
-    length: int = 0
-    if count > 0:
-        if tag == PY_TYPE_LIST:
-            if _mul_snapshot_list(slots, source_index) != 0:
-                return -1
-        elif _mul_copy(slots, _MUL_SNAPSHOT, source) != 0:
-            return -1
-        length = load_i64(load_ptr(snapshot, 0), PYTUPLEOBJECT_LEN_OFFSET)
-    if length < 0 or (length > 0 and count > (_MUL_MAX_INDEX - PYTUPLEOBJECT_SIZE) // C_POINTER_SIZE // length):
-        return _mul_error(19, cstr("repeated sequence is too large"))
-    total: int = length * count if count > 0 else 0
-    if tag == PY_TYPE_TUPLE and (count == 1 or load_i64(load_ptr(source, 0), PYTUPLEOBJECT_LEN_OFFSET) == 0):
-        return _mul_copy(slots, _MUL_RESULT, source)
+    """The new list or tuple, copied in one transaction on the source."""
+    source = load_ptr(slots, source_index * C_POINTER_SIZE)
     if tag == PY_TYPE_LIST:
-        store_ptr(result, 0, py_list_new(total))
+        store_ptr(slots, _MUL_RESULT * C_POINTER_SIZE, py_list_repeat(source, count))
     else:
-        store_ptr(result, 0, py_tuple_new(total))
-    if _mul_adopt(slots, _MUL_RESULT) != 0:
-        return -1
-    position: int = 0
-    while position < total:
-        source_field = ptr_add(load_ptr(snapshot, 0), PYTUPLEOBJECT_ITEMS_OFFSET + (position % length) * C_POINTER_SIZE)
-        if _mul_copy(slots, _MUL_ITEM, source_field) != 0:
-            return -1
-        if tag == PY_TYPE_LIST:
-            py_list_append(load_ptr(result, 0), load_ptr(item, 0))
-        else:
-            py_tuple_set_item(load_ptr(result, 0), position, load_ptr(item, 0))
-        if py_err_occurred() != 0:
-            return -1
-        _mul_drop(slots, _MUL_ITEM)
-        position = position + 1
-    return 0
+        store_ptr(slots, _MUL_RESULT * C_POINTER_SIZE, py_tuple_repeat(source, count))
+    return _mul_adopt(slots, _MUL_RESULT)
 
 
 def _mul_sequence_bytes(slots: c_ptr, source_index: int, tag: int, count: int) -> int:

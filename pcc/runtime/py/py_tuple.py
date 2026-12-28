@@ -74,6 +74,7 @@ from pcc.unsafe import (
 
 
 py_incref         = extern("py_incref",        (c_ptr,),                             c_void)
+pcc_gc_share_run  = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr),     c_void)
 py_decref         = extern("py_decref",        (c_ptr,),                             c_void)
 py_list_len       = extern("py_list_len",      (c_ptr,),                             c_int64)
 py_list_get       = extern("py_list_get",      (c_ptr, c_int64),                     c_ptr)
@@ -99,9 +100,6 @@ pcc_gc_scheduler_root_register_handle = extern(
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
-pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
-pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
-pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_alloc      = extern("pcc_gc_alloc",      (c_int64, c_int32, c_int32),          c_ptr)
 _pcc_debug_bad_incref = extern("pcc_debug_bad_incref", (c_ptr, c_int32), c_void)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
@@ -109,6 +107,7 @@ getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_extend_items = extern("py_list_extend_items", (c_ptr, c_ptr), c_void)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
@@ -117,10 +116,6 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
-pcc_gc_retain_plan_prepare_locked = extern(
-    "pcc_gc_retain_plan_prepare_locked", (c_ptr, c_ptr), c_ptr
-)
-pcc_gc_retain_plan_finish = extern("pcc_gc_retain_plan_finish", (c_ptr,), c_void)
 
 
 
@@ -129,6 +124,9 @@ pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_void)
 py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
+
+
+_TUPLE_MOST_ITEMS = 134217728
 
 
 def _debug_bad_container(o, code: int) -> None:
@@ -173,7 +171,7 @@ def _tuple_is_sane(tuple_ptr, code: int) -> bool:
     if length < 0:
         _debug_bad_container(tuple_ptr, code)
         return False
-    if length > 134217728:
+    if length > _TUPLE_MOST_ITEMS:
         _debug_bad_container(tuple_ptr, code)
         return False
     return True
@@ -220,6 +218,20 @@ def pcc_tuple_item_can_participate_in_cycle(item) -> int:
     return _tuple_item_can_participate_in_cycle(item)
 
 
+@c_abi_export("pcc_tuple_track_if_needed")
+def _tuple_track_if_needed(out, count: int) -> None:
+    """Track a new tuple if one of its first ``count`` items can be in a cycle,
+    after the lock of their list: the look at a nested tuple takes others."""
+    index: int = 0
+    while index < count:
+        value = load_ptr(out, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+        if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
+            if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) > PY_TYPE_STR and _tuple_item_can_participate_in_cycle(value) != 0:
+                py_gc_track(out)
+                return
+        index = index + 1
+
+
 # Stable image storage for the canonical zero-length immutable tuple.
 # Header: refcount, packed little-endian type/flags, then signed length.
 # It is never uniquely referenced, even through the C API.
@@ -232,7 +244,7 @@ def py_tuple_new(n: int):
         n = 0
     if n == 0:
         return global_addr("pcc_empty_tuple_storage")
-    if n > 134217728:
+    if n > _TUPLE_MOST_ITEMS:
         _debug_bad_container(null(), -130)
         return null()
     bytes_total: int = PYTUPLEOBJECT_SIZE + n * 8          # OFFSET_ITEMS + n * SIZEOF_PTR
@@ -273,7 +285,7 @@ def py_tuple_from_owned_roots(sources, count: i64, output) -> i64:
     No lease is taken (the one collector). This construction-only ABI never
     mutates an existing/shared tuple.
     """
-    if ptr_is_null(output) != 0 or count <= 0 or count > 134217728:
+    if ptr_is_null(output) != 0 or count <= 0 or count > _TUPLE_MOST_ITEMS:
         py_runtime_error_if_unset(cstr("py_tuple_from_owned_roots"), cstr("invalid tuple construction roots"))
         return -1
     if ptr_is_null(load_ptr(output, 0)) == 0 or (count > 0 and ptr_is_null(sources) != 0):
@@ -328,77 +340,14 @@ def py_tuple_from_static_items(items, count: int):
     return t
 
 
-def _tuple_conversion_release_slot(slot) -> None:
-    # Clear the owner before decref can invoke finalizers or resurrection.
-    py_decref(pcc_gc_take_slot(slot))
-
-
-def _tuple_conversion_fill(slots) -> int:
-    out_slot = ptr_add(slots, 8)
-    item_slot = ptr_add(slots, 16)
-    n: int = py_list_len(pcc_gc_load_ptr(null(), slots))
-    if py_err_occurred() != 0:
-        return 0
-    store_ptr(out_slot, 0, py_tuple_new(n))
-    if ptr_is_null(load_ptr(out_slot, 0)):
-        if py_err_occurred() == 0:
-            py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
-        return 0
-    i: int = 0
-    while i < n:
-        # The slots were registered before any NEW result was produced. Raw
-        # stores transfer its owner without introducing another park gate.
-        store_ptr(item_slot, 0, py_list_get(pcc_gc_load_ptr(null(), slots), i))
-        if ptr_is_null(load_ptr(item_slot, 0)) or py_err_occurred() != 0:
-            return 0
-        # The setter consumes raw arguments through its store/tracking and
-        # publication calls; both slots keep their owners through it.
-        py_tuple_set_item(load_ptr(out_slot, 0), i, load_ptr(item_slot, 0))
-        if py_err_occurred() != 0:
-            return 0
-        py_decref(pcc_gc_take_slot(item_slot))
-        i = i + 1
-    return 1
-
-
 @c_abi_export("py_tuple_from_list")
 def py_tuple_from_list(lst):
-    # Borrow the input; own the output, current getter result, and saved error.
-    # Caller roots do not update this callee's raw addresses after a park.
+    """tuple(lst) for what is typed as a list: an instance of a subclass is iterated."""
     if ptr_is_null(lst):
         return null()
-    slots = stack_alloc(32)
-    handles = stack_alloc(32)
-    memset(slots, 0, 32)
-    memset(handles, 0, 32)
-    store_ptr(slots, 0, lst)
-    # Registering the first root may park before it is linked. The caller's
-    # reference keeps the borrowed argument alive meanwhile.
-    count: int = 0
-    success: int = _tuple_conversion_fill(slots)
-    result_slot = ptr_add(slots, 8)
-    if success == 0:
-        # Preserve the operation's exception while releasing partially built
-        # owners. Any finalizers remain free to collect, weakref or resurrect.
-        error_slot = ptr_add(slots, 24)
-        store_ptr(error_slot, 0, py_current_exception())
-        py_incref(load_ptr(error_slot, 0))
-        py_clear_exception()
-        _tuple_conversion_release_slot(ptr_add(slots, 16))
-        _tuple_conversion_release_slot(result_slot)
-        py_clear_exception()
-        result_slot = error_slot
-    # Unregistration can park before or after unlinking; the final owned
-    # result/error handoff follows it. The one collector pins nothing.
-    while count > 0:
-        count = count - 1
-        pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * 8))
-    result = pcc_gc_take_slot(result_slot)
-    if success == 0:
-        if ptr_is_null(result) == 0:
-            py_raise_owned(result)
-        return null()
-    return result
+    if load_i32(lst, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST:
+        return _tuple_from_list(lst)
+    return _tuple_from_iterable(lst)
 
 
 def _tuple_collect_iterator(slots) -> int:
@@ -424,22 +373,8 @@ def _tuple_collect_iterator(slots) -> int:
         if py_err_occurred() != 0:
             return 0
         pcc_gc_store_root(ptr_add(slots, 24), null())
-    n: int = py_list_len(pcc_gc_load_ptr(null(), ptr_add(slots, 16)))
-    pcc_gc_store_root_take(ptr_add(slots, 32), py_tuple_new(n))
-    if ptr_is_null(load_ptr(slots, 32)):
-        py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
-        return 0
-    i: int = 0
-    while i < n:
-        pcc_gc_store_root_take(ptr_add(slots, 24),
-                               py_list_get(pcc_gc_load_ptr(null(), ptr_add(slots, 16)), i))
-        py_tuple_set_item(pcc_gc_load_ptr(null(), ptr_add(slots, 32)), i,
-                          pcc_gc_load_ptr(null(), ptr_add(slots, 24)))
-        if py_err_occurred() != 0:
-            return 0
-        pcc_gc_store_root(ptr_add(slots, 24), null())
-        i = i + 1
-    return 1
+    pcc_gc_store_root_take(ptr_add(slots, 32), _tuple_from_list(load_ptr(slots, 16)))
+    return 0 if ptr_is_null(load_ptr(slots, 32)) else 1
 
 
 def _tuple_from_iterable(seq):
@@ -485,6 +420,38 @@ def _tuple_from_iterable(seq):
     return result
 
 
+@c_abi_export("py_tuple_from_object")
+def py_tuple_from_object(source):
+    """NEW tuple(source): an exact tuple is its own copy, a list is copied in
+    one step, and anything else is listed first, as for ``*args``."""
+    if ptr_is_null(source):
+        return null()
+    if is_tagged_int(source) == 0:
+        tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if tag == PY_TYPE_TUPLE:
+            py_incref(source)
+            return source
+        if tag == PY_TYPE_LIST:
+            return _tuple_from_list(source)
+    items = py_list_new(0)
+    if ptr_is_null(items):
+        if py_err_occurred() == 0:
+            py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
+        return null()
+    py_list_extend_items(items, source)
+    out = null()
+    if py_err_occurred() == 0:
+        out = _tuple_from_list(items)
+    # What ends with the list can run code: it starts without an exception.
+    error = stack_alloc(C_POINTER_SIZE)
+    store_ptr(error, 0, null())
+    py_tls_exc_swap_slot(error)
+    py_decref(items)
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    return out
+
+
 @c_abi_export("py_tuple_from_splat")
 def py_tuple_from_splat(seq):
     if ptr_is_null(seq):
@@ -495,28 +462,16 @@ def py_tuple_from_splat(seq):
         return null()
 
     tag: int = load_i32(seq, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    n: int = -1
-    if tag == PY_TYPE_TUPLE:
-        n = load_i64(seq, PYTUPLEOBJECT_LEN_OFFSET)
-    elif tag == PY_TYPE_LIST:
+    if tag == PY_TYPE_LIST:
         return _tuple_from_list(seq)
-    else:
+    if tag != PY_TYPE_TUPLE:
         return _tuple_from_iterable(seq)
-    if n < 0:
-        py_raise_owned(py_exc_new(3, cstr("tuple() argument is not iterable")))  # PY_EXC_TYPEERROR
-        return null()
-
-    out = py_tuple_new(n)
-    if ptr_is_null(out):
-        return null()
-
-    i: int = 0
-    if tag == PY_TYPE_TUPLE:
-        while i < n:
-            v = pcc_gc_load_ptr(seq, ptr_add(seq, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
-            py_tuple_set_item(out, i, v)
-            i = i + 1
-        return out
+    # A tuple of its own: a caller fills in some of its items.
+    count: int = load_i64(seq, PYTUPLEOBJECT_LEN_OFFSET)
+    out = py_tuple_new(count)
+    if ptr_is_null(out) == 0 and count > 0:
+        pcc_gc_share_run(ptr_add(seq, PYTUPLEOBJECT_ITEMS_OFFSET), count, 1, ptr_add(out, PYTUPLEOBJECT_ITEMS_OFFSET))
+        _tuple_track_if_needed(out, count)
     return out
 
 
@@ -543,14 +498,11 @@ def py_tuple_loop_source(value):
 def _tuple_from_list(seq):
     """tuple(list): a copy of one state of a list other mutators may change.
 
-    GC0 copies in one transaction under the list's lock: the tuple is
+    It copies in one transaction under the list's lock: the tuple is
     allocated before locking (an allocation can collect) and filled only if
     the list still has that length, else released and allocated again at
-    the new length. Retained items are stored directly and tracking is
-    decided after unlocking, because the participation probe and tracking
-    take other locks. The tracing and moving collectors copy the list
-    first (py_list_copy reads it under its lock) and fill the tuple from
-    that private copy through the barriered py_tuple_set_item.
+    the new length. Tracking is decided after unlocking, because the
+    participation probe and tracking take other locks.
     """
     want: int = py_list_len(seq)
     out = null()
@@ -562,25 +514,15 @@ def _tuple_from_list(seq):
         pcc_list_lock(seq)
         n: int = load_i64(seq, PYLISTOBJECT_LENGTH_OFFSET)
         if n == want:
-            items = load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET)
-            i: int = 0
-            while i < n:
-                value = load_ptr(items, i * 8)
-                py_incref(value)
-                store_ptr(out, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8, value)
-                i = i + 1
+            if n > 0:
+                pcc_gc_share_run(
+                    load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET), n, 1, ptr_add(out, PYTUPLEOBJECT_ITEMS_OFFSET))
             done = 1
         want = n
         pcc_list_unlock(seq)
         if done == 0:
             py_decref(out)
-    tracked: int = 0
-    j: int = 0
-    while tracked == 0 and j < want:
-        if _tuple_item_can_participate_in_cycle(load_ptr(out, PYTUPLEOBJECT_ITEMS_OFFSET + j * 8)) != 0:
-            py_gc_track(out)
-            tracked = 1
-        j = j + 1
+    _tuple_track_if_needed(out, want)
     return out
 
 
@@ -843,102 +785,40 @@ def py_tuple_index_range(tuple_ptr, item, start, stop) -> int:
     return -1
 
 
-_TUPLE_CONCAT_LEFT = 0
-_TUPLE_CONCAT_RIGHT = 1
-_TUPLE_CONCAT_RESULT = 2
-_TUPLE_CONCAT_ITEM = 3
-_TUPLE_CONCAT_ERROR = 4
-_TUPLE_CONCAT_SLOT_COUNT = 5
-
-
-def _tuple_concat_fill(slots) -> int:
-    left_slot = ptr_add(slots, _TUPLE_CONCAT_LEFT * C_POINTER_SIZE)
-    right_slot = ptr_add(slots, _TUPLE_CONCAT_RIGHT * C_POINTER_SIZE)
-    result_slot = ptr_add(slots, _TUPLE_CONCAT_RESULT * C_POINTER_SIZE)
-    item_slot = ptr_add(slots, _TUPLE_CONCAT_ITEM * C_POINTER_SIZE)
-    left_length: int = py_tuple_len(pcc_gc_load_ptr(null(), left_slot))
-    right_length: int = py_tuple_len(pcc_gc_load_ptr(null(), right_slot))
-    # Register all slots before creating this NEW reference. A raw store is
-    # the first operation after the allocator returns, before any GC gate.
-    store_ptr(result_slot, 0, py_tuple_new(left_length + right_length))
-    if ptr_is_null(load_ptr(result_slot, 0)):
-        if py_err_occurred() == 0:
-            py_raise_owned(py_exc_new(19, cstr("tuple concat: out of memory")))
-        return 0
-    retain_plan = stack_alloc(56)
-    position: int = 0
-    while position < left_length + right_length:
-        source_slot = left_slot
-        source_index: int = position
-        if position >= left_length:
-            source_slot = right_slot
-            source_index = position - left_length
-        # Selecting and retaining the child share one graph transaction.
-        # Neither a borrowed child nor an interior pointer crosses a park.
-        pcc_py_gc_minor_graph_lock()
-        source = pcc_gc_load_ptr(null(), source_slot)
-        item = pcc_gc_load_ptr(
-            source,
-            ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET + source_index * C_POINTER_SIZE),
-        )
-        item = pcc_gc_retain_plan_prepare_locked(retain_plan, item)
-        store_ptr(item_slot, 0, item)
-        pcc_py_gc_minor_graph_unlock()
-        pcc_gc_retain_plan_finish(retain_plan)
-        py_tuple_set_item(load_ptr(result_slot, 0), position, load_ptr(item_slot, 0))
-        if py_err_occurred() != 0:
-            return 0
-        _tuple_conversion_release_slot(item_slot)
-        position = position + 1
-    return 1
-
-
 @c_abi_export("py_tuple_concat")
 def py_tuple_concat(a, b):
     if not _tuple_is_sane(a, -135):
         return null()
     if not _tuple_is_sane(b, -136):
         return null()
-    slots = stack_alloc(_TUPLE_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_TUPLE_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(slots, 0, _TUPLE_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(handles, 0, _TUPLE_CONCAT_SLOT_COUNT * C_POINTER_SIZE)
-    left_slot = ptr_add(slots, _TUPLE_CONCAT_LEFT * C_POINTER_SIZE)
-    right_slot = ptr_add(slots, _TUPLE_CONCAT_RIGHT * C_POINTER_SIZE)
-    result_slot = ptr_add(slots, _TUPLE_CONCAT_RESULT * C_POINTER_SIZE)
-    item_slot = ptr_add(slots, _TUPLE_CONCAT_ITEM * C_POINTER_SIZE)
-    error_slot = ptr_add(slots, _TUPLE_CONCAT_ERROR * C_POINTER_SIZE)
-    store_ptr(left_slot, 0, a)
-    store_ptr(right_slot, 0, b)
-    count: int = 0
-    while count < _TUPLE_CONCAT_SLOT_COUNT:
-        handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, count * C_POINTER_SIZE))
-        if ptr_is_null(handle):
-            while count > 0:
-                count = count - 1
-                pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * C_POINTER_SIZE))
-            py_raise_owned(py_exc_new(19, cstr("tuple concat: root allocation failed")))
-            return null()
-        store_ptr(handles, count * C_POINTER_SIZE, handle)
-        count = count + 1
-    success: int = _tuple_concat_fill(slots)
-    if success == 0:
-        store_ptr(error_slot, 0, py_current_exception())
-        py_incref(load_ptr(error_slot, 0))
-        py_clear_exception()
-        _tuple_conversion_release_slot(item_slot)
-        _tuple_conversion_release_slot(result_slot)
-        py_clear_exception()
-        result_slot = error_slot
-    while count > 0:
-        count = count - 1
-        pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, count * C_POINTER_SIZE))
-    result = pcc_gc_take_slot(result_slot)
-    if success == 0:
-        if ptr_is_null(result) == 0:
-            py_raise_owned(result)
+    left: int = load_i64(a, PYTUPLEOBJECT_LEN_OFFSET)
+    right: int = load_i64(b, PYTUPLEOBJECT_LEN_OFFSET)
+    # With nothing to add, the other tuple is the result, as in CPython.
+    if left == 0:
+        py_incref(b)
+        return b
+    if right == 0:
+        py_incref(a)
+        return a
+    out = _tuple_new_or_raise(left + right)
+    if ptr_is_null(out):
         return null()
-    return result
+    # The items of a tuple do not change, so no lock keeps them.
+    items = ptr_add(out, PYTUPLEOBJECT_ITEMS_OFFSET)
+    pcc_gc_share_run(ptr_add(a, PYTUPLEOBJECT_ITEMS_OFFSET), left, 1, items)
+    pcc_gc_share_run(ptr_add(b, PYTUPLEOBJECT_ITEMS_OFFSET), right, 1, ptr_add(items, left * C_POINTER_SIZE))
+    _tuple_track_if_needed(out, left + right)
+    return out
+
+
+def _tuple_new_or_raise(count: int):
+    """py_tuple_new with a MemoryError when no tuple is that long."""
+    out = null()
+    if count <= _TUPLE_MOST_ITEMS:
+        out = py_tuple_new(count)
+    if ptr_is_null(out) != 0 and py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))
+    return out
 
 
 @c_abi_export("py_tuple_repeat")
@@ -946,20 +826,17 @@ def py_tuple_repeat(tuple_ptr, count: int):
     if not _tuple_is_sane(tuple_ptr, -137):
         return null()
     length: int = load_i64(tuple_ptr, PYTUPLEOBJECT_LEN_OFFSET)
-    repeats: int = count
-    if repeats < 0:
-        repeats = 0
-    out = py_tuple_new(length * repeats)
+    if count == 1 or length == 0:
+        py_incref(tuple_ptr)
+        return tuple_ptr
+    if count <= 0:
+        return py_tuple_new(0)
+    total: int = _TUPLE_MOST_ITEMS + 1
+    if count <= _TUPLE_MOST_ITEMS // length:
+        total = length * count
+    out = _tuple_new_or_raise(total)
     if ptr_is_null(out):
         return null()
-    dst: int = 0
-    k: int = 0
-    while k < repeats:
-        i: int = 0
-        while i < length:
-            v = pcc_gc_load_ptr(tuple_ptr, ptr_add(tuple_ptr, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
-            py_tuple_set_item(out, dst, v)
-            dst = dst + 1
-            i = i + 1
-        k = k + 1
+    pcc_gc_share_run(ptr_add(tuple_ptr, PYTUPLEOBJECT_ITEMS_OFFSET), length, count, ptr_add(out, PYTUPLEOBJECT_ITEMS_OFFSET))
+    _tuple_track_if_needed(out, length)
     return out

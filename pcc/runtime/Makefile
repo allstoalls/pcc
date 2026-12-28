@@ -104,7 +104,6 @@ FREESTANDING_PY_MODULES = freestanding_mem_str freestanding_lfq_spsc freestandin
 FREESTANDING_PY_MODULES += freestanding_class_namespace
 FREESTANDING_PY_MODULES += freestanding_process_threads
 FREESTANDING_PY_MODULES += freestanding_sre_engine
-FREESTANDING_PY_MODULES += freestanding_sequence_snapshot
 FREESTANDING_PY_MODULES += freestanding_gateway_control
 FREESTANDING_PY_MODULES += freestanding_signal_flags
 FREESTANDING_PY_MODULES += freestanding_fault_report

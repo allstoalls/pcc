@@ -42,6 +42,7 @@ py_runtime_error_if_unset = extern(
 )
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -347,10 +348,13 @@ def _memo_set(memo, obj, value) -> int:
 
 def _fill_list(out, source, memo, deep: int) -> int:
     """Append the items of list ``source`` to list ``out``; -1 on failure."""
+    if deep == 0:
+        py_list_extend(out, source)
+        return -1 if py_err_occurred() != 0 else 0
     i: int = 0
     while i < py_list_len(source):
         value = py_list_get(source, i)
-        if deep != 0 and ptr_is_null(value) == 0:
+        if ptr_is_null(value) == 0:
             item = value
             value = _copy_object_deep(item, memo)
             py_decref(item)

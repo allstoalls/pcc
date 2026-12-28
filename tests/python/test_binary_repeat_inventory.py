@@ -22,10 +22,10 @@ ROOT = Path(__file__).parents[2]
 ))
 # The threaded kernel is the only runtime kernel.
 @pytest.mark.parametrize('threads', (True,))
-def test_repetition_inventory_requires_both_members_in_every_runtime(target, threads):
+def test_repetition_is_a_member_of_every_runtime(target, threads):
     runtime = ROOT / 'pcc/runtime'
     names = owned_runtime_build.runtime_modules(str(runtime), target, threads)
-    required = ('py_binary_repeat_runtime', 'freestanding_sequence_snapshot')
+    required = ('py_binary_repeat_runtime',)
     assert len(names) == len(set(names))
     for name in required:
         assert names.count(name) == 1
@@ -40,17 +40,16 @@ def test_repetition_inventory_requires_both_members_in_every_runtime(target, thr
     assert not owned_runtime_build._manifest_matches_config(manifest, str(runtime), target, config)
 
 
-def test_snapshot_kernel_remains_freestanding_and_semantic_entry_is_runtime_port():
+def test_repetition_is_a_runtime_port():
     runtime = ROOT / 'pcc/runtime/py'
-    assert '__pcc_freestanding__ = True' in (runtime / 'freestanding_sequence_snapshot.py').read_text()
     assert '__pcc_runtime_port__ = True' in (runtime / 'py_binary_repeat_runtime.py').read_text()
 
 
-def test_snapshot_uses_the_exact_split_root_copy_abi():
+def test_the_split_root_copy_has_one_exact_abi():
     # The one collector's split copy, a status only (item 2 (d) U8).
     check = runtime_abi.is_freestanding_gc_cross_object_runtime_import
     symbol = 'pcc_gc_root_copy_prepare_locked'
-    assert symbol + '(' in (ROOT / 'pcc/runtime/py/freestanding_sequence_snapshot.py').read_text()
+    assert symbol + '(' in (ROOT / 'pcc/runtime/py/freestanding_class_namespace.py').read_text()
     assert check(symbol, '(c_ptr,c_ptr,c_int64,c_ptr)', 'c_int64')
     assert not check(symbol, '(c_ptr,c_ptr,c_ptr)', 'c_int64')
     assert not check(symbol, '(c_ptr,c_ptr,c_ptr,c_ptr)', 'c_int64')

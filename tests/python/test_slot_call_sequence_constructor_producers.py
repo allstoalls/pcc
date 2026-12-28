@@ -33,7 +33,7 @@ def test_sequence_constructor_publishes_before_fill_and_cleanup(constructor, arg
     else:
         body = "    return take(value=" + expression + (", later=fail()" if site == "later-error" else "") + ")\n"
     text = _emit(prefix + "def probe(item):\n" + body)
-    runtime = "py_tuple_new" if constructor == "tuple" and not argument else "py_list_new"
+    runtime = "py_list_new" if constructor == "list" else "py_tuple_from_object" if argument else "py_tuple_new"
     body = _function(text)
     calls = list(re.finditer(
         r"^  (%call\.slot\.runtime[^ ]*) = call [^\n]*@" + runtime + r"\([^\n]*\)\n",
@@ -42,19 +42,16 @@ def test_sequence_constructor_publishes_before_fill_and_cleanup(constructor, arg
     assert calls, runtime
     for call in calls:
         assert body[call.end():].lstrip().startswith("store ptr " + call.group(1) + ",")
-    if constructor == "tuple" and argument:
-        _assert_immediate_publication(text, "py_tuple_from_list")
     assert "strict.nolib.stub" not in text
 
 
-def test_tuple_exact_alias_copies_owner_before_source_release():
+def test_tuple_is_made_in_one_step_that_keeps_an_exact_tuple():
     body = _function(_emit("def probe(item):\n    return tuple(item)\n"))
-    assert "@py_obj_type_tag(" in body
-    alias = re.search(r"^tuple\.builtin\.alias[^:]*:\n(.*?)^call\.slot", body, re.M | re.S)
-    assert alias is not None
-    assert re.search(r"@pcc_gc_root_copy(?:_local)?\(", alias.group(1))
-    # Neither alias nor ordinary conversion routes through splat's copy ABI.
-    assert "@py_tuple_from_splat(" not in body
+    # The runtime returns an exact tuple with a second owner; no list is made
+    # for it, and splat's copy, which is never the source, is not used.
+    assert "@py_tuple_from_object(" in body
+    for name in ("py_list_new", "py_list_extend", "py_tuple_from_list", "py_tuple_from_splat"):
+        assert "@" + name + "(" not in body
     assert "@pcc_gc_take_slot(" in body
 
 
@@ -67,7 +64,7 @@ def test_sequence_evaluates_source_before_constructing_output():
         source = re.search(r"(%[^ ]+) = call [^\n]*@user_binding_source\([^\n]*\)\n", body)
         assert source is not None
         assert body[source.end():].lstrip().startswith("store ptr " + source.group(1) + ",")
-        assert source.start() < body.index("@py_list_new(")
+        assert source.start() < body.index("@py_list_new(" if constructor == "list" else "@py_tuple_from_object(")
 
 
 @pytest.mark.parametrize("expression", (

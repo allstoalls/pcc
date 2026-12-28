@@ -52,6 +52,7 @@ py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
+pcc_slice_count = extern("pcc_slice_count", (c_int64, c_int64, c_int64), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -180,23 +181,6 @@ def _seq_get_borrowed(seq, i: int):
         items = ptr_add(seq, 24)
         return pcc_gc_load_ptr(seq, ptr_add(items, i * 8))
     return null()
-
-
-def _slice_count(lo: int, hi: int, step: int) -> int:
-    n: int = 0
-    if step > 0:
-        i: int = lo
-        while i < hi:
-            n = n + 1
-            i = i + step
-    else:
-        i: int = lo
-        while i > hi:
-            if i < 0:
-                return n
-            n = n + 1
-            i = i + step
-    return n
 
 
 def _normalize_set_slice_scalars(
@@ -434,7 +418,7 @@ def _set_slice_transaction(lst, lo, hi, step, replacement) -> int:
             if hi_v > lo_v:
                 selected = hi_v - lo_v
         else:
-            selected = _slice_count(lo_v, hi_v, step_v)
+            selected = pcc_slice_count(lo_v, hi_v, step_v)
             if repl_len != selected:
                 if hold == 0:
                     # Decide on the length the commit sees.

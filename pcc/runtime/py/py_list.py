@@ -76,6 +76,7 @@ py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_hold_alone = extern("pcc_gc_hold_alone", (c_ptr,), c_int64)
 pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
 pcc_plain_key_eq_locked = extern("pcc_plain_key_eq_locked", (c_ptr, c_ptr, c_int64), c_int64)
 py_list_concat = extern("py_list_concat", (c_ptr, c_ptr), c_ptr)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
@@ -1362,20 +1363,8 @@ def _list_concat_gc0(a, b):
         right: int = load_i64(b, PYLISTOBJECT_LENGTH_OFFSET)
         if left + right <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
             out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-            items = load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET)
-            index: int = 0
-            while index < left:
-                value = pcc_gc_load_ptr(a, ptr_add(items, index * 8))
-                py_incref(value)
-                store_ptr(out_items, index * 8, value)
-                index = index + 1
-            items = load_ptr(b, PYLISTOBJECT_ITEMS_OFFSET)
-            index = 0
-            while index < right:
-                value = pcc_gc_load_ptr(b, ptr_add(items, index * 8))
-                py_incref(value)
-                store_ptr(out_items, (left + index) * 8, value)
-                index = index + 1
+            pcc_gc_share_run(load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET), left, 1, out_items)
+            pcc_gc_share_run(load_ptr(b, PYLISTOBJECT_ITEMS_OFFSET), right, 1, ptr_add(out_items, left * C_POINTER_SIZE))
             store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, left + right)
             done = 1
         want = left + right
@@ -1427,19 +1416,9 @@ def _list_snapshot_gc0(src, repeat_count: int, code: int):
             else:
                 total = length * repeat_count
         if total >= 0 and total <= load_i64(out, PYLISTOBJECT_CAPACITY_OFFSET):
-            out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
-            src_items = load_ptr(src, PYLISTOBJECT_ITEMS_OFFSET)
-            position: int = 0
-            k: int = 0
-            while k < repeat_count and length > 0:
-                i: int = 0
-                while i < length:
-                    value = pcc_gc_load_ptr(src, ptr_add(src_items, i * 8))
-                    py_incref(value)
-                    store_ptr(out_items, position * 8, value)
-                    position = position + 1
-                    i = i + 1
-                k = k + 1
+            if total > 0:
+                pcc_gc_share_run(
+                    load_ptr(src, PYLISTOBJECT_ITEMS_OFFSET), length, repeat_count, load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET))
             store_i64(out, PYLISTOBJECT_LENGTH_OFFSET, total)
             done = 1
         want = total
@@ -1655,21 +1634,24 @@ def _seq_get_borrowed(seq, i: int):
     return null()
 
 
+@c_abi_export("pcc_slice_count")
 def _slice_count(lo: int, hi: int, step: int) -> int:
-    n: int = 0
+    """How many places a slice has: from ``lo`` in steps up to ``hi``, or down
+    to it, where a place before the first one ends it as well."""
     if step > 0:
-        i: int = lo
-        while i < hi:
-            n = n + 1
-            i = i + step
-    else:
-        i: int = lo
-        while i > hi:
-            if i < 0:
-                return n
-            n = n + 1
-            i = i + step
-    return n
+        if lo >= hi:
+            return 0
+        return 1 + (hi - lo - 1) // step
+    if hi < -1:
+        hi = -1
+    if lo <= hi:
+        return 0
+    # -step is no int for the least step.
+    apart: int = lo - hi - 1
+    down: int = -(step + 1)
+    if down >= apart:
+        return 1
+    return 1 + apart // (down + 1)
 
 
 def _normalize_delete_slice_scalars(
@@ -1797,6 +1779,9 @@ def _list_slice_gc0(lst, lo, hi, step):
             items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
             out_items = load_ptr(out, PYLISTOBJECT_ITEMS_OFFSET)
             n: int = 0
+            if step_v == 1:
+                pcc_gc_share_run(ptr_add(items, index * C_POINTER_SIZE), count, 1, out_items)
+                n = count
             while n < count:
                 value = pcc_gc_load_ptr(lst, ptr_add(items, index * 8))
                 py_incref(value)
@@ -2123,109 +2108,40 @@ def _list_extend_source_items(source, tag: int):
 
 
 def _list_extend_locked(list_slot, source_slot, tag: int) -> int:
-    """Append a list's or tuple's items, at most 1024 per graph transaction.
+    """Append the items of a list or tuple in one transaction, as CPython does.
 
-    Each transaction rereads the target length, its room and the source under
-    the lock, so a concurrent clear, append or extend never leaves a hole and
-    an extend of at most 1024 items is atomic. The first transaction fixes
-    how many items are appended (a self-extend appends its original items);
-    a source that shrinks meanwhile appends what is left. Returns 0, -1
-    after an allocation failure, or -2 when a list fails its sanity check
-    (reported under PCC_DEBUG_RUNTIME, as the check before the lock was).
+    The room is made before the locks are taken, because an allocation can
+    collect, and checked again under them: when another thread changed one of
+    the two lists meanwhile, this starts again. A list that extends itself
+    appends the items it has. Returns 0, -1 after an allocation failure, or -2
+    when a list fails its sanity check (reported under PCC_DEBUG_RUNTIME).
     """
-    # Plans for the current chunk only: a fixed 1024-plan buffer made every
-    # small extend allocate and release 128 KiB.
-    plans = null()
-    plans_room: int = 0
-    status: int = 0
-    copied: int = 0
-    limit: int = -1
-    finished: int = 0
-    while finished == 0:
+    status: int = 1
+    while status == 1:
         a = load_ptr(list_slot, 0)
         b = load_ptr(source_slot, 0)
-        planned: int = _list_extend_source_length(b, tag) - copied
-        if limit >= 0:
-            planned = limit - copied
-        if planned > 1024:
-            planned = 1024
+        planned: int = _list_extend_source_length(b, tag)
         if planned <= 0:
-            finished = 1
+            return 0
+        if ptr_is_null(_grow_if_needed(a, load_i64(a, PYLISTOBJECT_LENGTH_OFFSET) + planned)) != 0:
+            return -1
+        # A tuple's items never change once it is shared.
+        source_locked = a
+        if tag != PY_TYPE_TUPLE:
+            source_locked = b
+        _list_lock_pair(a, source_locked)
+        if not _list_shape_ok(a, -113) or (tag != PY_TYPE_TUPLE and not _list_shape_ok(b, -117)):
+            status = -2
         else:
-            grown = _grow_if_needed(a, load_i64(a, PYLISTOBJECT_LENGTH_OFFSET) + planned)
-            if ptr_is_null(grown) != 0:
-                status = -1
-                finished = 1
-            elif planned > plans_room:
-                free(plans)
-                plans = malloc(planned * 128)
-                plans_room = planned
-                if ptr_is_null(plans) != 0:
-                    plans_room = 0
-                    status = -1
-                    finished = 1
-            if finished == 0:
-                store_ptr(list_slot, 0, grown)
-                backend: int = pcc_gc_backend()
-                index: int = 0
-                while index < planned:
-                    pcc_gc_store_ptr_plan_init(ptr_add(plans, index * 128), grown, backend)
-                    index = index + 1
-                committed: int = 0
-                locked = load_ptr(list_slot, 0)
-                # A tuple's items never change once it is shared.
-                source_locked = locked
-                if tag != PY_TYPE_TUPLE:
-                    source_locked = load_ptr(source_slot, 0)
-                _list_lock_pair(locked, source_locked)
-                a = load_ptr(list_slot, 0)
-                b = load_ptr(source_slot, 0)
-                sane: int = 1 if _list_shape_ok(a, -113) else 0
-                if sane != 0 and tag != PY_TYPE_TUPLE and not _list_shape_ok(b, -117):
-                    sane = 0
-                available: int = 0
-                if sane != 0:
-                    available = _list_extend_source_length(b, tag)
-                if limit < 0:
-                    limit = available
-                count: int = limit - copied
-                if count > available - copied:
-                    count = available - copied
-                if count > 1024:
-                    count = 1024
-                length: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
-                if sane == 0:
-                    count = -2
-                elif count > planned or length + count > load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):
-                    # More than planned or no room: plan and grow again.
-                    count = -1
-                else:
-                    a_items = load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET)
-                    b_items = _list_extend_source_items(b, tag)
-                    refused: int = 0
-                    while refused == 0 and committed < count:
-                        slot = ptr_add(a_items, (length + committed) * 8)
-                        store_ptr(slot, 0, null())
-                        value = pcc_gc_load_ptr(b, ptr_add(b_items, (copied + committed) * 8))
-                        if pcc_gc_store_ptr_plan_commit_locked(
-                                ptr_add(plans, committed * 128), a, slot, value) == 0:
-                            refused = 1
-                        else:
-                            committed = committed + 1
-                    store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + committed)
-                _list_unlock_pair(locked, source_locked)
-                index = 0
-                while index < planned:
-                    pcc_gc_store_ptr_plan_finish(ptr_add(plans, index * 128))
-                    index = index + 1
-                if count == -2:
-                    status = -2
-                    finished = 1
-                elif count >= 0:
-                    copied = copied + committed
-                    if committed < count or count == 0 or copied >= limit:
-                        finished = 1
-    free(plans)
+            count: int = _list_extend_source_length(b, tag)
+            length: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
+            if length + count <= load_i64(a, PYLISTOBJECT_CAPACITY_OFFSET):
+                pcc_gc_share_run(
+                    _list_extend_source_items(b, tag), count, 1,
+                    ptr_add(load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET), length * C_POINTER_SIZE))
+                store_i64(a, PYLISTOBJECT_LENGTH_OFFSET, length + count)
+                status = 0
+        _list_unlock_pair(a, source_locked)
     return status
 
 
