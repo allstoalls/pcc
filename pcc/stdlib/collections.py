@@ -36,6 +36,7 @@ __all__ = [
 _mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
 # An item of a tuple or of an instance of a subclass, which this asks nothing.
 _tuple_field = extern("py_tuple_field", (c_obj, c_int64), c_obj)
+_namedtuple_values = extern("py_namedtuple_values", (c_obj, c_obj, c_obj, c_obj), c_obj)
 
 
 def _count_of(item):
@@ -1217,6 +1218,8 @@ def _namedtuple_namespace(typename, field_names, rename, defaults, module):
             raise TypeError('Got more default values than field names')
         field_defaults = dict(reversed(list(zip(reversed(field_names),
                                                 reversed(defaults)))))
+    else:
+        defaults = ()
 
     field_names = tuple(field_names)
     num_fields = len(field_names)
@@ -1226,7 +1229,10 @@ def _namedtuple_namespace(typename, field_names, rename, defaults, module):
     repr_fmt = '(' + ', '.join(f'{name}=%r' for name in field_names) + ')'
 
     def __new__(_cls, *args, **kwargs):
-        return tuple.__new__(_cls, _namedtuple_arguments(typename, field_names, field_defaults, args, kwargs))
+        values = _namedtuple_values(field_names, defaults, args, kwargs)
+        if values is None:
+            values = _namedtuple_arguments(typename, field_names, field_defaults, args, kwargs)
+        return tuple.__new__(_cls, values)
 
     @classmethod
     def _make(cls, iterable):
@@ -1257,7 +1263,9 @@ def _namedtuple_namespace(typename, field_names, rename, defaults, module):
         '__doc__': f'{typename}({arg_list})',
         '__slots__': (),
         '_fields': field_names,
-        '_field_defaults': field_defaults,
+        # This mapping describes the defaults. Editing it does not rebind
+        # the constructor's arguments, including on the diagnostic path.
+        '_field_defaults': field_defaults.copy(),
         '__new__': __new__,
         '_make': _make,
         '__replace__': _replace,

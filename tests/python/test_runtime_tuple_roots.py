@@ -134,6 +134,89 @@ class _TupleMemory(ConfiguredConsumer, _GetterMemory):
         assert self.resolve(self.lst).references == 1
 
 
+class _NamedTupleMemory(_TupleMemory):
+    """Run the actual binder and tuple operations with an owned keyword dict."""
+
+    def __init__(self, fail=""):
+        super().__init__(backend=0, fail=fail)
+        self.none = self.make(abi.PY_TYPE_NONE)
+        self.global_cell("py_None").fields[0] = self.none
+        self.keywords = self.make(abi.PY_TYPE_DICT)
+        self.entries = {}
+        self.lookups = []
+        self.tracked = []
+        self.namespace.update({
+            "py_dict_len": lambda d: len(self.entries),
+            "py_dict_entry_key_at": lambda d, i: self.owned(tuple(self.entries)[i]),
+            "py_dict_get": self.lookup,
+            "py_gc_track": self.tracked.append,
+        })
+
+    def owned(self, value):
+        self.incref(value)
+        return value
+
+    def lookup(self, mapping, key):
+        assert mapping is self.keywords
+        self.lookups.append(key)
+        return self.owned(self.entries.get(key))
+
+    def words(self, items):
+        value = self.make(abi.PY_TYPE_TUPLE)
+        value.fields[abi.PYTUPLEOBJECT_LEN_OFFSET] = len(items)
+        for index, item in enumerate(items):
+            value.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + index * abi.C_POINTER_SIZE] = item
+        return value
+
+    def bind(self, names, defaults, args):
+        return self.namespace["py_namedtuple_values"](
+            self.words(names), self.words(defaults), self.words(args), self.keywords)
+
+
+def test_namedtuple_values_transfer_each_selected_owner_and_track_cycles():
+    memory = _NamedTupleMemory()
+    x, y, z = (memory.make(abi.PY_TYPE_STR) for _ in range(3))
+    arg = memory.make(abi.PY_TYPE_STR)
+    default = memory.make(abi.PY_TYPE_LIST)
+    selected = memory.make(abi.PY_TYPE_STR)
+    memory.entries[z] = selected
+    result = memory.bind((x, y, z), (default, 9), (arg,))
+    assert memory.tracked == [result]
+    assert memory.lookups == [y, z]
+    assert memory.entries == {z: selected}
+    for i, item in enumerate((arg, default, selected)):
+        assert memory.read(result, abi.PYTUPLEOBJECT_ITEMS_OFFSET + i * abi.C_POINTER_SIZE) is item
+        assert item.references == 2
+    memory.decref(result)
+    assert all(obj.references == 1 for obj in (x, y, z, arg, default, selected))
+    memory.assert_balanced()
+
+
+@pytest.mark.parametrize("case", ["missing", "duplicate", "unexpected", "non-string", "allocation"])
+def test_namedtuple_declines_do_not_steal_arguments_or_hide_allocation_errors(case):
+    memory = _NamedTupleMemory(fail=case)
+    x, y, z = (memory.make(abi.PY_TYPE_STR) for _ in range(3))
+    arg = memory.make(abi.PY_TYPE_STR)
+    item = memory.make(abi.PY_TYPE_LIST)
+    key = {"missing": z, "duplicate": x, "non-string": memory.make(abi.PY_TYPE_INSTANCE)}.get(
+        case, memory.make(abi.PY_TYPE_STR))
+    memory.entries[key] = item
+    defaults = (7,) if case == "missing" else (7, 9)
+    result = memory.bind((x, y, z), defaults, (arg,))
+    if case == "allocation":
+        assert result is None and memory.error is memory.operation_error and memory.error.alive
+    else:
+        assert result is memory.none and memory.error is None
+        memory.decref(result)
+        if case == "non-string":
+            assert not memory.lookups and memory.out is None
+        else:
+            assert not memory.out.alive
+    assert memory.entries == {key: item}
+    assert all(obj.references == 1 for obj in (x, y, z, arg, item, key, memory.none))
+    memory.assert_balanced()
+
+
 @pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("prior_pin", (False, True))
 @pytest.mark.parametrize("count", (0, 1, 3))

@@ -55,6 +55,7 @@ from pcc.unsafe import (
     define_global_i32,
     define_global_i64_array,
     global_addr,
+    global_load_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -124,6 +125,9 @@ pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_void)
 py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
+py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_dict_entry_key_at = extern("py_dict_entry_key_at", (c_ptr, c_int64), c_ptr)
 
 
 _TUPLE_MOST_ITEMS = 134217728
@@ -706,6 +710,79 @@ def py_tuple_field(value, i: int):
     subclass, holds: a field of a namedtuple. A ``__getitem__`` of the class
     is not asked. The caller has checked that ``value`` is a tuple."""
     return py_tuple_getitem(py_tuple_payload(value), i)
+
+
+def _namedtuple_decline():
+    """NEW None asks the Python binder to handle this call."""
+    sentinel = global_load_ptr("py_None")
+    py_incref(sentinel)
+    return sentinel
+
+
+@c_abi_export("py_namedtuple_values")
+def py_namedtuple_values(fields, defaults, args, keywords):
+    """Bind the private *args and **keywords of a namedtuple constructor.
+
+    The factory supplies a tuple of distinct field names and the trailing
+    defaults. Do not pop keys: an error needs the original arguments. Only
+    exact string keys can be inspected without running Python twice.
+    """
+    if (not _ptr_is_tuple(fields) or not _ptr_is_tuple(defaults) or not _ptr_is_tuple(args)
+            or not _ptr_can_have_header(keywords)
+            or load_i32(keywords, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT):
+        return _namedtuple_decline()
+    total: int = py_tuple_len(fields)
+    required: int = total - py_tuple_len(defaults)
+    given: int = py_tuple_len(args)
+    remaining: int = py_dict_len(keywords)
+    if required < 0 or given + remaining > total or given + remaining < required:
+        return _namedtuple_decline()
+    if given == total:
+        py_incref(args)
+        return args
+    # The keyword dict is fresh and private. A hole or subclassed key
+    # leaves all equality and hashing callbacks to the ordinary binder.
+    index: int = 0
+    while index < remaining:
+        key = py_dict_entry_key_at(keywords, index)
+        if ptr_is_null(key) != 0:
+            return _namedtuple_decline()
+        plain: bool = _ptr_can_have_header(key) and load_i32(key, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR
+        py_decref(key)
+        if not plain:
+            return _namedtuple_decline()
+        index += 1
+    result = py_tuple_new(total)
+    if ptr_is_null(result) != 0:
+        return null()
+    index = 0
+    while index < total:
+        item = null()
+        if index < given:
+            item = py_tuple_get_known(args, index)
+        elif remaining:
+            field = py_tuple_get_known(fields, index)
+            item = py_dict_get(keywords, field)
+            py_decref(field)
+            if ptr_is_null(item) == 0:
+                remaining -= 1
+            elif py_err_occurred() != 0:
+                py_decref(result)
+                return null()
+        if ptr_is_null(item) != 0:
+            if index < required:
+                py_decref(result)
+                return _namedtuple_decline()
+            item = py_tuple_get_known(defaults, index - required)
+        # The tuple owns each getter's NEW reference immediately. Allocation
+        # zeroes unfilled slots, so releasing a prefix is safe on every exit.
+        store_ptr(result, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE, item)
+        index += 1
+    if remaining:
+        py_decref(result)
+        return _namedtuple_decline()
+    _tuple_track_if_needed(result, total)
+    return result
 
 
 @c_abi_export("py_tuple_len")

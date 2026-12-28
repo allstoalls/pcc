@@ -96,6 +96,16 @@ x, y = p
 print(x, y, p._replace(x=8), p._asdict(), isinstance(p, tuple), p == (1, 3), hash(p) == hash((1, 3)))
 print(bool(p), bool(Point(0)), len(p), p[1], p[-1], list(p), max(Point(1, 9), Point(2, 0)))
 print(sorted([Point(3), Point(1, 1), Point(1)]), Point(*[4, 5]), Point(**{"x": 6}), Point._make([7, 8]))
+Point._field_defaults["y"] = 99
+print("independent defaults", Point(4).y, Point(x=5).y, Point(y=9, x=4).y)
+for data in ({"z": 1}, {"x": 2}):
+    try:
+        Point(1, **data)
+    except TypeError as error:
+        print("binding", error)
+class Field(str):
+    pass
+print("keyword subclass", Point(**{Field("x"): 7}).y)
 item = Item("a", parent=Item("b", 2.5, ["t"]))
 print(item, item.parent.price, item.parent.tags, item.tags is None)
 print(copy.copy(item) == item, copy.deepcopy(item) == item, type(copy.copy(item)) is Item)
