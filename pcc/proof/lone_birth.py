@@ -6,6 +6,8 @@ does, step by step, and when it has none, it has done nothing, so the long way
 goes on. ``place_as_before``: for each size the cell comes from the list that the
 long way takes it from. ``a_list``: each such size has a list.
 
+``zeros_fit``: the short way clears two words at a time, and both are in the cell.
+
 ``lone_birth_source.py`` has both ways as the runtime has them. That no other
 thread sees a cell on its way is ``lone_transaction.py``.
 """
@@ -52,3 +54,12 @@ def place_as_before(size: Nat, small: Eq[size <= 128, True]) -> Eq[place(size), 
 
 def a_list(size: Nat, small: Eq[size <= 128, True]) -> Eq[size_class(size) == 0, False]:
     return not_true(size_class(size) == 0, each_holds(lambda n: not (size_class(n) == 0), 128, size, small, Refl()))
+
+
+def zeros_fit(size: Nat, small: Eq[size <= 128, True], pair: Nat, few: Eq[pair <= 7, True]) -> Eq[
+        True if size <= 16 * pair else 16 * pair + 16 <= size_class(size), True]:
+    """A pair of words that begins before the end of an object ends in its cell."""
+    fits = each_holds(
+        lambda j: each(lambda n: True if n <= 16 * j else 16 * j + 16 <= size_class(n), 128), 7, pair, few, Refl(),
+    )
+    return each_holds(lambda n: True if n <= 16 * pair else 16 * pair + 16 <= size_class(n), 128, size, small, fits)

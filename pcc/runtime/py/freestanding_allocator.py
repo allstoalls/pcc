@@ -3694,10 +3694,12 @@ def pcc_allocator_alloc_live_alone(size: i64, type_tag: i64, flags: i64) -> c_pt
     store_i64(cell, GRANULE_REQUESTED_SIZE_OFFSET, size)
     _magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))
     store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1)
+    # Two words at a time: the bytes of a cell are a multiple of 16.
     offset: i64 = 16
     while offset < size:
         store_i64(cell, offset, 0)
-        offset = offset + 8
+        store_i64(cell, offset + 8, 0)
+        offset = offset + 16
     store_i64(cell, 0, 1)
     store_i32(cell, 8, type_tag)
     store_i32(cell, 12, flags)

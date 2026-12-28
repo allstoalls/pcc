@@ -56,7 +56,7 @@ def test_the_proof_checks_with_the_translation():
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place) - 1)", "load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place))"),
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "    _magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))\n", ""),
     # The collector would read what the cell had before.
-    (ALLOCATOR, "pcc_allocator_alloc_live_alone", "    while offset < size:\n        store_i64(cell, offset, 0)\n        offset = offset + 8\n", ""),
+    (ALLOCATOR, "pcc_allocator_alloc_live_alone", "        store_i64(cell, offset + 8, 0)\n", ""),
     # The word of the other layout is in the object before this one.
     (ALLOCATOR, "pcc_allocator_alloc_live_alone", "store_i64(cell, GRANULE_STATE_OFFSET, GC_STATE_LIVE)", "store_i64(cell, COMPACT_STATE_OFFSET, GC_STATE_LIVE)"),
     # A trace would miss it.

@@ -57,8 +57,8 @@ def birth(functions):
         "store_i64(cell, GRANULE_REQUESTED_SIZE_OFFSET, size)": "Size()",
         "_magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))": "Account()",
         "store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1)": "Count()",
-        # The header, which is written next, is the first 16 bytes.
-        "while offset < size:\n    store_i64(cell, offset, 0)\n    offset = offset + 8": "Zeros()",
+        # The header, which is written next, is the first 16 bytes. zeros_fit is about the words after the size.
+        "while offset < size:\n    store_i64(cell, offset, 0)\n    store_i64(cell, offset + 8, 0)\n    offset = offset + 16": "Zeros()",
         "store_i64(cell, 0, 1)": "One()", "store_i32(cell, 8, type_tag)": "Kind()", "store_i32(cell, 12, flags)": "Flags()",
         "store_i64(cell, COMPACT_STATE_OFFSET, GC_STATE_LIVE)": "LiveAtMinus8()", "store_i64(cell, GRANULE_STATE_OFFSET, GC_STATE_LIVE)": "LiveAtMinus48()",
         "store_i64(global_addr('pcc_allocator_exact_object_cache'), cache_slot, cell_bits)": "Near()",
