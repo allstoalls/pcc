@@ -739,7 +739,7 @@
       "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ed0cd85a85f9721396c40ba3c3322ea087f00ef9eba041998421570b872b3d74",
+        "source_revision": "sha256:e29c9773fcb5b1c8c5eec7643e53a89ac71aa3db2b5982744acf9f68211572b3",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -747,7 +747,7 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
+            "sha256": "8769b005910881ea1bde97bf4502afd8ee2fde26d596f3204e4ea94d427eb0f7"
           },
           {
             "path": "pcc/runtime/py/py_class_members.py",
@@ -1068,55 +1068,63 @@
       "scope": "abc.ABC is a real class in the MRO with metaclass abc.ABCMeta. A managed class gets a frozenset of __abstractmethods__ from marked namespace values (functions, classmethod, staticmethod and property accessors decorated with abstractmethod) and inherited names still resolving to abstract values. This includes cross-module inheritance and three-argument type() over a managed base. Abstractness follows the actual metaclass, including subclasses and rebinding, not the spelling of an import. object.__new__ refuses an abstract class with CPython's TypeError message; builtin str, tuple, exception and container subclasses retain their exemptions. Assigning or deleting __abstractmethods__ updates abstractness. Deprecated abstract decorators mark names but do not implement the full descriptor protocol. Module-level decorators, virtual subclass registration and __subclasshook__ are outside this scope. Host-pcc0 IR and native differential tests are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:46a904798f4c3d653c43322f1f05ffd8d832fdb71045e86f8e3527dc239919d1",
+        "source_revision": "sha256:d837aac9760effbbcda2ca1d1c898874be7e1171282612dc068ecdf69b439cba",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/attr_load_lowering.py",
-            "sha256": "1cad0f3a3676d73328308b8c7881036f033ab4b9eeef9ccc104e294bdacc9b30"
+            "sha256": "40ba439e169a4ea458487fdca6351bf836bf30258c91f57fdaf3105ed5eed357"
           },
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
+            "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
           },
           {
             "path": "pcc/frontends/python/codegen/class_model_lowering.py",
-            "sha256": "c9a80c9f87380cf3819616178f2a31820e96bd2ecc83decaed9333ea66970ef8"
+            "sha256": "8547fc61224205e1dff0971568069b81dc7bfa8c6ac44cb6e34c054a9e62a13f"
           },
           {
             "path": "pcc/frontends/python/codegen/module_global_lowering.py",
-            "sha256": "a6d9eeb9931f4b8da835b68775a46cf5f1dd764e65c9b4c193787c43ccde037d"
+            "sha256": "02f131a7dc5ba89c354391a41040f7520cd4d2352dd815e8be47d93d4ad28fbb"
           },
           {
             "path": "pcc/frontends/python/codegen/name_lowering.py",
-            "sha256": "6abfef0887dfc7af9eb5d9a90cd8907fc35f3e2fac60896c048ace12a5e49209"
+            "sha256": "4ce5f7c64b911f694f4c44eebe38de01aa10c95a8e2e4777d947178231108272"
           },
           {
             "path": "pcc/frontends/python/codegen/native_modules.py",
-            "sha256": "fc34eb2d2231faa3d9af7d14b5a65fd712cc1f5e23da8038f1c6883f7b7f2079"
+            "sha256": "27a0f6f16a5db0a3e2d6a9cc912efa2504d9305d057d9621f0d847699fba9e49"
           },
           {
             "path": "pcc/frontends/python/codegen/runtime_abi.py",
-            "sha256": "3045cb894ef8611801fd3202855b198f2b721b04522e842357a29d7bf3510ff9"
+            "sha256": "ac564a996ffc36be5bb36aa91c649f253985ed8a455093cf42ce7dd1e1ff6f31"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "554f31cb3f8953efa32f6fc772bc9635f0a59cc8752b00e28de8b127cf112b78"
+            "sha256": "8769b005910881ea1bde97bf4502afd8ee2fde26d596f3204e4ea94d427eb0f7"
           },
           {
             "path": "pcc/frontends/python/codegen/import_lowering.py",
-            "sha256": "c02b11c6e7f733d9981ebf1348f8d89e0b9075caba923ded4694ab91d85e4bcc"
+            "sha256": "a7813d753a565753869cb728d75af2702a700280ff89ef8a19d2eef36a4fedb2"
           },
           {
             "path": "pcc/runtime/py/py_set.py",
-            "sha256": "843445a8b9409bd550650b871c5cc2a343d27e95361b04b9271c7b949d973faf"
+            "sha256": "0feeb0ab5bd7677d50c0171bcd2daeada7cde03e43277132ff5b39a58d1ef12c"
           },
           {
             "path": "pcc/frontends/python/codegen/generation_lowering.py",
-            "sha256": "4c962a529fded41f612830e5c183f7ff5ea8be99d30d5528393376b4e529d826"
+            "sha256": "6e4db1bb7b9fc72da5ff45e4d311e9a96033e7f9a98c19632c3d281d651d5e97"
           },
           {
             "path": "pcc/frontends/python/pipeline_import_policy.py",
-            "sha256": "db2fa0ca20bcfff5bd07e6bc57e2b0f1573084cfd46f7b185366ca940fa88a21"
+            "sha256": "2847b30bda717406c56344f9ac9d34152bfedf77783cb8eece50317138814a80"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "4c12dbfd942bde599ec03686268f8b192f83001e4d41f8f4938c46be47f7562f"
+          },
+          {
+            "path": "pcc/runtime/py/py_str_accessors.py",
+            "sha256": "226caf4e804c5451f7fa022e22cfb855dbb70dfb046802133bd8c81c83742780"
           }
         ]
       },
@@ -1833,7 +1841,7 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
+            "sha256": "8769b005910881ea1bde97bf4502afd8ee2fde26d596f3204e4ea94d427eb0f7"
           },
           {
             "path": "pcc/runtime/py/py_number_members.py",
@@ -1896,7 +1904,7 @@
             "sha256": "5e20c5cec9e3cff01eb269f74909046549b47364293cc37a776156f0ec6e2c9e"
           }
         ],
-        "source_revision": "sha256:8d75f9aba398306b6d8832109d066425e1c62917edd6d7450f7a36e5da14566a"
+        "source_revision": "sha256:1147df1ca26b10f3c0addd64a806e334366b4f1311b07ec10267f2d8c67ecbd5"
       },
       "acceptance": [],
       "tests": [
@@ -1923,7 +1931,7 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
+            "sha256": "8769b005910881ea1bde97bf4502afd8ee2fde26d596f3204e4ea94d427eb0f7"
           },
           {
             "path": "pcc/runtime/py/py_bytes_members.py",
@@ -1958,7 +1966,7 @@
             "sha256": "908fa1c71e2c126aa0811ac333aa37efb1ddc662d532f9adc6654fca79be604e"
           }
         ],
-        "source_revision": "sha256:d1f005c61d116261a80b7690f56a12591b36edb7a9a76e3de923713be5e7fe75"
+        "source_revision": "sha256:0c323bf6f8c9b5cd23e559efbd6bef6a20af2feee7ab37d2075b739d12978849"
       },
       "acceptance": [],
       "tests": [
@@ -2186,7 +2194,7 @@
       "scope": "A plain compiled function or method can receive its exact positional arguments from a registered vector frame with up to eight arguments including any receiver. Synchronous managed pointer parameters can borrow from that frame. Calls needing signature binding still use the binder. A raised exception ends the call without retry. The compiler selects borrowed slots for eligible locals, owning slots for temporaries and the tuple binder for unpacking and wider calls.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:47875f98613e55052ea9e4d83f185c83988f03924f4ba362aad3896451b9c07a",
+        "source_revision": "sha256:e2b33bd7ceadfe9e3838643cca24f8309d7577afd5656146a27ae477fa187d66",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/call_object_lowering.py",
@@ -2202,7 +2210,7 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
+            "sha256": "8769b005910881ea1bde97bf4502afd8ee2fde26d596f3204e4ea94d427eb0f7"
           },
           {
             "path": "pcc/runtime/py/py_func.py",
@@ -2214,7 +2222,11 @@
           },
           {
             "path": "pcc/runtime/py/py_class_special.py",
-            "sha256": "b5529635b3cef2072cbcb92998d3e13f3ef011432c8afa3479674a9051790cb1"
+            "sha256": "ef9a329891562a9be9d13fd55ce0298870fa4829ccd0ce504b4e2d207711bbf7"
+          },
+          {
+            "path": "pcc/stdlib/_pcc_sentinel.py",
+            "sha256": "c368c8d377a039807555ad64c9b18abf3c13b0bf35d2f79e33839eb7e58af52f"
           }
         ]
       },
@@ -2231,7 +2243,9 @@
         "tests/python/test_imported_constructor_binding.py::test_imported_constructor_uses_one_published_binder",
         "tests/python/test_variadic_parameter_carriers.py::test_scalar_variadic_calls_bind_and_forward_pointer_carriers",
         "tests/python/test_walrus_object_ownership.py::test_walrus_call_operand_publishes_before_rebinding",
-        "tests/python/test_class_new_protocol.py::test_dynamic_constructors_keep_arguments_and_reject_bad_results"
+        "tests/python/test_class_new_protocol.py::test_dynamic_constructors_keep_arguments_and_reject_bad_results",
+        "tests/python/test_runtime_entry_handoff.py::test_sentinel_publishes_only_a_complete_instance",
+        "tests/python/test_sentinel_builtin.py::test_sentinel_and_abc_functions"
       ],
       "diagnostics": [],
       "evidence": []
