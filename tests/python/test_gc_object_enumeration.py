@@ -359,6 +359,21 @@ extern int64_t pcc_gc_index_py_hash_ptr(void *);
 #define MAX_CAP 131072
 static PyObject *prior[MAX_CAP];
 
+/* Observe the physical search path, independently of find_slot's result.
+ * A resident's home-to-slot prefix must contain no empty slot. */
+static int path_reaches(PyObject **table, int64_t cap, int64_t slot, int64_t hole) {
+    int64_t mask=cap-1;
+    int64_t q=pcc_gc_index_py_hash_ptr(table[slot])&mask;
+    int seen=hole<0;
+    for(int64_t n=0;n<cap;n++) {
+        if(!table[q]) return 0;
+        if(q==hole) seen=1;
+        if(q==slot) return seen;
+        q=(q+1)&mask;
+    }
+    return 0;
+}
+
 int main(void) {
     py_gc_init();
     py_gc_disable();
@@ -403,11 +418,13 @@ int main(void) {
         }
     }
     if(!removed || !moved) return 14;
+    if(!path_reaches(table,cap,(hole+1)&mask,hole)) return 24;
     int64_t live=0;
     for(int64_t j=0;j<cap;j++) {
         prior[j]=table[j];
         if(prior[j]){
             if(pcc_gc_managed_pointer_find_slot(table,cap,prior[j])!=j) return 15;
+            if(!path_reaches(table,cap,j,-1)) return 25;
             live++;
         }
     }
@@ -423,6 +440,7 @@ int main(void) {
     for(int64_t j=0;j<cap;j++) {
         if(table[j]){
             if(table[j]==removed || pcc_gc_managed_pointer_find_slot(table,cap,table[j])!=j) return 19;
+            if(!path_reaches(table,cap,j,-1)) return 26;
             live++;
         }
         if(prior[j] && prior[j]!=removed){

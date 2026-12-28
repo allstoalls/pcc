@@ -1,0 +1,257 @@
+"""Cyclic distance comparison used by the actual managed-index backshift.
+
+The scan moves a key when its probe distance covers the distance from the
+hole. This establishes that the hole lies on the key's own search path.
+It does not yet establish preservation of every resident's lookup chain.
+"""
+from __future__ import annotations
+from pcc.proof.allocator_probe_roster_source import distance, power_two, physical_index, roster_from
+from pcc.proof.allocator_probe_roster import distance_inside, physical_exhaustive, physical_distinct
+from pcc.proof.managed_pointer_remove_source import move_selected, moved_word
+from pcc.proof.managed_pointer_remove_scan import strict_after
+from pcc.proof.managed_pointer_rehash_source import managed_probe
+from pcc.proof.allocator_hash_probe_source import Hit, Vacancy
+from pcc.proof.allocator_bind_probe_result import found, hit_position
+from pcc.proof.allocator_rehash_source import word
+from pcc.proof.allocator_rehash import word_here, word_other
+from pcc.proof.arithmetic import monus_back, nat_eq_of_eq, nat_eq_true, nat_eq_refl
+from pcc.proof.collector_refinement import true_is_false
+from pcc.proof.loops import known
+from pcc.proof.prelude import Eq, Refl, Or, Inl, Inr, And, Both, Empty, absurd, trans, sym, cong
+from pcc.proof.runtime import Nat, Fn, Pi, linear, rewrite
+
+
+def cyclic_triangle(cap: Nat,a: Nat,b: Nat,c: Nat,
+        ha: Eq[a<cap,True],hb: Eq[b<cap,True],hc: Eq[c<cap,True]) -> Or[
+        Eq[distance(cap,a,b)+distance(cap,b,c),distance(cap,a,c)],
+        Eq[distance(cap,a,b)+distance(cap,b,c),cap+distance(cap,a,c)]]:
+    match known(b<a):
+        case Inl(ba):
+            first=monus_back(cap,a,linear(ha))
+            match known(c<b):
+                case Inl(cb):
+                    ca: Eq[c<a,True]=linear(cb,ba)
+                    second=monus_back(cap,b,linear(hb))
+                    return rewrite(ba,rewrite(cb,rewrite(ca,Inr(linear(first,second)))))
+                case Inr(cb):
+                    second=monus_back(c,b,linear(cb))
+                    match known(c<a):
+                        case Inl(ca):
+                            return rewrite(ba,rewrite(cb,rewrite(ca,Inl(linear(second)))))
+                        case Inr(ca):
+                            third=monus_back(c,a,linear(ca))
+                            return rewrite(ba,rewrite(cb,rewrite(ca,Inr(linear(first,second,third)))))
+        case Inr(ba):
+            first=monus_back(b,a,linear(ba))
+            match known(c<a):
+                case Inl(ca):
+                    cb: Eq[c<b,True]=linear(ca,ba)
+                    second=monus_back(cap,b,linear(hb))
+                    third=monus_back(cap,a,linear(ha))
+                    return rewrite(ba,rewrite(cb,rewrite(ca,Inl(linear(first,second,third)))))
+                case Inr(ca):
+                    third=monus_back(c,a,linear(ca))
+                    match known(c<b):
+                        case Inl(cb):
+                            second=monus_back(cap,b,linear(hb))
+                            return rewrite(ba,rewrite(cb,rewrite(ca,Inr(linear(first,second,third)))))
+                        case Inr(cb):
+                            second=monus_back(c,b,linear(cb))
+                            return rewrite(ba,rewrite(cb,rewrite(ca,Inl(linear(first,second,third)))))
+
+
+def on_search_path(cap: Nat,a: Nat,b: Nat,c: Nat,
+        ha: Eq[a<cap,True],hb: Eq[b<cap,True],hc: Eq[c<cap,True]) -> Eq[
+        distance(cap,b,c)<=distance(cap,a,c),distance(cap,a,b)<=distance(cap,a,c)]:
+    ab=distance(cap,a,b)
+    bc=distance(cap,b,c)
+    ac=distance(cap,a,c)
+    match cyclic_triangle(cap,a,b,c,ha,hb,hc):
+        case Inl(same):
+            left: Eq[bc<=ac,True]=linear(same)
+            right: Eq[ab<=ac,True]=linear(same)
+            return trans(left,sym(right))
+        case Inr(wrapped):
+            ab_in=distance_inside(cap,a,b,ha,hb)
+            bc_in=distance_inside(cap,b,c,hb,hc)
+            away_left: Eq[bc<=ac,False]=linear(wrapped,ab_in)
+            away_right: Eq[ab<=ac,False]=linear(wrapped,bc_in)
+            return trans(away_left,sym(away_right))
+
+
+def live_move_criterion(cap: Nat,home: Nat,hole: Nat,probe: Nat,key: Nat,
+        h: Eq[home<cap,True],b: Eq[hole<cap,True],c: Eq[probe<cap,True],
+        live: Eq[key==0,False]) -> Eq[
+        move_selected(cap,home,hole,probe,key),distance(cap,home,hole)<=distance(cap,home,probe)]:
+    return rewrite(live,on_search_path(cap,home,hole,probe,h,b,c))
+
+
+def hole_precedes_selected_probe(bits: Nat,home: Nat,hole: Nat,probe: Nat,key: Nat,
+        h: Eq[home<power_two(bits),True],b: Eq[hole<power_two(bits),True],
+        c: Eq[probe<power_two(bits),True],apart: Eq[hole==probe,False],
+        live: Eq[key==0,False],move: Eq[move_selected(power_two(bits),home,hole,probe,key),True]) -> And[
+        Eq[distance(power_two(bits),home,hole)<distance(power_two(bits),home,probe),True],
+        Eq[physical_index(bits,home,distance(power_two(bits),home,hole)),hole]]:
+    cap=power_two(bits)
+    le=trans(sym(live_move_criterion(cap,home,hole,probe,key,h,b,c,live)),move)
+    match physical_exhaustive(bits,home,hole,h,b):
+        case Both(_hole_bound,hole_at):
+            match physical_exhaustive(bits,home,probe,h,c):
+                case Both(_probe_bound,probe_at):
+                    match known(distance(cap,home,hole)<distance(cap,home,probe)):
+                        case Inl(before):
+                            return Both(before,hole_at)
+                        case Inr(not_before):
+                            equal: Eq[distance(cap,home,hole),distance(cap,home,probe)]=linear(le,not_before)
+                            same=trans(sym(hole_at),trans(cong(lambda d:physical_index(bits,home,d),equal),probe_at))
+                            return absurd(true_is_false(hole==probe,nat_eq_of_eq(hole,probe,same),apart))
+
+
+def live_stay_hole_outside(cap: Nat,home: Nat,hole: Nat,probe: Nat,key: Nat,
+        h: Eq[home<cap,True],b: Eq[hole<cap,True],c: Eq[probe<cap,True],
+        live: Eq[key==0,False],stay: Eq[move_selected(cap,home,hole,probe,key),False]) -> Eq[
+        distance(cap,home,probe)<distance(cap,home,hole),True]:
+    outside=trans(sym(live_move_criterion(cap,home,hole,probe,key,h,b,c,live)),stay)
+    return linear(outside)
+
+
+def hit_at_offset(bits: Nat,home: Nat,start: Nat,n: Nat,stop: Nat,
+        read: Fn[Nat,Nat],key: Nat,
+        begin: Eq[start<=stop,True],bound: Eq[stop<start+n,True],
+        live: Eq[key==0,False],at: Eq[read(physical_index(bits,home,stop)),key],
+        prefix: Pi[Nat,lambda i:Fn[Eq[i<stop,True],And[
+            Eq[read(physical_index(bits,home,i))==0,False],
+            Eq[read(physical_index(bits,home,i))==key,False]]]]) -> Eq[
+        managed_probe(roster_from(bits,home,start,n),read,key),Hit(physical_index(bits,home,stop))]:
+    match n:
+        case 0:
+            bad: Empty=linear(begin,bound)
+            return absurd(bad)
+        case _:
+            match known(start==stop):
+                case Inl(same):
+                    equal=nat_eq_true(start,stop,same)
+                    value=trans(cong(lambda i:read(physical_index(bits,home,i)),equal),at)
+                    nonempty: Eq[read(physical_index(bits,home,start))==0,False]=rewrite(value,live)
+                    hit=nat_eq_of_eq(read(physical_index(bits,home,start)),key,value)
+                    return rewrite(nonempty,rewrite(hit,cong(lambda i:Hit(physical_index(bits,home,i)),equal)))
+                case Inr(apart):
+                    less: Eq[start<stop,True]=linear(strict_after(start,stop,begin,apart))
+                    match prefix(start)(less):
+                        case Both(nonempty,miss):
+                            return rewrite(nonempty,rewrite(miss,hit_at_offset(bits,home,start+1,n-1,stop,
+                                read,key,linear(less),linear(bound),live,at,prefix)))
+
+
+def moved_prefix_cell(bits: Nat,home: Nat,hole: Nat,probe: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],
+        hole_at: Eq[physical_index(bits,home,distance(power_two(bits),home,hole)),hole],
+        probe_at: Eq[physical_index(bits,home,distance(power_two(bits),home,probe)),probe],
+        before: Eq[distance(power_two(bits),home,hole)<distance(power_two(bits),home,probe),True],
+        hole_bound: Eq[distance(power_two(bits),home,hole)<power_two(bits),True],
+        probe_bound: Eq[distance(power_two(bits),home,probe)<power_two(bits),True],
+        i: Nat,prior: Eq[i<distance(power_two(bits),home,hole),True],
+        prefix: Pi[Nat,lambda j:Fn[Eq[j<distance(power_two(bits),home,probe),True],And[
+            Eq[read(physical_index(bits,home,j))==0,False],
+            Eq[read(physical_index(bits,home,j))==read(probe),False]]]]) -> And[
+        Eq[moved_word(read,hole,probe,physical_index(bits,home,i))==0,False],
+        Eq[moved_word(read,hole,probe,physical_index(bits,home,i))==read(probe),False]]:
+    cap=power_two(bits)
+    dh=distance(cap,home,hole)
+    dp=distance(cap,home,probe)
+    key=read(probe)
+    ahead: Eq[i<dp,True]=linear(prior,before)
+    q=physical_index(bits,home,i)
+    away_h=trans(sym(cong(lambda s:q==s,hole_at)),
+        physical_distinct(bits,home,i,dh,h,prior,hole_bound))
+    away_p=trans(sym(cong(lambda s:q==s,probe_at)),
+        physical_distinct(bits,home,i,dp,h,ahead,probe_bound))
+    same=trans(word_other(lambda j:word(read,hole,key,j),probe,0,q,away_p),
+        word_other(read,hole,key,q,away_h))
+    match prefix(i)(ahead):
+        case Both(nonempty,miss):
+            return Both(rewrite(same,nonempty),rewrite(same,miss))
+
+
+def moved_key_reached(bits: Nat,home: Nat,hole: Nat,probe: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],b: Eq[hole<power_two(bits),True],
+        c: Eq[probe<power_two(bits),True],apart: Eq[hole==probe,False],
+        live: Eq[read(probe)==0,False],
+        move: Eq[move_selected(power_two(bits),home,hole,probe,read(probe)),True],
+        prefix: Pi[Nat,lambda i:Fn[Eq[i<distance(power_two(bits),home,probe),True],And[
+            Eq[read(physical_index(bits,home,i))==0,False],
+            Eq[read(physical_index(bits,home,i))==read(probe),False]]]]) -> Eq[
+        managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:moved_word(read,hole,probe,q),read(probe)),Hit(hole)]:
+    cap=power_two(bits)
+    dh=distance(cap,home,hole)
+    dp=distance(cap,home,probe)
+    key=read(probe)
+    post: Fn[Nat,Nat]=lambda q:moved_word(read,hole,probe,q)
+    match hole_precedes_selected_probe(bits,home,hole,probe,key,h,b,c,apart,live,move):
+        case Both(before,hole_at):
+            match physical_exhaustive(bits,home,probe,h,c):
+                case Both(probe_bound,probe_at):
+                    hole_bound: Eq[dh<cap,True]=linear(before,probe_bound)
+                    at_hole=trans(word_other(lambda q:word(read,hole,key,q),probe,0,hole,apart),
+                        word_here(read,hole,key))
+                    at=trans(cong(post,hole_at),at_hole)
+                    reached=hit_at_offset(bits,home,0,cap,dh,post,key,linear(),linear(hole_bound),live,at,
+                        lambda i:lambda prior:moved_prefix_cell(bits,home,hole,probe,read,h,
+                            hole_at,probe_at,before,hole_bound,probe_bound,i,prior,prefix))
+                    return trans(reached,cong(Hit,hole_at))
+
+
+def prefix_from_actual_hit(bits: Nat,home: Nat,start: Nat,n: Nat,stop: Nat,i: Nat,
+        read: Fn[Nat,Nat],key: Nat,h: Eq[home<power_two(bits),True],
+        begin: Eq[start<=i,True],prior: Eq[i<stop,True],bound: Eq[stop<start+n,True],
+        inside: Eq[stop<power_two(bits),True],
+        hit: Eq[managed_probe(roster_from(bits,home,start,n),read,key),Hit(physical_index(bits,home,stop))]) -> And[
+        Eq[read(physical_index(bits,home,i))==0,False],
+        Eq[read(physical_index(bits,home,i))==key,False]]:
+    match n:
+        case 0:
+            bad: Empty=linear(begin,prior,bound)
+            return absurd(bad)
+        case _:
+            q=physical_index(bits,home,start)
+            dest=physical_index(bits,home,stop)
+            match known(read(q)==0):
+                case Inl(empty):
+                    result: Eq[managed_probe(roster_from(bits,home,start,n),read,key),Vacancy(q)]=rewrite(empty,Refl())
+                    return absurd(true_is_false(False,cong(found,trans(sym(result),hit)),Refl()))
+                case Inr(nonempty):
+                    match known(read(q)==key):
+                        case Inl(match_key):
+                            result: Eq[managed_probe(roster_from(bits,home,start,n),read,key),Hit(q)]=rewrite(nonempty,rewrite(match_key,Refl()))
+                            same=cong(hit_position,trans(sym(result),hit))
+                            apart=physical_distinct(bits,home,start,stop,h,linear(begin,prior),inside)
+                            return absurd(true_is_false(q==dest,nat_eq_of_eq(q,dest,same),apart))
+                        case Inr(miss):
+                            match known(start==i):
+                                case Inl(same_i):
+                                    equal=nat_eq_true(start,i,same_i)
+                                    return rewrite(sym(equal),Both(nonempty,miss))
+                                case Inr(away):
+                                    step: Eq[managed_probe(roster_from(bits,home,start,n),read,key),
+                                        managed_probe(roster_from(bits,home,start+1,n-1),read,key)]=rewrite(nonempty,rewrite(miss,Refl()))
+                                    return prefix_from_actual_hit(bits,home,start+1,n-1,stop,i,read,key,h,
+                                        strict_after(start,i,begin,away),prior,linear(bound),inside,trans(sym(step),hit))
+
+
+def actual_move_keeps_key_reachable(bits: Nat,home: Nat,hole: Nat,probe: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],b: Eq[hole<power_two(bits),True],
+        c: Eq[probe<power_two(bits),True],apart: Eq[hole==probe,False],
+        live: Eq[read(probe)==0,False],
+        move: Eq[move_selected(power_two(bits),home,hole,probe,read(probe)),True],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(probe)),Hit(probe)]) -> Eq[
+        managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:moved_word(read,hole,probe,q),read(probe)),Hit(hole)]:
+    cap=power_two(bits)
+    dp=distance(cap,home,probe)
+    match physical_exhaustive(bits,home,probe,h,c):
+        case Both(bound,at):
+            exact=trans(hit,sym(cong(Hit,at)))
+            return moved_key_reached(bits,home,hole,probe,read,h,b,c,apart,live,move,
+                lambda i:lambda earlier:prefix_from_actual_hit(bits,home,0,cap,dp,i,read,read(probe),
+                    h,linear(),earlier,linear(bound),bound,exact))

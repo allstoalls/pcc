@@ -67,7 +67,9 @@ class RemoveTable(Table):
             if key:
                 probe=self.tables[p].index(key)
                 assert probe!=where
-                assert model.move_selected(self.cap,self.env["pcc_gc_index_py_hash_ptr"](key)&(self.cap-1),where,probe,key)
+                home=self.env["pcc_gc_index_py_hash_ptr"](key)&(self.cap-1)
+                assert model.move_selected(self.cap,home,where,probe,key)
+                assert self.probe(key).index==probe
                 expected=[model.moved_word(lambda i:self.tables[p][i],where,probe,i) for i in range(self.cap)]
                 self.tables[p][where]=key
                 self.hole=probe
@@ -75,6 +77,10 @@ class RemoveTable(Table):
                 self.trace.append(probe)
                 observed=[model.logical_word(lambda i:self.tables[p][i],self.hole,i) for i in range(self.cap)]
                 assert observed==expected
+                from pcc.proof.managed_pointer_rehash_source import managed_probe
+                from pcc.proof.allocator_hash_probe_source import Hit
+                roster=[(home+d)&(self.cap-1) for d in range(self.cap)]
+                assert managed_probe(roster,observed.__getitem__,key)==Hit(where)
                 assert Counter(x for x in observed if x)==self.residents
             else:
                 self.tables[p][where]=0
@@ -167,3 +173,50 @@ def test_full_table_scan_exhaustion_is_not_a_success():
     result=model.scan(2,0,1,3,rows.__getitem__,lambda _:0,0)
     assert not model.scan_completed(result)
     assert model.scan_moves(result)==[1,2,3]
+
+
+def test_cyclic_move_search_path_certificate(tmp_path):
+    cert=tmp_path/"path.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_remove_path.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_false_cyclic_path_comparison_rejected():
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    old="distance(cap,b,c)<=distance(cap,a,c),distance(cap,a,b)<=distance(cap,a,c)]"
+    assert source.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false cyclic path>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                source.replace(old,old.replace("distance(cap,a,b)<=","distance(cap,a,b)>")))
+
+
+@pytest.mark.parametrize("bits",range(1,6))
+def test_masked_move_criterion_is_exact_search_path(bits):
+    cap=1<<bits
+    mask=cap-1
+    for home in range(cap):
+        for hole in range(cap):
+            for probe in range(cap):
+                # Source expression from the extracted removal function:
+                selected=((probe-home)&mask)>=((probe-hole)&mask)
+                path=[(home+offset)&mask for offset in range(((probe-home)&mask)+1)]
+                assert model.move_selected(cap,home,hole,probe,8)==selected
+                assert selected==(hole in path)
+                if hole!=probe and selected:
+                    assert path.index(hole)<path.index(probe)
+                assert not model.move_selected(cap,home,hole,probe,0)
+
+
+def test_false_moved_key_keeps_old_slot_rejected():
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    head,tail=source.split("def actual_move_keeps_key_reachable(",1)
+    old="lambda q:moved_word(read,hole,probe,q),read(probe)),Hit(hole)]:"
+    assert tail.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false moved lookup slot>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                head+"def actual_move_keeps_key_reachable("+
+                                tail.replace(old,old.replace("Hit(hole)","Hit(probe)")))
