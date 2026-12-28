@@ -131,6 +131,20 @@ def _shape(path: Path):
     return payloads, relocs, symbols
 
 
+#: GNU as fills the padding of code with these, where pcc writes one-byte nops.
+_LONG_NOPS = ("66 66 2e 0f 1f 84 00 00 00 00 00", "66 2e 0f 1f 84 00 00 00 00 00", "66 0f 1f 84 00 00 00 00 00", "0f 1f 84 00 00 00 00 00",
+              "0f 1f 80 00 00 00 00", "66 0f 1f 44 00 00", "0f 1f 44 00 00", "0f 1f 40 00", "0f 1f 00", "66 90")
+
+
+def _with_plain_padding(section):
+    data = section.data
+    if section.flags & elf_x86_64.SHF_EXECINSTR:
+        for text in _LONG_NOPS:
+            nop = bytes.fromhex(text)
+            data = data.replace(nop, b"\x90" * len(nop))
+    return data
+
+
 def _elf_shape(path: Path):
     obj = elf_x86_64.parse_relocatable(path.read_bytes())
 
@@ -149,7 +163,7 @@ def _elf_shape(path: Path):
             section.type,
             section.flags,
             section.align,
-            section.data,
+            _with_plain_padding(section),
             section.mem_size,
             tuple(
                 (

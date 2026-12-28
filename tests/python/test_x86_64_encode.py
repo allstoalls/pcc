@@ -320,6 +320,17 @@ _EMITTER_SHAPES = (
     "push 127",
     "push -128",
     "ud2",
+    "and al, 1",
+    "cmp al, 200",
+    "sub ax, 1000",
+    "add eax, 1000",
+    "cmp eax, 127",
+    "xor eax, 0x80000000",
+    "or rax, 1000",
+    "sub rax, -4096",
+    "and cl, 1",
+    "add ecx, 1000",
+    "add r8, 1000",
 )
 
 

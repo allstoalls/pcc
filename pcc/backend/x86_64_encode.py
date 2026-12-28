@@ -901,6 +901,11 @@ def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction
                 signed_only=width == 64,
             )
             immediate = _int_bytes(src.value, immediate_width)
+        if dst.code == 0 and opcode != b"\x83":
+            # The accumulator has a form without a ModRM byte, as in GNU as.
+            prefix = _legacy_width(width) + (b"\x48" if width == 64 else b"")
+            short = _BINARY_IMM_GROUP[mnemonic] * 8 + (4 if width == 8 else 5)
+            return EncodedInstruction(prefix + bytes((short,)) + immediate)
         base = _modrm_instruction(
             pc=pc, legacy=_legacy_width(width), opcode=opcode,
             width=width, reg=group_reg, rm=dst,
