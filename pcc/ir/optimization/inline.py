@@ -49,6 +49,9 @@ from .text_tokens import SAFEPOINT_POLL_LOAD_ORDERING, global_name_counts, repla
 
 # Largest definition body (instructions) include_definitions inlines.
 DEFINITION_LIMIT = 32
+# Largest definition that joins pointers, if it calls nothing. One with a call
+# stays one: what error paths ask has hundreds of callers.
+JOINED_POINTER_LIMIT = 32
 # Largest definition that another module of an archive can take a copy of
 # (pcc.frontends.python.runtime_cross_module_inline).
 IMPORT_LIMIT = 24
@@ -116,12 +119,11 @@ def inline_module(
             continue
         if include_definitions:
             instruction_count = sum(len(block.instructions) for block in blocks)
-            if instruction_count > definition_limit:
+            if instruction_count > definition_limit and not is_alwaysinline:
                 continue
             if len(blocks) > 1 and (
-                re.search(r"=\s*phi\s+ptr\b", body_text)
-                or header.split("@", 1)[0].split()[-1] == "ptr"
-            ):
+                "phi ptr " in body_text or header.split("@", 1)[0].split()[-1] == "ptr"
+            ) and (not is_alwaysinline and (instruction_count > JOINED_POINTER_LIMIT or " call " in body_text) or _merges_roots(fn)):
                 # Splicing a multi-block callee joins its exits in a new
                 # continuation and clones the PHIs it already had.  A merged
                 # managed pointer loses the single root the precise stack map
@@ -226,6 +228,59 @@ def inline_module(
     new_text, _ = simplify_module_text(new_text)
     new_text = _drop_dead_internal_callees(new_text, candidates)
     return new_text, True
+
+
+def _address_of(text: str) -> str:
+    """The pointer that a load reads or a getelementptr starts from."""
+    return text.split(", ptr ", 1)[1].split(",", 1)[0].split(" ", 1)[0].strip() if ", ptr " in text else ""
+
+
+def _incoming_values(text: str) -> list[str]:
+    return [part.split(",", 1)[0].strip() for part in text.split("[")[1:]]
+
+
+def _merges_roots(fn) -> bool:
+    """Whether a splice of ``fn`` can merge pointers of two origins.
+
+    The caller may have loaded an argument from a root of its frame, and what
+    is loaded from an address inside an argument may be such a root. Any other
+    pointer of the callee has no root: ``null``, a global, what a call gives,
+    a number, and what is loaded from memory that one of these points to. To
+    merge pointers without a root, or one pointer with itself, is harmless.
+    """
+    defined: dict = {}
+    merges: list[list[str]] = []
+    returned: list[str] = []
+    for block in fn.blocks:
+        for instruction in block.instructions:
+            if instruction.result_name is not None:
+                defined["%" + instruction.result_name] = instruction
+                if instruction.opcode == "phi" and "phi ptr " in instruction.text:
+                    merges.append(_incoming_values(instruction.text))
+            elif instruction.opcode == "ret" and "ret ptr " in instruction.text:
+                returned.append(instruction.text.split()[2])
+    merges.append(returned)
+
+    def loaded(address: str) -> bool:
+        """Whether the address is in memory that a global or a loaded pointer points to."""
+        while address in defined and defined[address].opcode == "getelementptr":
+            address = _address_of(defined[address].text)
+        return address.startswith("@") or address in defined and defined[address].opcode == "load"
+
+    def rootless(value: str, seen: set[str]) -> bool:
+        while value in defined and value not in seen:
+            seen.add(value)
+            instruction = defined[value]
+            if instruction.opcode == "load":
+                return loaded(_address_of(instruction.text))
+            if instruction.opcode == "phi":
+                return all(rootless(item, seen) for item in _incoming_values(instruction.text))
+            if instruction.opcode != "getelementptr":
+                return instruction.opcode in ("call", "inttoptr")
+            value = _address_of(instruction.text)
+        return value in seen or value == "null" or value.startswith("@")
+
+    return any(len(set(values)) > 1 and not all(rootless(value, set()) for value in values) for values in merges)
 
 
 def _calls_that_keep_importable(module) -> dict[str, set[str]]:

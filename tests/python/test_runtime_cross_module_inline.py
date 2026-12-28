@@ -129,6 +129,23 @@ def test_oversized_definitions_are_not_selected(monkeypatch):
     assert "lock_depth" in table and "take_lock" not in table
 
 
+def test_a_larger_definition_with_one_call_in_the_archive_is_always_inlined():
+    steps = [f"  %v{index} = add i64 {'%v' + str(index - 1) if index else '%x'}, %x" for index in range(xinline.MAX_INSTRUCTIONS + 20)]
+    large = "\n".join([TARGET + "define external i64 @large(i64 %x) {", "entry:", *steps, f"  ret i64 %v{len(steps) - 1}", "}"]) + "\n"
+    once = TARGET + "declare i64 @large(i64)\ndefine i64 @asks(i64 %x) {\nentry:\n  %r = call i64 @large(i64 %x)\n  ret i64 %r\n}\n"
+    table = xinline.cross_module_inline_table({"large": large, "once": once})
+    assert table["large"]["define"].endswith(") alwaysinline {")
+    text, _ = xinline.import_cross_module_definitions(once, table, "once")
+    # Far below the size: only the attribute has it inlined.
+    text, _ = inline_module(text, include_definitions=True)
+    assert "call i64 @large" not in text and "%x" in text
+    # A second call would leave two copies of it.
+    again = once.replace("@asks", "@asks_again")
+    assert "large" not in xinline.cross_module_inline_table({"large": large, "once": once, "again": again})
+    much = large.replace("  ret i64", "\n".join(f"  %w{index} = add i64 %x, {index}" for index in range(xinline.MAX_ONCE_INSTRUCTIONS)) + "\n  ret i64")
+    assert "large" not in xinline.cross_module_inline_table({"large": much, "once": once})
+
+
 def test_a_module_gets_copies_of_what_it_calls_and_their_callees():
     table = _table()
     text, copies = xinline.import_cross_module_definitions(USER, table, "user")
@@ -139,7 +156,7 @@ def test_a_module_gets_copies_of_what_it_calls_and_their_callees():
     assert "declare void @take_lock(i64)" in text
     # take_twice's own calls reach the copy as well.
     assert text.count("define internal void @take_lock.pcc.xinl(i64 %index) {") == 1
-    assert "define internal void @take_twice.pcc.xinl(i64 %index) {" in text
+    assert "define internal void @take_twice.pcc.xinl(i64 %index) alwaysinline {" in text
     assert text.count("@lock_state = external thread_local global i64, align 8") == 1
     assert text.count("declare ptr @llvm.threadlocal.address.p0(ptr)") == 1
     # The defining module imports nothing of its own.

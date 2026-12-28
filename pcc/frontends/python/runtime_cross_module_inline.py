@@ -27,6 +27,9 @@ import re
 INLINE_SUFFIX = ".pcc.xinl"
 # Copies the inliner then sees; its own limit (96) decides the call sites.
 MAX_INSTRUCTIONS = 64
+# A function that the archive calls from one place only: its copy is no more
+# code there than the call was elsewhere, so it is always inlined.
+MAX_ONCE_INSTRUCTIONS = 128
 # Twice, as the runtime's own list: a copy's calls to other copies are
 # inlined in the second round. Slow paths are outlined after this inlining
 # (owned_runtime_build defers the module's own outlining to it).
@@ -188,8 +191,14 @@ def cross_module_inline_table(modules: dict[str, str], limit: int = 0) -> dict[s
     ``modules`` maps a module name to its optimized IR. An entry holds the
     defining module, the copy's define line and body, and the declarations
     of the symbols the body references. ``limit`` is in instructions, 0 for
-    MAX_INSTRUCTIONS.
+    MAX_INSTRUCTIONS, and MAX_ONCE_INSTRUCTIONS for a function with one call.
     """
+    calls: dict[str, int] = {}
+    for text in modules.values():
+        for line in text.split("\n"):
+            if "call" in line:
+                for target in _CALL_TARGET_RE.findall(line):
+                    calls[target] = calls.get(target, 0) + 1
     table: dict[str, dict] = {}
     for module, text in modules.items():
         private = _symbols_defined_privately(text)
@@ -199,7 +208,8 @@ def cross_module_inline_table(modules: dict[str, str], limit: int = 0) -> dict[s
             if match.group("head").split(" ", 1)[0] in _PRIVATE_LINKAGE:
                 continue
             instructions = [line for line in body if line.strip() and not line.rstrip().endswith(":")]
-            if len(instructions) > (limit or MAX_INSTRUCTIONS):
+            once = calls.get(name) == 1
+            if len(instructions) > (limit or (MAX_ONCE_INSTRUCTIONS if once else MAX_INSTRUCTIONS)):
                 continue
             joined = "\n".join(body)
             if any(token in joined for token in _REJECTED_TOKENS):
@@ -224,7 +234,7 @@ def cross_module_inline_table(modules: dict[str, str], limit: int = 0) -> dict[s
             table[name] = {
                 "module": module,
                 "define": "define internal " + " ".join(head) + " @" + name + INLINE_SUFFIX
-                          + "(" + match.group("params") + ") {",
+                          + "(" + match.group("params") + (") alwaysinline {" if once else ") {"),
                 "body": body,
                 "declarations": needed,
             }
