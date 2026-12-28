@@ -1,7 +1,10 @@
 import os
 import sys
 
-from pcc.driver.cli_contract import BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES, IR_SCAFFOLD_CHOICES, cli_input_path
+from pcc.driver.cli_contract import (
+    BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES,
+    IR_SCAFFOLD_CHOICES, cli_input_path, python_version_request,
+)
 
 from pcc.driver.cli_shared_paths import (
     _iter_py_sources_under,
@@ -246,6 +249,7 @@ The default backend is self. Native capability gaps fail explicitly.
 
 Options:
   -h, --help                Show this help message and exit.
+  -V, --version             Print the Python version. Use -VV for the PCC runtime identity.
   env info [--json]         Inspect the selected pcc package environment.
   inspect PATH [--json]     Inspect a native artifact without executing it.
   bindgen HEADER [-o PATH]  Generate extern declarations from expanded C prototypes.
@@ -10407,6 +10411,10 @@ def _bootstrap_cli_main_impl(
         from pcc.frontends.c.evaluator.native_artifact import run_native_c_artifact
 
         return run_native_c_artifact(raw_argv[1], raw_argv[2])
+    version_text = python_version_request(raw_argv)
+    if version_text:
+        _write_text(version_text)
+        return 0
     if len(raw_argv) == 1 and raw_argv[0] == "--tooling-capabilities":
         _write_text(python_tooling_capabilities_json())
         return 0

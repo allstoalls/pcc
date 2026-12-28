@@ -8,6 +8,7 @@ from pcc.driver.cli_contract import (
     DIAGNOSTIC_FORMAT_CHOICES,
     IR_SCAFFOLD_CHOICES,
     cli_input_path,
+    python_version_request,
 )
 from pcc.driver.python_program import (
     become as _become_program,
@@ -30,6 +31,7 @@ Any arguments after PATH (or after --) are passed to the compiled program.
 
 Options:
   -h, --help                Show this help message and exit.
+  -V, --version             Print the Python version. Use -VV for the PCC runtime identity.
   env info [--json]         Inspect the selected pcc package environment.
   inspect PATH [--json]     Inspect a native artifact without executing it.
   bindgen HEADER [-o PATH]  Generate extern declarations from expanded C prototypes.
@@ -1498,6 +1500,10 @@ def execute_cli(
 
 def _cli_main_impl(argv=None) -> int:
     raw_argv = _normalized_sys_argv() if argv is None else _copy_seq(argv)
+    version_text = python_version_request(raw_argv)
+    if version_text:
+        _write_text(version_text)
+        return 0
     if raw_argv and raw_argv[0] == "inspect":
         from pcc.diagnostics.artifact_inspect import main as inspect_main
 

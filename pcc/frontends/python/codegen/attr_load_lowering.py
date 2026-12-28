@@ -9,7 +9,7 @@ from pcc.frontends.python.codegen.cpy_import_state import (
 
 from pcc.ir.compat import ir
 from pcc.driver.python_target import (
-    PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_VERSION_INFO,
+    PYTHON_RUNTIME_VERSION, PYTHON_TARGET_VERSION_INFO,
     PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO,
 )
 from pcc.frontends.python.builtin_function_values import SYS_EXIT_VALUE
@@ -180,7 +180,7 @@ class AttrLoadLoweringMixin:
         if name in calls:
             return ("runtime", calls[name], ())
         if name == "version":
-            return ("str", PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]")
+            return ("str", PYTHON_RUNTIME_VERSION)
         if name == "byteorder":
             return ("str", "little")
         if name in ("maxunicode", "maxsize"):
@@ -1340,9 +1340,7 @@ class AttrLoadLoweringMixin:
                 if builtin_module == "sys" and expr.name == "version_info":
                     return self._emit_sys_version_info_tuple()
                 if builtin_module == "sys" and expr.name == "version":
-                    return self._emit_str_literal(
-                        PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
-                    )
+                    return self._emit_str_literal(PYTHON_RUNTIME_VERSION)
                 if builtin_module == "gc" and expr.name == "callbacks":
                     callbacks = self.builder.call(
                         self.runtime["py_gc_callbacks_list"],

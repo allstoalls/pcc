@@ -17,7 +17,9 @@ import sys as _native_sys
 
 from _namespace import SimpleNamespace as _SimpleNamespace, give_module_constructor as _give_module_constructor
 from pcc.extern import c_int64, c_obj, extern
-from pcc.driver.python_target import PYTHON_TARGET_FULL_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO
+from pcc.driver.python_target import (
+    PYTHON_RUNTIME_VERSION, PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO,
+)
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
@@ -123,7 +125,7 @@ del _class, _name
 # Runtime version introspection agrees with the compiler's version guards.
 # A package-selection override does not change the executing language target.
 version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
-version: str = PYTHON_TARGET_FULL_VERSION + " (pcc self-host) [pcc]"
+version: str = PYTHON_RUNTIME_VERSION
 # A program has no interpreter options; these are the defaults.
 flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((

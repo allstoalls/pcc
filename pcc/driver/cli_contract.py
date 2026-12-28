@@ -29,6 +29,25 @@ _INPUT_VALUE_OPTIONS = (
 )
 
 
+def python_version_request(argv) -> str:
+    """Read leading Python version flags, leaving application arguments alone."""
+    if not argv or not (argv[0] == "--version" or argv[0].startswith("-V")):
+        return ""
+    from pcc.driver.python_target import PYTHON_RUNTIME_VERSION, PYTHON_TARGET_FULL_VERSION
+
+    count = 0
+    for word in argv:
+        if word == "--version":
+            count += 1
+        elif word.startswith("-V") and not word[1:].strip("V"):
+            count += len(word) - 1
+        elif word in ("-", "--", "-m", "-c") or not word.startswith("-"):
+            break
+        else:
+            return ""
+    return "Python " + (PYTHON_RUNTIME_VERSION if count > 1 else PYTHON_TARGET_FULL_VERSION)
+
+
 def cli_input_path(argv: list[str]) -> str:
     """Locate the input without confusing option values/program arguments."""
     index = 0

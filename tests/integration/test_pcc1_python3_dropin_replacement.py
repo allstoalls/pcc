@@ -87,6 +87,21 @@ def _reference(script):
     return result
 
 
+def test_installed_python3_reports_the_language_and_implementation(installed_role, tmp_path):
+    from pcc.driver.python_target import PYTHON_RUNTIME_VERSION, PYTHON_TARGET_FULL_VERSION
+
+    assert "CPython " + PYTHON_TARGET_FULL_VERSION == ORACLE_BASELINE
+
+    env, log = _guarded_hostless_env(tmp_path, installed_role.parent.parent)
+    env["PATH"] = os.pathsep.join((str(installed_role.parent), str(tmp_path / "host-command-guard")))
+    for args in (["-V"], ["--version"], ["-VV"]):
+        result = subprocess.run(["python3", *args], cwd=tmp_path, env=env,
+                                capture_output=True, text=True, timeout=20)
+        expected = "Python " + (PYTHON_RUNTIME_VERSION if args == ["-VV"] else PYTHON_TARGET_FULL_VERSION)
+        assert (result.returncode, result.stdout, result.stderr) == (0, expected + "\n", "")
+    assert not log.exists(), log.read_text(encoding="utf-8")
+
+
 def test_installed_python3_preserves_the_launcher_and_arguments(installed_role, tmp_path):
     script = tmp_path / "script directory" / "entry.py"
     script.parent.mkdir()

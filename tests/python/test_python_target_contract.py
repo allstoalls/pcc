@@ -52,6 +52,33 @@ class VersionFolder(ControlFlowLoweringMixin):
         return "sys" if name == "sys" else ""
 
 
+@pytest.mark.parametrize("args, verbose", [
+    (["-V"], False), (["--version"], False), (["-V", "missing.py", "-V"], False),
+    (["-VV"], True), (["-V", "--version"], True), (["--version", "--version"], True),
+])
+def test_compiler_version_matches_the_python_target(args, verbose, capfd):
+    from pcc.driver import cli_bootstrap, cli_core
+
+    reference = subprocess.run([host_sys.executable, *args], capture_output=True, text=True, timeout=10)
+    assert (reference.returncode, reference.stderr) == (0, "")
+    # Repeated -V reports the implementation's own build details.
+    assert reference.stdout.startswith("Python " + python_target.PYTHON_TARGET_FULL_VERSION)
+    expected = "Python " + sys.version + "\n" if verbose else reference.stdout
+    for driver in (cli_bootstrap.bootstrap_cli_main, cli_core.cli_main):
+        assert driver(args) == 0
+        assert capfd.readouterr() == (expected, "")
+
+
+@pytest.mark.parametrize("args", [
+    ["app.py", "--version"], ["-c", "pass", "-V"], ["-m", "pkg", "--version"],
+    ["--", "-V"], ["-Vx"], ["-V", "--unknown"],
+])
+def test_version_request_does_not_swallow_other_options(args):
+    from pcc.driver.cli_contract import python_version_request
+
+    assert python_version_request(args) == ""
+
+
 def test_version_literals_emission_and_provider_agree():
     target = (3, 15, 3)
     assert python_target.PYTHON_TARGET_VERSION_INFO == target
