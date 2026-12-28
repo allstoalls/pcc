@@ -24,6 +24,8 @@ from pcc.unsafe import (
 
 pcc_list_item_alone = extern("pcc_list_item_alone", (c_ptr, c_int64), c_ptr)
 pcc_list_append_alone = extern("pcc_list_append_alone", (c_ptr, c_ptr), c_int64)
+pcc_list_store_alone = extern("pcc_list_store_alone", (c_ptr, c_int64, c_ptr), c_int64)
+pcc_list_pop_alone = extern("pcc_list_pop_alone", (c_ptr, c_int64), c_ptr)
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
 pcc_gc_native_frame_enter = extern(
@@ -519,6 +521,8 @@ pcc_list_body_py_list_setitem = extern(
 
 @c_abi_export("py_list_setitem")
 def py_list_setitem(lst: c_ptr, i: int, item: c_ptr) -> int:
+    if pcc_list_store_alone(lst, i, item) != 0:
+        return 0
     # GC0 disabled frame tracking needs no native activation protocol here.
     # Its original input owners/counts still protect the body's raw inputs.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
@@ -836,6 +840,9 @@ pcc_list_body_py_list_pop = extern(
 
 @c_abi_export("py_list_pop")
 def py_list_pop(lst: c_ptr, i: int) -> c_ptr:
+    popped = pcc_list_pop_alone(lst, i)
+    if ptr_is_null(popped) == 0:
+        return popped
     native_frame_bytes: int = 40
     native_range_capacity: int = 8
     native_ranges_bytes: int = 128

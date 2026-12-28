@@ -1,4 +1,4 @@
-"""How a process with one thread reads and appends an item of a list, translated from the runtime's source.
+"""How a process with one thread reads, appends, replaces and pops an item of a list, translated from the runtime's source.
 
 Written by ``python -m pcc.proof.extract_lone_list``. Do not edit: change the
 runtime and write it again. The process has one thread and GC0 with plain
@@ -13,7 +13,9 @@ with the list of what it did. The questions:
 room; ``some``: the item is not NULL; ``small``: it is an immediate; ``ordinary``:
 its type is one that is counted here; ``dying``, ``lasting``, ``dead``: it is being
 deallocated, is immortal, has no reference. Of a caller: ``taken``: the short way
-had an item; ``sequence``: the object is a builtin sequence.
+had an item; ``sequence``: the object is a builtin sequence. ``counted``:
+``pcc_gc_store_alone`` takes the value; ``inner``: the place is not the last;
+``empty``: the list has no item; ``bytes``: the object is a bytearray.
 """
 from __future__ import annotations
 
@@ -66,6 +68,21 @@ class End(Event):
 @dataclass(frozen=True)
 class Other(Event):
     """Something else decides."""
+
+
+@dataclass(frozen=True)
+class Set(Event):
+    """The place has the new item, and the old one is let go."""
+
+
+@dataclass(frozen=True)
+class Close(Event):
+    """The items after the place come one place down."""
+
+
+@dataclass(frozen=True)
+class Shorter(Event):
+    """The list has one item less."""
 
 
 def item_alone(address: Bool, listed: Bool, leaving: Bool, negative: Bool, before: Bool, after: Bool, some: Bool, small: Bool, ordinary: Bool, dying: Bool, lasting: Bool, dead: Bool) -> And[Bool, list[Event]]:
@@ -226,3 +243,63 @@ def subscript_alone(taken: Bool) -> And[Bool, list[Event]]:
 def subscript(listed: Bool) -> And[Bool, list[Event]]:
     """A subscript from there: ``py_obj_subscript``."""
     return Both(True, []) if listed else Both(False, [Other(), Raise()])
+
+
+def store_alone(address: Bool, listed: Bool, leaving: Bool, negative: Bool, before: Bool, after: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
+    """``pcc_list_store_alone``."""
+    return (
+        (
+            (
+                (
+                    Both(False, []) if leaving
+                    else (
+                        (Both(False, []) if before else Both(True, [Set()]) if counted else Both(False, [])) if negative
+                        else Both(False, []) if after else Both(True, [Set()]) if counted else Both(False, [])
+                    )
+                ) if listed
+                else Both(False, [])
+            ) if address
+            else Both(False, [])
+        ) if some
+        else Both(False, [])
+    )
+
+
+def store_item(negative: Bool, before: Bool, after: Bool) -> And[Bool, list[Event]]:
+    """The assignment to a place under the lock of the list: ``py_list_setitem``."""
+    return (Both(False, [Raise()]) if before else Both(True, [Set()])) if negative else Both(False, [Raise()]) if after else Both(True, [Set()])
+
+
+def pop_alone(address: Bool, listed: Bool, leaving: Bool, negative: Bool, before: Bool, after: Bool, some: Bool, inner: Bool) -> And[Bool, list[Event]]:
+    """``pcc_list_pop_alone``."""
+    return (
+        (
+            (
+                Both(False, []) if leaving
+                else (
+                    (Both(False, []) if before else Both(True, append([Close()] if inner else [], [Shorter()])) if some else Both(False, [])) if negative
+                    else Both(False, []) if after else Both(True, append([Close()] if inner else [], [Shorter()])) if some else Both(False, [])
+                )
+            ) if listed
+            else Both(False, [])
+        ) if address
+        else Both(False, [])
+    )
+
+
+def pop_item(negative: Bool, before: Bool, after: Bool, inner: Bool) -> And[Bool, list[Event]]:
+    """The pop under the lock of the list: ``py_list_pop``."""
+    return (
+        (Both(False, [Raise()]) if before else Both(True, append([Close()] if inner else [], [Shorter()]))) if negative
+        else Both(False, [Raise()]) if after else Both(True, append([Close()] if inner else [], [Shorter()]))
+    )
+
+
+def assign_alone(taken: Bool) -> And[Bool, list[Event]]:
+    """``py_obj_assign_subscript`` up to where the ordinary way begins."""
+    return Both(True, []) if taken else Both(False, [])
+
+
+def assign(listed: Bool) -> And[Bool, list[Event]]:
+    """The assignment to a subscript from there: ``py_obj_assign_subscript``."""
+    return Both(True, []) if listed else Both(False, [Other()])

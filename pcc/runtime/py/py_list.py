@@ -75,6 +75,8 @@ py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_hold_alone = extern("pcc_gc_hold_alone", (c_ptr,), c_int64)
+pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_plain_key_eq_locked = extern("pcc_plain_key_eq_locked", (c_ptr, c_ptr, c_int64), c_int64)
 py_list_concat = extern("py_list_concat", (c_ptr, c_ptr), c_ptr)
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
 py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
@@ -841,6 +843,88 @@ def pcc_list_append_alone(lst, item) -> int:
     store_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), length * C_POINTER_SIZE, item)
     store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
     return 1
+
+
+@c_abi_export("pcc_list_store_alone")
+def pcc_list_store_alone(lst, i: int, item) -> int:
+    """``lst[i] = item`` while the process has one thread; 0 when the ordinary
+    way has to decide, and then nothing has happened. The last step lets go of
+    the item that was there."""
+    if ptr_is_null(item) != 0 or _is_list_alone(lst) == 0:
+        return 0
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if i < 0:
+        i = i + length
+    if i < 0 or i >= length:
+        return 0
+    if pcc_gc_store_alone(ptr_add(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), i * C_POINTER_SIZE), item) == 0:
+        return 0
+    return 1
+
+
+@c_abi_export("pcc_list_pop_alone")
+def pcc_list_pop_alone(lst, i: int):
+    """``lst.pop(i)`` while the process has one thread: the reference that the
+    list had. NULL when the ordinary way has to decide, and then nothing has
+    happened."""
+    if _is_list_alone(lst) == 0:
+        return null()
+    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+    if i < 0:
+        i = i + length
+    if i < 0 or i >= length:
+        return null()
+    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
+    item = load_ptr(items, i * C_POINTER_SIZE)
+    if ptr_is_null(item) != 0:
+        return null()
+    if i < length - 1:
+        memmove(ptr_add(items, i * C_POINTER_SIZE), ptr_add(items, (i + 1) * C_POINTER_SIZE), (length - i - 1) * C_POINTER_SIZE)
+    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)
+    return item
+
+
+# How many places pcc_list_same_run looks at in one transaction.
+_SAME_RUN_PLACES = 4096
+
+
+@c_abi_export("pcc_list_same_run")
+def pcc_list_same_run(a, b, first: int) -> int:
+    """The first place from ``first`` where two lists do not have the same
+    object or two that are plainly equal, or the length of the shorter list.
+
+    A comparison goes on from there with owners of the two items, because an
+    ``__eq__`` may have to decide. Nothing here runs code of the program, so
+    the locks of the two lists keep the items.
+    """
+    position: int = first
+    going: int = 1
+    while going == 1:
+        _list_lock_pair(a, b)
+        length: int = load_i64(a, PYLISTOBJECT_LENGTH_OFFSET)
+        other: int = load_i64(b, PYLISTOBJECT_LENGTH_OFFSET)
+        if other < length:
+            length = other
+        last: int = position + _SAME_RUN_PLACES
+        if last >= length:
+            last = length
+            going = 0
+        items_a = load_ptr(a, PYLISTOBJECT_ITEMS_OFFSET)
+        items_b = load_ptr(b, PYLISTOBJECT_ITEMS_OFFSET)
+        alike: int = 1
+        while position < last and alike == 1:
+            left = load_ptr(items_a, position * C_POINTER_SIZE)
+            right = load_ptr(items_b, position * C_POINTER_SIZE)
+            if ptr_eq(left, right) == 0:
+                alike = 0
+                if ptr_is_null(left) == 0 and ptr_is_null(right) == 0:
+                    alike = pcc_plain_key_eq_locked(left, right, 0)
+            if alike == 1:
+                position = position + 1
+        if alike != 1:
+            going = 0
+        _list_unlock_pair(a, b)
+    return position
 
 
 def _append_existing_capacity_gc0(list_slot, item_slot) -> int:
@@ -2286,28 +2370,20 @@ def _native_body_py_list_pop(_native_inputs, i: int):
         pcc_gc_native_root_unbind(result_handle)
         return null()
     length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    if length == 0:
+    idx: int = _normalize_index(i, length, 0)
+    if idx < 0:
         _list_unlock(locked)
         pcc_gc_native_root_unbind(result_handle)
-        py_raise_owned(py_exc_new(5, cstr("pop from empty list")))  # PY_EXC_INDEXERROR
+        message = cstr("pop index out of range")
+        if length == 0:
+            message = cstr("pop from empty list")
+        py_raise_owned(py_exc_new(5, message))  # PY_EXC_INDEXERROR
         return null()
-    idx: int = 0
-    if i == -1:
-        idx = length - 1
-    else:
-        idx = _normalize_index(i, length, 0)
-        if idx < 0:
-            _list_unlock(locked)
-            pcc_gc_native_root_unbind(result_handle)
-            py_raise_owned(py_exc_new(5, cstr("pop index out of range")))  # PY_EXC_INDEXERROR
-            return null()
     items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
     v = pcc_gc_load_ptr(lst, ptr_add(items, idx * 8))
     store_ptr(result_slot, 0, v)
     if idx < length - 1:
-        src = ptr_add(items, (idx + 1) * 8)
-        dst = ptr_add(items, idx * 8)
-        memmove(dst, src, (length - idx - 1) * 8)
+        memmove(ptr_add(items, idx * 8), ptr_add(items, (idx + 1) * 8), (length - idx - 1) * 8)
     store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)
     _list_unlock(locked)
     pcc_gc_native_root_unbind(result_handle)

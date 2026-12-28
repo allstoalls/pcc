@@ -1,11 +1,13 @@
-"""A process with one thread reads and appends an item of a list as the ordinary way does.
+"""A process with one thread reads, appends, replaces and pops an item of a list as the ordinary way does.
 
-``pcc_list_item_alone`` and ``pcc_list_append_alone`` leave out the lock of the
-list and the atomic counts. ``item_as_before`` and ``appended_as_before``: when
-they answer, they have done what the ordinary way does, step by step, and when
-they do not, they have done nothing, so that goes on. ``in_the_list``: an item
-comes only from a place that a list has. ``step_as_before`` and
-``subscript_as_before`` follow from it for a loop and for ``o[k]``.
+``pcc_list_item_alone``, ``pcc_list_append_alone``, ``pcc_list_store_alone`` and
+``pcc_list_pop_alone`` leave out the lock of the list and the atomic counts.
+``item_as_before``, ``appended_as_before``, ``stored_as_before`` and
+``popped_as_before``: when they answer, they have done what the ordinary way
+does, step by step, and when they do not, they have done nothing, so that goes
+on. ``in_the_list`` and ``stored_in_the_list``: an item comes from, and goes to,
+only a place that a list has. ``step_as_before``, ``subscript_as_before`` and
+``assigned_as_before`` follow from it for a loop, for ``o[k]`` and for ``o[k] = v``.
 
 ``lone_list_source.py`` has all the ways as the runtime has them. That the
 process has one thread while it runs one is ``sole_thread.py``.
@@ -13,7 +15,8 @@ process has one thread while it runs one is ``sole_thread.py``.
 from __future__ import annotations
 
 from pcc.proof.lone_list_source import (
-    Event, append_alone, append_item, item, item_alone, step, step_alone, subscript, subscript_alone,
+    Event, append_alone, append_item, assign, assign_alone, item, item_alone, pop_alone, pop_item, step, step_alone, store_alone, store_item,
+    subscript, subscript_alone,
 )
 from pcc.proof.orders import not_both
 from pcc.proof.prelude import And, Both, Eq, Refl
@@ -154,6 +157,92 @@ def step_as_before(taken: Bool, listed: Bool, after: Bool, means: Pi[Eq[taken, T
 
 
 def subscript_as_before(taken: Bool, listed: Bool, means: Pi[Eq[taken, True], lambda _: Eq[listed, True]]) -> right(subscript_alone(taken), subscript(listed)):
+    if taken:
+        match means(Refl()):
+            case Refl():
+                return Refl()
+    return Refl()
+
+
+def stored_as_before(
+    address: Bool, listed: Bool, leaving: Bool, negative: Bool, before: Bool, after: Bool, some: Bool, counted: Bool,
+) -> right(store_alone(address, listed, leaving, negative, before, after, some, counted), store_item(negative, before, after)):
+    match some, address, listed, leaving, negative, before, after:
+        case (True, True, True, False, True, True, _):
+            return Refl()
+        case (True, True, True, False, True, False, _):
+            match counted:
+                case True:
+                    return Refl()
+                case False:
+                    return Refl()
+        case (True, True, True, False, False, _, True):
+            return Refl()
+        case (True, True, True, False, False, _, False):
+            match counted:
+                case True:
+                    return Refl()
+                case False:
+                    return Refl()
+        case (True, True, True, True, _, _, _):
+            return Refl()
+        case (True, True, False, _, _, _, _):
+            return Refl()
+        case (True, False, _, _, _, _, _):
+            return Refl()
+        case (False, _, _, _, _, _, _):
+            return Refl()
+
+
+def popped_as_before(
+    address: Bool, listed: Bool, leaving: Bool, negative: Bool, before: Bool, after: Bool, some: Bool, inner: Bool,
+) -> right(pop_alone(address, listed, leaving, negative, before, after, some, inner), pop_item(negative, before, after, inner)):
+    match address, listed, leaving, negative, before, after:
+        case (True, True, False, True, True, _):
+            return Refl()
+        case (True, True, False, True, False, _):
+            match some:
+                case True:
+                    return Refl()
+                case False:
+                    return Refl()
+        case (True, True, False, False, _, True):
+            return Refl()
+        case (True, True, False, False, _, False):
+            match some:
+                case True:
+                    return Refl()
+                case False:
+                    return Refl()
+        case (True, True, True, _, _, _):
+            return Refl()
+        case (True, False, _, _, _, _):
+            return Refl()
+        case (False, _, _, _, _, _):
+            return Refl()
+
+
+def stored_in_the_list(
+    address: Bool, listed: Bool, leaving: Bool, before: Bool, after: Bool, some: Bool, counted: Bool,
+    taken: Eq[answers(store_alone(address, listed, leaving, False, before, after, some, counted)), True],
+) -> And[Eq[listed, True], Eq[after, False]]:
+    """A place from the start that gets an item is one of a list, and before its end."""
+    match some, address, listed, leaving, after:
+        case (True, True, True, False, False):
+            return Both(Refl(), Refl())
+        case (True, True, True, False, True):
+            return not_both(False, taken, Refl())
+        case (True, True, True, True, _):
+            return not_both(False, taken, Refl())
+        case (True, True, False, _, _):
+            return not_both(False, taken, Refl())
+        case (True, False, _, _, _):
+            return not_both(False, taken, Refl())
+        case (False, _, _, _, _):
+            return not_both(False, taken, Refl())
+
+
+def assigned_as_before(taken: Bool, listed: Bool, means: Pi[Eq[taken, True], lambda _: Eq[listed, True]]) -> right(assign_alone(taken), assign(listed)):
     if taken:
         match means(Refl()):
             case Refl():

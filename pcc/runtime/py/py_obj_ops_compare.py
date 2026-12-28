@@ -607,7 +607,7 @@ def _cmp_threeway(a, b) -> int:
             n: int = la
             if lb < n:
                 n = lb
-            i: int = 0
+            i: int = pcc_list_same_run(a, b, 0)
             while i < n:
                 ea = py_list_get(a, i)
                 eb = py_list_get(b, i)
@@ -915,12 +915,10 @@ def _eq_value_asked(a, b) -> int:
 
     if ta == PY_TYPE_LIST:                       # LIST
         if tb == PY_TYPE_LIST:
-            la: int = py_list_len(a)
-            lb: int = py_list_len(b)
-            if la != lb:
+            if py_list_len(a) != py_list_len(b):
                 return 0
-            i: int = 0
-            while i < la:
+            i: int = pcc_list_same_run(a, b, 0)
+            while i < py_list_len(a) and i < py_list_len(b):
                 ea = py_list_get(a, i)
                 eb = py_list_get(b, i)
                 eq: int = py_obj_eq(ea, eb)
@@ -928,8 +926,9 @@ def _eq_value_asked(a, b) -> int:
                 py_decref(eb)
                 if eq == 0:
                     return 0
-                i = i + 1
-            return 1
+                i = pcc_list_same_run(a, b, i + 1)
+            # An __eq__ may have changed the lengths.
+            return 1 if py_list_len(a) == py_list_len(b) else 0
 
     if ta == PY_TYPE_DICT:                       # DICT
         if tb == PY_TYPE_DICT:
@@ -1337,6 +1336,8 @@ def _sequence_order(a, b, op: int, is_list: int) -> int:
     index: int = 0
     verdict: int = -3
     while verdict == -3:
+        if is_list != 0:
+            index = pcc_list_same_run(a, b, index)
         length_a: int = py_list_len(a) if is_list != 0 else py_tuple_len(a)
         length_b: int = py_list_len(b) if is_list != 0 else py_tuple_len(b)
         if index >= length_a or index >= length_b:
@@ -1822,6 +1823,7 @@ pcc_sort_words = extern("pcc_sort_words", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64),
 pcc_sort_tagged_items = extern("pcc_sort_tagged_items", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 pcc_list_lock = extern("pcc_list_lock", (c_ptr,), c_void)
 pcc_list_unlock = extern("pcc_list_unlock", (c_ptr,), c_void)
+pcc_list_same_run = extern("pcc_list_same_run", (c_ptr, c_ptr, c_int64), c_int64)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_mode_lease_shard_index = extern("pcc_gc_mode_lease_shard_index", (c_ptr,), c_int64)
 pcc_gc_mode_lease_reserve_shard = extern("pcc_gc_mode_lease_reserve_shard", (c_int64,), c_int64)

@@ -1,4 +1,4 @@
-"""A process with one thread reads and appends an item of a list as the ordinary way does: the runtime against the proof."""
+"""A process with one thread reads, appends, replaces and pops an item of a list as the ordinary way does: the runtime against the proof."""
 
 from __future__ import annotations
 
@@ -73,6 +73,23 @@ def test_the_proof_checks_with_the_translation():
     (LISTS, "pcc_list_append_alone", " and pcc_gc_hold_alone(item) == 0", " and ptr_is_null(item) != 0"),
     # Half an append before the ordinary one.
     (LISTS, "pcc_list_append_alone", "    if length >= load_i64", "    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)\n    if length >= load_i64"),
+    # A store or a pop at a place that the list does not have, or of a list that goes away.
+    (LISTS, "pcc_list_store_alone", "if i < 0 or i >= length:", "if i >= length:"),
+    (LISTS, "pcc_list_store_alone", "if i < 0 or i >= length:", "if i < 0 or i > length:"),
+    (LISTS, "pcc_list_store_alone", "ptr_is_null(item) != 0 or _is_list_alone(lst) == 0", "ptr_is_null(item) != 0"),
+    (LISTS, "pcc_list_pop_alone", "if i < 0 or i >= length:", "if i < 0:"),
+    # A store that did not happen, one in another place, an old item that nobody lets go.
+    (LISTS, "pcc_list_store_alone", "item) == 0:\n        return 0\n", "item) == 0:\n        return 1\n"),
+    (LISTS, "pcc_list_store_alone", "i * C_POINTER_SIZE", "(i + 1) * C_POINTER_SIZE"),
+    (LISTS, "pcc_list_store_alone", "pcc_gc_store_alone(", "pcc_gc_retain_alone("),
+    # A pop that leaves the item in the list, closes the wrong gap or none.
+    (LISTS, "pcc_list_pop_alone", "    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length - 1)\n", ""),
+    (LISTS, "pcc_list_pop_alone", "(length - i - 1)", "(length - i)"),
+    (LISTS, "pcc_list_pop_alone", "    if i < length - 1:\n", "    if i < length - 2:\n"),
+    (LISTS, "_native_body_py_list_pop", "    if idx < length - 1:\n", "    if idx < length:\n"),
+    (LISTS, "_native_body_py_list_pop", "    v = pcc_gc_load_ptr(lst, ptr_add(items, idx * 8))\n", "    v = pcc_gc_load_ptr(lst, items)\n"),
+    (ENTRIES, "py_list_setitem", "        return pcc_list_body_py_list_setitem(inputs, i)", "        return pcc_list_body_py_list_setitem(inputs, 0)"),
+    (OPERATIONS, "py_obj_assign_subscript", "is_tagged_int(key) != 0 and ", "ptr_is_null(key) == 0 and "),
     # A loop that stays where it is, a loop over an iterator, a key that is no small integer.
     (LOOPS, "py_obj_private_for_next", "            store_i64(cursor, 0, index + 1)\n            return listed", "            return listed"),
     (LOOPS, "py_obj_private_for_next", "    if index >= 0:\n", "    if index != 0:\n"),

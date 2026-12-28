@@ -187,6 +187,7 @@ py_str_count_range = extern(
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 pcc_list_item_alone = extern("pcc_list_item_alone", (c_ptr, c_int64), c_ptr)
+pcc_list_store_alone = extern("pcc_list_store_alone", (c_ptr, c_int64, c_ptr), c_int64)
 py_list_set = extern("py_list_set", (c_ptr, c_int64, c_ptr), c_void)
 py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
 py_list_pop = extern("py_list_pop", (c_ptr, c_int64), c_ptr)
@@ -3211,6 +3212,8 @@ def _has_sequence_slots(o) -> int:
 
 @c_abi_export("py_obj_assign_subscript")
 def py_obj_assign_subscript(o, key, value) -> int:
+    if is_tagged_int(key) != 0 and pcc_list_store_alone(o, untag_int(key), value) != 0:
+        return 0
     status: int = py_obj_setitem(o, key, value)
     if status < 0 and py_err_occurred() == 0:
         py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item assignment"))
