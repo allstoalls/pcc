@@ -1,0 +1,192 @@
+"""Runtime operations selected from the supported Python typing features.
+
+The declarations run once at import. In particular, static_declarations
+measures calls through the selected class body and reads of the annotated
+mapping. It excludes parsing, type checking and evaluating annotations.
+"""
+
+import typing
+from typing import TYPE_CHECKING, Generic, NamedTuple, Protocol, Sequence, TypeVar, cast
+
+
+if TYPE_CHECKING:
+    from typing import TypedDict
+
+    class Payload(TypedDict):
+        value: int
+else:
+    adjustment = 2
+
+
+class Reader:
+    if typing.TYPE_CHECKING:
+        factor: int
+    else:
+        factor = 3
+
+    def read(self, row: "Payload") -> int:
+        return self.factor * row["value"] + adjustment
+
+
+def static_declarations(count: int) -> int:
+    total = 0
+    reader = Reader()
+    for i in range(count):
+        total += reader.read({"value": i})
+    return total
+
+
+class Measure(Protocol):
+    def value(self) -> int: ...
+
+    def score(self) -> int:
+        return self.value() + 4
+
+
+class Structural:
+    def __init__(self, amount):
+        self.amount = amount
+
+    def value(self) -> int:
+        return self.amount
+
+    def score(self) -> int:
+        return 2 * self.value() + 1
+
+
+class Inherited(Measure):
+    def __init__(self, amount):
+        self.amount = amount
+
+    def value(self) -> int:
+        return self.amount
+
+
+def read_score(source: Measure) -> int:
+    return source.score()
+
+
+def protocol_annotations(count: int) -> int:
+    total = 0
+    for i in range(count):
+        total += read_score(Structural(i)) + read_score(Inherited(i))
+    return total
+
+
+T = TypeVar("T")
+U = TypeVar("U")
+
+
+def aliases_and_unions(count: int) -> int:
+    total = 0
+    for i in range(count):
+        template = dict[T, list[U]]
+        applied = template[str, int]
+        allowed = str | int | str | None
+        if template.__parameters__ == (T, U) and applied.__origin__ is dict:
+            total += i + 1
+        total += applied.__args__ == (str, list[int])
+        total += allowed == (int | None | str)
+        total += isinstance(i, allowed)
+        total += not isinstance(0.5, allowed)
+        total += issubclass(bool, allowed)
+    return total
+
+
+class Samples(Sequence[int]):
+    def __init__(self, value):
+        self.items = (value, value + 1, value)
+
+    def __getitem__(self, index):
+        return self.items[index]
+
+    def __len__(self):
+        return len(self.items)
+
+
+def abc_alias_bases(count: int) -> int:
+    """Inspect the resolved alias base and use its inherited sequence mixins."""
+    total = 0
+    for i in range(count):
+        row = Samples(i)
+        if Samples.__bases__[0] is typing.get_origin(Sequence):
+            if typing.get_args(Samples.__orig_bases__[0]) == (int,):
+                total += row[0] + row.index(i + 1) + row.count(i)
+    return total
+
+
+class Hint:
+    def __init__(self, events):
+        self.events = events
+        events.append(1)
+
+    def __del__(self):
+        self.events.append(3)
+
+
+def operand(events, value):
+    events.append(2)
+    if value is None:
+        raise ValueError("missing value")
+    return value
+
+
+def cast_operands(count: int) -> int:
+    total = 0
+    for i in range(count):
+        events = []
+        item = [i]
+        result = typing.cast(Hint(events), operand(events, item))
+        if result is item and events == [1, 2, 3]:
+            total += result[0] + 1
+        events.clear()
+        try:
+            cast(Hint(events), operand(events, None))
+        except ValueError:
+            total += events == [1, 2, 3]
+    return total
+
+
+class Pair(Generic[T, U]):
+    def __init__(self, first, second):
+        self.first = first
+        self.second = second
+
+
+def generic_runtime(count: int) -> int:
+    total = 0
+    for i in range(count):
+        alias = Pair[int, T][str]
+        pair = alias(i, "ok")
+        if alias.__origin__ is Pair and alias.__args__ == (int, str):
+            if Pair.__parameters__ == (T, U) and pair.__orig_class__ is alias:
+                total += pair.first + len(pair.second)
+    return total
+
+
+class Point(NamedTuple):
+    x: int
+    y: int = 2
+
+    def sum_fields(self):
+        return self.x + self.y
+
+
+def namedtuple_fields(count: int) -> int:
+    total = 0
+    for i in range(count):
+        point = Point(x=i)
+        x, y = point._replace(y=i + 3)
+        total += point.sum_fields() + x + y
+    return total
+
+
+CASES = {
+    "python.typing.static-declarations": (static_declarations, 6176),
+    "python.typing.protocol-annotations": (protocol_annotations, 6368),
+    "python.types.generic-alias-and-union": (aliases_and_unions, 2400),
+    "python.typing.abc-alias-bases": (abc_alias_bases, 2208),
+    "python.typing.cast-operands": (cast_operands, 2144),
+    "python.typing.generic-runtime": (generic_runtime, 2144),
+    "python.typing.namedtuple-fields": (namedtuple_fields, 6368),
+}
