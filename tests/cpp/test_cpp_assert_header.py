@@ -83,6 +83,34 @@ def test_active_assert_does_not_erase_semantic_checks():
     assert raised.value.code == 'cpp.return-void-expression'
 
 
+def test_assertion_source_root_leaves_file_macro_and_other_directories_unchanged():
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.cpp.string_literals import decode
+
+    class Literals(c_ast.NodeVisitor):
+        def visit_Constant(self, node):
+            if node.type == 'string':
+                strings.append(decode(node.value, node.coord))
+
+    source = '''#include <cassert>
+const char *location(){return __FILE__;}
+int check(int x){assert(x);return x;}
+'''
+    for path, root, shown in (
+        ('/work tree/src/pkg/header.hpp', '/work tree/src', 'pkg/header.hpp'),
+        ('/work tree/src/pkg/header.hpp', '', '/work tree/src/pkg/header.hpp'),
+        ('/work tree/src2/header.hpp', '/work tree/src', '/work tree/src2/header.hpp'),
+        ('/work tree/src/../other.hpp', '/work tree/src', '/work tree/src/../other.hpp'),
+    ):
+        flags = ['-D__PCC_ASSERT_SOURCE_ROOT="' + root + '"'] if root else []
+        text = preprocess_cpp(source, target_triple=TARGET, source_name=path, cpp_args=flags)
+        strings = []
+        Literals().visit(CppParser(target_triple=TARGET).parse(text))
+        assert path.encode() in strings
+        message, = (s for s in strings if b'Assertion ' in s)
+        assert message.startswith((shown + ':3: check: Assertion ').encode())
+
+
 def run_owned_assert_cases(directory, archive, monkeypatch, target):
     from pcc.backend.owned_elf_link import link_inputs
     for name, source, expected in (

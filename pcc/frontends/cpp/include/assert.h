@@ -3,6 +3,8 @@
 #undef assert
 #ifdef NDEBUG
 #define assert(expression) ((void)0)
+#elif defined(__PCC_ASSERT_SOURCE_ROOT)
+#define assert(expression) ((expression) ? (void)0 : __pcc_cpp_assert_fail(#expression, __FILE__, __LINE__, __PCC_ASSERT_SOURCE_ROOT))
 #else
 #define assert(expression) ((expression) ? (void)0 : __pcc_cpp_assert_fail(#expression, __FILE__, __LINE__))
 #endif

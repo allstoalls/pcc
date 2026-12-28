@@ -29,6 +29,17 @@ def parse_failure(parser, token):
     line = parser.cursor.take()
     if line.kind != 'INT_CONST_DEC' or not line.value.isdecimal():
         raise CppDiagnostic('cpp.invalid-assertion-metadata', 'assertion metadata requires a source line', line.coord)
+    if parser._accept(','):
+        # Only a packaged assertion uses the supplied root. Leave the
+        # program's __FILE__ and unrelated presumed file names unchanged.
+        root = _literal_string(parser)
+        parts = root.split(b'/')
+        if not root.startswith(b'/') or b'' in parts[1:] or b'.' in parts or b'..' in parts:
+            raise CppDiagnostic('cpp.invalid-assertion-metadata', 'expected an absolute assertion source root', token.coord)
+        if filename.startswith(root + b'/'):
+            relative = filename[len(root) + 1:]
+            if relative and not relative.startswith(b'/') and b'..' not in relative.split(b'/'):
+                filename = relative
     parser._expect(')')
     function = parser.template_function or parser.current_function or parser.member_function
     name = function.name if function is not None else '<global>'
