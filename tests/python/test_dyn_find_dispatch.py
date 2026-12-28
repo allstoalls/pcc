@@ -12,7 +12,7 @@ from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_ast import FuncDef, Return
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
-from pcc.runtime.py.py_abi_constants import PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_STR
 from tests.python.test_bound_find_protocol import PROGRAMS
 
 
@@ -58,6 +58,43 @@ def test_complete_bound_find_native_corpus_has_no_main_stub(case, tmp_path):
     # call. This is host IR evidence only: it cannot replace native execution,
     # the aggregate entry, or exit/stdout/stderr checks under all five GCs.
     _strict_find_ir(PROGRAMS[case], "bound_find_" + case, tmp_path)
+
+
+@pytest.mark.parametrize("needle,kind", [("b'xy'", "bytes"), ("97", "bytes"), ("'é'", "str")])
+@pytest.mark.parametrize("bounds", ["", ", start", ", start, stop"])
+def test_literal_find_keeps_lookup_and_checks_the_actual_receiver(needle, kind, bounds, tmp_path):
+    main = _strict_find_ir(
+        f"def main(value, start, stop):\n    return value.find({needle}{bounds})\n",
+        "literal_find", tmp_path,
+    )
+    tags = (PY_TYPE_BYTES, PY_TYPE_BYTEARRAY) if kind == "bytes" else (PY_TYPE_STR,)
+    for tag in tags:
+        assert re.search(r"icmp eq i32 %find\.receiver\.type\.tag\S+, " + str(tag) + r"\n", main)
+    assert "@py_obj_load_method(" in main and "@py_obj_call_vector_borrowed_roots(" in main
+    assert main.count("@py_slice_index_i64(") == bounds.count(",")
+    assert main.count("@py_" + kind + "_find_range(") == 1
+    assert re.search(r"(%\S+) = call [^\n]*@py_int_from_i64\([^\n]*\)\n  store ptr \1,", main)
+
+
+def test_global_bytes_find_with_dynamic_bound(tmp_path):
+    main = _strict_find_ir(
+        "data = b'xy:abc'\ndef main(position):\n    return data.find(b':', position + 1)\n",
+        "global_find", tmp_path,
+    )
+    assert main.count("@py_bytes_find_range(") == 1
+    assert main.count("@py_obj_load_method(") == main.count("@py_obj_add(") == 1
+    assert main.count("@py_slice_index_i64(") == 1
+
+
+@pytest.mark.parametrize("operands", [
+    "needle", "256", "-1", "1 << 100", "b'x', start=1", "*needle", "", "b'x', 1, 2, 3",
+])
+def test_unproven_find_arguments_keep_the_binder(operands, tmp_path):
+    main = _strict_find_ir(
+        f"def main(value, needle):\n    return value.find({operands})\n", "bound_find", tmp_path,
+    )
+    assert re.search(r"@py_obj_(?:load_method(?:_snapshot)?|getattr)\(", main)
+    assert "@py_bytes_find_range(" not in main and "@py_str_find_range(" not in main
 
 
 def test_find_dispatch_reachable_from_static_and_dynamic_receivers(tmp_path):

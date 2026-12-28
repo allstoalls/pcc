@@ -2331,7 +2331,7 @@ class CallObjectLoweringMixin:
 
     def _emit_vector_loaded_method_call(
         self, operands, roots, target, label, method, receiver, has_self, output, span,
-        guarded_send=False,
+        guarded_runtime="",
     ):
         """Call the loaded method with the slots of its operands, in order.
 
@@ -2348,19 +2348,35 @@ class CallObjectLoweringMixin:
         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
         self._cpy_operand_cleanup_block = self._try_err_block
         done = None
-        if guarded_send:
-            # Only exact generators and coroutines skipped the checked
-            # lookup. Both branches read the same captured receiver and
-            # argument, and publish into the same empty result root.
-            direct = self.current_function.append_basic_block(self._fresh("send.direct"))
-            generic = self.current_function.append_basic_block(self._fresh("send.method"))
-            done = self.current_function.append_basic_block(self._fresh("send.done"))
+        if guarded_runtime:
+            # Only a proven builtin skipped lookup. Both branches read the
+            # captured operands and publish into the same empty result root.
+            operation = "send" if guarded_runtime == "py_gen_send" else "find"
+            direct = self.current_function.append_basic_block(self._fresh(operation + ".direct"))
+            generic = self.current_function.append_basic_block(self._fresh(operation + ".method"))
+            done = self.current_function.append_basic_block(self._fresh(operation + ".done"))
             empty = self.builder.icmp_unsigned("==", self.builder.load(method), ir.Constant(_CSTR, None))
             self.builder.cbranch(empty, direct, generic)
             self.builder.position_at_end(direct)
-            self._slot_call_runtime_call(
-                "py_gen_send", (receiver, items[0]), result_slot=output, span=span,
-            )
+            if guarded_runtime == "py_gen_send":
+                self._slot_call_runtime_call(
+                    guarded_runtime, (receiver, items[0]), result_slot=output, span=span,
+                )
+            else:
+                # All expressions have run. Convert start, then end, before
+                # loading either payload. Each __index__ can mutate a
+                # bytearray or raise and the argument roots stay live.
+                bounds = [ir.Constant(_I64, 0), ir.Constant(_I64, 9223372036854775807)]
+                for index, slot in enumerate(items[1:]):
+                    bounds[index] = self._slot_call_runtime_call(
+                        "py_slice_index_i64", (slot,), suffix_args=(bounds[index],), span=span,
+                    )
+                offset = self._slot_call_runtime_call(
+                    guarded_runtime, (receiver, items[0]), suffix_args=tuple(bounds), span=span,
+                )
+                self._slot_call_runtime_call(
+                    "py_int_from_i64", (), suffix_args=(offset,), result_slot=output, span=span,
+                )
             self.builder.branch(done)
             self.builder.position_at_end(generic)
         # A call without operands has no source array.

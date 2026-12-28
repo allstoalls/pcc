@@ -5,10 +5,9 @@ contract, with pcc0/pcc1 and real execution under all five GC backends. It must
 not be replaced by collection, IR, or the slot-adapter suite. Missing archives
 or compiler fixtures are errors, never a reason to provision or silently skip.
 
-Known baseline gap: bytes-subclass builtin payload construction is unsupported;
-this file intentionally does not require a new inheritance implementation.
+The custom lookup case checks that a bytes subclass can override find.
 The slot-adapter companion verifies that instance tags cannot enter the exact
-binary binder. Full bytes-subclass support requires a separate native gate.
+binary binder. Broader bytes-subclass behavior has a separate native gate.
 Only existing whole-buffer memoryviews are in the positive corpus; released
 or strided memoryview capabilities are not claimed.
 """
@@ -156,9 +155,35 @@ def operand(name, value):
     events.append(name)
     gc.collect()
     return value
+def literal(value, start, end):
+    return value.find(b'bc', operand('arg-start', start), operand('arg-end', end))
+def replace(value, start):
+    return value.find(b'bc', (value := start))
+class Rewrite:
+    def __init__(self, data):
+        self.data = data
+    def __index__(self):
+        self.data.extend(b'bc')
+        gc.collect()
+        return 0
 
 def main():
+    changing = bytearray(b'ab')
+    assert literal(changing, Rewrite(changing), None) == 2
     for value in (b'abcabc', bytearray(b'abcabc')):
+        assert replace(value, 2) == 4
+        assert literal(value, -(10 ** 100), 10 ** 100) == 1
+        events.clear()
+        assert literal(value, Index('start', 2), Index('end', 6)) == 4
+        assert events == ['arg-start', 'arg-end', 'start', 'end']
+        events.clear()
+        try:
+            literal(value, Broken('start', start_marker), Index('end', 6))
+        except RuntimeError as error:
+            assert error is start_marker
+        else:
+            raise AssertionError('literal find lost the first bound error')
+        assert events == ['arg-start', 'arg-end', 'start']
         events.clear()
         assert invoke(value, Index('needle', 98), Index('start', 2), Index('end', 6)) == 4
         assert events == ['start', 'end', 'needle']
@@ -228,7 +253,13 @@ class Broken:
 def invoke(value: Any, needle: Any, start: Any, end: Any):
     return value.find(needle, start, end)
 
+def literal(value, start, end):
+    return value.find('é', start, end)
+
 def main():
+    assert literal('hé🙂hé', Index('start', 2), Index('end', 5)) == 4
+    assert events == ['start', 'end']
+    assert literal('hé🙂hé', -(10 ** 100), None) == 1
     for needle in (42, b'h', bytearray(b'h'), memoryview(b'h'), object(), Index('needle', 104)):
         events.clear()
         try:
@@ -342,8 +373,24 @@ class Described:
     find = Descriptor()
 def invoke(value: Any):
     return value.find('needle', start=2)
+class BinaryOverride(bytes):
+    def find(self, needle, start):
+        return ('binary', needle, start)
+def positional(value):
+    return value.find(b'x', 2)
+def change(value):
+    value.find = Override('abc').find
+    gc.collect()
+    return 3
+def during_lookup(value):
+    return value.find(b'x', change(value))
 
 def main():
+    assert positional(BinaryOverride(b'abc')) == ('binary', b'x', 2)
+    assert positional(Override('abc')) == ('override', (b'x', 2), {})
+    changing = Custom()
+    assert during_lookup(changing) == ('custom', (b'x', 3), {})
+    assert positional(changing) == ('override', (b'x', 2), {})
     assert invoke(Custom()) == ('custom', ('needle',), {'start': 2})
     assert invoke(Override('abc')) == ('override', ('needle',), {'start': 2})
     assert invoke(Missing()) == ('custom', ('needle',), {'start': 2})

@@ -49,6 +49,8 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     borrowed_receiver_slot,
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
+    PY_TYPE_BYTEARRAY,
+    PY_TYPE_BYTES,
     PY_TYPE_COROUTINE,
     PY_TYPE_GEN,
     PY_TYPE_STR,
@@ -330,6 +332,22 @@ def _operands_can_lower_twice(operands) -> bool:
 
 # How a class statement names the adapter it publishes for a method, by kind.
 _PUBLISHED_ENTRY_ROLES = {"instance": "_method", "property_getter": "_property"}
+
+
+def _guarded_vector_method(name, args):
+    """A fixed builtin descriptor and the exact receiver tags that own it."""
+    if name == "send" and len(args) == 1:
+        return "py_gen_send", (PY_TYPE_GEN, PY_TYPE_COROUTINE)
+    if name == "find" and 1 <= len(args) <= 3:
+        # A literal's representation is known before argument evaluation.
+        # Other needles can require __index__ or a subclass payload. Keep
+        # those on the full binder, including its order of type checks.
+        if (isinstance(args[0], (BytesLit, BoolLit))
+                or isinstance(args[0], IntLit) and 0 <= args[0].value < 256):
+            return "py_bytes_find_range", (PY_TYPE_BYTES, PY_TYPE_BYTEARRAY)
+        if isinstance(args[0], StrLit):
+            return "py_str_find_range", (PY_TYPE_STR,)
+    return "", ()
 
 
 class MethodCallExpressionLoweringMixin:
@@ -751,22 +769,25 @@ class MethodCallExpressionLoweringMixin:
                 _CSTR, self._fresh(label + ".self"), init_null=True
             )
             vector = self._can_vector_loaded_method_call(expr.args, receiver)
-            send_args = None
-            if (vector and attr.name == "send" and len(expr.args) == 1
-                    and isinstance(attr.obj.ty, DynType)
+            runtime_name = ""
+            arguments = None
+            if (vector and attr.name in ("send", "find")
+                    and (isinstance(attr.obj.ty, DynType)
+                         or attr.name == "find" and isinstance(attr.obj.ty, (BytesType, ByteArrayType, StrType)))
                     and not self._expr_looks_cpython(attr.obj)
                     and not self._expr_returns_unsafe_raw_pointer(attr.obj)):
-                # Both native types have an immutable send descriptor. Leave
-                # the method root empty for them. Every other receiver must
-                # finish LOAD_METHOD before evaluating the argument.
-                lookup = self.current_function.append_basic_block(self._fresh("send.lookup"))
-                send_args = self.current_function.append_basic_block(self._fresh("send.argument"))
+                runtime_name, tags = _guarded_vector_method(attr.name, expr.args)
+            if runtime_name:
+                # Leave the method root empty only for immutable builtin
+                # descriptors. All other receivers finish LOAD_METHOD
+                # before joining the same argument evaluation.
+                lookup = self.current_function.append_basic_block(self._fresh(attr.name + ".lookup"))
+                arguments = self.current_function.append_basic_block(self._fresh(attr.name + ".argument"))
                 continue_if_exact_type(
-                    self, self.builder.load(receiver), (PY_TYPE_GEN, PY_TYPE_COROUTINE),
-                    lookup, "send.receiver",
+                    self, self.builder.load(receiver), tags, lookup, attr.name + ".receiver",
                 )
                 self.builder.store(ir.Constant(_CSTR, None), loaded_self)
-                self.builder.branch(send_args)
+                self.builder.branch(arguments)
                 self.builder.position_at_end(lookup)
             self._slot_call_runtime_call(
                 "py_obj_load_method", (receiver,), result_slot=method,
@@ -777,9 +798,9 @@ class MethodCallExpressionLoweringMixin:
                 self.builder.load(method, name=self._fresh(label + ".checked.method")),
                 attr.name, attr.span,
             )
-            if send_args is not None:
-                self.builder.branch(send_args)
-                self.builder.position_at_end(send_args)
+            if arguments is not None:
+                self.builder.branch(arguments)
+                self.builder.position_at_end(arguments)
             has_self = self.builder.zext(
                 self.builder.icmp_unsigned(
                     "!=",
@@ -793,7 +814,7 @@ class MethodCallExpressionLoweringMixin:
             if vector:
                 self._emit_vector_loaded_method_call(
                     expr.args, roots, target, label, method, receiver, has_self, output, expr.span,
-                    guarded_send=send_args is not None,
+                    guarded_runtime=runtime_name,
                 )
             else:
                 args = self._emit_slot_call_args_tuple(expr.args, label + ".args")
