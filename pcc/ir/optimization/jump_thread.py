@@ -26,7 +26,8 @@ Subset implemented:
    successor ``D``. Each phi of ``D`` takes, for ``P``, the value it took
    for ``B`` on that path. A value ``B`` defines may be used only inside
    ``B`` or by the phis of ``B``'s successors for ``B``'s edge, so no use is
-   left without a dominating definition. An edge is skipped when ``P``
+   left without a dominating definition; or only behind one successor that
+   ``B`` alone goes to, and then the edges to the other one are threaded. An edge is skipped when ``P``
    already reaches ``D`` (duplicate phi entries), when ``P``'s terminator
    is not a plain ``br`` or names ``B`` twice, or when any value the
    decision or ``D``'s phis need is not a known constant. A phi entry that
@@ -72,8 +73,10 @@ _INT_LITERAL_RE = re.compile(r"^-?\d+$")
 # Operations whose result depends only on their operands (no memory, no
 # control, no undefined behaviour for constant operands).
 _PURE_OPCODES = frozenset((
-    "phi", "icmp", "zext", "sext", "trunc", "and", "or", "xor", "add", "sub", "select",
+    "phi", "icmp", "zext", "sext", "trunc", "and", "or", "xor", "add", "sub", "select", "inttoptr", "ptrtoint",
 ))
+# Blocks followed upwards from a use to the block that it is behind.
+_CHAIN = 64
 _CHANGES_PER_BLOCK = 4
 _EXTRA_CHANGES = 64
 # Non-phi instructions a branch block may carry and still be copied into
@@ -155,7 +158,7 @@ def _evaluate(inst: Instruction, env: dict[str, int]) -> int | None:
                 "sgt": sa > sb, "sge": sa >= sb, "slt": sa < sb, "sle": sa <= sb,
             }.get(pred)
             return None if result is None else int(result)
-        if op in ("zext", "sext", "trunc"):
+        if op in ("zext", "sext", "trunc", "inttoptr", "ptrtoint"):
             # <op> <ty> <value> to <ty2>
             _opname, rest = body.split(None, 1)
             source, target = rest.split(" to ", 1)
@@ -311,6 +314,53 @@ class _State:
                         return False
         return True
 
+    def successor_with_uses(self, block: BasicBlock, defined: set[str], successors: list[str]) -> str | None:
+        """The one successor of ``block`` behind which the values that ``block``
+        defines are used: "" if they are confined to it, None if there is no
+        such successor.
+
+        ``block`` is the only predecessor of that successor, and each of the
+        blocks between it and a use has one predecessor. So the last time
+        anybody was in ``block`` before the use, they went to this successor,
+        and an edge that goes to the other one instead of ``block`` leaves
+        them that value (pcc/proof/behind_successor.py).
+        """
+        if self.uses_confined(block, defined, set(successors)):
+            return ""
+        for successor in successors:
+            if self.preds[successor] == [block.name] and self.used_behind(block, defined, successor):
+                return successor
+        return None
+
+    def used_behind(self, block: BasicBlock, defined: set[str], successor: str) -> bool:
+        for name in defined:
+            for inst in self.users.get(name, ()):
+                home = self.home.get(id(inst))
+                if home == block.name or home in self.removed:
+                    continue
+                if inst.opcode != "phi":
+                    if not self.behind(home, block.name, successor):
+                        return False
+                    continue
+                parts = _phi_parts(inst)
+                if parts is None:
+                    return False
+                for value, label in parts[2]:
+                    if value == "%" + name and label != block.name and not self.behind(label, block.name, successor):
+                        return False
+        return True
+
+    def behind(self, place: str, block: str, successor: str) -> bool:
+        """Whether each way to ``place`` goes through ``successor``, and since then not through ``block``."""
+        for _step in range(_CHAIN):
+            if place == successor:
+                return True
+            before = self.preds.get(place, [])
+            if place == block or len(before) != 1:
+                return False
+            place = before[0]
+        return False
+
     # -- merge ---------------------------------------------------------------
 
     def merge_into_predecessor(self, block: BasicBlock) -> list[str]:
@@ -447,7 +497,10 @@ class _State:
         if not cond.startswith("%") or cond[1:] not in defined:
             return []
         phis = [inst for inst in body if inst.opcode == "phi"]
-        if not phis or not self.uses_confined(block, defined, {true_target, false_target}):
+        if not phis:
+            return []
+        used_in = self.successor_with_uses(block, defined, [true_target, false_target])
+        if used_in is None:
             return []
         # A phi's incoming value is used at the end of its predecessor. A
         # loop header carrying its own value (``%x = phi [.., %x, %latch]``)
@@ -507,7 +560,7 @@ class _State:
                 continue
             target_name = true_target if decision else false_target
             target = self.blocks.get(target_name)
-            if target is None or pred_name in self.preds[target_name]:
+            if target is None or target_name == used_in or pred_name in self.preds[target_name]:
                 continue
             # Each phi of the target takes, for pred, the value it took for
             # this block on that path.

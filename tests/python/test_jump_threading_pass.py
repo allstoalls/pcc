@@ -191,8 +191,7 @@ def test_side_effects_in_the_decided_block_stop_threading():
         assert "br i1 %p, label %yes, label %no" in _function(out, "k"), effect
 
 
-def test_a_value_used_past_the_successor_phis_stops_threading():
-    text = """define i64 @m(i1 %x, i64 %n) {
+USED_PAST = """define i64 @m(i1 %x, i64 %n) {
 entry:
   br i1 %x, label %one, label %two
 one:
@@ -206,15 +205,145 @@ join:
   %wide = zext i1 %p to i64
   br i1 %p, label %yes, label %no
 yes:
-  ret i64 %wide
+  USED
 no:
-  ret i64 0
+  OTHER
 }
 """
-    out, _changed = jump_thread_text(text)
+
+
+@pytest.mark.parametrize(("used", "other"), [
+    ("ret i64 %wide", "ret i64 0"),
+    ("br label %more\nmore:\n  %twice = add i64 %wide, %wide\n  br label %end\nend:\n  %r = phi i64 [ %twice, %more ]\n  ret i64 %r", "ret i64 0"),
+    ("%t = add i64 %n, 9\n  br i1 %x, label %left, label %right\nleft:\n  br label %meet\nright:\n  br label %meet\n"
+     "meet:\n  %r = phi i64 [ %wide, %left ], [ %t, %right ]\n  ret i64 %r", "ret i64 0"),
+])
+def test_values_used_behind_one_successor_let_the_edges_to_the_other_go(used, other):
+    out, changed = jump_thread_text(USED_PAST.replace("USED", used).replace("OTHER", other))
     _check_phi_entries(out)
-    assert "br i1 %p, label %yes, label %no" in out
-    assert "ret i64 %wide" in out
+    # `one` holds what is left of the join; `two` goes on alone.
+    assert changed and "label %join" not in out and "[ 0, %two ]" not in out
+    assert "%wide = zext i1 1 to i64" in _function(out, "m")
+
+
+@pytest.mark.parametrize(("used", "other"), [
+    # Behind both successors.
+    ("ret i64 %wide", "%also = add i64 %wide, 1\n  ret i64 %also"),
+    # Where the two ways meet again.
+    ("br label %meet", "br i1 %x, label %meet, label %out\nout:\n  ret i64 5\nmeet:\n  ret i64 %wide"),
+])
+def test_values_used_elsewhere_past_the_successor_phis_stop_threading(used, other):
+    out, _changed = jump_thread_text(USED_PAST.replace("USED", used).replace("OTHER", other))
+    _check_phi_entries(out)
+    assert "br i1 %p, label %" in out
+
+
+def _random_function(random) -> str:
+    """A function of random jumps. Each value is one of a block that all ways to its use go through."""
+    count = random.randint(4, 9)
+    names = ["entry"] + [f"b{index}" for index in range(1, count)]
+    targets = {}
+    for index, name in enumerate(names):
+        others = names[1:]
+        kind = random.random()
+        if index and kind < 0.15:
+            targets[name] = []
+        elif kind < 0.45:
+            targets[name] = [random.choice(others)]
+        else:
+            targets[name] = random.sample(others, 2) if len(others) > 1 else [others[0]]
+    reached, waiting = {"entry"}, ["entry"]
+    while waiting:
+        for target in targets[waiting.pop()]:
+            if target not in reached:
+                reached.add(target)
+                waiting.append(target)
+    names = [name for name in names if name in reached]
+    preds = {name: [other for other in names if name in targets[other]] for name in names}
+    above = {name: set(names) for name in names}
+    above["entry"] = {"entry"}
+    changed = True
+    while changed:
+        changed = False
+        for name in names[1:]:
+            now = set.intersection(*(above[pred] for pred in preds[name])) | {name}
+            changed |= now != above[name]
+            above[name] = now
+    words = {name: [f"%{name}.w{index}" for index in range(2)] for name in names}
+    bits = {name: f"%{name}.c" for name in names}
+
+    def word(places):
+        own = [value for place in places for value in words[place]]
+        return random.choice(own + ["%n"]) if own and random.random() < 0.7 else str(random.randint(0, 3))
+
+    lines = ["define i64 @f(i64 %n) {"]
+    for name in names:
+        lines.append(name + ":")
+        dominating = sorted(above[name] - {name})
+        first = word(dominating)
+        if name != "entry" and random.random() < 0.8:
+            entries = ", ".join(f"[ {word(sorted(above[pred])) if random.random() < 0.4 else random.randint(0, 3)}, %{pred} ]" for pred in preds[name])
+            lines.append(f"  {words[name][0]} = phi i64 {entries}")
+        else:
+            lines.append(f"  {words[name][0]} = add i64 {first}, {random.randint(0, 3)}")
+        lines.append(f"  {words[name][1]} = {random.choice(['add', 'and', 'xor'])} i64 {random.choice([words[name][0], word(dominating)])}, {word(dominating)}")
+        lines.append(f"  {bits[name]} = icmp {random.choice(['eq', 'ne', 'ult', 'ugt'])} i64 {random.choice(words[name])}, {random.randint(0, 3)}")
+        if not targets[name]:
+            lines.append(f"  ret i64 {word(dominating + [name])}")
+        elif len(targets[name]) == 1:
+            lines.append(f"  br label %{targets[name][0]}")
+        else:
+            lines.append(f"  br i1 {bits[name]}, label %{targets[name][0]}, label %{targets[name][1]}")
+    return "\n".join(lines) + "\n}\n"
+
+
+def _result(function, n: int, limit: int):
+    """What the function gives, or None after ``limit`` blocks."""
+    blocks = {block.name: block for block in function.blocks}
+    values, place, came = {"n": n}, function.blocks[0].name, ""
+    read = lambda text: values[text[1:]] if text.startswith("%") else {"true": 1, "false": 0}.get(text) if not text.lstrip("-").isdigit() else int(text)
+    for _step in range(limit):
+        now = {}
+        for inst in blocks[place].instructions:
+            text = inst.text.strip()
+            if inst.opcode == "phi":
+                now[inst.result_name] = read(next(value.strip() for value, label in re.findall(r"\[\s*([^,\]]+?)\s*,\s*%([\w.$-]+)\s*\]", text) if label == came))
+                continue
+            values.update(now)
+            now = {}
+            if inst.opcode == "ret":
+                return read(text.split()[-1])
+            if inst.opcode == "br":
+                labels = _LABEL_RE.findall(text)
+                came, place = place, labels[0] if len(labels) == 1 or read(text.split()[2].rstrip(",")) else labels[1]
+                break
+            left, right = [part.strip() for part in text.split("=", 1)[1].split(None, 3 if inst.opcode == "icmp" else 2)[-1].split(",")]
+            a, b = read(left), read(right)
+            word = text.split("=", 1)[1].split()[1]
+            values[inst.result_name] = {
+                "add": a + b, "sub": a - b, "and": a & b, "or": a | b, "xor": a ^ b, "eq": a == b, "ne": a != b, "ult": a < b, "ugt": a > b, "ule": a <= b, "uge": a >= b,
+            }[word if inst.opcode == "icmp" else inst.opcode] & (2 ** 64 - 1)
+    return None
+
+
+def test_random_functions_give_the_same():
+    """The proof's claim (pcc/proof/behind_successor.py) and the rest of the pass, on graphs with loops."""
+    from random import Random
+
+    threaded = ended = 0
+    for seed in range(1500):
+        text = _random_function(Random(seed))
+        _check_phi_entries(text)
+        out, changed = jump_thread_text(text)
+        _check_phi_entries(out)
+        threaded += changed
+        before, after = MutableModule.parse(text).functions[0], MutableModule.parse(out).functions[0]
+        for n in range(4):
+            result = _result(before, n, 60)
+            if result is not None:
+                ended += 1
+                assert _result(after, n, 60) == result, (seed, n, text, out)
+    assert threaded > 700 and ended > 1500, (threaded, ended)
 
 
 SUCCESSOR_PHI = """define i64 @n(i1 %x, i64 %a) {
