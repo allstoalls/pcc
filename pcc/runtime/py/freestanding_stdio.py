@@ -933,11 +933,16 @@ def fflush(stream) -> i64:
     if ptr_is_null(stream):
         # Flush all owned output streams, retaining EOF if any one fails.
         result: i64 = 0
+        standard_input = load_ptr(global_addr("stdin"), 0)
         standard_output = load_ptr(global_addr("stdout"), 0)
         standard_error = load_ptr(global_addr("stderr"), 0)
         if load_i8(target_sys_platform(), 0) == 100:
+            standard_input = load_ptr(global_addr("__stdinp"), 0)
             standard_output = load_ptr(global_addr("__stdoutp"), 0)
             standard_error = load_ptr(global_addr("__stderrp"), 0)
+        if (load_i64(standard_input, abi_constant("stdio.file.flags_offset")) & abi_constant("stdio.flag.writable")) != 0:
+            if _flush_output(standard_input) != 0:
+                result = -1
         if _flush_output(standard_output) != 0:
             result = -1
         if _flush_output(standard_error) != 0:
@@ -977,6 +982,62 @@ def ferror(stream) -> i64:
     return 0
 
 
+@c_abi_typed_export("freopen", "ptr", ("ptr", "ptr", "ptr"))
+def freopen(path, mode, stream) -> c_ptr:
+    """Reassociate an ordinary owned FILE with a named path in place.
+
+    The previous association is closed even if opening the new one fails.
+    Preserve FILE identity, never free a standard stream's static storage.
+    The implementation-defined null-path mode change and pipe child
+    ownership are not supported by this ordinary file route.
+    """
+    if ptr_is_null(stream) or load_i64(
+        stream, abi_constant("stdio.file.magic_offset")
+    ) != abi_constant("stdio.file.magic"):
+        pcc_errno_set(22)
+        return null()
+    if load_i64(stream, abi_constant("stdio.file.aux_offset")) != 0:
+        pcc_errno_set(22)
+        return null()
+    flags = load_i64(stream, abi_constant("stdio.file.flags_offset"))
+    standard: i64 = flags & abi_constant("stdio.flag.standard")
+    if (flags & abi_constant("stdio.flag.writable")) != 0:
+        _flush_output(stream)
+    if (flags & abi_constant("stdio.flag.borrowed_descriptor")) == 0:
+        close(load_i64(stream, abi_constant("stdio.file.fd_offset")))
+    _stream_release_buffer(stream)
+    store_i64(stream, abi_constant("stdio.file.magic_offset"), 0)
+    store_i64(stream, abi_constant("stdio.file.fd_offset"), -1)
+    store_i64(stream, abi_constant("stdio.file.flags_offset"), standard)
+    store_i64(stream, abi_constant("stdio.file.buffer_capacity_offset"), 0)
+    store_i64(stream, abi_constant("stdio.file.buffer_length_offset"), 0)
+    store_i64(stream, abi_constant("stdio.file.buffer_position_offset"), 0)
+    replacement = null()
+    if ptr_is_null(path) or ptr_is_null(mode):
+        pcc_errno_set(22)
+    else:
+        replacement = fopen(path, mode)
+    if ptr_is_null(replacement):
+        if standard == 0:
+            saved_errno: i64 = pcc_errno_get()
+            _stream_unregister(stream)
+            free(stream)
+            pcc_errno_set(saved_errno)
+        return null()
+    # _stream_new registered the temporary FILE. The original dynamic FILE
+    # already has a registry entry; a standard FILE is flushed by its global.
+    # Transfer buffer and descriptor ownership, not the temporary registry
+    # node. Neither the descriptor nor buffer is released with that shell.
+    _stream_unregister(replacement)
+    memcpy(stream, replacement, abi_constant("stdio.file.size"))
+    if standard != 0:
+        new_flags: i64 = load_i64(stream, abi_constant("stdio.file.flags_offset"))
+        store_i64(stream, abi_constant("stdio.file.flags_offset"),
+            new_flags | standard | abi_constant("stdio.flag.reopened_standard"))
+    free(replacement)
+    return stream
+
+
 @c_abi_export("fclose")
 def fclose(stream) -> i64:
     if ptr_is_null(stream) or load_i64(
@@ -984,9 +1045,11 @@ def fclose(stream) -> i64:
     ) != abi_constant("stdio.file.magic"):
         return -1
     flags = load_i64(stream, abi_constant("stdio.file.flags_offset"))
-    if (flags & abi_constant("stdio.flag.standard")) != 0:
+    standard: i64 = flags & abi_constant("stdio.flag.standard")
+    if standard != 0 and (flags & abi_constant("stdio.flag.reopened_standard")) == 0:
         return fflush(stream)
-    _stream_unregister(stream)
+    if standard == 0:
+        _stream_unregister(stream)
     flush_result: i64 = 0
     if (flags & abi_constant("stdio.flag.writable")) != 0:
         flush_result = _flush_output(stream)
@@ -995,7 +1058,13 @@ def fclose(stream) -> i64:
         rc = close(load_i64(stream, abi_constant("stdio.file.fd_offset")))
     _stream_release_buffer(stream)
     store_i64(stream, abi_constant("stdio.file.magic_offset"), 0)
-    free(stream)
+    if standard == 0:
+        free(stream)
+    else:
+        # The new descriptor and buffer were owned, but the FILE was static.
+        store_i64(stream, abi_constant("stdio.file.fd_offset"), -1)
+        store_i64(stream, abi_constant("stdio.file.buffer_capacity_offset"), 0)
+        store_i64(stream, abi_constant("stdio.file.buffer_length_offset"), 0)
     if flush_result != 0 or rc != 0:
         return -1
     return 0

@@ -128,6 +128,7 @@ ABI_SPEC: dict[str, int] = {
     "stdio.flag.pushback_present": 128,
     "stdio.flag.pushback_shift": 8,
     "stdio.flag.pushback_mask": 65408,
+    "stdio.flag.reopened_standard": 65536,
     "stdio.flag.input_standard": 17,
     "stdio.flag.output_standard": 18,
 }

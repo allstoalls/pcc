@@ -38,6 +38,7 @@ int fseeko(FILE *stream, off_t offset, int whence);
 off_t ftello(FILE *stream);
 FILE *fdopen(int descriptor, const char *mode);
 FILE *tmpfile(void);
+FILE *freopen(const char *restrict, const char *restrict, FILE *restrict);
 char *tmpnam(char *);
 FILE *popen(const char *command, const char *mode);
 int pclose(FILE *stream);

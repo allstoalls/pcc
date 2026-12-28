@@ -214,6 +214,7 @@ ABI_CONSTANTS: dict[str, int] = {
     'stdio.flag.pushback_present': 128,
     'stdio.flag.pushback_shift': 8,
     'stdio.flag.readable': 1,
+    'stdio.flag.reopened_standard': 65536,
     'stdio.flag.standard': 16,
     'stdio.flag.writable': 2,
 }
