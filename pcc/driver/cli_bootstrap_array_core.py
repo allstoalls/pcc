@@ -1,5 +1,6 @@
 import sys
 
+from pcc.driver.cli_contract import _native_find_from
 from pcc.package.array_numeric import binary_token, cast_token, compare_tokens, float_token, reduce_tokens, token_float, token_integer, token_is_float, token_truth, unary_token
 
 
@@ -57,25 +58,6 @@ def _json_int_list(items) -> str:
         i += 1
     out += "]"
     return out
-
-
-def _native_find_from(text: str, needle: str, start: int) -> int:
-    if needle == "":
-        return start
-    i = start
-    limit = len(text) - len(needle)
-    while i <= limit:
-        j = 0
-        matched = True
-        while j < len(needle):
-            if text[i + j] != needle[j]:
-                matched = False
-                break
-            j += 1
-        if matched:
-            return i
-        i += 1
-    return -1
 
 
 def _native_list_contains(items, value) -> bool:

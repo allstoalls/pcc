@@ -3,7 +3,7 @@ import sys
 
 from pcc.driver.cli_contract import (
     BACKEND_CHOICES, DEFAULT_PUBLIC_BACKEND, DEFAULT_EMIT_LL, DIAGNOSTIC_FORMAT_CHOICES,
-    IR_SCAFFOLD_CHOICES, cli_input_path, version_banner, version_request,
+    IR_SCAFFOLD_CHOICES, _native_find_from, cli_input_path, version_banner, version_request,
 )
 
 from pcc.driver.cli_shared_paths import (
@@ -685,25 +685,6 @@ def _native_pcc_wheel_tag() -> str:
 
 def _native_pcc_extension_suffix() -> str:
     return pcc_native_extension_suffix(_native_current_platform_tag())
-
-
-def _native_find_from(text: str, needle: str, start: int) -> int:
-    if needle == "":
-        return start
-    i = start
-    limit = len(text) - len(needle)
-    while i <= limit:
-        j = 0
-        matched = True
-        while j < len(needle):
-            if text[i + j] != needle[j]:
-                matched = False
-                break
-            j += 1
-        if matched:
-            return i
-        i += 1
-    return -1
 
 
 def _native_range_endswith(text: str, start: int, end: int, suffix: str) -> bool:

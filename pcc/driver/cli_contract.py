@@ -33,6 +33,11 @@ _INPUT_VALUE_OPTIONS = (
 PCC_VERSION = "0.1.8"
 
 
+def _native_find_from(text: str, needle: str, start: int) -> int:
+    """Find the next marker in code points. Empty markers keep the cursor."""
+    return start if not needle else text.find(needle, start)
+
+
 def version_request(argv) -> int:
     """Count only leading version options. Leave application arguments alone."""
     if not argv or not (argv[0] == "--version" or argv[0].startswith("-V")):
