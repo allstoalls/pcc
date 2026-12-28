@@ -159,11 +159,16 @@ int main(void) {
     }
     free(grown);
 
-    pthread_t threads[4];
-    for (uintptr_t i = 0; i < 4; i++) if (pthread_create(&threads[i], 0, worker, (void *)(i + 1))) return 15;
-    for (int i = 0; i < 4; i++) {
-        void *result = 0;
-        if (pthread_join(threads[i], &result) || result) return 16 + (int)(uintptr_t)result;
+    /* The C library keeps a block for each stack that it keeps: count from the first round on. */
+    for (int round = 0; round < 2; round++) {
+        pthread_t threads[4];
+        live = pcc_allocator_live_requested_bytes();
+        usable = pcc_allocator_live_usable_bytes();
+        for (uintptr_t i = 0; i < 4; i++) if (pthread_create(&threads[i], 0, worker, (void *)(i + 1))) return 15;
+        for (int i = 0; i < 4; i++) {
+            void *result = 0;
+            if (pthread_join(threads[i], &result) || result) return 16 + (int)(uintptr_t)result;
+        }
     }
     if (pcc_allocator_kept_bytes > 8388608) return 20;
     if (pcc_allocator_live_requested_bytes() != live || pcc_allocator_live_usable_bytes() != usable) return 21;
