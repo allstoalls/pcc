@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from pcc.diagnostics.stdlib_status import (
     MODE_COMPAT_BRIDGE,
     MODE_NATIVE_DYNAMIC,
@@ -28,6 +30,17 @@ def test_core_native_modules_have_test_pointers():
         status = get_status(name)
         assert status.mode == MODE_NATIVE_DYNAMIC
         assert status.tests, f"{name} should point at real behavior tests"
+
+
+def test_stdlib_behavior_test_paths_resolve_in_this_checkout():
+    root = Path(__file__).resolve().parents[2]
+    missing = [
+        (status.module, path)
+        for status in iter_statuses()
+        for path in status.tests
+        if not (root / path).is_file()
+    ]
+    assert not missing, missing
 
 
 def test_unknown_module_defaults_to_bridge_not_native_claim():

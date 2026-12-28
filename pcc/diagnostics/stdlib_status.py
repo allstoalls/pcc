@@ -53,13 +53,13 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
         "sys",
         MODE_NATIVE_DYNAMIC,
         "native argv/stdout/stderr/platform subset",
-        ("tests/test_native_sys_platform.py",),
+        ("tests/python/test_native_sys_platform.py",),
     ),
     "os": StdlibModuleStatus(
         "os",
         MODE_NATIVE_DYNAMIC,
         "native getenv/path/listdir/access subset",
-        ("tests/test_native_os_misc.py",),
+        ("tests/python/test_native_os_misc.py",),
     ),
     "pathlib": StdlibModuleStatus(
         "pathlib",
@@ -71,20 +71,20 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
         "re",
         MODE_NATIVE_DYNAMIC,
         "runtime-backed match subset",
-        ("tests/test_python_cpython_alignment.py",),
+        ("tests/python/test_python_cpython_alignment.py",),
     ),
     "gc": StdlibModuleStatus(
         "gc",
         MODE_NATIVE_DYNAMIC,
         "pcc_gc_* backed controls and telemetry",
-        ("tests/test_gc_api.py",),
+        ("tests/python/test_gc_api.py",),
     ),
     "weakref": StdlibModuleStatus(
         "weakref",
         MODE_NATIVE_DYNAMIC,
         "weakref.ref/proxy, no-argument weak dictionaries and WeakSet "
         "(CPython _weakrefset compiled over the native ref)",
-        ("tests/test_gc_g3_weakref.py",
+        ("tests/python/test_gc_g3_weakref.py",
          "tests/python/test_weakset_weakref_order_native.py"),
     ),
     "threading": StdlibModuleStatus(
@@ -102,7 +102,7 @@ _STATUSES: Dict[str, StdlibModuleStatus] = {
         "dataclasses",
         MODE_NATIVE_DYNAMIC,
         "compile-time expansion plus runtime helpers",
-        ("tests/test_dataclasses_full.py",),
+        ("tests/python/test_dataclasses_full.py",),
     ),
     "decimal": StdlibModuleStatus(
         "decimal",
