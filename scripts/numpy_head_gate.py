@@ -139,6 +139,8 @@ def _ninja_edges(path: Path) -> dict[str, tuple[str, ...]]:
             if token not in {"|", "||"}
         )
         for output in outputs:
+            if output in edges:
+                raise GateError(f"duplicate Ninja build output: {output}")
             edges[output] = inputs
     return edges
 
@@ -318,11 +320,10 @@ def _source_digest(
     return digest.hexdigest()
 
 
-def build_plan(source_root: Path) -> GatePlan:
+def build_plan(source_root: Path, *, source_links=None) -> GatePlan:
     source_root = source_root.resolve()
     meson_build = source_root / "build" / "pcc-package" / "meson-build"
     compile_commands = meson_build / "compile_commands.json"
-    intro_targets = meson_build / "meson-info" / "intro-targets.json"
     build_ninja = meson_build / "build.ninja"
     entries = _read_json(compile_commands)
     if not isinstance(entries, list):
@@ -347,7 +348,16 @@ def build_plan(source_root: Path) -> GatePlan:
         by_output[output] = action
         actions.append(action)
 
-    target, link_outputs = module_link_inputs(meson_build, MODULE_NAME)
+    if source_links is None:
+        target, link_outputs = module_link_inputs(meson_build, MODULE_NAME)
+        target_inputs = (meson_build / "meson-info" / "intro-targets.json",)
+    else:
+        from scripts.numpy_meson_extensions import RULES
+
+        (target, link_outputs), = (
+            (path, outputs) for path, (name, outputs, _) in source_links.items() if name == MODULE_NAME
+        )
+        target_inputs = tuple(source_root / name for name in RULES)
     missing = [output for output in link_outputs if output not in by_output]
     if missing:
         raise GateError(f"link closure has no compile commands: {missing[:5]}")
@@ -355,7 +365,7 @@ def build_plan(source_root: Path) -> GatePlan:
     name, version = _metadata_identity(source_root / "PKG-INFO")
     source_sha256 = _source_digest(
         source_root,
-        (source_root / "PKG-INFO", compile_commands, intro_targets, build_ninja),
+        (source_root / "PKG-INFO", compile_commands, *target_inputs, build_ninja),
         actions,
     )
     return GatePlan(

@@ -23,7 +23,7 @@ from scripts import numpy_build_info as info, numpy_compile_census as census, nu
 from scripts import numpy_cython_inputs as inputs, numpy_head_gate as head, numpy_meson_renderer as meson
 from scripts import numpy_api_targets as api, numpy_meson_dispatch as dispatch, numpy_public_abi as abi
 from scripts import numpy_configured_headers as platform_headers, numpy_source_templates as templates
-from scripts import numpy_private_abi as private
+from scripts import numpy_meson_extensions as modules, numpy_private_abi as private
 from scripts.numpy_source_frontier import digest, inventory_digest
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
 
@@ -254,11 +254,12 @@ def _dispatch(folder, source, expected, report, runtime, artifacts):
     return hashes
 
 
-def _objects(folder, build, report, generated, artifacts, runtime_sha256):
+def _objects(folder, build, report, generated, artifacts, runtime_sha256, extensions):
     rows = report["units"]
     directory = folder / "generated"
     expected = census.read_units(build, directory)
     _require(len(rows) == len(expected) and rows, "incomplete compile inventory")
+    modules.check_consumers(extensions, expected)
     api.check_consumers(build.parents[2], directory, expected)
     headers = _dispatch(folder, build.parents[2], expected, report, runtime_sha256, artifacts)
     objects = {}
@@ -306,18 +307,20 @@ def _objects(folder, build, report, generated, artifacts, runtime_sha256):
     return objects, headers
 
 
-def _links(folder, build, rows, objects, native, runtime, artifacts):
+def _links(folder, build, rows, objects, native, runtime, artifacts, extensions):
     targets = census.extension_modules(build)
-    _require(targets and len(rows) == len(targets) and set(rows) == {t for t, _ in targets},
+    _require(targets and list(extensions) == [t for t, _ in targets] and set(rows) == set(extensions),
              "extension inventory differs")
     suffix = pcc_native_extension_suffix(current_platform_tag())
     images = {}
     for target, name in targets:
         row = rows[target]
         output, inputs = head.module_link_inputs(build, name)
+        arguments = census.core_framework_args(build, target)
         _require(output == target and inputs and all(key in objects for key in inputs)
                  and len(inputs) == row["objects"] and row["runtime_sha256"] == runtime
-                 and row["framework_args"] == census.core_framework_args(build, target),
+                 and extensions[target] == (name, inputs, tuple(arguments))
+                 and row["framework_args"] == arguments,
                  f"link inputs differ: {target}")
         _require(row["owner"] == ("native pcc" if native else "host pcc")
                  and (not native or row.get("matches_host_link") is True)
@@ -351,6 +354,7 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
     build, archive, reference, host, native = (p.resolve(strict=True) for p in (
         build, archive, reference, host, native))
     head.validate_plan(head.build_plan(build.parents[2]))
+    extensions = modules.link_plan(build)
     _require(meson._mesonbuild_digest(build.parents[2]) == meson.MESONBUILD_SHA256,
              "Meson package changed")
     runtime = digest(archive)
@@ -358,6 +362,8 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
     sides = []
     for folder, is_native in ((host, False), (native, True)):
         report = json.loads((folder / "census.json").read_bytes())
+        _require(report.get("extension_plan") == modules.evidence(extensions),
+                 "NumPy source extension plan differs")
         compiler = report["compiler"]
         _require((isinstance(compiler, dict) if is_native else compiler is None), "wrong compiler owner")
         if is_native:
@@ -374,12 +380,12 @@ def compare(build: Path, archive: Path, reference: Path, host: Path, native: Pat
         replay = report["cython"]
         generated = _generated(folder, build, reference, replay, artifacts,
                                compiler and compiler["sha256"], runtime)
-        objects, headers = _objects(folder, build, report, generated, artifacts, runtime)
+        objects, headers = _objects(folder, build, report, generated, artifacts, runtime, extensions)
         compiled = {Path(row["source"]) for row in report["units"]}
         expected = {folder / "generated" / dest for dest in jobs if dest.endswith((".c", ".cpp"))}
         _require({p for p in compiled if p.is_relative_to(folder / "generated")} == expected,
                  "compiled NumPy source template inventory differs")
-        links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts)
+        links = _links(folder, build, report["links"], objects, is_native, runtime, artifacts, extensions)
         private.check_lapack(folder, report["links"])
         _build_information(folder, build.parents[2], report, artifacts)
         platform_headers.check_products(folder / "generated", report)

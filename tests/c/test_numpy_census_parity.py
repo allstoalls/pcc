@@ -24,7 +24,7 @@ def _fixture(tmp_path, monkeypatch):
     runtime = _write(archive)
     target = "numpy/_sample.test.so"
     header = "meson_cpu/" + parity.meson.CPU_HEADER
-    module, generated, output = "numpy/input.pyx", "numpy/input.pyx.c", "numpy/input.o"
+    module, generated, output = "numpy/input.pyx", "numpy/input.pyx.c", target + ".p/input.o"
     _write(build / module, b"stale configured copy")
     package = {module: _write(build.parents[2] / module)}
     monkeypatch.setattr(parity.inputs, "source_plan", lambda root: (package, package, {}, {}))
@@ -58,6 +58,7 @@ def _fixture(tmp_path, monkeypatch):
         dict(type="shared module", name="_sample.test", target_sources=[], filename=[str(build / target)])
     ]).encode())
     _write(build / "build.ninja", f"build {target}: link {output}\n".encode())
+    monkeypatch.setattr(parity.modules, "source_plan", lambda _: {"numpy/_sample": ()})
     src = "numpy/_core/src/common/example.h.src"
     out = "numpy/_core/example.h"
     jobs = {out: src}
@@ -175,7 +176,8 @@ def _fixture(tmp_path, monkeypatch):
                       source_templates=src_record, api_targets=api_targets, cython=replay,
                       private_abi=private_evidence(build, directory, [], driver, cpu),
                       public_abi=parity.abi.evidence(build, directory, cpu),
-                      units=[row], links={target: link})
+                      units=[row], links={target: link},
+                      extension_plan=parity.modules.evidence({target: ("_sample", (output,), ())}))
         values, expected = parity.info.configuration(directory, build.parents[2], record)
         record["build_info"] = dict(
             template_sha256=parity.info.TEMPLATE_SHA256, renderer_sha256=cpu["renderer_sha256"],
@@ -208,7 +210,7 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
         producer = producer.with_name("unrelated")
     shutil.copytree(local, producer)
     for folder in (host, native):
-        for log in (folder / "objects/numpy/input.o.log", folder / "public-config/abi.o.log",
+        for log in (folder / "objects/numpy/_sample.test.so.p/input.o.log", folder / "public-config/abi.o.log",
                     folder / "public-config/consumer.o.log"):
             old, new = (f"--cpp-arg=-I{p}" for p in (local, producer))
             argv = shlex.split(log.read_text())
@@ -265,6 +267,8 @@ def test_producer_includes_are_checked_by_layout_and_content(tmp_path, monkeypat
     ("info-absent", "build information differs"), ("info-wrong", "file differs"),
     ("info-copy", "reused output"), ("info-replaced", "build information differs"),
     ("link", "invalid extension link"), ("link-owner", "invalid extension link"),
+    ("plan", "source extension plan"), ("plan-absent", "source extension plan"),
+    ("redirected-dependency", "link inputs differ"),
     ("foreign", "libpython"), ("omitted", "extension inventory"),
 ])
 def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault, message):
@@ -420,6 +424,21 @@ def test_mismatch_or_partial_census_cannot_qualify(tmp_path, monkeypatch, fault,
         link["unavailable_imports"] = ["missing"]
     elif fault == "link-owner":
         link["owner"] = "host pcc"
+    elif fault == "plan":
+        data["extension_plan"]["links_sha256"] = "f" * 64
+    elif fault == "plan-absent":
+        del data["extension_plan"]
+    elif fault == "redirected-dependency":
+        path = build / "meson-info/intro-targets.json"
+        targets = json.loads(path.read_bytes())
+        targets[0]["target_sources"] = [dict(linker=["cc"], parameters=["-framework", "Accelerate"])]
+        path.write_text(json.dumps(targets))
+        link["framework_args"] = ["-framework", "Accelerate"]
+        # Even agreement between both reports and Meson's introspection
+        # cannot add a dependency absent from the original declaration.
+        other = json.loads((host / "census.json").read_bytes())
+        other["links"]["numpy/_sample.test.so"]["framework_args"] = link["framework_args"]
+        _write(host / "census.json", json.dumps(other).encode())
     elif fault == "foreign":
         link["image_sha256"] = _write(native / "site/numpy/_sample.test.so", b"foreign")
     elif fault == "omitted":

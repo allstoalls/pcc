@@ -25,9 +25,10 @@ Two choices make the numbers comparable between machines:
   follows C89 there and assumes ``int``, which loses a floating or pointer
   result, so such a unit is listed as ``implicit``.
 
-The build directory supplies the Meson target graph and build options.
-A Darwin link with Cython replay generates the CPU, public and private
-configuration headers in an empty tree using the selected compiler.
+The build directory supplies object edges, compiler flags and build options.
+A Darwin link with Cython replay derives extension targets from the original
+Meson declarations and generates the CPU, public and private configuration
+headers in an empty tree using the selected compiler.
 Partial probes still require the configured tree's generated files.
 """
 from __future__ import annotations
@@ -501,6 +502,7 @@ def main(argv=None):
     build, out = options.build_dir.resolve(), options.out.resolve()
     source = build.parents[2]
     target = host_target_triple()
+    fresh = bool(options.link_runtime and options.cython)
     archive = compiler_digest = None
     if options.link_runtime:
         from pcc.backend.macho_shared import validate_link_args, validate_target
@@ -512,9 +514,15 @@ def main(argv=None):
         if options.only:
             parser.error("--link-runtime requires the entire census without --only")
         validate_target(target)
-        validate_plan(build_plan(source))
-        extensions = {module: (name, module_link_inputs(build, name)[1], core_framework_args(build, module))
-                      for module, name in extension_modules(build)}
+        if fresh:
+            from scripts import numpy_meson_extensions as modules
+
+            extensions = modules.link_plan(build)
+            validate_plan(build_plan(source, source_links=extensions))
+        else:
+            validate_plan(build_plan(source))
+            extensions = {module: (name, module_link_inputs(build, name)[1], core_framework_args(build, module))
+                          for module, name in extension_modules(build)}
         for _, _, arguments in extensions.values():
             validate_link_args(arguments)
         archive = Path(ensure_target_runtime(str(ROOT / "pcc/runtime"), target,
@@ -535,7 +543,6 @@ def main(argv=None):
 
     expand_templates = bool(options.link_runtime or (options.cython and not options.only))
     jobs = templates.destinations(build) if expand_templates else {}
-    fresh = bool(options.link_runtime and options.cython)
     if fresh:
         (generated / abi.OUTPUT).parent.mkdir(parents=True)
     else:
@@ -583,6 +590,7 @@ def main(argv=None):
                 unit["defines"].append("-DPy_LIMITED_API=" + options.cython_limited_api)
     if fresh:
         platform_headers.check_consumers(source, generated, units, python_includes)
+        modules.check_consumers(extensions, units)
     with ThreadPoolExecutor(options.jobs) as pool:
         rows = list(pool.map(
             lambda unit: compile_unit(unit, out / "objects", python_includes, target, compiler), units))
@@ -651,6 +659,9 @@ def main(argv=None):
 
             report["build_info"] = render(out, source, report)
     if fresh:
+        if modules.link_plan(build) != extensions:
+            raise ValueError("NumPy extension plan changed during compilation")
+        report["extension_plan"] = modules.evidence(extensions)
         if public != abi.evidence(build, out, renderer):
             raise ValueError("NumPy public ABI changed during compilation")
         report["public_abi"] = public
