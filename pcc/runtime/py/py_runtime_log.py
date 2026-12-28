@@ -14,6 +14,8 @@ from pcc.unsafe import (
     define_global_i64,
     define_global_ptr_null,
     define_thread_local_i32,
+    fstat_fields,
+    function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -25,9 +27,12 @@ from pcc.unsafe import (
     ptr_add,
     ptr_is_null,
     stack_alloc,
+    stat_fields,
     store_i8,
     store_i32,
+    store_i64,
     store_ptr,
+    target_sys_platform,
     thread_safepoint,
     unsigned_div_i64,
     unsigned_rem_i64,
@@ -36,6 +41,8 @@ from pcc.unsafe import (
 
 
 strlen = extern("strlen", (c_ptr,), c_int64)
+atexit = extern("atexit", (c_ptr,), c_int32)
+pcc_stdio_open_path = extern("pcc_stdio_open_path", (c_ptr, c_ptr), c_int64)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 pcc_publish_counts_alone = extern("pcc_publish_counts_alone", (), c_void)
 pcc_platform_wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
@@ -50,6 +57,11 @@ define_global_i32("pcc_log_init_state", 0)
 define_global_i32("pcc_log_mask", 0)
 define_global_i32("pcc_log_json", 0)
 define_global_ptr_null("pcc_log_file_path")
+# Only the sink owner reads or changes the descriptor after initialization.
+# -1 keeps one open per write, -2 opens a reusable file on the next write.
+define_global_i32("pcc_log_stream", -1)
+define_global_i64("pcc_log_device", 0)
+define_global_i64("pcc_log_inode", 0)
 define_global_i32("pcc_diagnostics_runtime_log_fast_state", -1)
 define_global_i32("pcc_log_write_lock", 0)
 define_thread_local_i32("pcc_log_emitting", 0)
@@ -160,9 +172,15 @@ def _init_once() -> None:
             store_i32(global_addr("pcc_log_json"), 0, 1)
         else:
             store_i32(global_addr("pcc_log_json"), 0, 0)
-        global_store_ptr(
-            "pcc_log_file_path", pcc_platform_getenv(cstr("PCC_LOG_FILE"))
-        )
+        path = pcc_platform_getenv(cstr("PCC_LOG_FILE"))
+        global_store_ptr("pcc_log_file_path", path)
+        if mask != 0 and _has_file_path(path) != 0:
+            # Register outside the raw sink and before publishing logging.
+            # Windows uses its existing native handle and file-ID protocol.
+            platform: int = load_i8(target_sys_platform(), 0)
+            if platform == 100 or platform == 108:
+                if atexit(function_addr("pcc_runtime_log_close")) == 0:
+                    store_i32(global_addr("pcc_log_stream"), 0, -2)
         if mask == 0:
             atomic_store_i32(
                 global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, 0, "release"
@@ -287,18 +305,58 @@ def _write_lock_release() -> None:
     atomic_store_i32(global_addr("pcc_log_write_lock"), 0, 0, "release")
 
 
+def _has_file_path(path: c_ptr) -> int:
+    if ptr_is_null(path) or load_i8(path, 0) == 0 or _cstr_equal(path, cstr("-")):
+        return 0
+    return 1
+
+
+def _same_file(fields: c_ptr) -> int:
+    return 1 if (load_i64(fields, 8) == load_i64(global_addr("pcc_log_inode"), 0)
+                 and load_i64(fields, 16) == load_i64(global_addr("pcc_log_device"), 0)) else 0
+
+
+@c_abi_export("pcc_runtime_log_close")
+def pcc_runtime_log_close() -> None:
+    # An exit handler must not block a worker already writing diagnostics.
+    # In that case the OS closes the descriptor on process exit.
+    if atomic_cas_i32(global_addr("pcc_log_write_lock"), 0, 0, 1, "acq_rel", "acquire") != 0:
+        return
+    stream: int = load_i32(global_addr("pcc_log_stream"), 0)
+    store_i32(global_addr("pcc_log_stream"), 0, -1)
+    if stream >= 3:
+        fields = stack_alloc(160)
+        if fstat_fields(stream, fields) == 0 and _same_file(fields) != 0:
+            close(stream)
+    _write_lock_release()
+
+
 def _open_stream(should_close: c_ptr) -> int:
     store_i32(should_close, 0, 0)
     path = global_load_ptr("pcc_log_file_path")
-    if (
-        ptr_is_null(path)
-        or load_i8(path, 0) == 0
-        or _cstr_equal(path, cstr("-"))
-    ):
+    if _has_file_path(path) == 0:
         return 2
-    # Owned platform append open: no heap-backed FILE or stdio lock.  This
-    # path may block in OS I/O, but cannot allocate, register or safepoint.
-    stream = open_file(path, 1, 2)
+    stream: int = load_i32(global_addr("pcc_log_stream"), 0)
+    if stream == -1:
+        stream = open_file(path, 1, 2)
+    else:
+        # Check both ends. A renamed log still has the old descriptor. An
+        # externally closed descriptor may already belong to somebody else.
+        fields = stack_alloc(160)
+        if stream >= 3:
+            if fstat_fields(stream, fields) == 0 and _same_file(fields) != 0:
+                if stat_fields(path, fields) == 0 and _same_file(fields) != 0:
+                    return stream
+                close(stream)
+            store_i32(global_addr("pcc_log_stream"), 0, -2)
+        # O_APPEND | O_CREAT | O_CLOEXEC without a FILE or a stdio lock.
+        stream = pcc_stdio_open_path(path, cstr("ae"))
+        if stream >= 3 and fstat_fields(stream, fields) == 0:
+            if (load_i64(fields, 0) & 61440) == 32768:
+                store_i64(global_addr("pcc_log_inode"), 0, load_i64(fields, 8))
+                store_i64(global_addr("pcc_log_device"), 0, load_i64(fields, 16))
+                store_i32(global_addr("pcc_log_stream"), 0, stream)
+                return stream
     if stream < 0:
         return 2
     store_i32(should_close, 0, 1)

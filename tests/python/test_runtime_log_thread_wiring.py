@@ -425,7 +425,7 @@ def test_scheduler_tracks_ownership_only_after_successful_operations(lock_status
 class RawLogModel:
     def __init__(self, format_name="json", path=b"trace.log\0", open_status=17):
         self.namespace, self.state, self.registrations = _logger(b"thread\0")
-        self.state.update(pcc_log_json=int(format_name == "json"), pcc_log_write_lock=0)
+        self.state.update(pcc_log_json=int(format_name == "json"), pcc_log_write_lock=0, pcc_log_stream=-1)
         self.output = bytearray()
         self.opens = []
         self.closes = []
@@ -515,6 +515,46 @@ def test_raw_sink_keeps_wire_values_and_append_open(format_name):
     # A traced program makes one write per event, not one per field.
     assert len(model.write_calls) == 1
     assert model.state["pcc_log_write_lock"] == model.state["pcc_log_emitting"] == 0
+
+
+def test_process_sink_tracks_rotation_and_does_not_write_or_close_a_reused_descriptor():
+    model = RawLogModel()
+    model.state["pcc_log_stream"] = -2
+    files = {17: 111, 18: 222, 19: 222}
+    current = [111]
+
+    def stat(inode, fields):
+        for offset, number in [(0, 0o100600), (8, inode), (16, 1234)]:
+            fields[offset:offset + 8] = number.to_bytes(8, "little")
+        return 0
+
+    def open_path(path, mode):
+        assert (path, mode) == (b"trace.log\0", b"ae\0")
+        model.opens.append(path)
+        return len(model.opens) + 16
+
+    read = model.namespace["load_i64"]
+    model.namespace.update(
+        pcc_stdio_open_path=open_path,
+        load_i64=lambda p, i: model.state[p] if isinstance(p, str) else read(p, i),
+        store_i64=lambda p, i, v: model.state.__setitem__(p, v),
+        fstat_fields=lambda fd, buf: stat(files[fd], buf),
+        stat_fields=lambda path, buf: stat(current[0], buf),
+    )
+    model.emit()
+    model.namespace["pcc_diagnostics_runtime_log_event"](b"thread\0", b"probe\0", 1, 2, None)
+    assert len(model.opens) == 1 and not model.closes
+    current[0] = 222
+    model.emit()
+    assert model.closes == [17]
+    files[18] = 333
+    model.emit()
+    assert [fd for fd, _ in model.write_calls] == [17, 17, 18, 19]
+    assert len(model.records()) == 4
+    model.namespace["pcc_runtime_log_close"]()
+    model.namespace["pcc_runtime_log_close"]()
+    assert model.closes == [17, 19]
+    assert model.state["pcc_log_stream"] == -1
 
 
 def test_raw_sink_names_an_event_that_does_not_fit():
