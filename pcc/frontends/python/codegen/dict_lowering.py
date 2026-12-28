@@ -67,7 +67,7 @@ def _emit_rooted_dict_method(self, expr):
     try:
         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
         self._cpy_operand_cleanup_block = self._try_err_block
-        receiver = self._emit_slot_call_operand(expr.func.obj, root_label + '.receiver')
+        receiver = self._emit_slot_call_operand(expr.func.obj, root_label + '.receiver', later=expr.args)
         roots.append(receiver)
         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
         self._cpy_operand_cleanup_block = self._try_err_block
@@ -91,11 +91,11 @@ def _emit_rooted_dict_method(self, expr):
         self.builder.position_at_end(native_bb)
         if method_name == 'pop':
             native_roots = list(roots)
-            key = self._emit_slot_call_operand(expr.args[0], root_label + '.key')
+            key = self._emit_slot_call_read_operand(expr.args[0], root_label + '.key', expr.args[1:])
             native_roots.append(key)
             self._try_err_block = self._slot_call_cleanup_block(tuple(native_roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            default = self._emit_slot_call_operand(expr.args[1], root_label + '.default')
+            default = self._emit_slot_call_operand(expr.args[1], root_label + '.default', later=())
             native_roots.append(default)
             self._try_err_block = self._slot_call_cleanup_block(tuple(native_roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -174,7 +174,7 @@ class DictLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(expr.func.obj, root_label + '.receiver')
+            receiver = self._emit_slot_call_operand(expr.func.obj, root_label + '.receiver', later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -189,12 +189,12 @@ class DictLoweringMixin:
             native_roots = list(roots)
             self._try_err_block = self._slot_call_cleanup_block(tuple(native_roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            key = self._emit_slot_call_operand(expr.args[0], root_label + '.key')
+            key = self._emit_slot_call_read_operand(expr.args[0], root_label + '.key', expr.args[1:])
             native_roots.append(key)
             self._try_err_block = self._slot_call_cleanup_block(tuple(native_roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             default_expr = expr.args[1] if len(expr.args) == 2 else NoneLit(span=expr.span, ty=NoneType(name='None'))
-            default = self._emit_slot_call_operand(default_expr, root_label + '.default')
+            default = self._emit_slot_call_read_operand(default_expr, root_label + '.default')
             native_roots.append(default)
             self._try_err_block = self._slot_call_cleanup_block(tuple(native_roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -289,7 +289,7 @@ class DictLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(expr.func.obj, "update.receiver")
+            receiver = self._emit_slot_call_operand(expr.func.obj, "update.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -301,7 +301,7 @@ class DictLoweringMixin:
             done_bb = fn.append_basic_block(self._fresh("update.done"))
             self.builder.cbranch(is_dict, dict_bb, other_bb)
             self.builder.position_at_end(dict_bb)
-            source = self._emit_slot_call_operand(expr.args[0], "update.source")
+            source = self._emit_slot_call_operand(expr.args[0], "update.source", later=())
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (source,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             status = self.builder.call(self.runtime["py_dict_update_slots"],
@@ -634,19 +634,22 @@ class DictLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             source = None
             if expr.args:
-                source = self._emit_slot_call_operand(expr.args[0], "dict.constructor.source")
+                source = self._emit_slot_call_operand(
+                    expr.args[0], "dict.constructor.source",
+                    later=tuple(operand for _, operand in expr.kwargs))
                 roots.append(source)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
             # Python evaluates every argument before invoking the constructor.
             # Keep keyword values live even while a mapping key invokes __hash__.
-            for keyword, operand in expr.kwargs:
+            for index, (keyword, operand) in enumerate(expr.kwargs):
                 key_expr = StrLit(span=expr.span, ty=StrType(name="str"), value=keyword)
-                key = self._emit_slot_call_operand(key_expr, "dict.constructor.keyword")
+                key = self._emit_slot_call_read_operand(key_expr, "dict.constructor.keyword")
                 roots.append(key)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                value = self._emit_slot_call_operand(operand, "dict.constructor.value")
+                value = self._emit_slot_call_read_operand(
+                    operand, "dict.constructor.value", tuple(later for _, later in expr.kwargs[index + 1:]))
                 roots.append(value)
                 operands.append((key, value))
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)

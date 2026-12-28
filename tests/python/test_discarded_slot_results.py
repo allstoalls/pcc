@@ -28,7 +28,7 @@ def test_a_real_consumer_still_receives_and_takes_the_result():
     # (py_obj_load_method, then a call from the operands' roots, as CPython's method
     # form of LOAD_ATTR) instead of binding a method object.
     assert _calls(body, "py_obj_load_method")
-    assert _calls(body, "py_obj_call_loaded_method_owned_roots")
+    assert _calls(body, "py_obj_call_vector_borrowed_roots")
     assert _calls(body, "pcc_gc_take_slot")
     assert "probe.operand" in body
 
@@ -39,7 +39,7 @@ def test_nested_argument_result_is_not_discarded_with_outer_statement():
     # The inner native None and arbitrary generic result both publish an
     # argument owner before the outer append reads it.
     assert "list.append.item.operand" in body
-    assert len(_calls(body, "py_obj_call_loaded_method_owned_roots")) >= 2
+    assert len(_calls(body, "py_obj_call_vector_borrowed_roots")) >= 2
 
 
 PROGRAM = r'''import gc

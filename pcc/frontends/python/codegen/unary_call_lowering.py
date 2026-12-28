@@ -126,7 +126,7 @@ class UnaryCallLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            operand = self._emit_slot_call_operand(expr.operand, label + ".operand")
+            operand = self._emit_slot_call_operand(expr.operand, label + ".operand", later=())
             roots.append(operand)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -891,12 +891,13 @@ class UnaryCallLoweringMixin:
             try:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                iterable = self._emit_slot_call_operand(expr.args[0], "dict.fromkeys.iterable")
+                iterable = self._emit_slot_call_operand(
+                    expr.args[0], "dict.fromkeys.iterable", later=expr.args[1:])
                 roots.append(iterable)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 if len(expr.args) == 2:
-                    value = self._emit_slot_call_operand(expr.args[1], "dict.fromkeys.value")
+                    value = self._emit_slot_call_read_operand(expr.args[1], "dict.fromkeys.value")
                     roots.append(value)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block

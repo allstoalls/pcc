@@ -47,7 +47,6 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     borrowed_receiver_slot,
-    frame_operand_sources,
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_STR
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -765,40 +764,8 @@ class MethodCallExpressionLoweringMixin:
                 _I64,
                 name=self._fresh(label + ".self.flag"),
             )
-            borrowed_sources = None
-            if 1 <= len(expr.args) <= 8:
-                borrowed_sources = frame_operand_sources(self, expr.args)
-                if borrowed_sources is not None and any(
-                    source[0] is output or source[0] is receiver or source[0] is method
-                    for source in borrowed_sources
-                ):
-                    borrowed_sources = None
-            if borrowed_sources is None:
-                borrowed_sources = self._mixed_vector_operand_sources(
-                    expr.args, roots, target, label, (output, receiver, method),
-                )
-            if borrowed_sources is not None:
-                sources = self._alloca_in_entry(
-                    ir.ArrayType(_CSTR, len(borrowed_sources)), name=self._fresh(label + ".borrowed.sources"),
-                )
-                for index, source in enumerate(borrowed_sources):
-                    address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
-                    self.builder.store(self._as_gc_ptr(source[0]), address)
-                receiver_source = self.builder.select(
-                    self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
-                    self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
-                )
-                status = self.builder.call(
-                    self.runtime["py_obj_call_vector_borrowed_roots"],
-                    [self._as_gc_ptr(method), receiver_source, self._as_gc_ptr(sources),
-                     ir.Constant(_I64, len(borrowed_sources)), self._as_gc_ptr(output), ir.Constant(_I64, 1)],
-                    name=self._fresh(label + ".invoke.borrowed.roots"),
-                )
-                self._slot_call_note_published(output)
-                self._slot_call_check_status(status, "borrowed method call", expr.span)
-                self._emit_post_call_err_check(expr.span)
-            elif self._can_vector_loaded_owned_sources(expr.args, receiver):
-                self._emit_vector_loaded_owned_sources(
+            if self._can_vector_loaded_method_call(expr.args, receiver):
+                self._emit_vector_loaded_method_call(
                     expr.args, roots, target, label, method, receiver, has_self, output, expr.span,
                 )
             else:

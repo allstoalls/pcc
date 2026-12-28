@@ -140,11 +140,15 @@ def test_pop_owned_result_and_operand_lifetimes(case):
         assert "@py_obj_type_tag(" in body
         assert "list.pop.generic" in body
         # Any other receiver loads its own pop and calls it from the roots.
-        assert "@py_obj_call_loaded_method_owned_roots(" in body
+        indexed = case in ("negative", "index", "temporary", "caught_error", "typed")
+        entry = "py_obj_call_vector_borrowed_roots" if indexed else "py_obj_call_loaded_method_owned_roots"
+        assert "@" + entry + "(" in body
         assert "dyn.pop.result" not in body and "dyn.list.result" not in body
-        assert re.search(r"@pcc_gc_store_root\(ptr %list.pop.receiver[^\n]*ptr null\)", body)
+        # A name keeps its list during the call; another receiver has a root.
+        rooted = re.search(r"@pcc_gc_store_root\(ptr %list.pop.receiver[^\n]*ptr null\)", body)
+        assert bool(rooted) == (case in ("temporary", "literal"))
         assert immediate_store(body, "py_obj_load_method") >= 1
-        if case in ("negative", "index", "temporary", "caught_error", "typed"):
+        if indexed:
             assert "@py_index_i64_checked_slots(" in body
             assert "@py_obj_as_int64(" not in body
         if case == "typed_int":

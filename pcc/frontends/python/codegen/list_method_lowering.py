@@ -448,7 +448,7 @@ class ListMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "list.pop.receiver")
+            receiver = self._emit_slot_call_operand(attr.obj, "list.pop.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -471,7 +471,7 @@ class ListMethodLoweringMixin:
             index = None
             index_value = ir.Constant(_I64, -1)
             if expr.args:
-                index = self._emit_slot_call_operand(expr.args[0], "list.pop.index")
+                index = self._emit_slot_call_read_operand(expr.args[0], "list.pop.index")
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (index,), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 # __index__ can mutate the list, collect, or raise. The receiver
@@ -549,7 +549,7 @@ class ListMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "dyn.count.receiver")
+            receiver = self._emit_slot_call_operand(attr.obj, "dyn.count.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -567,7 +567,7 @@ class ListMethodLoweringMixin:
             self.builder.cbranch(is_list, list_block, generic_block)
 
             self.builder.position_at_end(list_block)
-            item = self._emit_slot_call_operand(expr.args[0], "dyn.count.item")
+            item = self._emit_slot_call_read_operand(expr.args[0], "dyn.count.item")
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (item,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             count = self._slot_call_runtime_call(
@@ -619,7 +619,7 @@ class ListMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "list.extend.receiver")
+            receiver = self._emit_slot_call_operand(attr.obj, "list.extend.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -637,7 +637,7 @@ class ListMethodLoweringMixin:
             self.builder.cbranch(is_list, list_block, generic_block)
 
             self.builder.position_at_end(list_block)
-            item = self._emit_slot_call_operand(expr.args[0], "list.extend.item")
+            item = self._emit_slot_call_read_operand(expr.args[0], "list.extend.item")
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (item,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call(
@@ -719,7 +719,7 @@ class ListMethodLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 if receiver is None:
-                    receiver = self._emit_slot_call_operand(attr.obj, "list.append.receiver", borrow_stable=True)
+                    receiver = self._emit_slot_call_operand(attr.obj, "list.append.receiver", later=expr.args)
                 roots.append(receiver)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -742,7 +742,7 @@ class ListMethodLoweringMixin:
                 constant = emit_nonmoving_literal_operand(self, expr.args[0])
                 item = None
                 if constant is None:
-                    item = self._emit_slot_call_operand(expr.args[0], "list.append.item", borrow_stable=True)
+                    item = self._emit_slot_call_operand(expr.args[0], "list.append.item", later=())
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (item,), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
                     _append_from_caller_slots(self, receiver, item, expr.span)
@@ -825,7 +825,7 @@ class ListMethodLoweringMixin:
             try:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                receiver = self._emit_slot_call_operand(attr.obj, "dyn.index.receiver")
+                receiver = self._emit_slot_call_operand(attr.obj, "dyn.index.receiver", later=expr.args)
                 roots.append(receiver)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -848,7 +848,7 @@ class ListMethodLoweringMixin:
                 self.builder.cbranch(is_sequence, list_block, generic_block)
 
                 self.builder.position_at_end(list_block)
-                item = self._emit_slot_call_operand(expr.args[0], "dyn.index.item")
+                item = self._emit_slot_call_read_operand(expr.args[0], "dyn.index.item")
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (item,), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 list_search = function.append_basic_block(self._fresh("dyn.index.list.search"))

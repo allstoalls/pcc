@@ -43,6 +43,7 @@ def test_the_theorems_check():
     ('            return True\n        return False\n    return False', '            return False\n        return False\n    return False'),
     ('            return True\n        return False\n    return False', '            return True\n        return True\n    return False'),
     ('            return True\n        return False\n    return False', '            return True\n        return False\n    return True'),
+    ('    if stores:\n        return False\n    return True', '    if stores:\n        return True\n    return True'),
 ])
 def test_a_wrong_rule_has_no_proof(old, new):
     source = extract.translate()
@@ -57,6 +58,7 @@ def test_a_wrong_rule_has_no_proof(old, new):
 @pytest.mark.parametrize('file,old,new,term,value', [
     (RULE, '(callee or bool(active)) and not', 'callee and not', 'shared', 'callee'),
     (RULE, '(callee or bool(active)) and not', 'bool(active) and not', 'shared', 'active'),
+    (RECEIVER, 'expr.ident):\n            return False\n    return True\n', 'expr.ident):\n            return True\n    return True\n', 'rebound', 'True'),
     (RELEASE, 'kept.add_incoming(ir.Constant(_I1, 1), keep_bb)', 'kept.add_incoming(ir.Constant(_I1, 0), keep_bb)', 'keep_bb', 'False'),
     (RELEASE, 'kept.add_incoming(ir.Constant(_I1, 0), release_bb)', 'kept.add_incoming(ir.Constant(_I1, 1), release_bb)', 'release_bb', 'True'),
 ])
@@ -71,8 +73,11 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
      "        if _name_is_stored_in(operand, expr.ident):\n            return False\n"),
     (RULE, '    host._note_owned_object_value(owned)\n', ''),
     (RULE, 'if not isinstance(operand, PLAIN_OPERANDS)]', 'if isinstance(operand, BoolExpr)]'),
-    (RECEIVER, '        if not _name_is_stored_in(active, expr.ident):\n', '        if active or not _name_is_stored_in(active, expr.ident):\n'),
-    (RECEIVER, '            if sources is not None and not sources[0][1]:\n', '            if sources is not None:\n'),
+    (RECEIVER, "if not isinstance(operand, PLAIN_OPERANDS) and _name_is_stored_in(operand, expr.ident):", "if _name_is_stored_in(operand, expr.ident):"),
+    (RECEIVER, '        if (sources is None or sources[0][1]\n', '        if (sources is None\n'),
+    (RECEIVER, '        self._slot_call_read_operands[id(sources[0][0])] = sources[0][0]\n', ''),
+    (RECEIVER, '            if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):\n                continue\n            _slot,',
+     '            if self._value_is_never_gc_object(slot):\n                continue\n            _slot,'),
     (ARGUMENT, "        self._last_call_arg_owned_temp = True\n        return self._gc_retain(", "        return self._gc_retain("),
     (WALRUS, '                self.builder.store(kept, flag)\n            return\n', '                pass\n            return\n'),
     (WALRUS, 'self.env[target.ident][0], incoming=value,', 'self.env[target.ident][0],'),

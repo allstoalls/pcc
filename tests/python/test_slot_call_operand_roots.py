@@ -92,10 +92,10 @@ class UnborrowedAttributeCodegen(L1CodeGen):
         finally:
             self._unborrowed_attribute_label = previous
 
-    def _emit_slot_call_operand(self, expr, label, borrow_stable=False):
+    def _emit_slot_call_operand(self, expr, label, borrow_stable=False, later=None):
         if label == getattr(self, "_unborrowed_attribute_label", None):
-            borrow_stable = False
-        return super()._emit_slot_call_operand(expr, label, borrow_stable)
+            borrow_stable, later = False, None
+        return super()._emit_slot_call_operand(expr, label, borrow_stable, later=later)
 
 
 def _attribute_emit(source, *, before=False):
@@ -143,9 +143,21 @@ def test_attribute_receiver_reuses_parameter_with_live_lookup_without_leases():
 @pytest.mark.parametrize("source", [
     "def probe(value, other):\n    value = other\n    return value.data + 1\n",
     "def probe(value, values):\n    for value in values:\n        result = value.data + 1\n    return 0\n",
+    "def probe(value):\n    alias = value\n    return alias.data + 1\n",
+])
+def test_attribute_receiver_is_read_where_a_private_name_keeps_it(source):
+    before, before_module = _attribute_emit(source, before=True)
+    after, after_module = _attribute_emit(source)
+    assert len(_calls(before, "py_obj_getattr")) == len(_calls(after, "py_obj_getattr")) == 1
+    assert len(root_copy_calls(before, local=True, borrowed=False)) == 1
+    assert not root_copy_calls(after, local=True, borrowed=False)
+    assert not root_copy_calls(after, local=True, borrowed=True)
+    assert _attribute_frame_counts(after_module)[2] == _attribute_frame_counts(before_module)[2] - 1
+
+
+@pytest.mark.parametrize("source", [
     "def probe(value):\n    def change(other):\n        nonlocal value\n        value = other\n    return value.data + 1\n",
     "def probe(value):\n    yield value.data + 1\n",
-    "def probe(value):\n    alias = value\n    return alias.data + 1\n",
     "shared = None\ndef probe():\n    return shared.data + 1\n",
 ])
 def test_attribute_unstable_receivers_keep_the_original_owning_policy(source):

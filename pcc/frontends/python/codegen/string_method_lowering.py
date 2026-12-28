@@ -315,7 +315,8 @@ class StringMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(receiver_expr, "decode.receiver")
+            receiver = self._emit_slot_call_operand(
+                receiver_expr, "decode.receiver", later=tuple(operand for _, operand in operands))
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -335,8 +336,9 @@ class StringMethodLoweringMixin:
             branch_roots = list(roots)
             encoding = None
             errors = None
-            for key, operand in operands:
-                value = self._emit_slot_call_operand(operand, "decode." + key)
+            for index, (key, operand) in enumerate(operands):
+                value = self._emit_slot_call_read_operand(
+                    operand, "decode." + key, tuple(later for _, later in operands[index + 1:]))
                 branch_roots.append(value)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -346,13 +348,13 @@ class StringMethodLoweringMixin:
                     errors = value
             if encoding is None:
                 default_encoding = StrLit(span=expr.span, ty=StrType(name="str"), value="utf-8")
-                encoding = self._emit_slot_call_operand(default_encoding, "decode.encoding.default")
+                encoding = self._emit_slot_call_read_operand(default_encoding, "decode.encoding.default")
                 branch_roots.append(encoding)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
             if errors is None:
                 default_errors = StrLit(span=expr.span, ty=StrType(name="str"), value="strict")
-                errors = self._emit_slot_call_operand(default_errors, "decode.errors.default")
+                errors = self._emit_slot_call_read_operand(default_errors, "decode.errors.default")
                 branch_roots.append(errors)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -480,7 +482,7 @@ class StringMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            separator = self._emit_slot_call_operand(expr.func.obj, label + ".separator")
+            separator = self._emit_slot_call_operand(expr.func.obj, label + ".separator", later=expr.args)
             roots.append(separator)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -489,7 +491,7 @@ class StringMethodLoweringMixin:
                 guard = self._slot_call_receiver_guard(
                     separator, (PY_TYPE_STR,), label, expr.span,
                 )
-            items = self._emit_slot_call_operand(expr.args[0], label + ".items")
+            items = self._emit_slot_call_operand(expr.args[0], label + ".items", later=())
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (items,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call(
@@ -583,7 +585,8 @@ class StringMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(expr.func.obj, "str.splitlines.receiver")
+            receiver = self._emit_slot_call_operand(
+                expr.func.obj, "str.splitlines.receiver", later=(operand,))
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -592,7 +595,7 @@ class StringMethodLoweringMixin:
                 guard = self._slot_call_receiver_guard(
                     receiver, (PY_TYPE_STR,), "str.splitlines", expr.span,
                 )
-            keepends = self._emit_slot_call_operand(operand, "str.splitlines.keepends")
+            keepends = self._emit_slot_call_read_operand(operand, "str.splitlines.keepends")
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots) + (keepends,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             truth = self._slot_call_runtime_call("py_obj_truthy", (keepends,), span=operand.span)
@@ -667,7 +670,7 @@ class StringMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "padding.receiver")
+            receiver = self._emit_slot_call_operand(attr.obj, "padding.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -699,8 +702,8 @@ class StringMethodLoweringMixin:
 
             branch_roots = list(roots)
             operands = []
-            for argument in expr.args:
-                operand = self._emit_slot_call_operand(argument, "padding.argument")
+            for index, argument in enumerate(expr.args):
+                operand = self._emit_slot_call_read_operand(argument, "padding.argument", expr.args[index + 1:])
                 operands.append(operand)
                 branch_roots.append(operand)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
@@ -791,7 +794,7 @@ class StringMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "strip.receiver")
+            receiver = self._emit_slot_call_operand(attr.obj, "strip.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -822,8 +825,8 @@ class StringMethodLoweringMixin:
 
             branch_roots = list(roots)
             operands = []
-            for argument in expr.args:
-                operand = self._emit_slot_call_operand(argument, "strip.argument")
+            for index, argument in enumerate(expr.args):
+                operand = self._emit_slot_call_read_operand(argument, "strip.argument", expr.args[index + 1:])
                 operands.append(operand)
                 branch_roots.append(operand)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
@@ -976,7 +979,7 @@ class StringMethodLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "str.method.receiver", borrow_stable=True)
+            receiver = self._emit_slot_call_operand(attr.obj, "str.method.receiver", later=expr.args)
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -988,7 +991,8 @@ class StringMethodLoweringMixin:
             branch_roots = list(roots)
             arguments = [receiver]
             for index, argument in enumerate(expr.args):
-                operand = self._emit_slot_call_operand(argument, "str.method.argument")
+                operand = self._emit_slot_call_read_operand(
+                    argument, "str.method.argument", expr.args[index + 1:])
                 branch_roots.append(operand)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(branch_roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block

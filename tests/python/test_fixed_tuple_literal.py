@@ -194,6 +194,8 @@ class TupleModel(CallObjectLoweringMixin):
         self.live = []
         self.stack = []
         self._slot_call_root_records = []
+        self._slot_call_borrowed_operands = {}
+        self._slot_call_read_operands = {}
         self._try_err_block = "outer"
         self._cpy_operand_cleanup_block = "outer-cpy"
         self.runtime = {name: name for name in (

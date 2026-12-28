@@ -27,10 +27,10 @@ def test_dynamic_append_joins_through_the_consumer_output_root():
     # The generic arm loads the user method (no bound method for one call)
     # and publishes its result straight into the consumer's operand root.
     assert not _calls(text, "py_obj_call_slots")
-    calls = _calls(text, "py_obj_call_loaded_method_owned_roots")
+    calls = _calls(text, "py_obj_call_vector_borrowed_roots")
     assert len(calls) == 1
-    # The runtime publishes into the root passed last.
-    assert re.search(r"@py_obj_call_loaded_method_owned_roots\([^\n]*, ptr %probe\.operand[^,\n]*\)", text)
+    # The runtime publishes into the root passed after the operands.
+    assert re.search(r"@py_obj_call_vector_borrowed_roots\([^\n]*, ptr %probe\.operand[^,\n]*, i64 1\)", text)
     assert "list.append.method" in text
     # One collector: the receiver needs no address lease (item 2 (d)).
     assert not _calls(text, "pcc_gc_borrowed_lease_acquire")
@@ -47,7 +47,7 @@ def test_dynamic_append_loads_the_generic_method_before_arguments():
     # The actual generic block starts after its branch target mention.
     lookup = generic.index("@py_obj_load_method(")
     argument = generic.index("@user_slot_operand_argument(", lookup)
-    invoke = generic.index("@py_obj_call_loaded_method_owned_roots(", argument)
+    invoke = generic.index("@py_obj_call_vector_borrowed_roots(", argument)
     assert lookup < argument < invoke
     assert "call.slot.cleanup" in generic
     assert "dyn.list.result" not in text
@@ -115,7 +115,7 @@ DIRECT_PROGRAM = PROGRAM.replace("def take(*, value, **extras):", "def take(*, v
 
 def test_dynamic_append_owned_result_and_error_program_emits_without_fallback():
     text = _emit(PROGRAM)
-    assert "@py_obj_call_loaded_method_owned_roots(" in text
+    assert "@py_obj_call_vector_borrowed_roots(" in text
     assert "list.append.method" in text
     assert "@py_list_append(" in text
     assert "strict.nolib.stub" not in text

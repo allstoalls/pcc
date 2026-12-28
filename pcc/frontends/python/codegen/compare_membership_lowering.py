@@ -459,10 +459,11 @@ class CompareMembershipLoweringMixin:
             roots.append(output)
         try:
             operands = []
-            for operand, label in ((expr.lhs, "rich.compare.lhs"), (expr.rhs, "rich.compare.rhs")):
+            for operand, label, later in ((expr.lhs, "rich.compare.lhs", (expr.rhs,)),
+                                          (expr.rhs, "rich.compare.rhs", ())):
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
                 self._cpy_operand_cleanup_block = self._try_err_block
-                root = self._emit_slot_call_operand(operand, label)
+                root = self._emit_slot_call_operand(operand, label, later=later)
                 roots.append(root)
                 operands.append(root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), error_target)
@@ -893,13 +894,13 @@ class CompareMembershipLoweringMixin:
             saved_cpy = self._cpy_operand_cleanup_block
             roots = []
             try:
-                for operand in (expr.lhs, expr.rhs):
+                for operand, later in ((expr.lhs, (expr.rhs,)), (expr.rhs, ())):
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
                     if self._slot_call_literal_integer_kind(operand):
                         root = self._emit_slot_call_literal_integer(operand, "compare.exact.int")
                     else:
-                        root = self._emit_slot_call_operand(operand, "compare.exact.operand")
+                        root = self._emit_slot_call_operand(operand, "compare.exact.operand", later=later)
                     roots.append(root)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block

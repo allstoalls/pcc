@@ -336,6 +336,16 @@ def literal_integer_runtime_operand(host, expression, label):
     return host._emit_slot_call_literal_integer(expression, label)
 
 
+def _reads_names_in_their_slots(host) -> bool:
+    """Whether the code being lowered keeps its locals in frame roots that an
+    operation can read: not a resumable body, nor code of the runtime."""
+    return bool(getattr(host, "_gc_rooted_local_names", ())
+                and not getattr(host, "_generator_ctx_stack", ())
+                and not getattr(host, "_runtime_port_module", False)
+                and not getattr(host, "_freestanding_module", False)
+                and not getattr(host, "_python_library", False))
+
+
 def frame_operand_sources(host, operands):
     """Stable private input roots, checked in source evaluation order.
 
@@ -343,12 +353,7 @@ def frame_operand_sources(host, operands):
     to local-name pairs and leave cells, resumable frames and raw ABI code
     on their existing capture paths. Ownership belongs to physical slots.
     """
-    if (not all(isinstance(operand, Name) for operand in operands)
-            or not getattr(host, "_gc_rooted_local_names", ())
-            or getattr(host, "_generator_ctx_stack", ())
-            or getattr(host, "_runtime_port_module", False)
-            or getattr(host, "_freestanding_module", False)
-            or getattr(host, "_python_library", False)):
+    if not all(isinstance(operand, Name) for operand in operands) or not _reads_names_in_their_slots(host):
         return None
     definition = getattr(host, "current_func_def", None)
     if definition is not None:
@@ -410,20 +415,29 @@ def borrowed_receiver_slot(host, expr, label, roots, later=()):
     Nothing the operation runs reaches a private local, so its own slot holds
     the object throughout, unless an assignment expression in a ``later``
     operand binds the name (pcc/proof/operand_owner.py). That slot keeps its
-    owner. Any other receiver gets a root, appended to ``roots``, which the
-    caller releases.
+    owner. Any other receiver gets a root. Both are appended to ``roots``: what
+    releases these passes over the slot of a name.
     """
-    if isinstance(expr, Name):
-        from pcc.frontends.python.codegen.cpy_call_lowering import _name_is_stored_in
-
-        active = [operand for operand in later if not isinstance(operand, PLAIN_OPERANDS)]
-        if not _name_is_stored_in(active, expr.ident):
-            sources = frame_operand_sources(host, (expr,))
-            if sources is not None and not sources[0][1]:
-                return sources[0][0]
-    receiver = host._emit_slot_call_operand(expr, label, borrow_stable=True)
+    receiver = host._emit_slot_call_operand(expr, label, later=later)
     roots.append(receiver)
     return receiver
+
+
+def name_keeps_operand(host, expr, later) -> bool:
+    """Whether ``expr`` is a private local that holds its object until the
+    operation is over: no ``later`` operand binds the name."""
+    if (not isinstance(expr, Name) or not _reads_names_in_their_slots(host)
+            or host._frame_root_slot_for_operand(expr) is None):
+        return False
+    definition = getattr(host, "current_func_def", None)
+    if definition is not None and expr.ident in closure_boxed_parameters(host, definition):
+        return False
+    from pcc.frontends.python.codegen.cpy_call_lowering import _name_is_stored_in
+
+    for operand in later:
+        if not isinstance(operand, PLAIN_OPERANDS) and _name_is_stored_in(operand, expr.ident):
+            return False
+    return True
 
 
 # A direct user call passes object arguments as raw pointers. The callee
@@ -795,9 +809,8 @@ class CallObjectLoweringMixin:
                 sinks[index] = (entry[0], entry[1], True)
 
     def _release_slot_call_roots(self, roots) -> None:
-        borrowed = getattr(self, "_slot_call_borrowed_operands", {})
         for slot in reversed(roots):
-            if self._value_is_never_gc_object(slot) or borrowed.get(id(slot)) is slot:
+            if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):
                 continue
             _slot, flag, lifo = self._slot_call_root_record(slot)
             if flag is not None:
@@ -810,6 +823,14 @@ class CallObjectLoweringMixin:
             )
             if lifo:
                 self._emit_gc_frame_leave_lifo_for_slot(slot)
+
+    def _slot_call_only_reads(self, slot) -> bool:
+        """Whether an operand's ``slot`` keeps its object after the operation:
+        an unchanged parameter's, a name's (``later``) or a constant's."""
+        for operands in (self._slot_call_borrowed_operands, self._slot_call_read_operands):
+            if operands.get(id(slot)) is slot:
+                return True
+        return False
 
     def _roots_cleanup_helper(self, count):
         """The runtime's exception-preserving cleanup for COUNT root slots."""
@@ -837,14 +858,11 @@ class CallObjectLoweringMixin:
         # Snapshot the registration once. The key, helper choice and inline
         # releases must all describe the same ordered owners, even if a
         # diagnostic later changes a mutable ledger entry.
-        borrowed = getattr(self, "_slot_call_borrowed_operands", None)
         root_owners = []
         root_keys = []
         plain_lifo = True
         for slot in roots:
-            if self._value_is_never_gc_object(slot):
-                continue
-            if borrowed is not None and borrowed.get(id(slot)) is slot:
+            if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):
                 continue
             record = self._slot_call_root_record(slot)
             flag = record[1]
@@ -1259,8 +1277,12 @@ class CallObjectLoweringMixin:
         return BinOp(span=expr.span, ty=expr.ty, op="**",
                      lhs=expr.args[0], rhs=expr.args[1])
 
-    def _emit_slot_call_operand(self, expr: Expr, label: str, borrow_stable=False, callee=False):
+    def _emit_slot_call_operand(self, expr: Expr, label: str, borrow_stable=False, callee=False, later=None):
         """Capture an owner, or explicitly borrow an unchanged parameter input.
+
+        An operation that only reads its operands gives ``later``, the operands
+        that it evaluates after this one. It then reads a private local that
+        none of them binds from the local's own slot (name_keeps_operand).
 
         Like _emit_expr, it makes ``expr`` the innermost expression being
         lowered, whose span a raise without one of its own records."""
@@ -1269,9 +1291,42 @@ class CallObjectLoweringMixin:
         if span is not None:
             self.module.source_span = span
         try:
+            if later is not None:
+                kept = self._slot_call_name_operand(expr, later)
+                if kept is not None:
+                    return kept
+                borrow_stable = True
             return self._emit_slot_call_operand_lowered(expr, label, borrow_stable, callee)
         finally:
             self.module.source_span = previous_span
+
+    def _slot_call_name_operand(self, expr: Expr, later):
+        """The slot of a local that keeps its object while ``later`` runs."""
+        if not name_keeps_operand(self, expr, later):
+            return None
+        sources = frame_operand_sources(self, (expr,))
+        # The binding of a parameter is the caller's: borrow_stable asks for it.
+        # A result goes to an empty slot, and an operand root has an owner.
+        if (sources is None or sources[0][1]
+                or self._slot_call_root_is_registered(sources[0][0])
+                or any(sink[1] is sources[0][0] for sink in self._slot_call_result_sinks)):
+            return None
+        self._slot_call_read_operands[id(sources[0][0])] = sources[0][0]
+        return sources[0][0]
+
+    def _emit_slot_call_read_operand(self, expr: Expr, label: str, later=()):
+        """The slot of an operand of an operation that reads it there.
+
+        A constant's own slot in the frame needs no root: the object is
+        permanent. Any other is _emit_slot_call_operand's."""
+        if not getattr(self, "_generator_ctx_stack", ()):
+            constant = emit_nonmoving_literal_operand(self, expr)
+            if constant is not None:
+                slot = self._alloca_in_entry(_CSTR, name=self._fresh(label + ".constant"))
+                self.builder.store(constant, slot)
+                self._slot_call_read_operands[id(slot)] = slot
+                return slot
+        return self._emit_slot_call_operand(expr, label, later=later)
 
     def _emit_slot_call_operand_lowered(self, expr: Expr, label: str, borrow_stable=False, callee=False):
         # This opt-in is only for non-consuming input users. A parameter
@@ -1490,8 +1545,9 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             arguments = []
-            for argument in expr.args:
-                item = self._emit_slot_call_operand(argument, label + ".int.argument")
+            for index, argument in enumerate(expr.args):
+                item = self._emit_slot_call_operand(
+                    argument, label + ".int.argument", later=expr.args[index + 1:])
                 arguments.append(item)
                 roots.append(item)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -1567,7 +1623,7 @@ class CallObjectLoweringMixin:
                 if isinstance(expr.func, Attr) and not expr.args
                 else expr.args[0]
             )
-            argument = self._emit_slot_call_operand(argument_expr, runtime_name + ".argument")
+            argument = self._emit_slot_call_operand(argument_expr, runtime_name + ".argument", later=())
             roots.append(argument)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -1618,7 +1674,7 @@ class CallObjectLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 operand = self._emit_slot_call_operand(
-                    argument_expr, runtime_name + _OPERAND_LABELS[index],
+                    argument_expr, runtime_name + _OPERAND_LABELS[index], later=sources[index + 1:],
                 )
                 roots.append(operand)
                 operands.append(operand)
@@ -1798,6 +1854,7 @@ class CallObjectLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 roots.append(self._emit_slot_call_operand(
                     expr.args[index], runtime_name + (".left", ".right")[index],
+                    later=expr.args[index + 1:arity],
                 ))
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -2181,7 +2238,7 @@ class CallObjectLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block((output,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            item = self._emit_slot_call_operand(source, label + ".item")
+            item = self._emit_slot_call_operand(source, label + ".item", later=())
             self._try_err_block = self._slot_call_cleanup_block((output, item), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             self._slot_call_runtime_call("py_call_require_star_iterable", (item,), span=source.span)
@@ -2222,7 +2279,7 @@ class CallObjectLoweringMixin:
                         "py_list_append", (sequence,), suffix_args=(constant,), span=source.span,
                     )
                     continue
-                item = self._emit_slot_call_operand(source, label + ".item")
+                item = self._emit_slot_call_operand(source, label + ".item", later=())
                 roots.append(item)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -2244,7 +2301,7 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
         return output
 
-    def _can_vector_loaded_owned_sources(self, operands, receiver):
+    def _can_vector_loaded_method_call(self, operands, receiver):
         return (len(operands) <= 8
                 and not getattr(self, "_generator_ctx_stack", ())
                 and not getattr(self, "_async_body_depth", 0)
@@ -2253,40 +2310,41 @@ class CallObjectLoweringMixin:
                 and not any(isinstance(arg, Call) and isinstance(arg.func, Name)
                             and arg.func.ident in ("*", "__starred__") for arg in operands))
 
-    def _emit_vector_loaded_owned_sources(
+    def _emit_vector_loaded_method_call(
         self, operands, roots, target, label, method, receiver, has_self, output, span,
     ):
-        """Capture ordered distinct owners and invoke the loaded method."""
-        items = []
-        for argument in operands:
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            item = self._emit_slot_call_operand(argument, label + ".args.item")
-            roots.append(item)
-            items.append(item)
-        source_array = ir.Constant(_CSTR, None)
-        if items:
-            sources = self._alloca_in_entry(
-                ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".owned.sources"),
-            )
-            for index, item in enumerate(items):
-                address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
-                self.builder.store(self._as_gc_ptr(item), address)
-            source_array = self._as_gc_ptr(sources)
+        """Call the loaded method with the slots of its operands, in order.
+
+        An operand that a name keeps is read in the name's slot."""
+        items = self._call_operand_sources(operands, roots, target, label + ".args", (output, receiver, method))
+        if items is None:
+            items = []
+            for argument in operands:
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                item = self._emit_slot_call_operand(argument, label + ".args.item")
+                roots.append(item)
+                items.append(item)
+        # A call without operands has no source array.
+        kind = "borrowed" if items else "owned"
+        source_array = self._source_slot_array(items, label + "." + kind + ".sources")
         receiver_source = self.builder.select(
             self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
             self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
         )
         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
         self._cpy_operand_cleanup_block = self._try_err_block
+        arguments = [self._as_gc_ptr(method), receiver_source, source_array,
+                     ir.Constant(_I64, len(items)), self._as_gc_ptr(output)]
+        entry = "py_obj_call_loaded_method_owned_roots"
+        if items:
+            entry = "py_obj_call_vector_borrowed_roots"
+            arguments.append(ir.Constant(_I64, 1))
         status = self.builder.call(
-            self.runtime["py_obj_call_loaded_method_owned_roots"],
-            [self._as_gc_ptr(method), receiver_source, source_array,
-             ir.Constant(_I64, len(items)), self._as_gc_ptr(output)],
-            name=self._fresh(label + ".invoke.owned.roots"),
+            self.runtime[entry], arguments, name=self._fresh(label + ".invoke." + kind + ".roots"),
         )
         self._slot_call_note_published(output)
-        self._slot_call_check_status(status, "owned method call", span)
+        self._slot_call_check_status(status, kind + " method call", span)
         self._emit_post_call_err_check(span)
 
     def _emit_slot_generic_method_call(
@@ -2339,8 +2397,8 @@ class CallObjectLoweringMixin:
             )
         current = self.builder.load(method, name=self._fresh(label + ".callable"))
         self._emit_attribute_error_if_null(current, attr_name, attr_span)
-        if has_self is not None and self._can_vector_loaded_owned_sources(positional, receiver):
-            self._emit_vector_loaded_owned_sources(
+        if has_self is not None and self._can_vector_loaded_method_call(positional, receiver):
+            self._emit_vector_loaded_method_call(
                 positional, branch_roots, target, label, method, receiver, has_self, output, span,
             )
             return tuple(branch_roots[len(roots):])
@@ -2551,7 +2609,7 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             if expr.args and not expr.is_set_literal:
-                source = self._emit_slot_call_operand(expr.args[0], label + ".iterable")
+                source = self._emit_slot_call_operand(expr.args[0], label + ".iterable", later=())
                 roots.append(source)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -2570,7 +2628,7 @@ class CallObjectLoweringMixin:
                     splat = (isinstance(elem, Call) and isinstance(elem.func, Name)
                              and elem.func.ident in ("*", "__starred__") and len(elem.args) == 1)
                     source_expr = elem.args[0] if splat else elem
-                    item = self._emit_slot_call_operand(source_expr, label + ".item")
+                    item = self._emit_slot_call_operand(source_expr, label + ".item", later=())
                     roots.append(item)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
@@ -2624,45 +2682,46 @@ class CallObjectLoweringMixin:
                     keywords.append(("**", argument.args[0]))
         return arguments, tuple(keywords)
 
-    def _mixed_vector_operand_sources(self, operands, roots, target, label, excluded):
-        """Build a non-consuming source array for private names and literals.
+    def _call_operand_sources(self, operands, roots, target, label, excluded):
+        """The slots that a call reads its operands from, in their order.
 
-        No operand can rebind an earlier private local. Exclude global/cell
-        lookup and arbitrary expressions before evaluating anything. Keep
-        literal owners alive in the normal cleanup scope on both call arms.
+        A private name and a constant are read where they are. Any other
+        operand gets a root, appended to ``roots``. None, and no code, when
+        no operand is a name that keeps its object: the roots are then the
+        call's to take. ``excluded``: slots that the call uses otherwise.
         """
         if (not 1 <= len(operands) <= 8
-                or getattr(self, "_generator_ctx_stack", ())
-                or getattr(self, "_runtime_port_module", False)
-                or getattr(self, "_freestanding_module", False)
-                or getattr(self, "_python_library", False)
-                or not all(isinstance(arg, (Name, IntLit, FloatLit, BoolLit, NoneLit, StrLit))
-                           for arg in operands)
-                or all(isinstance(arg, Name) for arg in operands)
-                or any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands)):
+                or self._has_unpacked_operands(operands, ())
+                or any(self._expr_returns_unsafe_raw_pointer(operand) for operand in operands)):
             return None
-        for arg in operands:
-            if isinstance(arg, Name):
-                if self._frame_root_slot_for_operand(arg) is None:
-                    return None
-                definition = getattr(self, "current_func_def", None)
-                if (definition is not None
-                        and arg.ident in closure_boxed_parameters(self, definition)):
-                    return None
-        mixed_sources = []
-        for arg in operands:
+        if not any(name_keeps_operand(self, operand, operands[index + 1:])
+                   and not any(slot is self.env[operand.ident][0] for slot in excluded)
+                   for index, operand in enumerate(operands)):
+            return None
+        sources = []
+        for index, operand in enumerate(operands):
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            source = frame_operand_sources(self, (arg,)) if isinstance(arg, Name) else None
-            if (source is not None and not any(source[0][0] is slot for slot in excluded)):
-                mixed_sources.append(source[0])
-            else:
-                item = self._emit_slot_call_operand(arg, label + ".item")
-                roots.append(item)
-                mixed_sources.append((item, False))
+            later = operands[index + 1:]
+            if isinstance(operand, Name) and operand.ident in self.env:
+                if any(slot is self.env[operand.ident][0] for slot in excluded):
+                    later = None
+            source = self._emit_slot_call_read_operand(operand, label + ".item", later)
+            roots.append(source)
+            sources.append(source)
         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
         self._cpy_operand_cleanup_block = self._try_err_block
-        return tuple(mixed_sources)
+        return tuple(sources)
+
+    def _source_slot_array(self, sources, name):
+        """The addresses of ``sources`` side by side, or NULL for none."""
+        if not sources:
+            return ir.Constant(_CSTR, None)
+        array = self._alloca_in_entry(ir.ArrayType(_CSTR, len(sources)), name=self._fresh(name))
+        for index, source in enumerate(sources):
+            address = self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+            self.builder.store(self._as_gc_ptr(source), address)
+        return self._as_gc_ptr(array)
 
     def _can_call_keyword_sources(self, positional, keywords):
         """Whether the call can pass the slots of its values and its keywords' names."""
@@ -2685,12 +2744,9 @@ class CallObjectLoweringMixin:
         for a callable that has no vector form.
         """
         operands = tuple(positional) + tuple(value for _, value in keywords)
-        excluded = (output, callable_root, bound_self, method_snapshot)
-        sources = frame_operand_sources(self, operands)
-        if sources is not None and any(source[0] is slot for source in sources for slot in excluded):
-            sources = None
-        if sources is None:
-            sources = self._mixed_vector_operand_sources(operands, roots, target, label, excluded)
+        sources = self._call_operand_sources(
+            operands, roots, target, label, (output, callable_root, bound_self, method_snapshot),
+        )
         if sources is None:
             sources = []
             for operand in operands:
@@ -2698,10 +2754,10 @@ class CallObjectLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 item = self._emit_slot_call_operand(operand, label + ".item")
                 roots.append(item)
-                sources.append((item, False))
+                sources.append(item)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-        words = [self._as_gc_ptr(source[0]) for source in sources]
+        words = [self._as_gc_ptr(source) for source in sources]
         for name, _ in keywords:
             words.append(self._emit_str_literal(name).bitcast(_CSTR))
         array = self._alloca_in_entry(
@@ -2811,15 +2867,7 @@ class CallObjectLoweringMixin:
             if (method_snapshot is None
                     and not keywords and 1 <= len(positional) <= 8
                     and not self._has_unpacked_operands(expr.args, expr.kwargs)):
-                borrowed_sources = frame_operand_sources(self, positional)
-                if borrowed_sources is not None and any(
-                    source[0] is output or source[0] is callable_root or source[0] is bound_self
-                    for source in borrowed_sources
-                ):
-                    borrowed_sources = None
-            if (borrowed_sources is None and method_snapshot is None and not keywords
-                    and not self._has_unpacked_operands(expr.args, expr.kwargs)):
-                borrowed_sources = self._mixed_vector_operand_sources(
+                borrowed_sources = self._call_operand_sources(
                     positional, roots, target, label, (output, callable_root, bound_self),
                 )
             if keyword_sources:
@@ -2828,16 +2876,11 @@ class CallObjectLoweringMixin:
                     callable_root, bound_self, method_snapshot,
                 )
             elif borrowed_sources is not None:
-                sources = self._alloca_in_entry(
-                    ir.ArrayType(_CSTR, len(borrowed_sources)), name=self._fresh(label + ".borrowed.sources"),
-                )
-                for index, source in enumerate(borrowed_sources):
-                    address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
-                    self.builder.store(self._as_gc_ptr(source[0]), address)
+                sources = self._source_slot_array(borrowed_sources, label + ".borrowed.sources")
                 receiver = self._as_gc_ptr(bound_self) if bound_self is not None else ir.Constant(_CSTR, None)
                 status = self.builder.call(
                     self.runtime["py_obj_call_vector_borrowed_roots"],
-                    [self._as_gc_ptr(callable_root), receiver, self._as_gc_ptr(sources),
+                    [self._as_gc_ptr(callable_root), receiver, sources,
                      ir.Constant(_I64, len(borrowed_sources)), self._as_gc_ptr(output), ir.Constant(_I64, 0)],
                     name=self._fresh(label + ".invoke.borrowed.roots"),
                 )
@@ -2856,16 +2899,7 @@ class CallObjectLoweringMixin:
                     item = self._emit_slot_call_operand(arg, label + ".item")
                     roots.append(item)
                     items.append(item)
-                # A call without arguments passes no source array.
-                source_array = ir.Constant(_CSTR, None)
-                if items:
-                    sources = self._alloca_in_entry(
-                        ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
-                    )
-                    source_array = self._as_gc_ptr(sources)
-                for index, item in enumerate(items):
-                    address = self.builder.gep(sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
-                    self.builder.store(self._as_gc_ptr(item), address)
+                source_array = self._source_slot_array(items, label + ".sources")
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 status = self.builder.call(
@@ -3189,16 +3223,17 @@ class CallObjectLoweringMixin:
             keywords = []
             keyword_roots = []
             payload_snapshots = None
+            operands = expr.args + tuple(value for _, value in expr.kwargs)
             if payload_arguments is None:
-                for argument in expr.args:
-                    root = self._emit_slot_call_operand(argument, label + ".arg")
+                for index, argument in enumerate(expr.args):
+                    root = self._emit_slot_call_operand(argument, label + ".arg", later=operands[index + 1:])
                     roots.append(root)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
                     positional.append(bind(root))
                     positional_roots.append(root)
-                for keyword, argument in expr.kwargs:
-                    root = self._emit_slot_call_operand(argument, label + ".kwarg")
+                for index, (keyword, argument) in enumerate(expr.kwargs, len(expr.args)):
+                    root = self._emit_slot_call_operand(argument, label + ".kwarg", later=operands[index + 1:])
                     roots.append(root)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
@@ -3229,7 +3264,7 @@ class CallObjectLoweringMixin:
                         root = None
                         payload_snapshots[index] = (snapshot, declared)
                     else:
-                        root = self._emit_slot_call_operand(argument, label + ".arg")
+                        root = self._emit_slot_call_operand(argument, label + ".arg", later=operands[index + 1:])
                         roots.append(root)
                         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                         self._cpy_operand_cleanup_block = self._try_err_block
@@ -3371,10 +3406,12 @@ class CallObjectLoweringMixin:
             self._publish_slot_call_owned(output, value, label="keyword dict")
             if dict_display_evaluates_operands_first(pairs):
                 entries = []
-                for key_expr, value_expr in pairs:
+                for index, (key_expr, value_expr) in enumerate(pairs):
                     entry = []
-                    for operand, name in ((key_expr, ".key"), (value_expr, ".value")):
-                        source = emit_borrowed_runtime_operand(self, operand, label + name)
+                    after = pairs[index + 1:]
+                    for operand, name, later in ((key_expr, ".key", (value_expr, after)),
+                                                 (value_expr, ".value", (after,))):
+                        source = emit_borrowed_runtime_operand(self, operand, label + name, later)
                         roots.append(source)
                         self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                         self._cpy_operand_cleanup_block = self._try_err_block
@@ -3386,7 +3423,7 @@ class CallObjectLoweringMixin:
                 return output
             for key_expr, value_expr in pairs:
                 if isinstance(key_expr, Name) and key_expr.ident == "**":
-                    source = self._emit_slot_call_operand(value_expr, label + ".mapping")
+                    source = self._emit_slot_call_operand(value_expr, label + ".mapping", later=())
                     roots.append(source)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
@@ -3398,11 +3435,11 @@ class CallObjectLoweringMixin:
                     self._slot_call_check_status(status, "dictionary expansion", value_expr.span)
                     self._emit_post_call_err_check(value_expr.span)
                 else:
-                    key = emit_borrowed_runtime_operand(self, key_expr, label + ".key")
+                    key = emit_borrowed_runtime_operand(self, key_expr, label + ".key", (value_expr,))
                     roots.append(key)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
-                    item = emit_borrowed_runtime_operand(self, value_expr, label + ".value")
+                    item = emit_borrowed_runtime_operand(self, value_expr, label + ".value", ())
                     roots.append(item)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                     self._cpy_operand_cleanup_block = self._try_err_block
@@ -3431,10 +3468,11 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             bounds = []
-            for part in (expr.lo, expr.hi, expr.step):
+            parts = (expr.lo, expr.hi, expr.step)
+            for index, part in enumerate(parts):
                 if part is None:
                     part = NoneLit(span=expr.span, ty=NoneType(name="None"))
-                bound = emit_borrowed_runtime_operand(self, part, label + ".bound")
+                bound = emit_borrowed_runtime_operand(self, part, label + ".bound", parts[index + 1:])
                 bounds.append(bound)
                 roots.append(bound)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -3460,16 +3498,18 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             native_environ = self._is_os_environ_attr(expr.obj)
             if not native_environ:
-                receiver = self._emit_slot_call_operand(expr.obj, label + ".receiver")
+                receiver = self._emit_slot_call_operand(expr.obj, label + ".receiver", later=(expr.idx,))
                 roots.append(receiver)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
             if isinstance(expr.idx, Slice):
                 bounds = []
-                for part in (expr.idx.lo, expr.idx.hi, expr.idx.step):
+                parts = (expr.idx.lo, expr.idx.hi, expr.idx.step)
+                for index, part in enumerate(parts):
                     if part is None:
                         part = NoneLit(span=expr.idx.span, ty=NoneType(name="None"))
-                    bound = emit_borrowed_runtime_operand(self, part, label + ".slice.bound")
+                    bound = emit_borrowed_runtime_operand(
+                        self, part, label + ".slice.bound", parts[index + 1:])
                     bounds.append(bound)
                     roots.append(bound)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -3483,7 +3523,7 @@ class CallObjectLoweringMixin:
                         "py_slice_new", tuple(bounds), result_slot=key, span=expr.idx.span,
                     )
             else:
-                key = emit_borrowed_runtime_operand(self, expr.idx, label + ".key")
+                key = emit_borrowed_runtime_operand(self, expr.idx, label + ".key", ())
                 roots.append(key)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block

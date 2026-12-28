@@ -22,7 +22,8 @@ def test_dynamic_protocol_dispatch_uses_existing_slot_transaction(annotation, ex
     assert len(calls) == 1
     aliases = dict(re.findall(r'(%[\w.]+) = bitcast ptr (%[\w.]+) to ptr', body))
     assert 'dict.constructor.result.operand' in aliases.get(calls[0][0], calls[0][0])
-    assert 'dict.constructor.source.operand' in aliases.get(calls[0][1], calls[0][1])
+    # The parameter keeps the mapping in its own slot.
+    assert aliases.get(calls[0][1], calls[0][1]).startswith('%source.addr')
     assert '@py_dict_keys(' not in body and ('@py_dict_set_slots(' in body) == ('extra' in expression)
     assert not re.search(r'call void @py_dict_update\(', body)
     codegen, text = emit_roots(source)

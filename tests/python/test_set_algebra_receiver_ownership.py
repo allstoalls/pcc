@@ -74,18 +74,19 @@ def test_dynamic_update_evaluates_receiver_once_and_passes_registered_owners(mon
     emit_operand = CallObjectLoweringMixin._emit_slot_call_operand
     emit_algebra = SetLoweringMixin._emit_set_algebra_call
 
-    def observed_operand(self, expr, label):
+    def observed_operand(self, expr, label, later=None):
         if label == 'update.receiver':
             evaluations.append(expr)
         if evaluations and expr is evaluations[0]:
             assert label == 'update.receiver', 'receiver was evaluated again'
-        return emit_operand(self, expr, label)
+        return emit_operand(self, expr, label, later=later)
 
     def observed_algebra(self, expr, dynamic=False, *, receiver_slot=None, output_slot=None):
         if receiver_slot is not None:
             assert dynamic and output_slot is not None
             assert receiver_slot is not output_slot
-            self._slot_call_root_record(receiver_slot)
+            # The parameter keeps the receiver in its own slot.
+            assert self._slot_call_only_reads(receiver_slot)
             self._slot_call_root_record(output_slot)
             transfers.append((receiver_slot, output_slot))
         return emit_algebra(self, expr, dynamic, receiver_slot=receiver_slot, output_slot=output_slot)

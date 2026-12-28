@@ -62,6 +62,8 @@ class CleanupModel(CallObjectLoweringMixin):
             "py_cleanup_one_lease_preserving_exception",
         )}
         self._slot_call_root_records = [(name, None, True) for name in owners]
+        self._slot_call_borrowed_operands = {}
+        self._slot_call_read_operands = {}
         # Reuse the raw-memory/RC model that loads py_weakref.py through the
         # shared runtime_body_model loader. Its production GC0 queue retains
         # weakrefs; tracing collectors instead use the relocation-aware scan.
@@ -486,7 +488,8 @@ def assert_dict_copy_error_cleanup(body):
         assert "err.exit" in reachable(name), block
         cleanup_by_owners.setdefault(owners, set()).add(name)
 
-    cleanup = cleanup_by_owners[frozenset({"dict.constructor.result", "dict.constructor.source"})]
+    # The mapping stays in its parameter's slot, which keeps it.
+    cleanup = cleanup_by_owners[frozenset({"dict.constructor.result"})]
     calls = [name for name, block in blocks.items() if "@py_dict_update_slots(" in block]
     assert calls and all(reachable(name) & cleanup for name in calls)
 
@@ -497,7 +500,7 @@ def test_cleanup_scopes_do_not_enroll_function_owners():
     codegen, text = _emit("def probe(source: dict, value):\n    return dict(source, name=value)\n")
     # Plain owners take the runtime helpers; no cleanup-local exception
     # owner exists, inline or not, among the function's owners.
-    assert "@py_cleanup_three_roots_preserving_exception(" in text
+    assert "@py_cleanup_one_root_preserving_exception(" in text
     assert not any("call.slot.exception" in name for name in codegen._owned_local_names)
     assert not any("call.slot.exception" in name for name in codegen.env)
 

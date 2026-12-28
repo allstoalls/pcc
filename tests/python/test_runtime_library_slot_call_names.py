@@ -37,10 +37,9 @@ def test_complex_pow_oracle_compiles_alone_with_borrowed_operand_copies(tmp_path
     compile_python(str(ORACLE), str(output), emit_llvm_only=True, python_library=True,
                    backend="self")
     quot = _function(output.read_text(), "user_py_complex_pow__c_quot")
-    # abs(b[0]) and abs(b[1]): each subscript receiver copies the unrooted
-    # parameter slot as a borrowed source, never as an owning root.
-    assert quot.count("@pcc_gc_root_copy_borrowed(") == 2
-    assert "@pcc_gc_root_copy(" not in quot
+    # abs(b[0]) and abs(b[1]): each subscript reads the unrooted parameter in
+    # its own slot.
+    assert "@pcc_gc_root_copy" not in quot
 
 
 _CASES = (

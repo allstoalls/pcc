@@ -50,7 +50,7 @@ def test_literal_append_has_no_input_root_but_dynamic_fallback_remains():
     # The list fast path, and the dynamic fallback, which loads the method
     # rather than binding it.
     assert "@py_list_append_from_slots(" in body
-    assert "@py_obj_load_method(" in body and "@py_obj_call_loaded_method_owned_roots(" in body
+    assert "@py_obj_load_method(" in body and "@py_obj_call_vector_borrowed_roots(" in body
 
 
 @pytest.mark.parametrize("expression,absent,helper", (
@@ -78,10 +78,10 @@ def test_permanent_runtime_inputs_do_not_materialize_roots(expression, absent, h
 
 
 @pytest.mark.parametrize("expression,label", (
-    ("{'key': value}", ".value.operand"),
-    ("{value: None}", ".key.operand"),
-    ("value[value]", ".key.operand"),
-    ("value[value:]", ".slice.bound.operand"),
+    ("{'key': value.item}", ".value.operand"),
+    ("{value.item: None}", ".key.operand"),
+    ("value[value.item]", ".key.operand"),
+    ("value[value.item:]", ".slice.bound.operand"),
     ("{'key': b'heap'}", ".value.operand"),
     ("{'key': 1.5}", ".value.operand"),
 ))

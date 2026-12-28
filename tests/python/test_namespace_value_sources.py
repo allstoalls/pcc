@@ -67,8 +67,9 @@ def test_shadowed_builtin_values_use_their_local_owner(name):
     body = _body(_emit("def probe(" + name + "):\n    return str(" + name + ")\n"))
     assert not re.search(r"call [^\n]*@py_builtin_type_for_tag\(", body)
     assert "@py_NotImplemented" not in body
-    assert any(copy.source.startswith("%" + name + ".addr") for copy in
-               root_copy_calls(body, local=True, borrowed=True))
+    # str() reads the parameter in its own slot.
+    assert re.search(r"(%[-\w.]+) = load ptr, ptr %" + name + r"\.addr[-\w.]*\n(?:  store i64 [^\n]*\n)?[^\n]*@py_obj_str\(ptr \1\)", body)
+    assert not root_copy_calls(body, local=True, borrowed=True)
 
 
 @pytest.mark.parametrize("name", ("dict", "NotImplemented"))

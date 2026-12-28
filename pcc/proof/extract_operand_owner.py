@@ -3,8 +3,9 @@
 ``operand_can_lose_its_owner`` first leaves out what holds no reference, then
 decides for a module global and for a local. ``_emit_release_owned_local_if_
 flagged`` empties a slot before a borrowed value is stored there and answers
-whether the slot still owns its object. This translator reads the decisions
-and the three answers from the source. Digests cover the rest of these
+whether the slot still owns its object. ``name_keeps_operand`` decides which
+name's own slot an operation reads its operand from. This translator reads the
+decisions and the three answers from the source. Digests cover the rest of these
 functions, the places that act on them and the runtime's calls of a getter and
 of special methods, which always hold their operands. After a change there, review the
 projection and run this module with ``--locks``.
@@ -21,7 +22,11 @@ SPECIAL = '../../../runtime/py/py_class_special.py'
 FUNCTIONS = (
     ('operand_owner.py', 'operand_can_lose_its_owner'),
     ('operand_owner.py', 'own_operand'),
-    ('call_object_lowering.py', 'borrowed_receiver_slot'),
+    ('call_object_lowering.py', 'name_keeps_operand'),
+    ('call_object_lowering.py', '_slot_call_name_operand'),
+    ('call_object_lowering.py', '_slot_call_only_reads'),
+    ('call_object_lowering.py', '_emit_slot_call_operand'),
+    ('call_object_lowering.py', '_release_slot_call_roots'),
     ('unary_call_lowering.py', '_own_abi_argument'),
     ('ownership_lowering.py', '_emit_release_owned_local_if_flagged'),
     ('stmt_misc_lowering.py', '_walrus_replaced_owner_flag'),
@@ -108,6 +113,13 @@ def project(sources=None):
             and ast.unparse(loop.body[0].test) == '_name_is_stored_in(operand, expr.ident)'
             and ast.unparse(body[-1]) == 'return False', 'local branch')
     decided = term(answer.values[0])
+    loop, end = functions['name_keeps_operand'].body[-2:]
+    require(isinstance(loop, ast.For) and ast.unparse(loop.iter) == 'later' and len(loop.body) == 1
+            and isinstance(loop.body[0], ast.If) and isinstance(loop.body[0].body[0], ast.Return)
+            and ast.unparse(loop.body[0].test) == ('not isinstance(operand, PLAIN_OPERANDS) and '
+                                                   '_name_is_stored_in(operand, expr.ident)')
+            and isinstance(end, ast.Return), 'operand of a name')
+    stays = [str(bool(ast.literal_eval(node.value))) for node in (loop.body[0].body[0], end)]
     answers = {}
     for node in ast.walk(functions['_emit_release_owned_local_if_flagged']):
         if isinstance(node, ast.Call) and ast.unparse(node.func) == 'kept.add_incoming':
@@ -118,13 +130,17 @@ def project(sources=None):
     require(set(answers) == {'entry_bb', 'keep_bb', 'release_bb'}, 'paths of the release')
     locks = {name: hashlib.sha256(ast.dump(node, include_attributes=False).encode()).hexdigest()
              for name, node in functions.items()}
-    return dict(answers, shared=decided), locks
+    return dict(answers, shared=decided, rebound=stays[0], unbound=stays[1]), locks
 
 
 LOCKS = {
     'operand_can_lose_its_owner': 'e4efb68648ce585ef30c3a5065d173bf4ce94b4b9d34509fa725d4f32240fe98',
     'own_operand': 'fea2d984915a05f5c20282b94490b7621829767038a80d4d115b28fb682bcfd3',
-    'borrowed_receiver_slot': '8f29714e9edc9da418d2c557c061c5a47ee6273016de307936268c949fc1736c',
+    'name_keeps_operand': '77781a4477339dd3e2371111aea6b6de26162e5e35bdf6c4d22163eafdcc0d81',
+    '_slot_call_name_operand': '83d653db0fb664d59899e02ed60524c55887a2959751dc3d35ae6077058dc239',
+    '_slot_call_only_reads': 'a50ffa598afc4fd84c937930b7b17f6d80a8c7e45bfcd7b353147a0854916336',
+    '_emit_slot_call_operand': 'e5774d8fbd44756ea2622fda5e1f052174e813910d6b9298f3487bc7f789170e',
+    '_release_slot_call_roots': '2a58086ca4fe49ca45aeefc5b16b702d3b7f0ecb9aebb2e8a519f4d27f234fc7',
     '_own_abi_argument': '47329bc2458b768cef640c3f74a2aee52aedb0f804d7580279770f1e61683da5',
     '_emit_release_owned_local_if_flagged': '103490d6a1dfb309505f01091a26a2d0516ddec953f574d10857e1a422cecc58',
     '_walrus_replaced_owner_flag': '7830545a9da6ddedcd673517f08b3b43fa6299fe715ef1c7900ed550de7f8bad',
@@ -148,6 +164,12 @@ def owns(shared: Bool, callee: Bool, active: Bool, stores: Bool) -> Bool:
     if shared:
         return {shared}
     return stores
+
+
+def stays(stores: Bool) -> Bool:
+    if stores:
+        return {rebound}
+    return {unbound}
 
 
 def kept(owned: Bool, same: Bool) -> Bool:

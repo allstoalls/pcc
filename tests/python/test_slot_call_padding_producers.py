@@ -62,18 +62,14 @@ def test_padding_result_and_arguments_have_owning_slots(method, annotation, site
 def test_unproven_padding_operands_bind_the_member(annotation):
     # width() declares no type and fill() is no literal, so no native route
     # may trust them: the call binds the receiver's own member, which takes
-    # width through __index__ and checks fill with CPython's errors. A
-    # dynamic receiver loads its method and publishes the result at once; a
-    # typed one binds the member and its slot call writes the output root.
+    # width through __index__ and checks fill with CPython's errors. The
+    # receiver loads its method and publishes the result at once.
     body = _function(_emit("def width():\n    return 8\ndef fill():\n    return b'_'\n"
                            "def probe(value" + annotation + "):\n"
                            "    return value.ljust(width(), fill())\n"))
     assert "@py_bytes_ljust(" not in body and "@py_str_ljust(" not in body
-    if annotation:
-        assert "@py_obj_getattr(" in body and re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", body)
-    else:
-        assert "@py_obj_load_method(" in body
-        _assert_loaded_method_publication(body)
+    assert "@py_obj_load_method(" in body
+    _assert_loaded_method_publication(body)
 
 
 def test_archive_padding_retains_dynamic_encode_result():

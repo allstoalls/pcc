@@ -46,7 +46,7 @@ def test_guarded_count_publishes_both_results_before_cleanup(context):
             output = stored.group(1)
             # The generic arm loads the method and publishes its result
             # into the same output root.
-            assert re.search(r'call i64[^\n]*@py_obj_call_loaded_method_owned_roots\([^\n]*, ptr ' + re.escape(output) + r'\)', body)
+            assert re.search(r'call i64[^\n]*@py_obj_call_vector_borrowed_roots\([^\n]*, ptr ' + re.escape(output) + r', i64 1\)', body)
         assert not re.search(r'\bcall[^\n]*@py_obj_getattr\(', body)
         lookups = list(re.finditer(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_load_method\([^\n]*\n([^\n]+)', body))
         assert lookups
@@ -56,7 +56,9 @@ def test_guarded_count_publishes_both_results_before_cleanup(context):
         assert not re.search(r'@pcc_gc_foreign_lease_acquire\(ptr %dyn.count.receiver', body)
         # The common root is reloaded only after receiver retirement; a pointer
         # PHI from the two branches would cross that fallible cleanup interval.
-        assert re.search(r'@pcc_gc_store_root\(ptr %dyn.count.receiver[^\n]*ptr null\)', body)
+        # A private name keeps its value and has nothing to retire.
+        rooted = re.search(r'@pcc_gc_store_root\(ptr %dyn.count.receiver[^\n]*ptr null\)', body)
+        assert bool(rooted) == (context in ('lambda', 'temporary'))
         if '@user_lambda_owned__native_lambda_' in body.splitlines()[0]:
             check_frames(original_body)
 

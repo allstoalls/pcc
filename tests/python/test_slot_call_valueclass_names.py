@@ -102,10 +102,10 @@ def test_erased_expression_type_uses_the_actual_payload_binding(monkeypatch):
 
     original = L1CodeGen._emit_slot_call_operand
 
-    def erased(self, expr, label, borrow_stable=False):
+    def erased(self, expr, label, borrow_stable=False, later=None):
         if isinstance(expr, Name) and expr.ident == "record":
             expr = replace(expr, ty=DynType(name="dyn"))
-        return original(self, expr, label, borrow_stable=borrow_stable)
+        return original(self, expr, label, borrow_stable=borrow_stable, later=later)
 
     monkeypatch.setattr(L1CodeGen, "_emit_slot_call_operand", erased)
     source = PREFIX.replace("FIELD", "list") + "def probe(record: Record):\n    return take(value=record)\n"

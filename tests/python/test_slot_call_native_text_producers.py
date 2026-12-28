@@ -50,11 +50,11 @@ def test_native_text_immediate_publication(expression, runtime, site):
 def test_unproven_padding_width_binds_the_bytes_member(expression):
     # py_bytes_ljust/rjust trust their width. An untyped one binds the bytes
     # type's own member, which converts it with __index__ and raises
-    # CPython's TypeError. The slot call writes its result into its output
-    # root itself and returns a status.
+    # CPython's TypeError. The call writes its result into its output root
+    # itself and returns a status.
     body = _function(_emit("def probe(raw: bytes, width):\n    return " + expression + "\n"))
     assert "@py_bytes_ljust(" not in body and "@py_bytes_rjust(" not in body
-    assert "@py_obj_getattr(" in body and re.search(r"@py_obj_call_(?:slots|value_roots|vector_borrowed_roots)\(", body)
+    assert "@py_obj_load_method(" in body and "@py_obj_call_vector_borrowed_roots(" in body
 
 
 @pytest.mark.parametrize("source,runtime", (

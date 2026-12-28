@@ -457,9 +457,7 @@ class BinaryOpLoweringMixin:
                 left, right = sources[0][0], sources[1][0]
                 previous_modes = set_frame_operand_modes(self, sources)
             else:
-                # Evaluating the right operand cannot rebind an unchanged
-                # parameter.
-                left = self._emit_slot_call_operand(expr.lhs, label + ".left", borrow_stable=True)
+                left = self._emit_slot_call_operand(expr.lhs, label + ".left", later=(expr.rhs,))
                 roots.append(left)
                 staged_operands.append(left)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)

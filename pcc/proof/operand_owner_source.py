@@ -13,6 +13,12 @@ def owns(shared: Bool, callee: Bool, active: Bool, stores: Bool) -> Bool:
     return stores
 
 
+def stays(stores: Bool) -> Bool:
+    if stores:
+        return False
+    return True
+
+
 def kept(owned: Bool, same: Bool) -> Bool:
     if owned:
         if same:

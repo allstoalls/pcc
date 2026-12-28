@@ -552,7 +552,9 @@ def test_import_scope_keeps_local_slots_distinct_from_live_globals(tmp_path, mon
     else:
         assert 'name.dynamic.values' not in probe
         assert '@pcc_gc_root_move' in probe
-        assert re.search(r'call [^\n]*@pcc_gc_root_copy(?:_local)?\(', probe)
+        # str() reads the import's name in its own slot.
+        assert re.search(r'= load ptr, ptr %values\.addr[-\w.]*\n(?:  store i64 [^\n]*\n)?[^\n]*@py_obj_str\(', probe)
+        assert not re.search(r'call [^\n]*@pcc_gc_root_copy(?:_local)?\(', probe)
 
 
 def test_owned_namespace_return_transfers_its_result(tmp_path, monkeypatch):

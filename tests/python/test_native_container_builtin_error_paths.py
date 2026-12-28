@@ -395,8 +395,9 @@ def test_zip_without_strict_still_truncates(tmp_path):
 
 
 def test_dict_pairs_walk_releases_loop_temps():
-    """The runtime walks the pairs; the caller holds only the result and the
-    source in rooted slots, which one helper clears on every error path."""
+    """The runtime walks the pairs; the caller holds only the result in a
+    rooted slot, which one helper clears on every error path. The parameter
+    keeps the pairs."""
     ir_text = _compile_to_ll(
         """
         def f(pairs: list) -> dict:
@@ -409,8 +410,7 @@ def test_dict_pairs_walk_releases_loop_temps():
     assert body.count("@py_dict_update_slots(") == 1, body
     assert "@pcc_gc_release(" not in body, body
     assert re.search(
-        r"@py_cleanup_two_roots_preserving_exception\(ptr %dict\.constructor\.result\.operand[.\d]*, "
-        r"ptr %dict\.constructor\.source\.operand[.\d]*\)", body), body
+        r"@py_cleanup_one_root_preserving_exception\(ptr %dict\.constructor\.result\.operand[.\d]*\)", body), body
 
 
 def test_dict_copy_error_edges_release_owned_temps():

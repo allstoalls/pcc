@@ -55,6 +55,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_slot_call_root_records",
     "_slot_call_root_record_index",
     "_slot_call_borrowed_operands",
+    "_slot_call_read_operands",
     "_exact_list_parameter_guards",
     "_slot_call_result_sinks",
     "_comprehension_generators",

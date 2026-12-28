@@ -119,7 +119,8 @@ class SetLoweringMixin:
             else:
                 # The shared dict/set update owner already evaluated it. A
                 # registered slot, never its earlier raw load, crosses here.
-                self._slot_call_root_record(receiver_root)
+                if not self._slot_call_only_reads(receiver_root):
+                    self._slot_call_root_record(receiver_root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             is_set = None
@@ -515,7 +516,7 @@ class SetLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(attr.obj, "set.pop.receiver")
+            receiver = self._emit_slot_call_operand(attr.obj, "set.pop.receiver", later=())
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -568,7 +569,7 @@ class SetLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             if expr.args:
-                argument = self._emit_slot_call_operand(expr.args[0], "set.constructor.argument")
+                argument = self._emit_slot_call_operand(expr.args[0], "set.constructor.argument", later=())
                 operands.append(argument)
                 roots.append(argument)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)

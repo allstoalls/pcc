@@ -32,9 +32,10 @@ def dict_display_evaluates_operands_first(pairs):
     return not all(_is_literal_key(key) for key, _value in pairs[:-1])
 
 
-def emit_borrowed_runtime_operand(host, expression, label):
+def emit_borrowed_runtime_operand(host, expression, label, later=None):
     """Produce a permanent value or an owning slot for a borrowing runtime call.
 
+    ``later``: see _emit_slot_call_operand.
     Only the slot-call runtime/cleanup protocol accepts this mixed input form.
     Resumable expressions retain their heap-frame spill protocol.
     """
@@ -42,7 +43,7 @@ def emit_borrowed_runtime_operand(host, expression, label):
         value = emit_nonmoving_literal_operand(host, expression)
         if value is not None:
             return value
-    return host._emit_slot_call_operand(expression, label)
+    return host._emit_slot_call_operand(expression, label, later=later)
 
 
 def emit_nonmoving_literal_operand(host, expression):

@@ -89,7 +89,9 @@ def test_indexed_comprehension_elements_use_owned_loop_slots(annotation):
     assert element is not None
     assert re.search(r"@pcc_gc_store_root_take\(ptr %value\.for\.obj\.addr[\w.]*, ptr "
                      + re.escape(element[1]) + r"\)", body)
-    assert re.search(r"@pcc_gc_root_copy(?:_local)?\(", body)
+    # The loop's name keeps the element while str() reads it there.
+    assert re.search(r"= load ptr, ptr %value\.for\.obj\.addr[\w.]*\n(?:  store i64 [^\n]*\n)?[^\n]*@py_obj_str\(", body)
+    assert not re.search(r"@pcc_gc_root_copy(?:_local)?\(", body)
     assert "@py_cpy_" not in body
 
 def test_boxed_len_sink_rejects_the_resolved_raw_method_abi():

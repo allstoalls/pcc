@@ -87,7 +87,8 @@ def test_dynamic_dict_method_branches_publish_the_consumer_root(method):
     ))
     assert not _calls(function, "py_obj_call_slots")
     # The runtime publishes the generic arm's result into the consumer root.
-    generic = _calls(function, "py_obj_call_loaded_method_owned_roots")
+    entry = "py_obj_call_loaded_method_owned_roots" if method == "copy()" else "py_obj_call_vector_borrowed_roots"
+    generic = _calls(function, entry)
     assert len(generic) == 1
     assert "%probe.operand" in _with_slot_origins(function, generic[0])
     runtime = "py_copy_copy" if method == "copy()" else "py_dict_take"
@@ -98,13 +99,13 @@ def test_dynamic_dict_method_branches_publish_the_consumer_root(method):
     )
     assert producer is not None
     if method.startswith("pop"):
-        # The miss edge copies the default's owner into the consumer root.
+        # The miss edge copies the default, which its name keeps, into the consumer root.
         # The one collector copies between frame roots without a lease.
         copies = [_with_slot_origins(function, call)
                   for helper in ("pcc_gc_root_copy_local", "pcc_gc_root_copy",
                                  "pcc_gc_root_copy_borrowed")
                   for call in _calls(function, helper)]
-        assert any("%probe.operand" in call and "dict.pop.default" in call
+        assert any("%probe.operand" in call and "%fallback" in call
                    for call in copies)
 
 
@@ -120,7 +121,8 @@ def test_dict_copy_guard_preserves_all_builtin_container_copy_routes(method):
     )
     expected = (PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_SET) if method == "copy()" else (PY_TYPE_DICT,)
     assert tuple(map(int, tested_tags)) == expected
-    assert "@py_obj_call_loaded_method_owned_roots(" in function
+    entry = "py_obj_call_vector_borrowed_roots" if "key," in method else "py_obj_call_loaded_method_owned_roots"
+    assert "@" + entry + "(" in function
 
 
 @pytest.mark.parametrize("method", (
@@ -370,7 +372,8 @@ def test_dict_method_result_program_reference_and_emission(method, tmp_path):
     source = _program(method)
     assert_reference_program(source, 'DICT_METHOD_OWNERS_OK\n', tmp_path)
     text = _emit(source)
-    assert "@py_obj_call_loaded_method_owned_roots(" in text
+    entry = "py_obj_call_loaded_method_owned_roots" if method == "copy" else "py_obj_call_vector_borrowed_roots"
+    assert "@" + entry + "(" in text
     assert "dict.copy.method" in text
     assert "dict.pop.method" in text
     assert "dyn.dict.result" not in text

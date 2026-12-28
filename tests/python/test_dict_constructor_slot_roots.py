@@ -76,7 +76,8 @@ def test_copy_roots_operands_and_publishes_before_checks(monkeypatch):
     def runtime_call(self, name, roots, **kwargs):
         if name == 'py_dict_new':
             for root in roots:
-                self._slot_call_root_record(root)
+                if not self._slot_call_only_reads(root):
+                    self._slot_call_root_record(root)
             output = kwargs.get('result_slot')
             assert output is not None
             self._slot_call_root_record(output)
@@ -147,7 +148,10 @@ class _MovingBoundaryModel(DictLoweringMixin, UnaryCallLoweringMixin):
     def _has_unpacked_operands(self, args, kwargs):
         return False
 
-    def _emit_slot_call_operand(self, expr, label):
+    def _emit_slot_call_read_operand(self, expr, label, later=()):
+        return self._emit_slot_call_operand(expr, label, later)
+
+    def _emit_slot_call_operand(self, expr, label, later=None):
         root = self._new_slot_call_root(label)
         self.boundary('evaluate:' + label)
         root.current = expr.value if isinstance(expr, StrLit) else self.values[expr.ident]

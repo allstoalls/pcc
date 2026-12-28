@@ -227,8 +227,10 @@ def assert_iterator_target(roots, item):
              if row[2].kind == "store" and row[2].data[0].is_ptr and row[2].data[1] == "null"
              and _same(roots, row[2].data[3], target)]
     assert len(empty) == 1 and _dominated(roots, empty[0], transfers[0])
+    # A use copies the cell, or reads it in place for the call that follows.
     assert any(roots.called(ins, "pcc_gc_root_copy_local")
                and _same(roots, roots.args(ins)[1], target)
+               or ins.kind == "load" and _same(roots, ins.data[3], target)
                for _, _, ins in roots.rows), "target use must read its current owning cell"
     _root_take_releases_previous_owner()
     _retirement_paths(roots, target, allow_guarded=True)

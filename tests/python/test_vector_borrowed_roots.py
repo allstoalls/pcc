@@ -221,9 +221,9 @@ def test_borrowed_positional_locals_ir(tmp_path):
         body = re.search(r"define[^\n]+@user_main_" + name + r"\([^\n]*\{(.*?)\n\}", text, re.S)
         assert body is not None
         assert ("@py_obj_call_vector_borrowed_roots" in body[1]) == (
-            name in ("invoke", "method", "literal", "method_literal"))
+            name in ("invoke", "method", "literal", "method_literal", "method_complex"))
         assert ("@py_obj_call_loaded_method_owned_roots" in body[1]) == (
-            name in ("method_zero", "method_complex"))
+            name == "method_zero")
         if name == "mixed":
             assert "@py_obj_call_value_roots(" in body[1]
         if name == "keyword":

@@ -103,7 +103,8 @@ def test_sum_runtime_call_uses_registered_input_and_result_owners(monkeypatch):
     def observe(self, name, roots, **kwargs):
         if name in ('py_builtin_sum', 'py_builtin_sum1'):
             for root in roots:
-                self._slot_call_root_record(root)
+                if not self._slot_call_only_reads(root):
+                    self._slot_call_root_record(root)
             self._slot_call_root_record(kwargs['result_slot'])
             observed.append((name, len(roots)))
         return original(self, name, roots, **kwargs)

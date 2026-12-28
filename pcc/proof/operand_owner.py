@@ -14,6 +14,10 @@ property getter in py_class.py and the special methods that
 py_class_special.py calls directly always hold their operands:
 ``held_operand``.
 
+An operation that only reads its operands takes those of a private local from
+the local's own slot when ``stays`` says so, without a reference of its own and
+without a release: ``read_where_it_stands``.
+
 An assignment expression can bind a name to a value that the slot only
 borrows. ``slot_owns_what_its_flag_says``: the slot has given up the reference
 to its old object unless both are the same object, and the flag says which.
@@ -23,7 +27,7 @@ name meanwhile, and that raw addresses have no count are premises.
 """
 from __future__ import annotations
 
-from pcc.proof.operand_owner_source import kept, owns
+from pcc.proof.operand_owner_source import kept, owns, stays
 from pcc.proof.prelude import Eq, Refl, band, bor, cong, decided, monus, sym, trans
 from pcc.proof.runtime import Bool, Nat, impossible, linear, rewrite
 
@@ -110,6 +114,19 @@ def operand_lives(
         lambda no: rewrite(no, rewrite(still(steps, trans(
             cong(lambda can: bor(can, quiet(steps)), sym(covered(shared, callee, active, stores, runs, no))),
             allowed)), linear())))
+
+
+def read_where_it_stands(
+    callee: Bool, active: Bool, stores: Bool, others: Nat, steps: list[Bool],
+    runs: Eq[bor(not stores, active), True], reads: Eq[stays(stores), True],
+    allowed: Eq[bor(can_rebind(False, callee, active, stores), quiet(steps)), True],
+) -> Eq[1 <= references(others, after(steps, True), False), True]:
+    """The slot of a private local holds the object until the operation ends."""
+    match stores:
+        case True:
+            return impossible(reads)
+        case False:
+            return operand_lives(False, callee, active, False, others, steps, runs, allowed)
 
 
 def call_leaves_the_count(others: Nat, bound: Bool, held: Bool) -> Eq[
