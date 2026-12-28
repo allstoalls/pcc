@@ -59,6 +59,11 @@ define_global_i32("pcc_gc_tracking_materialized", 0)
 define_global_i32("pcc_gc_tracking_young_bit", 0)
 define_global_i32("pcc_gc_tracking_young_view", 0)
 define_global_i32("pcc_gc_backend0_young_collections", 0)
+# CPython's middle generation: how often the automatic collections took in
+# what the young ones before them had kept, since the last full collection,
+# and the blocks of these objects' addresses (freestanding_gc_tracking.py).
+define_global_i32("pcc_gc_backend0_middle_collections", 0)
+define_global_ptr_null("pcc_gc_middle_blocks")
 # gc.get_stats(): three generations of four i64 words each, the collections,
 # the objects collected, the objects examined and the microseconds spent.
 define_global_i64_array("pcc_gc_generation_stats", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)

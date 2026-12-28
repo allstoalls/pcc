@@ -71,11 +71,11 @@ def test_note_alloc_reuses_ready_config_and_initializes_once(initialized):
 
 
 def test_pcc_gc_release_skips_backend_query_for_null_and_tagged_ints() -> None:
-    py_body = _function_source("pcc_gc_release", _PY_OBJ_PY)
-    py_prefix = py_body.split("backend: int = _gc_backend_fast()", 1)[0]
-    assert "if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:" in py_prefix
-    assert "return" in py_prefix
-    assert "_gc_backend_fast()" not in py_prefix
+    # The two are one function: neither asks for a backend before this test.
+    assert _function_source("pcc_gc_release", _PY_OBJ_PY).splitlines()[-1].strip() == "py_decref(o)"
+    before, tested, _after = _function_source("py_decref", _PY_OBJ_PY).partition(
+        "if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:")
+    assert tested and "backend" not in before
 
 
 def test_tracking_admits_raw_threads_before_header_access() -> None:

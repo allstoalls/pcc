@@ -90,6 +90,7 @@ __pcc_freestanding__ = True
 
 pcc_stop_the_world = extern("pcc_stop_the_world", (), c_int64)
 pcc_resume_world = extern("pcc_resume_world", (), c_int64)
+pcc_gc_middle_drop = extern("pcc_gc_middle_drop", (), c_void)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
 pcc_gc_note_generation = extern(
@@ -1102,6 +1103,7 @@ def _start() -> None:
     # safepoint in between: every untrack after this stop sees the view.
     atomic_store_i32(global_addr("pcc_gc_full_view_active"), 0, 1, "release")
     store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD)
+    pcc_gc_middle_drop()
 
 
 @c_abi_export("pcc_gc_backend0_full_advance")

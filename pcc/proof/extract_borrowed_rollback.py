@@ -8,7 +8,7 @@ from pcc.proof.extract_primary_side_index import INDEX, function, translate as v
 from pcc.proof.extract_tracked_pool_duplicate import translate as validate_pool
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
-RELEASE = "d877831e6a9950e949075529ebbfc6bc64d18ac08fa4710f7d562e6579667309"
+RELEASE = "9a378a7aa417d12d0978cf9973ec8249638f65ad6691d405b91fef76d94a68d6"
 REMOVE = "a34b87d923774bb7db3ec619da4b71520200765a55c48f56c1d924c6e0788752"
 GLOBALS = {
     "py_gc_head": 'define_global_ptr_null("py_gc_head")',
@@ -32,7 +32,7 @@ def translate(tracking=TRACKING, state=STATE, index=INDEX):
             "global_addr", "global_load_ptr", "global_store_ptr", "load_ptr",
             "store_ptr", "store_i32", "ptr_eq", "ptr_is_null", "null")},
         **{n: ("function", n) for n in (
-            "_release_tracked_view", "_tracked_node_recycle", "_young_log_reset")},
+            "_release_tracked_view", "_tracked_node_recycle", "_young_log_reset", "_middle_note", "pcc_gc_middle_drop")},
         "py_gc_index_remove": ("other", "py_gc_index_remove"),
     })
     extern = [n for n in track.body if isinstance(n, ast.Assign) and any(
@@ -68,7 +68,8 @@ the source saves next before recycle; recycled storage cannot alias
 outer nodes or side words. Pool/free effects and their ownership, and
 fallback primary hash removal, are premises or separate obligations.
 The per-word observation below reflects only writes to the selected side
-word, not the other memory effects. This cut is commit_ages=0, borrowed=1;
+word, not the other memory effects. This cut is commit_ages=0, borrowed=1,
+which leaves the middle generation (generations.py) alone;
 no allocation fault or full census is simulated here.
 """
 from __future__ import annotations

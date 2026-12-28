@@ -513,7 +513,9 @@ _YOUNG_CHUNK_CAPACITY: i64 = 1018
 _YOUNG_LOG_MAX_CHUNKS: i64 = 128
 define_thread_local_ptr_null("pcc_tls_young_log_chunk")
 define_thread_local_i32("pcc_tls_young_log_unbuffered", 0)
-# Whether this thread's collection is an automatic young one:
+# Whether this thread's collection is an automatic young one, and which: 1
+# asks what was tracked since the last collection, 2 also what the last young
+# ones kept, and 3 judges what a full collection handed over.
 # _gc_maybe_auto_collect sets it around its pcc_gc_collect call, and the view
 # built under that thread's stop (pcc_gc_tracked_materialize) reads it. It
 # belongs to the requesting thread. As one process-wide word, a thread that
@@ -727,6 +729,80 @@ def _collect_logged_items(
     return total
 
 
+# The middle generation: blocks of the addresses of what young collections
+# kept, laid out as handover blocks are. No reference is held. A middle
+# collection asks each address again, and a full one makes all of them old.
+_MIDDLE_BLOCK_BYTES: i64 = 8192
+_MIDDLE_BLOCK_CAPACITY: i64 = 1022
+
+
+@c_abi_export("pcc_gc_middle_note")
+def _middle_note(obj: c_ptr) -> None:
+    """Stopped world: a young collection kept this object."""
+    block = global_load_ptr("pcc_gc_middle_blocks")
+    used: i64 = 0
+    if ptr_is_null(block) == 0:
+        used = load_i64(block, _HANDOVER_COUNT)
+    if ptr_is_null(block) != 0 or used >= _MIDDLE_BLOCK_CAPACITY:
+        fresh = malloc(_MIDDLE_BLOCK_BYTES)
+        if ptr_is_null(fresh) != 0:
+            # The object is old at once: the next full collection asks it.
+            return
+        store_ptr(fresh, _HANDOVER_NEXT, block)
+        global_store_ptr("pcc_gc_middle_blocks", fresh)
+        block = fresh
+        used = 0
+    store_ptr(block, _HANDOVER_ITEMS + used * 8, obj)
+    store_i64(block, _HANDOVER_COUNT, used + 1)
+
+
+@c_abi_export("pcc_gc_middle_drop")
+def pcc_gc_middle_drop() -> None:
+    """Stopped world: a full collection begins, which looks at all of them."""
+    block = global_load_ptr("pcc_gc_middle_blocks")
+    global_store_ptr("pcc_gc_middle_blocks", null())
+    while ptr_is_null(block) == 0:
+        following = load_ptr(block, _HANDOVER_NEXT)
+        free(block)
+        block = following
+
+
+@c_abi_export("pcc_gc_middle_rejoin")
+def _middle_rejoin(young: i64, build_view: i64) -> i64:
+    """Stopped world, no full collection: what the last young collections
+    kept is young once more, as far as it still lives and is tracked. Give it
+    nodes for ``build_view``, and return their number or -1."""
+    total: i64 = 0
+    block = global_load_ptr("pcc_gc_middle_blocks")
+    global_store_ptr("pcc_gc_middle_blocks", null())
+    while ptr_is_null(block) == 0:
+        used: i64 = load_i64(block, _HANDOVER_COUNT)
+        index: i64 = 0
+        while index < used:
+            obj = load_ptr(block, _HANDOVER_ITEMS + index * 8)
+            live: i64 = 0
+            if _pcc_gc_granule_is_object_start(obj) == 1:
+                live = 1
+            elif _pcc_gc_managed_pointer_index_contains(obj) != 0:
+                live = 1
+            if live != 0 and (load_i32(obj, 12) & _TRACKED) != 0:
+                atomic_rmw_i32("or", obj, 12, young, "acq_rel")
+                if build_view != 0 and total >= 0:
+                    inserted: i64 = _materialize_one(obj)
+                    if inserted < 0:
+                        # Young without an entry in the log: the flags tell
+                        # the next young collection.
+                        atomic_store_i32(global_addr("pcc_gc_young_log_lost"), 0, 1, "release")
+                        total = -1
+                    else:
+                        total = total + inserted
+            index = index + 1
+        following = load_ptr(block, _HANDOVER_NEXT)
+        free(block)
+        block = following
+    return total
+
+
 @c_abi_export("pcc_gc_young_log_reset")
 def _young_log_reset() -> None:
     """Stopped world: clear active chains and free retired carrier chains."""
@@ -936,15 +1012,27 @@ def pcc_gc_tracked_materialize() -> i64:
         # A complete view needs every tracked object as a node of its own:
         # a full collection in bounded stops gives up its nodes first.
         pcc_gc_backend0_full_abort()
+    # While a full collection has its nodes in the index, the middle
+    # generation stays as it is: an object can have one node only.
+    middle: i64 = 0
+    if (required != _TRACKED and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 2
+            and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
+        middle = 1
     if (required != _TRACKED
             and atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire") == 0):
         # The logged inputs are stable under this stop. Validate and index
         # once, without a count pass or an intermediate array of addresses.
         atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
         added: i64 = _visit_young_log(null(), 0, required, 1)
+        if added >= 0 and middle != 0:
+            kept: i64 = _middle_rejoin(required & ~_TRACKED, 1)
+            added = -1 if kept < 0 else added + kept
         if added < 0:
             _release_tracked_view(0, null(), 0)
         return added
+    if middle != 0:
+        # The enumeration finds them by their flags.
+        _middle_rejoin(required & ~_TRACKED, 0)
     small_cap: i64 = pcc_allocator_object_cells_enumerate(null(), 0, required)
     large_cap: i64 = pcc_gc_managed_pointer_index_enumerate(null(), 0, required)
     # Count/fill runs under STW. Reject invalid sizes or changed enumeration
@@ -1042,10 +1130,18 @@ def _release_tracked_view(commit_ages: i64, outer_head, borrowed_young: i64) -> 
     if atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") == 0:
         return
     young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    middle: i64 = 0
+    if (commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) != 0
+            and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1
+            and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
+        middle = 1
     node = global_load_ptr("py_gc_head")
     global_store_ptr("py_gc_head", outer_head)
     if ptr_is_null(outer_head) == 0:
         store_ptr(outer_head, _NODE_PREV, null())
+    if commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) == 0:
+        # Everything was looked at.
+        pcc_gc_middle_drop()
     while ptr_eq(node, outer_head) == 0:
         next_node = load_ptr(node, _NODE_NEXT)
         obj = load_ptr(node, _NODE_OBJECT)
@@ -1054,6 +1150,8 @@ def _release_tracked_view(commit_ages: i64, outer_head, borrowed_young: i64) -> 
             if commit_ages != 0 and young != 0:
                 # Examined by this collection: no longer young.
                 atomic_rmw_i32("and", obj, 12, ~young, "acq_rel")
+                if middle != 0:
+                    _middle_note(obj)
         _tracked_node_recycle(node)
         node = next_node
     if borrowed_young != 0:

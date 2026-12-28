@@ -42,6 +42,10 @@ INTERNAL_SYMBOLS = {
     "pcc_gc_release_tracked_view",
     "pcc_gc_materialize_one",
     "pcc_gc_young_log_reset",
+    # The middle generation (pcc/proof/generations.py).
+    "pcc_gc_middle_note",
+    "pcc_gc_middle_drop",
+    "pcc_gc_middle_rejoin",
     "pcc_gc_default_drain_deferred_nodes",
     "pcc_gc_default_table_lock",
     "pcc_gc_default_table_unlock",
@@ -90,6 +94,7 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_gc_tracking_young_view",
     "pcc_gc_young_log_chunks",
     "pcc_gc_young_handover_blocks",
+    "pcc_gc_middle_blocks",
     "pcc_gc_young_log_lost",
     "pcc_gc_young_log_chunk_count",
     "pcc_gc_full_handover_active",

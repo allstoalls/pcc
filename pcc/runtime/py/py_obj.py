@@ -1868,6 +1868,18 @@ def _gc_verdict_generation(handed: int) -> int:
     return 0
 
 
+def _gc_generation_due(young_runs: int, middle_runs: int, tracked: int, after_full: int) -> int:
+    # CPython's gc_select_generation. The middle generation is due after more
+    # than threshold1 young collections, and a full collection after more than
+    # threshold2 of the middle one, once the tracked population has grown by
+    # a quarter since the last one. pcc/proof/generations.py.
+    if middle_runs > load_i32(global_addr("py_gc_threshold2"), 0) and tracked - after_full >= after_full // 4:
+        return 2
+    if young_runs > load_i32(global_addr("py_gc_threshold1"), 0):
+        return 1
+    return 0
+
+
 def _gc_maybe_auto_collect() -> None:
     # The automatic collection pending for GC0..GC3 (they share the flag
     # that compiled gates poll with GC4's automatic step). py_gc_track
@@ -1914,9 +1926,8 @@ def _gc_maybe_auto_collect() -> None:
     if load_i32(global_addr("py_gc_collecting"), 0) != 0:
         return
     # Generational pacing of the fused collector: a young collection
-    # examines the containers tracked since the last collection; after
-    # ten of them, a full one starts once the tracked population has
-    # grown by a quarter since the last full collection.
+    # examines the containers tracked since the last collection, and every
+    # so often also those that the last young collections kept.
     pcc_gc_tracked_count_flush()
     tracked_now: int = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
     after_full: int = atomic_load_i64(global_addr("pcc_gc_tracked_after_full"), 0, "relaxed")
@@ -1933,8 +1944,19 @@ def _gc_maybe_auto_collect() -> None:
         # No generations: every collection is a stopped-world full one.
         pcc_gc_collect(2)
     else:
-        pcc_gc_young_request_set(1)
-        pcc_gc_collect(_gc_verdict_generation(completed))
+        middle_runs: int = load_i32(global_addr("pcc_gc_backend0_middle_collections"), 0)
+        due: int = 0
+        if load_i32(global_addr("pcc_gc_full_phase"), 0) == 0 and completed == 0:
+            due = _gc_generation_due(young_runs, middle_runs, tracked_now, after_full)
+        if completed != 0:
+            pcc_gc_young_request_set(3)
+            pcc_gc_collect(_gc_verdict_generation(completed))
+        elif due == 1:
+            pcc_gc_young_request_set(2)
+            pcc_gc_collect(1)
+        else:
+            pcc_gc_young_request_set(1)
+            pcc_gc_collect(0)
         # The full collection hands its candidates over in pieces. One turn
         # judges a few of them, each in a stop of its own, so that garbage
         # goes about as fast as allocation asks the cycle to work.
@@ -1956,18 +1978,18 @@ def _gc_maybe_auto_collect() -> None:
             # That young collection completed the full one.
             _gc_return_free_slabs()
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)
+            store_i32(global_addr("pcc_gc_backend0_middle_collections"), 0, 0)
             pcc_gc_tracked_count_flush()
             atomic_store_i64(
                 global_addr("pcc_gc_tracked_after_full"), 0,
                 atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire"), "relaxed",
             )
-        elif (
-            stepped == 0
-            and young_runs >= 10
-            and tracked_now - after_full >= after_full // 4
-            and pcc_gc_backend0_full_begin() != 0
-        ):
+        elif due == 2 and stepped == 0 and pcc_gc_backend0_full_begin() != 0:
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)
+            store_i32(global_addr("pcc_gc_backend0_middle_collections"), 0, 0)
+        elif due == 1:
+            store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)
+            store_i32(global_addr("pcc_gc_backend0_middle_collections"), 0, middle_runs + 1)
         else:
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, young_runs + 1)
     pcc_gc_tracked_count_flush()
@@ -2168,7 +2190,7 @@ def pcc_gc_collect(reason: int) -> int:
     counted: int = 1 if load_i32(global_addr("py_gc_collecting"), 0) == 0 else 0
     pcc_gc_tracked_count_flush()
     candidates: int = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
-    if reason == 0 and pcc_gc_young_requested() != 0:
+    if reason != 2 and pcc_gc_young_requested() != 0:
         # Only what was tracked since the last collection.
         candidates = candidates - atomic_load_i64(
             global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"

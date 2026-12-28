@@ -149,10 +149,11 @@ def test_tracking_header_writes_are_exact_masked_atomic_operations():
     # Node-path untrack/track (two ors: tracked and already-indexed), plus
     # flag-mode entry and the first-freeze race recheck under shard ownership.
     # A first track also sets the young bit (flag mode and the node path);
-    # every view teardown clears it, which promotes the survivors.
+    # every view teardown clears it, which promotes the survivors, and a
+    # collection of the middle generation sets it on those it looks at again.
     assert sorted(writes) == (
         [("and", ~YOUNG)] + [("and", ~TRACKED)] * 3
-        + [("or", TRACKED)] * 2 + [("or", TRACKED | YOUNG)] * 2
+        + [("or", TRACKED)] * 2 + [("or", YOUNG)] + [("or", TRACKED | YOUNG)] * 2
     )
 
 

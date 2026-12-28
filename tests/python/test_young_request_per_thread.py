@@ -77,15 +77,19 @@ def test_other_objects_reach_the_request_through_the_exports():
     assert not any(_names_word(call) for call in _module_calls(PY_OBJ))
     calls = [
         (call.func.id, _constant_args(call))
-        for call in _module_calls(PY_OBJ, "_gc_maybe_auto_collect")
+        for call in sorted(_module_calls(PY_OBJ, "_gc_maybe_auto_collect"), key=lambda call: call.lineno)
         if isinstance(call.func, ast.Name)
         and call.func.id in ("pcc_gc_young_request_set", "pcc_gc_collect")
     ]
-    assert ("pcc_gc_young_request_set", [1]) in calls
-    first = calls.index(("pcc_gc_young_request_set", [1]))
-    assert calls[first:first + 3] == [
-        ("pcc_gc_young_request_set", [1]),
-        # The generation it counts for: 2 when it completes a full collection.
+    # Without generations a full collection; the verdict of a full one, the
+    # middle and the young generation, each asked for before its collection
+    # with the generation that it counts for (None where a function tells);
+    # one more for each further piece of a full one; then no request is left.
+    assert calls == [
+        ("pcc_gc_collect", [2]),
+        ("pcc_gc_young_request_set", [3]), ("pcc_gc_collect", [None]),
+        ("pcc_gc_young_request_set", [2]), ("pcc_gc_collect", [1]),
+        ("pcc_gc_young_request_set", [1]), ("pcc_gc_collect", [0]),
         ("pcc_gc_collect", [None]),
         ("pcc_gc_young_request_set", [0]),
     ]

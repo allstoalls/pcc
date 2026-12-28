@@ -36,6 +36,8 @@ OWNED_SYMBOLS = {
     "py_gc_collect",
 }
 RAW_IMPORTS = {
+    "pcc_class_del_defined_count",
+    "pcc_gc_tracking_young_bit",
     "pcc_gc_tracked_materialize",
     "pcc_gc_tracked_count_flush",
     "pcc_platform_abort",
