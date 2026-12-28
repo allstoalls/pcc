@@ -63,3 +63,31 @@ def test_changed_capi_producer_and_nonempty_output_are_rejected_before_build(tmp
     with pytest.raises(ValueError, match="changed extension producer"):
         capi.prepare(case, tmp_path / "out", tmp_path / "absent.a")
     assert not (tmp_path / "out").exists()
+
+
+def test_feature_timing_requires_matching_separate_extension_receipts(tmp_path):
+    case = capi.cases()["python.capi-matrix-slots"]
+    sites = []
+    for owner in ("CPython reference", "pcc0"):
+        directory = tmp_path / owner
+        site = directory / "site"
+        site.mkdir(parents=True)
+        image = site / (case.module + ".so")
+        image.write_bytes(owner.encode())
+        receipt = dict(extension_compiler=owner, feature=case.feature, phase=case.phase,
+                       source_sha256=case.source_sha256, extension=str(image),
+                       image_sha256=hashlib.sha256(image.read_bytes()).hexdigest())
+        (directory / "verified.json").write_text(json.dumps(receipt))
+        sites.append(directory)
+    libraries = capi.measured_sources(case.feature, tmp_path, *sites)
+    assert tuple(p.parent.parent for p in libraries) == tuple(sites)
+    source = (tmp_path / "subject.py").read_text()
+    ast.parse(source)
+    assert case.program in source and f"{case.module}.__file__ != sys.argv[3]" in source
+    with pytest.raises(ValueError, match="unexpected CPython"):
+        capi.measured_sources(case.feature, tmp_path, *reversed(sites))
+    with pytest.raises(ValueError, match="sleeps"):
+        capi.measured_sources("python.capi-mutex", tmp_path, *sites)
+    libraries[1].write_bytes(b"modified")
+    with pytest.raises(ValueError, match="unexpected pcc0"):
+        capi.measured_sources(case.feature, tmp_path, *sites)

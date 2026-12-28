@@ -140,20 +140,32 @@ def invoke(command, env, directory, timeout):
     return run.stdout, wall
 
 
-def compare(group, names, out, root, archive, drivers, *, size, batches, repeats, timeout):
+def compare(group, names, out, root, archive, drivers, *, size, batches, repeats, timeout,
+            extension_dirs=None):
     out.mkdir()
-    program = prepare(group, out / "src")
-    paths = [*program.parent.glob("*.py"), archive, Path(sys.executable), Path(__file__)]
-    commands = {"cpython": [sys.executable, "-B", "-E", "-s", "-S", str(program)]}
+    if extension_dirs:
+        from benchmarks.python.capi_features import measured_sources
+
+        source = out / "src"
+        source.mkdir()
+        program = source / "run.py"
+        shutil.copyfile(FEATURES / "_run.py", program)
+        libraries = measured_sources(group, source, *extension_dirs)
+    else:
+        program = prepare(group, out / "src")
+        libraries = ()
+    paths = [*program.parent.glob("*.py"), *libraries, archive, Path(sys.executable), Path(__file__)]
+    commands = {"cpython": [sys.executable, "-B", "-s", "-S", str(program)]}
     build = {}
-    for label, driver in drivers.items():
-        paths.append(Path(driver[0]))
+    paths.extend(Path(driver[0]) for driver in drivers.values())
     inputs = {str(p): sha256_path(p) for p in paths}
     for label, driver in drivers.items():
         env = user.environment(out / label, root, archive, host=label == "pcc0")
         env.update(PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
                    PCC_RUNTIME_LINK_CACHE_DIR="off", PCC_HOST_PYTHON="/nonexistent",
                    PCC_HOST_PCC="/nonexistent")
+        if libraries:
+            env["PCC_PACKAGE_SITE"] = str(libraries[1].parent)
         image = out / label / "program"
         command = [*driver, "--backend=self", "--no-cache", str(program), "-o", str(image)]
         _, elapsed = invoke(command, env, out, timeout)
@@ -167,7 +179,13 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
         row, launch = {}, {}
         for engine in order:
             cmd = [*commands[engine], str(size), str(batches)]
-            stdout, launch[engine] = invoke(cmd, env, out, timeout)
+            run_env = env.copy()
+            if libraries:
+                host = engine == "cpython"
+                library = libraries[0 if host else 1]
+                run_env["PYTHONPATH" if host else "PCC_PACKAGE_SITE"] = str(library.parent)
+                cmd.append(str(library))
+            stdout, launch[engine] = invoke(cmd, run_env, out, timeout)
             row[engine] = parse_output(stdout, names, size)
         samples.append(row)
         launches.append(launch)
@@ -185,7 +203,11 @@ def main(argv=None):
     parser.add_argument("--source-root", type=Path)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--group", action="append", choices=groups())
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--group", action="append", choices=groups())
+    selection.add_argument("--extension", help="one counted C API feature or capsule-lifetime")
+    parser.add_argument("--reference", type=Path, help="verified CPython reference directory")
+    parser.add_argument("--owned", type=Path, help="verified PCC extension directory")
     parser.add_argument("--driver", choices=("both", "pcc0", "pcc1"), default="both")
     parser.add_argument("--size", type=int, default=64)
     parser.add_argument("--batches", type=int, default=4)
@@ -210,16 +232,29 @@ def main(argv=None):
     root = args.source_root.resolve(strict=True)
     archive = args.archive.resolve(strict=True)
     options = dict(size=args.size, batches=args.batches, repeats=args.repeats, timeout=args.timeout)
+    selected = groups()
+    extension_dirs = None
+    if args.extension:
+        if not (args.reference and args.owned):
+            parser.error("--extension requires --reference and --owned")
+        from benchmarks.python import capi_features
+
+        if args.extension != "capsule-lifetime" and args.extension not in capi_features.cases():
+            parser.error("unknown C API feature")
+        extension_dirs = (args.reference, args.owned)
+        selected = {args.extension: [args.extension]}
+    elif args.reference or args.owned:
+        parser.error("--reference and --owned require --extension")
     out = args.out.resolve()
     out.mkdir(parents=True)
-    selected = groups()
     report = dict(schema="pcc.python-feature-costs.v1", python=sys.version, platform=sys.platform,
                   source_root=str(root), groups={}, settings=options)
     manifest = out / "report.json"
     for name in args.group or selected:
         print("Checking", name, flush=True)
         try:
-            result = compare(name, selected[name], out / name, root, archive, drivers, **options)
+            result = compare(name, selected[name], out / name, root, archive, drivers,
+                             extension_dirs=extension_dirs, **options)
         except Exception as exc:
             report["failure"] = dict(group=name, error=str(exc))
             manifest.write_text(json.dumps(report, indent=2) + "\n")

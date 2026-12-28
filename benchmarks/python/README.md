@@ -44,3 +44,29 @@ for 64 iterations. A function takes the operation count and returns a
 deterministic sum. Keep setup outside the loop unless it is the operation
 being measured. Test the result independently and include the relevant
 normal and exceptional behavior.
+
+## Extension calls
+
+The extension cases use the original C source, required ABI symbols and
+Python probes. Keep the CPython C compiler in the explicit reference step.
+The owned step builds the shared library with pcc0 and the self backend.
+`--pcc1` selects the compiler of the Python application. Each functional
+check writes a receipt only after confirming the expected answer. Under
+the same resource guard, run the three commands in order.
+
+```sh
+feature=python.capi-matrix-slots
+uv run --frozen python -m benchmarks.python.capi_features "$feature" \
+  --reference --out "$OUT/reference"
+uv run --frozen python -m benchmarks.python.capi_features "$feature" \
+  --pcc1 "$PCC1" --out "$OUT/owned"
+uv run --frozen python -m benchmarks.python.feature_costs \
+  --source-root "$ROOT" --archive "$PCC_RUNTIME_ARCHIVE" --pcc1 "$PCC1" \
+  --extension "$feature" --reference "$OUT/reference" --owned "$OUT/owned" \
+  --out "$OUT/timing"
+```
+
+The timing command verifies both images against the receipts, checks the
+loaded file in every process and exercises the same Python operation.
+Compilation and linking contracts, initialization-only symbols and deliberate
+sleeps have separate checks. They never enter the operation ranking.

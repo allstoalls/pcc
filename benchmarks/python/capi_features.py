@@ -265,6 +265,38 @@ def reference(case: Case, out: Path) -> Path:
     return library
 
 
+def checked_library(case: Case, directory: Path, *, cpython: bool) -> Path:
+    """Require the exact extension verified with this source and toolchain."""
+    directory = directory.resolve(strict=True)
+    receipt = json.loads((directory / "verified.json").read_bytes())
+    path = directory / "site" / (case.module + ".so")
+    compiler = "CPython reference" if cpython else "pcc0"
+    if (receipt.get("feature") != case.feature or receipt.get("phase") != "runtime"
+            or receipt.get("source_sha256") != case.source_sha256
+            or receipt.get("extension_compiler") != compiler
+            or receipt.get("extension") != str(path) or path.resolve(strict=True) != path
+            or receipt.get("image_sha256") != hashlib.sha256(path.read_bytes()).hexdigest()):
+        raise ValueError(f"unexpected {compiler} extension for {case.feature}")
+    return path
+
+
+def measured_sources(feature: str, directory: Path, reference: Path, owned: Path):
+    """Return a common Python workload and its two independently verified sites."""
+    case = capsule_case() if feature == "capsule-lifetime" else cases()[feature]
+    if case.program is None:
+        raise ValueError(case.reason)
+    baseline = checked_library(case, reference, cpython=True)
+    native = checked_library(case, owned, cpython=False)
+    if baseline.samefile(native):
+        raise ValueError("the two engines need separately built extensions")
+    source = case.program + "\nimport sys\n"
+    source += f"if {case.module}.__file__ != sys.argv[3]:\n"
+    source += "    raise RuntimeError('unexpected extension path')\n"
+    source += f"CASES = {{{feature!r}: (op, {case.expected_64})}}\n"
+    (directory / "subject.py").write_text(source, encoding="utf-8")
+    return baseline, native
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("feature")
