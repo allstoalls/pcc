@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 
@@ -29,6 +31,7 @@ from tests.python.pcc1_gate import find_current_pcc1
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "projects" / "python-proxy"
+PINNED_COMMIT = "b4ce7759035ddd6be5af2a4451532b3870e64457"
 PINNED_TREE_SHA256 = "d91826af8d1979a3a31ab66edd7b386892aad875bece7f4e245573bedf9872c9"
 
 pytestmark = [pytest.mark.integration, pytest.mark.pcc_gate(probe="pcc1")]
@@ -49,6 +52,31 @@ def _tree_sha256(root: Path) -> str:
         digest.update(path.read_bytes())
         digest.update(b"\0")
     return digest.hexdigest()
+
+
+def _frozen_project(work: Path) -> Path:
+    """Keep the original Level 1 source independent of later python-proxy edits."""
+    staged = os.environ.get("PCC_PPROXY_SOURCE")
+    if staged:
+        source = Path(staged).resolve()
+    elif _tree_sha256(PROJECT) == PINNED_TREE_SHA256:
+        return PROJECT
+    else:
+        # The test harness acquires this local input before either runtime
+        # starts. A shallow checkout can stage the same tree explicitly.
+        archive = subprocess.run(
+            ["git", "archive", "--format=tar", f"{PINNED_COMMIT}:projects/python-proxy"],
+            cwd=ROOT, capture_output=True, timeout=30,
+        )
+        assert archive.returncode == 0, (
+            f"Stage {PINNED_COMMIT}:projects/python-proxy with PCC_PPROXY_SOURCE. "
+            + archive.stderr.decode(errors="replace")
+        )
+        source = work / "python-proxy"
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tree:
+            tree.extractall(source, filter="data")
+    assert _tree_sha256(source) == PINNED_TREE_SHA256, source
+    return source
 
 
 def _free_port() -> int:
@@ -383,7 +411,7 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):
-    assert _tree_sha256(PROJECT) == PINNED_TREE_SHA256
+    source = _frozen_project(tmp_path)
     pcc1 = find_current_pcc1(ROOT)
     assert pcc1 is not None, "receipt-current pcc1 is required"
 
@@ -398,7 +426,7 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
     assert oracle_version.stdout.strip() == "3.15.3"
 
     pcc_env = os.environ.copy()
-    for name in ("LC_ALL", "PYTHONPATH", "PCC_PACKAGE_SITE", "PCC_DATA_HOME"):
+    for name in ("LC_ALL", "PYTHONPATH", "PCC_PACKAGE_SITE", "PCC_DATA_HOME", "PCC_ENVIRONMENT", "PCC_PPROXY_SOURCE"):
         pcc_env.pop(name, None)
     pcc_env.update(
         {
@@ -409,6 +437,7 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
             "PCC_RUNTIME_ARCHIVE": str(pcc_runtime_archive),
             "PCC_RUNTIME_CC": "pcc",
             "PCC_RUNTIME_HIGH": "py",
+            "PCC_PACKAGE_CACHE": str(tmp_path / "package-cache"),
             "PCC_PY_RUN_CACHE_DIR": str(tmp_path / "run-cache"),
             "PCC_BOOTSTRAP_SUBPROCESS_TIMEOUT_SECONDS": "600",
         }
@@ -421,7 +450,7 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
         denied.chmod(0o755)
     pcc_env["PATH"] = str(deny_bin) + os.pathsep + pcc_env.get("PATH", "")
     install = subprocess.run(
-        [str(pcc1), "-m", "pip", "install", "--build=owned", str(PROJECT)],
+        [str(pcc1), "-m", "pip", "install", "--build=owned", str(source)],
         env=pcc_env,
         text=True,
         capture_output=True,
@@ -446,7 +475,8 @@ def test_current_pcc1_replaces_cpython_for_frozen_pproxy_service(
     try:
         oracle_env = os.environ.copy()
         oracle_env.pop("LC_ALL", None)
-        oracle_env["PYTHONPATH"] = str(PROJECT)
+        oracle_env["PYTHONPATH"] = str(source)
+        oracle_env["PYTHONDONTWRITEBYTECODE"] = "1"
         expected = _exercise_service(
             [oracle, "-m", "pproxy"],
             cwd=tmp_path,

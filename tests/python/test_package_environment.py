@@ -494,6 +494,43 @@ def test_explicit_target_does_not_activate_later_commands(tmp_path, monkeypatch)
     assert default_package_site() == before
 
 
+def test_module_entry_sees_the_owned_install_in_the_selected_environment(
+    tmp_path, monkeypatch, capsys
+):
+    source = tmp_path / "source"
+    package = source / "demo_service"
+    package.mkdir(parents=True)
+    (source / "setup.py").write_text("from setuptools import setup\nsetup(name='demo-service')\n")
+    (package / "__init__.py").write_text("VALUE = 42\n")
+    (package / "__main__.py").write_text("from . import VALUE\nprint(VALUE)\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    for key in ("PCC_ENVIRONMENT", "PCC_PACKAGE_SITE", "PYTHONPATH"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "venv"))
+    monkeypatch.setenv("PCC_PACKAGE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(cli_bootstrap, "sys", SimpleNamespace(**dict(vars(sys), path=[])))
+    assert cli_bootstrap.bootstrap_cli_main(
+        ["-m", "pip", "install", "--build=owned", str(source)]
+    ) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"] and report["installs"][0]["build_report"]["host_free_build_claim"]
+    entry = Path(default_package_site()) / "demo_service" / "__main__.py"
+    assert entry.read_bytes() == (package / "__main__.py").read_bytes()
+    assert cli_bootstrap._find_module_entry_source("demo_service") == (str(entry), None)
+
+    # Explicit sources precede the installed site. Switching environments
+    # must not accidentally run the old environment's executable.
+    monkeypatch.setenv("PCC_PACKAGE_SITE", str(source))
+    assert cli_bootstrap._find_module_entry_source("demo_service") == (str(package / "__main__.py"), None)
+    monkeypatch.delenv("PCC_PACKAGE_SITE")
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "other"))
+    assert cli_bootstrap._find_module_entry_source("demo_service") == (
+        None, "module not found: demo_service"
+    )
+
+
 def test_obsolete_divergent_default_sites_are_absent():
     root = Path.cwd()
     sources = [

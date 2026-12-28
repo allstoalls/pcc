@@ -9186,6 +9186,11 @@ def _module_search_roots():
         else:
             item += ch
         i += 1
+    # Module entry lookup precedes the script compiler, which is where
+    # ordinary imports get their package sites. Include the same overlay
+    # that pip selected, even in a fresh launcher with an empty sys.path.
+    for root in package_site_roots():
+        _append_unique_path(roots, root)
     i = 0
     while i < len(sys.path):
         root = sys.path[i]
