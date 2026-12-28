@@ -47,15 +47,20 @@ def hide(call, index):
 
 
 def place(offset):
-    text = ast.unparse(offset)
-    if text == ITEMS:
+    """Check the whole byte offset before hiding it from the review digest."""
+    if isinstance(offset, ast.Name) and offset.id == ITEMS:
         return '0'
-    require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Add) and ast.unparse(offset.left) == ITEMS, 'place ' + text)
-    right = ast.unparse(offset.right)
-    if right == 'C_POINTER_SIZE':
+    error = 'place ' + ast.unparse(offset)
+    require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Add)
+            and isinstance(offset.left, ast.Name) and offset.left.id == ITEMS, error)
+    displacement = offset.right
+    if isinstance(displacement, ast.Name) and displacement.id == 'C_POINTER_SIZE':
         return '1'
-    require(right.endswith(' * C_POINTER_SIZE') and right.split(' ')[0].isdigit(), 'place ' + text)
-    return right.split(' ')[0]
+    require(isinstance(displacement, ast.BinOp) and isinstance(displacement.op, ast.Mult)
+            and isinstance(displacement.right, ast.Name) and displacement.right.id == 'C_POINTER_SIZE', error)
+    index = displacement.left
+    require(isinstance(index, ast.Constant) and type(index.value) is int and index.value >= 0, error)
+    return str(index.value)
 
 
 def fields(node, numbers):

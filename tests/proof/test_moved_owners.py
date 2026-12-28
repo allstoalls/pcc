@@ -32,6 +32,24 @@ def test_the_projection_is_current():
     assert (PROOF / 'moved_owners_source.py').read_text() == extract.translate()
 
 
+def test_explicit_pointer_multiples_keep_the_same_pair_places():
+    first = FIRST.replace('OFFSET,', 'OFFSET + 0 * C_POINTER_SIZE,')
+    second = SECOND.replace('C_POINTER_SIZE', '1 * C_POINTER_SIZE')
+    assert extract.translate(altered('py_tuple.py', FIRST + SECOND, first + second)) == extract.translate()
+
+
+@pytest.mark.parametrize('displacement', [
+    '1 * 0 * C_POINTER_SIZE',  # Overwrites the first owner.
+    '1 + 2 * C_POINTER_SIZE',  # Unaligned and outside the pair.
+    'True * C_POINTER_SIZE',
+    '-1 * C_POINTER_SIZE',
+])
+def test_unmodeled_pair_displacement_requires_review(displacement):
+    second = SECOND.replace('C_POINTER_SIZE', '(' + displacement + ')')
+    with pytest.raises(Unsupported, match='place '):
+        extract.translate(altered('py_tuple.py', SECOND, second))
+
+
 def test_the_theorems_check():
     proof = str(PROOF / 'moved_owners.py')
     Session().check_file(proof)
