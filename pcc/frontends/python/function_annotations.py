@@ -38,23 +38,14 @@ from pcc.frontends.python.py_lex import Token
 from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
-    BinOp,
-    BoolLit,
     Call,
     DictExpr,
     ExprStmt,
-    FloatLit,
     FuncDef,
     If,
     ImportFrom,
-    IntLit,
-    ListExpr,
     Name,
-    NoneLit,
     StrLit,
-    Subscript,
-    TupleExpr,
-    UnaryOp,
 )
 from pcc.frontends.python.type_parameters import rename_reads
 
@@ -283,7 +274,7 @@ def _definition(key, entries, scope, lifter, line):
     for name, annotation in entries:
         keys.append(_text(name, line))
         if lifter.dataclass_imports.future:
-            annotation = _text(unparse_annotation(lifter.lift_expr(annotation)), line)
+            annotation = _text(unparse_annotation(annotation), line)
         values.append(annotation)
     body = [
         # CPython's __annotate__(format): VALUE is 1; formats past
@@ -454,70 +445,11 @@ def _insertion_index(body):
     return index
 
 
-# -------------------------------------------------------------- ast.unparse
-
-
 def unparse_annotation(expr):
-    """``ast.unparse`` of an annotation expression the lifter keeps exactly."""
-    if isinstance(expr, Name):
+    """Format parsed syntax before lowering erases operator and field details."""
+    if type(expr) is pp._Name:
         return expr.ident
-    if isinstance(expr, Attr):
-        return _unparse_primary(expr.obj) + "." + expr.name
-    if isinstance(expr, Subscript):
-        return _unparse_primary(expr.obj) + "[" + _unparse_index(expr.idx) + "]"
-    if isinstance(expr, StrLit):
-        return repr(expr.value)
-    if isinstance(expr, NoneLit):
-        return "None"
-    if isinstance(expr, BoolLit):
-        if expr.value:
-            return "True"
-        return "False"
-    if isinstance(expr, IntLit):
-        return str(expr.value)
-    if isinstance(expr, FloatLit):
-        return repr(expr.value)
-    if isinstance(expr, UnaryOp) and expr.op == "-" and (
-        isinstance(expr.operand, IntLit) or isinstance(expr.operand, FloatLit)
-    ):
-        return "-" + unparse_annotation(expr.operand)
-    if isinstance(expr, TupleExpr):
-        return "(" + _unparse_elements(expr.elems) + ")"
-    if isinstance(expr, ListExpr):
-        return "[" + ", ".join(_unparse_all(expr.elems)) + "]"
-    if isinstance(expr, BinOp) and expr.op == "|":
-        right = unparse_annotation(expr.rhs)
-        if isinstance(expr.rhs, BinOp):
-            right = "(" + right + ")"
-        return unparse_annotation(expr.lhs) + " | " + right
-    raise NotImplementedError(
-        "PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED: the source text of a "
-        + type(expr).__name__ + " annotation under 'from __future__ import annotations'"
-    )
+    from pcc.frontends.python.parser_expression_ast import expression_ast
+    from pcc.stdlib import _pcc_annotation_text
 
-
-def _unparse_primary(expr):
-    text = unparse_annotation(expr)
-    if isinstance(expr, BinOp) or isinstance(expr, UnaryOp):
-        return "(" + text + ")"
-    return text
-
-
-def _unparse_index(expr):
-    if isinstance(expr, TupleExpr) and expr.elems:
-        return _unparse_elements(expr.elems)
-    return unparse_annotation(expr)
-
-
-def _unparse_elements(elems):
-    parts = _unparse_all(elems)
-    if len(parts) == 1:
-        return parts[0] + ","
-    return ", ".join(parts)
-
-
-def _unparse_all(elems):
-    parts = []
-    for elem in elems:
-        parts.append(unparse_annotation(elem))
-    return parts
+    return _pcc_annotation_text.annotation_text(expression_ast(expr))

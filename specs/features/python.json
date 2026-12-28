@@ -495,7 +495,7 @@
       "scope": "Lower the type parameters of generic functions, classes and aliases. Resolve bounds, constraints and defaults on demand. The declaration cases read TypeVar, TypeVarTuple and ParamSpec metadata. The lifter still diagnoses an unreduced declaration that reaches it without this rewrite.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:f14bb1e35873d3f91dfe1899f66a0e1b2f05b0ac9684316b0ad2934d6f4e166f",
+        "source_revision": "sha256:26af2480ea2f1a6795f34c20e2b3f830e479cd91d9e4021310bb9607c196047c",
         "sources": [
           {
             "path": "pcc/frontends/python/class_annotations.py",
@@ -503,7 +503,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
           },
           {
             "path": "pcc/frontends/python/type_parameter_names.py",
@@ -511,7 +511,7 @@
           },
           {
             "path": "pcc/frontends/python/type_parameters.py",
-            "sha256": "c9e46a0f146236f6571c9d8387347aa0f2cbadc4e2fca4a8adbb90985fdbe8c4"
+            "sha256": "88609f23747a2693035dd70f16317c3ff4e0cbb8cc8f8c79cffa6b8c2c912c3d"
           },
           {
             "path": "pcc/stdlib/_typing.py",
@@ -545,7 +545,7 @@
       "scope": "Type statements construct a TypeAliasType with a delayed evaluator and cache a successful value. The class-scope path retains the class namespace. The lifter still diagnoses a raw alias reaching it without the rewrite.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ba047d26aca856b771c0635b6ebf23971da73372c2ad7d94959000f708198538",
+        "source_revision": "sha256:330ac56a1ffffa56c996f1972eb4a6f4ab457acc2d1e48faef7a2d4c6d419192",
         "sources": [
           {
             "path": "pcc/frontends/python/class_annotations.py",
@@ -557,11 +557,11 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
           },
           {
             "path": "pcc/frontends/python/type_parameters.py",
-            "sha256": "c9e46a0f146236f6571c9d8387347aa0f2cbadc4e2fca4a8adbb90985fdbe8c4"
+            "sha256": "88609f23747a2693035dd70f16317c3ff4e0cbb8cc8f8c79cffa6b8c2c912c3d"
           },
           {
             "path": "pcc/runtime/py/py_class_create.py",
@@ -595,7 +595,7 @@
       "scope": "Defer local module and from-import bindings until the first use, including relative imports in packages. The hot benchmark exercises repeated access after resolution. First use and invalid locations have separate tests.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ba19619320a7321f788fce1b48087af24dfb874e23bcb50c2e935f657e249dba",
+        "source_revision": "sha256:957ab122926634f4038dc84da30590a142a047fbbd78da0f36ebd57696d6ffed",
         "sources": [
           {
             "path": "pcc/frontends/python/lazy_import_lowering.py",
@@ -603,7 +603,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
@@ -630,11 +630,11 @@
       "scope": "Build a Template with source-preserving Interpolation values, conversions and format specifications. Compare parsed fields and dynamic evaluation separately from ordinary compiled literals.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:eba35a510133a2827c25db374a4b7de39d77f593b126181e4fa3590d0d5be892",
+        "source_revision": "sha256:0f9ff9e004ee7d2d52bf15f9f0d5313d0ff4d1d1a638cd57e4c620759a9b3b3a",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
@@ -3630,15 +3630,43 @@
       "chapter_ids": [
         "executionmodel.resolution-of-names"
       ],
-      "scope": "The source printer for postponed function annotations rejects expressions outside its implemented subset, including conditional expressions.",
-      "status": "explicitly_unimplemented",
+      "scope": "Render function, class and module annotations from the parser tree with the owned annotation formatter. Preserve expression precedence, keyword arguments, slices, formatted fields, comprehensions and the original spelling of generic parameters. Unknown parser nodes have a separate diagnostic.",
       "tests": [
-        "tests/python/test_function_annotations_runtime.py::test_annotation_text_outside_the_printer_is_reported"
+        "tests/python/test_function_annotations_runtime.py::test_annotation_text_outside_the_printer_is_reported",
+        "tests/python/test_function_annotations_runtime.py::test_postponed_expressions_preserve_syntax_before_lowering",
+        "tests/python/test_function_annotations_runtime.py::test_postponed_annotations_execute_like_cpython"
       ],
       "diagnostics": [
         "PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED"
       ],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d275e3e379aa67b68469ac8e5f9b8968d93dbf4c2e2cd0d8fad55d870c0aadce",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/function_annotations.py",
+            "sha256": "77c80b1abb7098cb7d1f820096c8ec62b9aa91bebf8488068d3d22b36d42a1fb"
+          },
+          {
+            "path": "pcc/frontends/python/parser_expression_ast.py",
+            "sha256": "321dd31e0425ddcdc8028a03e42e17feca00d09c4b445fd22c7b49f273755b17"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
+          },
+          {
+            "path": "pcc/frontends/python/type_parameters.py",
+            "sha256": "88609f23747a2693035dd70f16317c3ff4e0cbb8cc8f8c79cffa6b8c2c912c3d"
+          },
+          {
+            "path": "pcc/stdlib/_pcc_annotation_text.py",
+            "sha256": "3348ef302e81698704c4c821bd0b37ff3fe3be6d2af7e6079976297fa0a306db"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
@@ -3650,7 +3678,7 @@
         "feature_id": "python.typing.annotation-scopes",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+          "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
         }
       },
       {
@@ -3658,7 +3686,7 @@
         "feature_id": "python.typing.lazy-aliases",
         "source": {
           "path": "pcc/frontends/python/py_lift.py",
-          "sha256": "3991cf8f0f6dce79ac64165001b0e51d9b1d1895ad33c8a13b38932f3cad84d6"
+          "sha256": "f9971d6357d452b4305c9628e85bf6fe5024d1913310a9eb7383405f8c6a628d"
         }
       },
       {
@@ -3705,8 +3733,8 @@
         "code": "PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED",
         "feature_id": "python.functions.future-annotation-expressions",
         "source": {
-          "path": "pcc/frontends/python/function_annotations.py",
-          "sha256": "1b16ad7741a9ef81716c31bf85f95b900701fae4adaca7d2a8b5a621c3875821"
+          "path": "pcc/frontends/python/parser_expression_ast.py",
+          "sha256": "321dd31e0425ddcdc8028a03e42e17feca00d09c4b445fd22c7b49f273755b17"
         }
       }
     ],

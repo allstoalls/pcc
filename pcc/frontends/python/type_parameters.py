@@ -526,7 +526,15 @@ def lower_type_parameters(module, collect) -> None:
     """
     if not module.type_parameters:
         return
-    rewrite = _Rewrite(module.type_parameters > 1, collect)
+    # Postponed annotations are source texts. Rewriting their names would
+    # expose the compiler's hidden type-parameter variables.
+    postponed = any(isinstance(stmt, pp._ImportFrom) and stmt.module == "__future__"
+                     and any(name == "annotations" for name, _ in stmt.names)
+                     for stmt in module.body)
+    if postponed:
+        rewrite = _ReadsOutsideAnnotations(module.type_parameters > 1, collect)
+    else:
+        rewrite = _Rewrite(module.type_parameters > 1, collect)
     body = rewrite.block(module.body, {}, {}, None, {})
     start = 1 if _is_docstring(body) else 0
     while (start < len(body) and isinstance(body[start], pp._ImportFrom)

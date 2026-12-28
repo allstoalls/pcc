@@ -480,7 +480,10 @@ class _Lifter:
             annotations = annotation_entries(s)
             entries = []
             for key, annotation in annotations:
-                entries.append((key, self.lift_expr(annotation)))
+                # A postponed annotation is source, not an executable
+                # expression. Keep its syntax until retained decorators are known.
+                value = annotation if self.dataclass_imports.future else self.lift_expr(annotation)
+                entries.append((key, value))
             if entries:
                 own = ()
                 if self.reads_annotations:
@@ -816,7 +819,7 @@ class _Lifter:
             return None
         texts = []
         for statement in statements:
-            texts.append(unparse_annotation(self.lift_expr(statement[0].annotation)))
+            texts.append(unparse_annotation(statement[0].annotation))
         return texts
 
     def _class_annotations(self, s: pp._ClassDef):

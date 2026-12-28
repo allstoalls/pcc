@@ -389,7 +389,86 @@ def test_annotation_reads_execute_like_cpython(tmp_path, pcc_runtime_archive, na
 
 def test_annotation_text_outside_the_printer_is_reported():
     from pcc.frontends.python.function_annotations import unparse_annotation
-    from pcc.frontends.python.py_ast import IfExpr
 
     with pytest.raises(NotImplementedError, match="PCC-PY-FUNCTION-ANNOTATIONS-UNIMPLEMENTED"):
-        unparse_annotation(IfExpr(None, None, None, None, None))
+        unparse_annotation(object())
+
+
+POSTPONED = '''\
+from __future__ import annotations
+
+
+def fail(*args, **kwargs):
+    raise AssertionError("postponed annotations must not execute")
+
+
+module_item: tuple[left if enabled else right, fail()]
+
+
+class Holder:
+    item: table[start:stop:step, :, ..., *dimensions]
+
+
+def annotated(
+    condition: left if enabled else right,
+    call: fail(T, key=flag),
+    index: tuple[A:B:C],
+    power: 2 ** -1,
+    logical: A or B and C,
+    simple: list[tuple[int, ...]],
+    flags: A & B | C,
+    chain: left() < middle() < end(),
+    function: (lambda x, /, y=2, *, a=1: (x, y, a)),
+    formatted: f"{x!r:>5}",
+    template: t"k={ x + 1 }",
+    mapping: {n: n*n for n in data if n},
+    generator: set(x for x in data),
+    elements: (*items, b"x", 0xab, ...),
+    variadic: F[T, *Ts],
+    nested: A if cond else (B if cond else C),
+    groups: T or (U or V),
+    unpacked: fail(*values, named=key, **opts),
+    displays: {"a": item, **extra},
+    shifted: ~(left + 2) >> offset,
+    target: 123 .bit_length(),
+) -> (True if enabled else None):
+    return None
+
+
+def generic[T](item: list[T]) -> T | None:
+    return item[0]
+
+
+def main():
+    print(generic.__annotations__["item"], generic.__annotations__["return"])
+    print(__annotations__["module_item"])
+    print(Holder.__annotations__["item"])
+    for name, value in annotated.__annotations__.items():
+        print(name, value)
+
+
+main()
+'''
+
+
+def test_postponed_expressions_preserve_syntax_before_lowering():
+    # Language Reference 7.2.2 and 8.7, PEP 563. The reference compiler
+    # normalizes spelling before storing the annotation.
+    namespace = {"__name__": "postponed"}
+    exec(compile(POSTPONED.rsplit("main()", 1)[0], "postponed.py", "exec", dont_inherit=True), namespace)
+    module = parse_and_lift(POSTPONED, "postponed.py", "postponed")
+    for name in ("annotated", "generic"):
+        function = namespace[name]
+        entries = _accessor_pairs(module, decorated_accessor_key(name, function.__code__.co_firstlineno))
+        assert [(key.value, value.value) for key, value in entries] == list(function.__annotations__.items())
+
+
+def test_postponed_annotations_execute_like_cpython(tmp_path, python_program_compiler, pcc_runtime_archive):
+    source = tmp_path / "postponed.py"
+    binary = tmp_path / "postponed.out"
+    source.write_text(POSTPONED, encoding="utf-8")
+    result = subprocess.run([sys.executable, "-I", "-S", str(source)], capture_output=True,
+                            timeout=20, check=True)
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    native = subprocess.run([str(binary)], capture_output=True, timeout=20)
+    assert (native.returncode, native.stdout, native.stderr) == (0, result.stdout, result.stderr)
