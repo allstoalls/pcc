@@ -53,6 +53,10 @@ _DEFERRED_CODEGEN_RESULT = "PCC_DEFERRED_FRONTEND_CODEGEN"
 # retaining large module graphs together. Actual guarded admission still
 # uses each manifest's aggregate bytes and measured worker peak.
 _NATIVE_EXPORT_BATCH_BYTES = 64 * 1024
+# With per-task admission and live tree observations, use more of the
+# existing export reservation. At 192 KiB the prior adds 30 MiB above its
+# fixed charge. This remains below the 200,000-byte large source boundary.
+_OBSERVED_EXPORT_BATCH_BYTES = 192 * 1024
 
 
 def _small_native_program(src_paths) -> bool:
@@ -153,9 +157,10 @@ def _run_manifests_in_process(
             os.environ["PCC_PY_FRONTEND_JOBS"] = old_frontend_jobs
 
 
-def _bounded_native_export_chunks(src_paths):
+def _bounded_native_export_chunks(src_paths, observed=False):
     from pcc.frontends.python.pipeline_frontend_workers import SOURCE_WORKER_MODULES_PER_CHUNK
 
+    limit = _OBSERVED_EXPORT_BATCH_BYTES if observed else _NATIVE_EXPORT_BATCH_BYTES
     chunks = []
     chunk = []
     source_bytes = 0
@@ -165,15 +170,15 @@ def _bounded_native_export_chunks(src_paths):
         except OSError:
             # Preserve the real worker's missing-source error and do not
             # combine an input with an unknown memory cost.
-            size = _NATIVE_EXPORT_BATCH_BYTES + 1
+            size = limit + 1
         if chunk and (
             len(chunk) >= SOURCE_WORKER_MODULES_PER_CHUNK
-            or source_bytes + size > _NATIVE_EXPORT_BATCH_BYTES
+            or source_bytes + size > limit
         ):
             chunks.append(chunk)
             chunk = []
             source_bytes = 0
-        if size > _NATIVE_EXPORT_BATCH_BYTES:
+        if size > limit:
             chunks.append([index])
         else:
             chunk.append(index)
@@ -1714,7 +1719,9 @@ def compile_parallel_uncached(
             os.environ.get(_WORKER_TREE_BUDGET_ENV, "")
         ) > 0
         if export_budgeted:
-            export_chunks = _bounded_native_export_chunks(src_paths)
+            export_chunks = _bounded_native_export_chunks(
+                src_paths, observed=_guarded_native_codegen(native_owned_lanes),
+            )
         else:
             export_chunks = [[index] for index in range(len(src_paths))]
         export_oversized, export_safe = (

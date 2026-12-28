@@ -135,6 +135,13 @@ checks the pinned old guide, exact contract moves, section accounting and
 local link paths. Its semantic-review boundary is recorded in
 [`agents-migration-audit.md`](agents-migration-audit.md).
 
+## Compare export batches
+
+Run `python -m scripts.research.compare_export_batches --source-root ROOT --native PCC1 --out DIR`
+under the same performance lock and process-tree guard. The tool uses one frozen native
+compiler, plans three sizes from the same package, and checks every lifted tree and the
+merged export graph against an independently executed control before reporting serial cost.
+
 ## Rank bootstrap costs offline
 
 Run the reader on two completed [bootstrap](../scripts/bootstrap.py) stages.

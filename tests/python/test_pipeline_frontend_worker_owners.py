@@ -616,6 +616,22 @@ def test_native_export_batches_are_bounded_by_total_source_and_count(tmp_path):
     ]
 
 
+def test_observed_exports_share_startup_but_keep_unknown_and_large_sources_alone(tmp_path):
+    limit = parallel._OBSERVED_EXPORT_BATCH_BYTES
+    assert parallel._NATIVE_EXPORT_BATCH_BYTES < limit < worker_policy.SOURCE_WORKER_OVERSIZED_BYTES
+    sizes = [100_000, limit - 100_000, 1, None, 1, limit + 1] + [1] * 9
+    sources = []
+    for index, size in enumerate(sizes):
+        source = tmp_path / f"m{index}.py"
+        if size is not None:
+            source.write_bytes(b"#" * size)
+        sources.append(str(source))
+    assert parallel._bounded_native_export_chunks(sources, observed=True) == [
+        [0, 1], [2], [3], [4], [5], list(range(6, 14)), [14],
+    ]
+    assert parallel._bounded_native_export_chunks(sources)[:3] == [[0], [1], [2]]
+
+
 def test_native_export_batch_retains_merged_graph_and_ast_bytes(tmp_path):
     import sys
 
