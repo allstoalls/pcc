@@ -739,7 +739,7 @@
       "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8573b8fd6072dbe1ebec0241458db9c40babe879857f722b01539b7864399e4b",
+        "source_revision": "sha256:ed0cd85a85f9721396c40ba3c3322ea087f00ef9eba041998421570b872b3d74",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -747,11 +747,11 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
+            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
           },
           {
             "path": "pcc/runtime/py/py_class_members.py",
-            "sha256": "a269e49beb3d9471d481ffeb3e567bea4cde6c4560b16f1417cbad6d731be03b"
+            "sha256": "5e6304c7db3819237b2e471c662c2434cbdcd8a66ce69c213a544bfae4c9189b"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
@@ -1833,7 +1833,7 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
+            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
           },
           {
             "path": "pcc/runtime/py/py_number_members.py",
@@ -1849,7 +1849,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "5fa44b59e8c914411b6e8878ae358c1511f85616c5be51124bc8368a8afd8ff1"
+            "sha256": "f62b07aed36aa1750b2b67228cf71524b93e43ad9b3d208d378f4712ea499295"
           },
           {
             "path": "pcc/runtime/py/py_int_convert.py",
@@ -1896,7 +1896,7 @@
             "sha256": "5e20c5cec9e3cff01eb269f74909046549b47364293cc37a776156f0ec6e2c9e"
           }
         ],
-        "source_revision": "sha256:b43ca09f19c7bb02a16d944dda43fdc1605e0c2f1e9cc9338c22d211735c6192"
+        "source_revision": "sha256:8d75f9aba398306b6d8832109d066425e1c62917edd6d7450f7a36e5da14566a"
       },
       "acceptance": [],
       "tests": [
@@ -1923,7 +1923,7 @@
         "sources": [
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
+            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
           },
           {
             "path": "pcc/runtime/py/py_bytes_members.py",
@@ -1931,7 +1931,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_stubs.py",
-            "sha256": "5fa44b59e8c914411b6e8878ae358c1511f85616c5be51124bc8368a8afd8ff1"
+            "sha256": "f62b07aed36aa1750b2b67228cf71524b93e43ad9b3d208d378f4712ea499295"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
@@ -1958,7 +1958,7 @@
             "sha256": "908fa1c71e2c126aa0811ac333aa37efb1ddc662d532f9adc6654fca79be604e"
           }
         ],
-        "source_revision": "sha256:b33ea83f77bf046d5d20d67a994f474810aba06078e51934ef73bff2a780fc36"
+        "source_revision": "sha256:d1f005c61d116261a80b7690f56a12591b36edb7a9a76e3de923713be5e7fe75"
       },
       "acceptance": [],
       "tests": [
@@ -2186,7 +2186,7 @@
       "scope": "A plain compiled function or method can receive its exact positional arguments from a registered vector frame with up to eight arguments including any receiver. Synchronous managed pointer parameters can borrow from that frame. Calls needing signature binding still use the binder. A raised exception ends the call without retry. The compiler selects borrowed slots for eligible locals, owning slots for temporaries and the tuple binder for unpacking and wider calls.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b003c82dc71998f43dc401898890074747f2ea3ff89795d2ff50303af7da4419",
+        "source_revision": "sha256:47875f98613e55052ea9e4d83f185c83988f03924f4ba362aad3896451b9c07a",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/call_object_lowering.py",
@@ -2202,7 +2202,7 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "984a067141d3f6291c3792282f1a516e2e5b05e4c292c92b79fc3b093e8ac83a"
+            "sha256": "eeb3d5bad6581614f3b48f57bfeda919364f27985531dc36985ad7f4eb705a84"
           },
           {
             "path": "pcc/runtime/py/py_func.py",
@@ -2214,7 +2214,7 @@
           },
           {
             "path": "pcc/runtime/py/py_class_special.py",
-            "sha256": "9063c0f031349f67839b75b2fe7fcc13d54bf8cc6706d411754e0d3c7db71077"
+            "sha256": "b5529635b3cef2072cbcb92998d3e13f3ef011432c8afa3479674a9051790cb1"
           }
         ]
       },
@@ -2728,7 +2728,7 @@
       "scope": "Keep direct calls for fully bound literal argument packs. Pass dynamic *args and **kwargs through the runtime binder for super calls on a declared parent. Check defaults, keyword-only arguments, scalar results, side effects, repeated arguments and unexpected keywords.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:85234c7eee04ae6000b6ad6a482614e451159111b279d7a5bccba678a845677e",
+        "source_revision": "sha256:f75e1b364db5b617ae1ed01155b297dff5010de3743517bc6e7557719b0ee7b4",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
@@ -2736,7 +2736,7 @@
           },
           {
             "path": "pcc/runtime/py/py_class_members.py",
-            "sha256": "a269e49beb3d9471d481ffeb3e567bea4cde6c4560b16f1417cbad6d731be03b"
+            "sha256": "5e6304c7db3819237b2e471c662c2434cbdcd8a66ce69c213a544bfae4c9189b"
           }
         ]
       },
