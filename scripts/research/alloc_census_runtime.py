@@ -36,9 +36,20 @@ def allocator_overlay(raw,recorded_sha):
     fn=text[a:z]
     returns=re.findall(r'^  ret ptr (null|%[\w.]+)\n',fn,re.M)
     direct=re.findall(r'^  (%[\w.]+) = call ptr \(i64, i64\) @pcc_allocator_allocate_raw\(i64 %size, i64 16\)\n',fn,re.M)
-    need(len(returns)==4 and returns.count('null')==2 and len(direct)==1 and returns.count(direct[0])==1,'allocator return topology')
+    need(len(direct)==1 and returns.count(direct[0])==1,'allocator direct return origin')
     small=[v for v in returns if v!='null' and v!=direct[0]]
-    need(len(small)==1 and len(re.findall(r'^  '+re.escape(small[0])+r' = phi ptr ',fn,re.M))==1,'allocator small pointer origin')
+    need(len(small)==1,'allocator small pointer origin')
+    if len(returns)==4 and returns.count('null')==2:
+        need(len(re.findall(r'^  '+re.escape(small[0])+r' = phi ptr ',fn,re.M))==1,'allocator small pointer origin')
+    elif len(returns)==3 and returns.count('null')==1:
+        # Cold outlining moves the former small result phi and failure into
+        # a private two-argument helper. Count the caller return once, not
+        # the helper's internal returns (which may also yield NULL).
+        slow=re.findall(r'^  '+re.escape(small[0])+r' = call ptr \(i64, i64\) @pcc_allocator_alloc_object\.slow\.0\(i64 %size, i64 (%[\w.]+)\)\n',fn,re.M)
+        need(len(slow)==1 and len(re.findall(r'^  '+re.escape(slow[0])+r' = phi i64 ',fn,re.M))==1,'allocator outlined small pointer origin')
+        need(len(re.findall(r'^define internal ptr @pcc_allocator_alloc_object\.slow\.0\(i64 %size, i64 %[\w.]+\) noinline "no-builtins" \{',text,re.M))==1,'allocator outlined helper identity')
+    else:
+        raise ValueError('allocator return topology')
     added=[]
     def instrument(m):
         call='  call void (i64, ptr) '+symbol+'(i64 %size, ptr '+m[1]+')\n'
@@ -61,7 +72,11 @@ def build(original_root,overlay,archive,out,helper,exporter):
     from pcc.backend.self_backend_verify import verify_parsed_module
     from pcc.frontends.python.owned_runtime_build import _build_runtime_module,runtime_ir_passes,runtime_image_local_globals,cross_module_inline_target
     original_root,overlay,archive,out,helper,exporter=map(Path,(original_root,overlay,archive,out,helper,exporter));out.mkdir(exist_ok=False)
-    manifest=json.loads(Path(str(archive)+'.provenance.json').read_text());need(manifest['target_triple']==TARGET and not cross_module_inline_target(TARGET),'x64 diagnostic only');records=manifest['members'];payloads=read_archive_payloads(archive.read_bytes());need(len(records)==len(payloads),'runtime member identity')
+    manifest=json.loads(Path(str(archive)+'.provenance.json').read_text());need(manifest['target_triple']==TARGET,'x64 diagnostic only')
+    # Selective object replacement cannot account for uninstrumented copies
+    # of allocation bodies in other, cross-module-inlined archive members.
+    need(not cross_module_inline_target(TARGET),'diagnostic sibling does not yet support cross-module inlined runtime archives')
+    records=manifest['members'];payloads=read_archive_payloads(archive.read_bytes());need(len(records)==len(payloads),'runtime member identity')
     context=Path(str(archive)+'.objects');image_local=set();original_ir={};members={}
     for (name,payload),record in zip(payloads,records,strict=True):
         need(name==record['member'] and sha(payload)==record['object_sha256'] and record['runtime_build_config']=={'threads':True,'refcount':'atomic'},'runtime member identity '+name)

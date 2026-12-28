@@ -19,10 +19,15 @@ def fnrange(s,name):
 def edit_fn(s,name,edit):
     a,b=fnrange(s,name);return s[:a]+edit(s[a:b])+s[b:]
 def ordinary(s):
-    s=exact(s,'        return null()\n    pcc_thread_safepoint()','        pcc_perf_alloc_reject(0)\n        return null()\n    pcc_thread_safepoint()')
-    s=exact(s,'    pcc_gc_note_alloc(size)','    receipt: i64 = i64(pcc_perf_alloc_begin(type_tag, size))\n    pcc_gc_note_alloc(size)')
-    s=exact(s,'    if ptr_is_null(obj):\n        return obj','    if ptr_is_null(obj):\n        pcc_perf_alloc_end(receipt, size, 0)\n        return obj')
-    s=exact(s,'        if published < 0:\n            return null()','        if published < 0:\n            pcc_perf_alloc_end(receipt, size, 0)\n            return null()')
+    gate='    if size < 16 or type_tag == PY_TYPE_DESCRIBED_LAYOUT:\n        return null()'
+    s=exact(s,gate,gate.replace('        return null()','        pcc_perf_alloc_reject(0)\n        return null()')+'\n    receipt: i64 = i64(pcc_perf_alloc_begin(type_tag, size))')
+    # A failed speculative lone-cell lookup is NOT an allocation failure.
+    # It falls through to the same receipt at the normal allocator. A
+    # successful fast return must count both managed and physical route.
+    fast='        fresh = pcc_allocator_alloc_live_alone(size, type_tag, flags)\n        if ptr_is_null(fresh) == 0:\n            return fresh'
+    s=exact(s,fast,fast.replace('            return fresh','            pcc_perf_alloc_route_note_pointer(size, fresh)\n            pcc_perf_alloc_end(receipt, size, 1)\n            if type_tag == PY_TYPE_STR:\n                pcc_perf_string_note(0, i64(load_i64(frame_address(), 8)), size)\n            return fresh'))
+    s=exact(s,'    if ptr_is_null(obj) != 0:\n        return obj','    if ptr_is_null(obj) != 0:\n        pcc_perf_alloc_end(receipt, size, 0)\n        return obj')
+    s=exact(s,'    if published < 0:\n        return null()','    if published < 0:\n        pcc_perf_alloc_end(receipt, size, 0)\n        return null()')
     s=exact(s,'        if pcc_gc_pointer_register(obj) < 0:\n            return null()','        if pcc_gc_pointer_register(obj) < 0:\n            pcc_perf_alloc_end(receipt, size, 0)\n            return null()')
     # Match the final physical return, never a nested return substring.
     lines=s.splitlines(keepends=True)
@@ -42,7 +47,7 @@ def described(s):
 def edit_obj(s):
     s=exact(s,'from pcc.unsafe import (\n    cstr,','from pcc.unsafe import (\n    frame_address,\n    cstr,')
     anchor='py_dealloc_int = extern("py_dealloc_int", (c_ptr,), c_void)'
-    s=exact(s,anchor,'pcc_perf_alloc_begin = extern("pcc_perf_alloc_begin", (c_int32, c_int64), c_int64)\npcc_perf_alloc_end = extern("pcc_perf_alloc_end", (c_int64, c_int64, c_int32), c_void)\npcc_perf_alloc_reject = extern("pcc_perf_alloc_reject", (c_int32,), c_void)\npcc_perf_string_note = extern("pcc_perf_string_note", (c_int32, c_int64, c_int64), c_void)\n\n'+anchor)
+    s=exact(s,anchor,'pcc_perf_alloc_begin = extern("pcc_perf_alloc_begin", (c_int32, c_int64), c_int64)\npcc_perf_alloc_end = extern("pcc_perf_alloc_end", (c_int64, c_int64, c_int32), c_void)\npcc_perf_alloc_reject = extern("pcc_perf_alloc_reject", (c_int32,), c_void)\npcc_perf_string_note = extern("pcc_perf_string_note", (c_int32, c_int64, c_int64), c_void)\npcc_perf_alloc_route_note_pointer = extern("pcc_perf_alloc_route_note_pointer", (c_int64, c_ptr), c_void)\n\n'+anchor)
     return edit_fn(edit_fn(s,'pcc_gc_alloc',ordinary),'pcc_gc_described_alloc_into_root',described)
 def edit_class(s):
     anchor='def _class_construct_finish(roots, borrowed, success: int):'
@@ -54,9 +59,14 @@ def edit_tuple(s):
     s=exact(s,'from pcc.unsafe import (\n    cstr,','from pcc.unsafe import (\n    frame_address,\n    cstr,')
     marker='@c_abi_export("py_tuple_new")'
     s=exact(s,marker,'pcc_perf_tuple_note = extern("pcc_perf_tuple_note", (c_int64, c_int64, c_int32), c_void)\npcc_perf_tuple_owned_root_note = extern("pcc_perf_tuple_owned_root_note", (c_int64, c_int64, c_int32), c_void)\n\n\n'+marker)
-    a='    bytes_total: int = PYTUPLEOBJECT_SIZE + n * 8';s=exact(s,a,'    caller_pc: i64 = i64(load_i64(frame_address(), 8))\n'+a)
-    a='    if ptr_is_null(t):\n        if py_err_occurred() == 0:\n            py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))';s=exact(s,a,'    if ptr_is_null(t):\n        pcc_perf_tuple_note(caller_pc, n, 0)\n        if py_err_occurred() == 0:\n            py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))')
-    a='        memset(items_ptr, 0, n * 8)\n    return t';s=exact(s,a,'        memset(items_ptr, 0, n * 8)\n    pcc_perf_tuple_note(caller_pc, n, 1)\n    return t')
+    def new_tuple(f):
+        a='    bytes_total: int = PYTUPLEOBJECT_SIZE + n * 8';f=exact(f,a,'    caller_pc: i64 = i64(load_i64(frame_address(), 8))\n'+a)
+        a='    if ptr_is_null(t):\n        if py_err_occurred() == 0:\n            py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))';f=exact(f,a,'    if ptr_is_null(t):\n        pcc_perf_tuple_note(caller_pc, n, 0)\n        if py_err_occurred() == 0:\n            py_raise_owned(py_exc_new(19, cstr("tuple: out of memory")))')
+        # The allocator already clears tuple items. Observe the actual final
+        # initialized length and retain the exact success-return anchor.
+        a='    store_i64(t, PYTUPLEOBJECT_LEN_OFFSET, n)             # len = n\n    return t'
+        return exact(f,a,a.replace('    return t','    pcc_perf_tuple_note(caller_pc, n, 1)\n    return t'))
+    s=edit_fn(s,'py_tuple_new',new_tuple)
     def owned_root(f):
         anchor='    store_ptr(output, 0, py_tuple_new(count))'
         f=exact(f,anchor,'    parent_pc: i64 = i64(load_i64(frame_address(), 8))\n'+anchor)

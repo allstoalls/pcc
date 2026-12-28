@@ -186,6 +186,39 @@ def test_empty_tuple_singleton_is_not_counted_as_an_allocation():
                for node in ast.walk(fn)) == 2
 
 
+def test_tuple_overlay_counts_actual_success_and_failure_only():
+    import ast
+    raw = (ROOT / 'pcc/runtime/py/py_tuple.py').read_text()
+    tree = ast.parse(sources.edit_tuple(raw))
+    fn, = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'py_tuple_new']
+    fn.decorator_list = []
+    notes, allocations, stores, errors = [], [], [], []
+    def allocate(size, tag, flags):
+        allocations.append((size, tag, flags))
+        return 1234 if size == 40 else 0
+    env = dict(i64=int, _TUPLE_MOST_ITEMS=3, PYTUPLEOBJECT_SIZE=24,
+               PY_TYPE_TUPLE=6, PYTUPLEOBJECT_LEN_OFFSET=16,
+               global_addr=lambda _: 9876, null=lambda: 0, ptr_is_null=lambda value: value == 0,
+               frame_address=lambda: 100, load_i64=lambda p,o: 777,
+               pcc_gc_alloc=allocate, py_err_occurred=lambda: 0,
+               py_raise_owned=errors.append, py_exc_new=lambda code, msg: (code,msg), cstr=str,
+               store_i64=lambda *args: stores.append(args), _debug_bad_container=lambda *_: None,
+               pcc_perf_tuple_note=lambda *args: notes.append(args))
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), '<instrumented tuple>', 'exec'), env)
+    new = env['py_tuple_new']
+    assert new(0) == new(-1) == 9876
+    assert new(4) == 0
+    assert notes == allocations == stores == []
+    assert new(2) == 1234
+    assert notes == [(777,2,1)] and stores == [(1234,16,2)]
+    assert new(1) == 0
+    assert notes == [(777,2,1),(777,1,0)] and len(errors) == 1
+    assert allocations == [(40,6,0),(32,6,0)]
+    # Refuse a moved success boundary, even though the code still parses.
+    with pytest.raises(ValueError,match='anchor'):
+        sources.edit_tuple(raw.replace('    return t\n','    return null()\n',1))
+
+
 def test_allocator_route_overlay_only_owns_allocator_returns():
     raw=(ROOT/'pcc/runtime/py/freestanding_allocator.py').read_bytes()
     assert sources.overlay_source('pcc/runtime/py/freestanding_allocator.py',raw)==raw
@@ -215,6 +248,76 @@ small:
     for wrong in (ir.replace(b'  ret ptr %small\n',b''),ir.replace(b'phi ptr',b'load ptr'),ir.replace(b'@pcc_allocator_allocate_raw(i64 %size, i64 16)',b'@pcc_allocator_allocate_raw(i64 %size, i64 8)'),ir+b'@pcc_perf_alloc_route_note_pointer'):
         with pytest.raises(ValueError):
             runtime.allocator_overlay(wrong,hashlib.sha256(wrong).hexdigest())
+
+def test_outlined_allocator_route_counts_only_wrapper_returns():
+    ir=b'''define external ptr @pcc_allocator_alloc_object(i64 %size) "no-builtins" {
+entry:
+  ret ptr null
+direct:
+  %raw = call ptr (i64, i64) @pcc_allocator_allocate_raw(i64 %size, i64 16)
+  ret ptr %raw
+small:
+  %cls = phi i64 [48, %entry]
+  %result = call ptr (i64, i64) @pcc_allocator_alloc_object.slow.0(i64 %size, i64 %cls)
+  ret ptr %result
+}
+define internal ptr @pcc_allocator_alloc_object.slow.0(i64 %size, i64 %cls) noinline "no-builtins" {
+entry:
+  ret ptr null
+}
+'''
+    edited=runtime.allocator_overlay(ir,hashlib.sha256(ir).hexdigest())
+    assert edited.count(b'call void (i64, ptr) @pcc_perf_alloc_route_note_pointer')==3
+    assert b'ptr %result)\n  ret ptr %result' in edited
+    assert edited.split(b'define internal ptr',1)[1]==ir.split(b'define internal ptr',1)[1]
+    for changed in (ir.replace(b'call ptr (i64, i64) @pcc_allocator_alloc_object.slow.0',b'call ptr (i64, i64) @other'),
+                    ir.replace(b'phi i64',b'phi i32'),ir.replace(b'define internal ptr',b'define external ptr')):
+        with pytest.raises(ValueError):
+            runtime.allocator_overlay(changed,hashlib.sha256(changed).hexdigest())
+
+
+def test_ordinary_overlay_counts_fast_hit_but_not_fast_miss_as_failure():
+    import ast
+    raw=(ROOT/'pcc/runtime/py/py_obj.py').read_text()
+    tree=ast.parse(sources.edit_obj(raw))
+    fn,=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='pcc_gc_alloc']
+    fn.decorator_list=[]
+    events=[]
+    fresh=[1234]
+    obj=[5678]
+    env=dict(i64=int,PY_TYPE_DESCRIBED_LAYOUT=202,PY_TYPE_STR=5,
+        PYOBJECTHEADER_REFCOUNT_OFFSET=0,PYOBJECTHEADER_TYPE_TAG_OFFSET=8,PYOBJECTHEADER_FLAGS_OFFSET=12,
+        null=lambda:0,ptr_is_null=lambda p:p==0,
+        global_addr=lambda name:name,global_load_ptr=lambda _:0,
+        load_i32=lambda name,o: int(name=='pcc_gc_backend_frozen'),
+        atomic_load_i32=lambda *args:1,
+        pcc_gc_counts_alone=lambda:1,pcc_allocator_alloc_live_alone=lambda *args:fresh[0],
+        pcc_thread_safepoint=lambda:None,pcc_gc_note_alloc=lambda s:None,
+        pcc_allocator_alloc_object=lambda size:obj[0],
+        pcc_allocator_object_publish_fresh=lambda obj:1,
+        memset=lambda *args:None,store_i64=lambda *args:None,store_i32=lambda *args:None,
+        pcc_perf_alloc_reject=lambda k:events.append(('reject',k)),
+        pcc_perf_alloc_begin=lambda tag,size:events.append(('begin',tag,size)) or 17,
+        pcc_perf_alloc_end=lambda rec,size,ok:events.append(('end',rec,size,ok)),
+        pcc_perf_alloc_route_note_pointer=lambda size,ptr:events.append(('fast_route',size,ptr)),
+        frame_address=lambda:100,load_i64=lambda p,o:777,
+        pcc_perf_string_note=lambda *args:events.append(('string',*args)))
+    exec(compile(ast.Module(body=[fn],type_ignores=[]),'<instrumented allocation>','exec'),env)
+    alloc=env['pcc_gc_alloc']
+    assert alloc(8,5,0)==0
+    assert events==[('reject',0)]
+    events.clear()
+    assert alloc(40,5,0)==1234
+    assert events==[('begin',5,40),('fast_route',40,1234),('end',17,40,1),('string',0,777,40)]
+    fresh[0]=0
+    events.clear()
+    assert alloc(40,6,0)==5678
+    assert events==[('begin',6,40),('end',17,40,1)]
+    obj[0]=0
+    events.clear()
+    assert alloc(40,6,0)==0
+    assert events==[('begin',6,40),('end',17,40,0)]
+
 
 def _route_plane(*,bad=None):
     import struct
