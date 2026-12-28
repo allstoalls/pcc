@@ -49,13 +49,14 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # py_runtime_log.py: _init_once
         Cons(AcqRel(),  # py_runtime_log.py: _thread_transition_event
         Cons(AcqRel(),  # py_runtime_log.py: _write_lock_acquire
+        Cons(AcqRel(),  # py_runtime_log.py: pcc_runtime_log_close
         Cons(Acquire(),  # py_str_accessors.py: _intern_lock
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _publish_ready_node
         Cons(Acquire(),  # py_virtual_thread_runtime.py: _raw_queue_lock
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _start_fresh_on_carrier
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_cancel
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_carrier_pool_stop
-        Nil())))))))))))))))))))))))))))))))))))))))))))
+        Nil()))))))))))))))))))))))))))))))))))))))))))))
     )
 
 
