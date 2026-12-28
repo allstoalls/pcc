@@ -95,6 +95,11 @@ def _rewrite_vaarg_call_line(line: str):
         result_type = call_prefix[:result_type_end]
     argument = line[open_paren + 1 : close_paren].strip()
     value_start = argument.find("%")
+    # A va_list cursor may be a module global, not an SSA local. Choose
+    # the first sigil so quoted global names may themselves contain %.
+    global_start = argument.find("@")
+    if global_start >= 0 and (value_start < 0 or global_start < value_start):
+        value_start = global_start
     if not result_type or value_start <= 0:
         return line, None, False
     arg_type = argument[:value_start].strip()

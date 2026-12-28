@@ -142,6 +142,31 @@ def test_stdarg_copy_to_parameter_preserves_register_and_stack_cursors():
     assert result.returncode == 0, result.stderr
 
 
+def test_stdarg_global_cursor_preserves_copy_register_and_overflow_arguments():
+    source = r"""
+        #include <stdarg.h>
+        static va_list global_cursor;
+        static int check(int tag, ...) {
+            va_list copy;
+            va_start(global_cursor, tag);
+            va_copy(copy, global_cursor);
+            int ok = 1;
+            for (int i = 1; i <= 7; ++i) {
+                if (va_arg(global_cursor, int) != i) ok = 0;
+                if (va_arg(copy, int) != i) ok = 0;
+            }
+            if (va_arg(global_cursor, double) != 2.5) ok = 0;
+            if (va_arg(copy, double) != 2.5) ok = 0;
+            va_end(global_cursor);
+            va_end(copy);
+            return ok;
+        }
+        int main(void) { return check(0, 1, 2, 3, 4, 5, 6, 7, 2.5) ? 0 : 1; }
+    """
+    result = compile_and_run_owned_c(source)
+    assert result.returncode == 0, result.stderr
+
+
 def test_stdarg_address_expression_is_evaluated_once():
     source = r"""
         #include <stdarg.h>

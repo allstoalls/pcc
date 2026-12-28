@@ -68,3 +68,25 @@ def test_varargs_rewrite_does_not_delete_similar_non_numeric_symbol():
 
     ir = "declare i64 @__pcc_va_arg_helper(ptr %x)\n"
     assert postprocess_varargs_ir(ir) == ir
+
+
+def test_varargs_rewrite_handles_module_global_and_quoted_global_cursor():
+    from pcc.frontends.c.codegen.c_varargs import postprocess_varargs_ir
+
+    ir = """@global = global i8 0
+@"global% cursor" = global i8 0
+declare i32 @__pcc_va_arg_2(ptr %ap)
+declare i64 @__pcc_va_arg_6(ptr %ap)
+define i64 @f() {
+entry:
+  %a = call i32 (ptr) @__pcc_va_arg_2(ptr @global)
+  %b = call i64 (ptr) @__pcc_va_arg_6(ptr @"global% cursor")
+  ret i64 %b
+}
+"""
+    rewrites = []
+    out = postprocess_varargs_ir(ir, report=rewrites)
+    assert "__pcc_va_arg_" not in out
+    assert "%a = va_arg ptr @global, i32" in out
+    assert '%b = va_arg ptr @"global% cursor", i64' in out
+    assert [r.arg_value for r in rewrites] == ["@global", '@"global% cursor"']
