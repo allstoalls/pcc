@@ -76,7 +76,7 @@ def check_method_frames(text):
                     assert root not in dirty, (name, block, 'owner left before disposal', root)
                     stack.pop()
                     if 'class.method.' in root: leaves += 1
-                if line.startswith('br '):
+                if line.startswith(('br ', 'switch ')):
                     successors = re.findall(r'label %([\w.$]+)', line)
                 if line.startswith('ret '):
                     assert not stack, (name, block, 'return with registered roots', stack)

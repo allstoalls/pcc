@@ -89,7 +89,7 @@ class Example(metaclass=Meta):
                 copy = re.search(r'@pcc_gc_root_copy\(ptr (%[-\w.]+), ptr [^\n]*\)', line)
                 if copy and physical(copy.group(1)) in required:
                     live.add(physical(copy.group(1)))
-                if line.startswith('br '):
+                if line.startswith(('br ', 'switch ')):
                     successors.extend(re.findall(r'label %([-\w.$]+)', line))
             queue.extend((label, frozenset(live), frozenset(registered)) for label in successors)
         assert calls

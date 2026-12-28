@@ -149,7 +149,7 @@ def _require_retired_after_failure(body, source, target, slot, selections, resol
     """
     blocks = {match.group(1): match.group(2) for match in re.finditer(
         r"(?ms)^([^\s:]+):\n(.*?)(?=^\S+:\n|^})", body)}
-    by_value = {row["active_slot"]: row["flag"] for row in selections}
+    by_word = {row["word"]: row["flag"] for row in selections}
     waiting, seen, returns = [(source, target, (), False)], set(), 0
     while waiting:
         state = waiting.pop()
@@ -166,16 +166,17 @@ def _require_retired_after_failure(body, source, target, slot, selections, resol
         values.update(arriving)
         for cleared in re.findall(
                 r"call void[^\n]*@(?:pcc_gc_store_root\(ptr (?:%[^ ,]+), ptr null\)"
+                r"|pcc_gc_clear_owned_root\(ptr [^\n]*\)"
                 r"|py_cleanup_\w+_preserving_exception\([^\n]*\))", blocks[name]):
-            for value in re.findall(r"ptr (%[^ ,)]+)", cleared):
-                if resolve(value) == slot:
-                    retired = True
-                elif value in by_value:
-                    flag = by_value[value]
-                    owned = flag if flag in ("0", "1") else values.get(flag)
-                    require(owned == "1" or (owned == "0" and retired),
-                            "Generator constructor failure loses its owned output")
-                    retired = True
+            if slot not in map(resolve, re.findall(r"ptr (%[^ ,)]+)", cleared)):
+                continue
+            condition = re.search(r"@pcc_gc_clear_owned_root\(ptr [^,]+, i64 ([^,\s)]+)\)", cleared)
+            if condition is not None:
+                flag = by_word[condition.group(1)]
+                owned = flag if flag in ("0", "1") else values.get(flag)
+                require(owned == "1" or (owned == "0" and retired),
+                        "Generator constructor failure loses its owned output")
+            retired = True
         lines = blocks[name].rstrip().rsplit("\n", 1)
         if re.match(r"\s*ret\b", lines[-1]):
             require(retired, "Generator constructor failure loses its owned output")
@@ -215,54 +216,32 @@ def audit_caller_ir(text, path, require_persistent):
             return value
 
         # ownership_lowering._ensure_owned_local_flag records slot/flag object
-        # identities. Its _patch_fn_err_exit_gc_root_leave emits the matching
-        # conditional retirement at lines 1269-1282. Recover that actual dataflow
+        # identities. Its _patch_fn_err_exit_gc_root_leave gives each slot and
+        # its flag to pcc_gc_clear_owned_root. Recover that actual dataflow
         # rather than concatenating independently uniquified LLVM value names.
         flag_allocas = set(re.findall(r"(?m)^\s*(%\S+) = alloca i1\b", body))
         flag_loads = {
             result: resolve(flag)
             for result, flag in re.findall(r"(?m)^\s*(%\S+) = load i1, ptr (%[^,\s]+)", body)
         }
+        widened = dict(re.findall(r"(?m)^\s*(%\S+) = zext i1 (\S+) to i64\b", body))
         owned_slot_flags = {}
         promoted_retirements = []
-        for select in re.finditer(
-            r"(?m)^\s*(%\S+) = select i1 (1|%[^,\s]+), ptr (%[^,\s]+), ptr (%[^,\s]+)\n", body
+        for retirement in re.finditer(
+            r"(?m)^\s*call void[^\n]*@pcc_gc_clear_owned_root\(ptr (%[^,\s]+), i64 ([^,\s)]+)\)", body
         ):
-            active, condition, slot, empty = select.groups()
+            slot, word = resolve(retirement.group(1)), retirement.group(2)
+            condition = widened.get(word, word)
             flag = flag_loads.get(condition)
-            if flag not in flag_allocas:
-                cleared = re.match(
-                    r"\s*call void[^\n]*@pcc_gc_store_root\(ptr " + re.escape(active) + r", ptr null\)",
-                    body[select.end():])
-                if cleared is not None and re.search(
-                    r"store ptr null, ptr " + re.escape(resolve(empty)) + r"(?:,|\n)", body
-                ):
-                    promoted_retirements.append({
-                        "flag": condition, "active_slot": active, "output_slot": resolve(slot),
-                        "empty_slot": resolve(empty), "selection": select.group(0).strip(),
-                        "retirement": cleared.group(0).strip(),
-                        "source_contract": "ownership_lowering.py:_patch_fn_err_exit_gc_root_leave",
-                    })
-                continue
-            after_select = body[select.end():]
-            retirement = re.match(
-                r"\s*store i1 0, ptr " + re.escape(flag) + r"(?:, [^\n]+)?\n"
-                r"\s*call void[^\n]*@pcc_gc_store_root\(ptr " + re.escape(active) + r", ptr null\)",
-                after_select,
-            )
-            if retirement is None:
-                continue
-            slot = resolve(slot)
-            empty = resolve(empty)
-            if not re.search(r"store ptr null, ptr " + re.escape(empty) + r"(?:,|\n)", body):
-                continue
-            owned_slot_flags.setdefault(slot, []).append({
-                "flag": flag, "flag_load": condition, "active_slot": active,
-                "output_slot": slot, "empty_slot": empty,
-                "selection": select.group(0).strip(),
+            row = {
+                "flag": flag if flag in flag_allocas else condition, "output_slot": slot,
                 "retirement": retirement.group(0).strip(),
                 "source_contract": "ownership_lowering.py:_patch_fn_err_exit_gc_root_leave",
-            })
+            }
+            if flag in flag_allocas:
+                owned_slot_flags.setdefault(slot, []).append(row)
+            else:
+                promoted_retirements.append({**row, "word": word})
 
         calls = list(re.finditer(
             r"(?m)^\s*(%\S+) = call i64[^\n]*@(py_func_new_signature_slots|py_func_new_static_def)\(([^\n]+)\)\n", body))

@@ -86,7 +86,7 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
     elif call.keywords:
         binder = 'py_obj_call_keywords_borrowed_roots'
     else:
-        binder = 'py_obj_call_vector_borrowed_roots'
+        binder = 'py_obj_call_value_roots'
     calls = list(re.finditer(r'\bcall [^\n]*@py_obj_call_(?:slots|\w+_roots)\(([^\n)]*)\)', body))
     assert len(calls) == 1 and '@' + binder + '(' in calls[0][0]
     assert not re.search(r'\bcall [^\n]*@py_obj_call\(', body)
