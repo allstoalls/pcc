@@ -149,6 +149,7 @@ def _seed_package_site_for_python_entry(src_path: str) -> None:
 
 
 from pcc.driver.cli_shared_paths import (
+    ScriptRunCache,
     _is_object_link_input,
     _iter_py_sources_under,
     run_cache_identity,
@@ -1101,44 +1102,24 @@ def _execute_python_path(
         link_args=link_args,
         target_triple=target_triple,
     )
-    if cache_path and os.path.isfile(cache_path):
-        try:
-            return _become_program(_python_program_command(cache_path, "script", src_path, prog_args))
-        except OSError as exc:
-            _write_text(f"Error running cached exe: {exc}", err=True)
-            return 1
-
-    if cache_path:
-        cache_dir = os.path.dirname(cache_path)
-        try:
-            os.makedirs(cache_dir, exist_ok=True)
-        except OSError:
-            cache_path = None
-
-    if cache_path:
-        exe_path = cache_path + ".tmp." + str(os.getpid())
-        try:
-            _observed_compile(
-                src_path,
-                exe_path,
-                verbose,
-                False,
-                python_library,
-                ir_scaffold,
-                gpu_backend,
-            )
-        except PyPipelineError as exc:
-            _write_text("Error: " + str(exc), err=True)
-            return 1
-        try:
-            os.replace(exe_path, cache_path)
-        except OSError:
-            cache_path = exe_path
-        try:
-            return _become_program(_python_program_command(cache_path, "script", src_path, prog_args))
-        except OSError as exc:
-            _write_text(f"Error running exe: {exc}", err=True)
-            return 1
+    with ScriptRunCache(cache_path) as cache:
+        if cache.path:
+            if not cache.hit:
+                try:
+                    _observed_compile(
+                        src_path, cache.pending, verbose, False, python_library, ir_scaffold, gpu_backend,
+                    )
+                except PyPipelineError as exc:
+                    _write_text("Error: " + str(exc), err=True)
+                    return 1
+            try:
+                if not cache.hit and not cache.publish():
+                    return _run_program(_python_program_command(cache.pending, "script", src_path, prog_args))
+                return _become_program(_python_program_command(cache.path, "script", src_path, prog_args))
+            except OSError as exc:
+                label = "cached exe" if cache.hit else "exe"
+                _write_text(f"Error running {label}: {exc}", err=True)
+                return 1
 
     with _tmp.TemporaryDirectory(prefix="pcc_py_run_") as td:
         exe_path = os.path.join(td, os.path.basename(src_path)[:-3] or "pcc_run")

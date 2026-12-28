@@ -72,6 +72,20 @@ recent entry larger than the high-water mark is retained to avoid an immediate
 publish/prune loop; expired entries remain eligible. The current publisher's
 entry is always explicitly protected during automatic maintenance.
 
+## Compiled Python scripts
+
+On POSIX the two drivers lock the directory for one script key and check
+the image after taking the lock. Simultaneous cold launches share the
+published executable. The lock closes on exec. A failed publication runs
+its private file as a child and cleans it up on return.
+
+The user cache sweep includes `~/.cache/pcc/py-run-cache`. It checks the
+publication receipt and image identity, then tries the same lock without
+waiting and rechecks the entry. A cache hit refreshes the directory time
+at most once an hour. The sweep skips active entries, older images without
+receipts, extra files, symlinks and custom `PCC_PY_RUN_CACHE_DIR` roots.
+Windows keeps atomic publication without POSIX directory locks or eviction.
+
 ## What makes a worker's object stale
 
 An object in `direct` is used again when the module's indexed IR, the target,

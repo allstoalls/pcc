@@ -12,6 +12,103 @@ from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 
 
 _PY_RUN_CACHE_VERSION = "pcc-py-run-cache-v53"
+SCRIPT_RECEIPT = ".pcc-script-v1"
+
+
+class ScriptRunCache:
+    """One script launch, from the cache lookup through exec.
+
+    A directory is stable across replacement of the executable it contains.
+    On POSIX lock that directory, close it on exec, and never inherit it in
+    the launched program. A waiter rechecks the directory and the image
+    *after* acquisition. Windows keeps its existing atomic publication and
+    is excluded from directory-lock eviction.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.hit = False
+        self.pending = ""
+        self._fd = -1
+
+    def __enter__(self):
+        if not self.path:
+            return self
+        directory = os.path.dirname(self.path)
+        try:
+            if not os.path.isdir(directory):
+                os.makedirs(directory, mode=0o700, exist_ok=True)
+            if sys.platform != "win32":
+                import fcntl
+
+                self._fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW)
+                fcntl.flock(self._fd, fcntl.LOCK_EX)
+                held = os.fstat(self._fd)
+                current = os.lstat(directory)
+                if held.st_ino != current.st_ino or held.st_dev != current.st_dev:
+                    raise OSError("script cache entry changed during acquisition")
+            self.hit = os.path.isfile(self.path)
+            if self.hit:
+                if self._fd >= 0 and not os.environ.get("PCC_PY_RUN_CACHE_DIR"):
+                    import time
+
+                    # Refresh the directory, never the signed image. Avoid
+                    # writing metadata on each invocation of a hot script.
+                    if time.time() - held.st_mtime >= 3600:
+                        try:
+                            os.utime(self._fd, None)
+                        except OSError:
+                            pass
+            else:
+                staging = os.path.join(directory, ".tmp." + str(os.getpid()))
+                os.mkdir(staging, 0o700)
+                self.pending = os.path.join(staging, os.path.basename(self.path))
+        except (ImportError, OSError):
+            self._release()
+            self.path = None
+        except BaseException:
+            self._release()
+            raise
+        return self
+
+    def _release(self):
+        if self._fd >= 0:
+            os.close(self._fd)
+            self._fd = -1
+
+    def _discard(self):
+        if self.pending:
+            try:
+                os.unlink(self.pending)
+            except OSError:
+                pass
+            try:
+                os.rmdir(os.path.dirname(self.pending))
+            except OSError:
+                pass
+            self.pending = ""
+
+    def publish(self):
+        """On failure let the caller run the private image as a child."""
+        try:
+            os.replace(self.pending, self.path)
+        except OSError:
+            self._release()
+            return False
+        self._discard()
+        if self._fd >= 0 and not os.environ.get("PCC_PY_RUN_CACHE_DIR"):
+            marker = os.path.join(os.path.dirname(self.path), SCRIPT_RECEIPT)
+            try:
+                with open(marker, "x", encoding="utf-8") as stream:
+                    stream.write(os.path.basename(self.path) + "\n" + _run_file_identity(self.path))
+            except OSError:
+                # An image without a valid receipt is never swept.
+                pass
+        return True
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self._discard()
+        self._release()
 
 
 def publish_program_output(destination, image, *, executable):

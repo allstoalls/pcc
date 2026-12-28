@@ -7,6 +7,7 @@ from pcc.driver.cli_contract import (
 )
 
 from pcc.driver.cli_shared_paths import (
+    ScriptRunCache,
     _iter_py_sources_under,
     run_cache_identity,
 )
@@ -10653,48 +10654,36 @@ def _bootstrap_cli_main_impl(
             backend=backend,
             module_name=_module_name,
         )
-        if cache_path is not None and os.path.isfile(cache_path):
-            _end_compiler_workers()
-            try:
-                return _become_program(
-                    _python_program_command(cache_path, _execution_mode, logical_argv0, program_args)
-                )
-            except OSError as exc:
-                _write_text("Error: pcc1 cached program run failed: " + str(exc), err=True)
-                return 1
-        _start_compiler_workers()
-        if cache_path is not None:
-            try:
-                os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-            except Exception:
-                cache_path = None
-        if cache_path is not None:
-            exe_path = cache_path + ".tmp." + str(os.getpid())
-            formatted_error = _compile_program_to_run(
-                path,
-                exe_path,
-                _module_name,
-                options=observability,
-                verbose=verbose,
-                ir_scaffold=ir_scaffold,
-                backend=backend,
-                python_library=python_library,
-            )
-            if formatted_error is not None:
-                return 1
-            try:
-                os.replace(exe_path, cache_path)
-            except Exception:
-                cache_path = exe_path
-            _end_compiler_workers()
-            try:
-                return _become_program(
-                    _python_program_command(cache_path, _execution_mode, logical_argv0, program_args)
-                )
-            except OSError as exc:
-                _write_text("Error: pcc1 compiled program run failed: " + str(exc), err=True)
-                return 1
+        with ScriptRunCache(cache_path) as cache:
+            if cache.path:
+                if cache.hit:
+                    _end_compiler_workers()
+                else:
+                    _start_compiler_workers()
+                    try:
+                        formatted_error = _compile_program_to_run(
+                            path, cache.pending, _module_name,
+                            options=observability, verbose=verbose, ir_scaffold=ir_scaffold,
+                            backend=backend, python_library=python_library,
+                        )
+                    finally:
+                        _end_compiler_workers()
+                    if formatted_error is not None:
+                        return 1
+                try:
+                    if not cache.hit and not cache.publish():
+                        return _run_program(
+                            _python_program_command(cache.pending, _execution_mode, logical_argv0, program_args)
+                        )
+                    return _become_program(
+                        _python_program_command(cache.path, _execution_mode, logical_argv0, program_args)
+                    )
+                except OSError as exc:
+                    label = "cached" if cache.hit else "compiled"
+                    _write_text("Error: pcc1 " + label + " program run failed: " + str(exc), err=True)
+                    return 1
 
+        _start_compiler_workers()
         td = _make_bootstrap_run_tempdir("pcc1_py_run_")
         try:
             exe_path = os.path.join(td, os.path.basename(path)[:-3] or "pcc1_run")

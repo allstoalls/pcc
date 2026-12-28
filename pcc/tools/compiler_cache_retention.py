@@ -121,6 +121,7 @@ USER_CACHE_TREES: tuple[tuple[str, int], ...] = (
     ("macho-incremental-link/native", 2),
     ("macho-incremental-link/merged", 2),
     ("python-ir-pass-cache", 2),
+    ("py-run-cache", 1),
     ("compile-cache", 2),
     ("runtime-link", 1),
     ("library-link", 1),
@@ -149,8 +150,62 @@ def user_cache_roots(
     return tuple((root / rel, depth) for rel, depth in USER_CACHE_TREES)
 
 
+def _script_cache_entry(directory: Path):
+    """Only a driver's own immutable image, with no other files alongside."""
+    from pcc.driver.cli_shared_paths import SCRIPT_RECEIPT, _run_file_identity
+
+    try:
+        if not _is_digest(directory.name) or directory.is_symlink() or not directory.is_dir():
+            return None
+        marker = directory / SCRIPT_RECEIPT
+        if marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 1024:
+            return None
+        names = set(os.listdir(directory)) - {SCRIPT_RECEIPT}
+        if len(names) != 1:
+            return None
+        image = directory / names.pop()
+        if image.is_symlink() or not image.is_file() or not os.access(image, os.X_OK):
+            return None
+        if marker.read_text(encoding="utf-8") != image.name + "\n" + _run_file_identity(str(image)):
+            return None
+        return directory.stat().st_mtime, image.stat().st_size + marker.stat().st_size, image
+    except (OSError, UnicodeError):
+        return None
+
+
+def _retire_script(directory, used, size, protected, dry_run):
+    """Try the driver's directory lock, then revalidate the exact victim."""
+    if os.name != "posix":
+        return False
+    import fcntl
+    from pcc.driver.cli_shared_paths import SCRIPT_RECEIPT
+
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), directory.lstat()):
+                return False
+            current = _script_cache_entry(directory)
+            if not current or current[:2] != (used, size) or str(current[2].resolve()) in protected:
+                return False
+            if not dry_run:
+                # Readers recheck the directory after locking it. Unlink only
+                # these two files, even if something else appears here.
+                os.unlink(current[2].name, dir_fd=fd)
+                os.unlink(SCRIPT_RECEIPT, dir_fd=fd)
+                directory.rmdir()
+            return True
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+
+
 def _entries_at_depth(root: Path, depth: int) -> list[tuple[float, int, Path]]:
     """Cache entries at exactly ``depth`` levels below ``root``."""
+    if root.name == "py-run-cache" and root.is_symlink():
+        return []
     level = [root]
     for _ in range(depth - 1):
         nxt: list[Path] = []
@@ -167,6 +222,11 @@ def _entries_at_depth(root: Path, depth: int) -> list[tuple[float, int, Path]]:
         except OSError:
             continue
         for child in children:
+            if root.name == "py-run-cache":
+                script = _script_cache_entry(child)
+                if script:
+                    rows.append((script[0], script[1], child))
+                continue
             if (
                 child.is_symlink()
                 or child.name.startswith(".")
@@ -214,6 +274,11 @@ def _sweep_victims(root, victims, *, dry_run, now, protected_paths=()):
     try:
         for used, size, path in victims:
             if _entry_is_protected(path, timestamp, protected):
+                continue
+            if root.name == "py-run-cache":
+                if _retire_script(path, used, size, protected, dry_run):
+                    removed += 1
+                    reclaimed += size
                 continue
             entry = CacheEntry(
                 kind="directory" if path.is_dir() else "object",
