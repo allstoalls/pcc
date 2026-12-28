@@ -2469,6 +2469,7 @@ def test_stage1_extension_preserves_other_job_budgets_and_hosted_ceiling():
 
 @pytest.mark.parametrize("target,machine,failing", [
     ("win32", "x86_64", None), ("linux", "x86_64", None), ("darwin", "arm64", None),
+    ("linux", "x86_64", "tree-recovery-native"),
     ("win32", "x86_64", "windows-exit-host"), ("win32", "x86_64", "windows-exit-native"),
     ("linux", "aarch64", None), ("linux", "arm64", None),
     ("linux", "aarch64", "linux-arm-transport-host"),
@@ -2512,7 +2513,12 @@ def test_platform_gates_follow_verified_runtime_and_stop_on_failure(tmp_path, mo
     def pytest_gate(directory, name, nodes, env, *, integration=False, counts=None, timeout=300):
         assert directory == out and timeout == (1800 if name == "strict-closure" else 300)
         events.append(name)
-        if name.startswith("windows-exit-"):
+        if name == "tree-recovery-native":
+            assert nodes == [gate.TREE_RECOVERY_NATIVE_NODE] and integration and counts is None
+            assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
+            assert env["PCC_TEST_NO_NATIVE_PROVISIONING"] == "1"
+            assert "runtime-identity" in events
+        elif name.startswith("windows-exit-"):
             assert target == "win32"
             assert nodes == ([gate.EXIT_TEST, gate.TAR_ATTRIBUTES_TEST] if integration else [gate.EXIT_TEST])
             assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
@@ -2573,7 +2579,7 @@ def test_platform_gates_follow_verified_runtime_and_stop_on_failure(tmp_path, mo
     monkeypatch.setattr(gate, "runtime_identity", identity)
     monkeypatch.setattr(gate, "run_pytest", pytest_gate)
     monkeypatch.setattr(gate, "native_gate", native)
-    expected = ["default-xdist", "runtime-build", "runtime-identity"]
+    expected = ["default-xdist", "runtime-build", "runtime-identity", "tree-recovery-native"]
     if target == "darwin":
         expected += ["aarch64-regalloc-host", "aarch64-regalloc-native"]
     if target == "win32":

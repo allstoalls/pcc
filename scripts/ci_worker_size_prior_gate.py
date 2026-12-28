@@ -235,6 +235,8 @@ PARSE_BUFFER_INPUTS = (
     'pcc/backend/x86_64_asm_driver.py',
 )
 TREE_RECOVERY_TEST = 'tests/python/test_worker_current_rss.py'
+TREE_RECOVERY_NATIVE_NODE = ("tests/python/test_worker_guard_cadence.py"
+                             "::test_tree_recovery_envelope_in_compiled_worker[pcc0]")
 TREE_RECOVERY_GUARD_TEST = 'tests/python/test_worker_tree_recovery_guard.py'
 TREE_RECOVERY_INPUTS = (
     'tests/python/test_worker_current_rss.py',
@@ -362,12 +364,12 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
 # CI #53 on all three runners collected 349 worker-gate tests: a6bd2caee
 # retired the preload-delta producer and its single module-only test.
 HOST_COUNTS = (
-    164, 3, 349, 0, 6, 29, 28, 7, 25, 49, 19, 21, 458, 17,
-    4, 5, 61, 67, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55,
-    92, 12, 32, 117, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
+    164, 3, 351, 0, 11, 29, 28, 7, 25, 49, 19, 21, 458, 17,
+    4, 5, 61, 68, 26, 13, 100, 76, 16, 136, 19, 117, 23, 55,
+    92, 12, 32, 122, 34, 1, 17, 1, 8, 1, 9, 1, 8, 1,
     116, 43, 10, 1, 38, 43, 41, 46, 41, 32, 25, 43, 24, 7,
     44, 8, 1, 11, 153, 233, 9, 15, 3, 11, 30, 9, 76, 55,
-    35, 29, 36, 36, 5, 41, 11, 23, 10, 69, 7, 92, 20, 2,
+    35, 29, 36, 36, 5, 41, 11, 23, 28, 69, 7, 92, 20, 2,
     13, 33, 30,
 )
 PHASES = ("preflight", "stage1", "pcc1")
@@ -1166,6 +1168,7 @@ def run(out, phase, *, strict_closure_timeout=300, full_chain=False):
             run_pytest(out, "default-xdist", HOST_FILES, env, counts=HOST_COUNTS)
             receipt["runtime"] = prepare_runtime(out, archive, env)
             env.update(PCC_RUNTIME_ARCHIVE=str(archive), PCC_TEST_NO_NATIVE_PROVISIONING="1")
+            run_pytest(out, "tree-recovery-native", [TREE_RECOVERY_NATIVE_NODE], env, integration=True)
             if sys.platform == "darwin":
                 # Each exact node retains the six-worker default and the 300s
                 # tree watchdog. Owned executable probes also have 10s bounds.

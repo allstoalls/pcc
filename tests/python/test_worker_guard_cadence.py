@@ -1,4 +1,4 @@
-"""Pure publication/lifecycle model; no compiler or real process is launched."""
+"""Publication/lifecycle host model and actual compiled decoder regression."""
 
 import ast
 import inspect
@@ -288,6 +288,7 @@ def test_publication_between_poll_and_retirement_preserves_admission_barrier(
             assert starts[1][1] <= detail["sampled_at"] <= recovered_at < rejected_at + 4.0
 
 
+@pytest.mark.integration
 def test_tree_recovery_envelope_in_compiled_worker(
     tmp_path, python_program_compiler, pcc_runtime_archive,
 ):
