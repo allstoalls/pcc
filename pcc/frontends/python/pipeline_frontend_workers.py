@@ -561,16 +561,26 @@ def own_worker_prefixes(implementation=None, executable=None, argv_zero=None) ->
     return [[candidate] for candidate in worker_executable_candidates(executable, argv_zero)]
 
 
+def native_worker_name(executable: str) -> bool:
+    """A native compiler may itself be the installed python3 command."""
+    base = os.path.basename(executable).lower()
+    if base.endswith(".py"):
+        return False
+    if not base.startswith("python"):
+        return True
+    if sys.implementation.name != "pcc":
+        return False
+    launched = str(sys.executable or "")
+    return executable in worker_executable_candidates(launched, launched)
+
+
 def select_native_worker_executable(
     candidates: tuple[str, ...],
     *,
     native_predicate,
 ) -> str:
     for executable in candidates:
-        if executable.endswith(".py"):
-            continue
-        base = os.path.basename(executable).lower()
-        if base.startswith("python"):
+        if not native_worker_name(executable):
             continue
         if os.path.isfile(executable) and native_predicate(executable):
             return executable

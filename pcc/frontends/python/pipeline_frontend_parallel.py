@@ -26,6 +26,7 @@ from pcc.frontends.python.pipeline_frontend_workers import (
     compiled_native_export_jobs as _compiled_native_export_jobs,
     compiled_native_summary_jobs as _compiled_native_summary_jobs,
     compiled_native_summary_plan as _compiled_native_summary_plan,
+    native_worker_name as _native_worker_name,
     numeric_jobs_override as _numeric_jobs_override,
     read_worker_error as _read_worker_error,
     run_weighted_worker_commands as _run_weighted_worker_commands,
@@ -1588,12 +1589,7 @@ def compile_parallel_uncached(
         return None
     if checkpoint_root and action_cache_plan is not None:
         raise pipeline_error("Stage1 checkpoint cannot share the frontend action cache")
-    compiled_native_worker = len(worker_prefix) == 1
-    worker_base = ""
-    if compiled_native_worker:
-        worker_base = os.path.basename(str(worker_prefix[0])).lower()
-        if worker_base.startswith("python") or worker_base.endswith(".py"):
-            compiled_native_worker = False
+    compiled_native_worker = len(worker_prefix) == 1 and _native_worker_name(str(worker_prefix[0]))
     # A numeric worker count limits concurrency; it must not turn off the
     # native export/codegen ownership and memory-safe deferred pipeline.
     native_owned_lanes = compiled_native_worker

@@ -872,11 +872,9 @@ def _resolve_pcc_binary() -> Optional[str]:
     env_override = str(os.environ.get("PCC_BINARY", "") or "").strip()
     if env_override:
         return env_override
-    # When a compiled pcc binary is building a nested runtime archive,
-    # sys.executable still describes the host Python used during stage0,
-    # while sys.argv[0] points at the stage binary that must self-compile
-    # the runtime modules. Prefer it when it is an executable path rather
-    # than a Python source entry point.
+    if sys.implementation.name == "pcc":
+        return _python_frontend_worker_executable() or None
+    # A source-mode invocation can still point at an explicit stage binary.
     argv0 = str(sys.argv[0] if len(sys.argv) > 0 else "" or "").strip()
     argv0_base = os.path.basename(argv0)
     if argv0 and argv0_base.startswith("pcc") and not argv0.endswith(".py"):
@@ -3217,6 +3215,10 @@ def _python_frontend_worker_command_prefix() -> list[str]:
     exe = _python_frontend_worker_executable()
     if exe:
         return [exe]
+    if sys.implementation.name == "pcc":
+        # Calling the current pcc1 as "python3 -m pcc" would recursively
+        # compile the compiler package instead of running the worker.
+        return []
     try:
         py_exe = str(getattr(sys, "executable", "") or "")
     except Exception:

@@ -185,6 +185,39 @@ def test_path_launch_selects_the_installed_worker_and_its_admission_prefix(
     assert workers.own_worker_prefixes("pcc", name, name) == []
 
 
+def test_installed_python3_worker_uses_the_native_launcher(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from pcc.driver import cli_bootstrap
+
+    workers = pipeline_frontend_workers
+    executable = tmp_path / "python3"
+    executable.write_bytes(b"\xcf\xfa\xed\xfe")
+    executable.chmod(0o755)
+    path = str(executable)
+    model = SimpleNamespace(
+        implementation=SimpleNamespace(name="pcc"),
+        executable=path, argv=["python3", "entry.py"],
+    )
+    monkeypatch.setattr(workers, "sys", model)
+    monkeypatch.setattr(pipeline, "sys", model)
+    monkeypatch.setattr(cli_bootstrap, "sys", model)
+    monkeypatch.delenv("PCC_BINARY", raising=False)
+    assert workers.native_worker_name(path)
+    assert not workers.native_worker_name("/another/bin/python3")
+    assert pipeline._python_frontend_worker_command_prefix() == [path]
+    assert pipeline._resolve_pcc_binary() == path
+    assert cli_bootstrap._native_bootstrap_executable() == path
+    assert [path] in workers.own_worker_prefixes()
+
+    model.implementation.name = "cpython"
+    assert pipeline._python_frontend_worker_command_prefix() == [path, "-m", "pcc"]
+    assert cli_bootstrap._native_bootstrap_executable() == ""
+
+    model.implementation.name = "pcc"
+    executable.write_bytes(b"#!/bin/sh\n")
+    assert pipeline._python_frontend_worker_command_prefix() == []
+
+
 def test_chunking_is_balanced_stable_and_native_workers_are_one_module_each(
     tmp_path: Path,
 ):

@@ -149,6 +149,14 @@ def _native_bootstrap_executable() -> str:
         return ""
     argv0 = str(sys.argv[0] if len(sys.argv) > 0 else "" or "").strip()
     base = os.path.basename(argv0).lower()
+    if base.startswith("python"):
+        # Only the running PCC image may act as python3. A same-named
+        # interpreter found beside the user's program is not a compiler.
+        launched = str(getattr(sys, "executable", "") or "")
+        if (os.path.basename(launched).lower() == base and not base.endswith(".py")
+                and os.path.isabs(launched) and os.path.isfile(launched)):
+            return launched
+        return ""
     if not argv0 or not base.startswith("pcc") or argv0.endswith(".py"):
         return ""
     if os.path.isfile(argv0):
