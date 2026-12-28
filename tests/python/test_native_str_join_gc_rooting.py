@@ -43,15 +43,20 @@ def test_str_join_pins_sequence_across_allocating_runtime_call(tmp_path):
     assert call is not None, body
     separator, items, result = call.group(2), call.group(4), call.group(6)
     assert len({separator, items, result}) == 3
-    for root in (separator, items, result):
-        entered = re.search(
-            r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.\d+, "
-            + f"ptr %{re.escape(root)}\\)", body)
-        assert entered is not None and entered.start() < call.start(), root
-    # The block of the call releases neither operand before the result is in
-    # its root; a later block clears both.
-    block_start = max(body.rfind(":\n", 0, call.start()), 0)
+    entered = re.search(
+        r"@pcc_gc_frame_enter_lifo_local(?:_mapped)?\(ptr @\.pcc\.gc\.frame\.map\.\d+, " + f"ptr %{re.escape(result)}\\)", body)
+    assert entered is not None and entered.start() < call.start(), result
+    # Each operand is read in the place where its parameter is kept: a slot of
+    # the function's frame of borrowed roots, which is entered before the call.
+    frames = set()
     for root in (separator, items):
-        release = f"@pcc_gc_store_root(ptr %{root}, ptr null)"
-        assert release not in body[block_start:call.end()], root
-        assert body.count(release) == 1, root
+        slot = re.search(rf"%{re.escape(root)} = getelementptr \[2 x ptr\], ptr %(\S+), i32 0, i32 [01]\n", body)
+        assert slot is not None and slot.start() < call.start(), root
+        frames.add(slot.group(1))
+        assert f"store ptr null, ptr %{root}" not in body and f"@pcc_gc_store_root(ptr %{root}, ptr null)" not in body, root
+    frame, = frames
+    enters = re.search(r"@pcc_gc_frame_enter_local\(ptr @\.pcc\.gc\.frame\.map\.fn\.borrowed\.\d+, " + f"ptr %{re.escape(frame)}\\)", body)
+    assert enters is not None and enters.start() < call.start(), frame
+    # The block of the call does not leave that frame before the result is in its root.
+    block_start = max(body.rfind(":\n", 0, call.start()), 0)
+    assert "@pcc_gc_frame_leave" not in body[block_start:call.end()]
