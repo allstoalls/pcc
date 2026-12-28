@@ -22,6 +22,24 @@ def test_accelerate_wheel_filename_and_metadata_require_macos_14(tmp_path, monke
         assert "Tag: pcc3-pcc_native-macosx_14_0_arm64" in metadata.splitlines()
     with pytest.raises(ValueError, match="deployment target"):
         install._write_wheel(tmp_path / wheel.name.replace("_14_", "_12_"), {}, products)
+    directory = tmp_path / "wheels"
+    checksum = install.digest(wheel)
+    install._export_wheel(wheel, directory, checksum)
+    retained = directory / wheel.name
+    assert retained.read_bytes() == wheel.read_bytes() and not retained.samefile(wheel)
+    with pytest.raises(FileExistsError):
+        install._export_wheel(wheel, directory, checksum)
+    wheel.write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="changed after packaging"):
+        install._export_wheel(wheel, tmp_path / "another", checksum)
+    assert not list((tmp_path / "another").iterdir())
+    assert list(directory.iterdir()) == [retained] and install.digest(retained) == checksum
+
+
+def test_accelerate_wheel_tag_cannot_override_the_extension_abi(tmp_path, monkeypatch):
+    monkeypatch.setenv("PCC_PLATFORM_TAG", "macosx_14_0_arm64")
+    with pytest.raises(ValueError, match="extension ABI"):
+        install._products(tmp_path, tmp_path / install.DIST, {}, "")
 
 
 def test_install_rules_match_the_stock_meson_paths_and_preserve_the_python_payload(tmp_path):
@@ -45,9 +63,13 @@ def test_install_rules_match_the_stock_meson_paths_and_preserve_the_python_paylo
     manifest = json.loads((site / install.MANIFEST).read_bytes())
     assert manifest["import_attempted"] is False and not (site / install.info.PRODUCT).exists()
     receipt = dict(payload_sha256=payload, wheel_sha256=install.digest(wheel))
-    install._check_site(site, receipt)
+    install._check_site(site, receipt, wheel_name=wheel.name)
+    with pytest.raises(ValueError, match="different wheel"):
+        install._check_site(site, receipt, wheel_name=wheel.name.replace("2.4.4", "2.4.5"))
     with pytest.raises(FileNotFoundError, match="installation.json"):
         _configured_sources(site, source, (), "pcc0")
+    with pytest.raises(ValueError, match="fresh NumPy installation"):
+        install.install_site(site.parent, wheel_dir=site.parent / "wheels")
     (site / "numpy/version.py").write_text("changed\n")
     with pytest.raises(ValueError, match="differs from the packaged payload"):
-        install._check_site(site, receipt)
+        install._check_site(site, receipt, wheel_name=wheel.name)

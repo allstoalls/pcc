@@ -2,6 +2,8 @@
 
 The host prepares a private wheel from this census's products. Installation
 uses the same compiler's ordinary offline pip command, including for pcc1.
+With --wheel-dir, keep the verified archive or reproduce it from the same
+inputs and an existing installation. Existing wheel files are never replaced.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +26,9 @@ import zipfile
 
 from pcc.driver.python_target import PYTHON_TARGET_VERSION_INFO
 from pcc.package.metadata import current_platform_tag, pcc_native_wheel_tag
-from pcc.package.schema import pcc_native_extension_suffix, pcc_native_wheel_tag as native_tag
+from pcc.package.schema import (
+    pcc_native_extension_suffix, pcc_native_wheel_tag as native_tag, wheel_tags,
+)
 from pcc.package.wheel_payload import installed_payloads_live
 from scripts import numpy_api_targets as api, numpy_cython_inputs as cython
 from scripts import numpy_build_info as info, numpy_census_parity as parity
@@ -107,6 +112,9 @@ def source_payload(source):
 
 def _products(folder, source, report, runtime):
     """Use the source plan to admit products. Never collect libraries by glob."""
+    native_suffix = pcc_native_extension_suffix(current_platform_tag())
+    if native_suffix != pcc_native_extension_suffix("macosx_12_0_arm64"):
+        raise ValueError("expected PCC's Darwin arm64 extension ABI")
     if (report["numpy"] != DIST or source.name != DIST or report["defines"]
             or report["configuration"] != "scalar" or not report["links"]
             or report["target"] != "arm64-apple-darwin"):
@@ -124,7 +132,6 @@ def _products(folder, source, report, runtime):
     parity.verify_linked_images(folder / "site", report["links"], plan.links,
                                 report["compiler"] is not None, runtime, artifacts)
     parity._build_information(folder, source, report, artifacts)
-    native_suffix = pcc_native_extension_suffix(current_platform_tag())
     files = {}
     for target, (name, _, _) in plan.links.items():
         member = (Path(target).parent / (name + native_suffix)).as_posix()
@@ -151,6 +158,7 @@ def _products(folder, source, report, runtime):
 # This Darwin source plan links Accelerate's macOS 13.3 LAPACK ABI.
 # For macOS 11 and later the wheel tag must use a zero minor version.
 ACCELERATE_WHEEL_TAG = native_tag("macosx_14_0_arm64")
+WHEEL_NAME = f"{DIST}-{ACCELERATE_WHEEL_TAG}.whl"
 
 
 def _write_wheel(wheel, sources, products):
@@ -192,8 +200,11 @@ def _write_wheel(wheel, sources, products):
     return inventory_digest(hashes)
 
 
-def _check_site(site, receipt):
+def _check_site(site, receipt, *, wheel_name=WHEEL_NAME):
     manifest = json.loads((site / MANIFEST).read_bytes())
+    if (Path(manifest["source_path"]).name != wheel_name
+            or manifest["wheel_tags"] != wheel_tags(wheel_name)):
+        raise ValueError("NumPy installation used a different wheel")
     if (not installed_payloads_live(manifest, "numpy", receipt["wheel_sha256"], "pcc-native")
             or manifest["installed_path"] != str(site / "numpy")
             or manifest["pcc_native_wheel_tag"] != pcc_native_wheel_tag()
@@ -204,11 +215,12 @@ def _check_site(site, receipt):
     for path in site.rglob("*"):
         if path.is_symlink():
             raise ValueError(f"linked site member: {path}")
-        if path.is_dir() or path == site / MANIFEST:
+        if path.is_dir():
             continue
         if not path.is_file() or path.stat().st_nlink != 1:
             raise ValueError(f"reused site member: {path}")
-        hashes[path.relative_to(site).as_posix()] = digest(path)
+        if path != site / MANIFEST:
+            hashes[path.relative_to(site).as_posix()] = digest(path)
     if (inventory_digest(hashes) != receipt["payload_sha256"]
             or set(manifest["wheel_files"]) != {str(site / name) for name in hashes}):
         raise ValueError("NumPy site differs from the packaged payload")
@@ -241,15 +253,42 @@ def _install(wheel, site, driver):
                          f"{process.stdout[-2000:]} {process.stderr[-2000:]}")
 
 
-def install_site(folder):
+def _export_wheel(wheel, directory, expected):
+    """Publish a complete, verified copy without clobbering an existing file."""
+    if wheel.name != WHEEL_NAME or wheel.resolve() != wheel or wheel.stat().st_nlink != 1:
+        raise ValueError("unexpected NumPy wheel path")
+    directory.mkdir(parents=True, exist_ok=True)
+    # Stage on the destination filesystem, even for a cross-volume export.
+    with tempfile.NamedTemporaryFile(dir=directory, prefix=".numpy-", suffix=".tmp") as staged:
+        with wheel.open("rb") as source:
+            shutil.copyfileobj(source, staged)
+        staged.flush()
+        if digest(staged.name) != expected:
+            raise ValueError("NumPy wheel changed after packaging")
+        os.link(staged.name, directory / WHEEL_NAME, follow_symlinks=False)
+
+
+def install_site(folder, *, wheel_dir=None):
     folder = folder.resolve(strict=True)
     site = folder / "installed"
     marker = folder / "installation.json"
-    if any(p.exists() or p.is_symlink() for p in (site, marker)):
+    census = folder / "census.json"
+    reuse = wheel_dir is not None and site.is_dir() and marker.is_file()
+    if any(path.is_symlink() for path in (census, site, marker)):
+        raise ValueError("indirect NumPy installation or receipt")
+    if not reuse and (site.exists() or marker.exists()):
         raise ValueError("expected a fresh NumPy installation destination")
-    raw = (folder / "census.json").read_bytes()
+    raw = census.read_bytes()
     report = json.loads(raw)
     source = Path(report["source_configuration"]["source"])
+    if wheel_dir is not None:
+        if wheel_dir.is_symlink():
+            raise ValueError("linked NumPy wheel directory")
+        wheel_dir = wheel_dir.resolve()
+        if any(wheel_dir.is_relative_to(p) for p in (source, site, folder / "site", folder / "generated")):
+            raise ValueError("keep exported wheels outside the NumPy inputs and sites")
+        if os.path.lexists(wheel_dir / WHEEL_NAME):
+            raise FileExistsError(wheel_dir / WHEEL_NAME)
     runtime = digest(os.environ["PCC_RUNTIME_ARCHIVE"])
     sources = source_payload(source)
     products = _products(folder, source, report, runtime)
@@ -262,22 +301,30 @@ def install_site(folder):
             raise ValueError("wrong compiler for this NumPy source build")
         driver = [str(binary)]
     with tempfile.TemporaryDirectory(dir=folder, prefix="local-install-") as work:
-        wheel = Path(work) / f"{DIST}-{ACCELERATE_WHEEL_TAG}.whl"
+        wheel = Path(work) / WHEEL_NAME
         payload = _write_wheel(wheel, sources, products)
         receipt = dict(census_sha256=hashlib.sha256(raw).hexdigest(),
                        payload_sha256=payload, wheel_sha256=digest(wheel))
-        site.mkdir()
-        _install(wheel, site, driver)
-    if compiler is not None and digest(binary) != compiler["sha256"]:
-        raise ValueError("compiler changed while installing NumPy")
-    receipt["manifest_sha256"] = digest(site / MANIFEST)
-    _check_site(site, receipt)
-    with marker.open("x") as stream:
-        json.dump(receipt, stream, indent=2)
+        if not reuse:
+            site.mkdir()
+            _install(wheel, site, driver)
+        if compiler is not None and digest(binary) != compiler["sha256"]:
+            raise ValueError("compiler changed while installing NumPy")
+        receipt["manifest_sha256"] = digest(site / MANIFEST)
+        if (digest(census) != receipt["census_sha256"]
+                or (reuse and json.loads(marker.read_bytes()) != receipt)):
+            raise ValueError("NumPy wheel differs from the original installation")
+        _check_site(site, receipt)
+        if not reuse:
+            with marker.open("x") as stream:
+                json.dump(receipt, stream, indent=2)
+        if wheel_dir is not None:
+            _export_wheel(wheel, wheel_dir, receipt["wheel_sha256"])
     return site
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path, help="fresh --source --link-runtime --cython output")
-    print(install_site(parser.parse_args().folder))
+    parser.add_argument("folder", type=Path, help="complete --source --link-runtime --cython output")
+    parser.add_argument("--wheel-dir", type=Path, help="retain the exact installed wheel in this directory")
+    print(install_site(**vars(parser.parse_args())))
