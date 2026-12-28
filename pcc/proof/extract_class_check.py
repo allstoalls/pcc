@@ -46,7 +46,6 @@ KNOWN = {
     "kind == 0": "(kind == 0)",
     "kind == 62": "(kind == 62)",
     "kind == 63": "(kind == 63)",
-    "kind != 63": "(not (kind == 63))",
     # The class has no metaclass; another one is asked by _isinstance_asked.
     "ptr_is_null(load_ptr(cls, PYCLASSOBJECT_METACLASS_OFFSET)) == 0": "(not simple)",
     "tag <= PY_TYPE_SET": "value(tag)",
@@ -60,15 +59,18 @@ KNOWN = {
 }
 KNOWN_NAMES = {
     "kind: int = load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) >> 16 & 63", "tag: int = _type_of(o)",
+    "member: int = -1 if kind <= PY_TYPE_BOOL + 1 or kind == PY_TYPE_STR + 1 else 1",
     "own = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))", "count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)",
     "mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)", "index: int = 0", "hooks: int = 0", "_note_class_check(cls)",
 }
+#: What an object of a class that derives from this one gets: ``member``.
+MEMBER = "(Ask() if ((kind <= 2) or (kind == 5)) else Yes())"
 #: Both functions go through the MRO of the object's class in the same way. This one also gathers the marks of its classes.
 KNOWN_MRO = """
 while index < count:
     owner = pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE))
     if ptr_eq(owner, cls) != 0:
-        return 1
+        return member
     hooks = hooks | load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET)
     index = index + 1
 """.strip()
@@ -224,7 +226,7 @@ def known(node):
 def known_answer(node):
     if isinstance(node, ast.IfExp):
         return f"({known_answer(node.body)} if {known(node.test)} else {known_answer(node.orelse)})"
-    return {"1": "Yes()", "0": "No()", "-1": "Ask()"}[ast.unparse(node)]
+    return {"1": "Yes()", "0": "No()", "-1": "Ask()", "member": MEMBER}[ast.unparse(node)]
 
 
 def known_outcome(body):
@@ -233,7 +235,7 @@ def known_outcome(body):
     if text in KNOWN_NAMES:
         return known_outcome(rest)
     if text == KNOWN_MRO:
-        return f"(Yes() if inside else {known_outcome(rest)})"
+        return f"({MEMBER} if inside else {known_outcome(rest)})"
     if isinstance(head, ast.Return):
         return known_answer(head.value)
     if isinstance(head, ast.If) and not head.orelse:

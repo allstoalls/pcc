@@ -254,7 +254,7 @@ def answers(marks: list[Bool]) -> Bool:
 
 def known(kind: Nat, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool) -> Answer:
     """``_isinstance_known``."""
-    return (Ask() if (kind == 0) else (Ask() if ((kind == 62) or (not simple)) else ((No() if (kind == 63) else (Yes() if ((number(tag) + 1 == kind) or (is_bool(tag) and (kind == 3))) else No())) if value(tag) else (Ask() if ((not (kind == 63)) or (not is_object(tag))) else (Yes() if exact else (Yes() if inside else (No() if (not claims) else Ask())))))))
+    return (Ask() if (kind == 0) else (Ask() if ((kind == 62) or (not simple)) else ((No() if (kind == 63) else (Yes() if ((number(tag) + 1 == kind) or (is_bool(tag) and (kind == 3))) else No())) if value(tag) else (Ask() if (not is_object(tag)) else ((Ask() if ((kind <= 2) or (kind == 5)) else Yes()) if exact else ((Ask() if ((kind <= 2) or (kind == 5)) else Yes()) if inside else (No() if (not claims) else Ask())))))))
 
 
 def ladder(of: Tag, tag: Tag, exact: Bool, inside: Bool, holds_str: Bool) -> Bool:

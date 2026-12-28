@@ -9718,9 +9718,9 @@ def _isinstance_known(o, cls) -> int:
     questions of _instance_of_class, and -1 for others.
 
     A class without a metaclass has no ``__instancecheck__``. If it is none of
-    the runtime's own, a value of a builtin type is no instance of it, and an
-    object of a class is one if it is in the MRO there. A builtin value has
-    the class of its tag. pcc/proof/class_check.py: the same answers.
+    the runtime's own, a value of a builtin type is no instance of it. A builtin
+    value has the class of its tag, and an object is an instance of the classes
+    in the MRO of its own. pcc/proof/class_check.py: the same answers.
     """
     kind: int = (load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) >> 16) & 63
     if kind == 0:
@@ -9733,11 +9733,14 @@ def _isinstance_known(o, cls) -> int:
         if kind == 63:
             return 0
         return 1 if tag + 1 == kind or (tag == PY_TYPE_BOOL and kind == PY_TYPE_INT + 1) else 0
-    if kind != 63 or (tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE)):
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return -1
+    # An object of a class that derives from the one of None, of a bool or of
+    # a str: the whole look has another question for it.
+    member: int = -1 if kind <= PY_TYPE_BOOL + 1 or kind == PY_TYPE_STR + 1 else 1
     own = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
     if ptr_eq(own, cls) != 0:
-        return 1
+        return member
     count: int = load_i32(own, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(own, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
@@ -9745,7 +9748,7 @@ def _isinstance_known(o, cls) -> int:
     while index < count:
         owner = pcc_gc_load_ptr(own, ptr_add(mro, index * C_POINTER_SIZE))
         if ptr_eq(owner, cls) != 0:
-            return 1
+            return member
         hooks = hooks | load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET)
         index = index + 1
     # A class that answers for ``__class__`` (py_class.py, _ANSWERS_CLASS) may

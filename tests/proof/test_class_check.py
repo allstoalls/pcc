@@ -40,19 +40,19 @@ from pcc.proof.class_check_source import No, Tag, Yes, answers, gathers, known, 
 from pcc.proof.collector_refinement import look
 from pcc.proof.prelude import Eq, Refl, subst, sym
 from pcc.proof.class_check import right
-from pcc.proof.runtime import Bool
+from pcc.proof.runtime import Bool, Pi
 
 
-def yes(of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool, text: Bool, said: Eq[
+def yes(of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool, text: Bool, derives: Pi[Eq[exact or inside, False], lambda _: Eq[text, False]], said: Eq[
     known(noted(of), tag, simple, exact, inside, claims), Yes()
 ]) -> Eq[ladder(of, tag, exact, inside, text), True]:
-    return subst(lambda a: right(a, ladder(of, tag, exact, inside, text)), said, same_answer(of, tag, simple, exact, inside, claims, text))
+    return subst(lambda a: right(a, ladder(of, tag, exact, inside, text)), said, same_answer(of, tag, simple, exact, inside, claims, text, derives))
 
 
-def no(of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool, text: Bool, said: Eq[
+def no(of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool, text: Bool, derives: Pi[Eq[exact or inside, False], lambda _: Eq[text, False]], said: Eq[
     known(noted(of), tag, simple, exact, inside, claims), No()
 ]) -> Eq[ladder(of, tag, exact, inside, text), False]:
-    return subst(lambda a: right(a, ladder(of, tag, exact, inside, text)), said, same_answer(of, tag, simple, exact, inside, claims, text))
+    return subst(lambda a: right(a, ladder(of, tag, exact, inside, text)), said, same_answer(of, tag, simple, exact, inside, claims, text, derives))
 
 
 def no_class_claims(marks: list[Bool], none: Eq[gathers(marks, False), False]) -> Eq[answers(marks), False]:
@@ -76,12 +76,13 @@ def test_the_proof_checks_with_the_translation():
 
 @pytest.mark.parametrize("old, new", [
     ("(tag == PY_TYPE_BOOL and kind == PY_TYPE_INT + 1)", "(tag == PY_TYPE_BOOL and kind == 63)"),  # True is an int
-    ("            return 1\n        hooks = hooks", "            return 0\n        hooks = hooks"),  # refused: another loop
+    ("            return member\n        hooks = hooks", "            return 0\n        hooks = hooks"),  # refused: another loop
     ("return 0 if (hooks & 128) == 0 else -1", "return 1"),
     ("return 0 if (hooks & 128) == 0 else -1", "return 0 if (hooks & 64) == 0 else -1"),
     ("        hooks = hooks | load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET)\n", ""),
     ("        if kind == 63:\n            return 0\n", "        if kind == 63:\n            return 1\n"),
-    ("    if ptr_eq(own, cls) != 0:\n        return 1\n", "    if ptr_eq(own, cls) != 0:\n        return 0\n"),
+    ("    if ptr_eq(own, cls) != 0:\n        return member\n", "    if ptr_eq(own, cls) != 0:\n        return 0\n"),
+    ("member: int = -1 if kind <= PY_TYPE_BOOL + 1 or", "member: int = -1 if kind <= PY_TYPE_NONE + 1 or"),
 ])
 def test_another_quick_look_does_not_check(tmp_path, old, new):
     folder = runtime_with(tmp_path, extract_class_check.SOURCE, "_isinstance_known", old, new)

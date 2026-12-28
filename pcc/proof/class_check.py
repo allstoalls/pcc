@@ -21,7 +21,7 @@ from pcc.proof.class_check_source import (
     ladder, noted,
 )
 from pcc.proof.prelude import Eq, Refl, Tt, Unit
-from pcc.proof.runtime import Bool, Type
+from pcc.proof.runtime import Bool, Pi, Type
 
 
 def right(said: Answer, whole: Bool) -> Type:
@@ -35,44 +35,71 @@ def right(said: Answer, whole: Bool) -> Type:
             return Unit
 
 
-def of_own_class(tag: Tag, exact: Bool, inside: Bool, claims: Bool, holds_str: Bool) -> right(
-    known(63, tag, True, exact, inside, claims), ladder(ObjectTag(), tag, exact, inside, holds_str)
+def in_mro(exact: Bool, inside: Bool, claims: Bool) -> right(
+    Yes() if exact else (Yes() if inside else (No() if not claims else Ask())), exact or inside
 ):
-    """A class of the program, without a metaclass."""
-    match tag:
-        case ObjectTag():
-            if exact:
-                return Refl()
-            if inside:
-                return Refl()
-            if claims:
-                return Tt()
-            return Refl()
-        case _:
-            return Refl()
+    if exact:
+        return Refl()
+    if inside:
+        return Refl()
+    if claims:
+        return Tt()
+    return Refl()
 
 
-def of_value_class(of: Tag, tag: Tag, exact: Bool, inside: Bool, claims: Bool, holds_str: Bool) -> right(
-    known(noted(of), tag, True, exact, inside, claims), ladder(of, tag, exact, inside, holds_str)
+def not_in_mro(exact: Bool, inside: Bool, claims: Bool, whole: Bool, none: Pi[Eq[exact or inside, False], lambda _: Eq[whole, False]]) -> right(
+    Ask() if exact else (Ask() if inside else (No() if not claims else Ask())), whole
 ):
+    """The same where the whole look has another question for a class of the MRO."""
+    if exact:
+        return Tt()
+    if inside:
+        return Tt()
+    if claims:
+        return Tt()
+    return none(Refl())
+
+
+def of_object_class(
+    of: Tag, exact: Bool, inside: Bool, claims: Bool, holds_str: Bool, derives: Pi[Eq[exact or inside, False], lambda _: Eq[holds_str, False]],
+) -> right(known(noted(of), ObjectTag(), True, exact, inside, claims), ladder(of, ObjectTag(), exact, inside, holds_str)):
+    """An object of a class of the program, asked about any class but a set's."""
     match of:
-        case ObjectTag():
-            return of_own_class(tag, exact, inside, claims, holds_str)
+        case NoneTag():
+            return not_in_mro(exact, inside, claims, exact or inside, lambda e: e)
+        case BoolTag():
+            return not_in_mro(exact, inside, claims, False, lambda _: Refl())
+        case StrTag():
+            return not_in_mro(exact, inside, claims, holds_str, derives)
         case SetTag():
             return Tt()
+        case ObjectTag():
+            return in_mro(exact, inside, claims)
         case _:
-            match tag:
-                case ObjectTag():
+            return in_mro(exact, inside, claims)
+
+
+def of_value_class(
+    of: Tag, tag: Tag, exact: Bool, inside: Bool, claims: Bool, holds_str: Bool, derives: Pi[Eq[exact or inside, False], lambda _: Eq[holds_str, False]],
+) -> right(known(noted(of), tag, True, exact, inside, claims), ladder(of, tag, exact, inside, holds_str)):
+    match tag:
+        case ObjectTag():
+            return of_object_class(of, exact, inside, claims, holds_str, derives)
+        case _:
+            match of:
+                case SetTag():
                     return Tt()
                 case _:
                     return Refl()
 
 
-def same_answer(of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool, holds_str: Bool) -> right(
-    known(noted(of), tag, simple, exact, inside, claims), ladder(of, tag, exact, inside, holds_str)
-):
+def same_answer(
+    of: Tag, tag: Tag, simple: Bool, exact: Bool, inside: Bool, claims: Bool, holds_str: Bool,
+    derives: Pi[Eq[exact or inside, False], lambda _: Eq[holds_str, False]],
+) -> right(known(noted(of), tag, simple, exact, inside, claims), ladder(of, tag, exact, inside, holds_str)):
+    """``derives``: an object holds a str only if its class derives from str."""
     if simple:
-        return of_value_class(of, tag, exact, inside, claims, holds_str)
+        return of_value_class(of, tag, exact, inside, claims, holds_str, derives)
     match of:
         case ObjectTag():
             return Tt()
