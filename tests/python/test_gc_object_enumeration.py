@@ -42,10 +42,13 @@ static int32_t flags_of(PyObject *o) { return *(int32_t *)((char *)o + 12); }
 extern void pcc_gc_default_table_lock(void);
 extern void pcc_gc_default_table_unlock(void);
 extern int64_t pcc_thread_world_stop_epoch_held(void);
+extern int64_t pcc_gc_managed_pointer_rehash(int64_t capacity);
+extern int64_t pcc_py_gc_managed_pointer_cap;
 
 #define LIMIT 8192
 static PyObject *small_found[LIMIT + 1];
 static PyObject *large_found[LIMIT + 1];
+static PyObject *large_prior[LIMIT + 1];
 
 static int walk_stream(int64_t (*enumerate)(PyObject **, int64_t, int64_t),
                        PyObject **found, const uintptr_t *objects, int n, int *seen,
@@ -93,6 +96,43 @@ static int walk_large_slices(PyObject *canary) {
         }
         if (expected != count) return -16;
     }
+    /* An incomplete cursor belongs to the old array. A real rehash in this
+     * same stop must restart at physical slot zero, then cover the new
+     * stream in order. Count only the new traversal, not the old prefix. */
+    int64_t grown_cursor[3] = {0, 0, 0};
+    PyObject *before[2] = {canary, canary};
+    int64_t found = pcc_gc_managed_pointer_index_enumerate_slice(
+        before, 1, TRACKED, TRACKED, grown_cursor, 7);
+    if (found || before[0] != canary || before[1] != canary ||
+        grown_cursor[1] != 7 || grown_cursor[2]) return -19;
+    for (int64_t k = 0; k < count; ++k) large_prior[k] = large_found[k];
+    int64_t old_table = grown_cursor[0], old_cap = pcc_py_gc_managed_pointer_cap;
+    if (!old_table || old_cap < 256 || old_cap > 65536 ||
+        pcc_gc_managed_pointer_rehash(old_cap * 2) != 0 ||
+        pcc_py_gc_managed_pointer_cap != old_cap * 2) return -20;
+    int64_t grown_count = pcc_gc_managed_pointer_index_enumerate(large_found, LIMIT, TRACKED);
+    if (grown_count != count) return -21;
+    for (int64_t k = 0; k < count; ++k) {
+        int64_t same = 0;
+        for (int64_t j = 0; j < grown_count; ++j)
+            if (large_prior[k] == large_found[j]) same++;
+        if (same != 1) return -27;
+        large_prior[k] = NULL;
+    }
+    int64_t next = 0;
+    for (int step = 0; !grown_cursor[2]; ++step) {
+        if (step > 131072) return -22;
+        PyObject *out[2] = {canary, canary};
+        int64_t prior = grown_cursor[1];
+        int64_t n = pcc_gc_managed_pointer_index_enumerate_slice(out, 1, TRACKED, 0, grown_cursor, 1);
+        if (!grown_cursor[0] || grown_cursor[0] == old_table ||
+            grown_cursor[1] != (step == 0 ? 1 : prior + 1) || n < 0 || n > 1 ||
+            out[1] != canary) return -23;
+        if (n) {
+            if (next >= grown_count || out[0] != large_found[next++]) return -24;
+        } else if (out[0] != canary) return -25;
+    }
+    if (next != grown_count) return -26;
     /* An excluded bit identical to the required bit admits no object. */
     int64_t cursor[3] = {0, 0, 0};
     for (int step = 0; !cursor[2]; ++step) {
@@ -108,6 +148,7 @@ static int walk_large_slices(PyObject *canary) {
 static int walk(const uintptr_t *objects, int n, int *seen, int *small_seen,
                 int *large_seen, PyObject *canary) {
     if (pcc_stop_the_world() != 0) return -7;
+    pcc_py_gc_minor_graph_lock();
     pcc_gc_default_table_lock();
     int64_t epoch = pcc_thread_world_stop_epoch_held();
     int status = -8;
@@ -124,6 +165,7 @@ static int walk(const uintptr_t *objects, int n, int *seen, int *small_seen,
         if (pcc_thread_world_stop_epoch_held() != epoch) status = -9;
     }
     pcc_gc_default_table_unlock();
+    pcc_py_gc_minor_graph_unlock();
     if (pcc_resume_world() != 0) return -10;
     return status;
 }

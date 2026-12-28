@@ -22,6 +22,8 @@ def test_projection():
     ("(flags & excluded_flags) == 0", "(flags & excluded_flags) != 0"),
     ("store_i64(cursor, 8, index)", "store_i64(cursor, 8, index + 1)"),
     ("if index >= cap:", "if index > cap:"),
+    ("store_i64(cursor, 8, 0)", "store_i64(cursor, 8, 1)"),
+    ("ptr_diff(slots, null()) != load_i64(cursor, 0)", "ptr_diff(slots, null()) == load_i64(cursor, 0)"),
 ])
 def test_source_mutations(tmp_path, old, new):
     text = extract.INDEX.read_text()
@@ -49,15 +51,25 @@ def test_false_capacity_rejected():
                                 text.replace(old, old.replace("<=capacity", "<capacity")))
 
 
+def test_false_rebound_retains_old_slot_rejected():
+    text = (PROOF / "managed_census_slice.py").read_text()
+    old = "Eq[start_position(previous,current,slot),0]"
+    assert text.count(old) == 1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false rebind>", "pcc.proof.managed_census_slice",
+                                text.replace(old, "Eq[start_position(previous,current,slot),slot]"))
+
+
 @pytest.mark.parametrize("capacity", [0,1,2,5])
 @pytest.mark.parametrize("budget", [0,1,3,8])
 @pytest.mark.parametrize("excluded", [0,2,4])
-def test_actual_loop_matches_order_and_cursor(capacity,budget,excluded):
+@pytest.mark.parametrize("previous", [1000, 900])
+def test_actual_loop_matches_order_and_cursor(capacity,budget,excluded,previous):
     rows = [0,100,200,0,300,400,500]
     flags = {100:2,200:6,300:0,400:2,500:4}
     match = lambda p: model.eligible(p!=0,(flags.get(p,0)&2)==2,(flags.get(p,0)&excluded)!=0)
     for start in range(len(rows)+1):
-        words = {3000:1000,3008:start,3016:0,2000:len(rows)}
+        words = {3000:previous,3008:start,3016:0,2000:len(rows)}
         writes = {}
         def store(out,offset,value):
             assert out==4000 and offset%8==0 and offset//8<capacity
@@ -76,9 +88,11 @@ def test_actual_loop_matches_order_and_cursor(capacity,budget,excluded):
             "store_ptr": store,
         })
         count=fn(4000,capacity,2,excluded,3000,budget)
-        suffix=rows[start:]
+        effective=model.start_position(previous,1000,start)
+        suffix=rows[effective:]
+        assert words[3000]==1000
         expected=model.writes(suffix,match,capacity,budget)
         assert count==len(expected)
         assert list(writes.values())==expected
-        assert words[3008]==model.next_slot(start,suffix,match,capacity,budget)
+        assert words[3008]==model.next_slot(effective,suffix,match,capacity,budget)
         assert bool(words[3016])==model.done(suffix,match,capacity,budget)

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from pcc.proof.lists import append, dropped, kept, kept_append, length, taken, taken_dropped
 from pcc.proof.loops import known
-from pcc.proof.managed_census_slice_source import eligible, examined, writes, next_slot, done
+from pcc.proof.managed_census_slice_source import eligible, examined, writes, next_slot, done, start_position
 from pcc.proof.prelude import Eq, Refl, Inl, Inr, cong, sym, trans
 from pcc.proof.runtime import Bool, Fn, Nat, linear, rewrite
 
@@ -107,3 +107,23 @@ def positive_progress(rows: list[Nat],matches: Fn[Nat,Bool],capacity: Nat,budget
                     return rewrite(hit,linear())
                 case Inr(miss):
                     return rewrite(miss,linear())
+
+
+def changed_table_restarts(previous: Nat,current: Nat,slot: Nat,
+        changed: Eq[previous==current,False]) -> Eq[start_position(previous,current,slot),0]:
+    return rewrite(changed,Refl())
+
+
+def same_table_keeps_position(previous: Nat,current: Nat,slot: Nat,
+        same: Eq[previous==current,True]) -> Eq[start_position(previous,current,slot),slot]:
+    return rewrite(same,Refl())
+
+
+def rebound_exact_remaining(previous: Nat,current: Nat,slot: Nat,rows: list[Nat],
+        matches: Fn[Nat,Bool],capacity: Nat,budget: Nat,
+        changed: Eq[previous==current,False]) -> Eq[
+        append(writes(dropped(rows,start_position(previous,current,slot)),matches,capacity,budget),
+        kept(dropped(dropped(rows,start_position(previous,current,slot)),
+                examined(dropped(rows,start_position(previous,current,slot)),matches,capacity,budget)),matches)),
+        kept(rows,matches)]:
+    return rewrite(changed,exact_remaining(rows,matches,capacity,budget))

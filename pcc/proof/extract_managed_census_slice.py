@@ -40,10 +40,18 @@ Stable live storage, nonnegative valid index/count/budget, exact flag-mask
 predicate and disjoint output are premises. No claim across a back-shift
 or an unlocked mutation. Capacity and budget decrease exactly as the
 source increments total and examined. A null slot never reads flags.
+For a non-null rebound table and active cursor, a changed table identity
+resets the start to zero; already emitted old-table rows are not part of
+the new ordered stream. Same-address back-shift/ABA and completed cursor
+reactivation are not covered.
 """
 from __future__ import annotations
 
 from pcc.proof.runtime import Bool, Fn, Nat
+
+
+def start_position(previous: Nat, current: Nat, slot: Nat) -> Nat:
+    return slot if previous == current else 0
 
 
 def eligible(nonnull: Bool, required: Bool, excluded: Bool) -> Bool:
