@@ -219,6 +219,8 @@ def project(root=ROOT, overrides=None):
         data[kind] = (rows, count, offset, role, dealloc, digest(release))
     # The raw tag dispatch includes pointer-free/C-extension checks ahead of
     # these families: lock the ABI type constants and actual CEXT predicate.
+    # Registered extension count is now read with acquire semantics. The
+    # builtin tag offset is still negative independently of that snapshot.
     abi_tree = module(root, ABI, overrides)
     values = [n for n in abi_tree.body if isinstance(n, ast.AnnAssign) and ast.unparse(n.target) == 'ABI_CONSTANTS']
     require(len(values) == 1, 'ABI table')
@@ -270,7 +272,7 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'frontends/python/codegen/user_function_lowering.py:_finish_native_callable_metadata': '3c18defccad4915cd32a4ef379e5a9f17348a81e35fb466eef19d556c6db71c0',
  'pcc_gc_visit_object_slots': '345ba2ac7a9a1778723d4c80cc7190d6e74f294a62897df4b997beecad3f0add',
  'pcc_gc_visit_object_slots_slice': '2af579e761bddef327307c13f850160b73a9e687c2d1d8acc0d304a66e657eb2',
- 'runtime/py/py_capi_type_runtime.py:pcc_capi_is_cext_type_tag': '3918fc340f98021ab2c3668e6e99f23d6ad818468b01e13698cc3abce654d456',
+ 'runtime/py/py_capi_type_runtime.py:pcc_capi_is_cext_type_tag': '72729bbc8a38a38e34081b8b45a5c1f59b09228ed257a13e81d157fd2d7dfe7b',
  'runtime/py/py_code_object.py:CODE_OBJECT': '270f20035ff2a2dc283136cd7794773410ad9544df2dde097b7fba7a75d06497',
  'runtime/py/py_code_object.py:_FUNC_DEFINITION': 'f158980b0a24503f8d96a301057a43b8ea9023f8cd2c4cb923f741f1388c17eb',
  'runtime/py/py_code_object.py:py_code_of': 'bf6f165e4be0700eff5f7e403cf24390e83ef0f4210aff882a5f97c1245e8d44',
