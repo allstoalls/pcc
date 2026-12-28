@@ -82,6 +82,9 @@ class Installation:
         """The library file made of what this installation kept."""
         rows = []
         for kept in sorted((self.root / self.name / "kept").glob("??/*/*")):
+            # A real build also records source answers and backend objects.
+            if kept.suffix not in (".pcm", ".pcx"):
+                continue
             data = kept.read_bytes()
             first = data.split(b"\n", 1)[0]
             place = first.split(b"\t")[-1] if kept.suffix == ".pcm" else json.loads(first)[-1]
