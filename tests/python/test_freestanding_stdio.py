@@ -68,6 +68,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "_free",
             "_lseek",
             "_malloc",
+            "_memcpy",
             "_open",
             "_openat",
             "_pcc_errno_get",
@@ -91,6 +92,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
         expected = {
             "free",
             "malloc",
+            "memcpy",
             "pcc_initial_envp",
             "pcc_errno_get",
             "pcc_errno_message_into",
@@ -100,9 +102,15 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             expected.add("pcc_sole_thread")
         assert set(undefined.stdout.split()) - {"U"} == expected
 
+    # fwrite now copies buffered input with the common owned memory service.
     # Those dependencies must be provided by distinct owned runtime members,
     # not an accidental host libc import.
     prefix = "_" if sys.platform == "darwin" else ""
+    memory_object = runtime_member(tmp_path, "freestanding_mem_str")
+    memory_symbols = object_symbols(memory_object, undefined=False)
+    assert memory_symbols.returncode == 0
+    assert any(line.endswith(" T " + prefix + "memcpy")
+               for line in memory_symbols.stdout.splitlines())
     errno_object = runtime_member(tmp_path, "freestanding_errno")
     errno_symbols = object_symbols(errno_object, undefined=False)
     assert errno_symbols.returncode == 0
