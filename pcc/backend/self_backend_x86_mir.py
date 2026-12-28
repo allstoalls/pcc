@@ -50,6 +50,7 @@ from .self_backend_x86_dynamic_stack import has_checked_dynamic_stack
 from .self_backend_x86_mir_select import EMPTY_SELECTION, X86MIRSelection, select_x86_operands
 
 from pcc.unsafe import free, int_to_ptr, load_i32, malloc, ptr_to_int, store_i32
+from bisect import bisect_right
 import struct
 
 # Physical x86 register IDs. rsp/rbp are fixed frame registers; r10/r11
@@ -226,17 +227,25 @@ def _root_home_offsets(plan: FunctionStackMapPlan) -> set[int]:
     return offsets
 
 
-def _overlaps(offset: int, width: int, root_offsets: set[int],
-              addressable: list[tuple[int, int]]) -> bool:
-    low = offset - width
-    if root_offsets:
-        for root in range(low + 1, offset + 8):
-            if root in root_offsets:
-                return True
-    for begin, end in addressable:
-        if low < end and begin < offset:
-            return True
-    return False
+def _join_ranges(ranges: list[tuple[int, int]]) -> tuple[list[int], list[int]]:
+    """The starts and the ends of the bytes in ``ranges``, in order and with
+    overlapping and touching ranges joined, for ``_overlaps``."""
+    starts: list[int] = []
+    ends: list[int] = []
+    for begin, end in sorted(ranges):
+        if ends and begin <= ends[-1]:
+            ends[-1] = max(ends[-1], end)
+        else:
+            starts.append(begin)
+            ends.append(end)
+    return starts, ends
+
+
+def _overlaps(low: int, high: int, starts: list[int], ends: list[int]) -> bool:
+    """Whether a byte from ``low`` up to ``high`` is in the joined ranges: the
+    first range that ends above ``low`` tells (pcc/proof/joined_ranges.py)."""
+    index = bisect_right(ends, low)
+    return index < len(ends) and starts[index] < high
 
 
 def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, abi: X86MIRABI):
@@ -464,6 +473,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
     roots = _root_home_offsets(plan)
     addressable = [(slot.offset - slot.allocated_type.slot_size, slot.offset)
                    for slot in func.alloca_slots.values()]
+    starts, ends = _join_ranges(addressable + [(root - 8, root) for root in roots])
     values: list[X86MIRValue] = []
     pinned: list[int] = []
     for value_id,(type_id,width,pointer) in enumerate(typed):
@@ -476,7 +486,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
         alloca = kernel.alloca_offset(value_id) >= 0
         used = kernel.value_is_used(value_id)
         values.append(X86MIRValue(value_id, type_id, width, pointer, home, alloca, used))
-        overlap=home>=width and _overlaps(home,width,roots,addressable)
+        overlap=home>=width and _overlaps(home-width,home,starts,ends)
         if value_id in pair_ids and overlap:
             return None
         if value_id in pair_ids or alloca or home < width or overlap:
@@ -586,7 +596,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
     return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), pair_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)), selection, returned, abi)
 
 
-def _mask(values: tuple[int, ...]) -> int:
+def _mask(values) -> int:
     result = 0
     for value in values:
         if value >= 0:
@@ -594,56 +604,61 @@ def _mask(values: tuple[int, ...]) -> int:
     return result
 
 
+_BITS_AT_ONCE = 60
+
+
 def _bits(mask: int):
-    while mask:
-        bit = mask & -mask
-        yield bit.bit_length() - 1
-        mask ^= bit
+    """The numbers of the set bits of ``mask``, lowest first.
 
-
-def _packed_bits(mask: int):
-    """Enumerate large nonnegative CSR masks without per-bit wide arithmetic.
-
-    Skip zero chunks by the lowest remaining set bit. Within a 256-bit
-    chunk, use the same ascending bit walk; do not retain a second row or
-    change edge order, capacities, rank, or physical-register allocation.
+    A mask is as wide as its function has values, so the wide arithmetic is
+    done once for the next sixty bits and not for each bit
+    (pcc/proof/mask_bits.py).
     """
     if mask < 0:
-        raise ValueError("x64 MIR packed graph requires a nonnegative mask")
-    if mask.bit_length() <= 256:
-        yield from _bits(mask)
-        return
-    chunk_mask = (1 << 256) - 1
+        raise ValueError("x64 MIR masks are nonnegative")
+    word_mask = (1 << _BITS_AT_ONCE) - 1
+    base = 0
     while mask:
-        low = mask & -mask
-        base = ((low.bit_length() - 1) // 256) * 256
-        word = (mask >> base) & chunk_mask
+        clear = (mask & -mask).bit_length() - 1
+        base += clear
+        mask >>= clear
+        word = mask & word_mask
         while word:
-            bit = word & -word
-            yield base + bit.bit_length() - 1
-            word ^= bit
-        mask &= ~(chunk_mask << base)
+            low = word & -word
+            yield base + low.bit_length() - 1
+            word ^= low
+        mask >>= _BITS_AT_ONCE
+        base += _BITS_AT_ONCE
 
 
 def _liveness(mir: X86MIRFunction) -> tuple[list[int], list[int]]:
     count = len(mir.blocks)
-    uses = [0] * count
-    defs = [0] * count
     predecessors: list[list[int]] = [[] for _ in range(count)]
+    upward: list[set[int]] = []
+    defined: list[set[int]] = []
     for block in mir.blocks:
-        defined = _mask(block.phi_defs)
-        upward = 0
+        # -1 stands for no value.
+        done = {-1, *block.phi_defs}
+        needed: set[int] = set()
         for operation in block.instructions:
-            upward |= _mask(operation.inputs) & ~defined
-            if operation.result >= 0:
-                defined |= 1 << operation.result
-        upward |= _mask(block.terminator_inputs) & ~defined
-        uses[block.block_id] = upward
-        defs[block.block_id] = defined
+            for value in operation.inputs:
+                if value not in done:
+                    needed.add(value)
+            done.add(operation.result)
+        for value in block.terminator_inputs:
+            if value not in done:
+                needed.add(value)
+        upward.append(needed)
+        defined.append(done)
         for successor in block.successors:
             predecessors[successor].append(block.block_id)
         for leave in block.exits:
             predecessors[leave.target].append(block.block_id)
+    # Only a value that some block takes from another is ever in a live set,
+    # so the other definitions need no bit.
+    crossing = set().union(*upward, *mir.edge_uses.values())
+    uses = [_mask(needed) for needed in upward]
+    defs = [_mask(done & crossing) for done in defined]
     live_in = [0] * count
     live_out = [0] * count
     queued = [True] * count
@@ -739,7 +754,7 @@ def _fill_packed_interference(mir: X86MIRFunction, candidate_mask: int,
                 return
             others = live & candidate_mask & ~(1 << value)
             pos = cursor[value]
-            for other in _packed_bits(others):
+            for other in _bits(others):
                 arena.set(pos, other)
                 pos += 1
                 arena.set(cursor[other], value)
@@ -845,7 +860,7 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
             if edge_events * 8 > _PACKED_GRAPH_MAX_BYTES:
                 raise MIRAllocationBudgetExceeded("x64 MIR packed interference bound")
             degree[value] += amount
-            for other in _packed_bits(others):
+            for other in _bits(others):
                 degree[other] += 1
         else:
             interference[value] |= others
@@ -863,8 +878,9 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
     for block in mir.blocks:
         weight = 1 << min(3 * loop_depth[block.block_id], 9)
         live = live_out[block.block_id] | _mask(block.terminator_inputs)
-        for value in _bits(_mask(block.terminator_inputs)):
-            weights[value] += weight
+        for value in set(block.terminator_inputs):
+            if value >= 0:
+                weights[value] += weight
         leaving = len(block.exits)
         for position in range(len(block.instructions) - 1, -1, -1):
             operation = block.instructions[position]
@@ -904,10 +920,10 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True,
                         aliases[dest].append(operand)
                         aliases[operand].append(dest)
             live &= ~dest_bit
-            inputs = _mask(operation.inputs)
-            live |= inputs
-            for value in _bits(inputs):
-                weights[value] += weight
+            live |= _mask(operation.inputs)
+            for value in set(operation.inputs):
+                if value >= 0:
+                    weights[value] += weight
         block_body_live[block.block_id] = live
         for phi in block.phi_defs:
             interfere(phi, live)

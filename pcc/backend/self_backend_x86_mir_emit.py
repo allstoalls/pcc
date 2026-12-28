@@ -159,7 +159,7 @@ def _filled(count: int, byte: int) -> list[str]:
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
-               "last_calls","calls_ahead","next_block","edge_ways","flag_selects",
+               "last_calls","calls_ahead","next_block","edge_ways","flag_selects","retirable",
                "_retire_register_owner","_retire_register_masks")
 
     def __init__(self, func, plan, mir: X86MIRFunction, allocation: X86MIRAllocation, compact_padding=None, frame_layout=None):
@@ -169,6 +169,13 @@ class Lowerer:
         self.allocation = allocation
         self.kernel = get_indexed_function_kernel(func)
         self.pinned = set(mir.pinned)
+        # The values that ``retire`` writes something for when they die.
+        self.retirable = 0
+        for value in mir.values:
+            register = allocation.registers[value.value_id]
+            if (value.pointer and value.value_id not in self.pinned
+                    and (register < 0 or register in _SCANNED_REGISTERS)):
+                self.retirable |= 1 << value.value_id
         self.flag_branches: dict[int, str] = {}
         # The same for an exit in the middle of a block, by its edge, and for
         # a select, by its instruction.
@@ -1137,7 +1144,7 @@ class Lowerer:
             place=self.locations[landing]
             if place is None or place.kind!="address":raise MIRUnsupported("no frame slot for an error landing")
             moves.append(f"  mov DWORD PTR [rbp - {place.payload}], {payload}")
-        if self.calls_ahead[leave.target]:moves.extend(self.retire(_bits(after&~entering),entering))
+        if self.calls_ahead[leave.target]:moves.extend(self.retire(_bits(after&self.retirable&~entering),entering))
         if moves:
             stub=x64._block_label(self.func.name,name+".edge."+str(leave.edge_id))
             cold_lines.extend(("",stub+":"));cold_lines.extend(_without_flags(moves));cold_lines.append("  jmp "+target)
@@ -1161,7 +1168,7 @@ class Lowerer:
                 temporary=_register(10,1);lines.extend(self.copy(temporary,value));value=temporary
             lines.extend((f"  test {_text(value)}, {_text(value)}","  jne "+target))
         if leave.position<=self.last_calls[block_id] or self._calls_follow(block):
-            lines.extend(_without_flags(self.retire(_bits(entering&~after),after)))
+            lines.extend(_without_flags(self.retire(_bits(entering&self.retirable&~after),after)))
         return lines
 
     def leave_by_edge(self,func,kernel,edge_id,cold_lines):

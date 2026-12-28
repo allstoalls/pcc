@@ -958,8 +958,8 @@ def test_mir_packed_clobber_union_deduplicates_repeated_allowed_updates(monkeypa
         yield from original(mask)
     monkeypatch.setattr(planner, "_bits", counted)
     packed = planner.allocate_x86_mir(mir, force_packed=True)
-    # One visit for the unioned call mask and one for the final add inputs.
-    assert len(visits) == 2
+    # One visit, for the union of the call masks.
+    assert len(visits) == 1
     monkeypatch.setattr(planner, "_bits", original)
     dense = planner.allocate_x86_mir(mir)
     assert packed.allowed == dense.allowed
@@ -993,7 +993,7 @@ entry:
     assert packed.instruction_live_after == dense.instruction_live_after
 
 
-def test_mir_packed_sparse_bits_exact_ascending_and_nonnegative():
+def test_mir_bits_exact_ascending_and_nonnegative():
     import random
     import pytest
     from pcc.backend import self_backend_x86_mir as planner
@@ -1007,9 +1007,25 @@ def test_mir_packed_sparse_bits_exact_ascending_and_nonnegative():
             mask |= 1 << rng.randrange(width)
         cases.append(mask)
     for mask in cases:
-        assert tuple(planner._packed_bits(mask)) == tuple(planner._bits(mask))
+        assert tuple(planner._bits(mask)) == tuple(
+            number for number, digit in enumerate(reversed(bin(mask)[2:])) if digit == "1")
     with pytest.raises(ValueError):
-        tuple(planner._packed_bits(-1))
+        tuple(planner._bits(-1))
+
+
+def test_mir_frame_overlap_is_that_of_some_range():
+    import random
+    from pcc.backend import self_backend_x86_mir as planner
+    rng = random.Random(17)
+    for _ in range(300):
+        ranges = [(begin, begin + rng.randrange(9)) for begin in
+                  (rng.randrange(60) for _ in range(rng.randrange(7)))]
+        starts, ends = planner._join_ranges(ranges)
+        assert all(end < begin for end, begin in zip(ends, starts[1:]))
+        for low in range(64):
+            for high in range(low + 1, low + 10):
+                assert planner._overlaps(low, high, starts, ends) == any(
+                    low < end and begin < high for begin, end in ranges), (ranges, low, high)
 
 
 def test_mir_sparse_csr_packed_iterator_preserves_dense_color_and_edges(monkeypatch):
@@ -1024,13 +1040,13 @@ def test_mir_sparse_csr_packed_iterator_preserves_dense_color_and_edges(monkeypa
     mir = planner.build_x86_mir(func, plan)
     assert mir is not None
     dense = planner.allocate_x86_mir(mir)
-    original = planner._packed_bits
+    original = planner._bits
     wide = []
     def counted(mask):
         if mask.bit_length() > 256:
             wide.append(mask.bit_count())
         yield from original(mask)
-    monkeypatch.setattr(planner, "_packed_bits", counted)
+    monkeypatch.setattr(planner, "_bits", counted)
     packed = planner.allocate_x86_mir(mir, force_packed=True)
     assert wide and packed.interference == dense.interference
     assert packed.allowed == dense.allowed
