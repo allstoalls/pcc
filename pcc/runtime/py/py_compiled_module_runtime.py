@@ -26,6 +26,7 @@ from pcc.unsafe import (
     load_i8,
     load_i32,
     load_i64,
+    logical_shift_right_i64,
     load_ptr,
     malloc,
     memcpy,
@@ -82,6 +83,7 @@ py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_take_frames = extern("py_exc_take_frames", (c_ptr, c_ptr), c_void)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_with_default = extern("py_obj_getattr_with_default", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
@@ -208,18 +210,21 @@ def pcc_runtime_module_class():
 
 
 def _name_bucket(name, length: int) -> int:
-    """One of 512 buckets, from the end of the name: modules of one package
-    share the start, and an import asks this each time.
+    """One of 512 buckets, from the last eight bytes of the name: modules of
+    one package share the start, and an import asks this each time.
 
     512 keeps the pcc closure's ~500 modules at roughly one node per bucket.
     The lookup compares the names, so any choice finds the same node.
     """
     value: int = length
-    index: int = length - 8 if length > 8 else 0
-    while index < length:
-        value = ((value * 33) + load_i8(name, index)) & 4294967295
-        index = index + 1
-    return value & 511
+    if length >= 8:
+        value = load_i64(name, length - 8)
+    else:
+        index: int = 0
+        while index < length:
+            value = value * 256 + (load_i8(name, index) & 255)
+            index = index + 1
+    return logical_shift_right_i64(value * -7046029254386353131, 55)
 
 
 def _lookup_init_node(name):
@@ -897,7 +902,8 @@ def _is_initializing(module, slots) -> bool:
     running: int = 0
     store_ptr(aux, 0, py_obj_getattr_maybe(module, cstr("__spec__")))
     if not ptr_is_null(load_ptr(aux, 0)) and not ptr_eq(load_ptr(aux, 0), global_load_ptr("py_None")):
-        store_ptr(temp, 0, py_obj_getattr_maybe(load_ptr(aux, 0), cstr("_initializing")))
+        # A spec that importlib never ran has no such attribute.
+        store_ptr(temp, 0, py_obj_getattr_with_default(load_ptr(aux, 0), global_load_ptr("py_False"), cstr("_initializing")))
         if not ptr_is_null(load_ptr(temp, 0)):
             running = py_obj_truthy(load_ptr(temp, 0))
             py_sys_modules_owner_drop(slots, _MI_TEMP)
@@ -914,7 +920,7 @@ def _settled_alone(module) -> bool:
         return False
     settled: bool = ptr_eq(spec, global_load_ptr("py_None"))
     if not settled:
-        running = pcc_class_attr_load_alone(spec, cstr("_initializing"), null(), null())
+        running = pcc_class_attr_load_alone(spec, cstr("_initializing"), null(), global_load_ptr("py_False"))
         settled = ptr_eq(running, global_load_ptr("py_False"))
         py_decref(running)
     py_decref(spec)

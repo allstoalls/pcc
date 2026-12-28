@@ -82,7 +82,7 @@ temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
 running: int = 0
 store_ptr(aux, 0, py_obj_getattr_maybe(module, cstr('__spec__')))
 if not ptr_is_null(load_ptr(aux, 0)) and (not ptr_eq(load_ptr(aux, 0), global_load_ptr('py_None'))):
-    store_ptr(temp, 0, py_obj_getattr_maybe(load_ptr(aux, 0), cstr('_initializing')))
+    store_ptr(temp, 0, py_obj_getattr_with_default(load_ptr(aux, 0), global_load_ptr('py_False'), cstr('_initializing')))
     if not ptr_is_null(load_ptr(temp, 0)):
         running = py_obj_truthy(load_ptr(temp, 0))
         py_sys_modules_owner_drop(slots, _MI_TEMP)
@@ -97,7 +97,7 @@ if ptr_is_null(spec):
     return False
 settled: bool = ptr_eq(spec, global_load_ptr('py_None'))
 if not settled:
-    running = pcc_class_attr_load_alone(spec, cstr('_initializing'), null(), null())
+    running = pcc_class_attr_load_alone(spec, cstr('_initializing'), null(), global_load_ptr('py_False'))
     settled = ptr_eq(running, global_load_ptr('py_False'))
     py_decref(running)
 py_decref(spec)

@@ -62,6 +62,22 @@ tell("again", value)
 tell("names", shop_names)
 print(sys.modules["shop.part"] is first)
 
+# What the spec says of a module that importlib runs, or never ran.
+now = sys.modules["shop.part"]
+for running in (True, False, 0, "", "x", None):
+    now.__spec__._initializing = running
+    tell("running", value)
+    tell("running", value)
+del now.__spec__._initializing
+tell("no word", value)
+tell("no word", value)
+spec, now.__spec__ = now.__spec__, None
+tell("no spec", value)
+now.__spec__ = types.SimpleNamespace()
+tell("empty spec", value)
+tell("empty spec", value)
+now.__spec__ = spec
+
 import ring_a
 import ring_b
 print(ring_a.other(), ring_b.other(), ring_b.seen)
