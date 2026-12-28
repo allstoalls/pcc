@@ -545,7 +545,7 @@
       "scope": "Type statements construct a TypeAliasType with a delayed evaluator and cache a successful value. The class-scope path retains the class namespace. The lifter still diagnoses a raw alias reaching it without the rewrite.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e1d58b89cb7abdbf31ea413acb59479402dba077e4046f8da92920b7845da2b9",
+        "source_revision": "sha256:30896e0b3add109f7abcd2a8a7fb61cb338707c8eadd04b9bf3090f7ff3771ab",
         "sources": [
           {
             "path": "pcc/frontends/python/class_annotations.py",
@@ -569,7 +569,7 @@
           },
           {
             "path": "pcc/stdlib/_typing.py",
-            "sha256": "0510a060b7f044f8cd01f405d043d3ba6e9a20c55734e34dae8dda1f48e56bdd"
+            "sha256": "879fcf8e5ecfba23dbf29c08a25f9de174ecacaf078d3dd3f2104405922997fd"
           }
         ]
       },
@@ -739,23 +739,27 @@
       "scope": "A class whose base is the builtin list, set or frozenset, compiled natively: instances hold their own container in a reserved hidden slot, inherit every method and operator from the builtin's native namespace, are unhashable unless the base is frozenset, and inherited operations return plain list, set and frozenset objects; user methods override and reach the builtin through super(). Source implementation and host-pcc0 native program differentials against CPython are present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5cf0a4d827cfc142479d85c0839eaddf1e6e851f2a4e509a7f26e6d92a92165f",
+        "source_revision": "sha256:a874a3f903557b3c0e7bb81e988c61201c8e76f14c211122462624d709b8524e",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
+            "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "554f31cb3f8953efa32f6fc772bc9635f0a59cc8752b00e28de8b127cf112b78"
+            "sha256": "8909ed958b39c6d0eda63d2cee58c42ac2e8c454d40571f72c40e895d07c5b1a"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "8f21598cf11fd7d586399b36d9e0750006bba87072180fc49553e154afd55cab"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "63f95b9a3551af520312984cf6cf636f17a6690ce5dd466155b34c2c9440afd6"
+            "sha256": "191c37b079efb7329d0103bc055874c168fdfc57a86554afc7d9428cd9b43727"
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+            "sha256": "d33b4560888cae81f21f57af121d89c21fcdad57d88c894f5b165f850e72c8c2"
           }
         ]
       },
@@ -763,7 +767,8 @@
       "tests": [
         "tests/python/test_native_list_set_subclasses.py::test_container_subclasses_lower_natively_and_mark_their_classes",
         "tests/python/test_native_list_set_subclasses.py::test_list_and_set_subclass_program_matches_cpython",
-        "tests/python/test_native_class_scope.py::test_program_matches_cpython"
+        "tests/python/test_native_class_scope.py::test_program_matches_cpython",
+        "tests/python/test_container_namespace_probe.py::test_exact_bytes_probe_owns_hits_and_preserves_the_full_fallback"
       ],
       "diagnostics": [],
       "evidence": []
@@ -1019,23 +1024,27 @@
       "scope": "Subscripting list, tuple, dict, set or type builds types.GenericAlias with __origin__, __args__ and __parameters__ (the type variables of the arguments in order of first appearance, also inside nested aliases); subscripting an alias with parameters substitutes them (list[T][int], dict[T, list[U]][str, float]) and raises CPython's TypeError for an alias without parameters and for a wrong count; X | Y over types and None builds the union type (typing.Union in 3.15) with order-insensitive equality, duplicate collapse and isinstance/issubclass support. pcc/stdlib/types.py implements both; the runtime imports it on first use and the dependency scan includes it for builtin generic subscripts. Host-pcc0 native program differential against CPython is present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:f25a15d379dd9f51cea55fd6500e54f4727e4b58ac35d701630d9f920d891f53",
+        "source_revision": "sha256:7fa2a35476be0df60fc78570c091d23a73c355d18c8abe868acdeea1fc97cf7c",
         "sources": [
           {
-            "path": "pcc/stdlib/types.py",
-            "sha256": "3e849c81095eda911c7a9d410ae292116662b22906fdde7c4c197154b27cfd5b"
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "33175f4737424730a96e3431888f3389e32e5bdd879b5ee019c98332e39d894c"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "63f95b9a3551af520312984cf6cf636f17a6690ce5dd466155b34c2c9440afd6"
+            "sha256": "191c37b079efb7329d0103bc055874c168fdfc57a86554afc7d9428cd9b43727"
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "1daedc5bba40d79789fc90073c56820f4f440dc9a4edf5dda9dc0c2292d06a65"
+            "sha256": "d33b4560888cae81f21f57af121d89c21fcdad57d88c894f5b165f850e72c8c2"
           },
           {
-            "path": "pcc/frontends/python/pipeline_import_scan.py",
-            "sha256": "4ad482d6e66f6512f51fddbf621df08a98b2ff87ca9878029f5e2a08dcff176b"
+            "path": "pcc/stdlib/_pcc_type_alias.py",
+            "sha256": "c400a88523d566fa1083ad195732f8330ad7d37a3ed79e1e428e3d076fa5c06c"
+          },
+          {
+            "path": "pcc/stdlib/types.py",
+            "sha256": "9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58"
           }
         ]
       },
@@ -1043,7 +1052,8 @@
       "tests": [
         "tests/python/test_native_generic_alias.py::test_generic_alias_program_matches_cpython",
         "tests/python/test_native_generic_alias.py::test_builtin_generic_subscript_brings_in_the_types_module",
-        "tests/python/test_typing_generic_runtime.py"
+        "tests/python/test_typing_generic_runtime.py",
+        "tests/python/test_native_generic_alias.py::test_alias_parameter_discovery_is_lazy_retriable_and_identity_based"
       ],
       "diagnostics": [],
       "evidence": []
@@ -1408,71 +1418,75 @@
       "scope": "typing is resolved at compile time; Generic, Protocol and TypeVar, bare or through the typing module, have run-time values from the owned _typing module (pcc/stdlib/_typing.py), which the dependency scan includes for a source that uses them and the runtime imports on first use. T = TypeVar('T', ...) binds a TypeVar with CPython's name, bound, constraints, variance and default checks and repr. Generic[...] and Protocol[...] follow typing's __mro_entries__ as bases: Generic and Protocol are in __mro__, a class with a subscripted base records __orig_bases__, and typing's __init_subclass__ sets __parameters__ and raises CPython's errors (plain Generic, Generic[...] twice, type variables missing from Generic[...]). C[args] returns a cached alias with __origin__, __args__ and __parameters__, substitutes type variables (Pair[int, T][str]), applies TypeVar defaults, converts None and strings (ForwardRef), sets __orig_class__ on the instance an alias creates, and raises CPython's TypeError for a class without type parameters (IntBox[str]) and for a wrong count. isinstance and issubclass call __instancecheck__ and __subclasscheck__ of a classinfo that is an instance, so an alias refuses class checks. A run-time TypeVar is a module global that other modules import by name. A typing import of names the module does not otherwise assign binds nothing at run time, also when it names other forms (from typing import Callable, TypeVar) or sits in an if or try statement. A name that a typing import binds and a module-level statement also assigns (a try/except ImportError fallback such as Protocol = None) is a module global that the import stores Generic, Protocol or TypeVar in, so reads in the module and its functions load it, a handler that runs rebinds it, a bare base of it is a run-time base and Protocol[...] or Generic[...] through it follows the typing class. typing.TYPE_CHECKING imported into such a name stores False; another typing form imported into such a name stores nothing, so the global is unbound until a statement assigns it and a read before then raises NameError where CPython reads the form. Gaps: a TypeVar whose bound or constraints name another typing form (bound=Callable) stays compile-time: it binds no value, and a class over it keeps the compile-time handling (no Generic base, no __orig_bases__); typing forms other than Generic, Protocol and TypeVar (Callable, Optional, Any, List, ...) and the typing module object itself (import typing; typing.Optional) have no native run-time value; TypeVar.__module__ is 'typing' rather than the defining module; ParamSpec, TypeVarTuple and Unpack, the | of an alias, runtime_checkable protocol checks and refusing to instantiate a protocol are not provided; __orig_bases__ is assigned first in the class body, so it is visible there and a body assignment of the name wins; a class subscripting another typing form (List[int]) as a base records no __orig_bases__. Host-pcc0 IR obligations and native programs (one module with combined typing imports, and two modules sharing a TypeVar) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:aba08e3437e0d5456fb89296234baf12c564aeeb7a5ea8f3356062b3801b18c0",
+        "source_revision": "sha256:585900d6f3e50a462e4010f79253571d0665c08d35e6868c4a99f908646751c6",
         "sources": [
           {
-            "path": "pcc/stdlib/_typing.py",
-            "sha256": "9031c20b392eeeadd953c8d9da144140f99ea5f25df8fac823e5a207d1f2a7cc"
-          },
-          {
-            "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "cfb859f296da2b417ef035ec32fd2bc937d2bd09ce255a0ca9fb8498574b210f"
-          },
-          {
-            "path": "pcc/frontends/python/codegen/typing_lowering.py",
-            "sha256": "84e3174f88a60bcc48f31d2995497a75a1003caa57c0548bff62290196d6a2d5"
-          },
-          {
-            "path": "pcc/frontends/python/codegen/name_lowering.py",
-            "sha256": "6abfef0887dfc7af9eb5d9a90cd8907fc35f3e2fac60896c048ace12a5e49209"
+            "path": "pcc/frontends/python/codegen/assignment_statement_lowering.py",
+            "sha256": "b9b58f808f5ea62e1094b1ccb4548bde6e1f5ce9fa4b144b2c1d23b5341d74f9"
           },
           {
             "path": "pcc/frontends/python/codegen/attr_load_lowering.py",
-            "sha256": "1cad0f3a3676d73328308b8c7881036f033ab4b9eeef9ccc104e294bdacc9b30"
+            "sha256": "40ba439e169a4ea458487fdca6351bf836bf30258c91f57fdaf3105ed5eed357"
           },
           {
-            "path": "pcc/frontends/python/codegen/assignment_statement_lowering.py",
-            "sha256": "cf5666477bf92d8ffdc6201a11942036ff819f1ee51f88388ae684fe9907c989"
-          },
-          {
-            "path": "pcc/frontends/python/pipeline_import_scan.py",
-            "sha256": "4ad482d6e66f6512f51fddbf621df08a98b2ff87ca9878029f5e2a08dcff176b"
-          },
-          {
-            "path": "pcc/frontends/python/codegen/runtime_abi.py",
-            "sha256": "3045cb894ef8611801fd3202855b198f2b721b04522e842357a29d7bf3510ff9"
-          },
-          {
-            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "63f95b9a3551af520312984cf6cf636f17a6690ce5dd466155b34c2c9440afd6"
-          },
-          {
-            "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "fc2655910e9c53dcd31b254ce7208f49a27f9dba83fb91cfa1fdf31ad3200e8c"
-          },
-          {
-            "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "ad4bbb9c97958304c9926a5f853d357942ec29f07d896c610456bb939444bd99"
-          },
-          {
-            "path": "pcc/frontends/python/codegen/isinstance_lowering.py",
-            "sha256": "459de2bd9247bf52c90bc2118d41b52e12c9384d35d3c671e258a41f9fa4b2dd"
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "152c4a65986adac8d2b3fbd59cac4e093250256838332638f77661b6439544bb"
           },
           {
             "path": "pcc/frontends/python/codegen/generation_lowering.py",
-            "sha256": "4c962a529fded41f612830e5c183f7ff5ea8be99d30d5528393376b4e529d826"
-          },
-          {
-            "path": "pcc/frontends/python/codegen/module_global_lowering.py",
-            "sha256": "a6d9eeb9931f4b8da835b68775a46cf5f1dd764e65c9b4c193787c43ccde037d"
-          },
-          {
-            "path": "pcc/stdlib/types.py",
-            "sha256": "3e849c81095eda911c7a9d410ae292116662b22906fdde7c4c197154b27cfd5b"
+            "sha256": "6e4db1bb7b9fc72da5ff45e4d311e9a96033e7f9a98c19632c3d281d651d5e97"
           },
           {
             "path": "pcc/frontends/python/codegen/import_lowering.py",
-            "sha256": "c02b11c6e7f733d9981ebf1348f8d89e0b9075caba923ded4694ab91d85e4bcc"
+            "sha256": "a7813d753a565753869cb728d75af2702a700280ff89ef8a19d2eef36a4fedb2"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/isinstance_lowering.py",
+            "sha256": "f42f020dba329bd310876afb66350f79b78703b93426764bd4237314984b49a2"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/module_global_lowering.py",
+            "sha256": "02f131a7dc5ba89c354391a41040f7520cd4d2352dd815e8be47d93d4ad28fbb"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/name_lowering.py",
+            "sha256": "4ce5f7c64b911f694f4c44eebe38de01aa10c95a8e2e4777d947178231108272"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/runtime_abi.py",
+            "sha256": "66a2acbfd3a81967dacec5612e35a79979f7921e8d64e91f7c00f9d3fbd11fc5"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/typing_lowering.py",
+            "sha256": "3fc0933bde4f287712cf91764f1c0b1b870040b6219222709be6fd61bdfd59be"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "0936cf807462250082e29e7f2457230f9332d56172d8a3df6c179b8b66459a10"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "44c80a313e29372c73a21939bcf2838da16d77be34290e8eff84da7829c40dd0"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "33175f4737424730a96e3431888f3389e32e5bdd879b5ee019c98332e39d894c"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "191c37b079efb7329d0103bc055874c168fdfc57a86554afc7d9428cd9b43727"
+          },
+          {
+            "path": "pcc/stdlib/_pcc_type_alias.py",
+            "sha256": "c400a88523d566fa1083ad195732f8330ad7d37a3ed79e1e428e3d076fa5c06c"
+          },
+          {
+            "path": "pcc/stdlib/_typing.py",
+            "sha256": "879fcf8e5ecfba23dbf29c08a25f9de174ecacaf078d3dd3f2104405922997fd"
+          },
+          {
+            "path": "pcc/stdlib/types.py",
+            "sha256": "9343ae6ff9c982d6b0a017f1a2750a11f478dfe2298ab3d73e51f98b88f4ca58"
           }
         ]
       },
@@ -2313,19 +2327,23 @@
       "scope": "Compile string.Template for the default ASCII identifier syntax, substitute and safe_substitute, and contextlib.closing for synchronous resources. Custom regular expressions, Template introspection and an end-to-end Cython build are outside this check.",
       "implementation": {
         "status": "supported",
-        "source_revision": "d33b8a5a0034023053348541ee667de37da85251",
+        "source_revision": "sha256:a0ba3820ff780e04bd3f47b8d9435c016f7fb210d3d79b8cc5b7274bc725d848",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_import_policy.py",
-            "sha256": "e4ef56123448dac4cab57414fde27e1fe53ee5f56d063971d1114153725e1171"
+            "sha256": "2847b30bda717406c56344f9ac9d34152bfedf77783cb8eece50317138814a80"
+          },
+          {
+            "path": "pcc/stdlib/_sre.py",
+            "sha256": "540190d6822d122224459a64c6a8fd23f5e7568c28d164e4abea1ec915535678"
           },
           {
             "path": "pcc/stdlib/contextlib.py",
-            "sha256": "f515d23ce2eb98919f67aef4de75e79ab7dcdd31ec872de5126567a1372a145b"
+            "sha256": "2ae53ef39ffdc6843feff3670325031f6c3ed28fea2c90559c0e2a3105f469f1"
           },
           {
-            "path": "pcc/stdlib/string.py",
-            "sha256": "69859f1724894738d914bde0c51188859b74fd9ff7f1b43233d56c8d1c0395a7"
+            "path": "pcc/stdlib/string/__init__.py",
+            "sha256": "76fa02fa29f029cf1b0a25ab635fe0d5b859c6981d8be9832636fd8d2a565ba5"
           }
         ]
       },
@@ -2333,7 +2351,8 @@
       "tests": [
         "tests/python/test_native_utility_templates.py::test_template_provider_in_both_import_modes",
         "tests/python/test_native_utility_templates.py::test_template_and_closing_match_cpython",
-        "tests/python/test_recursive_stdlib_import_codegen.py::test_pcc_stdlib_from_import_constant_stays_native"
+        "tests/python/test_recursive_stdlib_import_codegen.py::test_pcc_stdlib_from_import_constant_stays_native",
+        "tests/python/test_native_re_match.py::test_group_names_and_numeric_overrides"
       ],
       "diagnostics": [],
       "evidence": []
@@ -2781,7 +2800,7 @@
       "scope": "Escape and unescape XML text and quote attribute values with ordered entity replacements. Preserve caller mappings and attribute whitespace.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:095d6c26190bed2f1732744c80db36e7f793303087fe821a4168344f4dd598cc",
+        "source_revision": "sha256:b2eaad15553ebb5c13c520a25b98927c22246be245046fb4b026ddbdac54f779",
         "sources": [
           {
             "path": "pcc/stdlib/xml/__init__.py",
@@ -2793,7 +2812,7 @@
           },
           {
             "path": "pcc/stdlib/xml/sax/saxutils.py",
-            "sha256": "8f5619903cd3711855686283d8f6b96a4c30907e56010d408dd056bf0c88ffc5"
+            "sha256": "f53dc5aa68bf0de373493f7b483aa88a6131699742023d1a6558b124715f5f8d"
           }
         ]
       },
@@ -2815,11 +2834,11 @@
       "scope": "pyexpat with Expat's events, positions, errors, encodings, entities, namespaces and expansion limits; xml.parsers, xml.etree, xml.dom, xml.sax and plistlib from CPython's files. The memory limits of Expat count an estimate. The C classes of _elementtree and the C interface expat_CAPI are excluded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4a024e4fb032c080ca60b49d1e672b2e062904ae22c6339b893d304430248548",
+        "source_revision": "sha256:6d5262a3e40d79147d567f64ebf2f24337ad9439464dbe5462909010e2bc6214",
         "sources": [
           {
             "path": "pcc/stdlib/_expat.py",
-            "sha256": "24e3228964e728b42b9dfeea8796806036cbc115e42d6f1800c74cb0ffe9ffd7"
+            "sha256": "f6b5feab6b33835dfffe32971eecf062bdcf3656e685a2acf2f08d9df96b54d7"
           },
           {
             "path": "pcc/stdlib/_expat_roles.py",
@@ -2827,7 +2846,7 @@
           },
           {
             "path": "pcc/stdlib/_expat_scan.py",
-            "sha256": "0551348cf1a2c5c5e89f23b5414e46a7c62a7ee2a808e561a1016b59d4a4bde6"
+            "sha256": "02ff4fb93acd88b9c021fa733dcb8ac0833f8fa38f7e1f2b90a0a5a3b0084238"
           },
           {
             "path": "pcc/stdlib/plistlib.py",
@@ -2835,7 +2854,7 @@
           },
           {
             "path": "pcc/stdlib/pyexpat.py",
-            "sha256": "4840b000cac2aac521e9fab101b6669cd01f5e49ba70d89250242f7621551a7b"
+            "sha256": "511b37170c72310fbf8af9743e8acf0ebb2ce62283fbdbd9e3aa994588f69c5a"
           },
           {
             "path": "pcc/stdlib/xml/dom/minidom.py",
@@ -2858,7 +2877,10 @@
       "acceptance": [],
       "tests": [
         "tests/python/test_pyexpat_port.py::test_random_sessions_match_the_c_module",
-        "tests/python/test_native_library_ports.py::test_library_program_matches_cpython"
+        "tests/python/test_native_library_ports.py::test_library_program_matches_cpython",
+        "tests/python/test_pyexpat_port.py::test_declaration_units_and_tag_boundaries_match_the_c_module",
+        "tests/python/test_pyexpat_port.py::test_top_level_parser_releases_handlers_without_a_collection",
+        "tests/python/test_py_stdlib_xml_unicode_closure.py::test_xml_unicode_match_cpython_strict_self_no_libpython"
       ],
       "diagnostics": [],
       "evidence": []
@@ -3201,34 +3223,40 @@
       "scope": "A class with one unambiguously imported typing.NamedTuple base binds a real tuple subclass, at module level and inside a function or a class. Its fields may have defaults, and its body may define methods, other class attributes and a docstring. Positional and keyword construction, field access, unpacking, replacement and argument errors use collections.namedtuple. A field annotated in a compound statement of the body is rejected. This scope excludes further bases such as Generic, type parameters and annotation introspection.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:640db74cc4f42dd287222dcd9217678269c742197a6b3c9a9c60c08f6c2adf7e",
+        "source_revision": "sha256:8975accd465b243ee7e53e1786b3d4b1df6aed0a822319bc6b6f69301f11d909",
         "sources": [
           {
-            "path": "pcc/frontends/python/namedtuple_classes.py",
-            "sha256": "2842d7764db215ab1c5293d0c8877a376c0ffb4d0299d5417348f9283ca2cb9d"
+            "path": "pcc/frontends/python/codegen/layer1_support.py",
+            "sha256": "1af293858e36db2d693b85bdc47efe24e04bb0a3cd928670c14e4771c9369d07"
           },
           {
-            "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "03e4d1ba4bf85415381b1631cb3cc88577fab071a3570b9c9863c7b12ff4a516"
+            "path": "pcc/frontends/python/namedtuple_classes.py",
+            "sha256": "8daab342effab146d7a551203c700d15643435f2d29c92e446d0b69a9f3da446"
           },
           {
             "path": "pcc/frontends/python/pipeline_import_scan.py",
-            "sha256": "6018d9691dd5dbd78b713474e6f5bf8d744a2a730dea6733a4e03e8622e322f6"
+            "sha256": "33175f4737424730a96e3431888f3389e32e5bdd879b5ee019c98332e39d894c"
           },
           {
-            "path": "pcc/frontends/python/codegen/layer1_support.py",
-            "sha256": "a7964f5073265a031db01a8bce33976783d18c1c1874294fccf420a6f39e0024"
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "df7bf26c5977ac0b9ed093e8eeeb1b64e0972fb96070dd8d0a646dd58656ad49"
+          },
+          {
+            "path": "pcc/runtime/py/py_tuple.py",
+            "sha256": "4a1810bab00c1c641886a473a8659ab23320852ab32f7f08fdde0d2d7647629c"
           },
           {
             "path": "pcc/stdlib/collections.py",
-            "sha256": "2c2010170b774624a96776957b911af107a0af7c784cccbe31d769f05c709a67"
+            "sha256": "1b17a17622e46b6bd78c5dbb39cc5a80479a3005beeb287c6a2c139a373acc35"
           }
         ]
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_namedtuple_class_fields.py",
-        "tests/python/test_py_lift_helper_exports.py"
+        "tests/python/test_py_lift_helper_exports.py",
+        "tests/python/test_runtime_tuple_roots.py::test_namedtuple_values_transfer_each_selected_owner_and_track_cycles",
+        "tests/python/test_runtime_tuple_roots.py::test_namedtuple_declines_do_not_steal_arguments_or_hide_allocation_errors"
       ],
       "diagnostics": [],
       "evidence": []
