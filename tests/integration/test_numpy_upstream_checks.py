@@ -60,7 +60,7 @@ test_diagonal"""
 def test_compiled_numpy_runs_its_own_tests(tmp_path, compiler, pcc_runtime_archive, monkeypatch):
     site = Path(os.environ["PCC_NUMPY_SITE"]).resolve(strict=True)
     report = json.loads((site.parent / "census.json").read_text(encoding="utf-8"))
-    assert site.name == "site" and report["numpy"] == "numpy-2.4.4" and not report["defines"]
+    assert site.name in ("site", "installed") and report["numpy"] == "numpy-2.4.4" and not report["defines"]
     assert len(report["units"]) == 177 and len(report["links"]) == 19
     assert all(u["status"] == "object" and not u["implicit"] for u in report["units"])
     assert all(link["status"] == "linked" for link in report["links"].values())
@@ -74,12 +74,14 @@ def test_numpy_reports_its_native_build(tmp_path, compiler, pcc_runtime_archive,
     from pcc.driver.python_target import PYTHON_TARGET_VERSION
     from scripts.numpy_source_frontier import digest
 
-    root = Path(os.environ["PCC_NUMPY_SITE"]).resolve(strict=True).parent
+    site = Path(os.environ["PCC_NUMPY_SITE"]).resolve(strict=True)
+    root = site.parent
     report = json.loads((root / "census.json").read_bytes())
     data = root / "cpu-renderer/build-info.json"
     assert digest(data) == report["build_info"]["values_sha256"]
     values = json.loads(data.read_bytes())
-    assert digest(root / "generated/numpy/__config__.py") == report["build_info"]["output_sha256"]
+    generated = site if site.name == "installed" else root / "generated"
+    assert digest(generated / "numpy/__config__.py") == report["build_info"]["output_sha256"]
     python = values["PYTHON_PATH"]
     command = python if compiler == "pcc1" else python + ", -m, pcc"
     if compiler == "pcc1":

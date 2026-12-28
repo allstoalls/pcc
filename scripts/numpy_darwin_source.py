@@ -70,19 +70,23 @@ def _options(rules):
     return defaults
 
 
-def configure(source, limited_api):
-    from scripts.numpy_compile_census import _macos_sdk_defines
-
-    rules = modules.source_rules(source)
-    options = _options(rules)
-    objects.require_options(None, rules, source_options=options)
+def source_plan(source, limited_api):
     # These names are private object directories. Base them on the selected
     # C API version to keep independent Meson and Cython references comparable.
     # Linked libraries always use the PCC native suffix.
     if not re.fullmatch(r"0x03[0-9a-fA-F]{2}0000", limited_api or ""):
         raise ValueError("the NumPy source build needs a versioned Py_LIMITED_API")
     minor = int(limited_api[4:6], 16)
-    plan = objects.source_plan(source, f".cpython-3{minor}-darwin.so")
+    return objects.source_plan(source, f".cpython-3{minor}-darwin.so")
+
+
+def configure(source, limited_api):
+    from scripts.numpy_compile_census import _macos_sdk_defines
+
+    rules = modules.source_rules(source)
+    options = _options(rules)
+    objects.require_options(None, rules, source_options=options)
+    plan = source_plan(source, limited_api)
     sdk = _sdk_root()
     settings = sdk / "SDKSettings.json"
     framework = sdk / "System/Library/Frameworks/Accelerate.framework/Accelerate.tbd"

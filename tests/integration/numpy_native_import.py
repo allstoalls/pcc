@@ -1,4 +1,4 @@
-"""Run the same Python source with each compiler and the prebuilt native NumPy site.
+"""Run the same Python source with each compiler and its native NumPy site.
 
 This boundary tests application compilation and loading. Rebuilding NumPy from
 source is covered separately by the package gate.
@@ -35,12 +35,17 @@ def _configured_sources(
 ) -> Path:
     """Keep a census site with its own generated sources and exact linked images."""
     receipt = site.parent / "census.json"
-    if not receipt.exists():
+    installed = site.name == "installed"
+    if installed:
+        from scripts.numpy_install_site import verify_installed
+
+        verify_installed(site)
+    elif not receipt.exists():
         # The standalone loader gate also accepts an installed package site.
         return root / "build" / "pcc-package" / "meson-build"
     report = json.loads(receipt.read_text(encoding="utf-8"))
     assert report["numpy"] == root.name, receipt
-    assert site.resolve().name == "site", site
+    assert installed or site.resolve().name == "site", site
     assert compiler in ("pcc0", "pcc1")
     native = compiler == "pcc1"
     if native:
@@ -68,7 +73,7 @@ def _configured_sources(
         assert link["status"] == "linked" and link["defines_init"] and not link["missing"], rel
         assert not link["archive_unresolved"] and not link["unavailable_imports"], rel
         assert hashlib.sha256(extension.read_bytes()).hexdigest() == link["image_sha256"], rel
-    return site.parent / "generated"
+    return site if installed else site.parent / "generated"
 
 
 def check_numpy_program(
@@ -78,13 +83,15 @@ def check_numpy_program(
     # PCC_NUMPY_SITE names extensions built elsewhere, such as the site that
     # scripts/numpy_compile_census.py --link-runtime writes.
     site = Path(os.environ.get("PCC_NUMPY_SITE") or REPO / "build" / "head-truth" / "numpy-core" / "site")
+    site = site.resolve(strict=True)
     root = REPO / "projects" / "numpy-2.4.4"
     extensions = tuple(
         _extension(site, package, module)
         for package, module in (("_core", "_multiarray_umath"), ("linalg", "_umath_linalg"), *modules)
     )
-    meson = _configured_sources(site, root, extensions, compiler)
-    for path in (root / "numpy" / "__init__.py", meson / "numpy" / "__config__.py"):
+    generated = _configured_sources(site, root, extensions, compiler)
+    paths = (site,) if generated == site else (site, generated, root)
+    for path in (paths[-1] / "numpy" / "__init__.py", generated / "numpy" / "__config__.py"):
         assert path.is_file(), path
     assert compiler in ("pcc0", "pcc1")
     compile_run_assert_no_libpython(
@@ -92,7 +99,7 @@ def check_numpy_program(
         tmp_path,
         driver_src=source,
         expected_stdout=expected,
-        compile_site=os.pathsep.join(map(str, (site, meson, root))),
+        compile_site=os.pathsep.join(map(str, paths)),
         label="numpy",
         compile_timeout=compile_timeout,
         expected_extensions=extensions,

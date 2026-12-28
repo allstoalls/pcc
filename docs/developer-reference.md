@@ -538,6 +538,25 @@ use the PCC native suffix. The independent comparison still reads the
 configured Meson graph and checks all 177 C/C++ inputs. Keep the original
 source directories and SDK available during that comparison.
 
+To prepare one application site, use the completed source census and the
+same runtime archive. For a native build set `PCC1_BINARY` to the compiler
+that produced it. The [installer](../scripts/numpy_install_site.py) expands
+the sdist's installation rules, includes its licenses and adds the generated
+configuration, public headers and 19 freshly linked PCC extensions. The host
+packages those files into a temporary local wheel. The building compiler's
+`-m pip install --no-index` populates an empty directory. This step does
+not exercise pip's source builder or establish import success.
+
+```bash
+PCC1_BINARY="$PCC1" PCC_RUNTIME_ARCHIVE="$PCC_RUNTIME_ARCHIVE" \
+  gtimeout 360s uv run --frozen python -m scripts.numpy_install_site "$OUT"
+```
+
+Set `PCC_NUMPY_SITE="$OUT/installed"` for the application checks. Only that
+directory is on the package search path at compile time. The gate verifies
+the installed files against the census and installation receipts next to
+the site. It runs the compiled program with an empty package search path.
+
 For the scalar CPU header, the selected compiler builds the
 [stock renderer](../scripts/numpy_meson_renderer.py) with NumPy's vendored
 Meson package. The census runs that native program on the original template

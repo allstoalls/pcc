@@ -322,23 +322,30 @@ def _links(folder, build, rows, objects, native, runtime, artifacts, extensions)
     targets = census.extension_modules(build)
     _require(targets and list(extensions) == [t for t, _ in targets] and set(rows) == set(extensions),
              "extension inventory differs")
-    suffix = pcc_native_extension_suffix(current_platform_tag())
-    images = {}
     for target, name in targets:
-        row = rows[target]
         output, inputs = head.module_link_inputs(build, name)
         arguments = census.core_framework_args(build, target)
         _require(output == target and inputs and all(key in objects for key in inputs)
-                 and len(inputs) == row["objects"] and row["runtime_sha256"] == runtime
-                 and extensions[target] == (name, inputs, tuple(arguments))
-                 and row["framework_args"] == arguments,
+                 and extensions[target] == (name, inputs, tuple(arguments)),
                  f"link inputs differ: {target}")
-        _require(row["owner"] == ("native pcc" if native else "host pcc")
+    return verify_linked_images(folder / "site", rows, extensions, native, runtime, artifacts)
+
+
+def verify_linked_images(site, rows, extensions, native, runtime, artifacts):
+    """Verify the same links for the independent comparison and local installer."""
+    _require(extensions and set(rows) == set(extensions), "extension inventory differs")
+    suffix = pcc_native_extension_suffix(current_platform_tag())
+    images = {}
+    for target, (name, inputs, arguments) in extensions.items():
+        row = rows[target]
+        _require(len(inputs) == row["objects"] and row["runtime_sha256"] == runtime
+                 and row["framework_args"] == list(arguments)
+                 and row["owner"] == ("native pcc" if native else "host pcc")
                  and (not native or row.get("matches_host_link") is True)
                  and row["status"] == "linked" and row["defines_init"] is True
                  and row["missing"] == row["archive_unresolved"] == row["unavailable_imports"] == [],
                  f"invalid extension link: {target}")
-        image = folder / "site" / Path(target).parent / (name + suffix)
+        image = site / Path(target).parent / (name + suffix)
         _verified(image, row["image_sha256"], artifacts)
         # PCC extension symbols resolve from the executable, so check the
         # libraries here. The executable linkage rule is stricter.
