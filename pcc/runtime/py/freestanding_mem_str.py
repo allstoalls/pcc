@@ -257,39 +257,50 @@ def pcc_memcmp(lhs, rhs, size: i64) -> i64:
 
 @c_abi_export("memchr")
 def pcc_memchr(ptr, value: i64, size: i64) -> c_ptr:
-    # Four words per test while they remain, then one: a word holds the
-    # target when (x - 0x01..) & ~x & 0x80.. is nonzero for x = word ^
-    # target-pattern (subtraction wraps), and the byte loop then finds the
-    # first one. `in` on a str ran five instructions a byte here.
+    # Two words per test, then the last one or two. ``differ`` is all ones in
+    # a byte that is the target, and ``marks`` has the top bit of such a byte.
+    # Another byte may be marked too, but only above one that is the target,
+    # so the lowest mark is the first match: pcc/proof/first_byte.py.
     target: i64 = value & 255
-    i: i64 = 0
-    if size >= 8:
-        pattern: i64 = wrapping_mul_i64(target, 72340172838076673)
-        limit: i64 = size - 8
-        searching: i64 = 1
-        while searching != 0 and i + 24 <= limit:
-            w0: i64 = load_i64(ptr, i) ^ pattern
-            w1: i64 = load_i64(ptr, i + 8) ^ pattern
-            w2: i64 = load_i64(ptr, i + 16) ^ pattern
-            w3: i64 = load_i64(ptr, i + 24) ^ pattern
-            if ((((w0 - 72340172838076673) & (w0 ^ -1)) | ((w1 - 72340172838076673) & (w1 ^ -1))
-                    | ((w2 - 72340172838076673) & (w2 ^ -1)) | ((w3 - 72340172838076673) & (w3 ^ -1)))
-                    & -9187201950435737472) != 0:
-                searching = 0
-            else:
-                i = i + 32
-        searching = 1
-        while searching != 0 and i <= limit:
-            x: i64 = load_i64(ptr, i) ^ pattern
-            if ((x - 72340172838076673) & (x ^ -1) & -9187201950435737472) != 0:
-                searching = 0
-            else:
-                i = i + 8
-    while i < size:
-        if (load_i8(ptr, i) & 255) == target:
-            return ptr_add(ptr, i)
-        i = i + 1
-    return null()
+    if size < 8:
+        at: i64 = 0
+        while at < size:
+            if (load_i8(ptr, at) & 255) == target:
+                return ptr_add(ptr, at)
+            at = at + 1
+        return null()
+    others: i64 = wrapping_mul_i64(target, 72340172838076673) ^ -1
+    word = ptr
+    last = ptr_add(ptr, size - 8)
+    marks: i64 = 0
+    marks_next: i64 = 0
+    while ptr_diff(last, word) > 8:
+        differ: i64 = load_i64(word, 0) ^ others
+        differ_next: i64 = load_i64(word, 8) ^ others
+        marks = (-72340172838076674 - differ) & differ
+        marks_next = (-72340172838076674 - differ_next) & differ_next
+        if ((marks | marks_next) & -9187201950435737472) != 0:
+            break
+        word = ptr_add(word, 16)
+    marks = marks & -9187201950435737472
+    if marks == 0:
+        marks = marks_next & -9187201950435737472
+        if marks != 0:
+            word = ptr_add(word, 8)
+        else:
+            if ptr_diff(last, word) > 0:
+                differ = load_i64(word, 0) ^ others
+                marks = (-72340172838076674 - differ) & differ & -9187201950435737472
+            if marks == 0:
+                word = last
+                differ = load_i64(word, 0) ^ others
+                marks = (-72340172838076674 - differ) & differ & -9187201950435737472
+                if marks == 0:
+                    return null()
+    # The bytes below the lowest mark, counted by the top byte of a product.
+    lowest: i64 = logical_shift_right_i64(marks, 7)
+    below: i64 = (lowest - 1) & (lowest ^ -1) & 72340172838076673
+    return ptr_add(word, logical_shift_right_i64(wrapping_mul_i64(below, 72340172838076673), 56))
 
 
 @c_abi_export("memrchr")
