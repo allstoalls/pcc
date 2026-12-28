@@ -227,23 +227,27 @@ def _ninja_graph(build_dir: Path) -> dict[str, dict[str, object]]:
         match = _NINJA_BUILD_RE.match(line)
         if match is not None:
             current_outputs = shlex.split(match.group(1))
-            inputs = tuple(
-                token
-                for token in shlex.split(match.group(3) or "")
-                if token not in {"|", "||"}
-            )
+            operands = shlex.split(match.group(3) or "")
+            inputs = tuple(token for token in operands if token not in {"|", "||"})
             for output in current_outputs:
+                ambiguous = len(current_outputs) != 1 or output in graph
                 graph[output] = {
                     "inputs": inputs,
                     "rule": match.group(2),
                     "variables": {},
                 }
+                if ambiguous:
+                    graph[output]["ambiguous"] = True
+                if len(inputs) != len(operands):
+                    graph[output]["implicit_inputs"] = True
             continue
         if current_outputs and line.startswith(" ") and "=" in line:
             name, value = line.strip().split("=", 1)
             for output in current_outputs:
                 variables = graph[output]["variables"]
                 if isinstance(variables, dict):
+                    if name.strip() in variables:
+                        graph[output]["ambiguous"] = True
                     variables[name.strip()] = value.strip()
             continue
         if line and not line.startswith(" "):
@@ -261,9 +265,10 @@ def _relative_meson_output(output: str, build_dir: Path) -> str:
     return str(path)
 
 
-def _meson_target_replay_plan(root: Path, target: str) -> dict[str, object]:
+def _meson_target_replay_plan(root: Path, target: str, *, graph=None) -> dict[str, object]:
     build_dir = _meson_build_dir_from_intro_path(root, _meson_intro_targets_path(root))
-    graph = _ninja_graph(build_dir)
+    if graph is None:
+        graph = _ninja_graph(build_dir)
     requested = _relative_meson_output(target, build_dir)
     if requested not in graph:
         candidates = [name for name in graph if Path(name).name == Path(requested).name]
@@ -954,12 +959,12 @@ def _admit_owned_object_replacement(output: Path) -> None:
         raise ValueError("refuse to replace a non-object source/header input: " + str(output)) from exc
 
 
-def _owned_extension_output(root, link_output, abi_mode, libraries, library_dirs, meson_target):
+def _owned_extension_output(root, link_output, abi_mode, libraries, library_dirs):
     """Admit only a native extension with a complete set of local objects."""
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     if (abi_mode != "pcc-native" or host_target_triple() != "arm64-apple-darwin"
-            or libraries or library_dirs or meson_target):
+            or libraries or library_dirs):
         raise ValueError("owned extension linking requires macOS arm64 pcc-native objects without external link inputs")
     path = Path(link_output)
     if not path.is_absolute():
@@ -971,6 +976,53 @@ def _owned_extension_output(root, link_output, abi_mode, libraries, library_dirs
     if path.is_symlink() or path.exists():
         raise ValueError("extension destination must be fresh: " + str(path))
     return path
+
+
+def _check_owned_meson_link(root, target, extension, replay, graph, commands):
+    """Prove that a Darwin module can be linked from just the selected fresh C objects.
+
+    A replay plan also supports object-only requests and can look through
+    archives or match a basename. Neither is evidence that a shared link has
+    all the operands, in order, with no additional linker requirements.
+    """
+    build = Path(replay["build_dir"])
+    name = replay["target"]
+    path = Path(name)
+    edge = graph.get(name)
+    if (name != _relative_meson_output(target, build) or path.is_absolute()
+            or ".." in path.parts or "$" in name or path.suffix != ".so"
+            or extension.parent != build / path.parent
+            or darwin_extension_name(extension.name) != path.name.split(".", 1)[0]):
+        raise ValueError("owned extension output does not match the exact Meson target: " + name)
+    if not edge or edge.get("ambiguous") or edge.get("implicit_inputs") or edge["rule"] != "c_LINKER":
+        raise ValueError("owned extension needs one direct Meson C link rule: " + name)
+    if any(key != "LINK_ARGS" or value for key, value in edge["variables"].items()):
+        raise ValueError("unsupported Meson link options for " + name)
+    if (tuple(replay["objects"]) != edge["inputs"] or replay["recursive_nodes"]
+            or len(commands) != len(edge["inputs"])):
+        raise ValueError("owned Meson link requires only directly compiled object inputs: " + name)
+    for obj, command in zip(edge["inputs"], commands):
+        rule = graph.get(obj)
+        if (not rule or rule.get("ambiguous") or rule.get("implicit_inputs") or rule["rule"] != "c_COMPILER"
+                or command.language != "c" or len(rule["inputs"]) != 1
+                or rule["inputs"][0] in graph or not command.output):
+            raise ValueError("owned Meson link requires one direct C compile action for " + obj)
+        recorded = Path(command.output)
+        if not recorded.is_absolute():
+            recorded = (Path(command.directory) if command.directory else root) / recorded
+        if (Path(obj).is_absolute() or ".." in Path(obj).parts or "$" in obj
+                or recorded.resolve() != build / obj):
+            raise ValueError("Meson object does not match its compile output: " + obj)
+        source = Path(replay["object_sources"][obj])
+        if root not in source.parents or (build != root and build in source.parents) or not source.is_file():
+            raise ValueError("Meson source is not a local package file: " + str(source))
+        tokens = shlex.split(command.command)
+        start = 2 if tokens and Path(tokens[0]).name in {"ccache", "sccache"} else 1
+        variables = rule["variables"]
+        args = shlex.split(variables.get("ARGS", ""))
+        if (any(key not in {"ARGS", "DEPFILE", "DEPFILE_UNQUOTED"} for key in variables)
+                or tokens[start:start + len(args)] != args or "-c" not in tokens):
+            raise ValueError("Meson C flags do not match the compile command for " + obj)
 
 
 def _validate_owned_extension(path):
@@ -1032,7 +1084,7 @@ def _execute_owned_build_actions(
     if link_output is not None:
         try:
             extension = _owned_extension_output(
-                root, link_output, abi_mode, libraries, library_dirs, meson_target,
+                root, link_output, abi_mode, libraries, library_dirs,
             )
         except ValueError as exc:
             diagnose("PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE", str(exc))
@@ -1058,8 +1110,10 @@ def _execute_owned_build_actions(
             graph_sources.add((graph_source if graph_source.is_absolute() else base / graph_source).resolve())
         if not commands:
             diagnose("PCC-PKG-BUILD-COMMANDS-MISSING", "requested source graph has no compile actions")
+        build_root = _meson_build_dir_from_intro_path(root, _meson_intro_targets_path(root))
+        graph = _ninja_graph(build_root)
         if meson_target:
-            replay = _meson_target_replay_plan(root, meson_target)
+            replay = _meson_target_replay_plan(root, meson_target, graph=graph)
             if not replay["ok"]:
                 diagnose(str(replay["diagnostic"]), "requested Meson target has no owned object closure")
                 commands = []
@@ -1093,9 +1147,12 @@ def _execute_owned_build_actions(
                         selected.append(candidates[0])
                         replay_outputs.append(object_name)
                 commands = selected
-        build_root = _meson_build_dir_from_intro_path(root, _meson_intro_targets_path(root))
-        if (build_root / "build.ninja").is_file():
-            graph = _ninja_graph(build_root)
+                if extension is not None:
+                    try:
+                        _check_owned_meson_link(root, meson_target, extension, replay, graph, commands)
+                    except ValueError as exc:
+                        diagnose("PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE", str(exc))
+        if graph:
             nodes = list(graph) if replay is None else list(replay.get("objects", []))
             seen_nodes = set()
             while nodes:
@@ -1138,7 +1195,10 @@ def _execute_owned_build_actions(
             output = cwd / output
         output = output.resolve()
         if replay_outputs:
-            output = (root / "build" / "pcc-package" / "owned-target" / (str(index) + "-" + Path(replay_outputs[index]).name)).resolve()
+            proposed = root / "build" / "pcc-package" / "owned-target" / (str(index) + "-" + Path(replay_outputs[index]).name)
+            output = proposed.resolve()
+            if extension is not None and output != proposed:
+                diagnose("PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE", "Meson object staging path follows a symlink")
         row = {"kind": "cxx_compile" if command.language == "cxx" else "c_compile", "language": command.language, "command": [], "source": str(source.resolve()), "output": str(output), "status": "planned", "returncode": None, "stdout": "", "stderr": "", "execution_owner": "pcc"}
         actions.append(row)
         if command.language not in {"c", "cxx"}:
@@ -1240,7 +1300,7 @@ def _execute_owned_build_actions(
                         and not os.path.islink(staged) and os.path.getsize(staged) > 0):
                     if linking:
                         checked = _validate_owned_extension(staged)
-                        _owned_extension_output(root, output, abi_mode, libraries, library_dirs, meson_target)
+                        _owned_extension_output(root, output, abi_mode, libraries, library_dirs)
                     else:
                         _admit_owned_object_replacement(output)
                     os.replace(staged, str(output))

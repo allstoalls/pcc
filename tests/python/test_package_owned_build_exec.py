@@ -248,6 +248,117 @@ def test_owned_meson_generated_dependency_is_explicit_and_never_runs_ninja(tmp_p
     assert report["host_free_build_claim"] is False
 
 
+def _direct_c_extension(tmp_path):
+    from tests.integration.test_pcc1_hostless_distribution import _write_native_sdist
+
+    _write_native_sdist(tmp_path)
+    root = (tmp_path / "hostless-native-1.0").resolve()
+    (root / "hostless_native/__init__.py").write_text("from . import _native\n")
+    build = root / "build/pcc-package/meson-build"
+    info = build / "meson-info"
+    info.mkdir(parents=True)
+    target = "hostless_native/_native.cpython-315-darwin.so"
+    obj = target + ".p/_native.c.o"
+    source = "../../../hostless_native/_native.c"
+    (info / "intro-targets.json").write_text(json.dumps([
+        {"name": "_native", "type": "shared module", "filename": [str(build / target)]},
+    ]))
+    (build / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(build), "file": source, "arguments": ["cc", "-DTEST=1", "-o", obj, "-c", source]},
+    ]))
+    (build / "build.ninja").write_text(
+        f"build {obj}: c_COMPILER {source}\n ARGS = -DTEST=1\n"
+        f"build {target}: c_LINKER {obj}\n"
+    )
+    return root, build, target, obj
+
+
+def test_eager_meson_c_target_plans_a_fresh_owned_link(tmp_path, monkeypatch):
+    from pcc.frontends.python import pipeline_targets
+
+    root, build, target, obj = _direct_c_extension(tmp_path)
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
+    monkeypatch.setattr(build_exec, "current_platform_tag", lambda: "macosx_arm64")
+    monkeypatch.setattr(build_exec.subprocess, "run", lambda *a, **kw: pytest.fail("plan ran a command"))
+    eager = build_exec.execute_eager_meson_extensions("hostless-native", root)
+    assert eager["ok"] and not eager["host_free_build_claim"]
+    selected, = eager["targets"]
+    assert selected["target"] == target and selected["action_count"] == 2
+    report = build_exec.execute_build_actions("hostless-native", root, meson_target=target,
+                                             from_compile_commands=True, link_output=selected["output"])
+    compile_row, link = report["actions"]
+    assert report["ok"] and [compile_row["kind"], link["kind"]] == ["c_compile", "native_link"]
+    assert "--target=arm64-apple-darwin" in compile_row["command"]
+    assert "--cpp-arg=-DTEST=1" in compile_row["command"]
+    assert link["command"][-1] == compile_row["output"] != str(build / obj)
+    assert link["output"] == str(build / "hostless_native" / ("_native" + build_exec.pcc_native_extension_suffix("macosx_arm64")))
+    assert not Path(link["output"]).exists()
+
+
+@pytest.mark.parametrize("case", [
+    "foreign-obj", "archive", "link-flag", "other-rule", "implicit", "generated", "unrecorded-args",
+    "duplicate", "output-mismatch", "wrong-target", "wrong-name", "wrong-directory",
+])
+def test_unproved_meson_links_stop_before_compilation(tmp_path, monkeypatch, case):
+    from pcc.frontends.python import pipeline_targets
+
+    root, build, target, obj = _direct_c_extension(tmp_path)
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
+    monkeypatch.setattr(build_exec.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected compiler"))
+    path = build / "build.ninja"
+    graph = path.read_text()
+    output = build / "hostless_native" / ("_native" + build_exec.pcc_native_extension_suffix("macosx_arm64"))
+    if case == "foreign-obj":
+        graph = graph.rstrip() + " prebuilt.o\n"
+    elif case == "archive":
+        graph = graph.rstrip() + " libdep.a\n"
+    elif case == "link-flag":
+        graph += " LINK_ARGS = -lmissing\n"
+    elif case == "other-rule":
+        graph = graph.replace("c_LINKER", "cpp_LINKER")
+    elif case == "implicit":
+        graph = graph.replace("c_LINKER ", "c_LINKER | ")
+    elif case == "generated":
+        graph = graph.replace("\n ARGS =", " | generated.h\n ARGS =")
+        graph += "build generated.h: CUSTOM_COMMAND generate.py\n"
+    elif case == "unrecorded-args":
+        graph = graph.replace("-DTEST=1", "-DTEST=2")
+    elif case == "duplicate":
+        graph += f"build {target}: c_LINKER {obj}\n"
+    elif case == "output-mismatch":
+        db = build / "compile_commands.json"
+        db.write_text(db.read_text().replace(obj, "other.o"))
+    elif case == "wrong-target":
+        target = "elsewhere/" + Path(target).name
+    elif case == "wrong-name":
+        output = output.with_name(output.name.replace("_native.", "_other."))
+    elif case == "wrong-directory":
+        output = build / output.name
+    path.write_text(graph)
+    report = build_exec.execute_build_actions("hostless-native", root, execute=True, meson_target=target,
+                                             from_compile_commands=True, link_output=output)
+    assert not report["ok"] and not report["host_free_build_claim"]
+    codes = [row["code"] for row in report["diagnostics"]]
+    assert "PCC-PKG-OWNED-SHARED-LINK-UNAVAILABLE" in codes
+    if case == "generated":
+        assert "PCC-PKG-OWNED-GENERATED-COMMAND-UNAVAILABLE" in codes
+    assert not output.exists() and not (build.parent / "owned-target").exists()
+
+
+@pytest.mark.pcc_gate(platforms=("darwin",))
+def test_eager_meson_c_target_links_a_native_extension(tmp_path, monkeypatch, pcc_runtime_archive):
+    root, build, _target, obj = _direct_c_extension(tmp_path)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    report = build_exec.execute_eager_meson_extensions("hostless-native", root, execute=True)
+    assert report["ok"], report
+    row, = report["targets"]
+    assert row["action_count"] == 2 and Path(row["output"]).is_file()
+    assert row["linkage"]["native_package_claim"] and not row["linkage"]["links_libpython"]
+    assert not (build / obj).exists()
+    assert not report["host_free_build_claim"]  # host pcc0 drove these actions
+
+
 def test_native_wrapper_returns_same_owned_plan_as_shared_api(tmp_path):
     root = _source(tmp_path)
     shared = build_exec.execute_build_actions("demo", root, abi_mode="cpython-compat")
