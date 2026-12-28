@@ -34,10 +34,22 @@ runpy.run_path(sys.argv[0], run_name="__main__")
         }
 
 
+def test_each_language_node_has_source_outside_the_runner():
+    inventory = costs.syntax_inventory()
+    assert not [tag for tag, row in inventory.items() if not row["examples"]]
+    assert "patterns" in inventory["MatchClass"]["examples"]
+    assert "declarations" in inventory["TypeVarTuple"]["examples"]
+    assert "protocols" in inventory["TryStar"]["examples"]
+    assert "primitives" not in inventory["TemplateStr"]["examples"]
+    assert all((costs.ROOT / path).is_file() for row in inventory.values()
+               for path in row["examples"].values())
+
+
 def test_feature_coverage_distinguishes_runtime_from_other_boundaries():
     inventory = costs.inventory()
     assert inventory["python.str.upper"]["group"] == "operations"
-    assert inventory["python.lexical.template-strings"]["route"] == "diagnostic"
+    assert inventory["python.lexical.template-strings"]["group"] == "declarations"
+    assert inventory["python.classes.builtin-container-bases"]["route"] == "diagnostic"
     assert inventory["python.capi-buffer-slots"]["route"] == "extension"
     assert inventory["python.asyncio.tls-servers"]["route"] == "integration"
     assert inventory["core.iter.reversed"]["status"] == "supplemental"

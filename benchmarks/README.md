@@ -8,6 +8,7 @@ operation are separate measurements.
 | Question | Entry point |
 | --- | --- |
 | Which operations have a case? | `uv run --frozen python -m benchmarks.python.feature_costs --inventory` |
+| Which syntax forms occur in workload source? | `uv run --frozen python -m benchmarks.python.feature_costs --syntax` |
 | Which features cost the most? | [Case groups](python/features/) and [feature_costs](python/feature_costs.py) |
 | Does a change improve a feature beyond normal variation? | [Paired trials](python/feature_trials.py) |
 | Does a C extension really load and run? | [Extension probes](python/capi_features.py) |

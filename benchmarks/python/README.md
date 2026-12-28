@@ -8,6 +8,7 @@ Use a fresh output directory under the shared process-tree guard in
 
 ```sh
 uv run --frozen python -m benchmarks.python.feature_costs --inventory
+uv run --frozen python -m benchmarks.python.feature_costs --syntax
 uv run --frozen python -m benchmarks.python.feature_costs \
   --source-root "$ROOT" --archive "$PCC_RUNTIME_ARCHIVE" --pcc1 "$PCC1" \
   --out "$OUT" --group operations --group iteration
@@ -37,6 +38,15 @@ operation outside that inventory. The primitives reuse the handler's actual
 Python functions. Neither a case nor a timing certifies the whole feature.
 The inventory distinguishes runtime cases, unsupported syntax, C extensions,
 and integration requirements. A feature without a case remains visible.
+
+The syntax index reads the running [CPython AST](https://docs.python.org/3.15/library/ast.html)
+and names the files with examples of each statement, expression, operator,
+pattern and type parameter. It excludes the launcher and result registry.
+This checks for missing source forms. A type declaration may execute at
+import time. Its case measures the subsequent access, not the cost of
+parsing it. A syntax entry alone proves neither full behavior from the
+[language reference](https://docs.python.org/3.15/reference/) nor speed.
+Compare each reported answer and measurement with the reference process.
 
 To add a group, define `CASES` in a module under `features/`. Use a literal
 mapping from each unique key to a function and its expected integer answer

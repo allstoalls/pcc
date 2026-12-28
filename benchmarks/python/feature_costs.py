@@ -46,6 +46,38 @@ def groups():
     return result
 
 
+def syntax_inventory():
+    """Index syntax in workload source, excluding the runner and CASES.
+
+    Source presence and native behavior are separate questions. A declaration
+    can run before the clock starts, and the AST has no node for many binding
+    rules, standard library calls or instance protocols.
+    """
+    families = (ast.stmt, ast.expr, ast.operator, ast.unaryop, ast.boolop, ast.cmpop,
+                ast.pattern, ast.type_param)
+    result = {
+        child.__name__: dict(family=family.__name__, examples={})
+        for family in families for child in family.__subclasses__()
+        if getattr(ast, child.__name__, None) is child
+    }
+    for group in groups():
+        path = FEATURES / (group + ".py")
+        if group == "primitives":
+            path = HERE.parent / "handler/primitive_ops.py"
+        for item in ast.parse(path.read_bytes(), str(path)).body:
+            if isinstance(item, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == "CASES" for t in item.targets
+            ):
+                continue
+            if isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant):
+                continue
+            for node in ast.walk(item):
+                row = result.get(type(node).__name__)
+                if row is not None:
+                    row["examples"].setdefault(group, str(path.relative_to(ROOT)))
+    return result
+
+
 def inventory():
     """A case exercises a slice. It does not confer implementation status."""
     ledger = json.loads((ROOT / "specs/features/python.json").read_bytes())
@@ -206,7 +238,9 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--inventory", action="store_true")
+    listing = parser.add_mutually_exclusive_group()
+    listing.add_argument("--inventory", action="store_true")
+    listing.add_argument("--syntax", action="store_true", help="index grammar nodes in workload source")
     parser.add_argument("--pcc1", type=Path)
     parser.add_argument("--source-root", type=Path)
     parser.add_argument("--archive", type=Path)
@@ -222,8 +256,8 @@ def main(argv=None):
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=420)
     args = parser.parse_args(argv)
-    if args.inventory:
-        print(json.dumps(inventory(), indent=2))
+    if args.inventory or args.syntax:
+        print(json.dumps(syntax_inventory() if args.syntax else inventory(), indent=2))
         return
     if not (args.source_root and args.archive and args.out):
         parser.error("supply --source-root, --archive and a fresh --out")
