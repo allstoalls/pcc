@@ -48,6 +48,7 @@ from pcc.frontends.python.codegen.ir_decl_helpers import IrDeclHelperMixin
 from pcc.frontends.python.codegen.ir_scaffold_lowering import IrScaffoldLoweringMixin
 from pcc.frontends.python.codegen.isinstance_lowering import IsinstanceLoweringMixin
 from pcc.frontends.python.codegen.dyn_method_guard import DynMethodGuardMixin
+from pcc.frontends.python.codegen.text_test_lowering import TextTestMixin
 from pcc.frontends.python.codegen.iterator_builtin_lowering import IteratorBuiltinLoweringMixin
 from pcc.frontends.python.codegen.lambda_callback_lowering import LambdaCallbackLoweringMixin
 from pcc.frontends.python.codegen.lambda_helpers_lowering import LambdaHelperLoweringMixin
@@ -135,6 +136,7 @@ class L1CodeGenMixinStack(
     ListMethodLoweringMixin,
     DictLoweringMixin,
     DynMethodGuardMixin,
+    TextTestMixin,
     StringMethodLoweringMixin,
     TupleZipLoweringMixin,
     ComprehensionLoweringMixin,

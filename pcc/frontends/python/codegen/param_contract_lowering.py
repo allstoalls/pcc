@@ -109,6 +109,44 @@ def emit_exact_type_test(host, value, tag, label):
     return result
 
 
+def load_field(host, value, offset, field, label):
+    """The field of type ``field`` at a byte offset of an object."""
+    address = host.builder.gep(value, [offset], name=host._fresh(label + ".place"))
+    return host.builder.load(host.builder.bitcast(address, field.as_pointer()), name=host._fresh(label))
+
+
+def continue_if_exact_type(host, value, tags, other_bb, label) -> None:
+    """Go on in a new block if the type of ``value`` is one of ``tags``, else in ``other_bb``.
+
+    The test of ``emit_exact_type_test`` as jumps, for a caller that only
+    branches on it: a small int and NULL have no header, and no class but
+    the builtin itself has its tag.
+    """
+    builder = host.builder
+    function = host.current_function
+    if value.type != _I8_PTR:
+        value = builder.bitcast(value, _I8_PTR, name=host._fresh(label + ".type.obj"))
+    some_bb = function.append_basic_block(host._fresh(label + ".type.some"))
+    header_bb = function.append_basic_block(host._fresh(label + ".type.header"))
+    exact_bb = function.append_basic_block(host._fresh(label + ".type.exact"))
+    word = builder.ptrtoint(value, _I64, name=host._fresh(label + ".type.word"))
+    low = builder.and_(word, ir.Constant(_I64, 1), name=host._fresh(label + ".type.low"))
+    builder.cbranch(builder.icmp_unsigned("!=", low, ir.Constant(_I64, 0), name=host._fresh(label + ".type.small")), other_bb, some_bb)
+    builder.position_at_end(some_bb)
+    builder.cbranch(builder.icmp_unsigned("==", word, ir.Constant(_I64, 0), name=host._fresh(label + ".type.none")), other_bb, header_bb)
+    builder.position_at_end(header_bb)
+    found = load_field(host, value, ir.Constant(_I64, 8), _I32, label + ".type.tag")
+    for index, tag in enumerate(tags):
+        same = builder.icmp_signed("==", found, ir.Constant(_I32, tag), name=host._fresh(label + ".type.is"))
+        if index == len(tags) - 1:
+            builder.cbranch(same, exact_bb, other_bb)
+        else:
+            next_bb = function.append_basic_block(host._fresh(label + ".type.next"))
+            builder.cbranch(same, exact_bb, next_bb)
+            builder.position_at_end(next_bb)
+    builder.position_at_end(exact_bb)
+
+
 def emit_parameter_contract_checks(host, fd, checks) -> None:
     """Check each ``(ir_arg, arg, tag)`` of ``checks`` at function entry.
 

@@ -30,6 +30,7 @@ from pcc.frontends.python.py_ast import (
     NoneLit,
     StrLit,
 )
+from pcc.frontends.python.codegen.param_contract_lowering import continue_if_exact_type
 
 
 _I1 = ir.IntType(1)
@@ -70,49 +71,23 @@ class DynMethodGuardMixin:
                 kwargs=expr.kwargs,
             )
 
-        tag = self.builder.call(
-            self.runtime["py_obj_type_tag"],
-            [recv],
-            name=self._fresh(f"{label}.recv.tag"),
-        )
-        matches = None
-        for type_tag in type_tags:
-            is_tag = self.builder.icmp_signed(
-                "==",
-                tag,
-                ir.Constant(_I64, type_tag),
-                name=self._fresh(f"{label}.recv.is{type_tag}"),
-            )
-            matches = (
-                is_tag
-                if matches is None
-                else self.builder.or_(
-                    matches, is_tag, name=self._fresh(f"{label}.recv.any")
-                )
-            )
-        assert matches is not None
+        fn = self.current_function
+        generic_bb = self._append_unlikely_block(f"{label}.generic")
+        continue_if_exact_type(self, recv, type_tags, generic_bb, f"{label}.recv")
         if mutable_set_only:
             frozen = self.builder.call(
                 self.runtime["py_set_is_frozen"],
                 [recv],
                 name=self._fresh(f"{label}.recv.frozen"),
             )
-            matches = self.builder.and_(
-                matches,
-                self.builder.icmp_signed(
-                    "==", frozen, ir.Constant(_I64, 0),
-                    name=self._fresh(f"{label}.recv.mutable"),
-                ),
-                name=self._fresh(f"{label}.recv.native"),
-            )
-
-        fn = self.current_function
-        native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
-        generic_bb = self._append_unlikely_block(f"{label}.generic")
+            native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
+            self.builder.cbranch(self.builder.icmp_signed(
+                "==", frozen, ir.Constant(_I64, 0),
+                name=self._fresh(f"{label}.recv.mutable"),
+            ), native_bb, generic_bb)
+            self.builder.position_at_end(native_bb)
         done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
-        self.builder.cbranch(matches, native_bb, generic_bb)
 
-        self.builder.position_at_end(native_bb)
         native_result = emit_native(recv)
         if native_result is None:
             # The fast path declined this call shape after the branch was
@@ -182,39 +157,26 @@ class DynMethodGuardMixin:
         route, or returns None before it evaluates any argument and leaves
         the receiver to this helper. Every other receiver -- a user class
         defining ``encode``, ``join`` or ``upper`` -- calls its own
-        attribute. Both edges join as one owned object.
+        attribute. Both edges join as one owned object, or as a bit where
+        the native route answers one and the call is a truth test.
         """
+        truth_wanted = getattr(self, "_method_truth_wanted", None) is expr
         attr = expr.func
         assert isinstance(attr, Attr)
-        tag = self.builder.call(
-            self.runtime["py_obj_type_tag"],
-            [recv],
-            name=self._fresh(f"{label}.recv.tag"),
-        )
-        matches = None
-        for type_tag in type_tags:
-            is_tag = self.builder.icmp_signed(
-                "==", tag, ir.Constant(_I64, type_tag),
-                name=self._fresh(f"{label}.recv.is{type_tag}"),
-            )
-            matches = is_tag if matches is None else self.builder.or_(
-                matches, is_tag, name=self._fresh(f"{label}.recv.any"),
-            )
-        assert matches is not None
-        fn = self.current_function
-        native_bb = fn.append_basic_block(name=self._fresh(f"{label}.native"))
         generic_bb = self._append_unlikely_block(f"{label}.generic")
-        done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
-        self.builder.cbranch(matches, native_bb, generic_bb)
+        continue_if_exact_type(self, recv, type_tags, generic_bb, f"{label}.recv")
+        done_bb = self.current_function.append_basic_block(name=self._fresh(f"{label}.done"))
 
-        self.builder.position_at_end(native_bb)
         native_result = emit_native(recv)
+        as_bit = truth_wanted and native_result is not None and native_result.type == _I1
         if native_result is None:
             # A shape the native helpers do not take, such as
             # ``"x".upper(1)``: the receiver's own attribute answers it.
             native_result = self._emit_generic_method_call_holding_receiver(
                 recv, expr, label,
             )
+        elif as_bit:
+            pass
         elif native_result.type == _I1:
             # Predicates answer a native bit; the joined value is the bool
             # object, which takes its own reference like every other edge.
@@ -247,14 +209,17 @@ class DynMethodGuardMixin:
         generic_result = self._emit_generic_method_call_holding_receiver(
             recv, expr, label,
         )
+        if as_bit:
+            generic_result = self._guarded_method_result_as(generic_result, _I1, expr, label)
         generic_exit = self.builder.block
         self.builder.branch(done_bb)
 
         self.builder.position_at_end(done_bb)
-        result = self.builder.phi(_CSTR, name=self._fresh(f"{label}.result"))
+        result = self.builder.phi(_I1 if as_bit else _CSTR, name=self._fresh(f"{label}.result"))
         result.add_incoming(native_result, native_exit)
         result.add_incoming(generic_result, generic_exit)
-        self._note_owned_object_value(result)
+        if not as_bit:
+            self._note_owned_object_value(result)
         return result
 
     def _emit_typed_method_with_receiver_guard(
@@ -279,28 +244,10 @@ class DynMethodGuardMixin:
         """
         attr = expr.func
         assert isinstance(attr, Attr)
-        tag = self.builder.call(
-            self.runtime["py_obj_type_tag"],
-            [recv],
-            name=self._fresh(f"{label}.recv.tag"),
-        )
-        matches = None
-        for type_tag in type_tags:
-            is_tag = self.builder.icmp_signed(
-                "==", tag, ir.Constant(_I64, type_tag),
-                name=self._fresh(f"{label}.recv.is{type_tag}"),
-            )
-            matches = is_tag if matches is None else self.builder.or_(
-                matches, is_tag, name=self._fresh(f"{label}.recv.any"),
-            )
-        assert matches is not None
-        fn = self.current_function
-        native_bb = fn.append_basic_block(name=self._fresh(f"{label}.exact"))
         generic_bb = self._append_unlikely_block(f"{label}.subclass")
-        done_bb = fn.append_basic_block(name=self._fresh(f"{label}.done"))
-        self.builder.cbranch(matches, native_bb, generic_bb)
+        continue_if_exact_type(self, recv, type_tags, generic_bb, f"{label}.recv")
+        done_bb = self.current_function.append_basic_block(name=self._fresh(f"{label}.done"))
 
-        self.builder.position_at_end(native_bb)
         native_result = emit_native(recv)
         if native_result is None:
             native_result = self._emit_generic_method_call_holding_receiver(

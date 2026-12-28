@@ -254,6 +254,8 @@ class ControlFlowLoweringMixin:
             result.add_incoming(left, left_end)
             result.add_incoming(right, right_end)
             return result
+        if self._is_text_test(cond_expr):
+            return self._emit_text_test(cond_expr)
         # A test that parks after evaluating other operands decides from
         # frame roots and releases them before either branch runs.
         spill = plan_generator_expression_spills(self, cond_expr)
@@ -299,7 +301,14 @@ class ControlFlowLoweringMixin:
             # An int read from an object, or converted from one, need not fit
             # a machine integer, and an item or a field can be another object.
             return self._emit_operand_truth(cond_expr, "exact.test")
-        value = self._emit_expr(cond_expr)
+        # A native method that answers a bit gives it to a test as it is
+        # (DynMethodGuardMixin); every other value is an object.
+        wanted = getattr(self, "_method_truth_wanted", None)
+        self._method_truth_wanted = cond_expr
+        try:
+            value = self._emit_expr(cond_expr)
+        finally:
+            self._method_truth_wanted = wanted
         if value in self._cpy_values:
             if not self._cpy_value_is_owned(value):
                 self.builder.call(self.runtime["py_cpy_incref"], [value])
@@ -423,6 +432,9 @@ class ControlFlowLoweringMixin:
                 cond_expr.right, exit_blocks, exit_values, exit_true, exit_false,
             )
             return
+        if self._is_text_test(cond_expr):
+            self._emit_text_test_exits(cond_expr, exit_blocks, exit_values, exit_true, exit_false)
+            return
         value = self._emit_condition_value(cond_expr)
         exit_blocks.append(self.builder.block)
         exit_values.append(value)
@@ -464,7 +476,7 @@ class ControlFlowLoweringMixin:
         exit_true: list = []
         exit_false: list = []
         cond_i1 = None
-        if isinstance(stmt.cond, BoolExpr) and _jumping_conditions_enabled():
+        if _jumping_conditions_enabled() and (isinstance(stmt.cond, BoolExpr) or self._is_text_test(stmt.cond)):
             self._emit_condition_exits(
                 stmt.cond, exit_blocks, exit_values, exit_true, exit_false,
             )
@@ -900,7 +912,7 @@ class ControlFlowLoweringMixin:
 
         self.builder.branch(cond_bb)
         self.builder.position_at_end(cond_bb)
-        if isinstance(stmt.cond, BoolExpr) and _jumping_conditions_enabled():
+        if _jumping_conditions_enabled() and (isinstance(stmt.cond, BoolExpr) or self._is_text_test(stmt.cond)):
             exit_blocks: list = []
             exit_values: list = []
             exit_true: list = []

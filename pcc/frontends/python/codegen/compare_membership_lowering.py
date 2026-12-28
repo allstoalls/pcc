@@ -46,6 +46,7 @@ from pcc.frontends.python.codegen.method_call_lowering import (
     _method_source_arg_type,
 )
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.call_object_lowering import (
     frame_operand_sources,
@@ -1283,6 +1284,7 @@ class CompareMembershipLoweringMixin:
         rhs: ir.Value,
         dynamic: tuple,
         cleanup,
+        held: Optional[ir.Value] = None,
     ) -> ir.Value:
         """``==``/``!=`` between a str and operands that may be anything.
 
@@ -1290,7 +1292,7 @@ class CompareMembershipLoweringMixin:
         compare by value with ``py_str_eq``, which neither raises nor runs
         user code.  Anything else (a str subclass, an object defining
         ``__eq__``) takes the generic runtime comparison with its raising
-        edge.
+        edge, which owns ``held``, an operand that the caller only borrowed.
         """
         is_str = None
         for operand in dynamic:
@@ -1326,9 +1328,14 @@ class CompareMembershipLoweringMixin:
         exact_end = self.builder.block
 
         self.builder.position_at_end(generic_bb)
+        if held is not None:
+            self._gc_retain(held, name=self._fresh("str.predicate.held"))
+            cleanup = (*cleanup, (held, True))
         generic = self._emit_runtime_object_compare(
             expr, lhs, rhs, "str.predicate", pinned_release_on_error=cleanup,
         )
+        if held is not None:
+            self._gc_release(held)
         self.builder.branch(done_bb)
         generic_end = self.builder.block
 
@@ -1337,6 +1344,28 @@ class CompareMembershipLoweringMixin:
         result.add_incoming(exact, exact_end)
         result.add_incoming(generic, generic_end)
         return result
+
+    def _emit_local_literal_equality(self, expr: Compare) -> Optional[ir.Value]:
+        """``==``/``!=`` between a local name and a str literal.
+
+        No code runs between reading the name and comparing, so its slot
+        holds the object for as long as exact strs are compared. Only the
+        generic comparison, which can run user code, takes a reference.
+        """
+        if self._is_text_test(expr):
+            return self._emit_text_test(expr)
+        name = expr.rhs if isinstance(expr.lhs, StrLit) else expr.lhs
+        literal = expr.lhs if name is expr.rhs else expr.rhs
+        if expr.op not in ("==", "!=") or not isinstance(name, Name) or not isinstance(literal, StrLit):
+            return None
+        if frame_operand_sources(self, (name,)) is None:
+            return None
+        value = self._emit_expr_as_pcc_object(name)
+        if self._owned_release_needed(value, name):
+            raise L1CodegenError("a local name gave a new reference")
+        text = self._emit_expr_as_pcc_object(literal)
+        lhs, rhs = (value, text) if name is expr.lhs else (text, value)
+        return self._emit_str_tag_fast_compare(expr, lhs, rhs, (value,), (), held=value)
 
     def _emit_owned_predicate(
         self,
@@ -1354,6 +1383,10 @@ class CompareMembershipLoweringMixin:
             rooted = self._emit_frame_rooted_object_compare(expr)
             if rooted is not None:
                 return rooted
+            if dynamic_operand:
+                local = self._emit_local_literal_equality(expr)
+                if local is not None:
+                    return local
         lhs = self._emit_expr_as_pcc_object(expr.lhs) if object_compare else self._emit_expr(expr.lhs)
         if not self._owned_release_needed(lhs, expr.lhs):
             # A borrowed global/field may lose its original owner when the
