@@ -435,6 +435,76 @@ buffer:
     assert outputs[0]!=outputs[1]
 
 
+CONSTANT_FILLS = [*range(68), 255, 256, 257, 300, 1000, 65537, 70000]
+FILLS_WITH_COUNT = [*range(100), 4101]
+
+
+@NATIVE_LINUX_X86_64
+@pytest.mark.parametrize("byte", [0, 7])
+def test_mir_owned_native_memset_fills_the_bytes_and_nothing_else(monkeypatch, tmp_path, byte):
+    import subprocess
+
+    from pcc.backend.elf_x86_64 import link_static_executable
+    from pcc.backend.x86_64_asm_driver import assemble_file
+
+    # Each fill starts 16 + size % 5 bytes into the buffer, which holds 170 all over.
+    declare = "declare void @llvm.memset.p0.i64(ptr,i8,i64,i1)\n"
+    functions = [f"""define void @constant_{size}(ptr %p) {{
+entry:
+  call void @llvm.memset.p0.i64(ptr %p,i8 {byte},i64 {size},i1 0)
+  ret void
+}}
+""" for size in CONSTANT_FILLS] + [f"""define void @counted(ptr %p,i64 %n) {{
+entry:
+  call void @llvm.memset.p0.i64(ptr %p,i8 {byte},i64 %n,i1 0)
+  ret void
+}}
+"""]
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
+    assembly = x64.emit_x86_64_linux_asm(TRIPLE + declare + "".join(functions))
+    # A big fill is a loop, not one store after another.
+    assert assembly.count("\n") < 60 * len(functions)
+    start, expected = [], b""
+    for name, size in [(f"constant_{size}", size) for size in CONSTANT_FILLS] + [
+            ("counted", size) for size in FILLS_WITH_COUNT]:
+        before = 16 + size % 5
+        length = before + size + 16
+        start.append(f"""  lea rdi,buffer[rip]
+  mov ecx,{length}
+  call mark
+  lea rdi,buffer[rip + {before}]
+  mov rsi,{size}
+  call {name}
+  mov eax,1
+  mov edi,1
+  lea rsi,buffer[rip]
+  mov rdx,{length}
+  syscall
+""")
+        expected += b"\xaa" * before + bytes([byte]) * size + b"\xaa" * 16
+    program = """ .intel_syntax noprefix
+.text
+mark:
+  mov BYTE PTR [rdi + rcx - 1],170
+  sub rcx,1
+  jne mark
+  ret
+.globl _start
+_start:
+""" + "".join(start) + """  xor edi,edi
+  mov eax,60
+  syscall
+.data
+.p2align 4
+buffer:
+  .zero 70064
+"""
+    exe = tmp_path / "fill"
+    exe.write_bytes(link_static_executable([assemble_file(program), assemble_file(assembly)]))
+    exe.chmod(0o755)
+    assert subprocess.run([str(exe)], capture_output=True, check=True, timeout=60).stdout == expected
+
+
 def _overflow_program(cases):
     """A main that calls one function per operation and counts wrong pairs."""
     functions, checks = [], []

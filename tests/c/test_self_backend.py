@@ -1929,7 +1929,7 @@ entry:
     asm_text = emit_x86_64_linux_asm(ir_text)
     assert "call llvm.memset.p0.i64" not in asm_text
     assert "lea r11, [rbp -" in asm_text
-    assert "mov QWORD PTR [r11 + 24], rax" in asm_text
+    assert "movups XMMWORD PTR [r11 + 16], xmm0" in asm_text
 
 
 def test_self_backend_target_registry_lists_current_target_identities():

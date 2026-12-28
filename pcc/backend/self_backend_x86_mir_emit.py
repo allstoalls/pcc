@@ -122,6 +122,32 @@ def _displaced(number: int) -> str:
     return "" if number == 0 else f" + {number}" if number > 0 else f" - {-number}"
 
 
+#: A constant number of bytes up to this is filled by one store after another.
+_FILLED_IN_LINE = 256
+
+
+def _store_place(filled: int, count: int) -> int:
+    """Where the next store of 16 bytes goes when ``filled`` of ``count`` bytes are filled.
+
+    The last one fills some bytes once more. pcc/proof/filled_bytes.py proves
+    that the stores fill the ``count`` bytes and nothing else.
+    """
+    return filled if filled + 16 <= count else count - 16
+
+
+def _filled(count: int, byte: int) -> list[str]:
+    """Fill ``count`` bytes from r11 on."""
+    if byte & 255 or count < 16:
+        return x64._fill_address_with_byte("r11", count, byte)
+    lines = ["  xorps xmm0, xmm0"]
+    filled = 0
+    while filled < count:
+        place = _store_place(filled, count)
+        lines.append(f"  movups XMMWORD PTR [r11 + {place}], xmm0")
+        filled = place + 16
+    return lines
+
+
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
@@ -775,10 +801,8 @@ class Lowerer:
         count=self.location(size,size_ty)
         address=_register(11,8)
         lines=self.copy(address,pointer)
-        if count.kind=="imm" and byte_value.kind=="imm":
-            n=int(count.payload)
-            if not 0<=n<=65536:raise MIRUnsupported("memset constant size")
-            lines.extend(x64._fill_address_with_byte("r11",n,int(byte_value.payload)))
+        if count.kind=="imm" and byte_value.kind=="imm" and 0<=int(count.payload)<=_FILLED_IN_LINE:
+            lines.extend(_filled(int(count.payload),int(byte_value.payload)))
         else:
             if count.width==4:
                 # The loops count in RCX: a 32-bit move clears its upper half
@@ -791,6 +815,11 @@ class Lowerer:
                 # Eight bytes at a time, then the rest.
                 pattern=(int(byte_value.payload)&255)*0x0101010101010101
                 lines.extend(self.copy(_register(0,8),Location("imm",pattern,8)))
+                if pattern==0:
+                    # Two vector registers a turn while there is room for them.
+                    lines.extend(("  xorps xmm0, xmm0","  sub rcx, 32",f"  jb {tag}_rest",tag+"_vectors:",
+                                  "  movups XMMWORD PTR [r11], xmm0","  movups XMMWORD PTR [r11 + 16], xmm0",
+                                  "  add r11, 32","  sub rcx, 32",f"  jae {tag}_vectors",tag+"_rest:","  add rcx, 32"))
                 lines.extend(("  sub rcx, 8",f"  jb {tag}_tail",tag+"_words:",
                               "  mov QWORD PTR [r11], rax","  add r11, 8","  sub rcx, 8",
                               f"  jae {tag}_words",tag+"_tail:","  add rcx, 8",f"  je {tag}_end"))
