@@ -34,6 +34,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_PINNED,
     PY_FLAG_IMMORTAL,
     PY_FLAG_STR_APPENDED,
+    PY_FLAG_STR_INSTANCE_VALUE,
     PY_FLAG_STR_INTERNED,
     PY_FLAG_STR_OFFSETS,
     PY_TYPE_BOOL,
@@ -363,6 +364,8 @@ def py_str_forget_interned(value) -> None:
     _intern_unlock()
     free(node)
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
+pcc_ascii_image_char = extern("pcc_ascii_image_char", (c_int64,), c_ptr)
+pcc_ascii_image_text = extern("pcc_ascii_image_text", (c_ptr, c_int64), c_ptr)
 
 _unicode_is_alpha = extern("_PyUnicode_IsAlpha", (c_int32,), c_int32)
 _unicode_is_xid_start = extern("_PyUnicode_IsXidStart", (c_int32,), c_int32)
@@ -957,7 +960,43 @@ def _is_none_or_null(obj) -> int:
     return 0
 
 
+def _str_copy(s):
+    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    cp_len: int = _str_known_cp_len(s)
+    out = _str_alloc(n)
+    if ptr_is_null(out) == 0:
+        memmove(ptr_add(out, PYSTROBJECT_DATA_OFFSET), ptr_add(s, PYSTROBJECT_DATA_OFFSET), n)
+        store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
+    return out
+
+
+@c_abi_export("py_str_instance_value")
+def py_str_instance_value(text):
+    """NEW str with the characters of ``text`` for an instance of a str
+    subclass to keep. A program never gets this object itself."""
+    out = _str_copy(text)
+    if ptr_is_null(out) == 0:
+        store_i32(out, PYOBJECTHEADER_FLAGS_OFFSET,
+                  load_i32(out, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_STR_INSTANCE_VALUE)
+    return out
+
+
+@c_abi_export("py_str_unchanged")
+def py_str_unchanged(s):
+    """NEW result of an operation that changes nothing in ``s``: ``s`` itself,
+    and a copy of the str that an instance of a subclass keeps (CPython's
+    unicode_result_unchanged)."""
+    if (load_i32(s, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_STR_INSTANCE_VALUE) != 0:
+        return _str_copy(s)
+    py_incref(s)
+    return s
+
+
 def _str_from_range(data, n: int):
+    if n <= 1:
+        shared = pcc_ascii_image_text(data, n)
+        if ptr_is_null(shared) == 0:
+            return shared
     out = _str_alloc(n)
     if ptr_is_null(out) != 0:
         return null()
@@ -1930,6 +1969,8 @@ def py_str_byte_slice_i64(s, lo: int, hi: int):
         lo = byte_len
     if hi > byte_len:
         hi = byte_len
+    if hi - lo == byte_len:
+        return py_str_unchanged(s)
     out = _str_from_range(ptr_add(ptr_add(s, PYSTROBJECT_DATA_OFFSET), lo), hi - lo)
     if ptr_is_null(out) == 0:
         if load_i64(s, PYSTROBJECT_CP_LEN_OFFSET) == byte_len:
@@ -1942,6 +1983,10 @@ def py_chr_from_i64(codepoint: int):
     if codepoint < 0 or codepoint > 1114111:
         py_raise_owned(py_exc_new(2, cstr("chr() arg not in range(0x110000)")))  # PY_EXC_VALUEERROR
         return null()
+    if codepoint <= 127:
+        shared = pcc_ascii_image_char(codepoint)
+        if ptr_is_null(shared) == 0:
+            return shared
     # A lone surrogate is a valid one-character str, stored in the same
     # generalized UTF-8 width that surrogateescape decoding produces.
     length: int = 0
@@ -2868,63 +2913,39 @@ def py_textwrap_dedent(s):
     return result
 
 
-def _str_strip_with_receiver(s, receiver):
+def _strip_whitespace(s, left: int, right: int):
     if ptr_is_null(s) != 0:
         return null()
     n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
     lo: int = 0
     hi: int = n
-    width: int = 1
+    width: int = left
     while lo < hi and width != 0:
         width = _utf8_ws_width(data, lo, hi)
         lo = lo + width
-    width = 1
+    width = right
     while hi > lo and width != 0:
         width = _utf8_ws_width_before(data, hi)
         hi = hi - width
-    # Exact str.strip() returns the original immutable string when neither
-    # boundary changes. A subclass's payload is not the original receiver;
-    # keep producing a fresh base str in that case.
-    if lo == 0 and hi == n and ptr_eq(s, receiver):
-        py_incref(s)
-        return s
+    if hi - lo == n:
+        return py_str_unchanged(s)
     return py_str_new(ptr_add(data, lo), hi - lo)
 
 
 @c_abi_export("py_str_strip")
 def py_str_strip(s):
-    return _str_strip_with_receiver(s, s)
+    return _strip_whitespace(s, 1, 1)
 
 
 @c_abi_export("py_str_lstrip")
 def py_str_lstrip(s):
-    if ptr_is_null(s) != 0:
-        return null()
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    lo: int = 0
-    hi: int = n
-    width: int = 1
-    while lo < hi and width != 0:
-        width = _utf8_ws_width(data, lo, hi)
-        lo = lo + width
-    return py_str_new(ptr_add(data, lo), hi - lo)
+    return _strip_whitespace(s, 1, 0)
 
 
 @c_abi_export("py_str_rstrip")
 def py_str_rstrip(s):
-    if ptr_is_null(s) != 0:
-        return null()
-    n: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    lo: int = 0
-    hi: int = n
-    width: int = 1
-    while hi > lo and width != 0:
-        width = _utf8_ws_width_before(data, hi)
-        hi = hi - width
-    return py_str_new(ptr_add(data, lo), hi - lo)
+    return _strip_whitespace(s, 0, 1)
 
 
 def _ascii_members(chars_data, count: int, table) -> int:
@@ -2991,8 +3012,7 @@ def _strip_characters(s, chars, left: int, right: int):
                     width = size
         hi = hi - width
     if lo == 0 and hi == n and load_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-        py_incref(s)
-        return s
+        return py_str_unchanged(s)
     return py_str_new(ptr_add(data, lo), hi - lo)
 
 
@@ -3356,6 +3376,10 @@ def py_str_concat(a, b):
     if lb < 0:
         pcc_debug_bad_str_concat(a, b, tag_a, tag_b)
         return null()
+    if la == 0:
+        return py_str_unchanged(b)
+    if lb == 0:
+        return py_str_unchanged(a)
     if la > 9223372036854775807 - lb:
         pcc_debug_bad_str_concat(a, b, tag_a, tag_b)
         return null()
@@ -3369,10 +3393,8 @@ def py_str_concat(a, b):
     if ptr_is_null(out) != 0:
         return null()
     out_data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
-    if la > 0:
-        memmove(out_data, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
-    if lb > 0:
-        memmove(ptr_add(out_data, la), ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
+    memmove(out_data, ptr_add(a, PYSTROBJECT_DATA_OFFSET), la)
+    memmove(ptr_add(out_data, la), ptr_add(b, PYSTROBJECT_DATA_OFFSET), lb)
     if cp_len >= 0:
         store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, cp_len)
     return out
@@ -3503,8 +3525,7 @@ def py_str_append_local(right, slot, mode: int) -> int:
             py_incref(left)
         return 0
     if la == 0:
-        py_incref(right)
-        return _str_append_publish(slot, owned, right)
+        return _str_append_publish(slot, owned, py_str_unchanged(right))
     cp_len: int = _str_known_cp_len(left)
     if cp_len >= 0:
         cp_len = cp_len + _str_cp_len(right)
@@ -3567,9 +3588,6 @@ def py_str_repeat(s, n):
     return out
 
 
-pcc_ascii_image_char = extern("pcc_ascii_image_char", (c_int64,), c_ptr)
-
-
 @c_abi_export("pcc_str_ascii_char")
 def _ascii_char_str(c: int):
     # Keep this public entry's existing thread-poll/ABI behavior. The fixed
@@ -3623,12 +3641,6 @@ def py_str_char_at_byte(s, bo: int):
     if ptr_is_null(s) == 0 and _type_of(s) != PY_TYPE_STR:
         s = py_str_payload(s)
     w: int = _utf8_codepoint_byte_len(s, bo)
-    if w == 1:
-        c: int = load_i8(s, PYSTROBJECT_DATA_OFFSET + bo) & 0xFF
-        if c < 128:
-            cached = _ascii_char_str(c)
-            if ptr_is_null(cached) == 0:
-                return cached
     out = _str_from_range(ptr_add(ptr_add(s, PYSTROBJECT_DATA_OFFSET), bo), w)
     if ptr_is_null(out) == 0:
         store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, 1)
@@ -3840,6 +3852,14 @@ def _list_append_str_range(lst, data, start: int, n: int) -> int:
     return 0
 
 
+def _splitlines_append(lst, s, start: int, n: int) -> int:
+    if n == load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET):
+        # The only line, with its end or without one.
+        _append_unchanged(lst, s)
+        return 0
+    return _list_append_str_range(lst, ptr_add(s, PYSTROBJECT_DATA_OFFSET), start, n)
+
+
 def _str_splitlines_impl(s, keepends: int):
     if ptr_is_null(s) != 0:
         return null()
@@ -3886,14 +3906,14 @@ def _str_splitlines_impl(s, keepends: int):
             frag_end: int = end
             if keepends != 0:
                 frag_end = after
-            if _list_append_str_range(out, data, start, frag_end - start) != 0:
+            if _splitlines_append(out, s, start, frag_end - start) != 0:
                 return null()
             i = after
             start = after
         else:
             i = i + 1
     if start < byte_len:
-        if _list_append_str_range(out, data, start, byte_len - start) != 0:
+        if _splitlines_append(out, s, start, byte_len - start) != 0:
             return null()
     return out
 
@@ -3909,6 +3929,12 @@ def py_str_splitlines_keepends(s, keepends: int):
 @c_abi_export("py_str_splitlines")
 def py_str_splitlines(s):
     return _str_splitlines_impl(s, 0)
+
+
+def _append_unchanged(lst, s) -> None:
+    whole = py_str_unchanged(s)
+    py_list_append(lst, whole)
+    py_decref(whole)
 
 
 def _str_split_whitespace(s, receiver, maxsplit: int):
@@ -3930,7 +3956,7 @@ def _str_split_whitespace(s, receiver, maxsplit: int):
         start: int = i
         i = _skip_utf8_word(data, i, byte_len)
         if start == 0 and i == byte_len and ptr_eq(s, receiver):
-            py_list_append(out, s)
+            _append_unchanged(out, s)
             return out
         if _list_append_str_range(out, data, start, i - start) != 0:
             return null()
@@ -3988,8 +4014,7 @@ def _fill_pad(buf, pos: int, pad: int, fillobj) -> int:
 def py_str_rjust(s, width: int, fillobj):
     n = py_str_len(s)
     if width <= n:
-        py_incref(s)
-        return s
+        return py_str_unchanged(s)
     pad: int = width - n
     s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
@@ -4012,8 +4037,7 @@ def py_str_rjust(s, width: int, fillobj):
 def py_str_ljust(s, width: int, fillobj):
     n = py_str_len(s)
     if width <= n:
-        py_incref(s)
-        return s
+        return py_str_unchanged(s)
     pad: int = width - n
     s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
@@ -4056,7 +4080,7 @@ def _str_rsplit_whitespace_maxsplit(s, receiver, maxsplit: int):
                 while i > 0 and _utf8_ws_width_before(data, i) == 0:
                     i = i - _utf8_char_width_before(data, i)
                 if i == 0 and end == load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET) and ptr_eq(s, receiver):
-                    py_list_append(out, s)
+                    _append_unchanged(out, s)
                     return out
                 if _list_append_str_range(out, data, i, end - i) != 0:
                     return null()
@@ -4119,7 +4143,7 @@ def _str_split_literal(s, receiver, sep, maxsplit: int, reverse: int):
         if maxsplit > 0:
             maxsplit = maxsplit - 1
     if lo == 0 and hi == n and ptr_eq(s, receiver):
-        py_list_append(out, s)
+        _append_unchanged(out, s)
         return out
     if _list_append_str_range(out, data, lo, hi - lo) != 0:
         return null()
@@ -4153,8 +4177,7 @@ def py_str_rsplit_maxsplit(s, sep, maxsplit: int):
 def py_str_center(s, width: int, fillobj):
     n = py_str_len(s)
     if width <= n:
-        py_incref(s)
-        return s
+        return py_str_unchanged(s)
     marg: int = width - n
     left: int = marg // 2 + (marg & width & 1)  # CPython center split
     right: int = marg - left
@@ -4182,8 +4205,7 @@ def py_str_center(s, width: int, fillobj):
 def py_str_zfill(s, width: int):
     n = py_str_len(s)
     if width <= n:
-        py_incref(s)
-        return s
+        return py_str_unchanged(s)
     pad: int = width - n
     s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
@@ -4224,6 +4246,8 @@ def py_str_expandtabs(s, tabsize: int):
         return null()
     s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
+    if ptr_is_null(_memchr(s_data, 9, s_bytes)) != 0:
+        return py_str_unchanged(s)
     mult: int = 1
     if tabsize > 1:
         mult = tabsize
@@ -4536,8 +4560,7 @@ def py_str_removeprefix(s, prefix):
     p_len: int = load_i64(prefix, PYSTROBJECT_BYTE_LEN_OFFSET)
     if p_len > 0 and p_len <= byte_len and _bytes_eq(data, p_data, p_len) != 0:
         return _str_from_range(ptr_add(data, p_len), byte_len - p_len)
-    py_incref(s)
-    return s
+    return py_str_unchanged(s)
 
 
 @c_abi_export("py_str_removesuffix")
@@ -4554,8 +4577,7 @@ def py_str_removesuffix(s, suffix):
         and _bytes_eq(ptr_add(data, byte_len - suf_len), suf_data, suf_len) != 0
     ):
         return _str_from_range(data, byte_len - suf_len)
-    py_incref(s)
-    return s
+    return py_str_unchanged(s)
 
 
 @c_abi_export("py_str_partition")
@@ -4570,17 +4592,14 @@ def py_str_partition(s, sep):
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
     found: int = -1
     if sep_len > 0:
-        i: int = 0
-        while i + sep_len <= byte_len and found < 0:
-            if _bytes_eq(ptr_add(data, i), sep_data, sep_len) != 0:
-                found = i
-            else:
-                i = i + 1
+        found = _byte_find(data, byte_len, sep_data, sep_len)
     t = py_tuple_new(3)
     if ptr_is_null(t) != 0:
         return null()
     if found < 0:
-        py_tuple_set_item(t, 0, s)  # set_item increfs; s is borrowed
+        whole = py_str_unchanged(s)
+        py_tuple_set_item(t, 0, whole)
+        py_decref(whole)
         e1 = _str_from_range(data, 0)
         py_tuple_set_item(t, 1, e1)
         py_decref(e1)
@@ -4591,9 +4610,9 @@ def py_str_partition(s, sep):
         before = _str_from_range(data, found)
         py_tuple_set_item(t, 0, before)
         py_decref(before)
-        mid = _str_from_range(ptr_add(data, found), sep_len)
-        py_tuple_set_item(t, 1, mid)
-        py_decref(mid)
+        middle = py_str_unchanged(sep)
+        py_tuple_set_item(t, 1, middle)
+        py_decref(middle)
         after = _str_from_range(
             ptr_add(data, found + sep_len), byte_len - found - sep_len
         )
@@ -4614,13 +4633,8 @@ def py_str_rpartition(s, sep):
     sep_data = ptr_add(sep, PYSTROBJECT_DATA_OFFSET)
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
     found: int = -1
-    if sep_len > 0 and sep_len <= byte_len:
-        i: int = byte_len - sep_len
-        while i >= 0 and found < 0:
-            if _bytes_eq(ptr_add(data, i), sep_data, sep_len) != 0:
-                found = i
-            else:
-                i = i - 1
+    if sep_len > 0:
+        found = _byte_rfind(data, byte_len, sep_data, sep_len)
     t = py_tuple_new(3)
     if ptr_is_null(t) != 0:
         return null()
@@ -4631,14 +4645,16 @@ def py_str_rpartition(s, sep):
         e1 = _str_from_range(data, 0)
         py_tuple_set_item(t, 1, e1)
         py_decref(e1)
-        py_tuple_set_item(t, 2, s)  # original at the END
+        whole = py_str_unchanged(s)
+        py_tuple_set_item(t, 2, whole)  # original at the END
+        py_decref(whole)
     else:
         before = _str_from_range(data, found)
         py_tuple_set_item(t, 0, before)
         py_decref(before)
-        mid = _str_from_range(ptr_add(data, found), sep_len)
-        py_tuple_set_item(t, 1, mid)
-        py_decref(mid)
+        middle = py_str_unchanged(sep)
+        py_tuple_set_item(t, 1, middle)
+        py_decref(middle)
         after = _str_from_range(
             ptr_add(data, found + sep_len), byte_len - found - sep_len
         )
@@ -4869,6 +4885,15 @@ def _str_join_list(sep, sep_len: int, lst):
         length: int = load_i64(length_slot, 0)
         if length == 0:
             return py_str_new(null(), 0)
+        if length == 1:
+            only = py_list_get(lst, 0)
+            if ptr_is_null(only) == 0:
+                if is_tagged_int(only) == 0 and load_i32(only, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                    whole = py_str_unchanged(only)
+                    py_decref(only)
+                    return whole
+                py_decref(only)
+            continue
         out = _str_alloc(total)
         if ptr_is_null(out) != 0:
             return null()
@@ -4949,6 +4974,8 @@ def py_str_join(sep, lst):
             return null()
         total = total + elem_len
         i = i + 1
+    if length == 1:
+        return py_str_unchanged(pcc_gc_load_ptr(lst, items))
 
     out = _str_alloc(total)
     if ptr_is_null(out) != 0:
@@ -5030,30 +5057,20 @@ def _py_str_replace_impl(s, old, new_value, maxreplace: int):
     new_len: int = load_i64(new_value, PYSTROBJECT_BYTE_LEN_OFFSET)
 
     if maxreplace == 0:
-        return py_str_new(data, s_len)
+        return py_str_unchanged(s)
     if old_len == 0:
         return _py_str_interleave(data, s_len, new_data, new_len, maxreplace)
-
-    matches: int = 0
-    i: int = 0
-    old_first: int = load_i8(old_data, 0) & 0xFF
-    while i + old_len <= s_len:
-        ok: int = 0
-        first: int = load_i8(data, i) & 0xFF
-        if first == old_first:
-            if _bytes_eq(ptr_add(data, i), old_data, old_len) != 0:
-                ok = 1
-        if ok != 0:
+    first: int = _byte_find(data, s_len, old_data, old_len)
+    if first < 0:
+        return py_str_unchanged(s)
+    matches: int = 1
+    read: int = first + old_len
+    found: int = 0
+    while found >= 0 and matches != maxreplace:
+        found = _byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
+        if found >= 0:
             matches = matches + 1
-            if maxreplace > 0:
-                if matches >= maxreplace:
-                    break
-            i = i + old_len
-        else:
-            i = i + 1
-
-    if matches == 0:
-        return py_str_new(data, s_len)
+            read = read + found + old_len
 
     total: int = s_len + ((new_len - old_len) * matches)
     if total < 0:
@@ -5062,43 +5079,18 @@ def _py_str_replace_impl(s, old, new_value, maxreplace: int):
     if ptr_is_null(out) != 0:
         return null()
     dst = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
-
-    read: int = 0
+    read = 0
     write: int = 0
-    replaced: int = 0
-    while read + old_len <= s_len:
-        match2: int = 0
-        first2: int = load_i8(data, read) & 0xFF
-        if first2 == old_first:
-            if _bytes_eq(ptr_add(data, read), old_data, old_len) != 0:
-                match2 = 1
-        if match2 != 0:
-            do_replace: int = 0
-            if maxreplace < 0:
-                do_replace = 1
-            elif replaced < maxreplace:
-                do_replace = 1
-            if do_replace != 0:
-                if new_len > 0:
-                    memmove(ptr_add(dst, write), new_data, new_len)
-                    write = write + new_len
-                replaced = replaced + 1
-                read = read + old_len
-            else:
-                if old_len > 0:
-                    memmove(ptr_add(dst, write), old_data, old_len)
-                    write = write + old_len
-                read = read + old_len
-        else:
-            b: int = load_i8(data, read) & 0xFF
-            store_i8(dst, write, b)
-            write = write + 1
-            read = read + 1
-    while read < s_len:
-        b2: int = load_i8(data, read) & 0xFF
-        store_i8(dst, write, b2)
-        write = write + 1
-        read = read + 1
+    found = first
+    while matches > 0:
+        memmove(ptr_add(dst, write), ptr_add(data, read), found)
+        memmove(ptr_add(dst, write + found), new_data, new_len)
+        write = write + found + new_len
+        read = read + found + old_len
+        matches = matches - 1
+        if matches > 0:
+            found = _byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
+    memmove(ptr_add(dst, write), ptr_add(data, read), s_len - read)
     return out
 
 
@@ -5619,7 +5611,7 @@ def _str_member_predicate(operation: int, text) -> int:
 def _str_member_strip(operation: int, text, chars_arg, args):
     if _is_none_or_null(chars_arg) != 0:
         if operation == _STR_MEMBER_STRIP:
-            return _str_strip_with_receiver(text, _member_arg(args, 0))
+            return _strip_whitespace(text, 1, 1)
         if operation == _STR_MEMBER_LSTRIP:
             return py_str_lstrip(text)
         return py_str_rstrip(text)
@@ -5785,8 +5777,7 @@ def _str_member_special(operation: int, text, args):
         return py_obj_repr(text)
     if operation == _STR_MEMBER_STR:
         # unicode_str: the exact str a subclass instance holds.
-        py_incref(text)
-        return text
+        return py_str_unchanged(text)
     if operation == _STR_MEMBER_ITER:
         return py_obj_iter(text)
     if operation == _STR_MEMBER_GETNEWARGS:
@@ -5946,7 +5937,7 @@ def py_str_member_takes_receiver(operation: int) -> int:
 def py_str_member_receiver_call(operation: int, text, receiver):
     """py_str_member_call with the default of every other formal, NEW."""
     if operation == _STR_MEMBER_STRIP:
-        return _str_strip_with_receiver(text, receiver)
+        return _strip_whitespace(text, 1, 1)
     if operation == _STR_MEMBER_LSTRIP:
         return py_str_lstrip(text)
     if operation == _STR_MEMBER_RSTRIP:

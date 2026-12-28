@@ -24,6 +24,7 @@ from pcc.unsafe import (
 )
 
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
+pcc_ascii_image_text = extern("pcc_ascii_image_text", (c_ptr, c_int64), c_ptr)
 
 
 def _str_new(utf8, byte_len: int, characters: int):
@@ -47,6 +48,11 @@ def _str_new(utf8, byte_len: int, characters: int):
 def py_str_new(utf8, byte_len: int):
     if byte_len < 0:
         byte_len = 0
+    if byte_len == 0 or (byte_len == 1 and ptr_is_null(utf8) == 0):
+        # Without data the caller writes the byte, so it needs its own str.
+        shared = pcc_ascii_image_text(utf8, byte_len)
+        if ptr_is_null(shared) == 0:
+            return shared
     return _str_new(utf8, byte_len, -1)
 
 

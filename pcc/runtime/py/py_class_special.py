@@ -97,6 +97,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_instance_value = extern("py_str_instance_value", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
@@ -2581,7 +2582,14 @@ def _str_new_body(slots, tokens) -> int:
     result = load_ptr(slots, _STR_NEW_RESULT * C_POINTER_SIZE)
     if ptr_is_null(result) != 0:
         return _special_error(cstr("str subtype allocation failed"))
-    pcc_gc_store_ptr(result, _instance_builtin_payload_slot(result, cls), load_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE))
+    store_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE,
+              py_str_instance_value(load_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE)))
+    if _special_adopt(slots, tokens, _STR_NEW_KEY_VALUE) != 0:
+        return -1
+    if ptr_is_null(load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE)) != 0:
+        return _special_error(cstr("str subtype allocation failed"))
+    pcc_gc_store_ptr(result, _instance_builtin_payload_slot(result, cls),
+                     load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE))
     return -1 if py_err_occurred() != 0 else 0
 
 

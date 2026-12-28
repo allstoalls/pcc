@@ -49,11 +49,12 @@ def _runtime():
 
     env = dict(
         i64=int, wrapping_mul_i64=lambda x, y: ((x * y + (1 << 63)) & ((1 << 64) - 1)) - (1 << 63),
-        load_i64=word, load_i8=lambda addr, at: span(add(addr, at), 1)[0],
+        load_i64=word, load_i32=lambda s, at: 0, load_i8=lambda addr, at: span(add(addr, at), 1)[0],
         _memcmp=lambda a, b, size: int(span(a, size) != span(b, size)), _memchr=memchr,
         ptr_add=add, ptr_to_int=lambda addr: addr[1], ptr_is_null=lambda x: x is None,
         ptr_eq=lambda x, y: x is y, py_list_new=lambda n: [], py_list_append=list.append,
         py_list_reverse=list.reverse, _str_from_range=span, py_decref=lambda obj: None,
+        py_incref=lambda obj: None,
     )
     path = Path(__file__).parents[2] / "pcc/runtime/py/py_str_accessors.py"
     load_functions(path, {"_str_split_literal"}, env)

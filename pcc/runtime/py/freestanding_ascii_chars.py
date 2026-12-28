@@ -6,7 +6,7 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, extern
 from pcc.unsafe import (
     atomic_load_i64, atomic_rmw_i64, define_global_i64_array,
-    global_addr, logical_shift_right_i64, null, ptr_add,
+    global_addr, load_i8, logical_shift_right_i64, null, ptr_add,
 )
 
 __pcc_freestanding__ = True
@@ -141,24 +141,41 @@ define_global_i64_array(
     1, 4294967300, 1, 1, -1, 125,  # U+007D
     1, 4294967300, 1, 1, -1, 126,  # U+007E
     1, 4294967300, 1, 1, -1, 127,  # U+007F
+    1, 4294967300, 0, 0, -1, 0,  # no character
 )
 
-define_global_i64_array("pcc_ascii_image_registered", 0, 0)
+define_global_i64_array("pcc_ascii_image_registered", 0, 0, 0)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 
 
-@c_abi_export("pcc_ascii_image_char")
-def ascii_image_char(c: i64) -> c_ptr:
-    if c < 0 or c >= 128:
-        return null()
+@c_abi_export("pcc_ascii_image_at")
+def image_at(place: i64) -> c_ptr:
     # The table above has six words per object, derived from PyStrObject.
-    out = ptr_add(global_addr("pcc_ascii_image_chars"), c * 48)
+    out = ptr_add(global_addr("pcc_ascii_image_chars"), place * 48)
     bits = global_addr("pcc_ascii_image_registered")
-    word: i64 = logical_shift_right_i64(c, 6) * 8
-    mask: i64 = 1 << (c & 63)
+    word: i64 = logical_shift_right_i64(place, 6) * 8
+    mask: i64 = 1 << (place & 63)
     if (atomic_load_i64(bits, word, "acquire") & mask) != 0:
         return out
     if pcc_gc_pointer_register(out) < 0:
         return null()
     atomic_rmw_i64("or", bits, word, mask, "release")
     return out
+
+
+@c_abi_export("pcc_ascii_image_char")
+def ascii_image_char(c: i64) -> c_ptr:
+    if c < 0 or c >= 128:
+        return null()
+    return image_at(c)
+
+
+@c_abi_export("pcc_ascii_image_text")
+def ascii_image_text(data: c_ptr, size: i64) -> c_ptr:
+    """The object that all texts of these ``size`` bytes share, or NULL for a
+    text that needs its own: pcc/proof/shared_text.py."""
+    if size == 0:
+        return image_at(128)
+    if size != 1:
+        return null()
+    return ascii_image_char(load_i8(data, 0) & 255)

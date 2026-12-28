@@ -15,24 +15,26 @@ from pcc.runtime.py import py_abi_constants as abi
 
 
 def render_table() -> str:
+    """One str for each ASCII character, then the str without characters."""
     # One payload byte and its NUL terminator, rounded to an i64 boundary.
     stride = (abi.PYSTROBJECT_DATA_OFFSET + 2 + 7) // 8 * 8
     lines = ['define_global_i64_array(', '    "pcc_ascii_image_chars",']
-    for codepoint in range(128):
+    for codepoint in range(129):
+        size = 1 if codepoint < 128 else 0
         data = bytearray(stride)
         for offset, value, width in (
             (abi.PYOBJECTHEADER_REFCOUNT_OFFSET, 1, "q"),
             (abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, abi.PY_TYPE_STR, "I"),
             (abi.PYOBJECTHEADER_FLAGS_OFFSET, abi.PY_FLAG_IMMORTAL, "I"),
-            (abi.PYSTROBJECT_BYTE_LEN_OFFSET, 1, "q"),
-            (abi.PYSTROBJECT_CP_LEN_OFFSET, 1, "q"),
+            (abi.PYSTROBJECT_BYTE_LEN_OFFSET, size, "q"),
+            (abi.PYSTROBJECT_CP_LEN_OFFSET, size, "q"),
             (abi.PYSTROBJECT_HASH_OFFSET, -1, "q"),
         ):
             struct.pack_into("<" + width, data, offset, value)
-        data[abi.PYSTROBJECT_DATA_OFFSET] = codepoint
+        data[abi.PYSTROBJECT_DATA_OFFSET] = codepoint * size
         words = struct.unpack("<" + "q" * (stride // 8), data)
         lines.append(
-            "    " + ", ".join(map(str, words)) + f",  # U+{codepoint:04X}"
+            "    " + ", ".join(map(str, words)) + (f",  # U+{codepoint:04X}" if size else ",  # no character")
         )
     lines.append(")")
     return "\n".join(lines)

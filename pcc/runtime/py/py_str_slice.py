@@ -27,8 +27,10 @@ from pcc.unsafe import (
 )
 
 
-pcc_str_ascii_char = extern("pcc_str_ascii_char", (c_int64,), c_ptr)
+pcc_ascii_image_text = extern("pcc_ascii_image_text", (c_ptr, c_int64), c_ptr)
+py_incref = extern("py_incref", (c_ptr,), c_void)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_unchanged = extern("py_str_unchanged", (c_ptr,), c_ptr)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
 py_str_byte_offset = extern("py_str_byte_offset", (c_ptr, c_int64), c_int64)
 py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -90,6 +92,10 @@ def _is_none_or_null(obj) -> int:
 
 
 def _str_from_range(data, n: int):
+    if n <= 1:
+        shared = pcc_ascii_image_text(data, n)
+        if ptr_is_null(shared) == 0:
+            return shared
     out = _str_alloc(n)
     if ptr_is_null(out) != 0:
         return null()
@@ -138,15 +144,10 @@ def py_str_slice(s, lo, hi, step):
             return py_str_new(null(), 0)
 
         if step_v == 1:
+            if lo_v == 0 and hi_v == cp_len:
+                return py_str_unchanged(s)
             bo_lo: int = py_str_byte_offset(s, lo_v)
             bo_hi: int = py_str_byte_offset(s, hi_v)
-            if bo_hi - bo_lo == 1:
-                c: int = load_i8(s, PYSTROBJECT_DATA_OFFSET + bo_lo) & 0xFF
-                if c < 128:
-                    # The shared immortal one-character string, as for s[i].
-                    cached = pcc_str_ascii_char(c)
-                    if ptr_is_null(cached) == 0:
-                        return cached
             part = _str_from_range(ptr_add(ptr_add(s, PYSTROBJECT_DATA_OFFSET), bo_lo), bo_hi - bo_lo)
             if ptr_is_null(part) == 0:
                 store_i64(part, PYSTROBJECT_CP_LEN_OFFSET, hi_v - lo_v)

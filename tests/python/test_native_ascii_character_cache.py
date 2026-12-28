@@ -28,9 +28,9 @@ def test_ascii_image_layout_matches_header_abi():
     words = [ast.literal_eval(value) for value in call.args[1:]]
     data = struct.pack("<" + "q" * len(words), *words)
     stride = (abi.PYSTROBJECT_DATA_OFFSET + 9) // 8 * 8
-    assert len(data) == 128 * stride
+    assert len(data) == 129 * stride
     # This is also the raw accessor's step, so layout changes fail closed.
-    assert f'global_addr("pcc_ascii_image_chars"), c * {stride})' in source
+    assert f'global_addr("pcc_ascii_image_chars"), place * {stride})' in source
     for codepoint in range(128):
         offset = codepoint * stride
         assert struct.unpack_from("<q", data, offset)[0] == 1

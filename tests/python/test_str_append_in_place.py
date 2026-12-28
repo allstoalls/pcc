@@ -113,7 +113,7 @@ def runtime(round_up=16, no_memory=False):
 
     names = {
         "_str_alloc", "_type_of", "_str_append_in_place", "py_str_append_local", "_str_append_publish",
-        "_str_known_cp_len",
+        "_str_known_cp_len", "py_str_unchanged",
     }
     tree = ast.parse(SOURCE.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]

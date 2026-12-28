@@ -24,7 +24,7 @@ class Memory:
 
     def __init__(self):
         self.bytes, self.made = bytearray(8), None
-        names = {"_strip_characters", "_ascii_members", "_wide_member", "_utf8_non_ws_width", "_utf8_char_width_before"}
+        names = {"_strip_characters", "py_str_unchanged", "_ascii_members", "_wide_member", "_utf8_non_ws_width", "_utf8_char_width_before"}
         self.functions = {
             "ptr_is_null": lambda pointer: int(pointer == 0), "ptr_add": lambda pointer, offset: pointer + offset, "null": lambda: 0,
             "load_i8": lambda pointer, offset: self.load(pointer + offset, 1), "load_i32": lambda pointer, offset: self.load(pointer + offset, 4),

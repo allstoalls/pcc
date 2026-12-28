@@ -1562,7 +1562,10 @@ def py_os_path_normcase(path):
         return null()
     data = ptr_add(item, 40)
     n: int = load_i64(item, 16)
-    out = py_str_new(data, n)
+    # Without data for a str of its own: the loop below writes into it.
+    out = py_str_new(null(), n)
+    if ptr_is_null(out) == 0 and n > 0:
+        memmove(ptr_add(out, 40), data, n)
     if _path_windows() and not ptr_is_null(out):
         index: int = 0
         while index < n:

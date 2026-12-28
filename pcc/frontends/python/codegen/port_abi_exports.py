@@ -206,6 +206,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PY_FLAG_FUNC_AUTO_PARK": {"kind": "constant", "value_kind": "int", "value": 8388608},
         "PY_FLAG_STR_OFFSETS": {"kind": "constant", "value_kind": "int", "value": 8388608},
         "PY_FLAG_FUNC_TRANSPARENT_CALL": {"kind": "constant", "value_kind": "int", "value": 16777216},
+        "PY_FLAG_STR_INSTANCE_VALUE": {"kind": "constant", "value_kind": "int", "value": 16777216},
         "PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS": {"kind": "constant", "value_kind": "int", "value": 33554432},
         "PY_FLAG_GEN_SOURCE": {"kind": "constant", "value_kind": "int", "value": 33554432},
         "PY_FLAG_FUNC_CONTINUATION_FACTORY": {"kind": "constant", "value_kind": "int", "value": 67108864},

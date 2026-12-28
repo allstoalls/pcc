@@ -136,6 +136,9 @@ int64_t pcc_platform_socket_peer_text(
 /* An exact str whose cp_len is the negated address of its character offsets
  * (py_str_accessors.py). */
 #define PY_FLAG_STR_OFFSETS 0x800000
+/* An exact str that an instance of a str subclass keeps as its value. A program
+ * gets a copy where another str would be given back itself. */
+#define PY_FLAG_STR_INSTANCE_VALUE 0x1000000
 /* Bit 21 on an exception object (PY_TYPE_EXC): its message slot owns the
  * whole args tuple, which holds two or more arguments. With no argument the
  * slot is NULL and with one it holds that argument, as py_exc_new leaves

@@ -49,18 +49,24 @@ return _str_count_cp(s)
 if ptr_is_null(s) == 0 and _type_of(s) != PY_TYPE_STR:
     s = py_str_payload(s)
 w: int = _utf8_codepoint_byte_len(s, bo)
-if w == 1:
-    c: int = load_i8(s, PYSTROBJECT_DATA_OFFSET + bo) & 0xFF
-    if c < 128:
-        cached = _ascii_char_str(c)
-        if ptr_is_null(cached) == 0:
-            return cached
 out = _str_from_range(ptr_add(ptr_add(s, PYSTROBJECT_DATA_OFFSET), bo), w)
 if ptr_is_null(out) == 0:
     store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, 1)
 return out
 """,
-    "_ascii_char_str": "return ptr_add(pcc_ascii_image_char(c), 0)",
+    # pcc/proof/shared_text.py: for one ASCII byte this gives its object of the table.
+    "_str_from_range": """
+if n <= 1:
+    shared = pcc_ascii_image_text(data, n)
+    if ptr_is_null(shared) == 0:
+        return shared
+out = _str_alloc(n)
+if ptr_is_null(out) != 0:
+    return null()
+if n > 0:
+    memmove(ptr_add(out, PYSTROBJECT_DATA_OFFSET), data, n)
+return out
+""",
 }
 #: Facts of the text, by the expression that reads them.
 READ = {

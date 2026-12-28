@@ -86,7 +86,7 @@ pcc_gc_pressure_collection_completed = extern("pcc_gc_pressure_collection_comple
             "    if observed != GC_STATE_RESERVED and observed != GC_STATE_LIVE:\n",
             "    if observed == GC_STATE_RESERVED:\n        pcc_gc_pressure_note_publication()\n    if observed != GC_STATE_RESERVED and observed != GC_STATE_LIVE:\n")
     elif module == "freestanding_ascii_chars":
-        source = _function(source, "ascii_image_char",
+        source = _function(source, "image_at",
             "    if pcc_gc_pointer_register(out) < 0:\n        return null()",
             "    pcc_gc_pressure_image_enter()\n    pressure_status: i64 = pcc_gc_pointer_register(out)\n    pcc_gc_pressure_image_leave()\n    if pressure_status < 0:\n        return null()")
     elif module == "py_obj":
