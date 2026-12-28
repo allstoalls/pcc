@@ -35,8 +35,8 @@ from pcc.unsafe import (
     load_ptr,
     logical_shift_left_i64,
     logical_shift_right_i64,
-    malloc,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
@@ -323,24 +323,21 @@ def _raise_not_integer(o):
 
 
 def _int_based_repr(o, base: int, prefix_ch: int):
-    # bin()/hex()/oct() shared body.
-    # Negatives use half = -(v+1) (always fits i64, even min_i64) then a +1
-    # carry on the digit string, so min_i64 is handled without overflow.
-    overflow = malloc(4)
-    if ptr_is_null(overflow):
-        return null()
-    store_i32(overflow, 0, 0)
-    v: int = py_int_to_i64(o, overflow)
-    overflowed: int = load_i32(overflow, 0)
-    free(overflow)
+    overflowed: int = 0
+    v: int = 0
+    if is_tagged_int(o) != 0:
+        v = untag_int(o)
+    else:
+        overflow = stack_alloc(4)
+        v = py_int_to_i64(o, overflow)
+        overflowed = load_i32(overflow, 0)
     if overflowed != 0:
         if ptr_is_null(o) or _type_of(o) != PY_TYPE_INT:
             # Not an int (py_int_to_i64 flags every non-number): hex(1.5) is
             # a TypeError.  The bignum converter below would read a float's
             # payload as bigint limbs.
             return _raise_not_integer(o)
-        # Bignum exceeding i64: full base-N conversion (was: wrongly returned
-        # the DECIMAL value; it must raise instead).
+        # Arbitrary-precision values keep the full limb conversion.
         cbuf = py_bigint_to_base_cstr(o, base, prefix_ch)
         if ptr_is_null(cbuf):
             return null()
@@ -348,66 +345,33 @@ def _int_based_repr(o, base: int, prefix_ch: int):
         out2 = py_str_new(cbuf, slen)
         free(cbuf)
         return out2
-    neg: int = 0
-    half: int = v
-    add_one: int = 0
+    # At most 64 binary digits, two prefix bytes and a sign. A logical
+    # shift reads the high bit of INT64_MIN as part of its magnitude,
+    # so there is no signed negation of the minimum integer.
+    buf = stack_alloc(72)
+    pos: int = 72
+    bits: int = v
+    if v < 0 and v != -9223372036854775808:
+        bits = -v
+    width: int = 1
+    if base == 16:
+        width = 4
+    elif base == 8:
+        width = 3
+    while True:
+        digit: int = bits & (base - 1)
+        pos = pos - 1
+        store_i8(buf, pos, digit + (48 if digit < 10 else 87))
+        bits = logical_shift_right_i64(bits, width)
+        if bits == 0:
+            break
+    store_i8(buf, pos - 1, prefix_ch)
+    store_i8(buf, pos - 2, 48)
+    pos = pos - 2
     if v < 0:
-        neg = 1
-        half = 0 - (v + 1)
-        add_one = 1
-    rev = malloc(72)   # digit VALUES (not chars), so the carry is easy
-    if ptr_is_null(rev):
-        return null()
-    nd: int = 0
-    done: int = 0
-    while done == 0:
-        d: int = half % base
-        store_i8(rev, nd, d)
-        nd = nd + 1
-        half = half // base
-        if half == 0:
-            done = 1
-        if nd >= 72:
-            done = 1
-    if add_one != 0:
-        carry: int = 1
-        ci: int = 0
-        while ci < nd and carry != 0:
-            dv: int = (load_i8(rev, ci) & 0xFF) + 1
-            if dv >= base:
-                store_i8(rev, ci, 0)
-            else:
-                store_i8(rev, ci, dv)
-                carry = 0
-            ci = ci + 1
-        if carry != 0 and nd < 72:
-            store_i8(rev, nd, 1)
-            nd = nd + 1
-    buf = malloc(96)
-    if ptr_is_null(buf):
-        free(rev)
-        return null()
-    pos: int = 0
-    if neg != 0:
-        store_i8(buf, pos, 45)   # '-'
-        pos = pos + 1
-    store_i8(buf, pos, 48)       # '0'
-    pos = pos + 1
-    store_i8(buf, pos, prefix_ch)
-    pos = pos + 1
-    i: int = nd - 1
-    while i >= 0:
-        dv2: int = load_i8(rev, i) & 0xFF
-        ch: int = 48 + dv2       # '0' + d
-        if dv2 >= 10:
-            ch = 97 + dv2 - 10   # 'a' + (d - 10)
-        store_i8(buf, pos, ch)
-        pos = pos + 1
-        i = i - 1
-    out = py_str_new(buf, pos)
-    free(buf)
-    free(rev)
-    return out
+        pos = pos - 1
+        store_i8(buf, pos, 45)
+    return py_str_new(ptr_add(buf, pos), 72 - pos)
 
 
 def _builtin_base_repr(o, base: int, prefix_ch: int):
