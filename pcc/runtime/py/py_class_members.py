@@ -4340,11 +4340,16 @@ def py_super_method(from_cls, receiver, name, code, out_self):
             py_incref(receiver)
             py_incref(function)
             return function
-    return py_super_getattr(null(), from_cls, receiver, name)
+    return _super_lookup(null(), from_cls, receiver, name, out_self)
 
 
 @c_abi_export("py_super_getattr")
 def py_super_getattr(start_cls, from_cls, receiver, name):
+    """The bound attribute as a value, including its receiver when applicable."""
+    return _super_lookup(start_cls, from_cls, receiver, name, null())
+
+
+def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     """``super(from_cls, receiver).name`` with CPython's descriptor binding.
 
     The search starts after ``from_cls`` in ``start_cls``'s MRO and reads each
@@ -4352,7 +4357,8 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
     A function binds to an instance receiver; for a receiver that is the start
     type itself (a classmethod's ``cls``) it stays a plain function; other
     descriptors (classmethod, staticmethod, property, ``__get__``) bind with
-    the start type as owner. Returns a NEW reference.
+    the start type as owner. Returns a NEW reference. An immediate call may
+    also receive a NEW self in out_self instead of a bound wrapper.
     """
     if ptr_is_null(name) == 0:
         c_start = _super_c_start(receiver, from_cls)
@@ -4387,6 +4393,7 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
     found = null()
     blocked = null()
     blocked_name = null()
+    container_function: int = 0
     root = global_load_ptr("py_object_root_cache")
     j: int = start + 1
     while ptr_is_null(found) != 0 and ptr_is_null(blocked) != 0 and j < n_mro:
@@ -4402,6 +4409,11 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
                     namespace_index: int = _builtin_namespace_index(m)
                     if namespace_index >= 0:
                         found = _builtin_namespace_get(namespace_index, name)
+                        # Only these namespaces use _container_namespace_fill.
+                        # A method in any earlier class takes precedence.
+                        if (ptr_is_null(found) == 0 and
+                                (namespace_index == 3 or namespace_index == 4 or namespace_index == 12)):
+                            container_function = 1
                     if ptr_is_null(found) != 0 and py_err_occurred() == 0:
                         blocked = m
                         blocked_name = _super_class_name(m)
@@ -4424,6 +4436,13 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
         instance = null()
     if is_tagged_int(found) == 0 and load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
         if ptr_is_null(instance) != 0 or _function_binds_instance(found) == 0:
+            return found
+        if container_function != 0 and ptr_is_null(out_self) == 0:
+            # These descriptors uniformly take (self, *args, **kwargs).
+            # _container_member_entry still validates the receiver and
+            # arguments. Other builtins may require a bound signature.
+            py_incref(instance)
+            store_ptr(out_self, 0, instance)
             return found
         bound = py_instance_bind_method(found, instance, name)
         py_decref(found)
