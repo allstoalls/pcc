@@ -1506,8 +1506,10 @@ retired goal protocol is archived under
 | Investigation reports | [docs/investigations/](investigations/) |
 | Contributor / agent notes | [AGENTS.md](../AGENTS.md) |
 
-The design and implementation are also written up as a book (Chinese and
-English, 18 chapters + appendices) under [books/](../books/).
+The [design book](../books/) covers the compiler and runtime in Chinese
+and English, with 20 chapters and two appendices per edition. Its chapters
+on multiple collectors document earlier designs. See
+[project intent](project-intent.md) for the current collector contract.
 
 ## Development
 

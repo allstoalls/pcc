@@ -1,5 +1,11 @@
 # The Design and Implementation of pcc / 《pcc 的设计与实现》
 
+The book describes the design as it evolved. The five collectors discussed
+in the preface and Chapters 10–11 belong to an earlier design. Current PCC
+uses one reference-counting collector with generational cycle collection.
+See [project intent](../docs/project-intent.md) for the current contract
+and [status](../docs/status.md) for measured results.
+
 A book about pcc, written against the real repository: design rationale,
 mechanism grounded in actual source files and identifiers, and war stories
 drawn from `docs/investigations/`. Two editions, same author voice:

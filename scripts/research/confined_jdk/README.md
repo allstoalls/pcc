@@ -282,8 +282,10 @@ so the checkout fallback and real two-thread pool cases executed. This selected
 host suite is not a whole-repository, native, five-GC, or performance gate.
 CPython was still 3.15.0rc1, not the repository's final 3.15.0 pin.
 
-Reproduction from a checkout root with the selected research files and existing
-pytest/xdist interpreter, without provisioning:
+The recorded 69-test run used the
+[historical lifetime controls](https://github.com/allstoalls/pcc/tree/87407c998a52d972dd6742f97794b7b458a542ab/experimental/record_scope_lifetime).
+The following command selects the checks that remain in this checkout and
+uses the existing pytest/xdist interpreter without provisioning.
 
 ```bash
 export PCC_RESEARCH_PYTHON="$PY" PCC_RESEARCH_LOCK="$LOCK"
@@ -293,7 +295,6 @@ env -u PCC_RESEARCH_BASELINE_SOURCE PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
   scripts/research/run_bounded_host_pytest.py -p xdist.plugin -vv --tb=short \
   tests/research/test_confined_jdk_metadata.py \
   tests/research/test_confined_jdk_policy.py \
-  experimental/record_scope_lifetime/test_escape_boundaries.py \
   tests/research/test_pcc_research_source_identity.py \
   tests/research/test_pcc_research_evidence_controls.py \
   tests/research/test_pcc_ttf_semantic_cross_type.py \

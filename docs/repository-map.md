@@ -28,9 +28,6 @@ missing from this page, or when an entry here no longer exists.
   `ci_ab/`, DataSketches workloads).
 - `books/`: the book *The Design and Implementation of pcc*, English (`en/`) and
   Chinese (`cn/`).
-- `experimental/`: measured experiments kept with their inputs
-  (`aarch64_measured_assembly/`, `frame_root_union_eligibility/`,
-  `record_scope_lifetime/`).
 - `specs/`: conformance and feature specifications (`conformance/`,
   `features/`) and TLA+ models (`tla/`).
 - `utils/`: `fake_libc_include/` headers, `internal/` helpers and the NumPy
