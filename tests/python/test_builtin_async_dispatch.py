@@ -90,6 +90,17 @@ def execute(tmp_path, *command):
     return result.stdout
 
 
+def test_direct_anext_uses_one_owned_operand_and_respects_rebinding():
+    from tests.python.test_shared_call_binding import _emit, _function
+
+    direct = _function(_emit("def probe(source):\n    return anext(source)\n"))
+    assert direct.count("@py_builtin_anext(") == 1
+    assert "@py_tuple_new(" not in direct
+    shadow = _function(_emit("def probe(anext, source):\n    return anext(source)\n"))
+    assert "@py_builtin_anext(" not in shadow
+    assert "@py_obj_call_" in shadow
+
+
 def test_builtin_async_reference(tmp_path):
     rows = execute(tmp_path, sys.executable, "-B", "-c", PROGRAM).splitlines()
     assert rows[:8] == ["iter slot True True", "True", "next slot True True", "41"] * 2

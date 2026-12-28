@@ -2014,6 +2014,9 @@ class CallExpressionLoweringMixin:
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
+        if (name == "anext" and len(expr.args) == 1 and not expr.kwargs
+                and (expr.builtin_callee or not self._iterator_builtin_is_shadowed(name))):
+            return self._emit_owned_unary_runtime_call(expr, "py_builtin_anext")
         if name == "iter":
             result = self._maybe_emit_iter_builtin(expr)
             if result is not None:

@@ -1013,6 +1013,7 @@ def _runtime_signatures_part_22():
     "py_await": (_PYOBJ, [_PYOBJ], False),
     "py_obj_async_iter": (_PYOBJ, [_PYOBJ], False),
     "py_obj_async_next": (_PYOBJ, [_PYOBJ], False),
+    "py_builtin_anext": (_PYOBJ, [_PYOBJ], False),
     "py_asyncio_sleep": (_PYOBJ, [_PYOBJ], False),
     }
 

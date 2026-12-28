@@ -548,7 +548,7 @@ class OwnershipLoweringMixin:
                     "tuple",
                 }:
                     return True
-                if callee == "next" and len(expr.args) == 1:
+                if callee in ("next", "anext") and len(expr.args) == 1:
                     return True
             func_ty = getattr(expr.func, "ty", None)
             if isinstance(func_ty, ClassType):
@@ -997,7 +997,7 @@ class OwnershipLoweringMixin:
 
         if isinstance(expr.func, Name):
             callee = expr.func.ident
-            if callee == "next" and len(expr.args) == 1:
+            if callee in ("next", "anext") and len(expr.args) == 1:
                 return True
             if (
                 hasattr(self, "class_lowering")

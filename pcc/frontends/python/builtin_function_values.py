@@ -473,7 +473,7 @@ _DIRECT_CALL_KEYWORDS = {
 }
 _UNPACK_MARKERS = ("*", "__starred__", "**")
 # Builtins without a direct lowering: every call runs the wrapper.
-_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "anext", "breakpoint")
+_WRAPPER_ONLY = ("compile", "eval", "exec", "input", "aiter", "breakpoint")
 
 
 def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
@@ -491,6 +491,9 @@ def builtin_call_needs_wrapper(name: str, call: Call) -> bool:
                 and argument.func.ident in _UNPACK_MARKERS):
             if name != "print" or argument.func.ident == "**":
                 return True
+    if name == "anext" and len(call.args) != 1:
+        # anext(iterator, default) wraps the awaitable, even when default is None.
+        return True
     if name == "open" and len(call.args) not in (1, 2):
         return True
     allowed = _DIRECT_CALL_KEYWORDS.get(name, ())
