@@ -44,11 +44,46 @@ extern void pcc_gc_default_table_unlock(void);
 extern int64_t pcc_thread_world_stop_epoch_held(void);
 extern int64_t pcc_gc_managed_pointer_rehash(int64_t capacity);
 extern int64_t pcc_py_gc_managed_pointer_cap;
+extern int64_t pcc_py_gc_managed_pointer_count;
+extern PyObject **pcc_py_gc_managed_pointer_slots;
+extern int64_t pcc_gc_managed_pointer_find_slot(void *slots, int64_t capacity, void *key);
 
 #define LIMIT 8192
 static PyObject *small_found[LIMIT + 1];
 static PyObject *large_found[LIMIT + 1];
 static PyObject *large_prior[LIMIT + 1];
+#define POINTER_LIMIT 65536
+static PyObject *pointer_prior[POINTER_LIMIT];
+
+/* The authoritative table may contain untracked as well as tracked keys.
+ * Read only its stable slot words, not the object bodies. */
+static int64_t check_pointer_index(int save) {
+    PyObject **slots = pcc_py_gc_managed_pointer_slots;
+    int64_t cap = pcc_py_gc_managed_pointer_cap;
+    int64_t count = 0;
+    if (!slots || cap < 8 || cap > POINTER_LIMIT * 2 || (cap & (cap - 1))) return -1;
+    for (int64_t i = 0; i < cap; ++i) {
+        PyObject *key = slots[i];
+        if (key) {
+            if (pcc_gc_managed_pointer_find_slot(slots, cap, key) != i || count >= POINTER_LIMIT) return -2;
+            if (save) pointer_prior[count] = key;
+            count++;
+        }
+    }
+    if (count != pcc_py_gc_managed_pointer_count || count > cap / 2) return -3;
+    /* A stack address is not a registered managed pointer. No dereference
+     * occurs in the probe; its returned vacancy must be physically empty. */
+    int64_t absent = pcc_gc_managed_pointer_find_slot(slots, cap, &count);
+    if (absent >= 0 || -absent - 1 >= cap || slots[-absent - 1]) return -4;
+    if (!save) {
+        for (int64_t i = 0; i < count; ++i) {
+            int64_t found = pcc_gc_managed_pointer_find_slot(slots, cap, pointer_prior[i]);
+            if (found < 0 || found >= cap || slots[found] != pointer_prior[i]) return -5;
+            pointer_prior[i] = NULL;
+        }
+    }
+    return count;
+}
 
 static int walk_stream(int64_t (*enumerate)(PyObject **, int64_t, int64_t),
                        PyObject **found, const uintptr_t *objects, int n, int *seen,
@@ -107,9 +142,12 @@ static int walk_large_slices(PyObject *canary) {
         grown_cursor[1] != 7 || grown_cursor[2]) return -19;
     for (int64_t k = 0; k < count; ++k) large_prior[k] = large_found[k];
     int64_t old_table = grown_cursor[0], old_cap = pcc_py_gc_managed_pointer_cap;
+    int64_t all_keys = check_pointer_index(1);
+    if (all_keys <= 0) return -28;
     if (!old_table || old_cap < 256 || old_cap > 65536 ||
         pcc_gc_managed_pointer_rehash(old_cap * 2) != 0 ||
         pcc_py_gc_managed_pointer_cap != old_cap * 2) return -20;
+    if (check_pointer_index(0) != all_keys) return -29;
     int64_t grown_count = pcc_gc_managed_pointer_index_enumerate(large_found, LIMIT, TRACKED);
     if (grown_count != count) return -21;
     for (int64_t k = 0; k < count; ++k) {
