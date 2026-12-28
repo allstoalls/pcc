@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.runtime_make_support import python_make_assignment
 from pcc.frontends.python import pipeline
 from pcc.frontends.python.codegen import runtime_abi
 from pcc.frontends.python.codegen.runtime_abi import (
@@ -236,7 +237,7 @@ def test_production_archive_plan_includes_freestanding_gc_state():
     assert "freestanding_gc_state" in freestanding_line
 
     plan = subprocess.run(
-        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", python_make_assignment(), "libpy_runtime_pcc_py.a"],
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,

@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from tests.runtime_make_support import python_make_assignment
 from pcc.frontends.python import pipeline
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 from pcc.driver.project import TranslationUnit
@@ -545,7 +546,7 @@ def test_explicit_bzero_remains_an_explicit_store_body(tmp_path):
 def test_pcc_python_runtime_archive_plan_selects_python_mem_str_object():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", python_make_assignment(), "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,

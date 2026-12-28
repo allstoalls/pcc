@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from tests.runtime_make_support import python_make_assignment
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import run_assembler
 
@@ -239,7 +240,7 @@ def test_linux_platform_process_uses_raw_wait4_and_kill_syscalls(tmp_path):
 def test_runtime_archive_plan_selects_platform_process_object():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", python_make_assignment(), "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,
@@ -257,7 +258,7 @@ def test_runtime_archive_plan_selects_platform_process_object():
 def test_runtime_archive_builds_timeout_owner_from_pcc_python():
     runtime_dir = REPO_ROOT / "pcc" / "runtime"
     plan = subprocess.run(
-        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", python_make_assignment(), "libpy_runtime_pcc_py.a"],
         cwd=runtime_dir,
         capture_output=True,
         text=True,

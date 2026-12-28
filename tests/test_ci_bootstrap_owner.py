@@ -160,15 +160,27 @@ def test_workflow_keeps_local_owner_exclusive_and_old_postcheck_prerequisites():
     assert "timeout-minutes: 360" in nonmac and "timeout-minutes: 350" in mac
 
 
-@pytest.fixture
-def in_place_product(tmp_path, monkeypatch):
+@pytest.fixture(params=(["windows-x86_64"] if os.name == "nt"
+                        else ["linux-x86_64", "windows-x86_64"]))
+def in_place_product(tmp_path, monkeypatch, request):
     # Reuse the existing tiny exported-byte fixture. It forbids subprocesses;
     # neither this test nor the fixture compiler is native execution evidence.
     from tests import test_ci_stage1_artifact_export as fixture
     from scripts import ci_stage1_bundle as bundle
     fixture.lease_env.__wrapped__(monkeypatch)
     admitted = fixture.admitted.__wrapped__(tmp_path, monkeypatch)
-    manifest = fixture._export(admitted)
+    # An ELF product requires POSIX file mode bits; Windows chmod cannot
+    # create that mode. Exercise the same admission/tamper cases on a PE
+    # product there, and both layouts on POSIX.
+    if request.param == "windows-x86_64":
+        admitted = fixture._as_windows_product(admitted)
+        if os.name != "nt":
+            compiler = admitted[2]
+            fixture._windows_fd_modes(monkeypatch, (compiler, compiler.parent / "canary1.exe"))
+    manifest = fixture.exporter.export_bundle(
+        admitted[0], admitted[1], fixture.SOURCE, fixture.COMMIT,
+        platform_id=request.param,
+    )
     return admitted, manifest, tmp_path / fixture.exporter.OUTPUT_DIRECTORY, bundle
 
 

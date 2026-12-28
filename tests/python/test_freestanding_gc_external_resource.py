@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.runtime_make_support import python_make_assignment
 from pcc.frontends.python import pipeline
 from tests.owned_c_execution import COMPILER_SUPPORT, linux_runtime_objects, run_assembler, run_c_build
 
@@ -556,7 +557,7 @@ def test_production_archive_plan_uses_python_external_resource_owner():
     assert "freestanding_gc_external_resource" in freestanding_line
 
     plan = subprocess.run(
-        ["make", "-B", "-n", f"PYTHON={sys.executable}", "libpy_runtime_pcc_py.a"],
+        ["make", "-B", "-n", python_make_assignment(), "libpy_runtime_pcc_py.a"],
         cwd=RUNTIME_DIR,
         capture_output=True,
         text=True,

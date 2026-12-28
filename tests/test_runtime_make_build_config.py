@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import shlex
 import shutil
@@ -17,6 +17,8 @@ import sys
 import textwrap
 
 import pytest
+
+from tests.runtime_make_support import python_make_assignment
 
 from pcc.backend.ar import read_members
 from pcc.backend.ar_writer import _defined_symbols, write_archive
@@ -124,7 +126,7 @@ def test_make_inventory_matches_owned_target_membership(tmp_path, target, thread
     assert shutil.which("make"), "Make is required for its production graph test"
     inspection = tmp_path / "inspection.mk"
     inspection.write_text(
-        f"include {RUNTIME / 'Makefile'}\n"
+        f"include {(RUNTIME / 'Makefile').as_posix()}\n"
         ".PHONY: inspect-runtime-inventory\n"
         "inspect-runtime-inventory:\n"
         "\t@printf '%s\\n' '$(PCC_RUNTIME_TARGET)' '$(PCC_PY_OBJECTS)'\n",
@@ -132,7 +134,7 @@ def test_make_inventory_matches_owned_target_membership(tmp_path, target, thread
     )
     result = subprocess.run([
         "make", "--no-print-directory", "-rR", "-f", str(inspection),
-        f"PYTHON={sys.executable}", f"PCC_REPO_ROOT={ROOT}",
+        python_make_assignment(), f"PCC_REPO_ROOT={ROOT.as_posix()}",
         f"PCC_RUNTIME_TARGET={target}", f"PCC_WITH_THREADS={int(threads)}",
         "inspect-runtime-inventory",
     ], cwd=RUNTIME, capture_output=True, text=True, timeout=20)
@@ -191,7 +193,7 @@ def test_make_dry_run_resolves_inventory_only_for_archive_graph(
     before = sorted(str(path.relative_to(runtime)) for path in runtime.rglob("*"))
     result = subprocess.run([
         "make", "--no-print-directory", *flags,
-        f"PYTHON={python}", f"PCC_REPO_ROOT={ROOT}", *options,
+        python_make_assignment(python), f"PCC_REPO_ROOT={ROOT.as_posix()}", *options,
         "libpy_runtime_pcc_py.a",
     ], cwd=runtime, env=environment, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
@@ -264,7 +266,7 @@ def _controlled_make_runtime(
                        PCC_REFCOUNT_KIND="ambient-other")
     tools = archive_tools or {"AR": "ar", "RANLIB": "ranlib", "NM": "nm"}
     options = [
-        f"PYTHON={sys.executable}", f"PCC_REPO_ROOT={ROOT}",
+        python_make_assignment(), f"PCC_REPO_ROOT={ROOT.as_posix()}",
         f"PCC={shlex.quote(sys.executable)} {shlex.quote(str(frontend))}",
         f"PCC_RUNTIME_TARGET={target}", f"PCC_WITH_THREADS={int(threads)}",
         f"PCC_REFCOUNT_KIND={refcount}", f"CC={host_cc}",
@@ -498,3 +500,19 @@ def test_make_explicit_cross_target_uses_selected_archive_tools(tmp_path):
     assert owned._manifest_matches_config(manifest, str(runtime), target, config)
     assert all(_defined_symbols(data)[0] == "macho" for _, data in read_members(archive.read_bytes()))
     assert manifest["capi_symbols"] == sorted("_PyProbe_" + name for name in owned.runtime_modules(str(runtime), target, True))
+
+
+def test_runtime_make_python_path_preserves_windows_drive_and_spaces(tmp_path):
+    assignment = python_make_assignment(PureWindowsPath(r"D:\a\some directory\python.exe"))
+    assert shlex.split(assignment.removeprefix("PYTHON=")) == ["D:/a/some directory/python.exe"]
+
+    # Exercise the actual shell expansion in a real Make recipe, not just
+    # parsing a string. No compiler or runtime build is involved.
+    makefile = tmp_path / "probe.mk"
+    makefile.write_text("probe:\n\t@$(PYTHON) -c 'import sys; print(sys.version_info.major)'\n",
+                        encoding="utf-8")
+    result = subprocess.run(["make", "--no-print-directory", "-f", str(makefile),
+                             python_make_assignment(), "probe"], capture_output=True,
+                            text=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip() == str(sys.version_info.major)

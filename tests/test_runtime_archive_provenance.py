@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 
+from tests.runtime_make_support import python_make_assignment
 from pcc.frontends.python.pipeline_targets import host_target_triple
 import pytest
 
@@ -1153,7 +1154,7 @@ def test_manifest_is_deterministic_across_checkout_and_cache_roots(
 
 def test_makefile_requests_emitter_receipts_for_pcc_python_objects() -> None:
     plan = subprocess.run(
-        ["make", "-B", "-n", f"PYTHON={sys.executable}", "build_py/py_tuple.o"],
+        ["make", "-B", "-n", python_make_assignment(), "build_py/py_tuple.o"],
         cwd=RUNTIME,
         capture_output=True,
         text=True,
@@ -1166,7 +1167,7 @@ def test_makefile_requests_emitter_receipts_for_pcc_python_objects() -> None:
     )
     assert "--provenance build_py/py_tuple.o.provenance.json" in emitter_line
     assert "--source py/py_tuple.py" in emitter_line
-    assert f"--runtime-root {RUNTIME}" in emitter_line
+    assert f"--runtime-root {RUNTIME.as_posix()}" in emitter_line
     assert "--member py_tuple.o" in emitter_line
 
     threaded_plan = subprocess.run(
@@ -1174,7 +1175,7 @@ def test_makefile_requests_emitter_receipts_for_pcc_python_objects() -> None:
             "make",
             "-B",
             "-n",
-            f"PYTHON={sys.executable}",
+            python_make_assignment(),
             "PCC_WITH_THREADS=1",
             "build_py/freestanding_thread_kernel_pthread.o",
         ],
