@@ -78,3 +78,39 @@ def _native_output(tmp_path, name, program):
 def test_re_members_bind_as_ordinary_objects(tmp_path):
     expected, native = _native_output(tmp_path, "re_members", _NAMES)
     assert native == expected
+
+
+_GROUPS = r'''
+import re
+
+class Name(str):
+    pass
+
+class NumericName(str):
+    def __index__(self):
+        print("index")
+        return 2
+
+class Position:
+    def __index__(self):
+        return 1
+
+match = re.fullmatch(r"(?P<first>a)(?P<second>bc)(?P<absent>d)?", "abc")
+print(match.group("first", "second", "absent"), match.span("absent"))
+print(match.start("second"), match.end("second"), match["first"])
+print(match.group(Name("first")), match.group(Position()))
+key = NumericName("first")
+print(match.group(key), match[key], match.span(key))
+for invalid in ("missing", -1, 4):
+    try:
+        match.group(invalid)
+    except IndexError as error:
+        print(str(error))
+    else:
+        raise AssertionError("invalid group accepted")
+'''
+
+
+def test_group_names_and_numeric_overrides(tmp_path):
+    expected, native = _native_output(tmp_path, "re_groups", _GROUPS)
+    assert native == expected

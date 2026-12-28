@@ -384,7 +384,9 @@ class Match:
         """Where the start of a group stands in the spans."""
         if isinstance(group, int):
             number = int(group)
-        elif hasattr(group, "__index__"):
+        # An exact str always names a group. A str subclass can supply
+        # __index__, in which case its numeric group takes precedence.
+        elif type(group) is not str and hasattr(group, "__index__"):
             number = _index(group)
         else:
             number = self._re._groupindex.get(group, -1)
