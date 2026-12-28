@@ -29,6 +29,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_METHODS_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
+    PYCLASSOBJECT_STORE_HOOKS_OFFSET,
     PYDICTOBJECT_ENTRIES_OFFSET,
     PYDICTOBJECT_ENTRIES_USED_OFFSET,
     PYDICTOBJECT_ITEM_COUNT_OFFSET,
@@ -4090,6 +4091,36 @@ def _super_new_prepare(actual) -> None:
         index = index + 1
 
 
+_BASES_OPEN = 4096  # py_class_create and py_class_bases
+
+
+def _super_new_eager_parent(actual, origin) -> int:
+    """Whether the first owner after origin already publishes __new__.
+
+    int, float and bytes install both the descriptor and native allocator
+    before publishing their class. Their immediate subclasses cannot need
+    a later allocator such as object.__new__. The locked lookup below still
+    selects and retains the actual descriptor before evaluating arguments.
+    """
+    if ptr_eq(actual, origin) == 0:
+        return 0
+    if (load_i32(actual, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _BASES_OPEN) != 0:
+        return 0
+    if load_i32(actual, PYCLASSOBJECT_N_MRO_OFFSET) < 2:
+        return 0
+    mro = load_ptr(actual, PYCLASSOBJECT_MRO_OFFSET)
+    if ptr_eq(pcc_gc_load_ptr(actual, mro), origin) == 0:
+        return 0
+    parent = pcc_gc_load_ptr(actual, ptr_add(mro, C_POINTER_SIZE))
+    if ptr_is_null(parent) != 0:
+        return 0
+    if ptr_eq(parent, global_load_ptr("pcc_type_cls_int")) != 0:
+        return 1
+    if ptr_eq(parent, global_load_ptr("pcc_type_cls_float")) != 0:
+        return 1
+    return ptr_eq(parent, global_load_ptr("pcc_type_cls_bytes"))
+
+
 def _super_new_select(slots, tokens, record) -> int:
     # 1 bound receiver, 4 actual MRO class, 6 starting class, 5 descriptor.
     receiver = load_ptr(slots, C_POINTER_SIZE)
@@ -4117,9 +4148,10 @@ def _super_new_select(slots, tokens, record) -> int:
     else:
         py_raise_owned(py_exc_new(3, cstr("super(type, obj): obj must be an instance or subtype of type")))
         return -1
-    _super_new_prepare(load_ptr(slots, 4 * C_POINTER_SIZE))
-    if py_err_occurred() != 0:
-        return -1
+    if _super_new_eager_parent(load_ptr(slots, 4 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE)) == 0:
+        _super_new_prepare(load_ptr(slots, 4 * C_POINTER_SIZE))
+        if py_err_occurred() != 0:
+            return -1
     plan = stack_alloc(256)
     prepared: int = 0
     status: int = 0

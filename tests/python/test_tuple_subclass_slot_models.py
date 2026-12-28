@@ -426,12 +426,13 @@ class SelectionMemory(TupleViewMemory):
                '_special_select_owned','_special_invoke_selected',
                '_binary_selected_attempt','_binary_selected_same','_binary_special_body','_binary_priority_value',
                'py_obj_binary_special_call_slots','_tuple_sequence_default_operation',
-               '_tuple_method_entry','_super_new_select','_super_new_bind','_special_bind_attribute','py_tuple_getattr',
+               '_tuple_method_entry','_super_new_eager_parent','_super_new_select','_super_new_bind',
+               '_special_bind_attribute','py_tuple_getattr',
                'py_super_new_lookup_slots','py_obj_special_call_slots',
                '_tuple_class_call_body','py_tuple_class_call'}
         body=[]
         for node in ast.parse(PORT.read_text()).body:
-            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(('_BINARY_','_TUPLE_METHOD_')) for t in node.targets):body.append(node)
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(('_BINARY_','_TUPLE_METHOD_', '_BASES_OPEN')) for t in node.targets):body.append(node)
             elif isinstance(node,ast.FunctionDef) and node.name in names:
                 node.decorator_list=[];body.append(node)
         exec(compile(ast.Module(body=body,type_ignores=[]),str(PORT),'exec'),self.ns)
@@ -625,6 +626,46 @@ def test_super_invalid_binding_fails_without_selecting_a_method():
     caller=memory.roots_for(cls,unrelated,None)
     status=memory.ns['py_super_new_lookup_slots'](caller,memory.add(caller,8),memory.add(caller,16))
     assert status==-1 and memory.read(caller,16) is None and memory.error[0]==3
+
+
+@pytest.mark.parametrize("builtin", ["int", "float", "bytes"])
+@pytest.mark.parametrize("path", ["direct", "after_builtin", "override", "open_bases"])
+def test_super_new_prepares_later_allocators_only_when_needed(builtin, path):
+    memory = SelectionMemory("callback")
+    root = memory.klass("object", [])
+    parent = memory.klass(builtin, [root])
+    memory.global_addr("pcc_type_cls_" + builtin).fields[0] = parent
+    base_new = memory.method("builtin", lambda cls, value: value)
+    descriptor = memory.make(None, abi.PY_TYPE_STATICMETHOD)
+    descriptor.fields.update({12: 0, abi.PYSTATICMETHODOBJECT_FUNC_OFFSET: base_new})
+    memory.install(parent, "__new__", descriptor)
+    order = [parent, root]
+    expected = base_new
+    if path == "override":
+        middle = memory.klass("Middle", order)
+        expected = memory.method("other", lambda cls, value: value)
+        memory.install(middle, "__new__", expected)
+        order = [middle, parent, root]
+    child = memory.klass("Child", order)
+    if path == "open_bases":
+        child.fields[abi.PYCLASSOBJECT_STORE_HOOKS_OFFSET] = memory.ns["_BASES_OPEN"]
+    origin = child
+    object_new = memory.method("object", lambda cls: cls)
+    if path == "after_builtin":
+        origin, expected = parent, object_new
+    prepared = []
+
+    def prepare(actual):
+        prepared.append(actual)
+        memory.install(root, "__new__", object_new)
+
+    memory.ns["_super_new_prepare"] = prepare
+    caller = memory.roots_for(child, origin, None)
+    status = memory.ns["py_super_new_lookup_slots"](caller, memory.add(caller, 8), memory.add(caller, 16))
+    assert status == 0 and memory.error is None
+    assert memory.read(caller, 16).value is expected.value
+    assert len(prepared) == (0 if path == "direct" else 1)
+    assert not memory.frame_handles and memory.depth == 0
 
 
 def test_tuple_new_keywords_belong_to_overridden_initializer():
