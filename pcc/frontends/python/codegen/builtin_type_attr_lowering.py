@@ -30,6 +30,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.numeric_query_lowering import radix_length
 from pcc.frontends.python.codegen.operand_owner import own_operand
 
 _I1 = ir.IntType(1)
@@ -400,6 +401,13 @@ class BuiltinTypeAttrLoweringMixin:
         """
         if len(expr.args) != 1:
             raise L1CodegenError(f"len() takes exactly 1 arg, got {len(expr.args)}")
+        if type(expr.args[0]) is Call:
+            length = radix_length(self, expr)
+            if length is not None:
+                return length
+        return self._emit_general_len(expr)
+
+    def _emit_general_len(self, expr: Call) -> ir.Value:
         arg = expr.args[0]
         # Class-based ``__len__`` fast path.
         target = self._dunder_dispatch_target(arg, "__len__")

@@ -25,7 +25,7 @@ def native_bit_queries(host):
     return is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)
 
 
-def tagged_magnitude(host, slot, slow):
+def _tagged_parts(host, slot, slow):
     """Read a private or captured root without consuming it. A null is a miss."""
     b = host.builder
     word = b.ptrtoint(b.load(slot), _I64, name=host._fresh("query.word"))
@@ -37,7 +37,11 @@ def tagged_magnitude(host, slot, slow):
     # The most negative tagged int is -2**62. Its magnitude fits an i64.
     value = b.ashr(word, one)
     sign = b.ashr(word, ir.Constant(_I64, 63))
-    return b.sub(b.xor(value, sign), sign, name=host._fresh("query.magnitude"))
+    return b.sub(b.xor(value, sign), sign, name=host._fresh("query.magnitude")), sign
+
+
+def tagged_magnitude(host, slot, slow):
+    return _tagged_parts(host, slot, slow)[0]
 
 
 def bit_query(host, name, magnitude):
@@ -49,6 +53,50 @@ def bit_query(host, name, magnitude):
     # false defines ctlz(0) as the word width. Hence (0).bit_length() == 0.
     leading = host.builder.call(zeros, [magnitude, ir.Constant(_I1, 0)], name=host._fresh("query.zeros"))
     return host.builder.sub(ir.Constant(_I64, 64), leading, name=host._fresh("query.length"))
+
+
+def radix_length(host, expr):
+    """Length of non-escaping bin, oct or hex text on an exact local integer.
+
+    No user lookup, conversion hook or second read may occur on this path.
+    A non-tagged value takes the original expression, including __index__.
+    """
+    call = expr.args[0]
+    if type(call) is not Call or type(call.func) is not Name or expr.kwargs:
+        return None
+    name = call.func.ident
+    if (name not in ("bin", "oct", "hex") or len(call.args) != 1 or call.kwargs
+            or not native_bit_queries(host) or host._iterator_builtin_is_shadowed("len")
+            or host._iterator_builtin_is_shadowed(name)):
+        return None
+    value = call.args[0]
+    if type(value) is not Name or not name_keeps_operand(host, value, ()):
+        return None
+    if local_bound_flag(host, value.ident) is not None and load_key(value) not in host._definitely_bound_loads:
+        return None
+
+    b = host.builder
+    slow = host._append_unlikely_block("radix.convert")
+    done = host.current_function.append_basic_block(host._fresh("radix.done"))
+    magnitude, sign = _tagged_parts(host, host.env[value.ident][0], slow)
+    # OR with 1 leaves the leading bit alone and gives zero its one digit.
+    bits = bit_query(host, "bit_length", b.or_(magnitude, ir.Constant(_I64, 1)))
+    width = 1 if name == "bin" else 3 if name == "oct" else 4
+    digits = bits
+    if width != 1:
+        digits = b.udiv(b.add(bits, ir.Constant(_I64, width - 1)), ir.Constant(_I64, width))
+    length = b.add(digits, b.sub(ir.Constant(_I64, 2), sign))
+    fast_end = b.block
+    b.branch(done)
+    b.position_at_end(slow)
+    ordinary = host._emit_general_len(expr)
+    slow_end = b.block
+    b.branch(done)
+    b.position_at_end(done)
+    result = b.phi(_I64, name=host._fresh("radix.length"))
+    result.add_incoming(length, fast_end)
+    result.add_incoming(ordinary, slow_end)
+    return result
 
 
 def publish_tagged(host, value, output):

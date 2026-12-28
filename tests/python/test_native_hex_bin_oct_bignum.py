@@ -17,11 +17,35 @@ PROGRAM = textwrap.dedent("""
         def __index__(self):
             raise AssertionError("built-in integer payload has priority")
 
+    def sizes(value):
+        return len(bin(value)), len(oct(value)), len(hex(value))
+
+    def shadow(hex, value):
+        return len(hex(value))
+
+    def unbound(flag):
+        if flag:
+            number = 5
+        return len(bin(number))
+
     def main() -> None:
+        print(shadow(lambda n: "overridden", 15))
+        try:
+            unbound(False)
+        except UnboundLocalError:
+            print("unbound")
+        try:
+            sizes(2.5)
+        except TypeError as error:
+            print(error)
+        for shift in range(64):
+            power = 1 << shift
+            print(sizes(power), sizes(-power), sizes(power - 1), sizes(1 - power))
         for value in (False, True, 0, -1, 7, 8, 15, 16, -16, -17, Integer(-256), Index(),
                       (1 << 62) - 1, 1 << 62, -(1 << 62), -(1 << 63) - 1,
                       -(1 << 63), -(1 << 63) + 1, (1 << 63) - 1, 1 << 63, -(1 << 255)):
             print(bin(value), oct(value), hex(value))
+            print(sizes(value))
             for text in (bin(value), oct(value), hex(value), str(value) if isinstance(value, int) else "0"):
                 print(text[0], text[-1], len(text), text.isascii(), len(text + "π"))
         print(hex(2 ** 64))

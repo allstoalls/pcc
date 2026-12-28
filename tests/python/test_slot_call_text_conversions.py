@@ -55,6 +55,23 @@ def test_conversion_of_an_unprovided_module_value_owns_its_result(builtin):
     _assert_immediate_publication(body, 'py_obj_' + builtin)
 
 
+@pytest.mark.parametrize("name", ("bin", "oct", "hex"))
+def test_radix_length_requires_an_exact_local_and_both_builtin_names(name):
+    def body(parameters, expression):
+        source = "def probe(" + parameters + "):\n    return " + expression + "\n"
+        return _function(_emit(source, "arm64-apple-darwin"))
+
+    query = "len(" + name + "(value))"
+    emitted = body("value", query)
+    assert "@llvm.ctlz.i64(" in emitted and "radix.length" in emitted
+    assert "@py_builtin_" + name + "(" in emitted
+    assert "radix.length" not in body(name + ", value", query)
+    assert "radix.length" not in body("len, value", query)
+    assert "radix.length" not in body("value", query.replace("value", "value()"))
+    assert "radix.length" not in body("value", query.replace("value", "*value"))
+    assert "radix.length" not in body("value", name + "(value)")
+
+
 def test_dynamic_alloca_alignment_text_uses_owned_hex_producer():
     # Exact failing shape from emit_dynamic_alloca_call. Keep the big integer
     # arithmetic and nested conversion in place; fixing this consumer would
