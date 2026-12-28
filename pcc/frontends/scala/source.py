@@ -89,11 +89,14 @@ def analyze_sources(sources):
         raise ScalaError("Scala analysis nesting limit exceeded", code="scala.unsupported.nesting-limit") from error
 
 
-def _compile(sources, entry_class, entry, descriptor, target):
+def _compile(sources, entry_class, entry, descriptor, target, entry_file=None):
     try:
         _admit_target(target)
         templates = _units(sources)
-        owner = _entry(templates, entry_class, entry)
+        entries = templates
+        if entry_file is not None:
+            entries = [t for t in templates if t.token.filename == entry_file]
+        owner = _entry(entries, entry_class, entry)
         project, managed = _analyze(templates)
         program = project.canonical_classes[owner]
         if not any(method.token.text == entry and method.descriptor == descriptor
@@ -112,6 +115,13 @@ def compile_source(source, *, filename="<scala>", entry="main", descriptor="()V"
                    target="x86_64-unknown-linux-gnu"):
     """Compile the unique entry object and all sibling declarations in a Scala source unit."""
     return _compile({filename: source}, None, entry, descriptor, target)
+
+
+def compile_program(sources, *, entry_file, target):
+    """Check every provided unit and select the program's main in the primary file."""
+    if not isinstance(entry_file, str) or entry_file not in sources:
+        raise ScalaError("Scala program requires a supplied entry file")
+    return _compile(sources, None, "main", "()V", target, entry_file)
 
 
 def compile_sources(sources, *, entry_class, entry="main", descriptor="()V",

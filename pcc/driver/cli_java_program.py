@@ -61,27 +61,41 @@ def _has_startup_main(source, filename):
                for method in programs[0].methods)
 
 
-def compile_scala_program(path, output, write_error, *, emit_ir=False, target=""):
-    """Use the same startup and native linker as a Java static main."""
-    from pcc.frontends.scala.source import compile_source
+def compile_scala_program(path, output, write_error, *, emit_ir=False, target="", dependencies=()):
+    """Compile the primary Scala unit and its explicit source dependencies."""
+    from pcc.driver.cli_language_entry import is_scala_program
+    from pcc.driver.project import parse_dependency_specs
+    from pcc.frontends.scala.source import compile_program
 
     host = host_go_target()
     target = target or host
     try:
         if not emit_ir and (target != host or target not in (DARWIN, LINUX)):
             raise ValueError("Scala programs require macOS arm64 or Linux x86_64")
-        with open(path, encoding="utf-8") as stream:
-            source = stream.read()
-        compilation = compile_source(source, filename=path, target=target)
+        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else "")
+        inputs = [path]
+        seen = {os.path.realpath(path)}
+        for item in parse_dependency_specs(dependencies):
+            if item.sources_from_make or not is_scala_program(item.path) or not os.path.isfile(item.path):
+                raise ValueError("Scala dependencies require individual Scala source files")
+            canonical = os.path.realpath(item.path)
+            if canonical in seen:
+                raise ValueError("duplicate Scala input file: " + item.path)
+            seen.add(canonical)
+            inputs.append(item.path)
+        if os.path.realpath(destination) in seen:
+            raise ValueError("output would overwrite the source file: " + destination)
+        sources = {}
+        for name in inputs:
+            with open(name, encoding="utf-8") as stream:
+                sources[name] = stream.read()
+        compilation = compile_program(sources, entry_file=path, target=target)
         if emit_ir:
             image = str(compilation.module).encode("utf-8")
         else:
             if compilation.managed_runtime:
                 raise ValueError("Scala program requires a managed startup")
             image = link_java_program(compilation, target)
-        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else "")
-        if os.path.realpath(destination) == os.path.realpath(path):
-            raise ValueError("output would overwrite the source file: " + path)
         from pcc.driver.cli_shared_paths import publish_program_output
         publish_program_output(destination, image, executable=not emit_ir)
     except (OSError, ValueError, RuntimeError) as error:

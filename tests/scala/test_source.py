@@ -22,6 +22,27 @@ def test_scala_main_reaches_the_shared_output_intrinsic(target):
     verify_ir_text(result.module)
 
 
+def test_cli_dependency_cannot_supply_the_primary_entry_or_be_overwritten(tmp_path):
+    from pcc.driver.cli_java_program import compile_scala_program
+
+    entry = tmp_path / "Caller.scala"
+    other = tmp_path / "Other.scala"
+    entry.write_text("object Library { def id(x: Int): Int = x }")
+    other.write_text(MAIN)
+    reasons = []
+    for dep, output, reason in (
+        (other, tmp_path / "out", "declares no object"),
+        (other, other, "overwrite"),
+        (entry, tmp_path / "out", "duplicate"),
+        (tmp_path / "Wrong.java", tmp_path / "out", "individual Scala source"),
+    ):
+        assert compile_scala_program(str(entry), str(output), reasons.append, emit_ir=True,
+                                     dependencies=[str(dep)], target="arm64-apple-darwin") == 1
+        assert reason in reasons[-1]
+        assert other.read_text() == MAIN
+        assert not (tmp_path / "out").exists()
+
+
 def test_all_units_are_checked_and_emitted():
     result = compile_sources({
         "Times.scala": "package work\nobject Times { def scale(x: Int): Int = if (x > 0) x * 7 else 0 }",

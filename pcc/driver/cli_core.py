@@ -1601,6 +1601,7 @@ def _cli_main_impl(argv=None) -> int:
                 return compile_scala_program(
                     path, output_path, lambda text: _write_text(text, err=True),
                     emit_ir=emit_llvm is not None, target=target_triple_raw,
+                    dependencies=_normalize_cli_text_seq(dependencies_raw),
                 )
             from pcc.driver.cli_functional_program import compile_functional_program
             return compile_functional_program(

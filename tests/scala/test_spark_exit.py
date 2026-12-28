@@ -1,5 +1,7 @@
 """Spark's actual production exit codes, imported from a sibling package."""
+import os
 import subprocess
+import sys
 
 import pytest
 
@@ -7,7 +9,7 @@ from pcc.driver.cli_java_program import DARWIN, LINUX, host_go_target, link_java
 from pcc.frontends.scala import ScalaError, compile_source, compile_sources
 from tests.java.test_source_frontend import forbid_bytecode_or_external_owner
 from tests.owned_ir_validation import verify_ir_text
-from tests.scala.spark import CORE, read_spark
+from tests.scala.spark import CORE, SPARK, read_spark
 
 
 CODES = {
@@ -31,6 +33,39 @@ def test_spark_exit_codes_are_checked_and_lowered_as_immutable_values():
     assert {(name, descriptor) for owner, name, descriptor in result.emitted_class_methods
             if owner == "org/apache/spark/util/SparkExitCode"} == {(key, "()I") for key in CODES}
     verify_ir_text(result.module)
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(probe=lambda: host_go_target() in (DARWIN, LINUX))
+@pytest.mark.parametrize("driver", [
+    "pcc0", pytest.param("pcc1", marks=pytest.mark.pcc_gate(probe="pcc1")),
+])
+def test_spark_source_dependency_through_cli(tmp_path, driver):
+    from scripts.verify_nolibpython import check_native_linkage
+    from tests.python.pcc1_gate import find_current_pcc1
+
+    units = sources()
+    original = SPARK / CORE / "util/SparkExitCode.scala"
+    entry = tmp_path / "Main.scala"
+    entry.write_text(units["Main.scala"], encoding="utf-8")
+    output = tmp_path / "spark-exit"
+    command = [sys.executable, "-m", "pcc"]
+    if driver == "pcc1":
+        compiler = find_current_pcc1(SPARK.parents[1])
+        assert compiler is not None
+        check_native_linkage(compiler)
+        command = [str(compiler)]
+    env = dict(os.environ, PATH=str(tmp_path), PCC_HOST_PCC="/nonexistent",
+               PCC_HOST_PYTHON="/nonexistent", CC="/nonexistent", CXX="/nonexistent")
+    built = subprocess.run([*command, str(entry), "--depends-on", str(original), "-o", str(output)],
+                           env=env, cwd=SPARK.parents[1], capture_output=True, text=True, timeout=90)
+    assert built.returncode == 0, built.stderr
+    check_native_linkage(output)
+    result = subprocess.run([str(output)], env=env, cwd=tmp_path, capture_output=True, text=True, timeout=15)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "".join(str(value) + "\n" for value in CODES.values()), "",
+    )
+    assert original.read_bytes() == units[CORE + "util/SparkExitCode.scala"].encode("utf-8")
 
 
 def test_spark_exit_codes_are_private_to_spark():
