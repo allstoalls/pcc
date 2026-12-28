@@ -35,6 +35,20 @@ namespace n{struct R{int d[3];};int*begin(R&r){return r.d;}int*end(R&r){return r
 static int check(){n::R r={{1,2,3}};int s=0;for(auto x:r){s+=x;if(s==3)break;}return s-3;}
 int cpp_test_entry() { return 42 + check(); }
 '''),
+    ('adl-only-positions', 42, '''
+namespace n {
+struct R { int d[2]; };
+int *begin(R &r) { return r.d; }
+int *end(R &r) { return r.d + 2; }
+}
+int *begin(n::R &r) { return r.d + 1; }
+int cpp_test_entry() {
+    n::R r = {{10, 12}};
+    int end = 10, total = 0;
+    for (auto value : r) total += value + end;
+    return total;
+}
+'''),
     ('temporary-range', 42, '''
 static int c=0;
 struct S{int k;S(int k):k(k){c++;}~S(){c--;}const int*begin()const{return &k;}const int*end()const{return &k+1;}};
@@ -76,6 +90,8 @@ int cpp_test_entry() { return 42 + check(); }
 '''),
 ]
 INVALID = [
+    ('namespace n{struct R{};} int*begin(n::R&);int*end(n::R&);int main(){n::R r;for(int x:r){}}',
+     'cpp.invalid-range'),
     ('int main(){int a[2]={1,2};for(int x:a){int x=3;}return 0;}', 'cpp.redeclaration'),
     ('int main(){int s=0;for(int x:5)s+=x;return s;}', 'cpp.invalid-range'),
     ('struct R{int x;};int main(){R r{1};int s=0;for(int x:r)s+=x;return s;}', 'cpp.invalid-range'),

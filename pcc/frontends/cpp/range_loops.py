@@ -72,25 +72,26 @@ def _declared(parser, tokens, coord):
     return items if isinstance(items, list) else [items]
 
 
-def _members(parser, dtype, coord):
-    """Whether the positions come from members of this class ([stmt.ranged]/1.3)."""
+def _position_calls(parser, dtype, coord):
+    """Bind both member calls or use only ADL for both ([stmt.ranged]/1.3)."""
     from pcc.frontends.cpp.inheritance import find_member
     from pcc.frontends.cpp.sema import argument_dependent_lookup
     require_complete(dtype, coord)
     owner = unqualified(dtype)
     found = [find_member(owner, name)[0] is not None for name in ("begin", "end")]
     if all(found):
-        return True
+        return ("__range.begin()", "__range.end()")
+    calls = []
     for name in ("begin", "end"):
         associated = argument_dependent_lookup(name, [dtype], None, coord)
         if associated is None:
             raise CppDiagnostic("cpp.invalid-range", "this range has no '" + name + "'", coord)
-        ordinary = parser.scope.lookup(name)
-        if ordinary is not None and (ordinary.kind != "function" or any(
-                candidate not in associated.overloads for candidate in ordinary.overloads)):
-            raise CppDiagnostic("cpp.unsupported.range-for",
-                                "another '" + name + "' hides the function of this range", coord)
-    return False
+        # An unqualified call spelled begin/end here would admit ordinary
+        # declarations, including locals in the surrounding function.
+        alias = parser._fresh_projection_name("__pcc_cpp_range_")
+        parser.scope.names[alias] = associated
+        calls.append(alias + "(__range)")
+    return calls
 
 
 def _positions(parser, tokens, coord):
@@ -123,9 +124,7 @@ def _positions(parser, tokens, coord):
         raise CppDiagnostic("cpp.invalid-range", "a range must be an array or an object of a class", coord)
     held = "auto &&" if expression.lvalue or expression.assignment_result or expression.xvalue_object else "auto"
     items = _declared(parser, scaffold(held + " __range =") + tokens + scaffold(";"), coord)
-    member = _members(parser, dtype, coord)
-    for name in ("begin", "end"):
-        call = "__range." + name + "()" if member else name + "(__range)"
+    for name, call in zip(("begin", "end"), _position_calls(parser, dtype, coord)):
         items += _declared(parser, scaffold("auto __" + name + " = " + call + ";"), coord)
     return items
 
