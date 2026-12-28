@@ -287,6 +287,9 @@ def _dict_clone(source):
             py_raise_owned(py_exc_new(3, cstr("kwargs base must be dict")))
             return null()
         py_dict_update(out, source)
+        if py_err_occurred() != 0:
+            py_decref(out)
+            return null()
     return out
 
 
@@ -541,6 +544,11 @@ def py_call_merge_kwargs_for_call(base_kwargs, star_kwargs, callable_obj):
     later operands still execute. A non-mapping operand stops evaluation with
     CPython 3.15's unqualified diagnostic. NEW reference, NULL on failure.
     """
+    # The first exact dict has no preceding keywords to collide with.
+    # Copy its entries and cached hashes as one snapshot. Keep non-string
+    # keys until binding, after the remaining operands have been evaluated.
+    if _is_none(base_kwargs) and _type_of(star_kwargs) == PY_TYPE_DICT:
+        return _dict_clone(star_kwargs)
     out = _dict_clone(base_kwargs)
     if ptr_is_null(out):
         return null()

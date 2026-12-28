@@ -128,6 +128,65 @@ main()
 '''
 
 
+COPY_PROGRAM = """
+events = []
+
+class Argument:
+    def __hash__(self):
+        events.append("hash")
+        return 45
+
+def capture(**values):
+    return values
+
+def later():
+    events.append("later")
+    return 9
+
+class Parent:
+    def capture(self, first=0, **options):
+        return first, options
+
+class Child(Parent):
+    def call(self, args, options):
+        return super().capture(*args, **options)
+
+def main():
+    held = []
+    source = {"drop": 0, "b": held, "a": held}
+    del source["drop"]
+    copied = capture(**source)
+    print(copied is source, list(copied), copied["a"] is held, copied["b"] is held)
+    copied["b"] = 3
+    print(source["b"] is held)
+    first, options = Child().call((4,), source)
+    print(first, options is source, list(options), options["b"] is held)
+    try:
+        capture(**source, **{"a": 8})
+    except TypeError:
+        print("duplicate")
+    invalid = {Argument(): held}
+    events.clear()
+    try:
+        capture(**invalid, last=later())
+    except TypeError as error:
+        print(str(error), events)
+
+main()
+"""
+
+
+def test_first_mapping_uses_an_independent_snapshot(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "first_dict.py"
+    source.write_text(COPY_PROGRAM, encoding="utf-8")
+    binary = source.with_suffix("")
+    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, check=True, timeout=15)
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    output = subprocess.run([str(binary)], capture_output=True, timeout=25)
+    assert (output.returncode, output.stdout, output.stderr) == (0, expected.stdout, expected.stderr)
+
+
 def test_keyword_seed_reference(tmp_path):
     source = tmp_path / "reference.py"
     source.write_text(PROGRAM)
