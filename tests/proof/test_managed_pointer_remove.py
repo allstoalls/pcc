@@ -102,6 +102,8 @@ class RemoveTable(Table):
         self.residents=old-Counter([key])
         self.hole=hit.index
         self.moves=0
+        self.stays=0
+        self.other_hits=0
         self.trace=[]
         assert self.env["pcc_gc_managed_pointer_index_remove"](key)==1
         assert self.events[-1]==("count",sum(self.residents.values()))
@@ -113,6 +115,44 @@ class RemoveTable(Table):
                            lambda key:hashptr(key)&(self.cap-1),0)
         assert model.scan_completed(scanned)
         assert model.scan_moves(scanned)==self.trace
+        # Every unselected key is reachable even with the *current* logical
+        # hole cleared. Recompute the actual finite scan and match its move
+        # trace/final physical table to the extracted runtime execution.
+        from pcc.proof.managed_pointer_rehash_source import managed_probe
+        from pcc.proof.allocator_hash_probe_source import Hit
+        physical=before[:]
+        hole=hit.index
+        trace=[]
+        for distance in range(1,self.cap):
+            q=(hit.index+distance)&(self.cap-1)
+            key=physical[q]
+            if not key:
+                break
+            home_key=hashptr(key)&(self.cap-1)
+            roster=[(home_key+d)&(self.cap-1) for d in range(self.cap)]
+            assert managed_probe(roster,physical.__getitem__,key)==Hit(q)
+            if model.move_selected(self.cap,home_key,hole,q,key):
+                for j,target in enumerate(physical):
+                    if not target or j==hole or target==key:
+                        continue
+                    home_target=hashptr(target)&(self.cap-1)
+                    if ((j-home_target)&(self.cap-1))>=((q-home_target)&(self.cap-1)):
+                        continue
+                    target_roster=[(home_target+d)&(self.cap-1) for d in range(self.cap)]
+                    assert managed_probe(target_roster,physical.__getitem__,target)==Hit(j)
+                    post=lambda i:model.moved_word(physical.__getitem__,hole,q,i)
+                    assert managed_probe(target_roster,post,target)==Hit(j)
+                    self.other_hits+=1
+                physical[hole]=key
+                hole=q
+                trace.append(q)
+            else:
+                logical=lambda i:model.logical_word(physical.__getitem__,hole,i)
+                assert managed_probe(roster,logical,key)==Hit(q)
+                self.stays+=1
+        physical[hole]=0
+        assert trace==self.trace
+        assert physical==self.tables[self.slots]
         assert model.valid_moves(hit.index,self.trace,self.cap)
         assert model.live_moves(lambda i:before[i],hit.index,self.trace)
         assert [model.final_words(lambda i:before[i],hit.index,self.trace,i) for i in range(self.cap)]==self.tables[self.slots]
@@ -125,6 +165,8 @@ class RemoveTable(Table):
 def test_actual_backshift_wrap_and_multiset(cap):
     rng=random.Random(cap)
     moves=0
+    stays=0
+    other_hits=0
     for _ in range(30):
         t=RemoveTable(cap)
         keys=rng.sample(range(8,8192,8),cap//2)
@@ -132,9 +174,11 @@ def test_actual_backshift_wrap_and_multiset(cap):
             assert t.run(key)==1
         for key in keys:
             moves+=t.remove(key)
+            stays+=t.stays
+            other_hits+=t.other_hits
             assert t.remove(key)==0
         assert t.count==0 and not any(t.tables[t.slots])
-    assert moves>0
+    assert moves>0 and stays>0 and other_hits>0
 
 
 def test_actual_wrapped_cluster_moves_all_residents_and_misses_do_not_write():
@@ -220,3 +264,26 @@ def test_false_moved_key_keeps_old_slot_rejected():
                                 "pcc.proof.managed_pointer_remove_path",
                                 head+"def actual_move_keeps_key_reachable("+
                                 tail.replace(old,old.replace("Hit(hole)","Hit(probe)")))
+
+
+def test_false_stay_clears_key_rejected():
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    head,tail=source.split("def actual_stay_keeps_key_reachable(",1)
+    old="lambda q:logical_word(read,hole,q),read(probe)),Hit(probe)]:"
+    assert tail.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false stay lookup slot>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                head+"def actual_stay_keeps_key_reachable("+
+                                tail.replace(old,old.replace("Hit(probe)","Hit(hole)")))
+
+def test_false_move_changes_unrelated_hit_rejected():
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    head,tail=source.split("def actual_move_keeps_other_hit(",1)
+    old="lambda q:moved_word(read,hole,probe,q),read(index)),Hit(index)]:"
+    assert tail.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false other lookup slot>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                head+"def actual_move_keeps_other_hit("+
+                                tail.replace(old,old.replace("Hit(index)","Hit(probe)")))

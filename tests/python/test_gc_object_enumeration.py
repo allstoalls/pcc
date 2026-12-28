@@ -358,6 +358,7 @@ extern int64_t pcc_gc_index_py_hash_ptr(void *);
 #define ROOTS 256
 #define MAX_CAP 131072
 static PyObject *prior[MAX_CAP];
+static PyObject *expected[MAX_CAP];
 
 /* Observe the physical search path, independently of find_slot's result.
  * A resident's home-to-slot prefix must contain no empty slot. */
@@ -370,6 +371,21 @@ static int path_reaches(PyObject **table, int64_t cap, int64_t slot, int64_t hol
         if(q==hole) seen=1;
         if(q==slot) return seen;
         q=(q+1)&mask;
+    }
+    return 0;
+}
+
+/* Future physical probes are untouched by previous writes to older holes.
+ * Choose a real cluster containing a selected and an unselected key. */
+static int has_stay(PyObject **table, int64_t cap, int64_t origin) {
+    int64_t mask=cap-1, hole=origin;
+    for(int64_t d=1;d<cap;d++) {
+        int64_t q=(origin+d)&mask;
+        PyObject *key=table[q];
+        if(!key) return 0;
+        int64_t home=pcc_gc_index_py_hash_ptr(key)&mask;
+        if(((q-home)&mask)>=((q-hole)&mask)) hole=q;
+        else return 1;
     }
     return 0;
 }
@@ -399,7 +415,7 @@ int main(void) {
         if(where<0 || where>=cap || table[where]!=roots[i]) return 13;
         int64_t next=(where+1)&mask;
         PyObject *key=table[next];
-        if(key && ((next-(pcc_gc_index_py_hash_ptr(key)&mask))&mask)>=1) {
+        if(key && ((next-(pcc_gc_index_py_hash_ptr(key)&mask))&mask)>=1 && has_stay(table,cap,where)) {
             target=i;hole=where;moved=key;break;
         }
     }
@@ -412,7 +428,7 @@ int main(void) {
         for(int64_t j=0;j<cap;j++) {
             int64_t next=(j+1)&mask;
             PyObject *key=table[next];
-            if(table[j] && key && ((next-(pcc_gc_index_py_hash_ptr(key)&mask))&mask)>=1) {
+            if(table[j] && key && ((next-(pcc_gc_index_py_hash_ptr(key)&mask))&mask)>=1 && has_stay(table,cap,j)) {
                 removed=table[j];hole=j;moved=key;break;
             }
         }
@@ -421,7 +437,7 @@ int main(void) {
     if(!path_reaches(table,cap,(hole+1)&mask,hole)) return 24;
     int64_t live=0;
     for(int64_t j=0;j<cap;j++) {
-        prior[j]=table[j];
+        prior[j]=table[j]; expected[j]=table[j];
         if(prior[j]){
             if(pcc_gc_managed_pointer_find_slot(table,cap,prior[j])!=j) return 15;
             if(!path_reaches(table,cap,j,-1)) return 25;
@@ -429,6 +445,51 @@ int main(void) {
         }
     }
     if(live!=count) return 16;
+    /* Reconstruct the exact physical scan from its initial snapshot. At
+     * each unselected slot, clear only the private copy's logical hole,
+     * then require the real native lookup to keep the original hit. */
+    int64_t current=hole, stays=0, other_hits=0;
+    for(int64_t d=1;d<cap;d++) {
+        int64_t q=(hole+d)&mask;
+        PyObject *key=expected[q];
+        if(!key) break;
+        int64_t home=pcc_gc_index_py_hash_ptr(key)&mask;
+        if(pcc_gc_managed_pointer_find_slot(expected,cap,key)!=q) return 27;
+        if(((q-home)&mask)>=((q-current)&mask)) {
+            /* Every other reachable key whose search path ends before the
+             * new hole must remain reachable. Check the precise premise
+             * and result with the real native lookup on the private copy. */
+            for(int64_t j=0;j<cap;j++) {
+                PyObject *other=expected[j];
+                if(!other || j==current || other==key) continue;
+                int64_t base=pcc_gc_index_py_hash_ptr(other)&mask;
+                if(((j-base)&mask)>=((q-base)&mask)) continue;
+                if(pcc_gc_managed_pointer_find_slot(expected,cap,other)!=j) return 31;
+            }
+            expected[current]=key;
+            expected[q]=NULL;
+            for(int64_t j=0;j<cap;j++) {
+                PyObject *other=expected[j];
+                if(!other || j==current || other==key) continue;
+                int64_t base=pcc_gc_index_py_hash_ptr(other)&mask;
+                if(((j-base)&mask)>=((q-base)&mask)) continue;
+                if(pcc_gc_managed_pointer_find_slot(expected,cap,other)!=j ||
+                   !path_reaches(expected,cap,j,-1)) return 32;
+                other_hits++;
+            }
+            expected[q]=key;
+            current=q;
+        } else {
+            PyObject *saved=expected[current];
+            expected[current]=NULL;
+            if(pcc_gc_managed_pointer_find_slot(expected,cap,key)!=q ||
+               !path_reaches(expected,cap,q,-1)) return 28;
+            expected[current]=saved;
+            stays++;
+        }
+    }
+    if(!stays || !other_hits) return 29;
+    expected[current]=NULL;
     if(pcc_gc_managed_pointer_index_remove(removed)!=1 || pcc_py_gc_managed_pointer_count!=count-1 ||
        pcc_py_gc_managed_pointer_slots!=table || table[hole]!=moved) return 17;
     if(pcc_gc_managed_pointer_find_slot(table,cap,removed)>=0 ||
@@ -438,6 +499,7 @@ int main(void) {
        pcc_py_gc_managed_pointer_count!=count-1) return 18;
     live=0;
     for(int64_t j=0;j<cap;j++) {
+        if(table[j]!=expected[j]) return 30;
         if(table[j]){
             if(table[j]==removed || pcc_gc_managed_pointer_find_slot(table,cap,table[j])!=j) return 19;
             if(!path_reaches(table,cap,j,-1)) return 26;
@@ -452,12 +514,12 @@ int main(void) {
     /* Restore the registration before releasing the owning lock/epoch. */
     if(pcc_gc_managed_pointer_index_insert(removed)!=1 || pcc_py_gc_managed_pointer_count!=count ||
        pcc_gc_managed_pointer_find_slot(table,cap,removed)<0) return 22;
-    for(int64_t j=0;j<cap;j++) prior[j]=NULL;
+    for(int64_t j=0;j<cap;j++) { prior[j]=NULL; expected[j]=NULL; }
     pcc_py_gc_minor_graph_unlock();
     if(pcc_resume_world()!=0) return 23;
     for(int i=0;i<ROOTS;i++) pcc_gc_store_root(&roots[i],NULL);
     pcc_gc_frame_leave(roots);
-    printf("managed backshift %lld %lld\n",(long long)count,(long long)hole);
+    printf("managed backshift %lld %lld %lld %lld\n",(long long)count,(long long)hole,(long long)stays,(long long)other_hits);
     return 42;
 }
 """
@@ -468,6 +530,6 @@ int main(void) {
 def test_actual_managed_pointer_remove_moves_live_key_and_preserves_every_other_identity(tmp_path,pcc_runtime_archive):
     result=run_witness(tmp_path,"managed-backshift",REMOVE_PROGRAM,pcc_runtime_archive)
     fields=result.split()
-    assert fields[:2]==[b"managed",b"backshift"] and len(fields)==4
-    assert int(fields[2])>=256 and int(fields[3])>=0
+    assert fields[:2]==[b"managed",b"backshift"] and len(fields)==6
+    assert int(fields[2])>=256 and int(fields[3])>=0 and int(fields[4])>0 and int(fields[5])>0
     print(result.decode().strip())
