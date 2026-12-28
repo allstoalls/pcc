@@ -6,7 +6,6 @@ from contextlib import closing, contextmanager
 from io import StringIO
 import math
 import string
-import unicodedata
 
 import library_support
 
@@ -224,23 +223,6 @@ def local_shadow(count: int) -> int:
     return total
 
 
-def unicode_lookup(count: int) -> int:
-    keys = ("latin small letter a", b"EURO SIGN", "LINE FEED", "KEYCAP DIGIT ONE",
-            "hangul syllable ga", "CJK UNIFIED IDEOGRAPH-33479", "not a name", 42)
-    total = 0
-    for i in range(count):
-        try:
-            text = unicodedata.lookup(keys[i % len(keys)])
-        except KeyError:
-            total += 1
-        except TypeError:
-            total += 2
-        else:
-            for char in text:
-                total += ord(char)
-    return total
-
-
 class _Parcel:
     def __init__(self, number):
         self.number = number
@@ -297,6 +279,5 @@ CASES = {
     "python.generators.optional-receiver": (optional_receiver, 416),
     "python.copy.deepcopy-memo": (deepcopy_memo, 800),
     "python.imports.local-shadow": (local_shadow, 864),
-    "python.stdlib.unicode-lookup": (unicode_lookup, 2688432),
     "python.stdlib.copyreg": (copy_registration, 832),
 }

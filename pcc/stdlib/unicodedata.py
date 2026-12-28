@@ -9709,29 +9709,70 @@ def _undefined_name(data):
     return KeyError("undefined character name '" + display + "'")
 
 
+def _index_name_ranges():
+    # Several disjoint ranges share the same prefix. Parse the hexadecimal
+    # suffix just once, including for names near the end of the database.
+    ranges = {}
+    for prefix, first, last in _NAME_RANGES:
+        ranges.setdefault(prefix[:-1].encode("ascii"), []).append((first, last))
+    return ranges
+
+
+_NAME_INTERVALS = _index_name_ranges()
+_NAME_CACHE_LIMIT = 256
+_name_cache = {}
+
+
+def _resolve_name(key):
+    if b"-" in key:
+        prefix, _, digits = key.rpartition(b"-")
+        ranges = _NAME_INTERVALS.get(prefix)
+        if ranges and 4 <= len(digits) <= 6 and digits[0] != 48:
+            point = 0
+            for digit in digits:
+                if 48 <= digit <= 57:
+                    value = digit - 48
+                elif 65 <= digit <= 70:
+                    value = digit - 55
+                else:
+                    break
+                point = point * 16 + value
+            else:
+                for first, last in ranges:
+                    if first <= point <= last:
+                        return chr(point)
+    return _lookup_name_block(key)
+
+
 def _find_name(data):
-    """The character or sequence, or None."""
+    """The character or sequence, or None. Never share an exception."""
     if len(data) > 256:
         raise KeyError("name too long")
     # Only the ASCII letters of a Unicode name are case insensitive.
     key = data.upper()
     if not key.isascii():
         return None
-    text = key.decode("ascii")
-    for prefix, first, last in _NAME_RANGES:
-        if text.startswith(prefix):
-            digits = text[len(prefix):]
-            if 4 <= len(digits) <= 6 and digits[0] != "0":
-                point = 0
-                for digit in digits:
-                    value = "0123456789ABCDEF".find(digit)
-                    if value < 0:
-                        break
-                    point = point * 16 + value
-                else:
-                    if first <= point <= last:
-                        return chr(point)
-    return _lookup_name_block(key)
+    if type(key) is not bytes:
+        return _resolve_name(key)
+    encoded = _name_cache.get(key, _NOT_GIVEN)
+    if encoded is not _NOT_GIVEN:
+        if encoded is None:
+            return None
+        if type(encoded) is int:
+            return chr(encoded)
+        return encoded.decode("utf-8")
+    value = _resolve_name(key)
+    # Bounded by both entry count and the Unicode name length limit. Store
+    # the code point or a sequence's bytes, never the returned string.
+    if len(_name_cache) >= _NAME_CACHE_LIMIT:
+        _name_cache.clear()
+    if value is None:
+        _name_cache[key] = None
+    elif len(value) == 1:
+        _name_cache[key] = ord(value)
+    else:
+        _name_cache[key] = value.encode("utf-8")
+    return value
 
 
 def lookup(name, /):

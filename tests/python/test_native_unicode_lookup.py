@@ -40,8 +40,46 @@ def test_aliases_sequences_and_errors():
         assert actual.value.args == reference.value.args
 
 
+def test_bounded_lookup_preserves_sequences_errors_and_database_filters():
+    port._name_cache.clear()
+    for key in ("EURO SIGN", "KEYCAP DIGIT ONE", "CJK UNIFIED IDEOGRAPH-33479"):
+        a, b = port.lookup(key), port.lookup(key.lower().encode())
+        assert a == b == unicodedata.lookup(key)
+        assert a is not b
+    assert len(port._name_cache) == 3
+    assert port.lookup("BOM") == unicodedata.lookup("BOM")
+    with pytest.raises(KeyError):
+        port.ucd_3_2_0.lookup("BOM")
+    for key in ("not a name", b"NOT A NAME", "Not a Name", "CJK UNIFIED IDEOGRAPH-0FFF",
+                "CJK UNIFIED IDEOGRAPH-+4E00", "CJK UNIFIED IDEOGRAPH-4E_00"):
+        with pytest.raises(KeyError) as ref:
+            unicodedata.lookup(key)
+        with pytest.raises(KeyError) as got:
+            port.lookup(key)
+        assert got.value.args == ref.value.args
+    for code in range(0x4E00, 0x4E00 + 2 * port._NAME_CACHE_LIMIT + 1):
+        key = unicodedata.name(chr(code))
+        assert port.lookup(key) == chr(code)
+        assert len(port._name_cache) <= port._NAME_CACHE_LIMIT
+    assert port.lookup("EURO SIGN") == "€"
+
+
 PROGRAM = r"""
 from unicodedata import lookup as lookup_unicodechar
+def repeated_lookup():
+    for key in ("EURO SIGN", "KEYCAP DIGIT ONE", "CJK UNIFIED IDEOGRAPH-33479"):
+        first = lookup_unicodechar(key)
+        second = lookup_unicodechar(key.lower().encode())
+        print(first == second, first is second)
+    for key in ("not a name", b"NOT A NAME"):
+        try:
+            lookup_unicodechar(key)
+        except KeyError as error:
+            print(error.args)
+    print(sum(ord(lookup_unicodechar("CJK UNIFIED IDEOGRAPH-" + hex(i)[2:]))
+              for i in range(0x4E00, 0x5001)))
+
+repeated_lookup()
 for key in ("LATIN SMALL LETTER A", "hangul syllable ga", "CJK UNIFIED IDEOGRAPH-4e00",
             "CJK UNIFIED IDEOGRAPH-33479", b"EURO SIGN", "SHAKING FACE",
             "LINE FEED", "KEYCAP DIGIT ONE", "LATIN CAPITAL LETTER A WITH MACRON AND GRAVE",

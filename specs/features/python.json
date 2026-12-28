@@ -3164,11 +3164,11 @@
       "scope": "Look up Unicode 17 names, aliases and named sequences using the native database. Support case-insensitive ASCII spellings and byte names, and report invalid names and argument types.",
       "implementation": {
         "status": "supported",
-        "source_revision": "a9824e41eeb76ca8ec150afee233c3d319f64142",
+        "source_revision": "sha256:fa37246dc8fc1f7a061c4126b2121c5008dff0481151d7f6d3705e63274669e1",
         "sources": [
           {
             "path": "pcc/stdlib/unicodedata.py",
-            "sha256": "b8335e82f015bfa5a156fa957640957e7701f469a1ac337622f3eec34323b27b"
+            "sha256": "0362b974f0140dae4cc7f5e7ab992b5d594d669acdc7892db345de7a7c9f6544"
           },
           {
             "path": "scripts/generate_unicode_name_data.py",
@@ -3180,6 +3180,7 @@
       "tests": [
         "tests/python/test_native_unicode_lookup.py::test_character_names_and_case",
         "tests/python/test_native_unicode_lookup.py::test_aliases_sequences_and_errors",
+        "tests/python/test_native_unicode_lookup.py::test_bounded_lookup_preserves_sequences_errors_and_database_filters",
         "tests/python/test_native_unicode_lookup.py::test_native_name_lookup"
       ],
       "diagnostics": [],

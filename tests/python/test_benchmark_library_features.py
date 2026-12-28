@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 FEATURES = ROOT / "benchmarks/python/features"
-MODULES = ("library", "library_xml", "library_support")
+MODULES = ("library", "library_xml", "library_unicode", "library_support")
 
 
 def test_library_features_in_an_isolated_directory(tmp_path, monkeypatch, capsys):
@@ -25,8 +25,16 @@ def test_library_features_in_an_isolated_directory(tmp_path, monkeypatch, capsys
     try:
         basic = importlib.import_module("library").CASES
         xml = importlib.import_module("library_xml").CASES
+        unicode = importlib.import_module("library_unicode").CASES
+        for name, start in (("core.unicode.hangul-table", 0xAC00),
+                            ("core.unicode.cjk-range", 0x4E00)):
+            operation, fixed = unicode[name]
+            assert operation(64) == fixed
+            assert operation(1024) == sum(range(start, start + 1024))
+        names = {name: item for name, item in unicode.items() if name.startswith("python.")}
         assert not basic.keys() & xml.keys()
-        cases = basic | xml
+        assert not (basic.keys() | xml.keys()) & names.keys()
+        cases = basic | xml | names
         assert set(cases) == expected
         assert Path(sys.modules["library_support"].__file__).parent == tmp_path
         for feature, (operation, expected_64) in cases.items():
