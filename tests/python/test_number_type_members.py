@@ -171,6 +171,9 @@ def integral(value):
 def literals():
     return int.bit_length(0), float.is_integer(1.25), int.bit_count(True)
 
+def float_literals():
+    return float.is_integer(0.0), float.is_integer(2.5), float.is_integer(9007199254740992.0)
+
 class Number(int):
     def bit_count(self):
         return -1
@@ -212,7 +215,9 @@ def binding(which):
     return integral(1)
 
 print(literals())
-for value in (False, True, 0, -255, -(2 ** 257 + 3), Number(-255)):
+print(float_literals())
+for value in (False, True, 0, -255, -(2 ** 62), 2 ** 62 - 1, 2 ** 62, -(2 ** 62 + 1),
+              -(2 ** 257 + 3), Number(-255)):
     a, b = counts(value)
     print(a, b, type(a) is int, type(b) is int)
 for value in (-0.0, 1.25, 2.0, float("inf"), float("nan"), Real(9.0)):
@@ -229,14 +234,21 @@ print(events)
 '''
 
 
-def test_numeric_descriptors_guard_exact_receivers_and_preserve_binding(tmp_path):
+@pytest.mark.parametrize("target, inline", [
+    ("arm64-apple-darwin", True),
+    ("aarch64-unknown-linux-gnu", True),
+    ("x86_64-unknown-linux-gnu", False),
+])
+def test_numeric_descriptors_guard_exact_receivers_and_preserve_binding(tmp_path, target, inline):
     from pcc.frontends.python.pipeline import compile_python
+    from tests.owned_ir_validation import verify_ir_text
 
     source = tmp_path / "queries.py"
     source.write_text(UNBOUND, encoding="utf-8")
     output = tmp_path / "queries.ll"
-    compile_python(str(source), str(output), emit_llvm_only=True, backend="self")
+    compile_python(str(source), str(output), emit_llvm_only=True, backend="self", target_triple=target)
     text = output.read_text()
+    verify_ir_text(text)
 
     def body(name):
         match = re.search(r"^define [^\n]*@user_queries_" + name + r"\(.*?^}", text, re.M | re.S)
@@ -255,12 +267,23 @@ def test_numeric_descriptors_guard_exact_receivers_and_preserve_binding(tmp_path
         assert "@py_cpy_" not in code
     literal = body("literals")
     for helper in ("py_int_bit_length", "py_int_bit_count", "py_float_is_integer"):
-        assert "@" + helper + "(" in literal
+        assert ("@" + helper + "(" in literal) == (helper != "py_float_is_integer" or not inline)
         for generic in ("shadow", "binding"):
             assert "@" + helper + "(" not in body(generic)
     assert "@py_obj_type_tag(" not in literal and "@py_obj_getattr(" not in literal
     assert "@py_obj_call_" not in literal
     assert body("measured").count("@user_queries_once(") == 1
+    counts = body("counts")
+    assert counts.count("@llvm.ctpop.i64(") == int(inline)
+    assert counts.count("@llvm.ctlz.i64(") == int(inline)
+    if inline:
+        assert re.search(r"@llvm\.ctlz\.i64\(i64 [^,]+, i1 0\)", counts)
+        assert counts.count("label %query.tagged.") == 2
+        assert counts.count("label %unlikely.numeric.method.boxed.") == 2
+        assert "@py_True" in body("float_literals") and "@py_False" in body("float_literals")
+        assert "@py_float_is_integer(" not in body("float_literals")
+    else:
+        assert body("float_literals").count("@py_float_is_integer(") == 3
 
 
 @pytest.mark.pcc_gate(probe="self_backend")
@@ -268,6 +291,8 @@ def test_numeric_descriptors_match_cpython(tmp_path):
     source = tmp_path / "queries.py"
     source.write_text(UNBOUND, encoding="utf-8")
     expected = _run_cpython(source)
+    assert "(True, False, True)" in expected
+    assert "63 1 True True" in expected and "62 62 True True" in expected
     assert "258 3 True True" in expected
     assert "-1 custom ('shadow int', 'shadow float')" in expected
     assert "descriptor 'is_integer' for 'float' objects doesn't apply to a 'int' object" in expected

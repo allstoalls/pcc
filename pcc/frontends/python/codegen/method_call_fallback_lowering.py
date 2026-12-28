@@ -4,6 +4,13 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 from pcc.frontends.python.codegen.clinic_arguments import clinic_keywords_error
+from pcc.frontends.python.codegen.numeric_query_lowering import (
+    bit_query,
+    native_bit_queries,
+    publish_tagged,
+    tagged_magnitude,
+)
+from pcc.frontends.python.codegen.static_object_operands import emit_nonmoving_literal_operand
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_FLOAT,
@@ -79,10 +86,18 @@ class MethodCallFallbackLoweringMixin:
         int.method(x) or float.method(x), the immutable builtin descriptor
         must check x, ignoring any override on x. Evaluate x just once.
         """
+        sink = self._slot_call_result_sink(expr)
+        inline = native_bit_queries(self)
+        if inline and descriptor == "float" and isinstance(expr.args[0], FloatLit):
+            # Preserve the bool singleton even when the result escapes directly.
+            answer = BoolLit(span=expr.span, ty=BoolType(name="bool"), value=expr.args[0].value.is_integer())
+            value = emit_nonmoving_literal_operand(self, answer)
+            if sink is not None:
+                self._publish_slot_call_owned(sink, value, label="literal float.is_integer")
+            return value
         previous = self._current_try_err_block()
         saved_cpy = self._cpy_operand_cleanup_block
         target = previous if previous is not None else self._ensure_fn_err_exit()
-        sink = self._slot_call_result_sink(expr)
         output = sink
         roots = []
         if output is None:
@@ -107,15 +122,21 @@ class MethodCallFallbackLoweringMixin:
                        or descriptor == "float" and isinstance(expr.args[0], FloatLit))
             tag = None
             if not literal:
+                function = self.current_function
+                done = function.append_basic_block(self._fresh("numeric.method.done"))
+                if inline and attr.name in ("bit_length", "bit_count"):
+                    boxed = self._append_unlikely_block("numeric.method.boxed")
+                    magnitude = tagged_magnitude(self, receiver, boxed)
+                    publish_tagged(self, bit_query(self, attr.name, magnitude), output)
+                    self.builder.branch(done)
+                    self.builder.position_at_end(boxed)
                 tag = self._slot_call_runtime_call("py_obj_type_tag", (receiver,), span=expr.span)
                 matches = self.builder.icmp_signed("==", tag, ir.Constant(_I64, tags[0]))
                 for type_tag in tags[1:]:
                     matches = self.builder.or_(matches, self.builder.icmp_signed(
                         "==", tag, ir.Constant(_I64, type_tag)))
-                function = self.current_function
                 native = function.append_basic_block(self._fresh("numeric.method.native"))
                 generic = self._append_unlikely_block("numeric.method.generic")
-                done = function.append_basic_block(self._fresh("numeric.method.done"))
                 self.builder.cbranch(matches, native, generic)
 
                 self.builder.position_at_end(generic)
