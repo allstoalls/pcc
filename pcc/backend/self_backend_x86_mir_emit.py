@@ -1065,18 +1065,25 @@ class Lowerer:
         if windows:
             lines.extend((".seh_proc "+symbol,symbol+":","  push rbp","  .seh_pushreg rbp","  mov rbp, rsp"))
         else:lines.extend((symbol+":","  push rbp","  mov rbp, rsp"))
-        total=self.physical_frame_size+self.saved_area+self.outgoing_area
-        if windows and total>=4096:
-            lines.extend((f"  mov eax, {total}","  call __pcc_chkstk","  sub rsp, rax"))
-        elif total:lines.append(f"  sub rsp, {total}")
-        if windows and total:lines.append(f"  .seh_stackalloc {total}")
-        for index,reg in enumerate(self.allocation.saved):
-            offset=self.outgoing_area+8*index
-            lines.append(f"  mov QWORD PTR [rsp + {offset}], {_text(_register(reg,8))}")
-            if windows:lines.append(f"  .seh_savereg {_text(_register(reg,8))}, {offset}")
-        if windows:lines.append("  .seh_endprologue")
-        if len(self.allocation.saved)%2:
-            lines.append(f"  mov QWORD PTR [rsp + {self.outgoing_area+self.saved_area-8}], 0")
+        saved=[_text(_register(reg,8)) for reg in self.allocation.saved]
+        if not windows:
+            # Nothing lies under the saved registers here. Pushed, they take
+            # one or two bytes each and not five.
+            if self.physical_frame_size:lines.append(f"  sub rsp, {self.physical_frame_size}")
+            if len(saved)%2:lines.append("  push 0")
+            lines.extend("  push "+reg for reg in reversed(saved))
+        else:
+            total=self.physical_frame_size+self.saved_area+self.outgoing_area
+            if total>=4096:
+                lines.extend((f"  mov eax, {total}","  call __pcc_chkstk","  sub rsp, rax"))
+            elif total:lines.append(f"  sub rsp, {total}")
+            if total:lines.append(f"  .seh_stackalloc {total}")
+            for index,reg in enumerate(saved):
+                offset=self.outgoing_area+8*index
+                lines.extend((f"  mov QWORD PTR [rsp + {offset}], {reg}",f"  .seh_savereg {reg}, {offset}"))
+            lines.append("  .seh_endprologue")
+            if len(saved)%2:
+                lines.append(f"  mov QWORD PTR [rsp + {self.outgoing_area+self.saved_area-8}], 0")
         if self.compact_padding is not None:
             lines.extend(emit_fixed_frame_padding(self.compact_padding))
         else:
@@ -1108,6 +1115,10 @@ class Lowerer:
         return lines
 
     def leave_frame(self):
+        if not self.mir.abi.windows:
+            lines=["  pop "+_text(_register(reg,8)) for reg in self.allocation.saved]
+            lines.append("  leave" if self.physical_frame_size or len(lines)%2 else "  pop rbp")
+            return lines
         total=self.physical_frame_size+self.saved_area+self.outgoing_area
         lines=[f"  mov {_text(_register(reg,8))}, QWORD PTR [rsp + {self.outgoing_area+8*index}]"
                for index,reg in enumerate(self.allocation.saved)]

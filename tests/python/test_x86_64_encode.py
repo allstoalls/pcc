@@ -315,8 +315,18 @@ _EMITTER_SHAPES = (
     "cpuid",
     "xgetbv",
     "ret",
+    "leave",
+    "push 0",
+    "push 127",
+    "push -128",
     "ud2",
 )
+
+
+def test_push_takes_one_byte_only():
+    assert encode_instruction("push -1", pc=0, labels={}, section_name=".text").code == bytes.fromhex("6aff")
+    with pytest.raises(X86EncodeError):
+        encode_instruction("push 128", pc=0, labels={}, section_name=".text")
 
 
 @_X86_GATE

@@ -361,7 +361,7 @@ _PC_INDEPENDENT_INSTRUCTION_MNEMONICS = frozenset((
     "mov", "add", "or", "and", "sub", "xor", "cmp", "test", "lea",
     "imul", "neg", "mul", "div", "idiv", "shl", "shr", "sar",
     "movzx", "movsx", "movsxd", "xchg", "xadd", "cmpxchg",
-    "push", "pop", "nop", "cdq", "cqo", "syscall", "mfence", "cpuid", "xgetbv", "ret", "ud2",
+    "push", "pop", "nop", "cdq", "cqo", "syscall", "mfence", "cpuid", "xgetbv", "ret", "leave", "ud2",
 ))
 
 
@@ -1440,6 +1440,8 @@ def _encode_instruction_uncached(
     if mnemonic in ("push", "pop"):
         if len(operands) != 1:
             raise X86EncodeError(f"{mnemonic} expects one register")
+        if mnemonic == "push" and isinstance(operands[0], _Imm) and -128 <= operands[0].value <= 127:
+            return EncodedInstruction(b"\x6a" + operands[0].value.to_bytes(1, "little", signed=True))
         reg = _require_gp(operands[0], owner=mnemonic)
         if reg.width != 64:
             raise X86EncodeError(f"{mnemonic} only supports r64")
@@ -1454,6 +1456,7 @@ def _encode_instruction_uncached(
         "cpuid": b"\x0f\xa2",
         "xgetbv": b"\x0f\x01\xd0",
         "ret": b"\xc3",
+        "leave": b"\xc9",
         "ud2": b"\x0f\x0b",
     }
     if mnemonic in fixed:
