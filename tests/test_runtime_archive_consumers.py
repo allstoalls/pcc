@@ -1198,6 +1198,67 @@ def _packaged_wheel(root, *, version="1.0", content=b"number = 42\n", valid=True
     return wheel
 
 
+def test_library_build_uses_only_the_frozen_wheel_and_its_portable_members(tmp_path, monkeypatch):
+    import hashlib
+    from scripts import build_library_objects as builder
+
+    module = _load_hatch_build(monkeypatch)
+    hook = _new_build_hook(module, tmp_path)
+    original = tmp_path / "inputs"
+    original.mkdir()
+    wheel = _packaged_wheel(original)
+    digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+    monkeypatch.setenv("PCC_BUILD_WHEELHOUSE", str(original))
+    monkeypatch.delenv("PCC_BUILD_LIBRARY_OBJECTS")
+    search = list(sys.path)
+    folder = hook._package_wheels(tmp_path, {"tag": module._native_wheel_tag()})
+    assert folder == tmp_path / "wheels" and sys.path == search
+    wheel.write_bytes(b"the original directory has changed")
+
+    class BeforeCompile(Exception):
+        pass
+
+    def observe(command, **options):
+        assert command[command.index("--wheelhouse") + 1] == str(folder)
+        raise BeforeCompile
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.subprocess, "run", observe)
+        with pytest.raises(BeforeCompile):
+            hook._library_objects(tmp_path, tmp_path / "pcc1", tmp_path, folder)
+
+    work = tmp_path / "build"
+    work.mkdir()
+    environment = {"VIRTUAL_ENV": "outer", "HOME": "outer", "PCC_PACKAGE_SITE": "outer"}
+    programs, places = builder.prepare_wheelhouse(folder, work, environment)
+    place = f"<wheel>/{digest}/site_demo/__init__.py"
+    assert programs == ["site_demo"] and places == {place}
+    assert "VIRTUAL_ENV" not in environment and environment["HOME"] == str(work / "home")
+    site = Path(environment["PCC_PACKAGE_SITE"])
+    assert site.parent == work
+    receipt = json.loads((site / "site_demo/pcc-package.json").read_text())
+    assert receipt["artifact_sha256"] == digest and receipt["install_success"]
+    assert receipt["cache_record"] is None and receipt["wheel_layout"] == "site"
+    assert str(site / "site_demo/__init__.py") in receipt["wheel_files"]
+
+    cache = tmp_path / "objects"
+    key = cache / "ab" / "abc"
+    key.mkdir(parents=True)
+    (key / "module.pcm").write_text("object\t" + place + "\n\nobject")
+    (key / "exports.pcx").write_text(json.dumps(["exports", place]) + "\n{}")
+    (key / "other.pcm").write_text("object\t" + place.replace(digest, "a" * 64) + "\n")
+    (key / "absent.pcx").write_text(json.dumps(["exports", place.replace("__init__", "other")]))
+    assert not builder.kept_library_files(cache)
+    assert [row[1] for row in builder.kept_library_files(cache, places)] == ["exports.pcx", "module.pcm"]
+    for name, leak in (("module.pcm", b"/old/site-packages/site_demo/"), ("exports.pcx", b"/home/old/")):
+        path = key / name
+        clean = path.read_bytes()
+        path.write_bytes(clean + leak)
+        with pytest.raises(ValueError, match="nonportable wheel record"):
+            builder.kept_library_files(cache, places)
+        path.write_bytes(clean)
+
+
 @pytest.mark.parametrize("driver", ["host", "bootstrap"])
 def test_bundled_native_wheel_is_resolved_at_install_time(tmp_path, monkeypatch, capsys, driver):
     import hashlib

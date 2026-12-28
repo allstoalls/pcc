@@ -1,6 +1,6 @@
 """Compile pcc's library once for a release: ``pcc/runtime/library/TARGET.pcl``.
 
-    python scripts/build_library_objects.py [--jobs N] [--out FILE] [MODULE ...]
+    python scripts/build_library_objects.py [--jobs N] [--out FILE] [--wheelhouse DIR] [MODULE ...]
 
 A program that imports ``asyncio`` then links the finished objects instead of
 compiling 260 modules (``pcc/frontends/python/library_objects.py``). The script
@@ -11,6 +11,8 @@ has one object for each kind of program met here; a program of another kind
 compiles that module itself.
 
 The file belongs to the compiler sources and the target it was made with.
+With --wheelhouse the compiler also sees the local wheels in a private site.
+Named modules still take precedence over the default list of imports.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import keyword
 import os
 import shutil
 import subprocess
@@ -28,7 +31,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 
 # Programs that use several modules at once meet questions that no single
 # import raises.
@@ -67,6 +69,63 @@ except Exception as error:
 '''
 
 
+def check_package_wheel(wheel: Path, target: str) -> str:
+    """Admit a PCC wheel and its PEP 427 records before shipping it."""
+    import base64
+    import csv
+    from email.parser import BytesParser
+    from io import StringIO
+    import re
+    from zipfile import ZipFile
+
+    match = re.fullmatch(
+        r"([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*)-([0-9][\w.+]*)-(pcc3-pcc_native-([\w]+))\.whl",
+        wheel.name, re.ASCII,
+    )
+    if not match:
+        raise ValueError(f"expected a pcc-native wheel: {wheel.name}")
+    project, version, tag, platform_tag = match.groups()
+    platform = target.removeprefix("py3-none-").replace("manylinux_2_17_", "linux_")
+    # A package can need newer system libraries than the compiler. Its
+    # minimum is checked again on the installation host before selection.
+    if platform_tag != platform:
+        mac = re.fullmatch(r"macosx_([0-9]{2})_0_(arm64|x86_64)", platform_tag)
+        if (not mac or platform != "macosx_12_0_" + mac[2]
+                or int(mac[1]) < 12 or 15 < int(mac[1]) < 26):
+            raise ValueError(f"package target does not match {target}: {wheel.name}")
+    key = project.lower().replace("_", "-")
+    info = f"{project}-{version}.dist-info/"
+    with ZipFile(wheel) as source:
+        parser = BytesParser()
+        metadata = parser.parsebytes(source.read(info + "METADATA"), headersonly=True)
+        layout = parser.parsebytes(source.read(info + "WHEEL"), headersonly=True)
+        if (metadata.get("Name", "").lower().replace("_", "-") != key
+                or metadata.get("Version") != version or layout.get_all("Tag") != [tag]
+                or layout.get("Root-Is-Purelib", "").lower() != "false"):
+            raise ValueError(f"wheel metadata mismatch: {wheel.name}")
+        record = info + "RECORD"
+        entries = {}
+        for entry in source.infolist():
+            name = entry.filename
+            if (name in entries or "\\" in name or ":" in name
+                    or any(part in ("", ".", "..") for part in name.split("/"))
+                    or (entry.external_attr >> 16) & 0o170000 == 0o120000
+                    or ".cpython-" in name or ".abi3." in name):
+                raise ValueError(f"invalid PCC wheel member: {name}")
+            if name == record:
+                entries[name] = ["", ""]
+            else:
+                data = source.read(entry)
+                checksum = base64.urlsafe_b64encode(hashlib.sha256(data).digest())
+                entries[name] = ["sha256=" + checksum.decode().rstrip("="), str(len(data))]
+        for name, digest, size in csv.reader(StringIO(source.read(record).decode())):
+            if entries.pop(name, None) != [digest, size]:
+                raise ValueError(f"wheel RECORD mismatch: {name}")
+        if entries:
+            raise ValueError(f"incomplete wheel RECORD: {wheel.name}")
+    return key
+
+
 def public_modules() -> list[str]:
     """The importable modules of ``pcc/stdlib`` that a program names."""
     from pcc.frontends.python.pipeline_dependency_closure import _native_stdlib_root_for_path
@@ -95,21 +154,106 @@ def compile_program(modules: str, work: Path, number: int, environment: dict) ->
     return modules, "" if result.returncode == 0 else (result.stderr or result.stdout)[-600:]
 
 
-def kept_library_files(cache: Path) -> list[tuple[str, str, Path]]:
-    """The cache's files about library modules, as (directory key, name, path)."""
-    rows = []
-    for path in sorted(cache.glob("??/*/*")):
-        with path.open("rb") as stream:
-            first = stream.readline()
-        if path.suffix == ".pcm":
-            place = first.decode("utf-8", "surrogateescape").rstrip("\n").split("\t")[-1]
-        elif path.suffix == ".pcx":
-            place = json.loads(first)[-1]
+def _wheel_programs(members: set[Path]) -> list[str]:
+    """Import the outermost modules, including packages under a namespace."""
+    from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES, pcc_native_wheel_tag
+
+    names = set()
+    native_suffix = "." + pcc_native_wheel_tag("")
+    for path in members:
+        if path.suffix == ".py":
+            parts = path.parts[:-1] if path.name == "__init__.py" else path.with_suffix("").parts
+        elif path.suffix in NATIVE_EXTENSION_SUFFIXES and native_suffix in path.name:
+            parts = (*path.parts[:-1], path.name.split(".", 1)[0])
         else:
             continue
-        if place:
-            rows.append((path.parent.name, path.name, path))
-    return rows
+        if parts and all(part.isidentifier() and not keyword.iskeyword(part) for part in parts):
+            names.add(parts)
+    return sorted(".".join(parts) for parts in names
+                  if not any(parts[:i] in names for i in range(1, len(parts))))
+
+
+def prepare_wheelhouse(directory: Path, work: Path, environment: dict) -> tuple[list[str], set[str]]:
+    """Give the compiler only the wheels installed into this build's site."""
+    from pcc.driver.cli_bootstrap import _native_install_manifest_json
+    from pcc.package.environment import current_platform_tag
+
+    directory = directory.expanduser()
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("expected a local wheel directory")
+    wheels = sorted(directory.glob("*.whl"))
+    if not wheels:
+        raise ValueError("wheel directory contains no wheels")
+    home = work / "home"
+    home.mkdir()
+    site = work / "site-packages"
+    environment.pop("VIRTUAL_ENV", None)
+    environment.update(
+        HOME=str(home), USERPROFILE=str(home), XDG_DATA_HOME=str(home / "data"),
+        XDG_CACHE_HOME=str(home / "cache"), PYTHONNOUSERSITE="1",
+        PCC_PACKAGE_SITE=str(site),
+    )
+    frozen = work / "wheels"
+    frozen.mkdir()
+    projects = set()
+    members = set()
+    places = set()
+    for source in wheels:
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"expected a regular wheel file: {source}")
+        wheel = frozen / source.name
+        shutil.copyfile(source, wheel)
+        project = check_package_wheel(wheel, "py3-none-" + current_platform_tag())
+        if project in projects:
+            raise ValueError(f"multiple wheels for {project}")
+        projects.add(project)
+        receipt = json.loads(_native_install_manifest_json(
+            str(wheel.resolve()), str(site), str(home / "packages"), [], "pcc-native",
+            resolved_from_override="bundled-wheel"))
+        if not receipt.get("install_success") or not receipt.get("artifact_sha256"):
+            raise ValueError(f"cannot install {wheel.name}: {receipt.get('error') or receipt.get('diagnostics')}")
+        digest = receipt["artifact_sha256"]
+        for filename in receipt["wheel_files"]:
+            member = Path(filename).relative_to(site)
+            if member in members or member.name == "pcc-package.json":
+                raise ValueError(f"conflicting wheel member: {member}")
+            members.add(member)
+            if member.suffix == ".py":
+                places.add(f"<wheel>/{digest}/{member.as_posix()}")
+    return _wheel_programs(members), places
+
+
+def kept_library_files(cache: Path, wheel_places=(), private_roots=()) -> list[tuple[str, str, bytes]]:
+    """Keep stdlib modules and portable sources of this build's verified wheels."""
+    from pcc.frontends.python import library_objects
+
+    blocked = [b"/site-packages/", b"\\site-packages\\", b"/Users/", b"/home/", b"\\Users\\"]
+    for root in private_roots:
+        if root == root.parent:
+            continue
+        prefix = str(root) + os.sep
+        blocked.extend((os.fsencode(prefix), json.dumps(prefix)[1:-1].encode("ascii")))
+
+    def pack(path: Path):
+        with path.open("rb") as stream:
+            first = stream.readline()
+            if path.suffix == ".pcm":
+                place = first.decode("utf-8", "surrogateescape").rstrip("\n").split("\t")[-1]
+            else:
+                place = json.loads(first)[-1]
+            if not place.startswith("<pcc>/") and place not in wheel_places:
+                return None
+            data = first + stream.read()
+        # Check the same bytes we pack. A portable header cannot authorize an
+        # old install path in the recorded inputs, AST or native object.
+        if (wheel_places or private_roots) and any(prefix in data for prefix in blocked):
+            raise ValueError(f"nonportable wheel record: {path.name}")
+        return path.parent.name, path.name, library_objects.pack(data)
+
+    paths = [path for path in sorted(cache.glob("??/*/*"))
+             if path.suffix in (".pcm", ".pcx") and not path.is_symlink()]
+    with ThreadPoolExecutor(min(os.cpu_count() or 2, 8)) as pool:
+        return [row for row in pool.map(pack, paths) if row is not None]
 
 
 def main() -> int:
@@ -122,13 +266,14 @@ def main() -> int:
     parser.add_argument("--programs", type=int, default=1, help="programs compiled at once")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--cache", type=Path, help="keep and reuse this directory of objects")
+    parser.add_argument("--wheelhouse", type=Path, help="also compile modules of these local PCC wheels")
     parser.add_argument("--native", type=Path, action="append", default=[],
                         help="a pcc1 of the same sources, which may use the file")
     options = parser.parse_args()
     target = host_target_triple()
     out = options.out or ROOT / "pcc" / "runtime" / "library" / (target + ".pcl")
     started = time.monotonic()
-    work = Path(tempfile.mkdtemp(prefix="pcc-library-"))
+    work = Path(tempfile.mkdtemp(prefix="pcc-library-")).resolve()
     cache = (options.cache or work / "cache").resolve()
     environment = {
         name: value for name, value in os.environ.items()
@@ -140,9 +285,13 @@ def main() -> int:
     )
     if options.jobs:
         environment["PCC_PY_FRONTEND_JOBS"] = str(options.jobs)
-    programs = list(options.modules) or list(TOGETHER) + public_modules()
     failures = 0
     try:
+        wheel_modules, places, private = [], set(), ()
+        if options.wheelhouse is not None:
+            wheel_modules, places = prepare_wheelhouse(options.wheelhouse, work, environment)
+            private = (work, Path.home(), options.wheelhouse.expanduser().resolve())
+        programs = list(options.modules) or list(TOGETHER) + public_modules() + wheel_modules
         # The first programs bring most modules; the others mostly find them.
         rows = [compile_program(programs[0], work, 0, environment)]
         with ThreadPoolExecutor(max(options.programs, 1)) as pool:
@@ -152,16 +301,16 @@ def main() -> int:
             if error:
                 failures += 1
                 print(f"not compiled: {modules}\n{error}", file=sys.stderr)
-        kept = kept_library_files(cache)
-        with ThreadPoolExecutor(min(os.cpu_count() or 2, 8)) as pool:
-            packed = list(pool.map(lambda row: library_objects.pack(row[2].read_bytes()), kept))
+        if failures and options.wheelhouse is not None:
+            return 1
+        kept = kept_library_files(cache, places, private)
         compiler = module_object_cache._compiler_checksum("")
         if not compiler:
             print("the compiler's sources cannot be named", file=sys.stderr)
             return 1
         size = library_objects.write_library(
             str(out), target, compiler, [hashlib.sha256(path.read_bytes()).hexdigest() for path in options.native],
-            [(row[0], row[1], data) for row, data in zip(kept, packed)])
+            kept)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     objects = sum(row[1].endswith(".pcm") for row in kept)
@@ -171,4 +320,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
     raise SystemExit(main())
