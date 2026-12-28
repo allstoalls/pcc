@@ -88,18 +88,20 @@ def _reference(script):
 
 
 def test_installed_python3_preserves_the_launcher_and_arguments(installed_role, tmp_path):
-    script = tmp_path / "entry.py"
+    script = tmp_path / "script directory" / "entry.py"
+    script.parent.mkdir()
     script.write_text(
         "import sys\n"
         "print(sys.implementation.name)\n"
         "print(sys.executable)\n"
         "print(sys.argv[0])\n"
-        "print(sys.argv[1:])\n",
+        "print(sys.argv[1:])\n"
+        "print(sys.path[0])\n",
         encoding="utf-8",
     )
     result = _run_python3(installed_role, tmp_path, [str(script), "a b", "--", "tail"])
     assert result.stdout.decode().splitlines() == [
-        "pcc", str(installed_role), str(script), "['a b', '--', 'tail']"
+        "pcc", str(installed_role), str(script), "['a b', '--', 'tail']", str(script.parent.resolve())
     ]
     assert not result.stderr
 

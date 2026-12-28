@@ -14,6 +14,52 @@ import sys
 import pytest
 
 
+@pytest.mark.parametrize("platform,raw,absolute,expected", [
+    ("win32", r"sub\main.py", r"C:\work\sub\main.py", r"C:\work\sub"),
+    ("win32", "C:/main.py", "C:\\main.py", "C:\\"),
+    ("win32", r"\\server\share\main.py", r"\\server\share\main.py", r"\\server\share"),
+    ("win32", "script.py", r"\\?\D:\第二\main.py", r"\\?\D:\第二"),
+    ("win32", r"C:\first/two\app.py", None, r"C:\first/two"),
+    ("linux", "link.py", r"/app/real\name.py", "/app"),
+    ("darwin", "entry.py", "/entry.py", "/"),
+    ("linux", "missing.py", None, ""),
+])
+def test_sys_path_first_uses_the_target_script_directory(platform, raw, absolute, expected):
+    from tests.python.owned_runtime_model import Obj, Runtime
+
+    runtime = Runtime()
+    runtime.load(Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_os_substrate.py")
+    arg = runtime.cstr(raw)
+    buffers = []
+
+    def full_path(path, output, capacity):
+        assert platform == "win32" and path is arg
+        buffers.append(output)
+        if absolute is None:
+            return None
+        size = len(absolute.encode()) + 1
+        assert size <= capacity
+        runtime.memcpy(output, runtime.cstr(absolute), size)
+        return output
+
+    def realpath(path):
+        assert platform != "win32" and path is arg
+        return runtime.cstr(absolute) if absolute is not None else None
+
+    runtime.ns.update(
+        target_sys_platform=lambda: runtime.cstr(platform),
+        py_program_mode=lambda: 1,
+        py_program_argv=lambda i: (arg,)[i],
+        windows_full_path=full_path,
+        py_path_realpath=realpath,
+        py_os_getcwd_str=lambda: Obj("str", "other directory"),
+    )
+    assert runtime.ns["_sys_path_first"]().value == expected
+    assert len(buffers) == int(platform == "win32")
+    assert all(p.memory.freed for p in buffers)
+    assert not arg.memory.freed
+
+
 @pytest.mark.parametrize("failure", ["", "copy", "normalize", "append"])
 def test_site_cursor_uses_target_separator_and_releases_snapshot(failure):
     from tests.python.owned_runtime_model import Obj, Runtime

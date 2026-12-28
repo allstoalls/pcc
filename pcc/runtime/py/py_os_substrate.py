@@ -54,6 +54,7 @@ from pcc.unsafe import (
     strlen,
     target_platform_machine,
     target_sys_platform,
+    windows_full_path,
 )
 
 localtime_r = extern("localtime_r", (c_ptr, c_ptr), c_ptr)
@@ -636,6 +637,36 @@ def py_package_site_next(cursor):
     return null()
 
 
+def _script_path_entry(raw):
+    # Windows uses the full launch path, including links. POSIX follows
+    # links and permits backslashes as ordinary file name characters.
+    windows: int = load_i8(target_sys_platform(), 0) == 119
+    buffer = null()
+    resolved = null()
+    if windows:
+        buffer = malloc(131072)
+        if not ptr_is_null(buffer):
+            resolved = windows_full_path(raw, buffer, 131072)
+    else:
+        resolved = py_path_realpath(raw)
+    if ptr_is_null(resolved):
+        resolved = raw
+
+    i: int = 0
+    length: int = 0
+    while load_i8(resolved, i) != 0:
+        byte: int = load_i8(resolved, i)
+        if byte == 47 or (windows and byte == 92):
+            length = i
+            if i == 0 or (windows and load_i8(resolved, i - 1) == 58):
+                length = i + 1
+        i += 1
+    result = py_str_new(resolved, length)
+    if not ptr_is_null(buffer):
+        free(buffer)
+    return result
+
+
 def _sys_path_first():
     path0 = null()
     mode: int = py_program_mode()
@@ -644,19 +675,7 @@ def _sys_path_first():
     elif mode == 1:
         raw = py_program_argv(0)
         if not ptr_is_null(raw):
-            resolved = py_path_realpath(raw)
-            if not ptr_is_null(resolved):
-                i: int = 0
-                last_slash: int = -1
-                while load_i8(resolved, i) != 0:
-                    if load_i8(resolved, i) == 47:
-                        last_slash = i
-                    i += 1
-                if last_slash >= 0:
-                    length: int = last_slash
-                    if last_slash == 0:
-                        length = 1
-                    path0 = py_str_new(resolved, length)
+            path0 = _script_path_entry(raw)
     if ptr_is_null(path0):
         path0 = py_os_getcwd_str()
     if ptr_is_null(path0):
