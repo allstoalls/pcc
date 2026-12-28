@@ -233,6 +233,15 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
 
 
+def test_operator_name_does_not_scan_the_next_template_id_as_a_member():
+    CppParser('arm64-apple-darwin').parse(r"""
+struct Item {};
+inline bool operator>(const Item&, const Item&) { return false; }
+template<class T> struct Traits { static constexpr int size = 2; };
+bool value = 1 < Traits<int>::size;
+""")
+
+
 @pytest.mark.parametrize('source', INVALID)
 def test_invalid_programs_are_rejected(source):
     with pytest.raises(CppDiagnostic):

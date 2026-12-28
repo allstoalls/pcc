@@ -20,6 +20,11 @@ def ahead(parser):
     depth, member = 0, None
     while tokens[index].kind != "EOF":
         value = tokens[index].value
+        if not depth and value == "operator":
+            # An operator-function-id cannot name a static data member.
+            # Its <, > or >> belongs to the name, not a template argument
+            # list that extends the lookahead into the following declaration.
+            return False
         if not depth and value in ("=", ";", "{", "(", "[", ","):
             break
         depth += {"<": 1, ">": -1, ">>": -2}.get(value, 0)
