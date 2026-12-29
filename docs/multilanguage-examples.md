@@ -70,7 +70,7 @@ What each program may use today:
   positional, named and captured integers, `bool` and `&str`; no format
   specifications.
 - **Java:** `public static void main(String[] args)` that does not use `args`;
-  `System.out.print`/`println` of integers, `boolean` and string literals.
+  `System.out.print`/`println` of integers, `boolean`, `char` and string literals.
 - **C++:** the C++17 subset in [multi-language status](multilanguage-status.md).
 
 The native `pcc1` does not contain the Go, Rust and Java frontends yet and

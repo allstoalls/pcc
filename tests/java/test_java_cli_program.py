@@ -50,6 +50,8 @@ PROGRAMS = {
     "loop": ("public class Main {\n    public static void main(String[] args) {\n        int i = 0;\n"
              "        while (i < 3) {\n            System.out.println(i * 10);\n            i++;\n        }\n    }\n}\n",
              "0\n10\n20\n"),
+    "character": ("public class Main {\n    public static void main(String[] args) {\n        char c = 'x';\n"
+                  "        System.out.println(c);\n        System.out.print('\\u00e9');\n    }\n}\n", "x\n\u00e9"),
 }
 
 
@@ -95,8 +97,6 @@ def test_owned_java_program_matches_the_jdk_reference(name, tmp_path):
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 @pytest.mark.parametrize("text,message", [
     ("public class Main { static int run() { return 1; } }\n", "declares no public static void main"),
-    ("public class Main { public static void main(String[] args) { char c = 'x'; System.out.println(c); } }\n",
-     "implicit-type metadata"),
     ("public class Main { public static void main(String[] args) { System.out.println(args.length); } }\n", "args"),
     ("class System { }\npublic class Main { public static void main(String[] args) { System.out.println(1); } }\n",
      "Error: "),

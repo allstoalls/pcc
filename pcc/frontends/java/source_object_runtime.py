@@ -268,11 +268,7 @@ class ObjectRuntime(ManagedRuntime):
                                                 b.sext(arguments[2], I64)])
             b.ret_void()
         elif name == "halt":
-            if self.output.darwin:
-                b.call(self.external("_exit", ir.VoidType(), [I32]), [arguments[0]])
-            else:
-                b.syscall6(word(self.output.exit_number), b.sext(arguments[0], I64), *([word(0)] * 5))
-            b.unreachable()
+            self.output.exit(b, arguments[0])
         elif name == "initializing":
             b.ret(b.icmp_signed("!=", b.load(self.initialization_depth()), ir.Constant(I32, 0)))
         elif name == "arrayLength":
