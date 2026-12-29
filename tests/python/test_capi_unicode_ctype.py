@@ -26,8 +26,8 @@ import gen_unicode_ctype as generator  # noqa: E402
 RUNTIME = ROOT / "pcc/runtime/py/py_capi_unicode_ctype_runtime.py"
 # The bit order of `masks` in EXTENSION.
 MACROS = ("lowercase", "uppercase", "titlecase", "alpha", "decimal", "digit", "numeric", "whitespace")
-# Tables behind str.isidentifier(), which Python.h gives no macro for.
-IDENTIFIER_TABLES = ("xid_start", "xid_continue")
+# Tables behind str.isidentifier() and str.lower(), which Python.h gives no macro for.
+STRING_TABLES = ("xid_start", "xid_continue", "case_ignorable")
 
 EXTENSION = r"""
 #define PY_SSIZE_T_CLEAN
@@ -108,7 +108,7 @@ def test_runtime_lookup_matches_cpython_on_every_range_boundary():
     _same_unicode_version()
     tables, lookup = _tables(), _lookup()
     ranges = [name for name in tables if name.endswith("_ranges")]
-    assert len(ranges) == len(generator.PROPERTIES) == len(MACROS + IDENTIFIER_TABLES)
+    assert len(ranges) == len(generator.PROPERTIES) == len(MACROS + STRING_TABLES)
     for name, _, predicate in generator.PROPERTIES:
         values = tables["pcc_unicode_%s_ranges" % name]
         assert len(values) % 2 == 0 and values == sorted(set(values))
