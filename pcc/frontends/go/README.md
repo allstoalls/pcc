@@ -1465,10 +1465,12 @@ not satisfied by a Go file or header with the same name.
 ## Verifying the Go 1.27.3 math/bits test entry
 
 The strict Linux/amd64 gate uses the pinned, unchanged package and test
-files. Run it with an absolute path to the official Go 1.27.3 release:
+files. It fails until PCC compiles the whole project, so it runs only on
+request. Give it an absolute path to the official Go 1.27.3 release:
 
 ```sh
 export PCC_GO_MATH_BITS_GOROOT=/absolute/path/to/go
+export PCC_UNFINISHED_PROJECTS=1
 export PCC_GO_MATH_BITS_REFERENCE="$PCC_GO_MATH_BITS_GOROOT/bin/go"
 python -m pytest -m integration tests/go/test_math_bits_project.py::test_whole_math_bits_project_owned_and_original_tests
 ```
