@@ -181,14 +181,15 @@ def _read_wide(kernel, blocks, counts, fixed, suffixes, absorbed, extensions, al
     return changed
 
 
-def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes):
-    """Return the blocks with absorbed operands and the selection record."""
+def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, absorbed):
+    """Return the blocks with absorbed operands and the selection record.
+
+    ``absorbed``: the instructions that are part of others already."""
     from . import self_backend_x86_64_linux as x64
     from .self_backend_x86_mir import X86MIRBlock, X86MIRInstruction
 
     counts = _use_counts(blocks, edge_uses)
     fixed = set(pinned)
-    absorbed: set[int] = set()
     addresses: dict[int, tuple] = {}
     index_forms: dict[int, tuple[str, int, int]] = {}
     extensions: dict[int, tuple] = {}

@@ -48,6 +48,52 @@ entry:
 
 
 @BOTH
+def test_a_part_of_a_stack_cell_needs_no_register(target):
+    """Its address is a constant distance from the frame pointer, also past a
+    call and as an argument, so nothing keeps it (pcc/proof/frame_part.py)."""
+    body = _body(target, """define i64 @parts(i64 %a) {
+entry:
+  %cells = alloca [4 x i64], align 8
+  %second = getelementptr [4 x i64], ptr %cells, i64 0, i64 1
+  %third = getelementptr i8, ptr %second, i64 8
+  store i64 %a, ptr %second, align 8
+  store i64 7, ptr %third, align 8
+  %number = ptrtoint ptr %third to i64
+  %r = call i64 @other(i64 %number)
+  %x = load i64, ptr %second, align 8
+  %y = load i64, ptr %third, align 8
+  %s = add i64 %x, %y
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+""")
+    assert not [line for line in body if line.startswith("push") and line != "push rbp"], body
+    stores = [line for line in body if re.match(r"mov QWORD PTR \[rbp - \d+\], ", line) and not line.endswith("], 0")]
+    second, third = (int(re.search(r"rbp - (\d+)", line)[1]) for line in stores)
+    assert third == second - 8
+    before, after = body[:body.index("call other")], body[body.index("call other"):]
+    named = [line for line in body if line.startswith("lea") and "[rbp" in line]
+    assert len(named) == 1 and named[0] in before and named[0].endswith(f", [rbp - {third}]"), named
+    for place in (second, third):
+        assert any(f"[rbp - {place}]" in line for line in after), after
+
+
+@BOTH
+def test_a_part_that_is_outside_its_cell_is_computed(target):
+    body = _body(target, """define i64 @outside(i64 %a) {
+entry:
+  %cells = alloca [2 x i64], align 8
+  store i64 %a, ptr %cells, align 8
+  %past = getelementptr [2 x i64], ptr %cells, i64 1
+  %number = ptrtoint ptr %past to i64
+  %r = call i64 @other(i64 %number)
+  ret i64 %r
+}
+""")
+    assert any(line.startswith(("lea", "add")) for line in body), body
+
+
+@BOTH
 def test_field_access_folds_into_the_memory_operand(target):
     body = _body(target, """define i64 @field(ptr %object) {
 entry:

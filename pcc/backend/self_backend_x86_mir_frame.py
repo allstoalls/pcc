@@ -82,7 +82,7 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
             keep(offset,size,kernel.alloca_alignment(value_id,minimum))
         slot_id=kernel.value_slot_id(value_id)
         if (slot_id>=0 and allocation.registers[value_id]<0
-                and value_id not in ephemeral):
+                and value.place<0 and value_id not in ephemeral):
             slot_layout=kernel.type_layout(kernel.slot_type_id(slot_id))
             keep(value.home,slot_layout.first,slot_layout.second)
     if kernel.hidden_sret_slot_id>=0:
@@ -163,7 +163,7 @@ def _uses_by_place(kernel,mir:X86MIRFunction,allocation:X86MIRAllocation,places:
     for value in mir.values:
         count=counts[value.value_id]
         if not count:continue
-        offset=kernel.alloca_offset(value.value_id)
+        offset=kernel.alloca_offset(value.place) if value.place>=0 else -1
         if offset<0:
             if allocation.registers[value.value_id]>=0:continue
             offset=value.home
@@ -202,7 +202,8 @@ def remapped_mir_values(mir:X86MIRFunction,layout:X86MIRFrame,allocation:X86MIRA
             continue
         else:home=layout.remap(value.home)
         values.append(value if home==value.home else X86MIRValue(
-            value.value_id,value.type_id,value.width,value.pointer,home,value.addressable,value.used))
+            value.value_id,value.type_id,value.width,value.pointer,home,value.addressable,value.used,
+            value.place,value.displacement))
     return X86MIRFunction(tuple(values),mir.blocks,mir.arguments,mir.edge_uses,mir.edge_copies,
                           mir.pinned,mir.pair_extracts,mir.pair_values,mir.root_offsets,
                           mir.selection,mir.returned,mir.abi)

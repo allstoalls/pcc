@@ -106,10 +106,15 @@ _TERMINATORS = (BR, BR_COND, RET, RET_VOID, SWITCH, UNREACHABLE)
 
 
 class X86MIRValue:
-    """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('value_id', 'type_id', 'width', 'pointer', 'home', 'addressable', 'used')
+    """Private typed machine record, immutable under its function owner.
 
-    def __init__(self, value_id: int, type_id: int, width: int, pointer: bool, home: int, addressable: bool, used: bool) -> None:
+    An addressable value is an address of the frame: of the alloca ``place``,
+    ``displacement`` bytes in. The instructions that use one compute it, so it
+    has neither a register nor a home."""
+    __slots__ = ('value_id', 'type_id', 'width', 'pointer', 'home', 'addressable', 'used', 'place', 'displacement')
+
+    def __init__(self, value_id: int, type_id: int, width: int, pointer: bool, home: int, addressable: bool, used: bool,
+                 place: int = -1, displacement: int = 0) -> None:
         self.value_id = value_id
         self.type_id = type_id
         self.width = width
@@ -117,6 +122,8 @@ class X86MIRValue:
         self.home = home
         self.addressable = addressable
         self.used = used
+        self.place = place
+        self.displacement = displacement
 
 
 class X86MIRInstruction:
@@ -387,6 +394,27 @@ def _instruction_suffixes(kernel: IndexedFunctionKernel, plan: FunctionStackMapP
     return suffixes
 
 
+def _frame_part(kernel: IndexedFunctionKernel, values: list, ins: int, block_id: int, position: int):
+    """The alloca, and the constant distance into it, that a GEP yields the
+    address of; None for every other GEP (pcc/proof/frame_part.py)."""
+    from .self_backend_x86_64_linux import _gep_constant_byte_offset
+    base = kernel.instruction_use_id(block_id, position, 0) if kernel.instruction_use_count(block_id, position) else -1
+    if base < 0 or values[base].place < 0:
+        return None
+    _name, base_type, _pointer_type, pointer, indices = _interned_operands(
+        kernel.instruction_data_by_id(ins, block_id, position))
+    if kernel.value_id(pointer) != base:
+        return None
+    distance = _gep_constant_byte_offset(base_type, indices)
+    if distance is None:
+        return None
+    place = values[base].place
+    distance += values[base].displacement
+    if not 0 <= distance < kernel.type_span(kernel.alloca_type_id(place)).third:
+        return None
+    return place, distance
+
+
 def _pair_operation(kernel: IndexedFunctionKernel, metadata: CompilerInt4, ins: int, block_id: int, position: int):
     """The pair an instruction yields in RAX and FLAGS, the type of its value
     and the condition its flag stands for; None for every other instruction."""
@@ -543,7 +571,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
         home = kernel.value_slot_offset(value_id)
         alloca = kernel.alloca_offset(value_id) >= 0
         used = kernel.value_is_used(value_id)
-        values.append(X86MIRValue(value_id, type_id, width, pointer, home, alloca, used))
+        values.append(X86MIRValue(value_id, type_id, width, pointer, home, alloca, used, value_id if alloca else -1))
         overlap=home>=width and _overlaps(home-width,home,starts,ends)
         if (value_id in pair_ids or value_id in records) and overlap:
             return None
@@ -556,6 +584,10 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             return None
         arguments.append(value_id)
 
+    suffixes = _instruction_suffixes(kernel, plan)
+    absorbed: set[int] = set()
+    # Values with a home that something besides the code of this function reads.
+    observed = set(pinned)
     blocks: list[X86MIRBlock] = []
     edge_uses: dict[tuple[int, int], tuple[int, ...]] = {}
     pending_edges: dict[tuple[int, int], list[int]] = {}
@@ -611,6 +643,17 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             if (result not in pair_ids
                     and _pair_operation(kernel,metadata,instruction_id,block_id,position) is not None):
                 return None
+            if (metadata.first == GEP and result >= 0 and result not in observed
+                    and (block_id, position) not in suffixes):
+                part = _frame_part(kernel, values, instruction_id, block_id, position)
+                if part is not None:
+                    fact = values[result]
+                    values[result] = X86MIRValue(
+                        result, fact.type_id, fact.width, fact.pointer, -1, True, fact.used, part[0], part[1])
+                    pinned.append(result)
+                    absorbed.add(instruction_id)
+                    operations.append(X86MIRInstruction(instruction_id, GEP, -1, (), 0, (), -1, False, False, ()))
+                    continue
             inputs = tuple(kernel.instruction_use_id(block_id, position, index)
                            for index in range(kernel.instruction_use_count(block_id, position)))
             operations.append(X86MIRInstruction(
@@ -650,7 +693,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             if len(copies)!=len(blocks[successor].phi_defs):return None
             if copies:edge_copies[edge]=tuple(copies)
     blocks, selection = select_x86_operands(
-        kernel, values, blocks, edge_uses, pinned, _instruction_suffixes(kernel, plan))
+        kernel, values, blocks, edge_uses, pinned, suffixes, absorbed)
     returned = tuple(value for block in blocks if block.terminator_kind == RET
                      for value in block.terminator_inputs) if func.ret_type.is_int or func.ret_type.is_ptr else ()
     return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), pair_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)), selection, returned, abi)

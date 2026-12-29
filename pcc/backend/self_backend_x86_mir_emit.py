@@ -238,9 +238,9 @@ class Lowerer:
         locations=[]
         for fact in mir.values:
             if fact.addressable:
-                offset=self.kernel.alloca_offset(fact.value_id)
+                offset=self.kernel.alloca_offset(fact.place)
                 if frame_layout is not None:offset=frame_layout.remap(offset)
-                locations.append(Location("address",offset,8))
+                locations.append(Location("address",offset-fact.displacement,8))
             else:
                 register=allocation.registers[fact.value_id]
                 if register>=0:locations.append(_register(register,fact.width))
