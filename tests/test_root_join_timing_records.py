@@ -60,6 +60,7 @@ def simulation(tmp_path, monkeypatch):
     monkeypatch.setenv("PCC_NO_AUTO_PCC1", "1")
     monkeypatch.setenv("LC_ALL", "C")
     monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
+    monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
     monkeypatch.setenv("PCC_GC_BACKEND", "2")
     monkeypatch.setattr(harness, "codegen_checksum", lambda: "host-only-codegen")
     compile_ticks = iter((100, 160))
@@ -94,6 +95,7 @@ def simulation(tmp_path, monkeypatch):
         assert stderr_path == command[-1] + ".compile.stderr"
         assert command[0] == str(native_compiler)
         assert env["PCC_NO_AUTO_PCC1"] == "1"
+        assert env["PYTHONPYCACHEPREFIX"] == command[-1] + ".compiler-pycache"
         compile_program(
             command[-3], command[-1], backend="self",
             runtime_archive=str(archive),

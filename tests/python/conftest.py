@@ -69,6 +69,9 @@ def python_program_compiler(request):
                         ir_scaffold_mode="on", object_inputs=()):
         env = dict(os.environ)
         env.pop("LC_ALL", None)
+        # An isolated compiler can import a package from its frozen tree.
+        # Redirect the compiler's bytecode without changing the test program.
+        env.setdefault("PYTHONPYCACHEPREFIX", str(output) + ".compiler-pycache")
         env.update(
             PCC_RUNTIME_ARCHIVE=str(runtime_archive),
             PCC_RUNTIME_CC="/usr/bin/false",
