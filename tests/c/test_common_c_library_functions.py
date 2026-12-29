@@ -1,9 +1,7 @@
 """Common C library functions, with one expected result on every platform.
 
-Owned Linux and Windows links use no host C library, so
-``pcc/runtime/py/freestanding_libc_common.py`` provides these there; Darwin
-programs use a mix of runtime and system services. All three targets
-share the sort and search implementation in freestanding_sort.py.
+The three targets share freestanding_libc_portable and freestanding_sort.
+Linux and Darwin use the same matcher with different flag assignments.
 """
 
 import pytest

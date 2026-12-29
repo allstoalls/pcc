@@ -234,6 +234,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
     assert FREESTANDING_C_LIBC_PY_MODULES == (
         "freestanding_mem_str",
         "freestanding_sort",
+        "freestanding_libc_portable",
         "freestanding_strtoint",
         "freestanding_libc_numeric",
         "freestanding_allocator",
@@ -249,6 +250,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_linux_libc",
         "freestanding_linux_files",
         "freestanding_linux_names",
+        "freestanding_posix_fnmatch",
         "freestanding_linux_time",
         "freestanding_time_calendar",
         "freestanding_time_format",

@@ -7,22 +7,24 @@ so that a definition private to an extension stays private.
 """
 
 DARWIN_C_LIBRARY = tuple("""
-___stderrp ___stdinp ___stdoutp
-_acos _acosf _acosh _acoshf _aligned_alloc _asin _asinf _asinh _asinhf
-_atan _atan2 _atan2f _atanf _atanh _atanhf _atoi _bsearch _bzero _calloc
-_cbrt _ceil _clearerr _copysign _cos _cosf _cosh _erf _erfc _exp _exp2
-_explicit_bzero _expm1 _fabs _fclose _feof _ferror _fflush _fgetc _fgets
-_fileno _floor _fmod _fmodf _fopen _fprintf _fputc _fputs _fread _free
-_freopen _frexp _fscanf _fseek _ftell _fwrite _getc _hypot _ldexp _localtime _localtime_r _log
-_log10 _log1p _log1pf _log2 _log2f _logf _malloc _malloc_usable_size
-_memalign _memchr _memcmp _memcpy _memmove _mempcpy _memrchr _memset
-_modf _modff _nextafter _pclose _perror _popen _posix_memalign _pow
-_printf _putc _putchar _puts _qsort _realloc _remove _rint _rintf _scalbn
-_sin _sinf _sinh _snprintf _sprintf _sqrt _sscanf _stderr _stdin _stdout
-_strcat _strchr _strchrnul _strcmp _strcpy _strftime _strlen _strncmp _strncpy
-_strnlen _strrchr _strtod _strtof _strtol _strtoll _strtoul _strtoull
-_tan _tanf _tanh _toupper _trunc _ungetc _vfprintf _vfscanf _vprintf
-_vsnprintf _vsprintf _vsscanf
+___stderrp ___stdinp ___stdoutp _abs _acos _acosf _acosh _acoshf _aligned_alloc _asin
+_asinf _asinh _asinhf _atan _atan2 _atan2f _atanf _atanh _atanhf _atoi _atol _atoll
+_bsearch _bzero _calloc _cbrt _ceil _ceilf _clearerr _clock _copysign _cos _cosf _cosh
+_difftime _erf _erfc _exp _exp2 _explicit_bzero _expm1 _fabs _fabsf _fclose _feof
+_ferror _fflush _fgetc _fgets _fileno _floor _fmod _fmodf _fnmatch _fopen _fprintf
+_fputc _fputs _fread _free _freopen _frexp _fscanf _fseek _ftell _fwrite _getc _getenv
+_hypot _isalnum _isalpha _isblank _iscntrl _isdigit _isgraph _islower _isprint
+_ispunct _isspace _isupper _iswalnum _iswalpha _iswcntrl _iswdigit _iswgraph _iswlower
+_iswprint _iswspace _iswupper _isxdigit _labs _ldexp _llabs _localtime _localtime_r
+_log _log10 _log1p _log1pf _log2 _log2f _logf _malloc _malloc_usable_size _memalign
+_memchr _memcmp _memcpy _memmove _mempcpy _memrchr _memset _modf _modff _nextafter
+_pclose _perror _popen _posix_memalign _pow _printf _putc _putchar _puts _qsort
+_realloc _remove _rint _rintf _round _roundf _scalbn _setenv _sin _sinf _sinh
+_snprintf _sprintf _sqrt _sscanf _stderr _stdin _stdout _strcat _strchr _strchrnul
+_strcmp _strcpy _strcspn _strftime _strlen _strncmp _strncpy _strnlen _strpbrk
+_strrchr _strspn _strstr _strtod _strtof _strtol _strtoll _strtoul _strtoull _tan
+_tanf _tanh _time _tolower _toupper _towlower _towupper _trunc _truncf _ungetc
+_unsetenv _usleep _vfprintf _vfscanf _vprintf _vsnprintf _vsprintf _vsscanf _wcwidth
 """.split())
 
 

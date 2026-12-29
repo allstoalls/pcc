@@ -29,7 +29,7 @@ _gethostbyaddr _gethostbyname _gethostname _getnameinfo _getpeername
 _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
 _recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair
-_getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
+_utimes _getpwuid _getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
 _endgrent _endpwent _setgrent _setpwent
 _confstr _execve _fork _getegid _geteuid _getgid _getgrouplist _getgroups
 _getloadavg _getlogin_r _getpgid _getpgrp _getpid _getppid _getpriority
@@ -56,5 +56,5 @@ _pthread_threadid_np _sched_get_priority_max _sched_get_priority_min _sched_yiel
 # and its accompanying multibyte encodings and collation weights. A native
 # extension cannot borrow these C functions as a generic libc provider.
 DARWIN_LOCALE_ABI = frozenset("""
-_localeconv _mbstowcs _nl_langinfo _setlocale _wcscoll _wcsxfrm
+_localeconv _strcoll _mbrlen _mbrtowc _mbstowcs _nl_langinfo _setlocale _wcscoll _wcsxfrm
 """.split())
