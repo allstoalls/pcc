@@ -79,3 +79,16 @@ def test_output_without_a_name_is_the_module(name, tmp_path):
     source.write_text(PROGRAMS[name][0], encoding="utf-8")
     assert cli_main(["--target", TARGET, str(source)]) == 0
     assert source.with_suffix(".wasm").read_bytes()[:8] == b"\0asm\1\0\0\0"
+
+
+@pytest.mark.parametrize("name", ["plain.c", "plain.cpp"])
+def test_output_without_a_target_stays_native(name, tmp_path, monkeypatch):
+    # `-o` alone once asked whether a missing target is wasm64.
+    source = tmp_path / name
+    source.write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    from pcc.backend import wasm64_program
+
+    monkeypatch.setattr(wasm64_program, "link_wasm64_program", None)
+    output = tmp_path / "program"
+    cli_main([str(source), "-o", str(output)])
+    assert not output.exists() or output.read_bytes()[:4] != b"\0asm"

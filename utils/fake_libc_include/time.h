@@ -72,4 +72,8 @@ char *ctime(const time_t *timer);
 char *asctime(const struct tm *tm);
 int nanosleep(const struct timespec *req, struct timespec *rem);
 
+#if defined(__linux__)
+time_t timegm(struct tm *timeptr);
+#endif
+
 #endif

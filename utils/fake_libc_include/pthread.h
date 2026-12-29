@@ -27,4 +27,22 @@ int pthread_cond_timedwait(pthread_cond_t *, pthread_mutex_t *, const struct tim
 int pthread_cond_signal(pthread_cond_t *);
 int pthread_cond_broadcast(pthread_cond_t *);
 #endif
+#if defined(__linux__)
+#define PTHREAD_ONCE_INIT 0
+#define PTHREAD_RWLOCK_INITIALIZER {0}
+pthread_t pthread_self(void);
+int pthread_equal(pthread_t, pthread_t);
+int pthread_once(pthread_once_t *, void (*)(void));
+int pthread_key_create(pthread_key_t *, void (*)(void *));
+int pthread_key_delete(pthread_key_t);
+void *pthread_getspecific(pthread_key_t);
+int pthread_setspecific(pthread_key_t, const void *);
+int pthread_rwlock_init(pthread_rwlock_t *, const void *);
+int pthread_rwlock_destroy(pthread_rwlock_t *);
+int pthread_rwlock_rdlock(pthread_rwlock_t *);
+int pthread_rwlock_tryrdlock(pthread_rwlock_t *);
+int pthread_rwlock_wrlock(pthread_rwlock_t *);
+int pthread_rwlock_trywrlock(pthread_rwlock_t *);
+int pthread_rwlock_unlock(pthread_rwlock_t *);
+#endif
 #endif

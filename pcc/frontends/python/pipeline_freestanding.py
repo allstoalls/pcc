@@ -415,8 +415,12 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         "ToLowercase", "ToUppercase",
     ):
         freestanding_machine_abis["_PyUnicode_" + name] = ("(c_int32,)", "c_int32")
-    from pcc.frontends.python.codegen.platform_machine_abis import PLATFORM_MACHINE_ABIS
+    from pcc.frontends.python.codegen.platform_machine_abis import (
+        PLATFORM_MACHINE_ABIS, WASM64_LIBRARY_ABIS, WASM64_LIBRARY_MARKER,
+    )
     freestanding_machine_abis.update(PLATFORM_MACHINE_ABIS)
+    if _source_declares_module_directive(source, WASM64_LIBRARY_MARKER):
+        freestanding_machine_abis.update(WASM64_LIBRARY_ABIS)
     for symbol, compact_params, return_name in (
         freestanding_module_scope_extern_bindings(source)
     ):

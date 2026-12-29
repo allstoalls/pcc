@@ -192,3 +192,111 @@ def test_two_definitions_are_an_error():
     text = "define void @main() {\n  ret void\n}\n"
     with pytest.raises(WasmLinkError, match="main"):
         link_wasm64([compiled("a", text), compiled("b", text)], ["main"])
+
+
+@needs_engine
+def test_function_addresses_are_no_special_numbers(tmp_path):
+    # C's SIG_DFL, SIG_IGN and SIG_HOLD are 0, 1 and 2.
+    module = link_wasm64([compiled("a", """
+define void @first() {
+  ret void
+}
+define i64 @address() {
+  %number = ptrtoint ptr @first to i64
+  ret i64 %number
+}
+""")], ["address"])
+    assert call_exports(module, [("address", ())], tmp_path)[0] > 2
+
+
+@needs_engine
+def test_a_program_may_reuse_the_name_of_a_library_function(tmp_path):
+    # The program's variable has the name of a function that one member of the
+    # library defines and another calls: they go on using that function.
+    entry = compiled("e", """
+declare i64 @rest(i64)
+declare i64 @more(i64)
+define i64 @entry(i64 %x) {
+  %y = call i64 @more(i64 %x)
+  %r = call i64 @rest(i64 %y)
+  ret i64 %r
+}
+""")
+    member = compiled("m", """
+define i64 @rest(i64 %x) {
+  %r = add i64 %x, 100
+  ret i64 %r
+}
+define i64 @more(i64 %x) {
+  %y = call i64 @rest(i64 %x)
+  %r = mul i64 %y, 2
+  ret i64 %r
+}
+""")
+    program = compiled("p", """
+@rest = global i64 7
+declare i64 @entry(i64)
+define i64 @main() {
+  %own = load i64, ptr @rest
+  %r = call i64 @entry(i64 %own)
+  ret i64 %r
+}
+""")
+    module = link_wasm64([program], ["main"], archive={"entry": entry, "rest": member, "more": member})
+    assert call_exports(module, [("main", ())], tmp_path) == [314]
+
+
+@needs_engine
+def test_an_alias_names_the_function_that_nothing_else_defines(tmp_path):
+    member = compiled("m", "define i64 @half(i64 %x) {\n  %r = sdiv i64 %x, 2\n  ret i64 %r\n}\n")
+    program = """
+declare i64 @halfl(i64)
+define i64 @main(i64 %x) {
+  %r = call i64 @halfl(i64 %x)
+  ret i64 %r
+}
+"""
+    names = {"halfl": "half", "unused": "missing"}
+    module = link_wasm64([compiled("p", program)], ["main"], archive={"half": member}, aliases=names)
+    assert call_exports(module, [("main", (18,))], tmp_path) == [9]
+    own = compiled("own", "define i64 @halfl(i64 %x) {\n  ret i64 %x\n}\n")
+    module = link_wasm64([compiled("p", program), own], ["main"], archive={"half": member}, aliases=names)
+    assert call_exports(module, [("main", (18,))], tmp_path) == [18]
+
+
+@needs_engine
+def test_an_exception_that_leaves_an_export_ends_the_program(tmp_path):
+    module = link_wasm64([compiled("a", """
+@ended = global i64 0
+declare void @llvm.pcc.unwind.enter(ptr, ptr, ptr)
+define i64 @throws() {
+  call void @llvm.pcc.unwind.enter(ptr null, ptr null, ptr @ended)
+  unreachable
+}
+define void @__pcc_unwind_ended() {
+  store i64 55, ptr @ended
+  ret void
+}
+define i64 @told() {
+  %value = load i64, ptr @ended
+  ret i64 %value
+}
+""")], ["throws", "told"])
+    trap, told = call_exports(module, [("throws", ()), ("told", ())], tmp_path)
+    assert "unreachable" in trap and told == 55
+
+
+@needs_engine
+def test_numbers_that_an_initializer_writes_as_bits(tmp_path):
+    module = link_wasm64([compiled("a", """
+@numbers = constant [2 x double] [double bitcast (i64 9218868437227405312 to double), double 1.0]
+@single = constant float bitcast (i32 -8388608 to float)
+define i64 @read() {
+  %wide = load i64, ptr @numbers
+  %narrow = load i32, ptr @single
+  %n = zext i32 %narrow to i64
+  %r = sub i64 %wide, %n
+  ret i64 %r
+}
+""")], ["read"])
+    assert call_exports(module, [("read", ())], tmp_path) == [0x7FF0000000000000 - 0xFF800000]

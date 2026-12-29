@@ -1319,7 +1319,7 @@ def execute_cli(
 
     emit_mode = emit_obj or emit_asm or emit_llvm or emit_shared
     from pcc.backend.self_backend_target_match import is_wasm64_triple
-    program = system_link or freestanding_libc or (output_path and is_wasm64_triple(target_triple))
+    program = system_link or freestanding_libc or (output_path and target_triple and is_wasm64_triple(target_triple))
     if target_triple and not emit_mode and not program:
         _write_text(
             "Error: --target requires --emit-obj, --emit-asm, --emit-llvm, --emit-shared, or --system-link; "

@@ -21,3 +21,16 @@ int strcmp(const char *s1, const char *s2);
  * smax and reports a non-zero errno_t on n > smax. */
 void explicit_bzero(void *s, size_t n);
 errno_t memset_s(void *s, rsize_t smax, int c, rsize_t n);
+#if defined(__linux__)
+char *strdup(const char *text);
+char *strndup(const char *text, size_t count);
+size_t strnlen(const char *text, size_t count);
+size_t strxfrm(char *restrict target, const char *restrict source, size_t count);
+char *stpcpy(char *restrict target, const char *restrict source);
+char *stpncpy(char *restrict target, const char *restrict source, size_t count);
+char *strsep(char **restrict rest, const char *restrict separators);
+char *strtok_r(char *restrict text, const char *restrict separators, char **restrict rest);
+char *strcasestr(const char *text, const char *part);
+void *memmem(const void *data, size_t size, const void *part, size_t part_size);
+char *strerror_r(int number, char *buffer, size_t size);
+#endif

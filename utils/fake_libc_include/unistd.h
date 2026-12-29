@@ -93,4 +93,12 @@ int access(const char *path, int amode);
 #endif
 #endif
 
+#if defined(__linux__)
+int chdir(const char *path);
+int dup(int descriptor);
+int dup2(int descriptor, int wanted);
+gid_t getgid(void);
+int getentropy(void *buffer, size_t size);
+#endif
+
 #endif

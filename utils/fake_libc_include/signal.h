@@ -212,6 +212,7 @@ struct sigaction {
 int sigaddset(sigset_t *set, int signo);
 int sigdelset(sigset_t *set, int signo);
 int sigemptyset(sigset_t *set);
+int sigpending(sigset_t *set);
 int sigfillset(sigset_t *set);
 int sigismember(const sigset_t *set, int signo);
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);

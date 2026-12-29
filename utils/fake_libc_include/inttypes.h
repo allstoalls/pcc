@@ -4,6 +4,10 @@
 #if defined(__linux__) && !defined(__PCC_IMAXDIV_T_DEFINED)
 #define __PCC_IMAXDIV_T_DEFINED
 typedef struct { intmax_t quot; intmax_t rem; } imaxdiv_t;
+intmax_t imaxabs(intmax_t value);
+imaxdiv_t imaxdiv(intmax_t numerator, intmax_t denominator);
+intmax_t strtoimax(const char *restrict text, char **restrict end, int base);
+uintmax_t strtoumax(const char *restrict text, char **restrict end, int base);
 #endif
 
 /* C99 7.8.1 fprintf/fscanf macros. The types follow the owned target

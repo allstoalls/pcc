@@ -9,9 +9,10 @@
 // It uses only what browsers, Node and Deno share.
 
 const PAGE = 65536;
-const ENOENT = 2, EBADF = 9, EAGAIN = 11, ENOMEM = 12, EEXIST = 17, ENOTDIR = 20, EISDIR = 21,
+const ENOENT = 2, ESRCH = 3, EBADF = 9, EAGAIN = 11, ENOMEM = 12, EEXIST = 17, ENOTDIR = 20, EISDIR = 21,
   EINVAL = 22, ENOTTY = 25, ESPIPE = 29, ERANGE = 34, ENOSYS = 38, ENOTEMPTY = 39, ETIMEDOUT = 110;
-const O_ACCMODE = 3, O_CREAT = 64, O_EXCL = 128, O_TRUNC = 512, O_APPEND = 1024, O_DIRECTORY = 65536;
+const O_ACCMODE = 3, O_CREAT = 64, O_EXCL = 128, O_TRUNC = 512, O_APPEND = 1024, O_NONBLOCK = 2048,
+  O_DIRECTORY = 65536, O_CLOEXEC = 524288;
 const S_IFCHR = 0o020000, S_IFDIR = 0o040000, S_IFREG = 0o100000;
 const AT_FDCWD = -100, AT_REMOVEDIR = 512;
 
@@ -84,22 +85,29 @@ class Files {
 
 class Host {
   constructor(options) {
-    this.blocked = 0n;
     this.options = options;
+    // Signals: what each does, and the blocked and the waiting ones.
+    this.handlers = new Map();
+    this.blocked = 0n;
+    this.pending = 0n;
+    this.directory = '/';
     this.files = new Files(options.files);
     const input = options.stdin || '';
     this.input = typeof input === 'string' ? encoder.encode(input) : input;
     this.inputRead = 0;
     this.output = options.write || consoleWriter();
     this.descriptors = new Map([[0, { stream: 0 }], [1, { stream: 1 }], [2, { stream: 2 }]]);
+    this.closing = new Set(); // the descriptors with FD_CLOEXEC
     // Unused extents of linear memory above the module's own data: [start, end).
     this.free = [];
     this.memory = null;
+    this.table = null;
     this.started = performance.now();
   }
 
-  attach(memory, heapBase) {
+  attach(memory, table, heapBase) {
     this.memory = memory;
+    this.table = table;
     const start = Math.ceil(heapBase / 4096) * 4096;
     const end = memory.buffer.byteLength;
     if (start < end) this.free.push([start, end]);
@@ -121,11 +129,11 @@ class Host {
   }
   path(directory, address) {
     const path = this.text(address);
-    if (path.startsWith('/') || directory === AT_FDCWD) return this.files.resolve(path);
+    if (path.startsWith('/')) return this.files.resolve(path);
     const open = this.descriptors.get(directory);
-    return this.files.resolve((open && open.path || '') + '/' + path);
+    const from = directory === AT_FDCWD ? this.directory : open && open.path || '';
+    return this.files.resolve(from + '/' + path);
   }
-  // Signals never arrive, but a program reads back the mask that it sets.
   signalMask(how, set, old, size) {
     if (size !== 8) return -EINVAL;
     const wanted = set ? this.data.getBigUint64(set, true) : 0n;
@@ -135,7 +143,45 @@ class Host {
     else if (how === 1) this.blocked &= ~wanted;
     else if (how === 2) this.blocked = wanted;
     else return -EINVAL;
+    this.deliverPending();
     return 0;
+  }
+  /** struct kernel_sigaction: handler, flags, restorer, mask. */
+  signalAction(number, set, old) {
+    if (number < 1 || number > 64 || set && (number === 9 || number === 19)) return -EINVAL;
+    const previous = this.handlers.get(number) ?? [0n, 0n, 0n, 0n];
+    if (set) this.handlers.set(number, [0, 8, 16, 24].map((offset) => this.data.getBigUint64(set + offset, true)));
+    if (old) previous.forEach((word, index) => this.data.setBigUint64(old + index * 8, word, true));
+    return 0;
+  }
+  /** The program signals itself; nobody else can. */
+  signal(number) {
+    if (number < 0 || number > 64) return -EINVAL;
+    if (number === 0) return 0;
+    if (number !== 9 && number !== 19 && this.blocked >> BigInt(number - 1) & 1n) {
+      this.pending |= 1n << BigInt(number - 1);
+      return 0;
+    }
+    const [handler, flags] = this.handlers.get(number) ?? [0n, 0n];
+    if (handler === 1n || handler === 0n && [17, 18, 23, 28].includes(number)) return 0;
+    if (handler === 0n) throw new ExitStatus(128 + number);
+    if (flags & 0x80000000n) this.handlers.delete(number); // SA_RESETHAND
+    const call = this.table.get(handler);
+    if (flags & 4n) { // SA_SIGINFO: the number, SI_TKILL, and who sent it
+      this.signalInfo ??= this.map(4096);
+      this.bytes.fill(0, this.signalInfo, this.signalInfo + 128);
+      [[0, number], [8, -6], [16, 1], [20, 1000]].forEach(([at, word]) => this.data.setInt32(this.signalInfo + at, word, true));
+      call(number, BigInt(this.signalInfo), 0n);
+    } else call(number);
+    return 0;
+  }
+  deliverPending() {
+    for (let number = 1; this.pending !== 0n && number <= 64; number += 1) {
+      const bit = 1n << BigInt(number - 1);
+      if (!(this.pending & bit) || this.blocked & bit) continue;
+      this.pending &= ~bit;
+      this.signal(number);
+    }
   }
   time(address, milliseconds) {
     const seconds = Math.floor(milliseconds / 1000);
@@ -208,7 +254,8 @@ class Host {
     if ((flags & O_TRUNC) && node.data !== null) this.files.resize(node, 0);
     let number = 3;
     while (this.descriptors.has(number)) number++;
-    this.descriptors.set(number, { node, path, offset: 0, append: Boolean(flags & O_APPEND), entries: null });
+    this.descriptors.set(number, { node, path, offset: 0, flags: flags & (O_ACCMODE | O_APPEND | O_NONBLOCK), entries: null });
+    if (flags & O_CLOEXEC) this.closing.add(number);
     return number;
   }
   duplicate(number, lowest) {
@@ -218,11 +265,39 @@ class Host {
     this.descriptors.set(lowest, open);
     return lowest;
   }
+  close(number) {
+    this.closing.delete(number);
+    return this.descriptors.delete(number) ? 0 : -EBADF;
+  }
+  control(number, command, argument) {
+    const open = this.descriptors.get(number);
+    if (open === undefined) return -EBADF;
+    switch (command) {
+      case 0: return this.duplicate(number, argument); // F_DUPFD
+      case 1030: { // F_DUPFD_CLOEXEC
+        const copy = this.duplicate(number, argument);
+        this.closing.add(copy);
+        return copy;
+      }
+      case 1: return this.closing.has(number) ? 1 : 0; // F_GETFD
+      case 2: if (argument & 1) this.closing.add(number); else this.closing.delete(number); return 0;
+      case 3: return open.flags ?? (open.stream === 0 ? 0 : 1); // F_GETFL
+      case 4: open.flags = (open.flags ?? 1) & O_ACCMODE | argument & (O_APPEND | O_NONBLOCK); return 0;
+      default: return 0; // Locks: no other process can hold one.
+    }
+  }
+  permissions(path, mode) {
+    const node = this.files.nodes.get(path);
+    if (node === undefined) return -ENOENT;
+    node.mode = node.mode & ~0o7777 | mode & 0o7777;
+    return 0;
+  }
   read(number, address, size, offset) {
     const open = this.descriptors.get(number);
     if (open === undefined) return -EBADF;
     if (open.stream !== undefined) {
-      const chunk = this.input.subarray(this.inputRead, this.inputRead + size);
+      const chunk = typeof this.input === 'function' ? this.input(size)
+        : this.input.subarray(this.inputRead, this.inputRead + size);
       this.bytes.set(chunk, address);
       this.inputRead += chunk.length;
       return chunk.length;
@@ -244,7 +319,7 @@ class Host {
       return size;
     }
     if (open.node.device) return size;
-    const start = offset !== undefined ? offset : open.append ? open.node.size : open.offset;
+    const start = offset !== undefined ? offset : open.flags & O_APPEND ? open.node.size : open.offset;
     if (start + size > open.node.size) this.files.resize(open.node, start + size);
     open.node.data.set(chunk, start);
     open.node.changed = Date.now();
@@ -357,6 +432,22 @@ class Host {
   duration(address) {
     return Number(this.data.getBigInt64(address, true)) * 1000 + Number(this.data.getBigInt64(address + 8, true)) / 1e6;
   }
+  /** Files and standard streams are always ready; nothing else can become so. */
+  poll(records, count, timeout) {
+    let ready = 0;
+    for (let index = 0; index < count; index += 1) {
+      const record = records + index * 8;
+      const descriptor = this.data.getInt32(record, true);
+      let events = 0;
+      if (descriptor >= 0) events = this.descriptors.has(descriptor) ? this.data.getInt16(record + 4, true) & 5 : 32;
+      this.data.setInt16(record + 6, events, true);
+      if (events !== 0) ready += 1;
+    }
+    if (ready !== 0 || timeout === 0) return ready;
+    if (timeout < 0) throw new Error('deadlock: the only thread waits for an event that cannot come');
+    this.sleep(timeout);
+    return 0;
+  }
   random(address, size) {
     for (let done = 0; done < size; done += 65536) {
       crypto.getRandomValues(this.bytes.subarray(address + done, address + Math.min(size, done + 65536)));
@@ -369,16 +460,18 @@ class Host {
       case 0: return this.read(a, b, c);
       case 1: return this.write(a, b, c);
       case 2: return this.open(this.path(AT_FDCWD, a), b, c);
-      case 3: return this.descriptors.delete(a) ? 0 : -EBADF;
+      case 3: return this.close(a);
       case 4: case 6: return this.statusOf(this.path(AT_FDCWD, a), b);
       case 5: { const open = this.descriptors.get(a); return open === undefined ? -EBADF : this.status(open.node, b); }
+      case 7: return this.poll(a, b, c);
       case 8: return this.seek(a, b, c);
       case 9: return e !== -1 && !(d & 32) ? -ENOSYS : this.map(b);
       case 10: return 0; // mprotect: linear memory has no page rights
       case 11: return this.unmap(a, b);
-      case 13: case 131: return 0; // signals never arrive
+      case 13: return this.signalAction(a, b, c);
+      case 131: return 0;
       case 14: return this.signalMask(a, b, c, d);
-      case 127: this.bytes.fill(0, a, a + b); return 0;
+      case 127: this.data.setBigUint64(a, this.pending, true); return 0;
       case 128: return -EAGAIN;
       case 16: return -ENOTTY;
       case 17: return this.read(a, b, c, d);
@@ -389,24 +482,44 @@ class Host {
       case 24: return 0;
       case 28: if (c === 4) this.bytes.fill(0, a, a + b); return 0;
       case 32: return this.duplicate(a, 3);
-      case 33: if (!this.descriptors.has(a)) return -EBADF; this.descriptors.set(b, this.descriptors.get(a)); return b;
+      case 33: {
+        const open = this.descriptors.get(a);
+        if (open === undefined || b < 0) return -EBADF;
+        if (a !== b) { this.close(b); this.descriptors.set(b, open); }
+        return b;
+      }
       case 35: return this.sleep(this.duration(a));
       case 39: case 186: return 1;
       case 60: case 231: throw new ExitStatus(a & 255);
+      case 62: case 200: return a === 1 ? this.signal(b) : -ESRCH;
+      case 234: return a === 1 && b === 1 ? this.signal(c) : -ESRCH;
       case 63: {
         this.bytes.fill(0, a, a + 390);
         ['Linux', 'wasm', '1', 'pcc', 'wasm64'].forEach((name, index) => this.bytes.set(encoder.encode(name), a + index * 65));
         return 0;
       }
-      case 72: return b === 0 || b === 1030 ? this.duplicate(a, c) : this.descriptors.has(a) ? 0 : -EBADF;
+      case 72: return this.control(a, b, c);
       case 74: case 75: return this.descriptors.has(a) ? 0 : -EBADF;
       case 77: { const open = this.descriptors.get(a); if (!open || !open.node) return -EBADF; this.files.resize(open.node, b); return 0; }
-      case 79: if (b < 2) return -ERANGE; this.bytes.set([47, 0], a); return 2;
+      case 79: {
+        const name = encoder.encode(this.directory + '\0');
+        if (b < name.length) return -ERANGE;
+        this.bytes.set(name, a);
+        return name.length;
+      }
+      case 80: {
+        const path = this.path(AT_FDCWD, a), node = this.files.nodes.get(path);
+        if (node === undefined || !node.directory) return node === undefined ? -ENOENT : -ENOTDIR;
+        this.directory = path;
+        return 0;
+      }
       case 82: return this.rename(this.path(AT_FDCWD, a), this.path(AT_FDCWD, b));
       case 83: return this.makeDirectory(this.path(AT_FDCWD, a));
       case 84: return this.remove(this.path(AT_FDCWD, a), true);
       case 87: return this.remove(this.path(AT_FDCWD, a), false);
       case 89: return this.files.nodes.has(this.path(AT_FDCWD, a)) ? -EINVAL : -ENOENT;
+      case 90: return this.permissions(this.path(AT_FDCWD, a), b);
+      case 91: { const open = this.descriptors.get(a); return open && open.path ? this.permissions(open.path, b) : -EBADF; }
       case 96: { const now = this.clock(0); this.time(a, now); this.data.setBigInt64(a + 8, BigInt(Math.floor(now % 1000 * 1000)), true); return 0; }
       case 102: case 104: case 107: case 108: return 1000;
       case 202: {
@@ -429,6 +542,7 @@ class Host {
         return this.statusOf(this.path(a, b), c);
       }
       case 263: return this.remove(this.path(a, b), Boolean(c & AT_REMOVEDIR));
+      case 268: return this.permissions(this.path(a, b), c);
       case 269: return this.files.nodes.has(this.path(a, b)) ? 0 : -ENOENT;
       case 318: return this.random(a, b);
       default:
@@ -480,7 +594,8 @@ function consoleWriter() {
  * Compile and link one pcc module without running it.
  *
  * `source` is bytes, a compiled module, or a Response (or a promise of one).
- * Options: `args`, `env`, `stdin`, `files` (path to text or bytes),
+ * Options: `args`, `env`, `stdin` (text, bytes, or a function from a size to
+ * at most that many bytes), `files` (path to text or bytes),
  * `write(stream, bytes)`, and `imports`, extra functions the program declares.
  */
 export async function instantiate(source, options = {}) {
@@ -497,7 +612,7 @@ export async function instantiate(source, options = {}) {
       ? await WebAssembly.compile(await source.arrayBuffer()) : await WebAssembly.compile(source);
   }
   const instance = await WebAssembly.instantiate(module, imports);
-  host.attach(instance.exports.memory, Number(instance.exports.__heap_base.value));
+  host.attach(instance.exports.memory, instance.exports.__indirect_function_table, Number(instance.exports.__heap_base.value));
   return { instance, exports: instance.exports, host, files: host.files };
 }
 

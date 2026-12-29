@@ -13,7 +13,7 @@ host. cli_core imports this module on use; native pcc1 contains it.
 import os
 
 from pcc.backend.self_backend_target_match import is_wasm64_triple
-from pcc.driver.cli_go_program import DARWIN, LINUX, host_go_target, program_target, write_program
+from pcc.driver.cli_go_program import DARWIN, host_go_target, program_target, write_program
 
 
 def host_rust_target():

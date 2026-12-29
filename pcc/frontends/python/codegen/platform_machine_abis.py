@@ -15,6 +15,8 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_stdio_format_core": ("(c_ptr,c_int64,c_ptr,c_ptr,c_ptr)", "c_int64"),
     # Descriptor, mode, whether the stream owns it, buffer size.
     "pcc_stdio_fdopen": ("(c_int64,c_ptr,c_int64,c_int64)", "c_ptr"),
+    # Text, format and argument cursor of the owned scanner.
+    "pcc_stdio_scan_string": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
     "fflush": ("(c_ptr,)", "c_int32"),
     # Owned numeric leaves behind the Windows C library's float functions.
     "ceil": ("(c_double,)", "c_double"),
@@ -375,4 +377,48 @@ PLATFORM_MACHINE_ABIS = {
     "waitid": ("(c_int32,c_uint32,c_ptr,c_int32)", "c_int32"),
     "write": ("(c_int32,c_ptr,c_int64)", "c_int64"),
     "writev": ("(c_int32,c_ptr,c_int32)", "c_int64"),
+}
+
+# What the C library of wasm64 programs builds on: owned numeric, time, stream
+# and directory leaves. Only the modules that declare WASM64_LIBRARY_MARKER,
+# which no other target links, may bind these public C names.
+WASM64_LIBRARY_MARKER = "__pcc_wasm64_library__"
+WASM64_LIBRARY_ABIS = {
+    "exp": ("(c_double,)", "c_double"),
+    "exp2": ("(c_double,)", "c_double"),
+    "expm1": ("(c_double,)", "c_double"),
+    "log10": ("(c_double,)", "c_double"),
+    "sinh": ("(c_double,)", "c_double"),
+    "cosh": ("(c_double,)", "c_double"),
+    "tanh": ("(c_double,)", "c_double"),
+    "cbrt": ("(c_double,)", "c_double"),
+    "erf": ("(c_double,)", "c_double"),
+    "erfc": ("(c_double,)", "c_double"),
+    "floor": ("(c_double,)", "c_double"),
+    "rint": ("(c_double,)", "c_double"),
+    "round": ("(c_double,)", "c_double"),
+    "pow": ("(c_double,c_double)", "c_double"),
+    "hypot": ("(c_double,c_double)", "c_double"),
+    "fmod": ("(c_double,c_double)", "c_double"),
+    "copysign": ("(c_double,c_double)", "c_double"),
+    "frexp": ("(c_double,c_ptr)", "c_double"),
+    "ldexp": ("(c_double,c_int32)", "c_double"),
+    "localtime_r": ("(c_ptr,c_ptr)", "c_ptr"),
+    "fgetc": ("(c_ptr,)", "c_int64"),
+    "fseek": ("(c_ptr,c_int64,c_int32)", "c_int32"),
+    "ftell": ("(c_ptr,)", "c_int64"),
+    "clearerr": ("(c_ptr,)", "c_void"),
+    "pcc_stdio_scan_tokens": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
+    "vfscanf": ("(c_ptr,c_ptr,c_ptr)", "c_int32"),
+    "pcc_linux_directory_open": ("(c_ptr,)", "c_ptr"),
+    "pcc_linux_directory_next": ("(c_ptr,)", "c_ptr"),
+    "pcc_linux_directory_close": ("(c_ptr,)", "c_int64"),
+    "_exit": ("(c_int32,)", "c_void"),
+    "strtod": ("(c_ptr,c_ptr)", "c_double"),
+    "strerror": ("(c_int32,)", "c_ptr"),
+    "fwrite": ("(c_ptr,c_int64,c_int64,c_ptr)", "c_int64"),
+    "strchr": ("(c_ptr,c_int32)", "c_ptr"),
+    "strrchr": ("(c_ptr,c_int32)", "c_ptr"),
+    "strnlen": ("(c_ptr,c_int64)", "c_int64"),
+    "pcc_c_run_first_at_exit": ("(c_ptr,)", "c_void"),
 }

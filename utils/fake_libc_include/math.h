@@ -130,8 +130,9 @@ double cbrt(double x);
 /* The C99 real functions, whether the owned runtime or the platform's
  * library supplies them. Without a prototype a call would go through the
  * implicit-int path and lose its result; a function that nobody supplies
- * fails at link time instead. The long double forms need libSystem. */
-#ifdef __APPLE__
+ * fails at link time instead. The long double forms need libSystem, or a
+ * target whose long double is double. */
+#if defined(__APPLE__) || defined(__wasm64__)
 #define __PCC_MATH_LONG(...) __VA_ARGS__
 #else
 #define __PCC_MATH_LONG(...)
@@ -207,7 +208,7 @@ double nan(const char *payload);
 float nanf(const char *payload);
 double fma(double x, double y, double z);
 float fmaf(float x, float y, float z);
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__wasm64__)
 long double frexpl(long double x, int *exponent);
 long double ldexpl(long double x, int n);
 long double modfl(long double x, long double *integral);

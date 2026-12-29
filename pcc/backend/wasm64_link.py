@@ -3,7 +3,7 @@
 It joins objects into one module, keeps only what the exported symbols reach,
 and lays memory out with the stack first: the stack grows down towards
 address zero, so an overflow leaves memory and traps instead of overwriting
-data. Function addresses are indices into one table whose entry zero is empty.
+data. Function addresses are indices into one table whose first entries are empty.
 """
 
 from __future__ import annotations
@@ -11,23 +11,26 @@ from __future__ import annotations
 from . import BackendUnavailable
 from .self_backend_ir import _align_to
 from .wasm64_encode import (
-    EXTERNAL_FUNCTION, EXTERNAL_GLOBAL, EXTERNAL_MEMORY, EXTERNAL_TABLE, F32, F64,
+    EXCEPTION_SIGNATURE, EXCEPTION_TAG, EXTERNAL_FUNCTION, EXTERNAL_GLOBAL, EXTERNAL_MEMORY, EXTERNAL_TABLE, F32, F64,
     FLAG_EXPLICIT_NAME, FLAG_LOCAL, FLAG_UNDEFINED, FLAG_WEAK, FUNCREF, I32, I32_WRAP_I64, I64,
     I64_EXTEND_I32_U, LIMITS_I64, LIMITS_I64_MAX, LINKING_INIT_FUNCS, LINKING_SEGMENT_INFO,
-    LINKING_SYMBOL_TABLE, LINKING_VERSION, MAGIC, OP_CALL, OP_DROP, OP_END, OP_F32_CONST,
-    OP_F64_CONST, OP_I32_CONST, OP_I64_CONST, OP_LOCAL_GET, OP_UNREACHABLE, R_FUNCTION_INDEX_LEB,
+    LINKING_SYMBOL_TABLE, LINKING_VERSION, MAGIC, OP_BLOCK, OP_BR, OP_CALL, OP_DROP, OP_END, OP_F32_CONST,
+    OP_F64_CONST, OP_I32_CONST, OP_I64_CONST, OP_LOCAL_GET, OP_TRY_TABLE, OP_UNREACHABLE, R_FUNCTION_INDEX_LEB,
     R_GLOBAL_INDEX_LEB, R_MEMORY_ADDR_I64, R_MEMORY_ADDR_LEB64, R_MEMORY_ADDR_SLEB64,
     R_TABLE_INDEX_I64, R_TABLE_INDEX_SLEB64, R_TABLE_NUMBER_LEB, R_TYPE_INDEX_LEB,
     RELOCATIONS_WITH_ADDEND, SECTION_CODE, SECTION_CUSTOM, SECTION_DATA, SECTION_ELEMENT,
     SECTION_EXPORT, SECTION_FUNCTION, SECTION_GLOBAL, SECTION_IMPORT, SECTION_MEMORY,
-    SECTION_TABLE, SECTION_TYPE, STACK_POINTER, SYMBOL_DATA, SYMBOL_FUNCTION, SYMBOL_GLOBAL,
-    SYMBOL_SECTION, SYMBOL_TABLE, Reader, custom_section, function_type, section, sleb, text,
+    SECTION_TABLE, SECTION_TAG, SECTION_TYPE, STACK_POINTER, SYMBOL_DATA, SYMBOL_FUNCTION, SYMBOL_GLOBAL,
+    SYMBOL_SECTION, SYMBOL_TABLE, UNWIND_ENDED, VOID_BLOCK, Reader, custom_section, function_type, section, sleb, text,
     uleb, vector,
 )
 
 PAGE = 65536
 DEFAULT_STACK_SIZE = 4 << 20
 CONSTRUCTORS = "__wasm_call_ctors"
+# The address of the first function in the table. C gives small numbers a
+# meaning where an address could stand: SIG_IGN is 1, for one.
+FIRST_FUNCTION = 4
 # Addresses that the linker itself decides.
 LINKER_ADDRESSES = (
     "__heap_base", "__data_end", "__stack_low", "__stack_high", "__dso_handle",
@@ -112,6 +115,8 @@ class WasmInput:
         self.segments: list[LinkData] = []
         self.symbols: list[LinkSymbol] = []
         self.constructors: list[tuple[int, LinkSymbol]] = []
+        # Every object that throws or catches numbers the one tag 0.
+        self.uses_exceptions = False
         self._imported_functions: list[tuple[str, Signature]] = []
         self._imported_globals: list[str] = []
         self._function_starts: list[int] = []
@@ -133,6 +138,10 @@ class WasmInput:
                 self._read_imports(body)
             elif section_id == SECTION_FUNCTION:
                 signatures = [body.uleb() for _index in range(body.uleb())]
+            elif section_id == SECTION_TAG:
+                if (body.uleb(), body.byte(), self.types[body.uleb()]) != (1, 0, EXCEPTION_SIGNATURE):
+                    raise WasmLinkError(name + " has another exception tag")
+                self.uses_exceptions = True
             elif section_id == SECTION_CODE:
                 self._read_code(body, start, signatures)
             elif section_id == SECTION_DATA:
@@ -265,8 +274,12 @@ class WasmLinker:
         self.stack_size = _align_to(stack_size, 16)
         self.inputs: list[WasmInput] = []
         self.archive: dict[str, tuple[str, bytes]] = {}
+        # Second names of functions, for names that nothing defines.
+        self.aliases: dict[str, str] = {}
         self.members: dict[str, WasmInput] = {}
         self.symbols: dict[str, LinkSymbol] = {}
+        # The library's own definitions of names that the program defines too.
+        self.library: dict[str, LinkSymbol] = {}
         self.undefined: dict[str, LinkSymbol] = {}
         self.thunks: dict[tuple[str, Signature], LinkFunction] = {}
         self.imports: dict[str, Signature] = {}
@@ -307,6 +320,13 @@ class WasmLinker:
                 self.symbols[symbol.name] = symbol
             elif not symbol.weak and not other.weak:
                 first = other.function.owner if other.function is not None else other.data.owner
+                if item.name in self.members and first.name not in self.members:
+                    # A program may define a name of the library, as C allows
+                    # for a function of its own. The module that has the
+                    # library's keeps using it.
+                    symbol.flags |= FLAG_LOCAL
+                    self.library[symbol.name] = symbol
+                    continue
                 raise WasmLinkError(
                     "duplicate symbol " + symbol.name + " in " + first.name + " and " + item.name)
 
@@ -323,12 +343,18 @@ class WasmLinker:
                 seen.discard(name)
                 continue
             found = self.archive.get(name)
+            if found is None and name in self.aliases:
+                pending.append(self.aliases[name])
+                continue
             if found is None or found[0] in self.members:
                 continue
             member = WasmInput(found[1], found[0])
             self.members[found[0]] = member
             self._include(member)
             pending.extend(symbol.name for symbol in member.symbols if symbol.undefined)
+        for name, meant in self.aliases.items():
+            if name in seen and name not in self.symbols and meant in self.symbols:
+                self.symbols[name] = self.symbols[meant]
 
     def _definition(self, symbol: LinkSymbol) -> LinkSymbol | None:
         if symbol.local:
@@ -350,6 +376,9 @@ class WasmLinker:
             elif known != symbol.signature and called:
                 raise WasmLinkError("host function " + symbol.name + " is called with two different types")
             return symbol.name
+        if found.function is None:
+            # Only the library can mean its function by the name of a variable.
+            found = self.library.get(symbol.name, found)
         if found.function is None:
             raise WasmLinkError("symbol " + symbol.name + " is data, not a function")
         if found.function.signature == symbol.signature:
@@ -390,6 +419,28 @@ class WasmLinker:
         self.thunks[key] = thunk
         return thunk
 
+    def _ending_program(self, target: LinkFunction) -> LinkFunction:
+        """An export that ends the program for an exception that nothing caught."""
+        ended = self.symbols.get(UNWIND_ENDED)
+        params, results = target.signature
+        if (ended is None or ended.function is None or len(results) > 1
+                or not any(item.uses_exceptions for item in self.inputs)):
+            return target
+        result = results[0] if results else VOID_BLOCK
+        wrapper = LinkFunction(target.name, target.signature, b"", None)
+        code = bytearray([0, OP_BLOCK, result, OP_BLOCK, I64, OP_TRY_TABLE, result, 1, 0])
+        code.extend(uleb(EXCEPTION_TAG) + uleb(0))
+        for index in range(len(params)):
+            code.append(OP_LOCAL_GET)
+            code.extend(uleb(index))
+        code.append(OP_CALL)
+        wrapper.direct.append((len(code), target))
+        code.extend(bytes(5) + bytes([OP_END, OP_BR, 1, OP_END, OP_DROP, OP_CALL]))
+        wrapper.direct.append((len(code), ended.function))
+        code.extend(bytes(5) + bytes([OP_UNREACHABLE, OP_END, OP_END]))
+        wrapper.body = bytes(code)
+        return wrapper
+
     def _mark(self, roots: list[LinkFunction | LinkData]) -> None:
         work = list(roots)
         live: set[object] = set()
@@ -425,7 +476,7 @@ class WasmLinker:
         """Give a function whose address is taken its place in the table."""
         work.append(target)
         if target is not None and target not in self.table_numbers:
-            self.table_numbers[target] = len(self.table) + 1
+            self.table_numbers[target] = len(self.table) + FIRST_FUNCTION
             self.table.append(target)
 
     # Layout and output
@@ -580,8 +631,9 @@ class WasmLinker:
             found = self.symbols.get(name)
             if found is None or found.function is None:
                 raise WasmLinkError("exported function " + name + " is undefined")
-            exported.append((name, found.function))
-            roots.append(found.function)
+            function = self._ending_program(found.function)
+            exported.append((name, function))
+            roots.append(function)
         self._mark(roots)
         if host_functions is not None:
             missing = sorted(name for name in self.import_order if name not in host_functions)
@@ -601,6 +653,9 @@ class WasmLinker:
         for function in self.functions:
             body = self._final_body(function)
             bodies.append(uleb(len(body)) + body)
+        exception_type = -1
+        if any(item.uses_exceptions for item in self.inputs):
+            exception_type = self._type_number(EXCEPTION_SIGNATURE)
         heap = self.addresses["__heap_base"]
         pages = (heap + initial_heap + PAGE - 1) // PAGE
         out = bytearray(MAGIC)
@@ -609,10 +664,12 @@ class WasmLinker:
         if imports:
             out.extend(section(SECTION_IMPORT, vector(imports)))
         out.extend(section(SECTION_FUNCTION, declared))
-        entries = len(self.table) + 1
+        entries = len(self.table) + FIRST_FUNCTION
         out.extend(section(SECTION_TABLE, vector(
             [bytes([FUNCREF, LIMITS_I64_MAX]) + uleb(entries) + uleb(entries)])))
         out.extend(section(SECTION_MEMORY, vector([bytes([LIMITS_I64]) + uleb(pages)])))
+        if exception_type >= 0:
+            out.extend(section(SECTION_TAG, vector([b"\x00" + uleb(exception_type)])))
         out.extend(section(SECTION_GLOBAL, vector([
             bytes([I64, 1, OP_I64_CONST]) + sleb(self.stack_size) + bytes([OP_END]),
             bytes([I64, 0, OP_I64_CONST]) + sleb(heap) + bytes([OP_END]),
@@ -625,7 +682,7 @@ class WasmLinker:
             + [text(name) + bytes([EXTERNAL_FUNCTION]) + uleb(function.index) for name, function in exported])))
         if self.table:
             out.extend(section(SECTION_ELEMENT, vector([
-                b"\x00" + bytes([OP_I64_CONST]) + sleb(1) + bytes([OP_END])
+                b"\x00" + bytes([OP_I64_CONST]) + sleb(FIRST_FUNCTION) + bytes([OP_END])
                 + vector([uleb(self._function_index(target)) for target in self.table])])))
         out.extend(section(SECTION_CODE, vector(bodies)))
         if image:
@@ -719,11 +776,13 @@ def defined_symbols(data: bytes) -> list[str]:
 def link_wasm64(
     objects: list[tuple[str, bytes]], exports: list[str], *,
     archive: dict[str, tuple[str, bytes]] | None = None, host_functions: frozenset[str] | None = None,
-    stack_size: int = DEFAULT_STACK_SIZE, names: bool = True,
+    stack_size: int = DEFAULT_STACK_SIZE, names: bool = True, aliases: dict[str, str] | None = None,
 ) -> bytes:
     linker = WasmLinker(stack_size)
     for name, data in objects:
         linker.add_object(data, name)
     if archive:
         linker.add_archive(archive)
+    if aliases:
+        linker.aliases = aliases
     return linker.link(exports, host_functions=host_functions, names=names)

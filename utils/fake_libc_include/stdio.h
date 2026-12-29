@@ -44,4 +44,15 @@ FILE *popen(const char *command, const char *mode);
 int pclose(FILE *stream);
 FILE *open_memstream(char **bufp, size_t *sizep);
 
+#if defined(__linux__)
+int fgetpos(FILE *restrict stream, fpos_t *restrict position);
+int fsetpos(FILE *stream, const fpos_t *position);
+void setbuf(FILE *restrict stream, char *restrict buffer);
+int vscanf(const char *restrict format, va_list ap);
+int vfscanf(FILE *restrict stream, const char *restrict format, va_list ap);
+int vsscanf(const char *restrict text, const char *restrict format, va_list ap);
+ssize_t getdelim(char **restrict line, size_t *restrict capacity, int delimiter, FILE *restrict stream);
+int dprintf(int descriptor, const char *restrict format, ...);
+#endif
+
 #endif

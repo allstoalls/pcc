@@ -46,6 +46,7 @@ define_global_i64("pcc_c_atexit_reserve_used", 0)
 define_global_ptr_null("pcc_c_atexit_head")
 define_global_i32("pcc_c_atexit_lock", 0)
 define_global_i32("pcc_c_exit_started", 0)
+define_global_ptr_null("pcc_c_exit_first")
 
 
 @c_abi_typed_export("__errno_location", "ptr", ())
@@ -672,13 +673,9 @@ def _atexit_release() -> None:
     atomic_store_i32(global_addr("pcc_c_atexit_lock"), 0, 0, "release")
 
 
-@c_abi_typed_export("__cxa_atexit", "i32", ("ptr", "ptr", "ptr"))
-def cxa_atexit_c(callback: c_ptr, argument: c_ptr, library: c_ptr) -> i64:
-    """Run callback(argument) at exit, or before the library's image goes.
-
-    Registration is serialized, and callbacks execute outside this lock so
-    they may register another callback, which becomes the next callback to run.
-    """
+@c_abi_export("pcc_c_atexit_register")
+def _atexit_register(callback: c_ptr, argument: c_ptr, library: c_ptr, plain: i64) -> i64:
+    """Add a handler; `plain` marks a function without a parameter."""
     _atexit_acquire()
     used: i64 = load_i64(global_addr("pcc_c_atexit_reserve_used"), 0)
     dynamic: i64 = 0
@@ -695,16 +692,26 @@ def cxa_atexit_c(callback: c_ptr, argument: c_ptr, library: c_ptr) -> i64:
     store_ptr(node, 8, callback)
     store_ptr(node, 16, argument)
     store_ptr(node, 24, library)
-    store_i64(node, 32, dynamic)
+    store_i64(node, 32, dynamic + plain * 2)
     store_ptr(global_addr("pcc_c_atexit_head"), 0, node)
     _atexit_release()
     return 0
 
 
+@c_abi_typed_export("__cxa_atexit", "i32", ("ptr", "ptr", "ptr"))
+def cxa_atexit_c(callback: c_ptr, argument: c_ptr, library: c_ptr) -> i64:
+    """Run callback(argument) at exit, or before the library's image goes.
+
+    Registration is serialized, and callbacks execute outside this lock so
+    they may register another callback, which becomes the next callback to run.
+    """
+    return _atexit_register(callback, argument, library, 0)
+
+
 @c_abi_typed_export("atexit", "i32", ("ptr",))
 def atexit_c(callback: c_ptr) -> i64:
-    # A void(void) function ignores the argument register.
-    return cxa_atexit_c(callback, null(), null())
+    # wasm64 checks the type of an indirect call, so the handler keeps its own.
+    return _atexit_register(callback, null(), null(), 1)
 
 
 @c_abi_typed_export("__cxa_finalize", "void", ("ptr",))
@@ -723,11 +730,20 @@ def cxa_finalize_c(library: c_ptr) -> None:
         store_ptr(slot, 0, load_ptr(node, 0))
         callback = load_ptr(node, 8)
         argument = load_ptr(node, 16)
-        dynamic: i64 = load_i64(node, 32)
+        kind: i64 = load_i64(node, 32)
         _atexit_release()
-        if dynamic != 0:
+        if kind & 1:
             free(node)
-        call_void_ptr1(callback, argument)
+        if kind & 2:
+            call_void_ptr0(callback)
+        else:
+            call_void_ptr1(callback, argument)
+
+
+@c_abi_export("pcc_c_run_first_at_exit")
+def run_first_at_exit(function: c_ptr) -> None:
+    """Have ``exit`` call a function before the registered handlers."""
+    store_ptr(global_addr("pcc_c_exit_first"), 0, function)
 
 
 @c_abi_typed_export("exit", "void", ("i32",))
@@ -737,6 +753,9 @@ def exit_c(status: i64) -> None:
     if atomic_cas_i32(global_addr("pcc_c_exit_started"), 0, 0, 1,
                       "acq_rel", "acquire") != 0:
         immediate_exit(status)
+    first = load_ptr(global_addr("pcc_c_exit_first"), 0)
+    if not ptr_is_null(first):
+        call_void_ptr0(first)
     cxa_finalize_c(null())
     # The owned ELF linker supplies these bounds, including for empty arrays.
     # Both direct exit and return from C main reach this same finalizer path.

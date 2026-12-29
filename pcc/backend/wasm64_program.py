@@ -14,20 +14,73 @@ from .wasm64_link import archive_definitions, link_wasm64
 TARGET = "wasm64-unknown-unknown"
 # What pcc/runtime/wasm64/host.mjs supplies.
 HOST_FUNCTIONS = frozenset(("pcc_host_syscall",))
+# ``long double`` is ``double`` here, so each of these also has the name that
+# ends in "l".
+_DOUBLE_FUNCTIONS = (
+    "acos asin atan atan2 cos sin tan acosh asinh atanh cosh sinh tanh exp exp2 expm1 frexp ilogb ldexp log log10 "
+    "log1p log2 logb modf scalbn scalbln cbrt fabs hypot pow sqrt erf erfc ceil floor nearbyint rint lrint llrint "
+    "round lround llround trunc fmod remainder remquo copysign nan nextafter fdim fmax fmin fma"
+)
+# C's functions that return a quotient and a remainder as one structure.
+_DIVISIONS = (("div", "i32"), ("ldiv", "i64"), ("lldiv", "i64"), ("imaxdiv", "i64"))
 
 _SCRIPT_END = """
-const words = globalThis.process ? globalThis.process.argv.slice(1) : ['program'];
-const environment = globalThis.process ? globalThis.process.env : {};
-const status = await run(await unpack('__PCC_MODULE__'), { args: words, env: environment });
-if (globalThis.process) globalThis.process.exitCode = status;
+import process from 'node:process';
+const { readSync } = await import('node:fs');
+const readInput = (size) => {
+  const bytes = new Uint8Array(size);
+  for (;;) {
+    try {
+      return bytes.subarray(0, readSync(0, bytes));
+    } catch (error) {
+      if (error.code === 'EOF') return bytes.subarray(0, 0);
+      if (error.code !== 'EAGAIN') throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+};
+process.exitCode = await run(await unpack('__PCC_MODULE__'), { args: process.argv.slice(1), env: process.env, stdin: readInput });
 """
+
+
+def library_aliases() -> dict[str, str]:
+    """Other names of the C library's functions."""
+    names = {"strtold": "strtod", "nexttoward": "nextafter", "nexttowardl": "nextafter"}
+    for name in _DOUBLE_FUNCTIONS.split(" "):
+        names[name + "l"] = name
+    return names
+
+
+def division_object() -> bytes:
+    from .owned_object_emit import emit_owned_object
+
+    lines = ['target triple = "' + TARGET + '"']
+    for name, kind in _DIVISIONS:
+        pair = "{ " + kind + ", " + kind + " }"
+        lines += [
+            "define " + pair + " @" + name + "(" + kind + " %a, " + kind + " %b) {",
+            "  %q = sdiv " + kind + " %a, %b", "  %r = srem " + kind + " %a, %b",
+            "  %first = insertvalue " + pair + " undef, " + kind + " %q, 0",
+            "  %both = insertvalue " + pair + " %first, " + kind + " %r, 1",
+            "  ret " + pair + " %both", "}",
+        ]
+    return emit_owned_object("\n".join(lines) + "\n", TARGET)
+
+
+def library_definitions(runtime: str) -> dict[str, tuple[str, bytes]]:
+    """What the runtime archive at a path defines, and the divisions."""
+    with open(runtime, "rb") as stream:
+        definitions = archive_definitions(stream.read())
+    divisions = division_object()
+    for name, _kind in _DIVISIONS:
+        definitions[name] = ("wasm64_divisions.o", divisions)
+    return definitions
 
 
 def link_wasm64_program(objects: list[tuple[str, bytes]], runtime: str) -> bytes:
     """One module from a program's objects and the runtime archive's path."""
-    with open(runtime, "rb") as stream:
-        definitions = archive_definitions(stream.read())
-    return link_wasm64(objects, ["_start"], archive=definitions, host_functions=HOST_FUNCTIONS)
+    return link_wasm64(objects, ["_start"], archive=library_definitions(runtime), host_functions=HOST_FUNCTIONS,
+                       aliases=library_aliases())
 
 
 def link_wasm64_entry(program: bytes, symbol: str) -> bytes:

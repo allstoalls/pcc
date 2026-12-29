@@ -22,6 +22,7 @@ from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.codegen.hoist_lowering import hoist_nested_funcdefs
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
+from pcc.frontends.python.codegen.platform_machine_abis import WASM64_LIBRARY_MARKER
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime, fit_runtime_calls
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
 from pcc.frontends.python.codegen.vthread_effect_analysis import classify_vthread_park_boundaries, compute_vthread_may_park_callables
@@ -87,7 +88,7 @@ def _is_freestanding_marker_assign(stmt: Stmt) -> bool:
     if not isinstance(stmt, Assign) or len(stmt.targets) != 1:
         return False
     target = stmt.targets[0]
-    return isinstance(target, Name) and target.ident == _FREESTANDING_MARKER
+    return isinstance(target, Name) and target.ident in (_FREESTANDING_MARKER, WASM64_LIBRARY_MARKER)
 
 
 def _codegen_log(parent, enabled: bool, label: str) -> None:
