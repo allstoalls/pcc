@@ -163,3 +163,20 @@ def test_actual_duplicate_growth_failure_and_reprobe(keys):
     assert t.events[-2:]==[("write",t.slots,expected.slot,candidate),("count",5)]
     assert isinstance(t.probe(candidate),Hit) and t.probe(candidate).index==expected.slot
     assert all(isinstance(t.probe(k),Hit) for k in keys)
+
+
+def test_registry_insertion_independent_certificate(tmp_path):
+    cert=tmp_path / "insert-registry.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_insert_registry.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_registry_insertion_cannot_assert_duplicate_live_identity():
+    body=(PROOF / "managed_pointer_insert_registry.py").read_text()
+    old="final_word(read,InsertAt(slot),key,i)==final_word(read,InsertAt(slot),key,j),False]"
+    assert body.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<duplicate post-insert key>","pcc.proof.managed_pointer_insert_registry",
+                                body.replace(old,old.replace("False]","True]")))

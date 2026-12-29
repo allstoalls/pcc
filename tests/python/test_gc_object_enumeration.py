@@ -283,6 +283,8 @@ extern int64_t pcc_gc_managed_pointer_index_insert(void *);
 extern int64_t pcc_gc_managed_pointer_rehash(int64_t);
 extern int64_t pcc_gc_managed_pointer_find_slot(void *, int64_t, void *);
 
+static PyObject *old_residents[65536];
+
 int main(void) {
     py_gc_init();
     py_gc_disable();
@@ -305,7 +307,14 @@ int main(void) {
        pcc_gc_managed_pointer_index_insert((void *)(uintptr_t)3)!=-1 ||
        pcc_py_gc_managed_pointer_slots!=table || pcc_py_gc_managed_pointer_count!=before+2 ||
        pcc_gc_managed_pointer_find_slot(table,cap,roots[0])!=slot) return 14;
-    if(cap<8 || cap>65536 || pcc_gc_managed_pointer_rehash(cap*2)!=0 ||
+    if(cap<8 || cap>65536) return 22;
+    int64_t residents=0;
+    for(int64_t i=0;i<cap;++i) {
+        if(!table[i]) continue;
+        if(pcc_gc_managed_pointer_find_slot(table,cap,table[i])!=i) return 23;
+        old_residents[residents++]=table[i];
+    }
+    if(residents!=before+2 || pcc_gc_managed_pointer_rehash(cap*2)!=0 ||
        pcc_py_gc_managed_pointer_cap!=cap*2 || pcc_py_gc_managed_pointer_slots==table ||
        pcc_py_gc_managed_pointer_count!=before+2 ||
        !pcc_gc_managed_pointer_index_contains(roots[0]) ||
@@ -323,6 +332,20 @@ int main(void) {
            pcc_py_gc_managed_pointer_slots[found]!=roots[i]) return 19;
     }
     if(pcc_gc_managed_pointer_index_insert(roots[2])!=0 || pcc_py_gc_managed_pointer_count!=before+3) return 20;
+    table=pcc_py_gc_managed_pointer_slots;
+    int64_t new_cap=pcc_py_gc_managed_pointer_cap;
+    int64_t new_residents=0;
+    for(int64_t i=0;i<new_cap;++i) {
+        if(!table[i]) continue;
+        if(pcc_gc_managed_pointer_find_slot(table,new_cap,table[i])!=i) return 24;
+        ++new_residents;
+    }
+    if(new_residents!=residents+1 || new_residents!=pcc_py_gc_managed_pointer_count) return 25;
+    for(int64_t i=0;i<residents;++i) {
+        if(old_residents[i]==roots[2]) return 26;
+        int64_t found=pcc_gc_managed_pointer_find_slot(table,new_cap,old_residents[i]);
+        if(found<0 || found>=new_cap || table[found]!=old_residents[i]) return 27;
+    }
     pcc_py_gc_minor_graph_unlock();
     if(pcc_resume_world()!=0) return 21;
     for(int i=0;i<3;++i) pcc_gc_store_root(&roots[i],NULL);
