@@ -37,6 +37,7 @@ _reference_count = extern("py_sys_getrefcount", (c_obj,), c_int64)
 _memory_size = extern("py_obj_sizeof", (c_obj,), c_int64)
 _digits_limit = extern("py_int_max_str_digits", (), c_int64)
 _digits_set_limit = extern("py_int_set_max_str_digits", (c_int64,), None)
+_environment_value = extern("py_os_getenv", (c_obj, c_obj), c_obj)
 
 _NO_DEFAULT = object()
 
@@ -127,8 +128,27 @@ del _class, _name
 # A package-selection override does not change the executing language target.
 version_info = _VersionInfo((PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, "final", 0))
 version: str = PYTHON_RUNTIME_VERSION
-# A program has no interpreter options; these are the defaults.
-flags = _Flags((0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
+
+
+def _disable_bytecode(setting):
+    # CPython disables writes for a nonempty flag except a decimal zero.
+    # The number can have leading C whitespace and a sign.
+    if not setting:
+        return False
+    number = setting.lstrip(" \t\n\r\v\f")
+    if number.startswith(("+", "-")):
+        number = number[1:]
+    return not number or bool(number.strip("0"))
+
+
+# Source imports need these settings before os itself can import modules.
+if _native_sys.implementation.name == "pcc":
+    pycache_prefix = _environment_value("PYTHONPYCACHEPREFIX", None) or None
+    dont_write_bytecode = _disable_bytecode(_environment_value("PYTHONDONTWRITEBYTECODE", None))
+else:
+    pycache_prefix = _native_sys.pycache_prefix
+    dont_write_bytecode = _native_sys.dont_write_bytecode
+flags = _Flags((0, 0, 0, 0, int(dont_write_bytecode), 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((
     1.7976931348623157e+308, 1024, 308, 2.2250738585072014e-308, -1021, -307, 15, 53, 2.220446049250313e-16, 2, 1,
 ))
@@ -148,8 +168,6 @@ copyright = (
 )
 warnoptions = []
 _xoptions = {}
-dont_write_bytecode = False
-pycache_prefix = None
 # The names of CPython's standard library, whether or not a provider exists.
 stdlib_module_names = frozenset("""
     __future__ _abc _aix_support _android_support _apple_support _ast _ast_unparse _asyncio _bisect

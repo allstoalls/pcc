@@ -111,6 +111,43 @@ def test_sys_members(tmp_path, program):
     run(tmp_path, program)
 
 
+def test_bytecode_environment_reaches_source_imports(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "source_import.py"
+    source.write_text('''
+import importlib
+import sys
+
+def main():
+    sys.path.insert(0, sys.argv[1])
+    loaded = importlib.import_module(sys.argv[2])
+    print(loaded.answer(), sys.flags.dont_write_bytecode, sys.dont_write_bytecode, sys.pycache_prefix)
+    print(loaded.__spec__.cached.replace(sys.implementation.cache_tag, "TAG"))
+
+main()
+''', encoding="utf-8")
+    executable = tmp_path / "source_import"
+    python_program_compiler(str(source), str(executable), backend="self", runtime_archive=str(pcc_runtime_archive))
+    # Each source becomes available only after the program has been compiled.
+    for i, setting in enumerate((None, "", "0", "1", "false", " +000", "0 ")):
+        case = tmp_path / str(i)
+        case.mkdir()
+        (case / "payload.py").write_text("def answer(): return 42\n", encoding="utf-8")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        if setting is not None:
+            env["PYTHONDONTWRITEBYTECODE"] = setting
+            env["PYTHONPYCACHEPREFIX"] = str(case / "private cache") if setting else ""
+        options = dict(env=env, cwd=case, timeout=60, text=True, capture_output=True)
+        args = [str(case), "payload"]
+        expected = subprocess.run([sys.executable, "-S", str(source), *args], **options)
+        actual = subprocess.run([str(executable), *args], **options)
+        assert (expected.returncode, expected.stderr) == (0, "")
+        assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected.stdout, ""), setting
+        cached = list(case.rglob("payload.pcc-*.pyc"))
+        assert bool(cached) == bool(list(case.rglob("payload.cpython-*.pyc"))), setting
+        if env.get("PYTHONPYCACHEPREFIX"):
+            assert not (case / "__pycache__").exists()
+
+
 def test_replaced_excepthook(tmp_path):
     run(tmp_path, EXCEPTHOOK, 1)
 
