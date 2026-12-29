@@ -9,6 +9,7 @@ The retained musl sources are differential oracles, not this implementation.
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_ptr
 from pcc.unsafe import (
+    function_addr,
     load_i32,
     load_i64,
     load_i8,
@@ -473,6 +474,16 @@ def pcc_strrchr(ptr, value: i64) -> c_ptr:
         if byte == 0:
             return last
         i = i + 1
+
+
+@c_abi_export("pcc_memmove_address")
+def pcc_memmove_address() -> c_ptr:
+    return function_addr("memmove")
+
+
+@c_abi_export("pcc_memset_address")
+def pcc_memset_address() -> c_ptr:
+    return function_addr("memset")
 
 
 @c_abi_export("strcmp")
