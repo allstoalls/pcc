@@ -155,6 +155,12 @@ py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
+py_set_call_method_slots = extern(
+    "py_set_call_method_slots", (c_ptr, c_int64, c_ptr, c_ptr, c_ptr), c_int64,
+)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
 py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
@@ -3760,11 +3766,72 @@ def _container_set_repr(receiver, storage):
     return result
 
 
+# A resolved list/set descriptor owns the receiver, its plain storage
+# and the original immutable positional tuple. Only this second dispatch
+# on the storage is redundant. Arity errors and keywords stay with the
+# ordinary method, as do lookups on the subclass itself.
+_MEMBER_LIST_APPEND = 1
+_MEMBER_LIST_EXTEND = 2
+_MEMBER_SET_ADD = 3
+_SET_ALGEBRA_UPDATE = 3
+define_global_i32("pcc_member_update_inputs", -3)
+define_global_i32("pcc_member_update_result", 1)
+
+
+def _container_update(storage, args):
+    """The same variadic kernel as a bound set.update, with its original args."""
+    inputs = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(inputs, 0, storage)
+    store_ptr(inputs, C_POINTER_SIZE, args)
+    store_ptr(inputs, 2 * C_POINTER_SIZE, null())
+    pcc_gc_frame_enter(global_addr("pcc_member_update_inputs"), inputs)
+    result = stack_alloc(C_POINTER_SIZE)
+    store_ptr(result, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_member_update_result"), result)
+    status: int = py_set_call_method_slots(
+        inputs, _SET_ALGEBRA_UPDATE, ptr_add(inputs, C_POINTER_SIZE), ptr_add(inputs, 2 * C_POINTER_SIZE), result,
+    )
+    pcc_gc_frame_leave(result)
+    pcc_gc_frame_leave(inputs)
+    if status != 0:
+        return null()
+    return pcc_gc_take_slot(result)
+
+
+def _container_mutation(storage, slots, operation: int):
+    first = _object_call_arg(slots, 0)
+    if operation == _MEMBER_LIST_APPEND:
+        py_list_append(storage, first)
+    elif operation == _MEMBER_LIST_EXTEND:
+        py_list_extend(storage, first)
+    else:
+        py_set_add(storage, first)
+    py_decref(first)
+    if py_err_occurred() != 0:
+        return null()
+    result = global_load_ptr("py_None")
+    py_incref(result)
+    return result
+
+
 def _container_delegate(storage, name, slots):
     """``storage.name(*args, **kwargs)`` through the container's own method."""
     if _strs_eq(name, cstr("sort")) != 0:
         return _list_sort_call_abi(storage, load_ptr(slots, C_POINTER_SIZE),
                                    load_ptr(slots, 2 * C_POINTER_SIZE))
+    if _member_call_keywords(slots) == 0:
+        tag: int = _member_tag(storage)
+        count: int = _member_call_given(slots)
+        if tag == PY_TYPE_LIST and count == 1:
+            if _strs_eq(name, cstr("append")) != 0:
+                return _container_mutation(storage, slots, _MEMBER_LIST_APPEND)
+            if _strs_eq(name, cstr("extend")) != 0:
+                return _container_mutation(storage, slots, _MEMBER_LIST_EXTEND)
+        elif tag == PY_TYPE_SET and py_set_is_frozen(storage) == 0:
+            if count == 1 and _strs_eq(name, cstr("add")) != 0:
+                return _container_mutation(storage, slots, _MEMBER_SET_ADD)
+            if _strs_eq(name, cstr("update")) != 0 and ptr_is_null(load_ptr(slots, C_POINTER_SIZE)) == 0:
+                return _container_update(storage, load_ptr(slots, C_POINTER_SIZE))
     method = py_obj_getattr(storage, name)
     if ptr_is_null(method) != 0:
         return null()
@@ -3823,20 +3890,7 @@ def _container_init(storage, tag: int, owner, slots):
     if py_err_occurred() != 0:
         return null()
     if given == 1:
-        source = _object_call_arg(slots, 0)
-        method = py_obj_getattr(storage, cstr("extend") if tag == PY_TYPE_LIST else cstr("update"))
-        done = null()
-        if ptr_is_null(method) == 0:
-            call_args = py_tuple_new(1)
-            if ptr_is_null(call_args) == 0:
-                py_tuple_set_item(call_args, 0, source)
-                done = py_obj_call(method, call_args, null())
-                py_decref(call_args)
-            py_decref(method)
-        py_decref(source)
-        if ptr_is_null(done) != 0:
-            return null()
-        py_decref(done)
+        return _container_delegate(storage, cstr("extend") if tag == PY_TYPE_LIST else cstr("update"), slots)
     result = global_load_ptr("py_None")
     py_incref(result)
     return result
@@ -3920,14 +3974,7 @@ def _container_member_apply(slots, receiver, storage, tag: int, owner, name):
             # both answer the receiver itself.
             done = null()
             if _strs_eq(name, cstr("__iadd__")) != 0:
-                method = py_obj_getattr(storage, cstr("extend"))
-                if ptr_is_null(method) == 0:
-                    call_args = py_tuple_new(1)
-                    if ptr_is_null(call_args) == 0:
-                        py_tuple_set_item(call_args, 0, first)
-                        done = py_obj_call(method, call_args, null())
-                        py_decref(call_args)
-                    py_decref(method)
+                done = _container_delegate(storage, cstr("extend"), slots)
             else:
                 done = py_obj_inplace_op(storage, first, 2)
             if ptr_is_null(done) == 0:

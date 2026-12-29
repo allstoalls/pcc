@@ -177,6 +177,25 @@ print("aliases", (left + left) is left, (left + right) is left)
 left.append(2)
 show("raised once", lambda: left + right)
 print(calls)
+
+
+def incomplete():
+    yield 7
+    raise ValueError("after one")
+
+
+items = L([9])
+keys = S([9])
+show("partial list init", lambda: list.__init__(items, incomplete()))
+show("partial set init", lambda: set.__init__(keys, incomplete()))
+print("kept", list(items), sorted(keys))
+print("update", keys.update([8], (9, 8)), sorted(keys))
+print("extend", items.extend(items), list(items))
+items.append(items)
+print("append self", items[-1] is items)
+items.clear()
+show("unhashable", lambda: keys.add(items))
+print("after hash error", sorted(keys))
 '''
 
 
