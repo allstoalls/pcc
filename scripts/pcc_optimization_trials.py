@@ -32,11 +32,12 @@ SCHEMA = "pcc.optimization_trials.v1"
 ARMS = ("base", "trial", "control")
 # Primary metric first. Secondary metrics can veto a choice. Only QPS
 # increases are favourable. A reference never replaces the duplicate base.
-COMPILATIONS = ("emit", "application", "frontend", "codegen")
+COMPILATIONS = ("emit", "application", "frontend", "codegen", "pool")
 COMPILE_METRICS = ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes")
 METRICS = {
     "emit": COMPILE_METRICS,
     "codegen": COMPILE_METRICS,
+    "pool": (*COMPILE_METRICS, "tree_rss_bytes"),
     "application": (*COMPILE_METRICS, "tree_rss_bytes"),
     "frontend": (*COMPILE_METRICS, "tree_rss_bytes"),
     "handler": ("qps", "cpu_us", "peak_rss_bytes", "latency_p99_ms"),
@@ -91,11 +92,27 @@ def _score(rows, metric):
 
 def _check_work(plan, arm, row):
     case = plan["case"]
-    if case in ("application", "frontend"):
+    if case in ("application", "frontend", "pool"):
         peak = row.get("tree_rss_bytes")
         limit = plan.get("rss_limit")
         require(type(peak) is int and type(limit) is int and 0 < peak <= limit,
                 "invalid compiler process-tree peak or limit")
+    if case == "pool":
+        direct = arm == "trial"
+        objects = plan["objects"]
+        n = len(objects)
+        require(n and row["direct"] is direct and row["fallback_records"] == 0
+                and row["pidx"] == ({} if direct else plan["pidx"])
+                and objects.keys() == plan["pidx"].keys()
+                and all(re.fullmatch(r"[0-9a-f]{64}", digest)
+                        for mapping in (objects, plan["pidx"]) for digest in mapping.values()),
+                "worker pool outputs or route differ")
+        window = row["window"]
+        launches = n if direct else 2 * n
+        require(window["attempts"] == {"retire": launches}
+                and window["capacity"]["width"] == plan["workers"]
+                and window["capacity"]["launches"] == launches,
+                "worker pool admission differs")
     if case == "frontend":
         work = row["objects"]
         require(type(work.get("modules")) is int and work["modules"] > 0

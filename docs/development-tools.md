@@ -549,6 +549,23 @@ Use `--replay PREVIOUS/study/report.json` with a new output path to
 repeat the measurement on the sealed inputs. Check a separate set of
 modules and the ordinary cold build before applying the change.
 
+To isolate the cost of launching a second worker per module, use the
+same outer guard and original manifests with two byte-identical compilers.
+
+```sh
+uv run --frozen python -m scripts.research.compare_codegen_pools \
+    --compiler "$BASE/pcc1" --control "$BASE/pcc2" --stage-receipt "$RECEIPT" \
+    --output "$OUT" --width 6 "$@"
+```
+
+This screen runs the CPython admission controller with native workers.
+Both split arms reproduce PIDX and PCO. The trial uses pcc1 to emit the
+same PCO directly. It reserves the combined frontend and emission floors
+using the retained PIDX size. The measured command includes scheduling
+and waited workers. Check elapsed time, peak memory, checked artifacts
+and launches in `study/report.json`. This experiment excludes the actual
+native coordinator and linking. Confirm any choice on an ordinary build.
+
 For a Stage2 experiment, freeze the input set before measuring the
 candidate. Use a verified cold pair with both sets of handoffs. Set
 `OBJECTS` to its retained `pcc2.pcc-pco.PID` directory. The default six
