@@ -10,6 +10,8 @@ import json
 import math
 import random
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -368,6 +370,15 @@ def test_programs_that_link_the_runtime(name, text, given, status, output, tmp_p
     assert cli_main(["--target", TARGET, str(source), "-o", str(script)]) == 0
     done = run_script(script, input=given)
     assert (done.returncode, done.stdout) == (status, output), done.stderr[-2000:]
+
+
+@pytest.mark.integration
+def test_compression_without_a_system_library(tmp_path):
+    source, script = Path(__file__).parent / "fixtures/native/zlib_streams.py", tmp_path / "program.mjs"
+    reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, check=True)
+    assert cli_main(["--target", TARGET, str(source), "-o", str(script)]) == 0
+    done = run_script(script)
+    assert (done.returncode, done.stdout) == (0, reference.stdout), done.stderr[-2000:]
 
 
 def test_only_the_wasm64_library_binds_public_c_names():

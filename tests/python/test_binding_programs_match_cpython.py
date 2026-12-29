@@ -117,6 +117,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
     pytest.param("cpu_clocks_and_resource", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
     pytest.param("os_programs", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
     pytest.param("path_join_ownership", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+    "zlib_streams",
 ])
 def test_program_matches_cpython(name, tmp_path, threaded_pcc_runtime_archive):
     source = PROGRAMS / (name + ".py")

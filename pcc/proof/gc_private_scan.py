@@ -89,3 +89,15 @@ def publication_families_request_stop(flag:Bool)->And[
         And[Eq[stopped_request(9,flag,False,True,True),True],
             Eq[stopped_request(10,flag,False,True,True),True]]]:
     return Both(Refl(),Both(Refl(),Refl()))
+
+
+def property_doc_requires_stop(flag:Bool)->Eq[stopped_request(101,flag,False,True,True),True]:
+    # The constructor can write the inherited doc after tracking; the public
+    # setter uses the field stripe. Neither is a lease held by a bare scan.
+    return Refl()
+
+
+def property_doc_stopped_cursor(flag:Bool,index:Nat,ordinal:Nat)->And[
+        Eq[next_index(index,request_projection(101,flag,False,True,True)),index],
+        Eq[next_ordinal(ordinal,request_projection(101,flag,False,True,True)),ordinal]]:
+    return Both(Refl(),Refl())

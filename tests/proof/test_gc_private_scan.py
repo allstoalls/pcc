@@ -34,7 +34,7 @@ def test_actual_route_matches_projection():
         tree = ast.parse((runtime / file).read_text())
         selected = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
         exec(compile(ast.Module(body=[selected], type_ignores=[]), file, "exec"), namespaces)
-    for tag in (*range(1, 36), 100, 104, 200, 65536):
+    for tag in (*range(1, 36), 100, 101, 104, 200, 65536):
         for flag in (False, True):
             obj = (tag, 4194304 if flag else 0)
             assert bool(namespaces["_frame_list_raw"](obj)) == private_list(tag, flag)
@@ -62,7 +62,11 @@ def test_actual_route_matches_projection():
     ("freestanding_gc_backend0_incremental.py",
      'or tag == abi_constant("object.type.class")', ''),
     ("freestanding_gc_backend0_incremental.py",
-     'or tag == abi_constant("object.type.tuple")):', '):'),
+     'or tag == abi_constant("object.type.tuple")', ''),
+    ("freestanding_gc_backend0_incremental.py",
+     'or tag == abi_constant("object.type.property")):', '):'),
+    ("py_class.py", 'pcc_gc_store_ptr(descriptor, doc_slot, found)', 'store_ptr(doc_slot, 0, found)'),
+    ("py_class.py", 'pcc_gc_store_field_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_DOC_OFFSET), value)', 'pass'),
     ("py_tuple.py", "        store_ptr(slot, 0, item)", "        pass"),
     ("py_obj_ops_dispatch.py", "pcc_gc_store_ptr(func, ptr_add(func, 88), members)",
      "store_ptr(func, 88, members)"),
