@@ -707,3 +707,230 @@ def initial_far_side_logical_hit(bits: Nat,home: Nat,origin: Nat,zero: Nat,index
     before=beyond_empty_actual_hit_before_scan(bits,home,origin,index,origin,zero,read,h,o,i,o,z,
         origin_before_zero,beyond,live,empty,hit)
     return clear_after_hit(bits,home,origin,index,read,h,o,i,live,before,hit)
+
+
+def reverse_distinct(a: Nat,b: Nat,away: Eq[a==b,False]) -> Eq[b==a,False]:
+    match known(b==a):
+        case Inr(reverse_away):
+            return reverse_away
+        case Inl(same):
+            return absurd(true_is_false(a==b,
+                nat_eq_of_eq(a,b,sym(nat_eq_true(b,a,same))),away))
+
+
+def all_physical_hits_after_selected_move(bits: Nat,hole: Nat,scan: Nat,read: Fn[Nat,Nat],home: Fn[Nat,Nat],
+        b: Eq[hole<power_two(bits),True],s: Eq[scan<power_two(bits),True],
+        apart: Eq[hole==scan,False],scan_apart: Eq[scan==hole,False],
+        moved_live: Eq[read(scan)==0,False],
+        move: Eq[move_selected(power_two(bits),home(read(scan)),hole,scan,read(scan)),True],
+        homes: Pi[Nat,lambda key:Eq[home(key)<power_two(bits),True]],
+        hits: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],
+            Fn[Eq[q==hole,False],Fn[Eq[read(q)==0,False],
+            Eq[managed_probe(roster_from(bits,home(read(q)),0,power_two(bits)),read,read(q)),Hit(q)]]]]],
+        index: Nat,i: Eq[index<power_two(bits),True],apart_scan: Eq[index==scan,False],
+        post_live: Eq[word(read,hole,read(scan),index)==0,False]) -> Eq[
+        managed_probe(roster_from(bits,home(word(read,hole,read(scan),index)),0,power_two(bits)),
+            lambda q:word(read,hole,read(scan),q),word(read,hole,read(scan),index)),Hit(index)]:
+    # Pointwise preservation for every physical resident of the new table,
+    # excluding exactly the new logical hole. The old physical invariant
+    # supplies both the selected and every unprocessed key's successful hit.
+    cap=power_two(bits)
+    filled: Fn[Nat,Nat]=lambda q:word(read,hole,read(scan),q)
+    selected=hits(scan)(s)(scan_apart)(moved_live)
+    match known(index==hole):
+        case Inl(at_hole):
+            equal=nat_eq_true(index,hole,at_hole)
+            match selected_move_keeps_both_hits(bits,home(read(scan)),hole,scan,read,homes(read(scan)),
+                b,s,apart,moved_live,move,selected):
+                case Both(_,physical):
+                    same=word_here(read,hole,read(scan))
+                    exact=trans(cong(lambda key:managed_probe(roster_from(bits,home(key),0,cap),filled,key),same),physical)
+                    return rewrite(equal,exact)
+        case Inr(away):
+            same=word_other(read,hole,read(scan),index,away)
+            live: Eq[read(index)==0,False]=rewrite(sym(same),post_live)
+            reverse_apart=reverse_distinct(index,scan,apart_scan)
+            preserved=future_actual_hit_after_move(bits,hole,scan,index,read,home,homes(read(index)),
+                i,live,moved_live,away,reverse_apart,hits(index)(i)(away)(live),selected)
+            return trans(cong(lambda key:managed_probe(roster_from(bits,home(key),0,cap),filled,key),same),preserved)
+
+
+def equal_origin_distances_same_slot(bits: Nat,origin: Nat,index: Nat,scan: Nat,
+        o: Eq[origin<power_two(bits),True],i: Eq[index<power_two(bits),True],
+        s: Eq[scan<power_two(bits),True],
+        same: Eq[distance(power_two(bits),origin,index),distance(power_two(bits),origin,scan)]) -> Eq[index,scan]:
+    match physical_exhaustive(bits,origin,index,o,i):
+        case Both(_,at_i):
+            match physical_exhaustive(bits,origin,scan,o,s):
+                case Both(_,at_s):
+                    return trans(sym(at_i),trans(cong(lambda d:physical_index(bits,origin,d),same),at_s))
+
+
+def protected_at_next_excluding_scan(bits: Nat,origin: Nat,index: Nat,scan: Nat,zero: Nat,
+        o: Eq[origin<power_two(bits),True],i: Eq[index<power_two(bits),True],
+        s: Eq[scan<power_two(bits),True],apart: Eq[index==scan,False],
+        protected: Or[Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan)+1,True],
+            Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]]) -> Or[
+        Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan),True],
+        Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]]:
+    cap=power_two(bits)
+    di=distance(cap,origin,index)
+    ds=distance(cap,origin,scan)
+    match protected:
+        case Inr(beyond):
+            return Inr(beyond)
+        case Inl(next_before):
+            match known(di<ds):
+                case Inl(settled):
+                    return Inl(settled)
+                case Inr(not_before):
+                    same: Eq[di,ds]=linear(next_before,not_before)
+                    equal=equal_origin_distances_same_slot(bits,origin,index,scan,o,i,s,same)
+                    return absurd(true_is_false(index==scan,nat_eq_of_eq(index,scan,equal),apart))
+
+
+def all_protected_logical_hits_after_selected_move(bits: Nat,origin: Nat,hole: Nat,scan: Nat,zero: Nat,
+        read: Fn[Nat,Nat],home: Fn[Nat,Nat],
+        o: Eq[origin<power_two(bits),True],b: Eq[hole<power_two(bits),True],
+        s: Eq[scan<power_two(bits),True],z: Eq[zero<power_two(bits),True],
+        apart: Eq[hole==scan,False],scan_apart: Eq[scan==hole,False],
+        scan_before_zero: Eq[distance(power_two(bits),origin,scan)<distance(power_two(bits),origin,zero),True],
+        empty: Eq[read(zero),0],moved_live: Eq[read(scan)==0,False],
+        move: Eq[move_selected(power_two(bits),home(read(scan)),hole,scan,read(scan)),True],
+        homes: Pi[Nat,lambda key:Eq[home(key)<power_two(bits),True]],
+        hits: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],
+            Fn[Eq[q==hole,False],Fn[Eq[read(q)==0,False],
+            Eq[managed_probe(roster_from(bits,home(read(q)),0,power_two(bits)),read,read(q)),Hit(q)]]]]],
+        index: Nat,i: Eq[index<power_two(bits),True],apart_scan: Eq[index==scan,False],
+        post_live: Eq[word(read,hole,read(scan),index)==0,False],
+        protected: Or[Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan)+1,True],
+            Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]]) -> Eq[
+        managed_probe(roster_from(bits,home(word(read,hole,read(scan),index)),0,power_two(bits)),
+            lambda q:moved_word(read,hole,scan,q),word(read,hole,read(scan),index)),Hit(index)]:
+    cap=power_two(bits)
+    filled: Fn[Nat,Nat]=lambda q:word(read,hole,read(scan),q)
+    logical: Fn[Nat,Nat]=lambda q:moved_word(read,hole,scan,q)
+    selected=hits(scan)(s)(scan_apart)(moved_live)
+    match known(index==hole):
+        case Inl(at_hole):
+            equal=nat_eq_true(index,hole,at_hole)
+            reached=actual_move_keeps_key_reachable(bits,home(read(scan)),hole,scan,read,homes(read(scan)),
+                b,s,apart,moved_live,move,selected)
+            same=word_here(read,hole,read(scan))
+            exact=trans(cong(lambda key:managed_probe(roster_from(bits,home(key),0,cap),logical,key),same),reached)
+            return rewrite(equal,exact)
+        case Inr(away):
+            prior=protected_at_next_excluding_scan(bits,origin,index,scan,zero,o,i,s,apart_scan,protected)
+            same=word_other(read,hole,read(scan),index,away)
+            live: Eq[read(index)==0,False]=rewrite(sym(same),post_live)
+            reached=protected_actual_move(bits,origin,hole,scan,zero,index,read,home,homes(read(index)),
+                o,i,s,z,scan_before_zero,prior,live,moved_live,empty,away,hits(index)(i)(away)(live),selected)
+            return trans(cong(lambda key:managed_probe(roster_from(bits,home(key),0,cap),logical,key),same),reached)
+
+
+def all_protected_logical_hits_after_stay(bits: Nat,origin: Nat,hole: Nat,scan: Nat,zero: Nat,
+        read: Fn[Nat,Nat],home: Fn[Nat,Nat],o: Eq[origin<power_two(bits),True],
+        b: Eq[hole<power_two(bits),True],s: Eq[scan<power_two(bits),True],
+        scan_live: Eq[read(scan)==0,False],scan_apart: Eq[scan==hole,False],
+        stay: Eq[move_selected(power_two(bits),home(read(scan)),hole,scan,read(scan)),False],
+        homes: Pi[Nat,lambda key:Eq[home(key)<power_two(bits),True]],
+        hits: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],
+            Fn[Eq[q==hole,False],Fn[Eq[read(q)==0,False],
+            Eq[managed_probe(roster_from(bits,home(read(q)),0,power_two(bits)),read,read(q)),Hit(q)]]]]],
+        logical_hits: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],
+            Fn[Eq[q==hole,False],Fn[Eq[read(q)==0,False],
+            Fn[Or[Eq[distance(power_two(bits),origin,q)<distance(power_two(bits),origin,scan),True],
+                Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,q),True]],
+            Eq[managed_probe(roster_from(bits,home(read(q)),0,power_two(bits)),
+                lambda u:logical_word(read,hole,u),read(q)),Hit(q)]]]]]],
+        index: Nat,i: Eq[index<power_two(bits),True],apart_hole: Eq[index==hole,False],
+        live: Eq[read(index)==0,False],
+        protected: Or[Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan)+1,True],
+            Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]]) -> Eq[
+        managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:logical_word(read,hole,q),read(index)),Hit(index)]:
+    match known(index==scan):
+        case Inl(at_scan):
+            equal=nat_eq_true(index,scan,at_scan)
+            reached=actual_stay_keeps_key_reachable(bits,home(read(scan)),hole,scan,read,homes(read(scan)),
+                b,s,scan_live,stay,hits(scan)(s)(scan_apart)(scan_live))
+            return rewrite(equal,reached)
+        case Inr(apart_scan):
+            prior=protected_at_next_excluding_scan(bits,origin,index,scan,zero,o,i,s,apart_scan,protected)
+            return logical_hits(index)(i)(apart_hole)(live)(prior)
+
+
+def all_initial_protected_logical_hits(bits: Nat,origin: Nat,zero: Nat,
+        read: Fn[Nat,Nat],home: Fn[Nat,Nat],o: Eq[origin<power_two(bits),True],
+        z: Eq[zero<power_two(bits),True],future_empty: Eq[0<distance(power_two(bits),origin,zero),True],
+        empty: Eq[read(zero),0],homes: Pi[Nat,lambda key:Eq[home(key)<power_two(bits),True]],
+        hits: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],
+            Fn[Eq[q==origin,False],Fn[Eq[read(q)==0,False],
+            Eq[managed_probe(roster_from(bits,home(read(q)),0,power_two(bits)),read,read(q)),Hit(q)]]]]],
+        index: Nat,i: Eq[index<power_two(bits),True],apart: Eq[index==origin,False],
+        live: Eq[read(index)==0,False],
+        protected: Or[Eq[distance(power_two(bits),origin,index)<1,True],
+            Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]]) -> Eq[
+        managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:logical_word(read,origin,q),read(index)),Hit(index)]:
+    cap=power_two(bits)
+    match protected:
+        case Inl(settled):
+            at_origin: Eq[distance(cap,origin,index),distance(cap,origin,origin)]=linear(
+                settled,distance_to_self(cap,origin))
+            equal=equal_origin_distances_same_slot(bits,origin,index,origin,o,i,o,at_origin)
+            return absurd(true_is_false(index==origin,nat_eq_of_eq(index,origin,equal),apart))
+        case Inr(beyond):
+            return initial_far_side_logical_hit(bits,home(read(index)),origin,zero,index,read,homes(read(index)),
+                o,z,i,future_empty,beyond,live,empty,hits(index)(i)(apart)(live))
+
+
+def live_slot_protected_at_empty(bits: Nat,origin: Nat,zero: Nat,index: Nat,read: Fn[Nat,Nat],
+        o: Eq[origin<power_two(bits),True],z: Eq[zero<power_two(bits),True],
+        i: Eq[index<power_two(bits),True],empty: Eq[read(zero),0],
+        live: Eq[read(index)==0,False]) -> Or[
+        Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,zero),True],
+        Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]]:
+    cap=power_two(bits)
+    di=distance(cap,origin,index)
+    dz=distance(cap,origin,zero)
+    match known(di<dz):
+        case Inl(before):
+            return Inl(before)
+        case Inr(not_before):
+            match known(dz<di):
+                case Inl(beyond):
+                    return Inr(beyond)
+                case Inr(not_beyond):
+                    same: Eq[di,dz]=linear(not_before,not_beyond)
+                    at_zero=equal_origin_distances_same_slot(bits,origin,index,zero,o,i,z,same)
+                    equal=trans(cong(read,at_zero),empty)
+                    return absurd(true_is_false(read(index)==0,nat_eq_of_eq(read(index),0,equal),live))
+
+
+def terminal_clear_preserves_all_hits(bits: Nat,origin: Nat,hole: Nat,zero: Nat,
+        read: Fn[Nat,Nat],home: Fn[Nat,Nat],o: Eq[origin<power_two(bits),True],
+        z: Eq[zero<power_two(bits),True],empty: Eq[read(zero),0],
+        logical_hits: Pi[Nat,lambda q:Fn[Eq[q<power_two(bits),True],
+            Fn[Eq[q==hole,False],Fn[Eq[read(q)==0,False],
+            Fn[Or[Eq[distance(power_two(bits),origin,q)<distance(power_two(bits),origin,zero),True],
+                Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,q),True]],
+            Eq[managed_probe(roster_from(bits,home(read(q)),0,power_two(bits)),
+                lambda u:logical_word(read,hole,u),read(q)),Hit(q)]]]]]],
+        index: Nat,i: Eq[index<power_two(bits),True],
+        live: Eq[logical_word(read,hole,index)==0,False]) -> Eq[
+        managed_probe(roster_from(bits,home(logical_word(read,hole,index)),0,power_two(bits)),
+            lambda q:logical_word(read,hole,q),logical_word(read,hole,index)),Hit(index)]:
+    cap=power_two(bits)
+    logical: Fn[Nat,Nat]=lambda q:logical_word(read,hole,q)
+    match known(index==hole):
+        case Inl(at_hole):
+            equal=nat_eq_true(index,hole,at_hole)
+            impossible=trans(cong(logical,equal),word_here(read,hole,0))
+            return absurd(true_is_false(logical(index)==0,nat_eq_of_eq(logical(index),0,impossible),live))
+        case Inr(apart):
+            same=word_other(read,hole,0,index,apart)
+            old_live: Eq[read(index)==0,False]=rewrite(sym(same),live)
+            protected=live_slot_protected_at_empty(bits,origin,zero,index,read,o,z,i,empty,old_live)
+            reached=logical_hits(index)(i)(apart)(old_live)(protected)
+            return trans(cong(lambda key:managed_probe(roster_from(bits,home(key),0,cap),logical,key),same),reached)

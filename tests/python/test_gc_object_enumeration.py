@@ -481,6 +481,10 @@ int main(void) {
             if(pcc_gc_managed_pointer_find_slot(expected,cap,other)!=j ||
                ((j-base)&mask)>=((anchor-base)&mask) ||
                ((j-base)&mask)>=((q-base)&mask)) return 35;
+            PyObject *saved=expected[current];
+            expected[current]=NULL;
+            if(pcc_gc_managed_pointer_find_slot(expected,cap,other)!=j) return 40;
+            expected[current]=saved;
             if(offset<d) settled_hits++;
             else beyond_hits++;
         }

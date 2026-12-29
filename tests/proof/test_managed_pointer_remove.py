@@ -9,6 +9,7 @@ import pytest
 
 from pcc.proof import extract_managed_pointer_remove as extract
 from pcc.proof import managed_pointer_remove_source as model
+from pcc.proof.managed_pointer_remove_reachability import first_zero_offset
 from pcc.proof.session import CheckError, Session
 from tests.proof.test_managed_pointer_insert import Table
 from tests.python.runtime_body_model import load_functions
@@ -128,6 +129,7 @@ class RemoveTable(Table):
         trace=[]
         mask=self.cap-1
         zero_distance=next(d for d in range(1,self.cap) if not before[(hit.index+d)&mask])
+        assert first_zero_offset(bits,hit.index,1,self.cap-1,before.__getitem__)==zero_distance
         zero=(hit.index+zero_distance)&mask
         for j,target in enumerate(physical):
             if not target or ((j-hit.index)&mask)<=zero_distance:
@@ -155,6 +157,7 @@ class RemoveTable(Table):
                 home_target=hashptr(target)&mask
                 target_roster=[(home_target+d)&mask for d in range(self.cap)]
                 assert managed_probe(target_roster,physical.__getitem__,target)==Hit(j)
+                assert managed_probe(target_roster,lambda i:model.logical_word(physical.__getitem__,hole,i),target)==Hit(j)
                 assert ((j-home_target)&mask)<((zero-home_target)&mask)
                 assert ((j-home_target)&mask)<((q-home_target)&mask)
                 if offset<distance:
@@ -183,6 +186,10 @@ class RemoveTable(Table):
                 assert managed_probe(roster,logical,key)==Hit(q)
                 self.stays+=1
         physical[hole]=0
+        for j,target in enumerate(physical):
+            if target:
+                home_target=hashptr(target)&mask
+                assert managed_probe([(home_target+d)&mask for d in range(self.cap)],physical.__getitem__,target)==Hit(j)
         assert trace==self.trace
         assert physical==self.tables[self.slots]
         assert model.valid_moves(hit.index,self.trace,self.cap)
@@ -363,3 +370,23 @@ def test_false_physical_hit_rejected(theorem,old,new):
         Session()._check_source("<false physical hit>",
                                 "pcc.proof.managed_pointer_remove_path",
                                 head+"def "+theorem+"("+tail.replace(old,new,1))
+
+
+
+def test_removal_reachability_kernel_and_independent_certificate(tmp_path):
+    cert=tmp_path/"reachability.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_remove_reachability.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_false_final_lookup_rejected():
+    source=(PROOF/"managed_pointer_remove_reachability.py").read_text()
+    head,tail=source.split("def complete_scan_all_hits(",1)
+    old="scanned_word(bits,origin,t,n,read,home,hole_at,index)),Hit(index)]:"
+    assert tail.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false final backshift lookup>",
+            "pcc.proof.managed_pointer_remove_reachability",
+            head+"def complete_scan_all_hits("+tail.replace(old,old.replace("Hit(index)","Hit(hole_at)")))
