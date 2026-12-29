@@ -62,7 +62,19 @@ class NumericBuiltinLoweringMixin:
             return value
         arg = expr.args[0]
         owned = self._owned_release_needed(value, arg)
-        result = self.builder.call(
+        # A tagged integer is no bool and has no subclass: it is the answer,
+        # and nothing counts it.
+        bits = self.builder.ptrtoint(value, _I64, name=self._fresh("int.exact.bits"))
+        low = self.builder.and_(bits, ir.Constant(_I64, 1), name=self._fresh("int.exact.low"))
+        tagged = self.builder.icmp_signed(
+            "!=", low, ir.Constant(_I64, 0), name=self._fresh("int.exact.tagged"),
+        )
+        given = self.builder.block
+        convert = self.current_function.append_basic_block(self._fresh("int.exact.convert"))
+        done = self.current_function.append_basic_block(self._fresh("int.exact.done"))
+        self.builder.cbranch(tagged, done, convert)
+        self.builder.position_at_end(convert)
+        converted = self.builder.call(
             self.runtime["py_obj_as_int_object"],
             [value, ir.Constant(_I32, 10)],
             name=self._fresh("int.obj.exact"),
@@ -70,9 +82,15 @@ class NumericBuiltinLoweringMixin:
         self._emit_post_call_err_check(
             getattr(expr, "span", None), release_on_error=(value,) if owned else (),
         )
-        self._note_owned_object_value(result)
         if owned:
             self._gc_release_if_owned(value, arg)
+        converted_end = self.builder.block
+        self.builder.branch(done)
+        self.builder.position_at_end(done)
+        result = self.builder.phi(value.type, name=self._fresh("int.exact"))
+        result.add_incoming(value, given)
+        result.add_incoming(converted, converted_end)
+        self._note_owned_object_value(result)
         return result
 
     def emit_int_builtin_as_object(self, expr) -> Optional[ir.Value]:

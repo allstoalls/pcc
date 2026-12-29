@@ -365,6 +365,15 @@ class OwnershipLoweringMixin:
         helper = "pcc_gc_release"
         if self._known_object_refcounts and (known_object or self._value_is_owned_object(obj)):
             helper = "pcc_gc_release_known"
+        unboxed = self.builder._block.function.last_int_unbox
+        if (unboxed is not None and unboxed[0] is obj and unboxed[2] is self.builder._block
+                and len(unboxed[2]._instrs) == 1 and self.builder._pos == self.builder._END):
+            # Right after the unboxing of ``obj``, with nothing but its result
+            # in the block: only the way of an object has something to release.
+            self.builder.position_before(unboxed[1]._instrs[-1])
+            self.builder.call(self.runtime[helper], [obj])
+            self.builder.position_at_end(unboxed[2])
+            return
         self.builder.call(self.runtime[helper], [obj])
 
     def _note_owned_object_value(self, value: ir.Value) -> None:

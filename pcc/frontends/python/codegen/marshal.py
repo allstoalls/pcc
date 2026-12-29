@@ -596,6 +596,7 @@ def marshal_from_object(
         unboxed = builder.phi(_I64, name="m.int_unbox")
         unboxed.add_incoming(fast, fast_bb)
         unboxed.add_incoming(slow, slow_bb)
+        fn.last_int_unbox = (pyobj, slow_bb, join_bb)
         return unboxed
     if isinstance(target_ty, FloatType) or target_name == "float":
         if isinstance(pyobj.type, ir.DoubleType):

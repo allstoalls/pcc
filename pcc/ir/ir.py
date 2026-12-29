@@ -1454,6 +1454,9 @@ class Function(Value):
         self._has_raw_text_records = False
         self._direct_indexed_function_cache = None
         self._direct_first_libpython_callee = ""
+        # The object the frontend unboxed last to an i64, the block that asks
+        # the runtime for what no tagged integer is, and the block after it.
+        self.last_int_unbox: Optional[tuple[Value, Block, Block]] = None
         self.direct_answer: int = DIRECT_ANSWER_CALL
         self.site_twin: Optional[Function] = None
         self.null_twin: Optional[Function] = None
