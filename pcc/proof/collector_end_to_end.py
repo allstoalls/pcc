@@ -5,7 +5,8 @@ an independent premise. The actual recheck output flows to the translated
 rearm loop and then to late weak clearing and disposal. Rearming preserves
 the mark bit for every node. The late weak pass must supply a successful
 state transition and mark preservation; its directory and list effects
-are not proved here. The hold bit must coincide with membership, and
+are not proved here. A missing observed hold bit is conservative; the actual owned hold
+must still exist once per member, and
 the heap/layout, references/counts/roots and disposal plan must be
 witnessed in the same post-callback snapshot.
 """
@@ -13,8 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.collection import Edge, Member, inside
-from pcc.proof.candidate_revalidation import retain
+from pcc.proof.collection import Edge, Member, inside, or_right
+from pcc.proof.candidate_revalidation import positive, residual, retain
 from pcc.proof.collector_batch import Entries, Recheck, at, flags_after, held_flag, length, turned
 from pcc.proof.collector_clear import Lists, Tagged, cut, frees
 from pcc.proof.collector_dispose import Deal, Ready, Readies, Retired, after, before, disposes, disposes_batch, doomed, fuel_of, nothing, run_of
@@ -37,8 +38,8 @@ from pcc.proof.heap_safety import Sound
 from pcc.proof.late_weakref import Late, WeakCells, late_frame, late_program
 from pcc.proof.late_weakref_source import late_scan
 from pcc.proof.memory import At, Bits, Cell, Done, Flags, Memory, Out, State, bind
-from pcc.proof.prelude import Cons, Eq, Inl, Inr, Just, List, Maybe, Nil, Nothing, Refl, Tt, Unit, cong, subst, sym, trans
-from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, nonneg, rewrite
+from pcc.proof.prelude import Cons, Eq, Inl, Inr, Just, List, Maybe, Nil, Nothing, Refl, Tt, Unit, cong, monus, subst, sym, trans
+from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, impossible, nonneg, rewrite, suc
 
 
 class Prepared[d: Deal](Data):
@@ -71,18 +72,66 @@ class Prepare[d: Deal](Prepared[d]):
     once: Once(d.items)
 
 
+def positive_more(n: Nat,internal: Nat,p: Eq[positive(monus(n,internal)),True]) -> Eq[
+        positive(monus(suc(n),internal)),True]:
+    match internal:
+        case 0:
+            return Refl()
+        case _:
+            match n:
+                case 0:
+                    return impossible(p)
+                case _:
+                    return positive_more(n-1,internal-1,p)
+
+
+def undiscounted(total: Nat,internal: Nat,p: Eq[positive(residual(total,internal,True)),True]) -> Eq[
+        positive(residual(total,internal,False)),True]:
+    match total:
+        case 0:
+            return p
+        case _:
+            return positive_more(total-1,internal,p)
+
+
+def conservative_seed(total: Nat,internal: Nat,observed: Bool,root: Bool,final: Bool,
+        seed: Eq[retain(True,total,internal,True,root,final),True]) -> Eq[
+        retain(True,total,internal,observed,root,final),True]:
+    match observed,root:
+        case True,_:
+            return seed
+        case False,True:
+            return Refl()
+        case False,False:
+            match look(positive(residual(total,internal,True))):
+                case Inl(yes):
+                    return rewrite(undiscounted(total,internal,yes),Refl())
+                case Inr(no):
+                    same: Eq[retain(True,total,internal,True,False,final),total==0 and not final] = rewrite(no,Refl())
+                    return or_right(positive(residual(total,internal,False)),total==0 and not final,trans(sym(same),seed))
+
+
+def observed_seed(d: Deal,held: Fn[Nat,Bool],v: Nat,here: Eq[listed(v,d.items),True],
+        seed: Eq[retain(listed(v,d.items),d.counts(v),
+            inside(lambda u:listed(u,d.items),graph(d.refs,d.items,d.others),v),
+            listed(v,d.items),d.rooted(v),d.finalized(v)),True]) -> Eq[
+        retain(listed(v,d.items),d.counts(v),inside(lambda u:listed(u,d.items),graph(d.refs,d.items,d.others),v),
+            held(v),d.rooted(v),d.finalized(v)),True]:
+    internal=inside(lambda u:listed(u,d.items),graph(d.refs,d.items,d.others),v)
+    full=subst(lambda b:Eq[retain(b,d.counts(v),internal,b,d.rooted(v),d.finalized(v)),True],here,seed)
+    return subst(lambda b:Eq[retain(b,d.counts(v),internal,held(v),d.rooted(v),d.finalized(v)),True],sym(here),
+        conservative_seed(d.counts(v),internal,held(v),d.rooted(v),d.finalized(v),full))
+
+
 def rebase_hold(d: Deal, held: Fn[Nat,Bool], good: Marked[
         lambda v:listed(v,d.items),graph(d.refs,d.items,d.others),d.counts,held,
-        d.rooted,d.finalized,lambda v:seen(d.g(v))],
-        holds: Pi[Nat,lambda v:Eq[held(v),listed(v,d.items)]]) -> Marked[
+        d.rooted,d.finalized,lambda v:seen(d.g(v))]) -> Marked[
         lambda v:listed(v,d.items),graph(d.refs,d.items,d.others),d.counts,lambda v:listed(v,d.items),
         d.rooted,d.finalized,lambda v:seen(d.g(v))]:
+    """A lost hold bit may retain extra objects; it cannot create a dead seed."""
     match good:
         case Marks(seeds, spreads):
-            return Marks(lambda v:lambda here:lambda seed:seeds(v)(here)(
-                subst(lambda b:Eq[retain(listed(v,d.items),d.counts(v),
-                    inside(lambda u:listed(u,d.items),graph(d.refs,d.items,d.others),v),
-                    b,d.rooted(v),d.finalized(v)),True],sym(holds(v)),seed)),
+            return Marks(lambda v:lambda here:lambda seed:seeds(v)(here)(observed_seed(d,held,v,here,seed)),
                 spreads)
 
 
@@ -255,7 +304,7 @@ def rechecked_disposal(d: Deal, fuel: Nat, initial: Memory, held: Fn[Nat,Bool], 
         late: Late[d.j.s.k,rearm.after,late_program(rearm.after,rows,hit,aux)],
         same_memory: Eq[late.after,d.m],
         tracked: Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[d.j.s.k.tracked(v),True]]],
-        holds: Pi[Nat,lambda v:Eq[held(v),listed(v,d.items)]],prep: Prepared[d]) -> Retired[
+        prep: Prepared[d]) -> Retired[
         d.j,d.g,d.items,after(d),bind(actual_recheck(d,fuel,initial),lambda m:lambda _:bind(rearm_then_late(d,m,lambda next:late_program(next,rows,hit,aux)),
             lambda next:lambda _:subsequent(d,next)))]:
     late_frame_: Pi[Nat,lambda v:Fn[Eq[d.j.s.k.tracked(v),True],
@@ -265,7 +314,7 @@ def rechecked_disposal(d: Deal, fuel: Nat, initial: Memory, held: Fn[Nat,Bool], 
     marks=transport_marks(d,held,verdict.g,verdict.done,lambda v:lambda here:sym(trans(
         marks_from_late_frame(d,over(lambda f:rearmed(f),verdict.g,d.items),rearm.after,rearm.kept,
             prep,late_frame_,tracked,v,here),rearm_roster(verdict.g,d.items,v))))
-    result=disposes_batch(d,complete_ready(d,prep,rebase_hold(d,held,marks,holds)))
+    result=disposes_batch(d,complete_ready(d,prep,rebase_hold(d,held,marks)))
     through_rearm: Eq[rearm_then_late(d,verdict.after,lambda next:late_program(next,rows,hit,aux)),Done(d.m,Tt())]=trans(
         cong(lambda o:bind(o,lambda m:lambda _:late_program(m,rows,hit,aux)),rearm.ended),
         trans(late.ended,cong(lambda m:Done(m,Tt()),same_memory)))
@@ -292,13 +341,12 @@ def after_callbacks(d: Deal,fuel: Nat,initial: Memory,held: Fn[Nat,Bool],base: F
         auxiliary_ends: Eq[aux(late_scan(rearm_result(d,verdict.g,verdict.after,prep,cells,kept),rows,hit)),Done(d.m,Tt())],
         auxiliary_frame: Pi[Nat,lambda b:Pi[Nat,lambda o:Fn[Eq[d.j.s.k.is_node(b),True],
             Eq[d.m.heap(b)(o),late_scan(rearm_result(d,verdict.g,verdict.after,prep,cells,kept),rows,hit).heap(b)(o)]]]],
-        tracked: Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[d.j.s.k.tracked(v),True]]],
-        holds: Pi[Nat,lambda v:Eq[held(v),listed(v,d.items)]]) -> Retired[
+        tracked: Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[d.j.s.k.tracked(v),True]]]) -> Retired[
         d.j,d.g,d.items,after(d),bind(actual_recheck(d,fuel,initial),lambda m:lambda _:bind(
             rearm_then_late(d,m,lambda next:late_program(next,rows,hit,aux)),lambda next:lambda _:subsequent(d,next))) ]:
     rearm=actual_rearm(d,verdict.g,verdict.after,prep.apart,prep.desk,cells,kept)
     late=late_frame(d.j.s.k,rearm.after,rows,hit,weak,aux,d.m,auxiliary_ends,auxiliary_frame)
-    return rechecked_disposal(d,fuel,initial,held,base,verdict,rearm,rows,hit,aux,late,Refl(),tracked,holds,prep)
+    return rechecked_disposal(d,fuel,initial,held,base,verdict,rearm,rows,hit,aux,late,Refl(),tracked,prep)
 
 class RecheckInput[d: Deal,initial: Memory,flags: Fn[Nat,Flags],own: Fn[Nat,Flags],roots: Roots,
         left: Fn[Nat,Int],every: List[Nat]](Data):
@@ -365,12 +413,9 @@ def collect_rechecked(d: Deal,initial: Memory,flags: Fn[Nat,Flags],own: Fn[Nat,F
         auxiliary_frame: Pi[Nat,lambda b:Pi[Nat,lambda o:Fn[Eq[d.j.s.k.is_node(b),True],
             Eq[d.m.heap(b)(o),late_scan(
                 after_source_rearm(d,initial,flags,own,roots,left,every,snapshot,prep,cells,kept),rows,hit).heap(b)(o)]]]],
-        before_hold: Fn[Nat,Flags],
-        no_holds: Pi[Nat,lambda v:Eq[held_flag(before_hold(v)),False]],
-        stable_hold: Pi[Nat,lambda v:Eq[held_flag(flags(v)),held_flag(over(lambda f:held(f),before_hold,d.items)(v))]]) -> Retired[
+        ) -> Retired[
         d.j,d.g,d.items,after(d),bind(actual_recheck(d,fuel_of(d),initial),lambda m:lambda _:bind(
             rearm_then_late(d,m,lambda next:late_program(next,rows,hit,aux)),lambda next:lambda _:subsequent(d,next))) ]:
     return after_callbacks(d,fuel_of(d),initial,lambda v:held_flag(flags(v)),lambda v:turned(Recheck(),flags(v)),
         source_recheck(d,initial,flags,own,roots,left,every,snapshot),prep,cells,kept,rows,hit,weak,
-        aux,auxiliary_ends,auxiliary_frame,snapshot.tracked,
-        lambda v:trans(stable_hold(v),held_is_batch(before_hold,d.items,v,no_holds(v))))
+        aux,auxiliary_ends,auxiliary_frame,snapshot.tracked)

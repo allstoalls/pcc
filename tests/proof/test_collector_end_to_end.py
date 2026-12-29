@@ -68,3 +68,29 @@ def test_collection_composition_independent_certificate(tmp_path):
         result = subprocess.run([sys.executable, *args], cwd=PROOF.parents[1],
                                 capture_output=True, text=True, timeout=600)
         assert result.returncode == 0, (result.stdout, result.stderr)
+
+
+def test_discounting_a_missing_hold_is_conservative():
+    from pcc.proof.candidate_revalidation import retain
+
+    for total in range(64):
+        for internal in range(64):
+            for root in (False, True):
+                for final in (False, True):
+                    if retain(True, total, internal, True, root, final):
+                        assert retain(True, total, internal, False, root, final)
+
+
+def test_reverse_discount_is_not_certified():
+    # The extra hold bit is not sound if the reference was not actually
+    # acquired: for a single external reference it erases the only seed.
+    source = """
+from pcc.proof.prelude import Eq, Refl
+from pcc.proof.candidate_revalidation import retain
+
+def false_reverse() -> Eq[retain(True,1,0,True,False,True),True]:
+    return Refl()
+"""
+    with pytest.raises(CheckError) as error:
+        Session().check_source("false_reverse_hold", source)
+    assert error.value.path == "<source>"
