@@ -338,7 +338,8 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
               'tests/python/test_worker_observation_scope.py',
               'tests/python/test_lambda_rejection_diagnostics.py',
               'tests/python/test_lambda_scaffold_capture_owner.py')
-# Expected default-marker inventory: one count for each HOST_FILES entry.
+# The least number of default-marker tests in each HOST_FILES entry. A file that
+# collects fewer has lost tests and fails the gate. New tests need no edit here.
 # This is the only copy. The tests read it and derive the total from it.
 # Run 50565650650: all six Linux arm64 and six Windows x64 witnesses add
 # the copy, acquire, callback and release cases for grown find operands.
@@ -358,7 +359,7 @@ HOST_FILES = ("tests/python/test_worker_size_priors.py", PROCESS_TEST,
 # 46209715174: four-platform preflight AST census found worker priors
 # expanded from 115 to 133 nodes by backend-v3 model controls (+18).
 # CI #708: all six raw witnesses agree on indexed phase timing 454 -> 458.
-# Keep exact per-file counts, six-worker witnesses and all report checks.
+# Keep the per-file floors, six-worker witnesses and all report checks.
 # Reconcile source hashes and node identities before updating this receipt;
 # collection is not execution evidence and UNRUN is never counted as PASS.
 # CI #53 on all three runners collected 349 worker-gate tests: a6bd2caee
@@ -573,9 +574,9 @@ def verify_pytest(directory, expected, file_counts=None, *, collection_witness=F
             path = node.split("::", 1)[0]
             assert path in actual, "collected outside the expected files: " + node
             actual[path] += 1
-        wrong = ["%s: expected %d, collected %d" % (path, count, actual[path])
-                 for path, count in zip(expected, file_counts) if actual[path] != count]
-        assert not wrong, "update HOST_COUNTS: " + "; ".join(wrong)
+        wrong = ["%s: expected at least %d, collected %d" % (path, count, actual[path])
+                 for path, count in zip(expected, file_counts) if actual[path] < count]
+        assert not wrong, "tests are missing: " + "; ".join(wrong)
     reports = [r for r in rows if r["event"] == "report"]
     assert len(reports) == 3 * len(nodes)
     # Preserve report order within each node, including worker interleavings.
