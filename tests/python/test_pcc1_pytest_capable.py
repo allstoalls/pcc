@@ -104,6 +104,22 @@ def _compile_and_run(tmp_path: Path, src_text: str) -> tuple[int, str, str]:
 
 
 def _links_libpython(path: Path) -> bool:
+    if sys.platform.startswith("linux"):
+        from scripts.verify_nolibpython import (
+            PythonLinkageError, check_native_linkage, elf_executable_is_static,
+        )
+        static = elf_executable_is_static(path)
+        try:
+            libraries = check_native_linkage(path)
+        except PythonLinkageError:
+            return True
+        if static:
+            # PCC emits a static ELF with no interpreter, not an ldd error
+            # that happens to contain no Python name.
+            assert not libraries, "static ELF unexpectedly has dynamic library imports"
+            return False
+        # For dynamic binaries, retain ldd's transitive dependency check
+        # after the direct structural check (including unresolved C-API).
     cmd = ["otool", "-L", str(path)] if sys.platform == "darwin" else [
         "ldd",
         str(path),
@@ -348,13 +364,12 @@ def test_pcc1_runs_pytest_fixture(tmp_path):
 # assertions off, swallows exit codes, or breaks the closed-world contract.
 
 def test_pcc1_strict_mode_rejects_unsupported_idiom(tmp_path):
-    """The closed-world native pipeline must REJECT compilation
-    when source needs a CPython fallback. Silent fallback = Issue 1
-    regression. This pins the gate."""
+    """Eval may be implemented natively or explicitly rejected.
+    Silent CPython fallback is always a regression."""
     src = tmp_path / "needs_cpython.py"
     exe = tmp_path / "x.out"
     src.write_text(textwrap.dedent("""
-        # ``eval`` is explicitly out of scope per docs/python-limitations.md.
+        # Historically unsupported; any accepted implementation must be native.
         def main() -> None:
             x = eval("1 + 1")
             print(x)
@@ -372,6 +387,8 @@ def test_pcc1_strict_mode_rejects_unsupported_idiom(tmp_path):
         assert not _links_libpython(exe), (
             "silent libpython fallback in the native pipeline"
         )
+        run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+        assert (run.returncode, run.stdout.strip(), run.stderr) == (0, "2", "")
     # If compile failed, the diagnostic must mention libpython/fallback.
     else:
         combined = (proc.stderr + proc.stdout).lower()

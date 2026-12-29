@@ -104,3 +104,52 @@ def test_sectionless_dynamic_elf_is_not_static_evidence(tmp_path):
     binary.write_bytes(image)
     with pytest.raises(ValueError, match="dynamic segment"):
         check_native_linkage(binary)
+
+
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+def test_static_pcc_executable_has_no_loader_or_ldd_requirement(tmp_path, monkeypatch):
+    from pcc.backend import elf_x86_64 as elf
+    from scripts.verify_nolibpython import elf_executable_is_static
+    from tests.test_elf_host_export_link import _entry
+    from tests.python.test_pcc1_pytest_capable import _links_libpython
+
+    obj = _entry()
+    image = elf.link_static_executable([obj])
+    binary = tmp_path / "pcc-static"
+    binary.write_bytes(image)
+    binary.chmod(0o755)
+    assert subprocess.run([str(binary)], check=False).returncode == 0
+    assert elf_executable_is_static(binary)
+    assert check_native_linkage(binary) == []
+    with monkeypatch.context() as patch:
+        def unexpected(*args, **kwargs):
+            pytest.fail("static ELF must not be classified using ldd's exit status")
+        patch.setattr(subprocess, "run", unexpected)
+        assert not _links_libpython(binary)
+
+    for malformed in (image[:63], elf.emit_relocatable(obj),
+                      image[:24] + b"\0" * 8 + image[32:]):
+        binary.write_bytes(malformed)
+        with pytest.raises(ValueError):
+            _links_libpython(binary)
+
+
+@pytest.mark.pcc_gate(platforms=("linux",))
+def test_dynamic_elf_still_checks_transitive_libraries(monkeypatch):
+    from scripts.verify_nolibpython import elf_executable_is_static, check_native_linkage
+    from tests.python.test_pcc1_pytest_capable import _links_libpython
+
+    # A real dynamically linked system executable with no direct CPython
+    # imports; the injected loader response represents a transitive library.
+    image = Path("/bin/true").resolve(strict=True)
+    assert not elf_executable_is_static(image)
+    assert not any("python" in name.lower() for name in check_native_linkage(image))
+    calls = []
+
+    def loader(command, **options):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, "libpython3.15.so => libpython3.15.so\n", "")
+
+    monkeypatch.setattr(subprocess, "run", loader)
+    assert _links_libpython(image)
+    assert calls == [["ldd", str(image)]]

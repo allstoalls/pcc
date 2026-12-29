@@ -219,6 +219,47 @@ def undefined_symbols(data: bytes) -> list[str]:
     return _macho_dylibs_and_undefined(data)[1]
 
 
+def elf_executable_is_static(path: Path) -> bool:
+    """Classify a loadable ELF executable, never a loader error string.
+
+    Static means no interpreter or dynamic segment. Validate the program
+    table and a file-backed executable entry before admitting that route.
+    Symbol/import validation still belongs to check_native_linkage.
+    """
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] not in (1, 2) or data[5] not in (1, 2):
+            raise ValueError("invalid ELF executable header")
+        wide = data[4] == 2
+        endian = "<" if data[5] == 1 else ">"
+        header = struct.Struct(endian + ("16sHHIQQQIHHHHHH" if wide else "16sHHIIIIIHHHHHH"))
+        phdr = struct.Struct(endian + ("IIQQQQQQ" if wide else "IIIIIIII"))
+        ident, kind, machine, version, entry, phoff, _, _, ehsize, phentsize, phnum, _, _, _ = header.unpack_from(data)
+        if (ident[6] != 1 or version != 1 or kind not in (2, 3) or not machine or not entry
+                or ehsize != header.size or phentsize != phdr.size or not phnum or phoff < ehsize
+                or phoff + phnum * phentsize > len(data)):
+            raise ValueError("invalid ELF executable program table")
+        executable_entry = False
+        dynamic = False
+        for index in range(phnum):
+            row = phdr.unpack_from(data, phoff + index * phentsize)
+            if wide:
+                ptype, flags, offset, virtual, _, filesz, memsz, align = row
+            else:
+                ptype, offset, virtual, _, filesz, memsz, flags, align = row
+            if offset > len(data) or filesz > len(data) - offset:
+                raise ValueError("ELF segment outside file")
+            if ptype in (2, 3):  # PT_DYNAMIC, PT_INTERP
+                dynamic = True
+            if ptype == 1:  # PT_LOAD
+                if filesz > memsz or (align > 1 and (align & (align - 1) or offset % align != virtual % align)):
+                    raise ValueError("invalid ELF load segment")
+                if flags & 1 and virtual <= entry < virtual + filesz:
+                    executable_entry = True
+        if not executable_entry:
+            raise ValueError("ELF entry is not in a file-backed executable segment")
+        return not dynamic
+
+
 class PythonLinkageError(ValueError):
     def __init__(self, message: str, exit_code: int) -> None:
         super().__init__(message)
