@@ -912,17 +912,18 @@
         "compound.class-definitions",
         "library.typing-protocols"
       ],
-      "scope": "A base naming a compiler-owned value without a native class or dedicated lowering, such as threading.get_ident, retains an explicit diagnostic. The typing.IO family is also unsupported as a base. This also applies to typing.NamedTuple alongside another base. Compiled providers supply classes such as threading.Event, threading.Thread, threading.local and enum.Flag. An imported alias keeps the provider's original class and inherited initializer. Subclassing threading.Lock raises a catchable TypeError at class creation. The seven typing.Supports protocols supply real bases with abstract methods. Separate lowering handles typing.TypedDict, typing.Generic, typing.Protocol, abc.ABC and abc.ABCMeta.",
+      "scope": "A base naming a compiler-owned value without a native class or dedicated lowering, such as threading.get_ident or typing.Literal, retains an explicit diagnostic. This also applies to typing.NamedTuple alongside another base. Compiled providers supply classes such as threading.Event, threading.Thread, threading.local and enum.Flag. An imported alias keeps the provider's original class and inherited initializer. Subclassing threading.Lock raises a catchable TypeError at class creation. The seven typing.Supports protocols supply real bases with abstract methods. The ordinary generic classes typing.IO, BinaryIO and TextIO preserve their bases and abstract members without prohibiting instantiation. Separate lowering handles typing.TypedDict, typing.Generic, typing.Protocol, abc.ABC and abc.ABCMeta.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_owned_module_class_bases.py::test_owned_module_name_without_a_native_class_is_rejected",
         "tests/python/test_owned_module_class_bases.py::test_class_lowering_owned_names_and_user_classes_still_lower",
         "tests/python/test_owned_module_class_bases.py::test_threading_bases_keep_provider_initialization_and_rejection",
+        "tests/python/test_owned_module_class_bases.py::test_typing_io_classes_keep_generic_bases_and_abstract_members",
         "tests/python/test_py_codegen_class_model.py::test_inherited_method_uses_imported_export_even_when_provider_defines_the_alias",
         "tests/python/test_typing_alias_class_bases.py::test_class_base_needs_the_same_provider_as_a_runtime_read",
         "tests/python/test_typing_alias_class_bases.py::test_both_lifts_bind_the_alias_in_the_base",
         "tests/python/test_typing_protocol_checks.py::test_protocol_checks_match_cpython",
-        "tests/python/test_cpython_import_super_init.py::test_imported_supports_base_uses_native_super",
+        "tests/python/test_cpython_import_super_init.py::test_imported_typing_base_uses_native_super",
         "tests/python/test_owned_module_class_bases.py::test_compile_time_only_provider_class_base_is_rejected",
         "tests/python/test_owned_module_class_bases.py::test_abcmeta_subclass_keeps_its_base_and_abstract_class_semantics"
       ],

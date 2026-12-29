@@ -64,11 +64,17 @@ except TypeError:
 """
 
 
+PROTOCOL_MODULE_CLASSES = {
+    "IO", "BinaryIO", "TextIO", "SupportsInt", "SupportsFloat", "SupportsAbs", "SupportsRound",
+    "SupportsBytes", "SupportsIndex", "SupportsComplex",
+}
+
+
 @pytest.mark.parametrize("name", sorted(
-    n for n, owner in VALUE_MODULES.items() if owner == "_typing_aliases" or n.startswith("Supports")
+    {n for n, owner in VALUE_MODULES.items() if owner == "_typing_aliases"} | PROTOCOL_MODULE_CLASSES
 ))
 def test_class_base_needs_the_same_provider_as_a_runtime_read(name):
-    provider = "_typing_protocols" if name.startswith("Supports") else "_typing_aliases"
+    provider = "_typing_protocols" if name in PROTOCOL_MODULE_CLASSES else "_typing_aliases"
     for header, spelling in [("import typing as T", "T." + name), (f"from typing import {name} as A", "A")]:
         source = header + "\nclass C(" + spelling + "): pass\n"
         assert provider in _iter_source_import_specs(source, top_level_only=False)
@@ -82,6 +88,8 @@ def test_class_base_needs_the_same_provider_as_a_runtime_read(name):
     ("from typing import AbstractSet as Set", "Set", "AbstractSet"),
     ("from typing import SupportsInt as Base", "Base", "SupportsInt"),
     ("import typing as T", "T.SupportsAbs[int]", "SupportsAbs"),
+    ("from typing import IO", "IO[str]", "IO"),
+    ("import typing as T", "T.TextIO", "TextIO"),
 ])
 def test_both_lifts_bind_the_alias_in_the_base(tmp_path, header, base, name):
     source = f"{header}\nclass Child({base}): pass\n"
@@ -91,7 +99,7 @@ def test_both_lifts_bind_the_alias_in_the_base(tmp_path, header, base, name):
         _, exports, _ = build_closed_world_context([str(path)], ["child"], lift_indices=indices)
         info = exports["child"]["Child"]
         assert len(info["base_names"]) == 1
-        owner = "_typing_protocols" if name.startswith("Supports") else "_typing_aliases"
+        owner = "_typing_protocols" if name in PROTOCOL_MODULE_CLASSES else "_typing_aliases"
         assert info["base_origins"] == ((info["base_names"][0], owner + "." + name),)
 
 

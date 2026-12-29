@@ -51,8 +51,10 @@ _ABC_ALIASES = (
     "Sized", "ValuesView",
 )
 
-_SUPPORTS_PROTOCOLS = (
+_PROTOCOL_MODULE_CLASSES = (
+    "BinaryIO", "IO",
     "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat", "SupportsIndex", "SupportsInt", "SupportsRound",
+    "TextIO",
 )
 
 
@@ -77,8 +79,8 @@ def _value_modules() -> dict:
         )),
         ("_typing_patterns", ("Match", "Pattern")),
         ("_typing_tuples", ("NamedTuple",)),
-        ("_typing_protocols", ("BinaryIO", "IO") + _SUPPORTS_PROTOCOLS + (
-            "TextIO", "get_protocol_members", "is_protocol", "runtime_checkable",
+        ("_typing_protocols", _PROTOCOL_MODULE_CLASSES + (
+            "get_protocol_members", "is_protocol", "runtime_checkable",
         )),
     ):
         for name in names:
@@ -92,9 +94,9 @@ VALUE_MODULES = _value_modules()
 COMPILE_TIME_DECORATORS = ("final", "overload")
 FINAL_MARK = "__final__"
 _OVERLOAD_READERS = ("clear_overloads", "get_overloads")
-# Resolve aliases through __mro_entries__ and inherit the actual protocol
-# classes, including their abstract methods. Import discovery uses this too.
-RUNTIME_BASES = _ABC_ALIASES + _SUPPORTS_PROTOCOLS + (
+# Resolve aliases through __mro_entries__ and inherit the actual IO and
+# protocol classes with their abstract methods. Import discovery uses this too.
+RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + (
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
 )
 

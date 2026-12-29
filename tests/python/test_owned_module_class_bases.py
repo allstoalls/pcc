@@ -28,9 +28,9 @@ def _generate(source):
 
 @pytest.mark.parametrize("header,base,qualified", [
     ("import threading\n", "threading.get_ident", "threading.get_ident"),
-    ("from typing import IO\n", "IO", "typing.IO"),
-    ("import typing\n", "typing.IO", "typing.IO"),
-    ("from typing import BinaryIO as Base\n", "Base", "typing.BinaryIO"),
+    ("from typing import Literal\n", "Literal", "typing.Literal"),
+    ("import typing\n", "typing.Literal", "typing.Literal"),
+    ("from typing import Final as Base\n", "Base", "typing.Final"),
 ])
 def test_owned_module_name_without_a_native_class_is_rejected(header, base, qualified):
     source = header + "\n\nclass Derived(" + base + "):\n    a: int = 1\n"
@@ -60,6 +60,9 @@ def test_owned_module_name_without_a_native_class_is_rejected(header, base, qual
     "from typing import SupportsInt\nclass Derived(SupportsInt):\n    a: int = 1\n",
     "import typing\nclass Derived(typing.SupportsInt):\n    a: int = 1\n",
     "from typing import SupportsFloat as Base\nclass Derived(Base):\n    a: int = 1\n",
+    "from typing import IO\nclass Derived(IO):\n    a: int = 1\n",
+    "import typing\nclass Derived(typing.IO):\n    a: int = 1\n",
+    "from typing import BinaryIO as Base\nclass Derived(Base):\n    a: int = 1\n",
     # A TypedDict class binds a typing form (typeddict_classes.py).
     "from typing import TypedDict\n\n\nclass D(TypedDict):\n    a: int\n\n\nclass E(D, total=False):\n    b: str\n",
     "import typing\n\n\nclass D(typing.TypedDict):\n    a: int\n",
@@ -120,12 +123,23 @@ def test_qualified_owned_markers_run_natively(tmp_path, pcc_runtime_archive):
     assert (result.returncode, result.stdout, result.stderr) == (0, MARKER_OUTPUT, "")
 
 
-@pytest.mark.integration
-def test_threading_bases_keep_provider_initialization_and_rejection(tmp_path, pcc_runtime_archive):
+def _check_provider_program(tmp_path, pcc_runtime_archive, stem, program):
     from scripts.verify_nolibpython import check_native_linkage
 
-    source = tmp_path / "event_bases.py"
-    source.write_text('''import threading
+    source = tmp_path / (stem + ".py")
+    source.write_text(program)
+    binary = tmp_path / stem
+    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, timeout=20, check=True)
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    check_native_linkage(binary)
+    result = subprocess.run([str(binary)], env=dict(os.environ, PATH=""), capture_output=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, expected.stderr)
+
+
+@pytest.mark.integration
+def test_threading_bases_keep_provider_initialization_and_rejection(tmp_path, pcc_runtime_archive):
+    _check_provider_program(tmp_path, pcc_runtime_archive, "event_bases", '''import threading
 from threading import Event as Ready
 
 class Signal(Ready):
@@ -148,20 +162,50 @@ try:
 except TypeError as error:
     print(type(error).__name__, error)
 ''')
-    binary = tmp_path / "event_bases"
-    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, timeout=20, check=True)
-    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
-                   runtime_archive=str(pcc_runtime_archive))
-    check_native_linkage(binary)
-    result = subprocess.run([str(binary)], env=dict(os.environ, PATH=""), capture_output=True, timeout=20)
-    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, expected.stderr)
+
+
+@pytest.mark.integration
+def test_typing_io_classes_keep_generic_bases_and_abstract_members(tmp_path, pcc_runtime_archive):
+    # https://docs.python.org/3.15/library/typing.html#typing.IO
+    _check_provider_program(tmp_path, pcc_runtime_archive, "io_bases", '''import typing
+from typing import BinaryIO as ByteStream, IO
+
+class File(IO[str]):
+    def read(self, n=-1, /):
+        return "read"[:n]
+
+class Reader(ByteStream):
+    def write(self, s, /):
+        return len(s)
+
+class Document(typing.TextIO):
+    @property
+    def encoding(self):
+        return "utf-8"
+
+print(File.__bases__ == (IO,), File.__orig_bases__[0] == IO[str], File().read(2))
+print(Reader.__bases__ == (typing.BinaryIO,), Reader().write(b"abc"), issubclass(Reader, IO))
+print(Document.__bases__ == (typing.TextIO,), Document().encoding, Document().read(), Document().name)
+for cls in (IO, typing.BinaryIO, typing.TextIO):
+    print(cls.__name__, cls.__slots__, type(cls) is type, hasattr(cls, "__abstractmethods__"))
+    inst = cls()
+    print(hasattr(inst, "__dict__"), inst.mode, inst.name, inst.closed)
+    print(inst.read(), inst.readline(), inst.seek(0), inst.write(b"abc"), inst.__enter__())
+    print(sorted(n for n, v in vars(cls).items() if getattr(v, "__isabstractmethod__", False)))
+text = typing.TextIO()
+print(text.buffer, text.encoding, text.errors, text.line_buffering, text.newlines)
+try:
+    text.read(n=1)
+except TypeError as error:
+    print(type(error).__name__)
+''')
 
 
 @pytest.mark.integration
 def test_compile_time_only_provider_class_base_is_rejected(tmp_path, pcc_runtime_archive):
     source = tmp_path / "meta.py"
-    source.write_text("import typing\n\n\nclass Meta(typing.IO):\n    pass\n\n\nprint(Meta)\n")
-    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.IO"):
+    source.write_text("import typing\n\n\nclass Meta(typing.Literal):\n    pass\n\n\nprint(Meta)\n")
+    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.Literal"):
         compile_python(str(source), str(tmp_path / "meta"), backend="self", ir_scaffold_mode="on",
                        runtime_archive=str(pcc_runtime_archive))
 

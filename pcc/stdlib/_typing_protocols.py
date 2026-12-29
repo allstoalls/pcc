@@ -117,16 +117,144 @@ for _class in (SupportsInt, SupportsFloat, SupportsComplex, SupportsBytes, Suppo
     runtime_checkable(_class)
 
 
+# These are ordinary generic classes. Their methods have the abstract
+# marker for ABC subclasses, but IO itself has no ABCMeta check.
 class IO(Generic[AnyStr]):
     """Generic base class for TextIO and BinaryIO."""
+
+    __slots__ = ()
+
+    @property
+    @abstractmethod
+    def mode(self):
+        pass
+
+    @property
+    @abstractmethod
+    def name(self):
+        pass
+
+    @abstractmethod
+    def close(self):
+        pass
+
+    @property
+    @abstractmethod
+    def closed(self):
+        pass
+
+    @abstractmethod
+    def fileno(self):
+        pass
+
+    @abstractmethod
+    def flush(self):
+        pass
+
+    @abstractmethod
+    def isatty(self):
+        pass
+
+    @abstractmethod
+    def read(self, n=-1, /):
+        pass
+
+    @abstractmethod
+    def readable(self):
+        pass
+
+    @abstractmethod
+    def readline(self, limit=-1, /):
+        pass
+
+    @abstractmethod
+    def readlines(self, hint=-1, /):
+        pass
+
+    @abstractmethod
+    def seek(self, offset, whence=0, /):
+        pass
+
+    @abstractmethod
+    def seekable(self):
+        pass
+
+    @abstractmethod
+    def tell(self):
+        pass
+
+    @abstractmethod
+    def truncate(self, size=None, /):
+        pass
+
+    @abstractmethod
+    def writable(self):
+        pass
+
+    @abstractmethod
+    def write(self, s, /):
+        pass
+
+    @abstractmethod
+    def writelines(self, lines, /):
+        pass
+
+    @abstractmethod
+    def __enter__(self):
+        pass
+
+    @abstractmethod
+    def __exit__(self, type, value, traceback, /):
+        pass
 
 
 class BinaryIO(IO[bytes]):
     """Typed version of the return of open() in binary mode."""
 
+    __slots__ = ()
+
+    @abstractmethod
+    def write(self, s, /):
+        pass
+
+    @abstractmethod
+    def __enter__(self):
+        pass
+
 
 class TextIO(IO[str]):
     """Typed version of the return of open() in text mode."""
+
+    __slots__ = ()
+
+    @property
+    @abstractmethod
+    def buffer(self):
+        pass
+
+    @property
+    @abstractmethod
+    def encoding(self):
+        pass
+
+    @property
+    @abstractmethod
+    def errors(self):
+        pass
+
+    @property
+    @abstractmethod
+    def line_buffering(self):
+        pass
+
+    @property
+    @abstractmethod
+    def newlines(self):
+        pass
+
+    @abstractmethod
+    def __enter__(self):
+        pass
 
 
 for _class in (IO, BinaryIO, TextIO):

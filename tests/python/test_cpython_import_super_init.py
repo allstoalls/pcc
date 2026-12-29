@@ -10,7 +10,7 @@ class statement runs, as a base bound by assignment does
 ``Base.__init__(receiver, ...)`` looks ``__init__`` up on Base's value. Both
 used to take a CPython call path that strict no-libpython compilation turned
 into a fail-closed stub. A base naming a compiler-owned value such as
-typing.IO is rejected when the class is declared
+typing.Literal is rejected when the class is declared
 (test_owned_module_class_bases).
 
 A standalone ``pcc --python-library --emit-llvm`` compile of a package module
@@ -119,8 +119,9 @@ def test_two_unprovided_bases_take_the_run_time_super():
     assert "py_super_method" in _callees(body)
 
 
-def test_imported_supports_base_uses_native_super():
-    source = ("from typing import SupportsInt as Base\nclass Derived(Base):\n"
+@pytest.mark.parametrize("name", ["SupportsInt", "IO", "BinaryIO", "TextIO"])
+def test_imported_typing_base_uses_native_super(name):
+    source = (f"from typing import {name} as Base\nclass Derived(Base):\n"
               "    def __init__(self, x):\n        super().__init__(x)\n")
     body = _init_body(_emit(source))
     _assert_native_body(body)
@@ -128,7 +129,7 @@ def test_imported_supports_base_uses_native_super():
 
 
 def test_owned_module_base_stays_an_explicit_error():
-    source = ("from typing import IO as Base\nclass Derived(Base):\n"
+    source = ("from typing import Literal as Base\nclass Derived(Base):\n"
               "    def __init__(self, x):\n        super().__init__(x)\n")
     with pytest.raises(ClassLoweringError, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED"):
         _emit(source)
