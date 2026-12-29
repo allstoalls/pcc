@@ -142,6 +142,8 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
         names.append("freestanding_wasm64_start" if is_wasm64_triple(target) else "freestanding_c_linux_start")
         names.extend(("freestanding_linux_libc", "freestanding_linux_files", "freestanding_linux_names", "freestanding_posix_fnmatch", "freestanding_posix_multibyte", "freestanding_libc_common", "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone", "freestanding_linux_directory", "freestanding_linux_signal", "freestanding_linux_static_loader", "freestanding_linux_gnu_libc", "freestanding_signal_set", "freestanding_linux_posix", "freestanding_posix_process", "freestanding_posix_faults"))
         if is_wasm64_triple(target):
+            # freestanding_c_library reads and writes UTF-8 instead.
+            names.remove("freestanding_posix_multibyte")
             names.extend(("freestanding_wasm64_libc", "freestanding_c_library", "freestanding_c_math"))
         if target.startswith(("arm64-", "aarch64-")):
             names.append("freestanding_linux_aarch64")

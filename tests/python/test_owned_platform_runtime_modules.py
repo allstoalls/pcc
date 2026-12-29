@@ -6,8 +6,9 @@ import re
 import pytest
 
 from pcc.backend.owned_object_emit import emit_owned_object
+from pcc.driver.cli_program_link import PROGRAM_TARGETS
 from pcc.ir.optimization.driver import optimize_ir
-from pcc.frontends.python.owned_runtime_build import _compile_runtime_module, runtime_ir_passes
+from pcc.frontends.python.owned_runtime_build import _compile_runtime_module, runtime_ir_passes, runtime_modules
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.pipeline_targets import host_target_triple
 
@@ -95,3 +96,14 @@ def test_raw_pointer_ternary_and_extern_comparison_execute(tmp_path):
     executable = tmp_path / "native"
     evaluator.emit_executable(units + [("pointer.py", text, None, ())], str(executable))
     assert subprocess.run([str(executable)], timeout=10).returncode == 0
+
+
+@pytest.mark.parametrize("target", PROGRAM_TARGETS)
+def test_one_module_of_a_target_defines_a_c_name(target):
+    """Two members with one name cannot be in the same program, and which members are is up to the program."""
+    owners = {}
+    for module in runtime_modules(str(ROOT / "pcc/runtime"), target):
+        text = (ROOT / "pcc/runtime/py" / (module + ".py")).read_text(encoding="utf-8")
+        for name in re.findall(r'^@c_abi_\w*export\(\s*"(\w+)"', text, re.MULTILINE):
+            owners.setdefault(name, set()).add(module)
+    assert {name: sorted(modules) for name, modules in owners.items() if len(modules) > 1} == {}

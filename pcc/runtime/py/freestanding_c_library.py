@@ -237,11 +237,6 @@ def narrow_number(value: float) -> float:
     return f32_narrow(value)
 
 
-@c_abi_typed_export("strtof", "f32", ("ptr", "ptr"))
-def strtof(text: c_ptr, end: c_ptr) -> float:
-    return narrow_number(strtod(text, end))
-
-
 @c_abi_export("atof")
 def atof(text: c_ptr) -> float:
     return strtod(text, null())
@@ -772,6 +767,17 @@ def wcsncat(target: c_ptr, source: c_ptr, count: i64) -> c_ptr:
 @c_abi_typed_export("wcscoll", "i32", ("ptr", "ptr"))
 def wcscoll(left: c_ptr, right: c_ptr) -> i64:
     return wcscmp(left, right)
+
+
+@c_abi_export("wcsxfrm")
+def wcsxfrm(target: c_ptr, text: c_ptr, count: i64) -> i64:
+    """The order of the C locale is that of the characters: a copy."""
+    size: i64 = wcslen(text)
+    at: i64 = 0
+    while at < count and at <= size:
+        wide_put(target, at, wide_at(text, at))
+        at = at + 1
+    return size
 
 
 @c_abi_export("wcstok")

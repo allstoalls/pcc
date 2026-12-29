@@ -514,6 +514,7 @@ class Host {
         return 0;
       }
       case 82: return this.rename(this.path(AT_FDCWD, a), this.path(AT_FDCWD, b));
+      case 264: return this.rename(this.path(a, b), this.path(c, d));
       case 83: return this.makeDirectory(this.path(AT_FDCWD, a));
       case 84: return this.remove(this.path(AT_FDCWD, a), true);
       case 87: return this.remove(this.path(AT_FDCWD, a), false);

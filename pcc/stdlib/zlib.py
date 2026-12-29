@@ -87,28 +87,34 @@ _own_deflate = _extern("pcc_zlib_deflate_function", (_c_int64,), _c_rawptr)
 _library = _open_library((b"/usr/lib/libz.1.dylib\0", b"/usr/lib/libz.dylib\0"), (b"libz.so.1\0",))
 
 
-def _function(name, table, number):
+def _inflate_function(name, number):
     """The system library's function, or the runtime's own where there is no library."""
     if _library:
         return _library_function(_library, name)
-    return _ptr_to_int(table(number))
+    return _ptr_to_int(_own_inflate(number))
 
 
-_version_function = _function(b"zlibVersion\0", _own_inflate, 0)
-_deflate_init = _function(b"deflateInit2_\0", _own_deflate, 0)
-_deflate = _function(b"deflate\0", _own_deflate, 1)
-_deflate_end = _function(b"deflateEnd\0", _own_deflate, 2)
-_deflate_copy = _function(b"deflateCopy\0", _own_deflate, 3)
-_deflate_set_dictionary = _function(b"deflateSetDictionary\0", _own_deflate, 4)
-_inflate_init = _function(b"inflateInit2_\0", _own_inflate, 1)
-_inflate = _function(b"inflate\0", _own_inflate, 2)
-_inflate_end = _function(b"inflateEnd\0", _own_inflate, 3)
-_inflate_copy = _function(b"inflateCopy\0", _own_inflate, 4)
-_inflate_set_dictionary = _function(b"inflateSetDictionary\0", _own_inflate, 5)
-_adler32 = _function(b"adler32\0", _own_inflate, 6)
-_adler32_combine = _function(b"adler32_combine\0", _own_deflate, 5)
-_crc32 = _function(b"crc32\0", _own_inflate, 7)
-_crc32_combine = _function(b"crc32_combine\0", _own_deflate, 6)
+def _deflate_function(name, number):
+    if _library:
+        return _library_function(_library, name)
+    return _ptr_to_int(_own_deflate(number))
+
+
+_version_function = _inflate_function(b"zlibVersion\0", 0)
+_deflate_init = _deflate_function(b"deflateInit2_\0", 0)
+_deflate = _deflate_function(b"deflate\0", 1)
+_deflate_end = _deflate_function(b"deflateEnd\0", 2)
+_deflate_copy = _deflate_function(b"deflateCopy\0", 3)
+_deflate_set_dictionary = _deflate_function(b"deflateSetDictionary\0", 4)
+_inflate_init = _inflate_function(b"inflateInit2_\0", 1)
+_inflate = _inflate_function(b"inflate\0", 2)
+_inflate_end = _inflate_function(b"inflateEnd\0", 3)
+_inflate_copy = _inflate_function(b"inflateCopy\0", 4)
+_inflate_set_dictionary = _inflate_function(b"inflateSetDictionary\0", 5)
+_adler32 = _inflate_function(b"adler32\0", 6)
+_adler32_combine = _deflate_function(b"adler32_combine\0", 5)
+_crc32 = _inflate_function(b"crc32\0", 7)
+_crc32_combine = _deflate_function(b"crc32_combine\0", 6)
 
 
 def _library_version():

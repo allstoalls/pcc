@@ -43,11 +43,6 @@ def clock_getres(clock: i64, output: c_ptr) -> i64:
     return status(syscall6(229, clock, output, 0, 0, 0, 0))
 
 
-@c_abi_typed_export("rename", "i32", ("ptr", "ptr"))
-def rename(source: c_ptr, target: c_ptr) -> i64:
-    return status(syscall6(82, source, target, 0, 0, 0, 0))
-
-
 @c_abi_typed_export("chdir", "i32", ("ptr",))
 def chdir(path: c_ptr) -> i64:
     return status(syscall6(80, path, 0, 0, 0, 0, 0))
@@ -82,11 +77,6 @@ def getentropy(target: c_ptr, size: i64) -> i64:
 @c_abi_typed_export("getppid", "i32", ())
 def getppid() -> i64:
     return 0
-
-
-@c_abi_typed_export("getuid", "u32", ())
-def getuid() -> i64:
-    return syscall6(102, 0, 0, 0, 0, 0, 0)
 
 
 @c_abi_typed_export("getgid", "u32", ())
@@ -133,11 +123,6 @@ def closedir(directory: c_ptr) -> i64:
 
 
 # Signals that the program sends itself
-
-
-@c_abi_typed_export("raise", "i32", ("i32",))
-def raise_signal(number: i64) -> i64:
-    return status(syscall6(234, 1, 1, number, 0, 0, 0))
 
 
 @c_abi_typed_export("kill", "i32", ("i32", "i32"))

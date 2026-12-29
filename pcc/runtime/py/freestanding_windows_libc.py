@@ -9,7 +9,7 @@ from pcc.extern import (
     c_abi_export, c_abi_typed_export, c_int, c_int32, c_int64, c_long, c_ptr, c_void, extern,
 )
 from pcc.unsafe import (
-    cstr, define_global_i64_array, define_global_null_ptr_array, f32_copysign, f32_floor, f32_sqrt, free,
+    cstr, define_global_i64_array, define_global_null_ptr_array, free,
     global_addr, load_i32, load_i64, load_i8, load_ptr, malloc, memcpy, null, ptr_add, ptr_is_null,
     stack_alloc, store_i32, store_i64, store_i8, store_ptr, strlen,
 )
@@ -74,21 +74,6 @@ def atol_c(text: c_ptr) -> i64:
 @c_abi_typed_export("labs", "i32", ("i32",))
 def labs_c(value: i64) -> i64:
     return -value if value < 0 else value
-
-
-@c_abi_typed_export("floorf", "f32", ("f32",))
-def floorf(value: float) -> float:
-    return f32_floor(value)
-
-
-@c_abi_typed_export("copysignf", "f32", ("f32", "f32"))
-def copysignf(magnitude: float, sign: float) -> float:
-    return f32_copysign(magnitude, sign)
-
-
-@c_abi_typed_export("sqrtf", "f32", ("f32",))
-def sqrtf(value: float) -> float:
-    return f32_sqrt(value)
 
 
 @c_abi_export("pcc_windows_c_status")
