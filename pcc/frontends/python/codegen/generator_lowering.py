@@ -529,7 +529,7 @@ _LINE_BITS = 20
 _PASSES = 1 << (_DELEGATE_SHIFT + _DELEGATE_BITS + _LINE_BITS)
 
 
-def _state_word(host, state_id: int, delegate: int = -1, waits: bool = False) -> int:
+def _state_word(host, state_id: int, delegate: int = -1, waits: bool = False, yield_layout=None) -> int:
     """What the generator keeps while it is suspended at ``state_id``: the
     state, whether it ``waits`` there, the frame index ``delegate`` of the
     iterator it waits for, if any, and the line that its frame object shows."""
@@ -538,6 +538,12 @@ def _state_word(host, state_id: int, delegate: int = -1, waits: bool = False) ->
     span = host.module.source_span
     line = int(span.line) if span is not None else 0
     line = min(max(line, 0), (1 << _LINE_BITS) - 1)
+    if yield_layout is not None:
+        from pcc.proof.eqsat_yield import emit
+
+        if waits or delegate != -1:
+            raise L1CodegenError("an async yield cannot delegate or park")
+        return emit(yield_layout, state_id, line)
     word = state_id | ((delegate + 1) << _DELEGATE_SHIFT) | (line << (_DELEGATE_SHIFT + _DELEGATE_BITS))
     return word | _WAITS if waits else word
 
@@ -4170,6 +4176,7 @@ class GeneratorLoweringMixin:
         result_slot=None,
         delegate_slot=None,
         source_yield: bool = False,
+        yield_layout=None,
         passed_target: Optional[ir.Block] = None,
     ) -> None:
         """Suspend the function with ``value`` as the result of its resume.
@@ -4206,9 +4213,12 @@ class GeneratorLoweringMixin:
         ctx["next_state"] = state_id + 1
         word = _state_word(
             self, state_id, delegate, waits=ctx["source_generator"] and not source_yield,
+            yield_layout=yield_layout,
         )
         state_word = ir.Constant(_I64, word)
         if passed_target is not None:
+            if delegate < 0:
+                raise L1CodegenError("delegated resume requires a frame cell")
             ctx["next_state"] = state_id + 2
             # What py_handled_context_set gave this function is what the
             # iterator has to see: then the function resumes to step it.
@@ -4363,16 +4373,27 @@ class GeneratorLoweringMixin:
     def _emit_generator_yield_expr(self, expr: Call) -> ir.Value:
         if len(expr.args) > 1:
             raise NotImplementedError("yield accepts at most one value")
+        layout = None
         if expr.args:
-            value = self._emit_as_object(expr.args[0])
-            if self._generator_yield_value_needs_retain(value, expr.args[0]):
+            item = expr.args[0]
+            if (self.current_func_def.is_async and isinstance(item, Call) and item.builtin_callee
+                    and isinstance(item.func, Name) and len(item.args) == 1 and not item.kwargs):
+                from pcc.frontends.python.builtin_function_values import ASYNC_YIELD_HELPER
+                from pcc.ir.eqsat.async_yield import checked_layout
+
+                if item.func.ident == ASYNC_YIELD_HELPER:
+                    layout = checked_layout(1 << _DELEGATE_SHIFT, 1 << (_DELEGATE_SHIFT + _DELEGATE_BITS), _PASSES)
+                    if layout is not None:
+                        item = item.args[0]
+            value = self._emit_as_object(item)
+            if self._generator_yield_value_needs_retain(value, item):
                 value = self._gc_retain(
                     value,
                     name=self._fresh("gen.yield.retain"),
                 )
         else:
             value = self._emit_none_literal()
-        self._emit_generator_yield_value(value, source_yield=True)
+        self._emit_generator_yield_value(value, source_yield=True, yield_layout=layout)
         return self._emit_generator_take_send()
 
     def _emit_generator_yield(self, expr: Call) -> None:

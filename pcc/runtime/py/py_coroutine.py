@@ -381,6 +381,25 @@ _GEN_SEND_OFFSET = 48
 _GEN_INITIAL_STATE = 0
 
 
+@c_abi_export("py_coroutine_async_yielded")
+def py_coroutine_async_yielded(coro) -> int:
+    """Whether this suspended body delivered a bare async yield.
+
+    The non-delegating use of bit 62 is checked in pcc.proof.eqsat_yield.
+    Read only while the async generator owns the step. A completed
+    coroutine may hold the return value instead of a generator at +48.
+    """
+    if ptr_is_null(coro) != 0 or _type_of(coro) != PY_TYPE_COROUTINE:
+        return 0
+    if load_i32(coro, _CORO_STATE_OFFSET) != _CORO_SUSPENDED_STATE:
+        return 0
+    gen = py_coroutine_body(coro)
+    if ptr_is_null(gen) != 0:
+        return 0
+    state: int = load_i64(gen, _GEN_STATE_OFFSET)
+    return 1 if (state >> 62) == 1 and ((state >> 22) & 0xFFFFF) == 0 else 0
+
+
 def _coroutine_resume(coro, value, error, slots, scratch, returned):
     state: int = load_i32(coro, _CORO_STATE_OFFSET)
     if state == _CORO_DONE_STATE or load_i32(coro, _CORO_CLOSED_OFFSET) != 0:

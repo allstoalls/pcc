@@ -2,7 +2,8 @@
 
 The compiler turns an ``async def`` that yields into a function returning an
 ``async_generator``. Its body is a coroutine: what the body awaits passes
-through to the caller, and what it yields arrives as a ``Yielded``.
+through to the caller. The body marks a yield in the resume word or,
+when the compiler declined that representation, in a ``Yielded`` wrapper.
 """
 
 from pcc.extern import c_int64, c_obj, c_ptr, c_void, extern
@@ -21,6 +22,7 @@ _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
 
 # (coroutine, the async generator whose body it runs)
 _show_as = extern("py_coroutine_show_as", (c_ptr, c_ptr), c_void)
+_async_yielded = extern("py_coroutine_async_yielded", (c_ptr,), c_int64)
 
 
 # Identifies the calling thread, or the calling virtual thread.
@@ -166,7 +168,7 @@ class async_generator:
         self._body = None
 
     def _resume(self, value, error):
-        """What the body passes out next: a Yielded, or an await's value."""
+        """Return the next step, keeping the body suspended until it is read."""
         if self._finished:
             raise StopAsyncIteration
         if not self._started:
@@ -250,11 +252,12 @@ class async_generator_asend:
             generator.ag_running = False
             self._state = _CLOSED
             raise
-        if type(result) is not Yielded:
+        direct = _async_yielded(generator._body)
+        if not direct and type(result) is not Yielded:
             return result
         generator.ag_running = False
         self._state = _CLOSED
-        raise StopIteration(result.value)
+        raise StopIteration(result if direct else result.value)
 
     def close(self):
         _close(self)
@@ -332,13 +335,14 @@ class async_generator_athrow:
             if not closed:
                 raise
         else:
-            if type(result) is not Yielded:
+            direct = _async_yielded(generator._body)
+            if not direct and type(result) is not Yielded:
                 return result
             generator.ag_running = False
             self._state = _CLOSED
             if self._error is None:
                 raise RuntimeError("async generator ignored GeneratorExit")
-            raise StopIteration(result.value)
+            raise StopIteration(result if direct else result.value)
         raise StopIteration
 
     def close(self):

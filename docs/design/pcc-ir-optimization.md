@@ -193,6 +193,18 @@ do not establish the semantics of every descriptor, binder, collector or
 target instruction. The regression programs exercise these boundaries
 separately from the arithmetic theorem.
 
+The [async yield graph](../../pcc/ir/eqsat/async_yield.py) can carry the
+origin of a value in the existing resume word. Only a compiler-generated
+`Yielded(value)` can be replaced. The [packing proof](../../pcc/proof/eqsat_yield.py)
+checks the low 22 bits (resume index and wait bit), the 20-bit delegate
+cell, the 20-bit source line and bit 62. A set bit 62 with a positive
+cell still steps the delegate. A set bit with cell zero means the async
+generator itself yielded. Both fit a signed word even when the throw
+protocol temporarily negates the state. If the layout or the proposed
+payload fails validation, the compiler keeps the wrapper.
+[Regression tests](../../tests/python/test_async_yield_state.py) exercise
+both runtime readers and pass the same object through a yield and an await.
+
 For the one-input i32 map, [the lifting theorem](../../pcc/proof/eqsat_map.py)
 extends the scalar check to arbitrary lane sequences and bounds the padded
 grid of 32-thread groups. The [Metal emitter](../../pcc/kernel_ir/metal_finalize.py)
