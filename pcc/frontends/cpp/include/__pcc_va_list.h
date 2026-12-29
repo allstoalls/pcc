@@ -26,6 +26,6 @@ typedef __pcc_aapcs64_va_list va_list;
 #elif defined(__APPLE__) && defined(__aarch64__) || defined(__wasm64__)
 typedef char *va_list;
 #else
-#error owned C++ va_list currently requires a Linux, arm64 Darwin or wasm64 ABI
+#error owned C++ va_list currently requires a Linux or arm64 Darwin ABI
 #endif
 #endif
