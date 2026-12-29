@@ -1,0 +1,73 @@
+name: Language targets
+
+# One program of each of the twelve source languages, compiled, linked and run
+# on every target. A native target runs on its own machine; wasm64 runs in Node.
+# The complete source and native suites are in "PCC validation".
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pcc/frontends/**"
+      - "pcc/backend/**"
+      - "pcc/driver/cli_*program*.py"
+      - "pcc/driver/cli_functional_link.py"
+      - "pcc/driver/cli_language_entry.py"
+      - "pcc/runtime/**"
+      - "utils/fake_libc_include/**"
+      - "tests/integration/test_language_targets.py"
+      - "tests/test_wasm64_*.py"
+      - "tests/wasm64_host.py"
+      - ".github/workflows/language-targets.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: language-targets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  programs:
+    name: Twelve languages / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: arm64-apple-darwin, runner: macos-15 }
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2022 }
+          - { target: wasm64-unknown-unknown, runner: ubuntu-24.04 }
+    env:
+      PCC_NO_AUTO_PCC1: "1"
+      PCC_TEST_NO_NATIVE_PROVISIONING: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/projects/
+      - uses: actions/setup-python@v6
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v7
+      - if: ${{ matrix.target == 'wasm64-unknown-unknown' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install frozen host dependencies
+        run: uv sync --frozen --dev --no-install-project
+      - name: Build the runtime of the target
+        run: uv run --no-sync python scripts/build_runtime_archive.py --target ${{ matrix.target }} --out "${{ runner.temp }}/runtime"
+      - name: Compile and run one program of each language
+        run: uv run --no-sync python -m pytest tests/integration/test_language_targets.py -m integration -k ${{ matrix.target }} -q --tb=short
+      - name: Run the wasm64 backend, linker and library tests
+        if: ${{ matrix.target == 'wasm64-unknown-unknown' }}
+        run: uv run --no-sync python -m pytest tests/test_wasm64_control_flow.py tests/test_wasm64_library.py tests/test_wasm64_link.py tests/test_wasm64_operations.py tests/test_wasm64_programs.py tests/test_wasm64_values.py -m "" -q --tb=short
