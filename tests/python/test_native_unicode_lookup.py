@@ -42,11 +42,12 @@ def test_aliases_sequences_and_errors():
 
 def test_bounded_lookup_preserves_sequences_errors_and_database_filters():
     port._name_cache.clear()
-    for key in ("EURO SIGN", "KEYCAP DIGIT ONE", "CJK UNIFIED IDEOGRAPH-33479"):
+    keys = ("EURO SIGN", "KEYCAP DIGIT ONE", "CJK UNIFIED IDEOGRAPH-33479", "HANGUL SYLLABLE GGA")
+    for key in keys:
         a, b = port.lookup(key), port.lookup(key.lower().encode())
         assert a == b == unicodedata.lookup(key)
         assert a is not b
-    assert len(port._name_cache) == 3
+    assert set(port._name_cache) == {key.encode() for key in keys}
     assert port.lookup("BOM") == unicodedata.lookup("BOM")
     with pytest.raises(KeyError):
         port.ucd_3_2_0.lookup("BOM")
@@ -67,7 +68,7 @@ def test_bounded_lookup_preserves_sequences_errors_and_database_filters():
 PROGRAM = r"""
 from unicodedata import lookup as lookup_unicodechar
 def repeated_lookup():
-    for key in ("EURO SIGN", "KEYCAP DIGIT ONE", "CJK UNIFIED IDEOGRAPH-33479"):
+    for key in ("EURO SIGN", "KEYCAP DIGIT ONE", "CJK UNIFIED IDEOGRAPH-33479", "HANGUL SYLLABLE GGA"):
         first = lookup_unicodechar(key)
         second = lookup_unicodechar(key.lower().encode())
         print(first == second, first is second)
@@ -81,6 +82,8 @@ def repeated_lookup():
 
 repeated_lookup()
 for key in ("LATIN SMALL LETTER A", "hangul syllable ga", "CJK UNIFIED IDEOGRAPH-4e00",
+            "HANGUL SYLLABLE A", b"hangul syllable hih", "HaNgUl SyLlAbLe GGWAEBS",
+            "HANGUL SYLLABLE G-A", "HANGUL SYLLABLE GA ", b"hangul syllable ga\x00",
             "CJK UNIFIED IDEOGRAPH-33479", b"EURO SIGN", "SHAKING FACE",
             b"cjk compatibility ideograph-fa70", "CJK COMPATIBILITY IDEOGRAPH-FA6E",
             "CJK UNIFIED IDEOGRAPH-04e00", "CJK UNIFIED IDEOGRAPH-4e_00",
