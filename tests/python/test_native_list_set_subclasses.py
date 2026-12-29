@@ -152,6 +152,31 @@ for item in L([4, 5]):
 nested = L()
 nested.append(nested)
 print(nested)
+
+
+class Left(list):
+    def __add__(self, other):
+        calls.append(("left", self is other))
+        if self is other:
+            return self
+        if self:
+            raise ValueError("stop here")
+        return NotImplemented
+
+
+class Right:
+    def __radd__(self, other):
+        calls.append(("right", other is left))
+        return other
+
+
+calls = []
+left = Left()
+right = Right()
+print("aliases", (left + left) is left, (left + right) is left)
+left.append(2)
+show("raised once", lambda: left + right)
+print(calls)
 '''
 
 
@@ -168,7 +193,7 @@ def _strict_ir(source):
 def test_container_subclasses_lower_natively_and_mark_their_classes():
     text = _strict_ir(PROGRAM)
     assert "strict.nolib.stub" not in text
-    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 5
+    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 6
 
 
 def test_unbound_list_contains_direct_call_and_binding_controls():

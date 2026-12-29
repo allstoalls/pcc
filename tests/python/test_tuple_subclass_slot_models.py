@@ -412,11 +412,14 @@ class SelectionMemory(TupleViewMemory):
     def __init__(self,phase='copy'):
         super().__init__(phase)
         self.calls=[]
+        self.vectors=[]
         self.ns.update({
             'load_i8':lambda value,index:ord(value[index]) if isinstance(value,str) else self.read(value,index),
             'untag_int':lambda value:value,
             'py_obj_issubclass':self.issubclass,
             'py_builtin_type_for_tag':self.builtin_type,
+            'py_obj_call_context_is_deferred':lambda:0,
+            'py_obj_call_vector_borrowed_roots':self.vector_slots,
             'py_obj_call_slots':self.call_slots, 'py_obj_truthy':lambda value:int(bool(self.value(value))),
             'py_instance_bind_method':self.bind_method,
             'pcc_gc_root_copy_lease_prepare_locked':lambda d,s,b,p:self.copy_impl(d,s),
@@ -424,7 +427,7 @@ class SelectionMemory(TupleViewMemory):
         })
         names={'_special_prepend','_special_bind_and_call','_function_binds_instance','_special_resolve_type',
                '_special_select_owned','_special_invoke_selected',
-               '_binary_selected_attempt','_binary_selected_same','_binary_special_body','_binary_priority_value',
+               '_binary_function_slots','_binary_selected_attempt','_binary_selected_same','_binary_special_body','_binary_priority_value',
                'py_obj_binary_special_call_slots','_tuple_sequence_default_operation',
                '_tuple_method_entry','_super_new_eager_parent','_super_new_select','_super_new_bind',
                '_special_bind_attribute','py_tuple_getattr',
@@ -506,21 +509,38 @@ class SelectionMemory(TupleViewMemory):
         try:
             args=self.read(args_slot,0)
             values=[self.read(args,24+i*8) for i in range(self.read(args,16))] if args is not None else []
-            self.collect('callback')
-            if not isinstance(fn,Object) or not callable(fn.value):self.error=(3,'not callable');return -1
-            assert fn.alive and fn.leases>0
-            keywords={}
-            if kwargs_slot is not None:
-                kwargs=self.read(kwargs_slot,0)
-                if kwargs is not None and kwargs is not self.none:keywords=dict(kwargs.value)
-            try:result=fn.value(*values,**keywords)
-            except Exception as error:self.error=(7,str(error));return -1
-            if result is NotImplemented:self.retain(self.not_implemented);result=self.not_implemented
-            else:result=self.wrap(result)
-            self.write(result_slot,0,result)
-            return 0
+            return self.invoke_selection(fn, values, kwargs_slot, result_slot)
         finally:
             if child:fn.leases-=1;fn.refs-=1
+
+    def vector_slots(self, method, receiver, sources, count, result, loaded):
+        assert receiver is None and count == 2 and loaded == 0
+        assert self.read(result, 0) is None
+        operands = [self.read(sources, i * 8) for i in range(count)]
+        values = [self.read(slot, 0) for slot in operands]
+        for value in values:
+            if isinstance(value, Object):
+                assert value.alive and value.leases > 0
+        fn = self.read(method, 0)
+        self.vectors.append((fn, *values))
+        status = self.invoke_selection(fn, values, None, result)
+        assert all(self.read(slot, 0) is value for slot, value in zip(operands, values))
+        return status
+
+    def invoke_selection(self, fn, values, kwargs_slot, result_slot):
+        self.collect('callback')
+        if not isinstance(fn,Object) or not callable(fn.value):self.error=(3,'not callable');return -1
+        assert fn.alive and fn.leases>0
+        keywords={}
+        if kwargs_slot is not None:
+            kwargs=self.read(kwargs_slot,0)
+            if kwargs is not None and kwargs is not self.none:keywords=dict(kwargs.value)
+        try:result=fn.value(*values,**keywords)
+        except Exception as error:self.error=(7,str(error));return -1
+        if result is NotImplemented:self.retain(self.not_implemented);result=self.not_implemented
+        else:result=self.wrap(result)
+        self.write(result_slot,0,result)
+        return 0
 
     def make_instance(self,cls):
         result=self.make(None,abi.PY_TYPE_INSTANCE)
@@ -543,6 +563,46 @@ class SelectionMemory(TupleViewMemory):
         return status,self.read(caller,16),self.read(handled,0)
 
 
+def test_selected_binary_roots_keep_aliases_and_never_repeat_a_failed_callback():
+    memory = SelectionMemory('callback')
+    cls = memory.klass('Same', [])
+    operand = memory.make_instance(cls)
+
+    def fail(first, second):
+        assert first is second is operand
+        memory.calls.append('failed')
+        raise ValueError('once')
+
+    selected = memory.method('add', fail)
+    memory.install(cls, '__add__', selected)
+    assert memory.binary(operand, operand) == (-1, None, 1)
+    assert memory.error == (7, 'once')
+    assert memory.calls == ['failed']
+    assert memory.vectors == [(selected, operand, operand)]
+
+
+@pytest.mark.parametrize('barrier', ['deferred', 'builtin', 'static'])
+def test_selected_binary_preserves_packed_calls(barrier):
+    memory = SelectionMemory('callback')
+    cls = memory.klass('Left', [])
+    left = memory.make_instance(cls)
+    right = memory.make_instance(cls)
+    selected = memory.method('add', lambda *args: memory.calls.append(args) or 'packed')
+    if barrier == 'deferred':
+        memory.ns['py_obj_call_context_is_deferred'] = lambda: 1
+    elif barrier == 'builtin':
+        selected.fields[abi.PYOBJECTHEADER_FLAGS_OFFSET] = abi.PY_FLAG_FUNC_BUILTIN
+    else:
+        descriptor = memory.make(None, abi.PY_TYPE_STATICMETHOD)
+        descriptor.fields[abi.PYSTATICMETHODOBJECT_FUNC_OFFSET] = selected
+        selected = descriptor
+    memory.install(cls, '__add__', selected)
+    status, result, handled = memory.binary(left, right)
+    assert status == 0 and handled == 1 and memory.value(result) == 'packed'
+    assert memory.calls == ([(left, right)] if barrier == 'deferred' else [(right,)])
+    assert memory.vectors == []
+
+
 def test_binary_owned_selection_observes_c3_and_reflected_priority():
     memory=SelectionMemory('callback')
     base=memory.klass('Base',[]);derived=memory.klass('Derived',[base])
@@ -559,10 +619,14 @@ def test_binary_selected_method_survives_namespace_replacement_and_notimplemente
     def first(left,right):
         memory.install(right.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET],'__radd__',memory.method('new',lambda self,other:'replacement'))
         return NotImplemented
-    memory.install(left_cls,'__add__',memory.method('first',first))
-    memory.install(right_cls,'__radd__',memory.method('old',lambda self,other:'selected-owner'))
-    status,result,handled=memory.binary(memory.make_instance(left_cls),memory.make_instance(right_cls))
+    forward = memory.method('first', first)
+    reflected = memory.method('old', lambda self, other: 'selected-owner')
+    memory.install(left_cls, '__add__', forward)
+    memory.install(right_cls, '__radd__', reflected)
+    left, right = memory.make_instance(left_cls), memory.make_instance(right_cls)
+    status,result,handled=memory.binary(left,right)
     assert status==0 and handled==1 and memory.value(result)=='selected-owner'
+    assert memory.vectors == [(forward, left, right), (reflected, right, left)]
 
 
 @pytest.mark.parametrize('mode,expected_calls',((0,['left']),(1,['right','left'])))
