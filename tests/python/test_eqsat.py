@@ -52,6 +52,26 @@ def test_certificate_binds_both_expressions_width_and_abi():
     assert not check(two, Function((Operation("arg", "i32"),), 0), certificate(two))
 
 
+def test_two_consumers_can_prefer_different_forms_of_a_shared_expression():
+    # The left product already needs x*2, so it can reuse it to make 3*x.
+    # The right sum alone prefers a single multiply. Both must agree on
+    # one binding, and the unused constant and multiply must disappear.
+    source = """import pcc
+def f(x: pcc.i64, y: pcc.i64) -> pcc.i64:
+    return (x * 2 + x * 1) * (x * 2) + (x * 3 + y)
+"""
+    typed = infer_module(parse_and_lift(source, "shared.py", "shared"))
+    before = project_module_function(typed, "f")
+    result = optimize(before)
+    assert check(before, result.function, result.proof)
+    ops = result.function.operations
+    assert [op.value for op in ops if op.opcode == "const"] == [2]
+    assert sum(op.opcode == "mul" for op in ops) == 2
+    for x, y in ((0, 3), (7, -9), (1 << 62, (1 << 63) - 1), (-1, -1)):
+        expected = (6 * x * x + 3 * x + y) % (1 << 64)
+        assert execute(before, (x, y)) == execute(result.function, (x, y)) == expected
+
+
 def test_a_bad_extractor_cannot_publish_an_incorrect_result(monkeypatch):
     source = project_module_function(_typed(), "f")
     monkeypatch.setattr(EGraph, "extract", lambda *args: (Node("arg", "i64", (), 0),))

@@ -115,7 +115,8 @@ class EGraph:
 
         One best known plan per class is a heuristic for DAGs, not a global
         optimality theorem. Each plan contains its complete acyclic dependency
-        order. Reject inconsistent decisions for the same shared class.
+        order. If two children prefer different expressions for the same
+        class, the first decision stands throughout the combined plan.
         """
         root = self.find(root)
         plans = {}
@@ -125,12 +126,25 @@ class EGraph:
             for node, owner in self.index.items():
                 plan = {}
                 for child in node.operands:
+                    if child in plan:
+                        continue
                     if child not in plans or owner in plans[child]:
                         break
                     sub = plans[child]
-                    if any(ref in plan and plan[ref] != item for ref, item in sub.items()):
-                        break
-                    plan.update(sub)
+                    if not plan or not any(ref in plan and plan[ref] != item for ref, item in sub.items()):
+                        plan.update(sub)
+                        continue
+                    # A previously chosen child can still use an older,
+                    # locally cheaper form of a shared class. Stop tracing
+                    # at its binding so the other form's private dependencies
+                    # do not enter the DAG or inflate its score.
+                    needed = {child}
+                    for ref in reversed(list(sub)):
+                        if ref in needed and ref not in plan:
+                            needed.update(sub[ref].operands)
+                    for ref, item in sub.items():
+                        if ref in needed and ref not in plan:
+                            plan[ref] = item
                 else:
                     plan[owner] = node
                     score = (sum(weight(item) for item in plan.values()), len(plan))
