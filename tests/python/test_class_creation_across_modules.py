@@ -775,9 +775,10 @@ def test_inherited_metaclass_selects_the_namespace_route(tmp_path):
     for name, count in (("lib", 1), ("bridge", 1), ("main", 4)):
         unit = text.split("; ---- module: " + name + " ----")[1].split("; ---- module:")[0]
         calls = re.findall(r"call [^\n]*@py_(metaclass_for_bases|metaclass_prepare|obj_subscript|metaclass_call)\(", unit)
-        expected = ["metaclass_for_bases", "metaclass_prepare", "obj_subscript", "metaclass_call"] * count
+        # Every body reads __name__ for its __module__, and then seed.
+        expected = ["metaclass_for_bases", "metaclass_prepare", "obj_subscript", "obj_subscript", "metaclass_call"] * count
         if name == "main":
-            expected.pop(2)  # Kid's body is just pass. Only the others read seed.
+            expected.pop(3)  # Kid's body is just pass.
         assert calls == expected
         assert not re.search(r"call [^\n]*@py_class_new\(", unit)
         assert not re.search(r"call [^\n]*@py_class_metaclass_init\(", unit)

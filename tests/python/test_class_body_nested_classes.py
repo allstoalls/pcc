@@ -214,6 +214,28 @@ except ValueError as error:
     print(error, type(error).__qualname__)
 print(Outer.After.HIGH + 0, Outer.After.HIGH > Outer.After.LOW, Outer.limit)
 ''',
+    # The body of a class with an inherited metaclass runs over the mapping of
+    # its __prepare__, so each builtin it calls must be found as a value.
+    "builtins_in_enum_bodies": r'''
+import enum
+
+
+class Sizes(enum.IntEnum):
+    LOW = len('ab')
+    HIGH = max(LOW, 7)
+
+
+class Words(enum.Enum):
+    LEFT = str(5)
+    RIGHT = abs(-2)
+
+
+class Later(Words.__class__.__mro__[-1]):
+    pass
+
+
+print([(item.name, item.value) for kind in (Sizes, Words) for item in kind], Sizes.HIGH + 1, Later.__name__)
+''',
     "global_and_rebound": r'''
 # headers with assignment expressions, global names, and a name bound twice
 events = []

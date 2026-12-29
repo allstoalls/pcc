@@ -52,18 +52,24 @@ from pcc.frontends.python.py_ast import (
     DictExpr,
     DynType,
     ExprStmt,
+    For,
     FuncDef,
+    If,
     IntLit,
     IntType,
     ListExpr,
+    ListType,
     Name,
     NoneLit,
     NoneType,
     Pass,
     StrLit,
     StrType,
+    Try,
     TupleExpr,
     TupleType,
+    While,
+    With,
 )
 from pcc.frontends.python.type_parameter_names import CLASS_CELL
 from pcc.ir.compat import ir
@@ -273,6 +279,40 @@ def statement_calls_metaclass(lowering, cd, metaclass_name) -> bool:
 
 # ------------------------------------------------------ the class scope
 
+def _prepare_chooses_names(lowering, info) -> bool:
+    """Whether ``__prepare__`` may give the body a mapping of its own, which
+    can supply any name and sees each lookup and store."""
+    return not info.ordinary_metaclass and (
+        info.run_time_metaclass or info.metaclass_name is None
+        or _metaclass_has_hook(lowering, info.metaclass_name, ("__prepare__",)))
+
+
+def _has_annotation_scope(statements) -> bool:
+    """Whether a statement of a class body can have annotations: a function,
+    even one without any, or a variable with one."""
+    for statement in statements:
+        if isinstance(statement, FuncDef):
+            if not is_run_function(statement) or _has_annotation_scope(statement.body):
+                return True
+        elif isinstance(statement, Assign):
+            if statement.annotation is not None:
+                return True
+        elif isinstance(statement, (If, While, For)):
+            if _has_annotation_scope(statement.body) or _has_annotation_scope(statement.else_body):
+                return True
+        elif isinstance(statement, With):
+            if _has_annotation_scope(statement.body):
+                return True
+        elif isinstance(statement, Try):
+            if (_has_annotation_scope(statement.body) or _has_annotation_scope(statement.else_body)
+                    or _has_annotation_scope(statement.finally_body)):
+                return True
+            for handler in statement.handlers:
+                if _has_annotation_scope(handler.body):
+                    return True
+    return False
+
+
 def _namespace_names(lowering, info, statements) -> tuple:
     """The names ``statements`` must look up in the namespace even where the
     compiler knows another binding: a direct call to a module function or a
@@ -284,9 +324,9 @@ def _namespace_names(lowering, info, statements) -> tuple:
     names = []
     for name in info.namespace_names:
         names.append(name)
-    if not info.ordinary_metaclass and (
-            info.run_time_metaclass or info.metaclass_name is None
-            or _metaclass_has_hook(lowering, info.metaclass_name, ("__prepare__",))):
+    if _prepare_chooses_names(lowering, info):
+        if "__name__" not in names:
+            names.append("__name__")
         for name in class_scope_reads(statements):
             if (name not in names and name not in SENTINEL_NAMES and not name.startswith("__pcc_")
                     and name not in NAMESPACE_CALLS):
@@ -502,7 +542,13 @@ def emit_namespace_class(lowering, cd, info):
             )
             parent._slot_call_check_status(status, "class namespace cell", span)
             break
-    body = _Body(lowering, cd, info, roots, namespace)
+    chooses_names = _prepare_chooses_names(lowering, info)
+    if names is None and chooses_names and _has_annotation_scope(cd.body):
+        # No evaluator needs the cell, but the mapping sees that it is stored.
+        names = roots.hold(parent._emit_slot_call_operand(
+            ListExpr(span, ListType(name="list", elem=_dyn()), (NoneLit(span, NoneType(name="None")),)),
+            "class.namespace.cell"))
+    body = _Body(lowering, cd, info, roots, namespace, chooses_names)
     saved_abort = getattr(parent, "_class_definition_abort_context", None)
     parent._class_definition_abort_context = None
     saved_scope = enter_namespace_scope(
@@ -552,13 +598,14 @@ def emit_namespace_class(lowering, cd, info):
 class _Body:
     """The statements of one class body, stored into its namespace."""
 
-    def __init__(self, lowering, cd, info, roots, namespace):
+    def __init__(self, lowering, cd, info, roots, namespace, chooses_names):
         self.lowering = lowering
         self.parent = lowering.parent
         self.cd = cd
         self.info = info
         self.roots = roots
         self.namespace = namespace
+        self.chooses_names = chooses_names
         # The generated ``__init__`` of a dataclass, whose signature holds
         # the evaluated field defaults.
         self.initializer = None
@@ -584,7 +631,10 @@ class _Body:
         cd = self.cd
         span = cd.span
         module_name = public_module_name(parent, int(span.line) if span is not None else 0)
-        self.bind("__module__", _text(span, module_name), span)
+        if self.chooses_names:
+            self.bind("__module__", Name(span, _dyn(), "__name__"), span)
+        else:
+            self.bind("__module__", _text(span, module_name), span)
         self.bind("__qualname__", _text(span, self.lowering._class_source_qualname(cd)), span)
         self.bind("__firstlineno__", IntLit(span, IntType(name="int"), self.info.firstlineno), span)
         if lacks_annotate_function(cd.body):

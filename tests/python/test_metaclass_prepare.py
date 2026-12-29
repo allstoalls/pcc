@@ -130,13 +130,77 @@ if __name__ == "__main__":
 '''
 
 
+# The mapping sees the lookup of __name__ and the store of __classdictcell__.
+_SEEN_BY_THE_MAPPING = '''
+class Names(dict):
+    def __getitem__(self, name):
+        print("get", name)
+        return dict.__getitem__(self, name)
+
+    def __setitem__(self, name, value):
+        print("set", name)
+        dict.__setitem__(self, name, value)
+
+
+class Meta(type):
+    @classmethod
+    def __prepare__(meta, name, bases):
+        return Names()
+
+
+class Plain(metaclass=Meta):
+    value = 1
+
+    def method(self):
+        return self.value
+
+
+class Annotated(metaclass=Meta):
+    value = 1
+
+    def method(self, other: int) -> str:
+        return "x"
+
+
+class Fields(metaclass=Meta):
+    size: int = 3
+
+
+print(Plain.__module__, Annotated.__module__, Fields.__annotations__)
+
+
+class Conditional(metaclass=Meta):
+    if len("ab") == 2:
+        def inner(self):
+            return 2
+    else:
+        other = 1
+
+
+class Bare(metaclass=Meta):
+    """Text."""
+    word = "a"
+    pair = [n for n in range(2)]
+
+
+class Own(metaclass=Meta):
+    __name__ = "renamed"
+    where = __name__
+
+
+print(Bare.__module__, Own.__module__, Own.where, sorted(Conditional.__dict__))
+'''
+
+
 @pytest.mark.parametrize("program, library", (
     (_METHOD + _HOOK_RUNS, None),
     ("from lib import prepared_method\n" + _HOOK_RUNS, _METHOD),
     (_HOOK_AND_BASE, None),
     (_NOT_A_MAPPING, None),
     (_DATA_DESCRIPTOR, None),
-), ids=("own-method", "imported-method", "inherited-new", "not-a-mapping", "data-descriptor"))
+    (_SEEN_BY_THE_MAPPING, None),
+), ids=("own-method", "imported-method", "inherited-new", "not-a-mapping", "data-descriptor",
+        "seen-by-the-mapping"))
 def test_class_statements_match_cpython(tmp_path, threaded_pcc_runtime_archive, program, library):
     names = ["main"]
     (tmp_path / "main.py").write_text(program, encoding="utf-8")
