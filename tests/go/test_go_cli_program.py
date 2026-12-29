@@ -20,7 +20,6 @@ from pcc.driver.cli_go_program import host_go_target
 HOST = host_go_target()
 UNAVAILABLE = None if HOST else "requires an arm64 Darwin or x86_64 Linux host for owned linking"
 REFERENCE = os.environ.get("PCC_GO_REFERENCE") or shutil.which("go")
-APPLE_SHIFT_UNAVAILABLE = None if HOST.endswith("apple-darwin") else "the Apple arm64 shift boundary"
 
 PROGRAMS = {
     "println-values": ("package main\n\nfunc add(a, b int) int { return a + b }\n\n"
@@ -37,16 +36,8 @@ PROGRAMS = {
 }
 SIGNED_SHIFT = ("package main\n\nfunc f(n int) int { return 1 << n }\n\n"
                 "func main() {\n\tprintln(f(3))\n\tprintln(f(-1))\n}\n")
-# Collect the same source identities on every platform. Only Linux currently
-# executes the dynamic signed-shift panic; Darwin's rejection remains a
-# separately owned assertion below, not an omitted raw inventory row.
 PROGRAMS["negative-shift"] = (SIGNED_SHIFT, 2, "8\npanic: runtime error: negative shift amount\n")
-PROGRAM_CASES = [
-    pytest.param(name, id=name, marks=pytest.mark.pcc_gate(
-        unavailable=None if HOST.endswith("linux-gnu") else "negative shift panic execution requires Linux",
-    )) if name == "negative-shift" else name
-    for name in sorted(PROGRAMS)
-]
+PROGRAM_CASES = sorted(PROGRAMS)
 
 
 def build(tmp_path, name, text):
@@ -102,10 +93,3 @@ def test_go_source_errors_and_missing_main_fail_without_output(tmp_path, capsys)
     built, binary = build(tmp_path, "typeerror", "package main\n\nfunc main() {\n\tvar x int = \"s\"\n\tprintln(x)\n}\n")
     assert built == 1 and not binary.exists()
     assert capsys.readouterr().err.startswith("Error: ")
-
-
-@pytest.mark.pcc_gate(unavailable=APPLE_SHIFT_UNAVAILABLE)
-def test_dynamic_signed_shift_panic_stays_explicit_on_apple_arm64(tmp_path, capsys):
-    built, binary = build(tmp_path, "shift", SIGNED_SHIFT)
-    assert built == 1 and not binary.exists()
-    assert "go.unsupported.negative-shift-panic" in capsys.readouterr().err

@@ -183,11 +183,10 @@ def test_scalar_programs_do_not_select_the_managed_runtime():
     assert not compile_source(original("int x=42;return x;")).managed_runtime
 
 
-def test_other_targets_do_not_receive_the_managed_envelope():
-    with pytest.raises(UnsupportedJava) as caught:
-        compile_source(original("int[] a={42};return a[0];"), target="aarch64-unknown-linux-gnu")
-    assert caught.value.code == "java.unsupported.array-storage"
-    assert "admitted only for x86_64-unknown-linux-gnu" in str(caught.value)
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+                                    "wasm64-unknown-unknown"])
+def test_every_program_target_has_managed_arrays(target):
+    assert compile_source(original("int[] a={42};return a[0];"), target=target).managed_runtime
 
 
 @pytest.mark.parametrize("name,text,code", GAPS, ids=[row[0] for row in GAPS])

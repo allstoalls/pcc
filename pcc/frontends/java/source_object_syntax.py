@@ -289,7 +289,20 @@ class ObjectParser(SourceParser):
         if "synchronized" in mods or "native" in mods and not self.trusted:
             name.error("synchronized and native methods require monitors or native linkage",
                        code="java.unsupported.special-method-modifiers")
-        parameters, types, finals, varargs = self.formal_parameters(name, receiver="static" not in mods)
+        startup = None
+        if (name.text == "main" and {"public", "static"} <= mods and result == "void"
+                and self.peek(1).text == "String"):
+            # The startup array is not modeled, as in the static domain.
+            place = self.position
+            self.expect("(")
+            startup = self.startup_parameter()
+            if startup is None:
+                self.position = place
+        if startup is None:
+            parameters, types, finals, varargs = self.formal_parameters(name, receiver="static" not in mods)
+        else:
+            self.expect(")")
+            parameters, types, finals, varargs = (), (), (), False
         # Generic variable arity is admitted only after its sole method
         # variable and actual array parameter are resolved in bind_method.
         result = self.array_suffix(result)
@@ -314,7 +327,7 @@ class ObjectParser(SourceParser):
         return SourceMethod(name, result, parameters, body, owner=program.name, modifiers=frozenset(modifiers),
                             parameter_types=types, parameter_final=finals, is_constructor=constructor,
                             override=override, throws=tuple(throws), is_varargs=varargs,
-                            type_parameters=type_parameters)
+                            type_parameters=type_parameters, startup_arguments=startup)
 
     def formal_parameters(self, token, *, receiver):
         self.expect("(")

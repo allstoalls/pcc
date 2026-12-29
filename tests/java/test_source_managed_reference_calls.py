@@ -103,10 +103,9 @@ def test_invalid_reference_programs_are_source_errors(fragment):
 
 
 @pytest.mark.parametrize("target",["aarch64-unknown-linux-gnu","aarch64-apple-darwin"])
-def test_managed_signature_itself_requires_the_owned_gc0_target(target):
-    with pytest.raises(UnsupportedJava) as caught:
-        compile_source("class A{static int f(A unused){return 42;}static int run(){return 42;}}",target=target)
-    assert caught.value.code=="java.unsupported.array-storage"
+def test_managed_signature_itself_selects_the_managed_runtime(target):
+    assert compile_source("class A{static int f(A unused){return 42;}static int run(){return 42;}}",
+                          target=target).managed_runtime
 
 
 def test_hidden_missing_or_inaccessible_nominal_owners_never_become_the_same_pointer_type():

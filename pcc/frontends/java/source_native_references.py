@@ -46,7 +46,6 @@ class NativeReferenceLowering:
         self.object_descriptors = {}
 
     def select(self, token):
-        self.lowerer.arrays.require_target(token)
         self.lowerer.arrays.used = True
 
     def external(self, name, result, params):

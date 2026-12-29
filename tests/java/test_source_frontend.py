@@ -55,7 +55,7 @@ def test_original_eight_argument_source_keeps_java_signature_and_export(monkeypa
 
 @pytest.mark.parametrize("target", [None, "", "i386-unknown-linux-gnu", "x86_64-unknown-linux-gnux32",
                                   "aarch64-unknown-linux-gnu_ilp32", "arm64-apple-darwin-bogus",
-                                  "x86_64-pc-windows-msvc", 'x86_64-unknown-linux-gnu"\nsource_filename="x'])
+                                  "x86_64-pc-windows-gnu-bogus", 'x86_64-unknown-linux-gnu"\nsource_filename="x'])
 def test_source_target_admission_precedes_public_ir(target, monkeypatch):
     from pcc.frontends.java.source_lowering import SourceLowerer
     def forbidden(*args, **kwargs):

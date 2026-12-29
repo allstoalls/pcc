@@ -670,7 +670,7 @@ class Lowerer:
             checked = expr.kind == "checked_string_slice"
             if checked and not self.builtin_io.owned:
                 raise UnsupportedGo(expr.token, "go.unsupported.string-bounds-panic",
-                                    "checked string slices currently require owned Linux, Apple arm64 or wasm64 terminal panic support")
+                                    "checked string slices currently require owned Linux, Apple arm64, Windows or wasm64 terminal panic support")
             base, *provided = expr.args
             header = self.expression(base)
             values = iter(provided)
@@ -729,7 +729,7 @@ class Lowerer:
             checked = expr.kind == "checked_string_index"
             if checked and not self.builtin_io.owned:
                 raise UnsupportedGo(expr.token, "go.unsupported.string-bounds-panic",
-                                    "checked string index currently requires owned Linux, Apple arm64 or wasm64 terminal panic support")
+                                    "checked string index currently requires owned Linux, Apple arm64, Windows or wasm64 terminal panic support")
             base, index = expr.args
             value = self.expression(base)
             signed = integer_signed(index.type)
@@ -895,9 +895,9 @@ class Lowerer:
         # Counts are evaluated once after the already captured left operand.
         amount = self.expression(expr.args[1])
         if integer_signed(expr.args[1].type):
-            if self.builtin_io.darwin or not self.builtin_io.owned:
+            if not self.builtin_io.owned:
                 raise UnsupportedGo(expr.token, "go.unsupported.negative-shift-panic",
-                                    "dynamic signed shifts require owned Linux or wasm64 terminal panic support")
+                                    "dynamic signed shifts require owned terminal panic support")
             from pcc.frontends.go.runtime_provider import NEGATIVE_SHIFT_ERROR
             panic = self.function.append_basic_block("negative_shift_count")
             shift = self.function.append_basic_block("nonnegative_shift_count")
@@ -926,7 +926,7 @@ class Lowerer:
         """
         if not self.builtin_io.owned:
             raise UnsupportedGo(expr.token, 'go.unsupported.builtin-io',
-                                'the dynamic division-by-zero panic currently requires owned Linux, Apple arm64 or wasm64 I/O')
+                                'the dynamic division-by-zero panic currently requires owned Linux, Apple arm64, Windows or wasm64 I/O')
         from pcc.frontends.go.runtime_provider import runtime_object
         panic_block = self.function.append_basic_block("division_by_zero")
         divide_block = self.function.append_basic_block("division")

@@ -8,7 +8,9 @@ allocator or runtime. No defer, recover, goroutine, interface-payload or foreign
 callback route is admitted. Full Go panicking/unwind remains unimplemented.
 """
 from pcc.ir.compat import ir
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_wasm64_triple
+from pcc.backend.self_backend_target_match import (
+    is_aarch64_darwin_triple, is_wasm64_triple, is_x86_64_windows_triple,
+)
 from pcc.frontends.go.diagnostics import UnsupportedGo
 from pcc.frontends.go.types import Results, integer_signed, is_string, result_types
 from pcc.frontends.go.records import underlying
@@ -41,8 +43,9 @@ class BuiltinIO:
         # macOS has no stable system-call ABI: its libSystem entries are the
         # platform interface (as for the C frontend), not a foreign runtime.
         self.darwin = is_aarch64_darwin_triple(owner.module.triple)
+        self.windows = is_x86_64_windows_triple(owner.module.triple)
         # wasm64's host takes the Linux x86-64 system calls.
-        self.owned = (self.darwin or 'linux' in owner.module.triple.split('-')
+        self.owned = (self.darwin or self.windows or 'linux' in owner.module.triple.split('-')
                       or is_wasm64_triple(owner.module.triple))
 
     def external(self, name, result, parameters):
@@ -52,7 +55,7 @@ class BuiltinIO:
         return ir.Function(self.owner.module, ir.FunctionType(result, parameters), name)
 
     def exit_status(self, builder, code):
-        if self.darwin:
+        if self.darwin or self.windows:
             builder.call(self.external('_exit', ir.VoidType(), [I32]), [ir.Constant(I32, code)])
         else:
             self.syscall(builder, self.exit_number, number(code))
@@ -66,6 +69,8 @@ class BuiltinIO:
             return self.write_function
         if self.darwin:
             return self.darwin_write_helper()
+        if self.windows:
+            return self.windows_write_helper()
         f = ir.Function(self.owner.module, ir.FunctionType(ir.VoidType(), [I8.as_pointer(), I64]),
                         '__pcc_go_builtin_write_all')
         f.linkage = 'internal'
@@ -132,6 +137,19 @@ class BuiltinIO:
         self.syscall(b, self.exit_number, number(2))
         b.unreachable()
         b.position_at_end(blocks['done'])
+        b.ret_void()
+        return f
+
+    def windows_write_helper(self):
+        """Write every byte to standard error. Windows has no SIGPIPE: a closed pipe ends the write."""
+        from pcc.frontends.platform_output import PlatformOutput
+        f = ir.Function(self.owner.module, ir.FunctionType(ir.VoidType(), [I8.as_pointer(), I64]),
+                        '__pcc_go_builtin_write_all')
+        f.linkage = 'internal'
+        self.write_function = f
+        b = ir.IRBuilder(f.append_basic_block('entry'))
+        write = PlatformOutput(self.owner.module, '__pcc_go_windows', None).write_helper()
+        b.call(write, [ir.Constant(I32, 2), *f.args])
         b.ret_void()
         return f
 
@@ -318,7 +336,7 @@ class BuiltinIO:
     def emit(self, expr):
         if not self.owned:
             raise UnsupportedGo(expr.token, 'go.unsupported.builtin-io',
-                                'bootstrap output and terminal panic currently require owned Linux, Apple arm64 or wasm64 I/O')
+                                'bootstrap output and terminal panic currently require owned Linux, Apple arm64, Windows or wasm64 I/O')
         runtime_error = (getattr(expr.args[0], 'runtime_error', None)
                          if expr.value == 'panic' and len(expr.args) == 1 else None)
         if runtime_error is not None:

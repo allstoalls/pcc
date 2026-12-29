@@ -2,8 +2,7 @@
 
 The program, the C observer (ObjectRuntimeObserve.c) and a startup are
 compiled, assembled and linked by PCC alone for the host: arm64 Mach-O on
-Apple silicon, x86-64 ELF on Linux. The product admits managed Java only for
-Linux, so an arm64 host lifts that check inside the test.
+Apple silicon, x86-64 ELF on Linux.
 """
 import functools
 from pathlib import Path
@@ -15,7 +14,7 @@ import tempfile
 
 import pytest
 
-from pcc.frontends.java import compile_sources, source, source_object_lowering
+from pcc.frontends.java import compile_sources
 
 LINUX, DARWIN = "x86_64-unknown-linux-gnu", "arm64-apple-darwin"
 HOST = (DARWIN if sys.platform == "darwin" and platform.machine() == "arm64"
@@ -111,11 +110,8 @@ def link_program(compilation):
 
 
 def compile_for_host(sources, entry_class, descriptor="(I)V", assertions=False):
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(source, "MANAGED_TARGET", HOST)
-        patch.setattr(source_object_lowering, "MANAGED_TARGET", HOST)
-        return compile_sources(sources, entry_class=entry_class, descriptor=descriptor, target=HOST,
-                               assertions=assertions)
+    return compile_sources(sources, entry_class=entry_class, descriptor=descriptor, target=HOST,
+                           assertions=assertions)
 
 
 class Outcome:

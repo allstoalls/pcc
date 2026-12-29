@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from .artifact import JavaCompilation
 from .diagnostics import JavaError, UnsupportedJava
 from .source_lowering import SourceLowerer
-from .source_native_arrays import MANAGED_TARGET
 from .source_object_lowering import ObjectLowerer
 from .source_object_project import parse_object_units
 from .source_object_sema import analyze_object_project
@@ -22,17 +21,18 @@ def _admit_target(target):
         is_aarch64_linux_triple,
         is_wasm64_triple,
         is_x86_64_linux_triple,
+        is_x86_64_windows_triple,
     )
     if type(target) is str:
         parts = target.lower().split("-")
-        if is_wasm64_triple(target):
+        if is_wasm64_triple(target) or is_x86_64_windows_triple(target):
             return
         if is_aarch64_darwin_triple(target) and len(parts) == 3:
             return
         if (is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target)) and (
                 len(parts) != 4 or parts[3] in ("gnu", "musl")):
             return
-    raise UnsupportedJava(f"unsupported Java source target/ABI {target!r}; require an owned LP64 Linux, arm64 Darwin or wasm64 target", code="java.unsupported.target-abi")
+    raise UnsupportedJava(f"unsupported Java source target/ABI {target!r}; require an owned Linux, arm64 Darwin, x86-64 Windows or wasm64 target", code="java.unsupported.target-abi")
 
 
 def _find_entry(program, entry, descriptor):
@@ -94,8 +94,6 @@ def _compile_units(units, entry_class, entry, descriptor, target, assertions):
         return _compile_static(units, entry_class, entry, descriptor, target, parsed)
     except UnsupportedJava as error:
         gap = error
-    if target != MANAGED_TARGET:
-        raise gap
     try:
         compilation = _compile_objects(units, entry_class, entry, descriptor, target, parsed, assertions)
     except JavaError as error:
@@ -189,9 +187,6 @@ def _compile_annotation_units(units, owner, entry, descriptor, target, assertion
             sum(len(text) for text in standard.values()) > 8_388_608):
         raise UnsupportedJava("source project exceeds the combined annotation source budget",
                               code="java.unsupported.project-size-limit")
-    if target != MANAGED_TARGET:
-        raise UnsupportedJava("annotation metadata compilation requires the managed Java target",
-                              code="java.unsupported.annotations")
     require_production_standard_sources(standard)
     registry = Registry(dict(declarations), dict(standard))
     programs = [program for name, text in units for program in ProductionAnnotationParser(text, name).parse_unit()]

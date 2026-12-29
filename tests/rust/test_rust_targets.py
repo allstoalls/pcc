@@ -92,10 +92,11 @@ def test_invalid_or_unsupported_targets_fail_before_lowering(triple):
         compile_source(target_triple=triple)
 
 
-@pytest.mark.parametrize("triple", ["aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
-def test_registered_but_not_rust_qualified_target_is_explicit(triple):
-    with pytest.raises(RustError, match="not yet qualified"):
-        compile_source(target_triple=triple)
+@pytest.mark.parametrize("triple", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-pc-windows-msvc",
+                                    "wasm64-unknown-unknown"])
+def test_every_program_target_has_an_object(triple):
+    result = compile_source(target_triple=triple)
+    assert result.module.triple == triple and result.emit_object()
 
 
 @pytest.mark.parametrize("field,value", [("triple", "arm64-apple-darwin"), ("data_layout", "E-p:32:32")])

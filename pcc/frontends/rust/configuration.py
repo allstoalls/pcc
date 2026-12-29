@@ -23,7 +23,8 @@ from .syntax import RustError
 
 # Built-in cfg of each admitted target: rustc 1.92.0 `rustc --print cfg
 # --target T` with default codegen options, minus the option-dependent
-# `debug_assertions` and `panic` entries (CfgOptions supplies them).
+# `debug_assertions` and `panic` entries (CfgOptions supplies them). The arm64
+# Linux and Windows records were read from rustc 1.91.1.
 _LINUX_X86_64 = (
     ('target_abi', ''), ('target_arch', 'x86_64'), ('target_endian', 'little'),
     ('target_family', 'unix'), ('target_feature', 'fxsr'), ('target_feature', 'sse'),
@@ -46,6 +47,21 @@ TARGET_CFG = {
         ('target_has_atomic', '64'), ('target_has_atomic', '8'), ('target_has_atomic', 'ptr'),
         ('target_os', 'macos'), ('target_pointer_width', '64'), ('target_vendor', 'apple'),
         ('unix', None),
+    ),
+    'aarch64-unknown-linux-gnu': (
+        ('target_abi', ''), ('target_arch', 'aarch64'), ('target_endian', 'little'), ('target_env', 'gnu'),
+        ('target_family', 'unix'), ('target_feature', 'neon'), ('target_has_atomic', '128'),
+        ('target_has_atomic', '16'), ('target_has_atomic', '32'), ('target_has_atomic', '64'),
+        ('target_has_atomic', '8'), ('target_has_atomic', 'ptr'), ('target_os', 'linux'),
+        ('target_pointer_width', '64'), ('target_vendor', 'unknown'), ('unix', None),
+    ),
+    'x86_64-pc-windows-msvc': (
+        ('target_abi', ''), ('target_arch', 'x86_64'), ('target_endian', 'little'), ('target_env', 'msvc'),
+        ('target_family', 'windows'),
+        *(('target_feature', feature) for feature in ('cmpxchg16b', 'fxsr', 'sse', 'sse2', 'sse3')),
+        ('target_has_atomic', '128'), ('target_has_atomic', '16'), ('target_has_atomic', '32'),
+        ('target_has_atomic', '64'), ('target_has_atomic', '8'), ('target_has_atomic', 'ptr'),
+        ('target_os', 'windows'), ('target_pointer_width', '64'), ('target_vendor', 'pc'), ('windows', None),
     ),
     'wasm64-unknown-unknown': (
         ('target_abi', ''), ('target_arch', 'wasm64'), ('target_endian', 'little'), ('target_env', ''),
@@ -77,6 +93,8 @@ _ALIGNED_WIDTHS = {
     'x86_64-unknown-linux-musl': _X86_64_ALIGNED,
     'aarch64-apple-darwin': _DARWIN_ALIGNED,
     'arm64-apple-darwin': _DARWIN_ALIGNED,
+    'aarch64-unknown-linux-gnu': _DARWIN_ALIGNED,
+    'x86_64-pc-windows-msvc': _DARWIN_ALIGNED,
     'wasm64-unknown-unknown': _X86_64_ALIGNED,
 }
 _TARGET_CFG_PROFILES = {

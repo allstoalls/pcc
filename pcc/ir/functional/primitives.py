@@ -297,6 +297,50 @@ def _write_to(runtime, builder, descriptor, value):
     return word(1)
 
 
+def _windows_arguments(runtime, function, b):
+    """The bytes of `arguments` from the UTF-16 command line. The start of the runtime has already read it once."""
+    output, pointer = runtime.output, I8.as_pointer()
+    counter, index, total = b.alloca(I32), b.alloca(I64), b.alloca(I64)
+    vector = b.bitcast(b.call(output.external("CommandLineToArgvW", pointer, [pointer, I32.as_pointer()]), [
+        b.call(output.external("GetCommandLineW", pointer, []), []), counter]), pointer.as_pointer())
+    count = b.sext(b.load(counter), I64)
+    length = output.external("strlen", I64, [pointer])
+
+    def each(name, body):
+        test, step, done = (function.append_basic_block(name + part) for part in ("_test", "_step", "_done"))
+        b.store(word(0), index)
+        b.branch(test)
+        b.position_at_end(test)
+        place = b.load(index)
+        b.cbranch(b.icmp_signed("<", place, count), step, done)
+        b.position_at_end(step)
+        body(b.gep(vector, [place]))
+        b.store(b.add(place, word(1)), index)
+        b.branch(test)
+        b.position_at_end(done)
+
+    def convert(slot):
+        item = b.call(output.external("pcc_win_utf8", pointer, [pointer]), [b.load(slot)])
+        b.store(item, slot)
+        b.store(b.add(b.load(total), b.add(b.call(length, [item]), word(1))), total)
+
+    b.store(word(0), total)
+    each("convert", convert)
+    text = runtime.new_bytes(b, b.load(total))
+    b.store(word(0), total)
+
+    def copy(slot):
+        item, at = b.load(slot), b.load(total)
+        size = b.add(b.call(length, [item]), word(1))
+        runtime.move(b, b.gep(runtime.payload(b, text), [at]), item, size)
+        b.call(output.external("free", ir.VoidType(), [pointer]), [item])
+        b.store(b.add(at, size), total)
+
+    each("copy", copy)
+    b.call(output.external("LocalFree", pointer, [pointer]), [b.bitcast(vector, pointer)])
+    return text
+
+
 @operation("arguments", "")
 def _arguments(runtime, builder):
     """The name of the program and its arguments, each with a zero byte after it."""
@@ -311,6 +355,8 @@ def _arguments(runtime, builder):
             size = b.add(b.sub(end, b.ptrtoint(first, I64)), word(1))
             text = runtime.new_bytes(b, size)
             runtime.move(b, runtime.payload(b, text), first, size)
+        elif output.windows:
+            text = _windows_arguments(runtime, function, b)
         else:
             path = runtime.bytes_data(b"/proc/self/cmdline")
             descriptor = output.open(b, path, "input")

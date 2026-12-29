@@ -28,12 +28,12 @@ def test_managed_selection_defaults_off_without_imports_or_output(tmp_path):
     assert not missing.exists()
 
 
-@pytest.mark.parametrize("target", ["aarch64-unknown-linux-gnu", "arm64-apple-darwin"])
-def test_managed_selection_rejects_unqualified_lanes_before_build(tmp_path, target):
+@pytest.mark.parametrize("target", ["riscv64-unknown-linux-gnu", "i686-pc-windows-msvc"])
+def test_managed_selection_rejects_other_targets_before_build(tmp_path, target):
     from pcc.runtime.shared_managed_build import managed_runtime_objects
 
     out = tmp_path / "not-created"
-    with pytest.raises(ValueError, match="Linux x86-64 only"):
+    with pytest.raises(ValueError, match="no shared managed runtime for "):
         managed_runtime_objects("missing", str(out), target, enabled=True)
     assert not out.exists()
 

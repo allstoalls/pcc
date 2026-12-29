@@ -15,18 +15,18 @@ route to the terminal report. Foreign-entry thunks remain unmarked.
 """
 from collections import deque
 
+from pcc.backend.self_backend_target_match import is_wasm64_triple
 from pcc.backend.self_backend_unwind import SITE
 from pcc.ir.compat import ir
 
 from .artifact import JavaCompilation, method_body_symbol, method_symbol
-from .diagnostics import UnsupportedJava
 from .floating_semantics import converted_constant
 from .integer_semantics import emit_binary
 from .managed_objects import PRIMITIVE_SIZES
 from .source_exception_lowering import CatchFrame, InitializerBoundary, contains_handler
 from .source_floating_text import constant_text
 from .source_lowering import OPERATIONS, SourceLowerer
-from .source_native_arrays import MANAGED_TARGET, NativeArrayLowering
+from .source_native_arrays import NativeArrayLowering
 from .source_object_project import method_key
 from .source_object_runtime import (
     COMPONENT_WORD, I1, I32, I64, NULL, ObjectRuntime, POINTER, TABLE_WORD, TYPE_WORD, class_name, text_units, word,
@@ -93,9 +93,6 @@ class ObjectLowerer(SourceLowerer):
     # Emission worklist ---------------------------------------------------
 
     def lower(self, entry):
-        if self.module.triple != MANAGED_TARGET:
-            raise UnsupportedJava("Java objects use the shared managed runtime, admitted only for " + MANAGED_TARGET,
-                                  code="java.unsupported.array-storage")
         for program in self.project.user_programs:
             for method in (*program.methods, *program.constructors):
                 if method.body is not None:
@@ -294,6 +291,15 @@ class ObjectLowerer(SourceLowerer):
         unwind = self.runtime.external("__pcc_unwind", ir.VoidType(), [POINTER, POINTER])
         frame_pointer = b.call(frame, [ir.Constant(I32, 0)])
         b.call(unwind, [value, frame_pointer])
+        self.uncaught(b, value)
+        if is_wasm64_triple(self.module.triple) and "__pcc_unwind_ended" not in self.module.globals:
+            # The engine unwinds there: an exception that no frame may catch ends here (pcc.ir.unwinding).
+            ended = ir.Function(self.module, ir.FunctionType(ir.VoidType(), [POINTER]), "__pcc_unwind_ended")
+            ended.linkage = "weak"
+            self.uncaught(ir.IRBuilder(ended.append_basic_block("entry")), ended.args[0])
+
+    def uncaught(self, b, value):
+        """Report the exception as `java` does and end the process."""
         b.call(self.library(TRAPS, "uncaught", "(Ljava/lang/Throwable;)V"), [value])
         b.unreachable()
 

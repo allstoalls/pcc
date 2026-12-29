@@ -36,34 +36,25 @@ def _program_ir(language, path, target):
 
 
 def compile_functional_program(language, path, output, write_error, *, emit_ir=False, target=""):
+    from pcc.driver.cli_program_link import program_path, program_target, publish_program
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
-    host = host_target_triple()
-    target = target or host
     try:
         if not os.path.isfile(path):
             raise ValueError("input file not found: " + path)
-        from pcc.backend.self_backend_target_match import is_wasm64_triple
-        wasm = is_wasm64_triple(target)
-        if (not emit_ir and not wasm
-                and (target != host or host not in ("arm64-apple-darwin", "x86_64-unknown-linux-gnu"))):
-            raise ValueError("managed programs require a local macOS arm64 or Linux x86_64 runtime, or a wasm64 target")
-        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else ".wasm" if wasm else "")
+        target = program_target(target, host_target_triple())
+        destination = output or (os.path.splitext(path)[0] + ".ll" if emit_ir else program_path(path, "", target))
         if os.path.realpath(destination) == os.path.realpath(path):
             raise ValueError("output would overwrite the source file: " + path)
         text = str(_program_ir(language, os.path.abspath(path), target))
         if emit_ir:
-            image = text.encode("utf-8")
+            from pcc.driver.cli_shared_paths import publish_program_output
+
+            publish_program_output(destination, text.encode("utf-8"), executable=False)
         else:
             from pcc.driver.cli_functional_link import link_functional_program
 
-            image = link_functional_program(text, target)
-            if wasm:
-                from pcc.backend.wasm64_program import package_wasm64_program
-
-                image = package_wasm64_program(image, destination)
-        from pcc.driver.cli_shared_paths import publish_program_output
-        publish_program_output(destination, image, executable=not emit_ir and not wasm)
+            publish_program(path, destination, link_functional_program(text, target), target)
     except (OSError, ValueError, RuntimeError) as error:
         write_error("Error: " + str(error))
         return 1

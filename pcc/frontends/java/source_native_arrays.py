@@ -26,7 +26,6 @@ cannot host them.
 """
 from pcc.ir.compat import ir
 
-from .diagnostics import UnsupportedJava
 from .source_types import ArrayType, widening
 from .source_native_references import reference
 from .source_native_statics import StaticBinding, array_length, proven_index, start_node
@@ -36,7 +35,6 @@ COMPONENT_BYTES = {"boolean": 1, "byte": 1, "short": 2, "char": 2, "int": 4, "lo
 # Local initialization bound, far below the envelope's own limits.
 MAX_INITIALIZER_COMPONENTS = 65536
 PRIMITIVE_VARIABLES = frozenset(COMPONENT_BYTES) | {"float", "double"}
-MANAGED_TARGET = "x86_64-unknown-linux-gnu"
 # py_shared_managed descriptor layout, version 1: six i64 words.
 DESCRIPTOR_VERSION = 1
 ALLOCATION_FAILURE = b"pcc: Java array allocation failed (OutOfMemoryError requires shared Java exception support)\n\0"
@@ -287,12 +285,6 @@ class NativeArrayLowering:
         self.message = None
         self.used = False
 
-    def require_target(self, token):
-        if self.module.triple != MANAGED_TARGET:
-            raise UnsupportedJava(str(token.filename) + ":" + str(token.line) + ":" + str(token.column)
-                                  + ": Java arrays use the shared managed runtime, admitted only for "
-                                  + MANAGED_TARGET, code="java.unsupported.array-storage")
-
     def external(self, name, result, arguments):
         if name not in self.functions:
             self.functions[name] = ir.Function(self.module, ir.FunctionType(result, arguments), name)
@@ -336,7 +328,6 @@ class NativeArrayLowering:
         self.allocate_initializer(node.token, node.value, node.children[0], slot)
 
     def allocate_initializer(self, token, dtype, initializer, slot):
-        self.require_target(token)
         self.used = True
         lowerer = self.lowerer
         builder = lowerer.builder

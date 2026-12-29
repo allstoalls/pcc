@@ -299,7 +299,6 @@ class NativeStatics:
             fields = [f for f in program.fields if f.native_storage is not None]
             if not fields and not program.static_initializers:
                 continue
-            lower.arrays.require_target(fields[0].token if fields else program.static_initializers[0].token)
             lower.arrays.used = True
             owner = program.name
             name = "__pcc_java_static_" + owner.encode().hex()

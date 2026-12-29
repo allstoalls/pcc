@@ -1,12 +1,13 @@
 """Owned program output to a file descriptor, shared by source frontends.
 
 Writes every byte (retrying EINTR) and formats 64-bit integers as decimal.
-Linux uses raw system calls; Apple arm64 uses libSystem (`write`, `__error`,
-`_exit`), as macOS has no stable system-call ABI. No buffering, locking or
+Linux and wasm64 use raw system calls. Apple arm64 uses libSystem (`write`,
+`__error`, `_exit`) and Windows the owned runtime's `pcc_win_*` functions, as
+neither system has a stable system-call ABI. No buffering, locking or
 signal policy is implemented here; each frontend's startup owns that.
 """
 from pcc.ir.compat import ir
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_windows_triple
 
 I1, I8, I32, I64 = ir.IntType(1), ir.IntType(8), ir.IntType(32), ir.IntType(64)
 EINTR = 4
@@ -28,6 +29,7 @@ class PlatformOutput:
         self.prefix = prefix
         self.failure_status = failure_status
         self.darwin = is_aarch64_darwin_triple(module.triple)
+        self.windows = is_x86_64_windows_triple(module.triple)
         machine = module.triple.split('-', 1)[0]
         arm = machine in ('aarch64', 'arm64')
         self.write_number = 64 if arm else 1
@@ -46,9 +48,17 @@ class PlatformOutput:
             return existing
         return ir.Function(self.module, ir.FunctionType(result, parameters), name)
 
+    def _call(self, builder, name, number, arguments):
+        """A service with 64-bit arguments that returns a system's negated error number, as Linux calls do."""
+        if self.windows:
+            return builder.call(self.external(name, I64, [argument.type for argument in arguments]), arguments)
+        arguments = [builder.ptrtoint(argument, I64) if isinstance(argument.type, ir.PointerType) else argument
+                     for argument in arguments]
+        return builder.syscall6(_number(number), *arguments, *[_number(0) for _ in range(6 - len(arguments))])
+
     def exit(self, builder, status):
         """End the process. `status` is a number or a value of 32 bits."""
-        if self.darwin:
+        if self.darwin or self.windows:
             status = ir.Constant(I32, status) if isinstance(status, int) else status
             builder.call(self.external('_exit', ir.VoidType(), [I32]), [status])
         else:
@@ -61,24 +71,21 @@ class PlatformOutput:
         if self.darwin:
             read = self.external('read', I64, [I32, I8.as_pointer(), I64])
             return builder.call(read, [descriptor, address, count])
-        return builder.syscall6(_number(self.read_number), builder.sext(descriptor, I64), builder.ptrtoint(address, I64),
-                                count, _number(0), _number(0), _number(0))
+        return self._call(builder, 'pcc_win_read', self.read_number, [builder.sext(descriptor, I64), address, count])
 
     def write(self, builder, descriptor, address, count):
         """Write once. The number of bytes written, negative after an error."""
         if self.darwin:
             write = self.external('write', I64, [I32, I8.as_pointer(), I64])
             return builder.call(write, [descriptor, address, count])
-        return builder.syscall6(_number(self.write_number), builder.sext(descriptor, I64), builder.ptrtoint(address, I64),
-                                count, _number(0), _number(0), _number(0))
+        return self._call(builder, 'pcc_win_write', self.write_number, [builder.sext(descriptor, I64), address, count])
 
     def seek(self, builder, descriptor, offset, start):
         """Move the place in a file, from its start (0), the place (1) or its end (2). The new place, negative after an error."""
         if self.darwin:
             seek = self.external('lseek', I64, [I32, I64, I32])
             return builder.call(seek, [descriptor, offset, builder.trunc(start, I32)])
-        return builder.syscall6(_number(self.seek_number), builder.sext(descriptor, I64), offset, start,
-                                _number(0), _number(0), _number(0))
+        return self._call(builder, 'pcc_win_seek_file', self.seek_number, [builder.sext(descriptor, I64), offset, start])
 
     def outcome(self, builder, result):
         """The 64-bit result of one of these calls, with the system's number of an error negated."""
@@ -97,6 +104,10 @@ class PlatformOutput:
                 return builder.call(self.external('creat', I32, [I8.as_pointer(), I32]), [path, ir.Constant(I32, 0o666)])
             flags = ir.Constant(I32, {'input': 0, 'append': 9, 'update': 2}[purpose])
             return builder.call(self.external('open', I32, [I8.as_pointer(), I32]), [path, flags])
+        if self.windows:  # The access: read, write or both. The disposition: an existing, a new or any file.
+            access, disposition = {'input': (0, 0), 'output': (1, 1), 'append': (1, 2), 'update': (2, 0)}[purpose]
+            return builder.trunc(self._call(builder, 'pcc_win_open_file', None, [
+                path, _number(access), _number(disposition)]), I32)
         flags = {'input': 0, 'output': 577, 'append': 1089, 'update': 2}[purpose]
         return builder.trunc(builder.syscall6(
             _number(self.open_number), _number(-100), builder.ptrtoint(path, I64), _number(flags), _number(0o666),
@@ -105,7 +116,7 @@ class PlatformOutput:
     def close(self, builder, descriptor):
         if self.darwin:
             return builder.call(self.external('close', I32, [I32]), [descriptor])
-        return builder.syscall6(_number(self.close_number), builder.sext(descriptor, I64), *[_number(0)] * 5)
+        return self._call(builder, 'pcc_win_close', self.close_number, [builder.sext(descriptor, I64)])
 
     def write_helper(self):
         """void __pcc_rust_std_write_all(i32 fd, i8* bytes, i64 length)."""
@@ -130,8 +141,7 @@ class PlatformOutput:
         if self.darwin:
             written = b.call(self.external('write', I64, [I32, I8.as_pointer(), I64]), [f.args[0], address, count])
         else:
-            written = b.syscall6(_number(self.write_number), b.sext(f.args[0], I64), b.ptrtoint(address, I64),
-                                 count, _number(0), _number(0), _number(0))
+            written = self.write(b, f.args[0], address, count)
         b.cbranch(b.icmp_signed('>', written, _number(0)), advance, failed)
         b.position_at_end(advance)
         b.store(b.gep(address, [written]), pointer)
