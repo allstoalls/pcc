@@ -45,6 +45,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
+    PYBYTEARRAYOBJECT_EXPORTS_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -99,6 +100,10 @@ from pcc.unsafe import (
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
+pcc_thread_world_stop_epoch_held = extern("pcc_thread_world_stop_epoch_held", (), c_int64)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_memoryview_free_owned_buffer = extern("pcc_memoryview_free_owned_buffer", (c_ptr,), c_void)
 pcc_capi_exporter_view = extern("pcc_capi_exporter_view", (c_ptr,), c_ptr)
@@ -330,15 +335,28 @@ def _live(view) -> int:
     return 0
 
 
-def _count_export(base, delta: int) -> None:
-    """The view owns its exporter. Only the payload counts resize exclusions."""
+def _export_storage(base):
+    """The actual bytearray storage, borrowed through the held base."""
     tag: int = _tag(base)
     if tag == PY_TYPE_BYTEARRAY:
-        py_bytearray_view_export(base, delta)
-    elif tag != PY_TYPE_BYTES and tag != -1:
-        storage = py_bytearray_payload(base)
-        if ptr_is_null(storage) == 0:
-            py_bytearray_view_export(storage, delta)
+        return base
+    if tag != PY_TYPE_BYTES and tag != -1:
+        return py_bytearray_payload(base)
+    return null()
+
+
+def _count_export(base, delta: int) -> None:
+    """The view owns its exporter. Only the payload counts resize exclusions."""
+    storage = _export_storage(base)
+    if ptr_is_null(storage) == 0:
+        py_bytearray_view_export(storage, delta)
+
+
+def _publish(view):
+    # All raw layout words and the counted base/export must precede tracking.
+    if ptr_is_null(view) == 0:
+        py_gc_track(view)
+    return view
 
 
 def _new(base, ndim: int, itemsize: int, text, readonly: int):
@@ -415,7 +433,7 @@ def py_memoryview_new(source):
     if tag == PY_TYPE_MEMORYVIEW:
         if _live(source) != 0:
             return null()
-        return _clone(source)
+        return _publish(_clone(source))
     if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
         # A bytes subclass instance exports the buffer of the exact bytes it
         # holds. The view's base is that bytes, so its .obj is the held
@@ -429,7 +447,7 @@ def py_memoryview_new(source):
                 # the object CPython gives.
                 view = null()
                 if _live(exported) == 0:
-                    view = _clone(exported)
+                    view = _publish(_clone(exported))
                 py_decref(exported)
                 return view
             if py_err_occurred() != 0:
@@ -460,7 +478,7 @@ def _storage_view(owner, source, readonly: int):
     store_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET, length)
     store_i64(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET + _WORD, 1)
     store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, py_bytes_data_ptr(source))
-    return view
+    return _publish(view)
 
 
 @c_abi_export("py_memoryview_over_memory")
@@ -478,6 +496,16 @@ def py_memoryview_over_memory(owner, address, size: int, readonly: int):
 def py_memoryview_over_items(owner, address, text, itemsize: int, readonly: int, ndim: int, shape):
     """The same for items in C order; ``shape`` has ``ndim`` words. The owner
     also keeps the format ``text``."""
+    return _over_items(owner, address, text, itemsize, readonly, ndim, shape, null(), -1)
+
+
+@c_abi_export("pcc_memoryview_over_strided_items")
+def pcc_memoryview_over_strided_items(owner, address, text, itemsize: int, readonly: int, ndim: int, shape, strides, nbytes: int):
+    """A C export supplies its exact strides and byte size before tracking."""
+    return _over_items(owner, address, text, itemsize, readonly, ndim, shape, strides, nbytes)
+
+
+def _over_items(owner, address, text, itemsize: int, readonly: int, ndim: int, shape, strides, nbytes: int):
     view = _new(owner, ndim, itemsize, text, readonly)
     if ptr_is_null(view) != 0:
         return null()
@@ -489,9 +517,13 @@ def py_memoryview_over_items(owner, address, text, itemsize: int, readonly: int,
         store_i64(_strides(view), dim * _WORD, size)
         size = size * length
         dim = dim - 1
+    if ptr_is_null(strides) == 0:
+        memcpy(_strides(view), strides, ndim * _WORD)
+    if nbytes >= 0:
+        size = nbytes
     store_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET, size)
     store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, address)
-    return view
+    return _publish(view)
 
 
 @c_abi_export("py_memoryview_release")
@@ -514,8 +546,34 @@ def py_memoryview_release(view) -> int:
     base = pcc_gc_load_ptr(view, slot)
     store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, null())
     _count_export(base, -1)
-    pcc_gc_store_ptr(view, slot, null())
+    pcc_gc_store_field_ptr(view, slot, null())
     return 0
+
+
+@c_abi_export("pcc_memoryview_gc_has_exports")
+def pcc_memoryview_gc_has_exports(view) -> int:
+    return 1 if atomic_load_i64(view, PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, "acquire") > 0 else 0
+
+
+@c_abi_export("pcc_memoryview_gc_prepare_clear")
+def pcc_memoryview_gc_prepare_clear(view) -> None:
+    """Final stopped verdict, before clearing ANY candidate owner slot."""
+    if pcc_thread_world_stop_epoch_held() < 0 or pcc_memoryview_gc_has_exports(view) != 0:
+        pcc_platform_abort()
+        return
+    base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
+    if ptr_is_null(base) != 0:
+        return
+    # A selected subclass can lose its payload slot during the next pass.
+    # Resolve it while the entire graph is intact. No callback or drop here.
+    storage = _export_storage(base)
+    if ptr_is_null(storage) == 0:
+        exports: int = load_i64(storage, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+        if exports <= 0:
+            pcc_platform_abort()
+            return
+        store_i64(storage, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, exports - 1)
+    store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, null())
 
 
 @c_abi_export("py_dealloc_memoryview")
@@ -1394,7 +1452,7 @@ def py_memoryview_slice(view, lo, hi, step):
     store_i64(part, PYMEMORYVIEWOBJECT_DIMS_OFFSET, count)
     store_i64(strides, 0, wrapping_mul_i64(item_stride, stride))
     store_ptr(part, PYMEMORYVIEWOBJECT_START_OFFSET, ptr_add(_start(view), first * item_stride))
-    return part
+    return _publish(part)
 
 
 def _same_layout(target, source) -> int:
@@ -1799,7 +1857,7 @@ def _cast_member(view, format_, shape):
         stride = stride * load_i64(lengths, dim * _WORD)
         dim = dim - 1
     store_ptr(result, PYMEMORYVIEWOBJECT_START_OFFSET, _start(view))
-    return result
+    return _publish(result)
 
 
 def _bound(value, default: int) -> int:
@@ -1871,7 +1929,7 @@ def _toreadonly_member(view):
     result = _clone(view)
     if ptr_is_null(result) == 0:
         store_i32(result, PYMEMORYVIEWOBJECT_READONLY_OFFSET, 1)
-    return result
+    return _publish(result)
 
 
 def _buffer_member(view, flags):
@@ -1883,7 +1941,7 @@ def _buffer_member(view, flags):
         return _raise(_EXC_BUFFER_ERROR, cstr("memoryview: underlying buffer is not writable"))
     if (request & 24) != 24 and py_memoryview_is_contiguous(view) == 0:  # PyBUF_STRIDES
         return _raise(_EXC_BUFFER_ERROR, cstr("memoryview: underlying buffer is not C-contiguous"))
-    return _clone(view)
+    return _publish(_clone(view))
 
 
 def _dimension_tuple(words, count: int):

@@ -64,8 +64,9 @@ rest of it:
             return 0
         pcc_gc_backend0_cext_edge_mode(1)
         _recompute_reachability()
-        raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
         count = collect_select(tracked, unreachable)
+        count = _filter_exported_views(unreachable, count)
+        raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
         collect_flag(count, unreachable)
         user_code = collect_hold(count, unreachable)
         deferred_drops = stack_alloc(16)
@@ -105,6 +106,7 @@ rest of it:
             _recheck_batch(unreachable, count)
             collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)
             collect_rearm(count, unreachable)
+        _prepare_memoryview_exports(unreachable, count)
         py_weakref_clear_gc0_candidates()
         collect_clear(count, unreachable)
         i: i64 = 0

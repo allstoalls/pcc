@@ -42,11 +42,12 @@ HELPERS = {
     "_recheck_batch": "pcc_gc_backend0_recheck_batch",
     "_settle_late_finalizers": "pcc_gc_backend0_settle_late_finalizers",
     "_pending_finalizer_index": "pcc_gc_backend0_pending_finalizer_index",
+    "_prepare_memoryview_exports": "pcc_gc_backend0_prepare_memoryview_exports",
 }
 MACROS = {"collect_hold", "collect_rearm", "collect_clear"}
 UNIQUE = (set(EXTERNAL) - {"pcc_gc_default_table_lock", "pcc_gc_default_table_unlock"}) | {
     "_maybe_finalize_unreachable", "_recheck_batch", "_settle_late_finalizers", "_capture_callback_holds",
-    "_revalidate_callback_holds", *MACROS,
+    "_revalidate_callback_holds", "_prepare_memoryview_exports", *MACROS,
 }
 
 
@@ -271,6 +272,7 @@ def walk(stmts, env):
             "_recheck_batch": ("_recheck_batch(unreachable, count)", "RecheckBatch()"),
             "_settle_late_finalizers": ("_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)", "SettleLate()"),
             "collect_rearm": ("collect_rearm(count, unreachable)", "RearmBatch()"),
+            "_prepare_memoryview_exports": ("_prepare_memoryview_exports(unreachable, count)", "PrepareMemoryviewExports()"),
             "py_weakref_clear_gc0_candidates": ("py_weakref_clear_gc0_candidates()", "ClearLateWeak()"),
             "collect_clear": ("collect_clear(count, unreachable)", "ClearReferents()"),
         }
@@ -312,7 +314,7 @@ from __future__ import annotations
 from pcc.proof.collector_finalization_events import (
     Schedule, End, Step, HoldBatch, PendingAllocate, PendingNull, QueueWeak, CaptureHolds, ValidateHolds, UnlockTable,
     ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable, RecheckBatch,
-    SettleLate, RearmBatch, ClearLateWeak, ClearReferents,
+    SettleLate, RearmBatch, PrepareMemoryviewExports, ClearLateWeak, ClearReferents,
 )
 from pcc.proof.runtime import Bool, Int, Nat, nonneg
 

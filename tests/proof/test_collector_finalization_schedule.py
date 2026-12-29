@@ -213,6 +213,7 @@ def run_actual_cut(weak, pending, depth):
         "_recheck_batch": lambda ptr, n: phase(ptr, n, events.RecheckBatch),
         "_settle_late_finalizers": settle,
         "collect_rearm": lambda n, ptr: loop(n, ptr, events.RearmBatch),
+        "_prepare_memoryview_exports": lambda ptr, n: phase(ptr, n, events.PrepareMemoryviewExports),
         "py_weakref_clear_gc0_candidates": lambda: put(events.ClearLateWeak()),
         "collect_clear": lambda n, ptr: loop(n, ptr, events.ClearReferents),
     }

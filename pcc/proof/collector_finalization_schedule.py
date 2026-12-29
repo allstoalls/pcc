@@ -27,7 +27,7 @@ from pcc.proof.arithmetic import nat_eq_refl
 from pcc.proof.collector_finalization_events import (
     Schedule, Step, End, HoldBatch, PendingAllocate, PendingNull, QueueWeak,
     CaptureHolds, ValidateHolds, UnlockTable, ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable,
-    RecheckBatch, SettleLate, RearmBatch, ClearLateWeak, ClearReferents, Begin, Held, Queued,
+    RecheckBatch, SettleLate, RearmBatch, PrepareMemoryviewExports, ClearLateWeak, ClearReferents, Begin, Held, Queued,
     Unlocked, Running, Finalized, Restopped, Relocked, Rechecked, Rearmed, LateCleared,
     Bad, advance, accepted,
 )
@@ -42,7 +42,7 @@ def prefix(pending: Int, callbacks: Int, rest: Schedule) -> Schedule:
 
 
 def clear_tail() -> Schedule:
-    return Step(ClearLateWeak(), Step(ClearReferents(), End()))
+    return Step(PrepareMemoryviewExports(), Step(ClearLateWeak(), Step(ClearReferents(), End())))
 
 
 def after_finalization(depth: Int) -> Schedule:
@@ -165,4 +165,12 @@ def no_recheck_without_identity_validation() -> Eq[advance(Relocked(), RecheckBa
 
 
 def no_rearm_without_late_finalizer_settlement() -> Eq[advance(Rechecked(), RearmBatch()), Bad()]:
+    return Refl()
+
+
+def no_prepare_while_running(depth:Int)->Eq[advance(Running(depth,False),PrepareMemoryviewExports()),Bad()]:
+    return Refl()
+
+
+def no_weak_clear_before_resource_prepare()->Eq[advance(Rearmed(),ClearLateWeak()),Bad()]:
     return Refl()

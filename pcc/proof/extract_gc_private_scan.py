@@ -118,7 +118,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
  'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': '6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162',
-                                             '_scan': '53f4cf5795c6182fee0af19adbe1ca20cec3fd9ce024f0c1029f79519cc1c82c',
+                                             '_scan': 'f5f735deea9d5e2865ee6142fa4b92c2f13a194db12a3c8bc966c67347ab401a',
                                              '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
                                              '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
                                              '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab'},

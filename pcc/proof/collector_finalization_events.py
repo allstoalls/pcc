@@ -107,6 +107,11 @@ class RearmBatch(Event):
 
 
 @dataclass(frozen=True)
+class PrepareMemoryviewExports(Event):
+    pass
+
+
+@dataclass(frozen=True)
 class ClearLateWeak(Event):
     pass
 
@@ -226,6 +231,11 @@ class Rearmed(Gate):
 
 
 @dataclass(frozen=True)
+class ResourcesPrepared(Gate):
+    pass
+
+
+@dataclass(frozen=True)
 class LateCleared(Gate):
     pass
 
@@ -256,10 +266,10 @@ def advance(gate: Gate, event: Event) -> Gate:
             return Captured(callbacks) if nonneg(0) < callbacks or not (pending == nonneg(0)) else Bad()
         case (Captured(callbacks), UnlockTable()):
             return Unlocked(callbacks)
-        case (Queued(pending, callbacks), ClearLateWeak()):
+        case (Queued(pending, callbacks), PrepareMemoryviewExports()):
             # With no user code, the initial stopped-world verdict is still
             # the view used by the clear loop, subject to its own premises.
-            return LateCleared() if callbacks == nonneg(0) and pending == nonneg(0) else Bad()
+            return ResourcesPrepared() if callbacks == nonneg(0) and pending == nonneg(0) else Bad()
         case (Unlocked(callbacks), ReleaseWorld(depth)):
             return Running(depth, nonneg(0) < callbacks)
         case (Running(depth, True), RunWeak()):
@@ -280,7 +290,9 @@ def advance(gate: Gate, event: Event) -> Gate:
             return Settled()
         case (Settled(), RearmBatch()):
             return Rearmed()
-        case (Rearmed(), ClearLateWeak()):
+        case (Rearmed(), PrepareMemoryviewExports()):
+            return ResourcesPrepared()
+        case (ResourcesPrepared(), ClearLateWeak()):
             return LateCleared()
         case (LateCleared(), ClearReferents()):
             return Finished()

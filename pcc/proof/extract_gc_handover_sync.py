@@ -17,7 +17,7 @@ GLOBALS={
     "pcc_gc_young_handover_blocks":"define_global_ptr_null",
 }
 FINGERPRINTS={'freestanding_gc_backend0_collector.py': {'pcc_gc_backend0_is_weak_candidate': '4a2601ecb0f236dd3451f365689a415c0c626be300a49ca2d33bf3626d019fcc',
-                                           '_collect': '53293d12244f7b7dcbfeab1da6e0477f13bf61e0ae17966acf264175073543b9'},
+                                           '_collect': '6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64'},
  'freestanding_gc_backend0_incremental.py': {'_mark': '8b31707228289f2064a05731df15b6ec1b5de3f081efed8c5149a3fea00fd026',
                                              '_awaits_verdict': '1d1dbe92b0df7754d30331d8bd40fbde315acdc33affb7aea5b3e43249d07590',
                                              '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab',

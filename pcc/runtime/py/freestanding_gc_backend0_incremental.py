@@ -562,6 +562,7 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             or tag == abi_constant("object.type.valuebox")
             or tag == abi_constant("object.type.instance")
             or tag == abi_constant("object.type.property")
+            or tag == abi_constant("object.type.memoryview")
             or tag == abi_constant("object.type.classmethod")
             or tag == abi_constant("object.type.staticmethod")
             or tag >= abi_constant("object.type.user_class_start")

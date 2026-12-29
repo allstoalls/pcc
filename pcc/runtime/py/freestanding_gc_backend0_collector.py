@@ -67,6 +67,8 @@ py_dealloc_vthread_channel = extern(
     "py_dealloc_vthread_channel", (c_ptr,), c_void
 )
 py_dealloc_memoryview = extern("py_dealloc_memoryview", (c_ptr,), c_void)
+pcc_memoryview_gc_has_exports = extern("pcc_memoryview_gc_has_exports", (c_ptr,), c_int64)
+pcc_memoryview_gc_prepare_clear = extern("pcc_memoryview_gc_prepare_clear", (c_ptr,), c_void)
 py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
 py_dealloc_generic = extern("py_dealloc_generic", (c_ptr,), c_void)
 py_user_del_dispatch = extern("py_user_del_dispatch", (c_ptr,), c_void)
@@ -883,6 +885,65 @@ def pcc_gc_backend0_collect_candidates(pairs, count: i64) -> i64:
     return _collect(pairs, count)
 
 
+@c_abi_export("pcc_gc_backend0_retain_exported_views")
+def _retain_exported_views(unreachable, count: i64) -> i64:
+    # Positive: at least one still-dead view. Negative: at least one
+    # active C buffer was conservatively marked, so the cut changed.
+    result: i64 = 0
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if (ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0
+                and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0):
+            obj = load_ptr(node, 0)
+            if load_i32(obj, 8) == abi_constant("object.type.memoryview"):
+                if pcc_memoryview_gc_has_exports(obj) != 0:
+                    pcc_gc_backend0_mark_reachable(obj)
+                    result = -1
+                elif result == 0:
+                    result = 1
+        i = i + 1
+    return result
+
+
+@c_abi_export("pcc_gc_backend0_filter_exported_views")
+def _filter_exported_views(unreachable, count: i64) -> i64:
+    # Do not clear weak links or acquire callback holds for graph members
+    # needed by an active buffer. Compact before capturing any identities.
+    if _retain_exported_views(unreachable, count) >= 0:
+        return count
+    kept: i64 = 0
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
+            store_ptr(unreachable, kept * 8, node)
+            kept = kept + 1
+        i = i + 1
+    return kept
+
+
+@c_abi_export("pcc_gc_backend0_prepare_memoryview_exports")
+def _prepare_memoryview_exports(unreachable, count: i64) -> None:
+    # After callbacks, never compact the array (records use its positions).
+    admitted: i64 = _retain_exported_views(unreachable, count)
+    if admitted == 0:
+        return
+    if admitted < 0:
+        _rearm_raw_weak_candidates(unreachable, count)
+    # All still-dead views give back their resize exclusions before ANY
+    # owner can lose its payload. This does not unlink or debit a base edge.
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if (ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0
+                and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0):
+            obj = load_ptr(node, 0)
+            if load_i32(obj, 8) == abi_constant("object.type.memoryview"):
+                pcc_memoryview_gc_prepare_clear(obj)
+        i = i + 1
+
+
 @c_abi_export("pcc_gc_backend0_collect_impl")
 def _collect(pairs, candidate_count: i64) -> i64:
     collecting_slot = global_addr("py_gc_collecting")
@@ -946,7 +1007,6 @@ def _collect(pairs, candidate_count: i64) -> i64:
 
     pcc_gc_backend0_cext_edge_mode(1)
     _recompute_reachability()
-    raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
 
     count: i64 = 0
     if load_i32(global_addr("pcc_gc_backend0_subset_active"), 0) != 0:
@@ -969,6 +1029,10 @@ def _collect(pairs, candidate_count: i64) -> i64:
                     store_ptr(unreachable, count * 8, node)
                     count = count + 1
             node = load_ptr(node, 32)
+    # Keep the initial read-only C edge mode for this additional reachability.
+    # Restore writable-only mode before acquiring callback holds.
+    count = _filter_exported_views(unreachable, count)
+    raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
     i: i64 = 0
     while i < count:
         node = load_ptr(unreachable, i * 8)
@@ -1066,6 +1130,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # those to still-dead targets silently before any tp_clear-equivalent
     # work can expose a partially cleared peer. The early pass's late list
     # holds exactly these refs, so this visits no other weakref.
+    _prepare_memoryview_exports(unreachable, count)
     py_weakref_clear_gc0_candidates()
 
     i: i64 = 0

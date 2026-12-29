@@ -312,7 +312,7 @@ MUTANTS = {
     "a freed node is written over an unread entry": (
         COLLECTOR, FREE, "            store_ptr(unreachable, i * 8 + 8, node)\n", "collector_free",
     ),
-    "a kept object is forgotten": (COLLECTOR, "            survivor_count = survivor_count + 1\n", "            survivor_count = survivor_count + 0\n", "collector_free"),
+    "a kept object is forgotten": (COLLECTOR, "            survivor_count = survivor_count + 1\n        i = i + 1\n    survivor_count = _append_dropped_holds", "            survivor_count = survivor_count + 0\n        i = i + 1\n    survivor_count = _append_dropped_holds", "collector_free"),
     "the hold is not released": (COLLECTOR, "        collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)\n", "        py_incref(load_ptr(survivors, i * 8))\n", "collector_finish"),
     "a node is not freed": (COLLECTOR, "        free(load_ptr(unreachable, i * 8))\n", "        load_ptr(unreachable, i * 8)\n", "collector_finish"),
 

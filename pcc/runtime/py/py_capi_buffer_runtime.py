@@ -91,8 +91,8 @@ PyType_GetSlot = extern("PyType_GetSlot", (c_ptr, c_int32), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
-py_memoryview_over_items = extern(
-    "py_memoryview_over_items", (c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_int64, c_ptr), c_ptr)
+pcc_memoryview_over_strided_items = extern(
+    "pcc_memoryview_over_strided_items", (c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_int64, c_ptr, c_ptr, c_int64), c_ptr)
 pcc_py_capsule_new = extern("pcc_py_capsule_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_py_capsule_is_valid = extern("pcc_py_capsule_is_valid", (c_ptr, c_ptr), c_int32)
 pcc_py_capsule_get_pointer = extern("pcc_py_capsule_get_pointer", (c_ptr, c_ptr), c_ptr)
@@ -543,14 +543,9 @@ def _view_of_buffer(base, buffer) -> c_ptr:
     start = load_ptr(buffer, 0)
     if ptr_is_null(start):
         start = buffer  # An empty buffer without an address; a view without one is released.
-    view = py_memoryview_over_items(base, start, text, itemsize, load_i32(buffer, 32), ndim, shape)
-    if ptr_is_null(view):
-        return null()
-    strides = load_ptr(buffer, 56)
-    if not ptr_is_null(strides):
-        memcpy(ptr_add(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET + ndim * 8), strides, ndim * 8)
-    store_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET, load_i64(buffer, 16))
-    return view
+    return pcc_memoryview_over_strided_items(
+        base, start, text, itemsize, load_i32(buffer, 32), ndim, shape,
+        load_ptr(buffer, 56), load_i64(buffer, 16))
 
 
 @c_abi_typed_export("pcc_capi_exporter_view", "ptr", ("ptr",))
