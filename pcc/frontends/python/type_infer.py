@@ -1567,13 +1567,17 @@ def _names_class_value(ctx: _InferCtx, value) -> bool:
             or value.ident in ctx.type_aliases)
 
 
+def _export_binds_annotation_value(module: str, info) -> bool:
+    """A value binding supplies no nominal type. Keep intrinsic markers intact."""
+    if not isinstance(info, dict) or info.get("kind") not in ("module_global", "constant"):
+        return False
+    owner = info.get("owning_module") or module
+    return owner != "pcc" and not owner.startswith("pcc.extern") and not owner.startswith("pcc.unsafe")
+
+
 def _record_imported_alias(ctx: _InferCtx, module: str, local_name: str, info) -> None:
-    """``from m import Number``, where m binds a value and no class: an
-    annotation that names it gives no static type
-    (_annotation_names_module_value is the same rule for ``m.Number``)."""
-    if module == "pcc" or module.startswith("pcc.extern") or module.startswith("pcc.unsafe"):
-        return
-    if info.get("kind") in ("module_global", "constant"):
+    """``from m import Number``, where m binds a value and no class."""
+    if _export_binds_annotation_value(module, info):
         ctx.type_aliases[local_name] = TYPE_DYN
 
 
@@ -6646,6 +6650,8 @@ def _resolve_export_type_refs(
             qualified_exports = ctx.external_exports.get(ty_module)
             if qualified_exports is not None:
                 ref_info = qualified_exports.get(ty.name)
+                if _export_binds_annotation_value(ty_module, ref_info):
+                    return TYPE_DYN
                 if isinstance(ref_info, dict) and ref_info.get("kind") == "class":
                     return _class_type_from_export(
                         ctx, ty_module, ref_info, qualified_exports, memo,
@@ -6656,6 +6662,11 @@ def _resolve_export_type_refs(
             and not ty_bases
         ):
             ref_info = module_exports.get(ty.name)
+            # A return annotation can name a re-exported variable such as
+            # Flag = bool. Its meaning belongs to the signature's provider,
+            # even when the caller defines a class with the same name.
+            if _export_binds_annotation_value(module_name, ref_info):
+                return TYPE_DYN
             if isinstance(ref_info, dict) and ref_info.get("kind") == "class":
                 return _class_type_from_export(
                     ctx,

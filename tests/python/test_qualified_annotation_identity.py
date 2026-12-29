@@ -8,7 +8,7 @@ def _context(tmp_path, consumer, *, aliases=False, provider=None):
     from pcc.frontends.python.pipeline_context import build_closed_world_context
 
     sources = {
-        "pkg.model": "class Module:\n    token: int\n",
+        "pkg.model": "class Module:\n    token: int\n\nFlag = bool\n",
         "pkg.other": "class Module:\n    token: int\n",
         "provider": (
             "from pkg.model import Module\n"
@@ -132,6 +132,41 @@ def test_exported_qualified_return_uses_provider_import_binding(tmp_path, mode):
     ))
     relay = next(stmt for stmt in typed.body if isinstance(stmt, FuncDef))
     assert (relay.body[0].value.ty.module, relay.body[0].value.ty.name) == ("pkg.model", "Module")
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+@pytest.mark.parametrize("binding, annotation", [
+    ("from pkg.model import Flag as Result", "Result"),
+    ("import pkg.model as source", "source.Flag"),
+    ("Result = bool", "Result"),
+])
+def test_return_alias_uses_the_providers_value_binding(tmp_path, mode, binding, annotation):
+    """An exported annotation naming a module variable is not a nominal class."""
+    from pcc.frontends.python.py_ast import DynType, FuncDef
+
+    typed = _infer_consumer(tmp_path, (
+        "class Result:\n    pass\n"
+        "def relay() -> bool:\n    from provider import provide\n    return provide()\n"
+    ), mode=mode, provider=(
+        f"{binding}\n"
+        f"def provide() -> {annotation}:\n    return True\n"
+    ))
+    relay = next(stmt for stmt in typed.body if isinstance(stmt, FuncDef))
+    assert isinstance(relay.body[-1].value.ty, DynType)
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_real_class_return_is_still_distinct_from_bool(tmp_path, mode):
+    from pcc.frontends.python.types import PyFrontendError
+
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        _infer_consumer(tmp_path, (
+            "from provider import provide\n"
+            "def relay() -> bool:\n    return provide()\n"
+        ), mode=mode, provider=(
+            "from pkg.model import Module as Result\n"
+            "def provide() -> Result:\n    return Result()\n"
+        ))
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
