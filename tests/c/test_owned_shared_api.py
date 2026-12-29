@@ -97,7 +97,8 @@ def test_explicit_accelerate_framework_preserves_libsystem_bindings(tmp_path):
     libraries = [c.raw[24:].split(b"\0", 1)[0] for c in obj.commands if c.cmd == spec.LC_LOAD_DYLIB]
     assert libraries == [b"/usr/lib/libSystem.B.dylib",
                          b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"]
-    ordinals = {"_sqrt": 1, "_cblas_daxpy": 2, "_cblas_dgemm": 2}
+    assert "_sqrt" not in _imports(data)
+    ordinals = {"_cblas_daxpy": 2, "_cblas_dgemm": 2}
     assert {name: value[0] for name, value in _imports(data).items()} == ordinals
     assert {s["name"]: s["n_desc"] >> 8 for s in obj.symbols()
             if s["n_type"] & spec.N_TYPE == spec.N_UNDF} == ordinals
@@ -270,8 +271,9 @@ def test_owned_shared_library_can_have_only_private_data(tmp_path):
 
 
 @_NATIVE
-def test_owned_shared_library_binds_libsystem_math_and_string_calls(tmp_path):
+def test_owned_shared_library_owns_math_and_string_calls(tmp_path):
     from pcc import module
+    from tests.test_macho_extension_symbols import _imports, _exports
 
     source = _source(tmp_path, "#include <math.h>\nint length(char *x){return strlen(x);} double sine(double x){return sin(x);}")
     loaded = module(source, libs=["m", "c"], link_args=["-lSystem"])
@@ -280,6 +282,9 @@ def test_owned_shared_library_binds_libsystem_math_and_string_calls(tmp_path):
     assert loaded.length(b"ABCDE") == 5
     assert loaded.sine(0.25) == pytest.approx(math.sin(0.25))
     assert loaded.__pcc_artifact__.libs == ["m", "c"]
+    image = Path(loaded.__pcc_artifact__.output_path).read_bytes()
+    assert {"_strlen", "_sin"}.isdisjoint(_imports(image))
+    assert set(_exports(image)) == {"_length", "_sine"}
 
 
 @_NATIVE

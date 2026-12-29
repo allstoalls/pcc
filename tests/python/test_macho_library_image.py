@@ -61,12 +61,14 @@ FIRST = _TEXT + ".globl _lib_first\n_lib_first:\n" + _ENTER + """
 """ + _ADD + """
   adrp x0, lib_text@PAGE
   add x0, x0, lib_text@PAGEOFF
-  bl _strlen
+  mov w1, #0
+  bl _access
+  add x0, x0, #1
 """ + _ADD + _LEAVE + """
 .section __DATA,__const
 .p2align 0
 lib_text:
-  .byte 65
+  .byte 47
   .byte 0
 .section __DATA,__data
 .p2align 3
@@ -74,7 +76,7 @@ lib_text:
 _lib_table:
   .quad _program_sixteen
   .quad lib_own
-  .quad _strlen
+  .quad _access
 lib_own:
   .quad 31
 """
@@ -228,34 +230,40 @@ def test_the_signature_covers_every_page(modules, archive):
 
 @RUNS
 def test_the_program_brings_its_own_imports(modules, archive, tmp_path):
-    # labs through a new stub; _strlen through the library's; both by pointer.
+    # getpid through a new stub; _access through the library's; both by pointer.
     more = """
-  mov x0, #-7
-  bl _labs
+  bl _getpid
+  cmp x0, #0
+  cset x0, gt
+  add x0, x0, #6
   add x19, x19, x0
   adrp x8, program_table@PAGE
   add x8, x8, program_table@PAGEOFF
   ldr x9, [x8]
   adrp x0, program_text@PAGE
   add x0, x0, program_text@PAGEOFF
+  mov w1, #0
   blr x9
+  add x0, x0, #2
   add x19, x19, x0
-  adrp x8, _strlen@GOTPAGE
-  ldr x9, [x8, _strlen@GOTPAGEOFF]
+  adrp x8, _access@GOTPAGE
+  ldr x9, [x8, _access@GOTPAGEOFF]
   adrp x0, program_text@PAGE
   add x0, x0, program_text@PAGEOFF
+  mov w1, #0
   blr x9
+  add x0, x0, #2
   add x19, x19, x0
 """
     body = """
 program_table:
-  .quad _strlen
-  .quad _labs
+  .quad _access
+  .quad _getpid
 .section __DATA,__const
 .p2align 0
 program_text:
-  .byte 65
-  .byte 66
+  .byte 47
+  .byte 46
   .byte 0
 """
     program = _program(more=more, body=body)
