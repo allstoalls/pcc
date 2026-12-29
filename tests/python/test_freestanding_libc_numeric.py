@@ -53,6 +53,56 @@ MATH_SYMBOLS = {
 }
 CALLABLE_MATH_SYMBOLS = MATH_SYMBOLS - {"strtod"}
 
+# Test-only errno sink isolates publication at the explicit runtime boundary.
+# It is deliberately not a replacement runtime or production TLS owner.
+_LEAF_BOUNDARIES = '''
+from pcc import i64
+from pcc.extern import c_abi_export, c_abi_typed_export, c_ptr
+from pcc.unsafe import define_global_i32, global_addr, load_i32, null, store_i32, syscall6
+__pcc_freestanding__ = True
+define_global_i32("leaf_errno", 0)
+@c_abi_typed_export("pcc_errno_linux_c_locale_message", "ptr", ("i32",))
+def errno_text(value: i64) -> c_ptr:
+    return null()
+@c_abi_typed_export("pcc_errno_location", "ptr", ())
+def errno_location() -> c_ptr:
+    return global_addr("leaf_errno")
+@c_abi_typed_export("pcc_errno_set", "void", ("i32",))
+def errno_set(value: i64) -> None:
+    store_i32(global_addr("leaf_errno"), 0, value)
+@c_abi_typed_export("pcc_errno_get", "i32", ())
+def errno_get() -> i64:
+    return load_i32(global_addr("leaf_errno"), 0)
+@c_abi_export("pcc_platform_abort")
+def abort() -> None:
+    syscall6(60, 134, 0, 0, 0, 0, 0)
+'''
+
+
+def _run_leaf(tmp_path: Path, harness_text: str) -> bytes:
+    """The output of a static program of the numeric source and one entry.
+
+    Entry, errno sink and source are one module: the freestanding verifier
+    admits only the boundaries that production objects have between them.
+    """
+    from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable, parse_static_executable
+    from tests.python.test_freestanding_linux_libc import _object
+
+    marker = "__pcc_freestanding__ = True"
+    leaf = tmp_path / "leaf.py"
+    leaf.write_text("\n".join((
+        NUMERIC_SOURCE.read_text(), _LEAF_BOUNDARIES.replace(marker, ""), harness_text.replace(marker, ""))))
+    image = link_static_executable([parse_relocatable(_object(leaf, tmp_path, "x86_64-unknown-linux-gnu")[1])])
+    parse_static_executable(image)
+    executable = tmp_path / "leaf"
+    executable.write_bytes(image)
+    executable.chmod(0o755)
+    run = subprocess.run([str(executable)], capture_output=True, timeout=30)
+    assert run.returncode == 0, (run.returncode, run.stdout, run.stderr)
+    assert run.stderr == b""
+    return run.stdout
+
+
 
 def _numeric_ir(
     tmp_path: Path, *, target_triple: str | None = None
@@ -1046,8 +1096,6 @@ int main(void) {
 def test_missing_stage1_math_exports_execute_owned_linux_leaf(tmp_path):
     # CPython math is a labeled reference oracle only. The candidate is
     # pcc-Python -> owned object -> owned static ELF -> native Linux syscalls.
-    from tests.python.test_freestanding_linux_libc import _run_leaf
-
     rng = random.Random(0xCE110610)
     finite = [
         0.0, -0.0, 5e-324, -5e-324, sys.float_info.min, -sys.float_info.min,
@@ -1121,7 +1169,7 @@ def start(initial_stack) -> None:
         offset = offset + 17
     syscall6(60, 0, 0, 0, 0, 0, 0)
 '''
-    output = _run_leaf(tmp_path, NUMERIC_SOURCE, source)
+    output = _run_leaf(tmp_path, source)
     records = list(struct.iter_unpack("<dq", output))
     assert len(records) == len(vectors)
     for (name, value), (actual, errno) in zip(vectors, records):
@@ -1153,7 +1201,7 @@ def start(initial_stack) -> None:
 def test_stage1_math_exports_owned_linux_fenv_and_rounding(tmp_path):
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable, parse_static_executable
     from pcc.backend.owned_elf_link import assemble
-    from tests.python.test_freestanding_linux_libc import _LEAF_BOUNDARIES, _object
+    from tests.python.test_freestanding_linux_libc import _object
 
     target = "x86_64-unknown-linux-gnu"
     # The owned assembler test entry sets/reads the hardware MXCSR directly;
@@ -1225,7 +1273,7 @@ def test_trunc_and_copysign_exact_linux_binary64_and_fenv(tmp_path, monkeypatch)
     """Owned static leaf against an independent host C/libm reference."""
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable, parse_static_executable
     from pcc.backend.owned_elf_link import assemble
-    from tests.python.test_freestanding_linux_libc import _LEAF_BOUNDARIES, _object
+    from tests.python.test_freestanding_linux_libc import _object
 
     target = "x86_64-unknown-linux-gnu"
     # Work entirely with raw binary64 bits, including both signed zeros,
@@ -1358,7 +1406,7 @@ def test_modf_and_frexp_exact_linux_binary64_and_fenv(tmp_path, monkeypatch):
     """Owned static leaf against an independent host C/libm reference."""
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable, parse_static_executable
     from pcc.backend.owned_elf_link import assemble
-    from tests.python.test_freestanding_linux_libc import _LEAF_BOUNDARIES, _object
+    from tests.python.test_freestanding_linux_libc import _object
 
     target = "x86_64-unknown-linux-gnu"
     # Work entirely with raw binary64 bits, including both signed zeros,
@@ -1504,7 +1552,7 @@ def test_binary64_scale_range_and_fenv(tmp_path, monkeypatch, symbol):
     """Owned static leaf against an independent host C/libm reference."""
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable, parse_static_executable
     from pcc.backend.owned_elf_link import assemble
-    from tests.python.test_freestanding_linux_libc import _LEAF_BOUNDARIES, _object
+    from tests.python.test_freestanding_linux_libc import _object
 
     target = "x86_64-unknown-linux-gnu"
     # Work entirely with raw binary64 bits, including both signed zeros,

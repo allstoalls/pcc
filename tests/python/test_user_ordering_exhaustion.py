@@ -116,6 +116,8 @@ class _OrderingModel:
             pcc_capi_is_cext_type_tag=lambda tag: 0,
             py_str_payload=lambda obj: str.__str__(obj) if isinstance(obj, str) else None,
             py_tuple_payload=lambda obj: tuple(obj) if isinstance(obj, tuple) else None,
+            **{f"py_{kind}_payload": lambda obj: None
+               for kind in ("number", "list", "dict", "set", "bytes", "bytearray")},
             _cmp_threeway=lambda a, b: (
                 abi.PY_OBJ_CMP_UNORDERED if a != a or b != b else (a > b) - (a < b)
             ),
@@ -139,6 +141,8 @@ class _OrderingModel:
             {"_slice_pair", "_slice_compare_bit", "_slice_richcompare",
              "_class_has_methods", "_user_order", "_obj_order", "_builtin_order", "_order_payload",
              "_order_verdict", "_is_number_tag", "_bytes_orderable",
+             "_left_builtin_first", "_compare_after_methods", "_payloads_compare",
+             "_type_compares", "_is_bytes_like_tag",
              *(entry for entry, _, _, _, _ in OPS)},
             ("_ORDER_",),
         )
@@ -293,7 +297,8 @@ def test_missing_builtin_descriptor_keeps_payload_fallback(entry, op, oracle, na
     model = _OrderingModel()
     assert model.compare(entry, left, right) == int(oracle(left, right))
     assert model.error is None
-    assert model.markers == [0]
+    # 3: only the left method declined, 4: only the right one.
+    assert model.markers == [{"neither": 0, "left": 3, "right": 4}[present]]
     assert len(model.calls) == int(present != "neither")
 
 
