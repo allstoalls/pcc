@@ -13,6 +13,10 @@ def release_candidate(tmp_path, monkeypatch):
     compiler = tmp_path / "pcc1"
     compiler.write_text("#!/bin/sh\nexit 0\n")
     compiler.chmod(0o755)
+    # This unit fixture exercises an explicitly selected local candidate.
+    # The enclosing CI shard has its own admitted compiler and receipt.
+    monkeypatch.delenv("PCC_MARKER_REPORT_DIR", raising=False)
+    monkeypatch.delenv("PCC_CI_STAGE1_MANIFEST", raising=False)
     monkeypatch.setenv("PCC1_BINARY", str(compiler))
     monkeypatch.delenv("PCC1_RECEIPT", raising=False)
     monkeypatch.setattr(gates, "self_host_source_key", lambda: "current-source")
@@ -70,3 +74,25 @@ def test_release_gate_honors_explicit_receipt_path(
     receipt_for(compiler, receipt)
     monkeypatch.setenv("PCC1_RECEIPT", str(receipt))
     gates.verify_release_compiler(compiler)
+
+
+def test_release_marker_gate_requires_its_admitted_receipt(
+    release_candidate, tmp_path, monkeypatch
+):
+    compiler = release_candidate
+    report = tmp_path / "report"
+    marker_receipt = report / "self-host-oracle" / pcc1_receipt_path(compiler).name
+    explicit = tmp_path / "explicit.json"
+    receipt_for(compiler, explicit)
+    monkeypatch.setenv("PCC1_RECEIPT", str(explicit))
+    monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(report))
+    monkeypatch.setenv("PCC_CI_STAGE1_MANIFEST", str(tmp_path / "manifest.json"))
+    # Marker admission takes precedence over even a valid explicit receipt.
+    with pytest.raises(pytest.fail.Exception, match="cannot read pcc1 receipt"):
+        gates.verify_release_compiler(compiler)
+    marker_receipt.parent.mkdir(parents=True)
+    receipt_for(compiler, marker_receipt)
+    gates.verify_release_compiler(compiler)
+    compiler.write_text("#!/bin/sh\nexit 7\n")
+    with pytest.raises(pytest.fail.Exception, match="receipt does not match current source/artifact"):
+        gates.verify_release_compiler(compiler)

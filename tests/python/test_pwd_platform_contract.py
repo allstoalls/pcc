@@ -18,13 +18,15 @@ _VALUES = ("record-name", "record-password", 17, 23,
            "record-gecos", "record-home", "record-shell")
 
 
-def _load_source(path, name, platform):
-    """Execute unchanged source with only its own sys import target-selected."""
+def _load_source(path, name, platform, visible=None):
+    """Execute unchanged source with target sys and explicit provider imports."""
     module = ModuleType(name)
     module.__file__ = str(path)
     real_import = builtins.__import__
 
     def target_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if visible is not None and name in visible:
+            return visible[name]
         if name == "sys":
             return SimpleNamespace(platform=platform, implementation=sys.implementation)
         if name == "pwd" and platform == "win32":
@@ -32,7 +34,11 @@ def _load_source(path, name, platform):
         return real_import(name, globals, locals, fromlist, level)
 
     module.__dict__["__builtins__"] = dict(vars(builtins), __import__=target_import)
-    exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
+    # The stock signal module registers enum members through sys.modules.
+    # Register this exact temporary source module, then restore the host.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, name, module)
+        exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
     return module
 
 
@@ -109,9 +115,16 @@ def test_windows_has_no_user_database(target, exists):
 
 
 def test_windows_signal_module_has_the_windows_numbers():
-    signal = _provider("signal", "win32")
+    # signal.py is the stock wrapper; target numbers belong to PCC's
+    # owned _signal provider, not whichever _signal the host loaded.
+    native = _provider("_signal", "win32")
+    signal = _load_source(ROOT / "pcc/stdlib/signal.py", "_pcc_signal_win32", "win32",
+                          {"_signal": native})
     assert (signal.SIGBREAK, signal.CTRL_C_EVENT, signal.CTRL_BREAK_EVENT, signal.NSIG) == (21, 0, 1, 23)
     assert not hasattr(signal, "SIGUSR1") and not hasattr(signal, "SIGCHLD")
+    assert {int(value) for value in signal.valid_signals()} == {2, 4, 8, 11, 15, 21, 22}
+    assert signal.Signals(21).name == "SIGBREAK"
+    assert signal.Signals(22).name == "SIGABRT"
 
 
 def test_build_tool_test_module_collects_without_windows_pwd_or_signal():

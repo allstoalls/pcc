@@ -194,6 +194,12 @@ def test_workflow_preflight_is_test_scoped_and_path_survives_marker_harness(monk
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv(oracle.ENV, "/admitted/decimal-only/python")
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    # The worker-prior preflight owns its compiler selection; the marker
+    # shard itself injects a different compiler variable. Exercise both paths.
+    monkeypatch.setenv("PCC_TEST_COMPILER", "/marker/admitted/pcc1")
+    with pytest.raises(AssertionError, match="use the explicit pcc0/pcc1 fixture parameter"):
+        environment()
+    monkeypatch.delenv("PCC_TEST_COMPILER")
     assert environment()[oracle.ENV] == "/admitted/decimal-only/python"
     # The test itself admits this explicit value, not the project's Python.
     requested = []
