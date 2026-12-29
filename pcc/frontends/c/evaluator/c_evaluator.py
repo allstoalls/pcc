@@ -108,6 +108,7 @@ _LINUX_FREESTANDING_NON_EXEC_LINK_OPTIONS = frozenset(
 )
 FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_mem_str",
+    "freestanding_sort",
     "freestanding_strtoint",
     "freestanding_libc_numeric",
     "freestanding_allocator",

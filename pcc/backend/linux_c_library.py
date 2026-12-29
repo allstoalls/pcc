@@ -37,7 +37,7 @@ _NAMES = """
     sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sin sinf sinh
     snprintf socket sprintf sqrt sscanf stat stderr stdin stdout strcat strchr strchrnul strcmp
     strcoll strcpy strcspn strerror strftime strlen strncmp strncpy strnlen strpbrk strrchr
-    strspn strstr strtod strtol strtoll strtoul strtoull sysconf tan tanf tanh time tmpfile
+    strspn strstr strtod strtof strtol strtoll strtoul strtoull sysconf tan tanf tanh time tmpfile
     tmpnam tolower toupper towlower towupper trunc truncf ungetc unlink unsetenv usleep utime
     utimes vfprintf vfscanf vprintf vsnprintf vsprintf vsscanf waitpid wcwidth write
 """.split()
