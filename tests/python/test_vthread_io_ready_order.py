@@ -10,6 +10,8 @@ import pytest
 from tests.python.test_virtual_thread_ready_entry_pool import _compile
 from tests.python.test_vthread_ready_claims import Cell, Model, SOURCE
 
+NATIVE_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/native"
+
 
 def io_model():
     model = Model()
@@ -133,74 +135,9 @@ def test_native_late_io_readiness_overtakes_an_already_ready_cohort(
     tmp_path, threaded_pcc_runtime_archive, mixed,
 ):
     """External C ABI reference of the owned scheduler, including all GCs."""
-    binary = _compile(tmp_path, r'''
-        #include "py_runtime.h"
-        #include <poll.h>
-        #include <stdio.h>
-        #include <stdlib.h>
-        #include <unistd.h>
-
-        int main(int argc, char **argv) {
-            if (argc != 3) return 2;
-            int count = atoi(argv[1]);
-            int later_count = atoi(argv[2]) ? count : 0;
-            if (count < 1 || count > 1024) return 3;
-            int old_fds[1024];
-            PyObject *oldest = NULL;
-            for (int i = 0; i < count; ++i) {
-                int pair[2];
-                if (pipe(pair)) return 4;
-                old_fds[i] = pair[0];
-                PyObject *task = py_virtual_thread_new(py_None);
-                if (!task || py_virtual_thread_block_on_fd(task, pair[0], POLLIN, -1)) return 5;
-                if (i == 0) oldest = task;
-                else py_decref(task);
-                if (write(pair[1], "x", 1) != 1) return 6;
-                /* Readability is queued before these peers disconnect. */
-                if (py_virtual_thread_poll_io(0) != 1) return 7;
-                close(pair[1]);
-            }
-            int pair[2];
-            if (pipe(pair)) return 8;
-            PyObject *fresh = py_virtual_thread_new(py_None);
-            if (!fresh || py_virtual_thread_block_on_fd(
-                fresh, pair[0], POLLIN, later_count ? 1000 : -1
-            )) return 9;
-            if (write(pair[1], "y", 1) != 1 || py_virtual_thread_poll_io(0) != 1) return 10;
-            int later_fds[1024];
-            for (int i = 0; i < later_count; ++i) {
-                int later[2];
-                if (pipe(later)) return 20;
-                later_fds[i] = later[0];
-                PyObject *task = py_virtual_thread_new(py_None);
-                if (!task || py_virtual_thread_block_on_fd(
-                    task, later[0], POLLIN, 30000
-                )) return 21;
-                py_decref(task);
-                if (write(later[1], "z", 1) != 1 || py_virtual_thread_poll_io(0) != 1) return 22;
-                close(later[1]);
-            }
-            int fresh_at = -1, oldest_at = -1;
-            for (int i = 0; i <= count + later_count; ++i) {
-                PyObject *task = py_virtual_thread_poll_ready();
-                if (!task) return 11;
-                if (task == fresh) fresh_at = i;
-                if (task == oldest) oldest_at = i;
-                if (py_virtual_thread_complete(task, py_None)) return 12;
-                py_decref(task);
-            }
-            py_decref(fresh);
-            py_decref(oldest);
-            close(pair[0]); close(pair[1]);
-            for (int i = 0; i < count; ++i) close(old_fds[i]);
-            for (int i = 0; i < later_count; ++i) close(later_fds[i]);
-            if (py_virtual_thread_ready_count() || py_virtual_thread_io_wait_count()) return 13;
-            int64_t cached = cached_pool_roots();
-            if (cached < 0 || pcc_gc_scheduler_root_count() != cached) return 14;
-            printf("fresh=%d oldest=%d count=%d\n", fresh_at, oldest_at, count);
-            return fresh_at >= 0 && fresh_at < 2 && oldest_at >= 0 && oldest_at < 2 ? 0 : 15;
-        }
-    ''', threaded_pcc_runtime_archive)
+    source = (NATIVE_FIXTURES / "vthread_io_ready_order.c").read_text()
+    binary = _compile(tmp_path, source, threaded_pcc_runtime_archive,
+                      extra_include_dirs=(NATIVE_FIXTURES,))
     for count in (64, 256, 1024):
         result = subprocess.run(
             [str(binary), str(count), str(int(mixed))],
@@ -216,11 +153,9 @@ def test_native_late_io_readiness_overtakes_an_already_ready_cohort(
 def test_native_new_fd_wait_interrupts_a_preselected_compute_batch(
     tmp_path, threaded_pcc_runtime_archive,
 ):
-    source = (
-        Path(__file__).resolve().parents[1]
-        / "fixtures/native/vthread_new_fd_wait.c"
-    ).read_text()
-    binary = _compile(tmp_path, source, threaded_pcc_runtime_archive)
+    source = (NATIVE_FIXTURES / "vthread_new_fd_wait.c").read_text()
+    binary = _compile(tmp_path, source, threaded_pcc_runtime_archive,
+                      extra_include_dirs=(NATIVE_FIXTURES,))
     result = subprocess.run(
         [str(binary)],
         env=dict(os.environ),
@@ -240,3 +175,37 @@ def test_native_new_fd_wait_interrupts_a_preselected_compute_batch(
     assert existing.returncode == 0 and not existing.stderr, existing
     assert existing.stdout.startswith("IO_OBSERVED_AFTER_CPU_STEPS=")
     assert 1 <= int(existing.stdout.split("=")[1]) <= 8
+
+
+@pytest.mark.parametrize("fixture", ["vthread_io_ready_order.c", "vthread_new_fd_wait.c"])
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
+def test_io_ready_fixture_uses_target_descriptor_abi(tmp_path, fixture, target):
+    """Cross-emit the actual witness; do not let Windows regress to CRT fds."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.driver.project import TranslationUnit
+    from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+    from tests.owned_runtime_c_fixture import object_symbols
+    from tests.python.vthread_pool_root_probe import CACHED_POOL_ROOT_PROBE
+
+    root = NATIVE_FIXTURES.parents[2]
+    path = NATIVE_FIXTURES / fixture
+    units = CEvaluator(target_triple=target, backend="self").compile_translation_units(
+        [TranslationUnit(path.name, str(path), CACHED_POOL_ROOT_PROBE + path.read_text())],
+        use_compile_cache=False, use_system_cpp=False,
+        include_dirs=[str(root / "pcc/runtime/include"), str(root / "pcc/runtime/src"),
+                      str(NATIVE_FIXTURES), str(root / "utils/fake_libc_include")],
+    )
+    obj = tmp_path / "witness.o"
+    obj.write_bytes(emit_owned_object(units[0][1], target))
+    symbols = set(object_symbols(obj, undefined=True).stdout.splitlines())
+    assert "py_virtual_thread_block_on_fd" in symbols
+    if "windows" in target:
+        assert {"pcc_win_open_pipe", "pcc_platform_write", "pcc_platform_close"} <= symbols
+        assert not {"pipe", "write", "close", "poll", "_pipe", "_close", "_write"} & symbols
+        if fixture == "vthread_new_fd_wait.c":
+            assert "pcc_platform_sleep_ns" in symbols
+    else:
+        assert {"pipe", "write", "close"} <= symbols
+        assert "pcc_win_open_pipe" not in symbols
+        if fixture == "vthread_new_fd_wait.c":
+            assert "poll" in symbols

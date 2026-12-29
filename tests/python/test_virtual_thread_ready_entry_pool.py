@@ -20,11 +20,17 @@ def _slice_between(src: str, start: str, end: str) -> str:
     return src[start_idx:end_idx]
 
 
-def _compile(tmp_path: Path, source: str, runtime_archive: Path) -> Path:
+def _compile(
+    tmp_path: Path, source: str, runtime_archive: Path, *,
+    extra_include_dirs: tuple[Path, ...] = (),
+) -> Path:
     src = tmp_path / "vthread_ready_entry_pool_probe.c"
     exe = tmp_path / "vthread_ready_entry_pool_probe.out"
     src.write_text(CACHED_POOL_ROOT_PROBE + textwrap.dedent(source).lstrip(), encoding="utf-8")
-    link_c_harness(src, exe, runtime_archive=runtime_archive, extra_include_dirs=(RUNTIME_DIR / "src",))
+    link_c_harness(
+        src, exe, runtime_archive=runtime_archive,
+        extra_include_dirs=(RUNTIME_DIR / "src", *extra_include_dirs),
+    )
     return exe
 
 
