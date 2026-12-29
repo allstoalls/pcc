@@ -24,6 +24,9 @@ def emit(tmp_path,monkeypatch,program,*,port=None,target=None):
     # the program. Under 1 GiB the scheduler refuses their startup forecast:
     # admission, not the bindings under test, would fail.
     monkeypatch.setenv('PCC_WORKER_TREE_BUDGET_BYTES','3221225472')
+    # The state of a guard around the tests belongs to that guard's budget.
+    for name in ('PCC_WORKER_TREE_STATE_PATH','PCC_WORKER_TREE_REFRESH','PCC_WORKER_TREE_RECOVERY'):
+        monkeypatch.delenv(name,raising=False)
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES','off')
     source=tmp_path/'consumer.py';source.write_text(program)
     output=tmp_path/'consumer.ll';profile={}

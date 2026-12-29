@@ -227,6 +227,38 @@ def test_package_deadline_expiring_during_telemetry_is_timeout(tmp_path, monkeyp
     assert raised.value.output == raised.value.stderr == b""
 
 
+@pytest.mark.parametrize("missed, fails", [(3, False), (1000, True)])
+def test_only_a_lasting_loss_of_process_readings_fails(tmp_path, monkeypatch, missed, fails):
+    process = _fake_tree_process(monkeypatch)
+    clock = [10.0]
+    readings = []
+
+    def observe(timeout):
+        readings.append(timeout)
+        clock[0] += timeout
+        if len(readings) <= missed:
+            return None
+        process.returncode = 0
+        for writer in process.writers:
+            os.close(writer)
+        process.writers.clear()
+        return {}
+
+    monkeypatch.setattr(sampler, "_termination_process_states", observe)
+    with monkeypatch.context() as timing:
+        timing.setattr(time, "monotonic", lambda: clock[0])
+        run = lambda: process_timeout.run_process_tree_timeout(
+            ["fake-owned-child"], evidence=tmp_path / "readings", timeout=60)
+        if fails:
+            with pytest.raises(RuntimeError, match="cannot observe the owned package process tree"):
+                run()
+            # The cleanup takes one more reading.
+            assert len(readings) == process_timeout._UNOBSERVED_SECONDS / 0.25 + 1
+        else:
+            assert run().returncode == 0
+            assert len(readings) == missed + 2
+
+
 @pytest.mark.parametrize("kind", ["pipe", "log"])
 @pytest.mark.parametrize("error", [
     subprocess.TimeoutExpired(["fake-owned-child"], 3), KeyboardInterrupt(), SystemExit(143),

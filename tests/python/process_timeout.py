@@ -12,6 +12,8 @@ from pathlib import Path
 
 
 _REAL_POPEN = subprocess.Popen
+# How long the process table may stay unreadable before ownership is lost.
+_UNOBSERVED_SECONDS = 5.0
 
 
 class _CaptureInterrupt:
@@ -398,6 +400,7 @@ def run_process_tree_timeout(
                     for signum in (signal.SIGINT, signal.SIGTERM):
                         old_handlers[signum] = signal.getsignal(signum)
                         signal.signal(signum, interrupt.handle)
+                seen = time.monotonic()
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
@@ -406,7 +409,13 @@ def run_process_tree_timeout(
                     if states is None:
                         if time.monotonic() >= deadline:
                             raise subprocess.TimeoutExpired(list(cmd), timeout)
-                        raise RuntimeError("cannot observe the owned package process tree")
+                        if time.monotonic() - seen >= _UNOBSERVED_SECONDS:
+                            raise RuntimeError("cannot observe the owned package process tree")
+                        # A busy machine can miss one reading. Do not poll: that
+                        # would reap the root before its descendants are known.
+                        drain(0.05)
+                        continue
+                    seen = time.monotonic()
                     # Discover before poll() reaps the root and before any signal.
                     sampler._owned_process_pids(observed, states)
                     drain(0)
