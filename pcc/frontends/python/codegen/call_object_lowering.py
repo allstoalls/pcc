@@ -540,6 +540,27 @@ def pin_rooted_direct_call_arguments(host, rooted, pinned_arg_temps) -> None:
     rooted.clear()
 
 
+def emit_slot_call_packs(host, positional, keywords, roots, target, label, span, callable_root):
+    """Evaluate a sole star operand before keywords but iterate it after their merge.
+
+    Multiple positional operands build a sequence as they are evaluated.
+    The caller keeps both returned roots until it has published the result.
+    """
+    deferred = host._slot_call_deferred_star(positional)
+    args = (host._emit_slot_call_operand(deferred, label + ".args") if deferred is not None
+            else host._emit_slot_call_args_tuple(positional, label + ".args"))
+    roots.append(args)
+    host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
+    host._cpy_operand_cleanup_block = host._try_err_block
+    kwargs = host._emit_slot_call_kwargs_object(keywords, None, span, label + ".kwargs", callable_root)
+    roots.append(kwargs)
+    host._try_err_block = host._slot_call_cleanup_block(tuple(roots), target)
+    host._cpy_operand_cleanup_block = host._try_err_block
+    if deferred is not None:
+        host._finish_slot_call_deferred_star(args, span, label + ".star")
+    return args, kwargs
+
+
 class CallObjectLoweringMixin:
     def _slot_call_published_module_ref(self, expr):
         """Locate an already-published callable without evaluating operands."""
@@ -3081,20 +3102,9 @@ class CallObjectLoweringMixin:
                 self._slot_call_check_status(status, "object call", expr.span)
                 self._emit_post_call_err_check(expr.span)
             else:
-                deferred_star = self._slot_call_deferred_star(positional)
-                args = (self._emit_slot_call_operand(deferred_star, label + ".args")
-                        if deferred_star is not None else self._emit_slot_call_args_tuple(positional, label + ".args"))
-                roots.append(args)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                kwargs = self._emit_slot_call_kwargs_object(
-                    keywords, None, expr.span, label + ".kwargs", callable_root,
+                args, kwargs = emit_slot_call_packs(
+                    self, positional, keywords, roots, target, label, expr.span, callable_root,
                 )
-                roots.append(kwargs)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
-                if deferred_star is not None:
-                    self._finish_slot_call_deferred_star(args, expr.span, label + ".star")
                 loaded_ready = None
                 if bound_self is not None:
                     # The target helper owns the optional self separately; it

@@ -47,6 +47,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     borrowed_receiver_slot,
+    emit_slot_call_packs,
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BYTEARRAY,
@@ -227,6 +228,21 @@ def _super_new_is_type_new(codegen, info) -> bool:
                 return False
             pending.append(parent)
     return False
+
+
+def _finish_dynamic_super_result(host, result, declared):
+    """Match the declared parent's result ABI after a live method lookup."""
+    if declared is not None:
+        method_fn, method_fd = declared
+        ret_ty = method_fn.function_type.return_type
+        if method_fd is not None and not isinstance(ret_ty, (ir.PointerType, ir.VoidType)):
+            scalar = marshal.marshal_from_object(
+                host.builder, host.module, host.runtime, result, method_fd.return_ty,
+            )
+            host._gc_release(result)
+            return scalar
+    host._note_owned_dynamic_call_value(result)
+    return result
 
 
 def _literal_super_arguments(codegen, expr, method, skip_self):
@@ -3182,7 +3198,7 @@ class MethodCallExpressionLoweringMixin:
         return bound
 
     def _vector_super_operands(self, expr, super_args):
-        """Select a checked keyword layout or the existing positional layout."""
+        """Choose named slots, a deferred positional pack or positional slots."""
         # super_getattro answers these attributes on the proxy itself.
         if (expr.func.name in ("__class__", "__thisclass__", "__self__", "__self_class__")
                 or len(expr.args) > 8
@@ -3193,6 +3209,13 @@ class MethodCallExpressionLoweringMixin:
             return None
         if expr.kwargs or self._has_starstar_unpack(expr.args, ()):
             positional, keywords = self._slot_call_split_operands(expr)
+            deferred = self._slot_call_deferred_star(positional)
+            if deferred is not None and keywords:
+                operands = (deferred,) + tuple(value for _, value in keywords)
+                if any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
+                       for item in operands):
+                    return None
+                return positional, keywords, None
             return self._checked_keyword_sources(positional, keywords, allow_explicit=True)
         if (self._has_unpacked_operands(expr.args, ())
                 or any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
@@ -3257,6 +3280,14 @@ class MethodCallExpressionLoweringMixin:
                     positional, keywords, roots, target, "super", expr.span, output,
                     method, bound, plan=plan,
                 )
+            elif keywords:
+                args, kwargs = emit_slot_call_packs(
+                    self, positional, keywords, roots, target, "super", expr.span, method,
+                )
+                self._slot_call_runtime_call(
+                    "py_obj_call_method_kwargs", (method, bound, args, kwargs),
+                    result_slot=output, span=expr.span,
+                )
             else:
                 has_self = self.builder.zext(self.builder.icmp_unsigned(
                     "!=", self.builder.load(bound), ir.Constant(_CSTR, None)), _I64)
@@ -3283,10 +3314,13 @@ class MethodCallExpressionLoweringMixin:
         ``declared`` is the known parent's ``(function, FuncDef)``: its scalar
         result is unboxed as the direct call would return it.
         """
-        if declared is None:
+        if declared is None or self._has_starred_unpack(expr.args):
             operands = self._vector_super_operands(expr, super_args)
             if operands is not None:
-                return self._emit_vector_super_call(expr, from_class, super_args, operands)
+                result = self._emit_vector_super_call(expr, from_class, super_args, operands)
+                if declared is None or self._slot_call_result_sink(expr) is not None:
+                    return result
+                return _finish_dynamic_super_result(self, result, declared)
         span = getattr(expr, "span", None)
         looked_up = self._emit_super_method_operands(super_args, attr_name, from_class, None, span)
         if looked_up is None:
@@ -3322,17 +3356,7 @@ class MethodCallExpressionLoweringMixin:
         self._emit_post_call_err_check(span)
         if sink is not None:
             return self.builder.load(sink, name=self._fresh("super.call.current"))
-        if declared is not None:
-            method_fn, method_fd = declared
-            ret_ty = method_fn.function_type.return_type
-            if method_fd is not None and not isinstance(ret_ty, (ir.PointerType, ir.VoidType)):
-                scalar = marshal.marshal_from_object(
-                    self.builder, self.module, self.runtime, result, method_fd.return_ty,
-                )
-                self._gc_release(result)
-                return scalar
-        self._note_owned_dynamic_call_value(result)
-        return result
+        return _finish_dynamic_super_result(self, result, declared)
 
     def _emit_defining_class_into(self, origin, from_class, span):
         """Publish zero-argument super()'s ``__class__`` into ``origin``."""

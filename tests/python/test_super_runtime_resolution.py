@@ -253,6 +253,72 @@ def test_super_unpacked_arguments_use_the_parent_signature(
     _run_on_five_collectors(tmp_path, "super_unpack", source, expected)
 
 
+def test_single_star_super_call_iterates_after_the_keyword_merge(tmp_path, monkeypatch, pcc_runtime_archive):
+    """Match CALL_FUNCTION_EX when conversion or the mapping can run user code."""
+    from tests.integration.pcc_native_e2e import compile_run_assert_no_libpython
+
+    source = textwrap.dedent(
+        """\
+        class Arguments:
+            def __iter__(self):
+                print("iterate")
+                return iter((7,))
+
+        class Keywords:
+            def keys(self):
+                print("keys")
+                return ["extra"]
+            def __getitem__(self, key):
+                print("lookup", key)
+                return 3
+
+        class BadKeywords:
+            def keys(self):
+                print("rejected")
+                raise RuntimeError("bad mapping")
+
+        class BadArguments:
+            def __iter__(self):
+                print("invalid")
+                raise ValueError("bad iterable")
+
+        class Base:
+            def value(self, x, y=2, *, extra=0) -> int:
+                return x + y + extra
+
+        class Child(Base):
+            def relay(self, args, kwargs) -> int:
+                return super().value(*args, **kwargs) + 1
+
+        def explicit(cls, obj, args, kwargs):
+            return super(cls, obj).value(*args, **kwargs)
+
+        obj = Child()
+        print(obj.relay(Arguments(), Keywords()))
+        print(explicit(Child, obj, Arguments(), Keywords()))
+        try:
+            obj.relay(Arguments(), BadKeywords())
+        except RuntimeError as exc:
+            print(str(exc))
+        try:
+            explicit(Child, obj, BadArguments(), Keywords())
+        except ValueError as exc:
+            print(str(exc))
+        print(obj.relay((8,), {"extra": 1}))
+        """
+    )
+    expected = _cpython_output(source)
+    assert expected == (
+        "keys\nlookup extra\niterate\n13\nkeys\nlookup extra\niterate\n12\n"
+        "rejected\nbad mapping\nkeys\nlookup extra\ninvalid\nbad iterable\n12\n"
+    )
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    compile_run_assert_no_libpython(
+        "pcc0", tmp_path, driver_src=source, expected_stdout=expected.rstrip("\n"),
+        compile_site="", label="super unpack order",
+    )
+
+
 def test_super_calls_bind_defaults_and_keywords_like_the_parent(
     tmp_path,
     monkeypatch,
