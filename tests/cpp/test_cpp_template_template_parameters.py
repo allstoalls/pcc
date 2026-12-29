@@ -576,7 +576,12 @@ def test_names_are_those_of_the_abi(declaration, call, name):
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_uses_the_same_name(declaration, call, name, tmp_path):
     (tmp_path / 'unit.cpp').write_text(named(declaration, call))
-    subprocess.run([REFERENCE, '-std=c++17', '-w', '-c', str(tmp_path / 'unit.cpp'), '-o', str(tmp_path / 'unit.o')],
-                   check=True, capture_output=True, timeout=120)
+    command = [REFERENCE, '-std=c++17', '-w', '-c', str(tmp_path / 'unit.cpp'), '-o', str(tmp_path / 'unit.o')]
+    # Newer releases of LLVM's clang also name the parameters of a template
+    # that does not match exactly. Apple's clang and GCC use the names of
+    # FORMS, as does this option, which GCC refuses.
+    older = subprocess.run([*command, '-fclang-abi-compat=17'], capture_output=True, timeout=120)
+    if older.returncode:
+        subprocess.run(command, check=True, capture_output=True, timeout=120)
     symbols = subprocess.run(['nm', str(tmp_path / 'unit.o')], check=True, capture_output=True, text=True, timeout=30).stdout
     assert {name, '_' + name} & {line.split()[-1] for line in symbols.splitlines()}
