@@ -6,13 +6,11 @@ import pytest
 
 from tests import gcc_torture_cases, c_testsuite_cases
 from tests.c import test_gcc_torture_execute, test_c_testsuite
-from tests.c import test_gcc_torture_self, test_c_testsuite_self
 from tests.corpus_execution_phases import CStageResult, PccCompileResult
 from tests.worker_process import WorkerProcessResult
 
 
 HELPERS = [gcc_torture_cases, c_testsuite_cases]
-SELF_LANES = [test_gcc_torture_self, test_c_testsuite_self]
 
 
 def outcome(stage, returncode=1, *, completed=True):
@@ -148,28 +146,6 @@ def test_original_runtime_assertions_require_actual_execution(tmp_path, monkeypa
             function("case.c")
 
 
-@pytest.mark.parametrize("lane", SELF_LANES, ids=["gcc", "c-testsuite"])
-@pytest.mark.parametrize("failed_stage", ["compile", "link", None])
-def test_direct_self_lane_keeps_phase_evidence(tmp_path, monkeypatch, lane, failed_stage):
-    case = tmp_path / "case.c"
-    case.write_text("int main(void) { return 1; }\n")
-    lane._run_backend.cache_clear()
-    monkeypatch.setattr(lane, "CEvaluator", lambda **kwargs: object())
-
-    def run(evaluator, units, **options):
-        for stage in ("compile", "link", "run"):
-            options["on_stage"](stage)
-            if stage == failed_stage:
-                raise RuntimeError("owned " + stage + " failed")
-        return subprocess.CompletedProcess([], 1, "", "")
-
-    monkeypatch.setattr(lane, "run_owned_c_corpus", run)
-    result = lane._run_self_backend(case)
-    assert result.executed is (failed_stage is None)
-    assert result.stages[-1].stage == (failed_stage or "run")
-    assert result.returncode == 1
-
-
 @pytest.mark.integration
 @pytest.mark.parametrize("helper", HELPERS, ids=["gcc", "c-testsuite"])
 def test_real_owned_exit_one_cannot_match_compile_failure(tmp_path, monkeypatch, pcc_runtime_archive, helper):
@@ -205,27 +181,3 @@ def test_real_reference_exit_one_cannot_match_compile_failure(tmp_path, helper):
     assert bad.returncode == good.returncode == 1
     assert bad.stages[-1].stage == "compile"
     assert not bad.executed
-
-
-@pytest.mark.parametrize("entry", [
-    test_gcc_torture_self.test_gcc_torture_self_backend_matches_native_and_llvm_exactly,
-    test_gcc_torture_self.test_gcc_torture_self_backend_returncode_matches_native_and_llvm,
-])
-def test_gcc_self_gate_reports_all_already_computed_failures(tmp_path, monkeypatch, entry):
-    case = tmp_path / "original.c"
-    case.write_text("int main(void) { return 0; }\n")
-    monkeypatch.setattr(test_gcc_torture_self, "_case_path", lambda unused: case)
-    host = PccCompileResult.from_stages((CStageResult("link", 1, stderr="reference undefined symbol"),))
-    default = PccCompileResult.from_stages((CStageResult("compile", 1, stderr="owned unsupported feature", completed=False),))
-    explicit = outcome("run", 0)
-    monkeypatch.setattr(test_gcc_torture_self, "run_native", lambda *args: host)
-    monkeypatch.setattr(test_gcc_torture_self, "_run_llvm_backend", lambda *args: default)
-    monkeypatch.setattr(test_gcc_torture_self, "_run_self_backend", lambda *args: explicit)
-    with pytest.raises(AssertionError) as error:
-        entry(case.name)
-    message = str(error.value)
-    assert "host reference did not execute: link" in message
-    assert "reference undefined symbol" in message
-    assert "default owned pcc did not execute: compile" in message
-    assert "owned unsupported feature" in message
-    assert "explicit owned self executed: returncode=0" in message

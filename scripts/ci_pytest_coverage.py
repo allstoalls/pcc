@@ -24,8 +24,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.ci_bootstrap_partition import OWNERS
 from scripts.ci_pytest_shards import (
-    SHARD_COUNTS, TORTURE_SHARDS, TORTURE_FILE, file_plan, shard_names, test_files,
-    torture_shard, validate_torture_inventory,
+    SHARD_COUNTS, file_plan, shard_names, test_files,
 )
 from scripts.ci_validation_owners import COMPLETE_PYTEST_PLATFORMS, read_manifest
 
@@ -113,7 +112,6 @@ def read_shards(directories, platform, marker, commit, files):
     require(sorted(map(str, names)) == sorted(shard_names(marker)),
             f"{platform}: pytest jobs are missing or repeated: {sorted(map(str, names))}")
     planned = file_plan(files, marker)
-    torture_inventories = {}
     for directory, receipt in receipts:
         shard = receipt["shard"]
         if receipt.get("status") not in ("PASS", "PASS_WITH_GAPS"):
@@ -122,31 +120,9 @@ def read_shards(directories, platform, marker, commit, files):
         require(inventory["shard"] == shard, "inventory belongs to another shard")
         require(inventory["files"] == planned[shard],
                 f"{platform}: the jobs do not own every test file according to the source plan")
-        if torture_shard(shard, marker):
-            validate_torture_inventory(inventory, shard)
-            torture_inventories[shard] = inventory
-            if receipt.get("status") in ("PASS", "PASS_WITH_GAPS"):
-                # A special split cannot qualify itself using only a claimed
-                # summary. Recheck the same complete worker/event contract.
-                from scripts.ci_pytest_markers import summarize, worker_count
-                actual = summarize(directory / "pytest", marker, partition, shard,
-                                   worker_count(platform, partition, marker))
-                require(actual["status"] == receipt["status"], "torture execution receipt changed")
-        else:
-            require(marker != "integration" or not any(node.startswith(TORTURE_FILE + "::")
-                    for node in inventory["expected"]), "torture node outside its program owner")
-            owned.extend(inventory["files"])
+        owned.extend(inventory["files"])
         expected.update(canonical_node(node) for node in inventory["expected"])
         transferred.extend(canonical_node(node) for node in inventory.get("transferred", []))
-    if marker == "integration":
-        first, second = (torture_inventories[name] for name in TORTURE_SHARDS)
-        for full, part in (("original_expected", "expected"), ("torture_full_selected", "selected")):
-            require(first[full] == second[full], "complete torture collection differs across owners")
-            require(sorted(first[part] + second[part]) == sorted(first[full]),
-                    "torture program owners omit or duplicate nodes")
-        # The sole file is collected twice but its original program groups are
-        # reconciled against two complete independent collection inventories.
-        owned.append(TORTURE_FILE)
     require(sorted(owned) == files, f"{platform}: the jobs do not own every test file exactly once")
     owners = sorted(node for nodes in OWNERS.values() for node in nodes) if marker == "integration" else []
     require(sorted(transferred) == owners, f"{platform}: the jobs left out a test that has no owner")

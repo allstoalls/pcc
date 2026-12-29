@@ -12,7 +12,7 @@ import sys
 import pytest
 
 from scripts import ci_decimal_oracle as oracle
-from scripts.ci_pytest_shards import file_plan, SHARD_COUNTS, TORTURE_FILE, TORTURE_SHARDS, test_files as all_test_files
+from scripts.ci_pytest_shards import file_plan, SHARD_COUNTS, test_files as all_test_files
 
 
 def test_actual_missing_c_accelerator_is_refused():
@@ -53,14 +53,12 @@ def test_candidate_identity_or_semantics_drift_is_rejected(changes):
 def test_current_inventory_has_one_decimal_remainder_owner():
     groups = file_plan(all_test_files(oracle.ROOT), "integration")
     owners = [shard for shard, files in groups.items() if oracle.MODULE in files]
-    assert len(owners) == 1 and owners[0] not in TORTURE_SHARDS
+    assert len(owners) == 1
     for index in range(1, SHARD_COUNTS["integration"] + 1):
         shard = f"{index}/{SHARD_COUNTS['integration']}"
         assert oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard) == (shard == owners[0])
     assert not oracle.owns_decimal(oracle.ROOT, "not integration", "all", "")
     assert not oracle.owns_decimal(oracle.ROOT, "integration", "pressure", "")
-    assert all(not oracle.owns_decimal(oracle.ROOT, "integration", "remainder", shard)
-               for shard in TORTURE_SHARDS)
 
 
 @pytest.fixture
@@ -68,12 +66,9 @@ def setup(tmp_path):
     root = tmp_path / "checkout"
     (root / oracle.MODULE).parent.mkdir(parents=True)
     (root / oracle.MODULE).touch()
-    (root / TORTURE_FILE).parent.mkdir(parents=True, exist_ok=True)
-    (root / TORTURE_FILE).touch()
     (root / ".python-version").write_text(oracle.pinned_version() + "\n")
     groups = file_plan(all_test_files(root), "integration")
     shard, = [name for name, files in groups.items() if oracle.MODULE in files]
-    assert shard not in TORTURE_SHARDS
     return root, shard, tmp_path / "managed", tmp_path / "github-env", tmp_path / "receipt.json"
 
 
@@ -87,8 +82,7 @@ def test_nonowners_never_probe_install_or_export(setup):
     wrong = f"2/{count}" if shard == f"1/{count}" else f"1/{count}"
     for marker, partition, selected in (("not integration", "all", ""),
                                         ("integration", "pressure", ""),
-                                        ("integration", "remainder", wrong),
-                                        *(("integration", "remainder", name) for name in TORTURE_SHARDS)):
+                                        ("integration", "remainder", wrong)):
         result = oracle.prepare(root, marker, partition, selected, install_dir=install,
                                 github_env=envfile, receipt=receipt, probe=forbidden, run=forbidden)
         assert result["status"] == "NOT_OWNED"

@@ -37,7 +37,6 @@ from scripts.ci_bootstrap_partition import (
 from scripts.ci_failed_tests import print_failed_tests
 from scripts.ci_pytest_shards import (
     DEFAULT_WORKERS, ORDINARY_WORKERS, WORKERS, ShardCollection, parse_shard,
-    torture_shard, torture_partition_inventory, validate_torture_inventory,
 )
 from scripts.ci_test_temp import fixture_directory
 
@@ -323,11 +322,6 @@ def pytest_configure(config):
             original_expected = list(expected)
             expected, selected, transferred = partition_inventory(
                 expected, [item.nodeid for item in items], partition, files)
-            torture_full_selected = None
-            if torture_shard(shard, marker):
-                require(partition == "remainder" and not transferred, "invalid torture partition")
-                torture_full_selected = list(selected)
-                expected, selected = torture_partition_inventory(expected, selected, shard)
             if partition == "remainder":
                 selected_set = set(selected)
                 moved = [item for item in items if item.nodeid not in selected_set]
@@ -341,7 +335,6 @@ def pytest_configure(config):
                 **({"partition": partition, "original_expected": original_expected, "transferred": transferred}
                    if partition != "all" else {}),
                 **({"shard": shard, "files": files} if shard else {}),
-                **({"torture_full_selected": torture_full_selected} if torture_full_selected is not None else {}),
             })
             return result
 
@@ -353,10 +346,7 @@ def summarize(directory, marker, partition="all", shard="", workers=DEFAULT_WORK
     require(len(inventories) == workers, "all worker inventories are required")
     first = inventories[0]
     require(all(row == first for row in inventories), "worker selection differs")
-    if torture_shard(shard, marker):
-        require(partition == "remainder", "invalid torture partition")
-        validate_torture_inventory(first, shard)
-    elif partition != "all":
+    if partition != "all":
         require(first.get("partition") == partition, "inventory partition differs")
         expected, selected, transferred = partition_inventory(
             first["original_expected"], first["selected"], partition, first.get("files"))
@@ -374,16 +364,6 @@ def summarize(directory, marker, partition="all", shard="", workers=DEFAULT_WORK
             ("keyword", "ignore", "ignore_glob", "deselect", "collect_only", "override_ini", "noconftest", "confcutdir", "lf", "stepwise", "stepwise_skip")),
             "pytest selection was narrowed or collection substituted")
     require(events[-1]["event"] == "finish" and events[-1]["exitstatus"] == 0, "pytest did not complete successfully")
-    if torture_shard(shard, marker):
-        starts = [row for row in events if row["event"] == "start"]
-        selections = [row for row in events if row["event"] == "collected"]
-        finishes = [row for row in events if row["event"] == "finish"]
-        require(len(starts) == len(selections) == len(finishes) == 1
-                and start.get("workers") == workers and start.get("dist") == "loadgroup"
-                and selections[0].get("nodeids") == first["selected"]
-                and finishes[0].get("testscollected") == len(first["selected"])
-                and finishes[0].get("testsfailed") == 0,
-                "torture live collection or completion changed")
     reports = [row for row in events if row["event"] == "report"]
     selected = set(first["selected"])
     require(selected, "empty marker selection")

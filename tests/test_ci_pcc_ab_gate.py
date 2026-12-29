@@ -465,8 +465,8 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
     assert gate.ORDINARY_SHARD_SECONDS == ORDINARY_SHARD_SECONDS == 5400
     assert gate.INTEGRATION_SHARD_SECONDS == INTEGRATION_SHARD_SECONDS == 7200
-    from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, TORTURE_SHARDS, WORKERS
-    assert gate.SHARD_COUNTS == SHARD_COUNTS and gate.TORTURE_SHARDS == TORTURE_SHARDS
+    from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, WORKERS
+    assert gate.SHARD_COUNTS == SHARD_COUNTS
     assert gate.WORKERS == WORKERS and DEFAULT_WORKERS == 6
     assert 'len(inventories) == workers' in markers
 

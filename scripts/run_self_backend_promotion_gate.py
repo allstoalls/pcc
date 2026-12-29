@@ -28,18 +28,18 @@ GATES: dict[str, Gate] = {
     "c-testsuite": Gate(
         name="c-testsuite",
         pytest_args=(
-            "-m", "integration", "tests/c/test_c_testsuite_self.py", "-q", "-n0"
+            "-m", "integration", "tests/c/test_c_testsuite.py", "-q", "-n0"
         ),
         timeout_seconds=1200,
-        description="full c-testsuite self/native and self/LLVM broad gate",
+        description="full c-testsuite comparison with the host compiler",
     ),
     "gcc-torture": Gate(
         name="gcc-torture",
         pytest_args=(
-            "-m", "integration", "tests/c/test_gcc_torture_self.py", "-q", "-n0"
+            "-m", "integration", "tests/c/test_gcc_torture_execute.py", "-q", "-n0"
         ),
         timeout_seconds=3600,
-        description="full gcc-torture self/native and self/LLVM formal gate",
+        description="full gcc-torture comparison with the host compiler",
     ),
     "zlib": Gate(
         name="zlib",

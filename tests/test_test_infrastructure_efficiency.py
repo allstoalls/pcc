@@ -38,9 +38,7 @@ _STATELESS_GC_COMPILE_SUITES = (
 
 _HEAVY_EXTERNAL_CORPUS_SUITES = (
     "tests/c/test_c_testsuite.py",
-    "tests/c/test_c_testsuite_self.py",
     "tests/c/test_gcc_torture_execute.py",
-    "tests/c/test_gcc_torture_self.py",
 )
 
 _FULL_BOOTSTRAP_INTEGRATION_GATES = tuple(
@@ -469,10 +467,7 @@ def test_heavy_external_c_corpora_are_in_the_integration_gate():
     promotion = (ROOT / "scripts/run_self_backend_promotion_gate.py").read_text(
         encoding="utf-8"
     )
-    for relative in (
-        "tests/c/test_c_testsuite_self.py",
-        "tests/c/test_gcc_torture_self.py",
-    ):
+    for relative in _HEAVY_EXTERNAL_CORPUS_SUITES:
         start = promotion.index(relative) - 80
         assert '"-m", "integration"' in promotion[start : start + 160]
 

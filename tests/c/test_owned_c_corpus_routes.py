@@ -114,8 +114,6 @@ PRODUCTS = (
     ("tests.clang_c_cases", "worker"),
     ("tests.c_testsuite_cases", "worker"),
     ("tests.c.test_csmith", "csmith"),
-    ("tests.c.test_gcc_torture_self", "direct"),
-    ("tests.c.test_c_testsuite_self", "direct"),
 )
 
 
@@ -146,20 +144,14 @@ def test_each_product_entry_preserves_original_units_and_uses_owned_runner(tmp_p
         calls.append((units, options))
         return subprocess.CompletedProcess(["owned product"], 7, "out\n", "err\n")
     monkeypatch.setattr(module, "run_owned_c_corpus", owned)
-    if kind == "direct":
-        module._run_backend.cache_clear()
-        result = module._run_backend(path, backend="self", timeout=19)
-        observed = (result.returncode, result.stdout, result.stderr)
-    else:
-        connection = ConnectionModel()
-        if kind == "csmith":
-            module._pcc_worker_entry(str(path), 19, connection)
-        else:
-            module._pcc_worker_entry("run", str(path), 19, connection)
-        if kind != "csmith":
-            assert connection.closed
+    connection = ConnectionModel()
+    if kind == "csmith":
         # Csmith's existing worker adapter lets its process owner close the pipe.
-        observed = tuple(connection.payload[key] for key in ("returncode", "stdout", "stderr"))
+        module._pcc_worker_entry(str(path), 19, connection)
+    else:
+        module._pcc_worker_entry("run", str(path), 19, connection)
+        assert connection.closed
+    observed = tuple(connection.payload[key] for key in ("returncode", "stdout", "stderr"))
     assert len(calls) == 1
     assert observed == (7, "out\n", "err\n")
     assert path.read_text() == source
@@ -278,23 +270,17 @@ def test_short_circuit_product_preserves_compile_options_and_uses_owned_runner(m
     assert executions == [{"cwd": ".", "timeout": 120, "capture_output": True, "text": True}]
 
 
-@pytest.mark.parametrize("module_name", ["tests.gcc_torture_cases", "tests.c.test_gcc_torture_self"])
-def test_gcc_product_rejects_unmodeled_link_dependency_without_fallback(tmp_path, monkeypatch, module_name):
+def test_gcc_product_rejects_unmodeled_link_dependency_without_fallback(tmp_path, monkeypatch):
     from tests.gcc_torture_cases import GccTortureComparisonOptions
-    module = import_module(module_name)
+    module = import_module("tests.gcc_torture_cases")
     path = tmp_path / "dependency.c"
     path.write_text("int main(void) { return 0; }\n")
     monkeypatch.setattr(module, "gcc_torture_case_options", lambda unused: GccTortureComparisonOptions("-std=gnu17", ("-lcustom",), ()))
     monkeypatch.setattr(module, "run_owned_c_corpus", lambda *a, **kw: pytest.fail("discarded unmodeled dependency"))
-    if module_name.endswith("_self"):
-        module._run_backend.cache_clear()
-        result = module._run_backend(path, backend="self")
-        status, error = result.returncode, result.stderr
-    else:
-        connection = ConnectionModel()
-        module._pcc_worker_entry("run", str(path), 19, connection)
-        assert connection.closed
-        status, error = connection.payload["returncode"], connection.payload["stderr"]
+    connection = ConnectionModel()
+    module._pcc_worker_entry("run", str(path), 19, connection)
+    assert connection.closed
+    status, error = connection.payload["returncode"], connection.payload["stderr"]
     assert status == 1
     assert "unsupported owned corpus link dependency" in error and "-lcustom" in error
 

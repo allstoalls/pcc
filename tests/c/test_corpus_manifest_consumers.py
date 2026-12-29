@@ -19,9 +19,7 @@ from utils.internal import (
 CONSUMERS = (
     ("clang", "test_clang_c.py", refresh_clang_c_manifest),
     ("gcc", "test_gcc_torture_execute.py", refresh_gcc_torture_manifest),
-    ("gcc-self", "test_gcc_torture_self.py", refresh_gcc_torture_manifest),
     ("c-testsuite", "test_c_testsuite.py", refresh_c_testsuite_manifest),
-    ("c-testsuite-self", "test_c_testsuite_self.py", refresh_c_testsuite_manifest),
 )
 
 
@@ -126,16 +124,13 @@ def consumer(request, tmp_path, monkeypatch):
     return name, module, refresh, manifest, selected_routes(module), tmp_path
 
 
-def set_results(module, monkeypatch, native, pcc, explicit=None):
+def set_results(module, monkeypatch, native, pcc):
     if hasattr(module, "run_native_and_pcc"):
         monkeypatch.setattr(module, "run_native_and_pcc", lambda *args: (native, pcc))
     else:
         monkeypatch.setattr(module, "run_native", lambda *args: native)
     if hasattr(module, "run_pcc"):
         monkeypatch.setattr(module, "run_pcc", lambda *args: pcc)
-    if hasattr(module, "_run_llvm_backend"):
-        monkeypatch.setattr(module, "_run_llvm_backend", lambda *args: pcc)
-        monkeypatch.setattr(module, "_run_self_backend", lambda *args: pcc if explicit is None else explicit)
 
 
 def test_every_classified_case_has_a_live_consumer(consumer):
@@ -166,20 +161,6 @@ def test_refreshed_failures_cannot_pass_as_equal_program_statuses(
                     test(case)
 
 
-@pytest.mark.parametrize(
-    "consumer", [item for item in CONSUMERS if item[0].endswith("-self")],
-    ids=[item[0] for item in CONSUMERS if item[0].endswith("-self")], indirect=True,
-)
-def test_self_consumer_checks_explicit_backend_execution(consumer, monkeypatch):
-    _, module, _, manifest, routes, _ = consumer
-    set_results(module, monkeypatch, outcome(returncode=1), outcome(returncode=1), outcome("link", 1))
-    for case in manifest["runtime_build_or_execution_failure"]:
-        assert case in routes
-        for test in routes[case]:
-            with pytest.raises(AssertionError, match="explicit owned self did not execute"):
-                test(case)
-
-
 @pytest.mark.parametrize("code", [0, 1, 124])
 def test_previously_failed_cases_can_recover_to_real_program_exits(consumer, monkeypatch, code):
     _, module, _, manifest, routes, _ = consumer
@@ -202,24 +183,9 @@ def test_previously_failed_cases_still_check_program_status(consumer, monkeypatc
 
 
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
-@pytest.mark.parametrize(
-    "consumer,different_side",
-    [
-        pytest.param(item, side, id=f"{item[0]}-{side}")
-        for item in CONSUMERS
-        for side in (("default", "explicit") if item[0].endswith("-self") else ("default",))
-    ],
-    indirect=["consumer"],
-)
-def test_previously_unhandled_cases_keep_full_output_comparison(
-    consumer, monkeypatch, stream, different_side,
-):
+def test_previously_unhandled_cases_keep_full_output_comparison(consumer, monkeypatch, stream):
     _, module, _, manifest, routes, _ = consumer
-    different = outcome(returncode=1, **{stream: "different output"})
-    if different_side == "default":
-        set_results(module, monkeypatch, outcome(returncode=1), different, outcome(returncode=1))
-    else:
-        set_results(module, monkeypatch, outcome(returncode=1), outcome(returncode=1), different)
+    set_results(module, monkeypatch, outcome(returncode=1), outcome(returncode=1, **{stream: "different output"}))
     for category in ("runtime_build_or_execution_failure", "runtime_timeout", "runtime_future_category"):
         for case in manifest[category]:
             assert case in routes

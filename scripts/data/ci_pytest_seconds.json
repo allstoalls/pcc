@@ -4,9 +4,7 @@
   "files": {
    "tests/c/test_c_direct_complex_abi.py": 512,
    "tests/c/test_c_testsuite.py": 628,
-   "tests/c/test_c_testsuite_self.py": 996,
    "tests/c/test_gcc_torture_execute.py": 6347,
-   "tests/c/test_gcc_torture_self.py": 14660,
    "tests/cpp/test_cpp_pcc_meson_tools.py": 80,
    "tests/cpp/test_cpp_single_inheritance.py": 66,
    "tests/go/test_unsafe_operations.py": 180,

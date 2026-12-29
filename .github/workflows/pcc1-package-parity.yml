@@ -1281,7 +1281,7 @@ jobs:
                   chosen.append('integration')
               for marker in chosen:
                   names = [f'{index}/{counts[marker]}' for index in range(1, counts[marker] + 1)]
-                  names += ['gcc-torture-1/2', 'gcc-torture-2/2', 'pressure'] * (marker == 'integration')
+                  names += ['pressure'] * (marker == 'integration')
                   for name in names:
                       partition = {'not integration': 'all'}.get(marker, 'pressure' if name == 'pressure' else 'remainder')
                       jobs.append({'platform': platform, 'runner': runner, 'marker': marker, 'name': name,

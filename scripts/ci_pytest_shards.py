@@ -8,18 +8,12 @@ checkout, so every job computes the same one, and no file can belong to none.
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 
-# The named oversized integration file is owned by two dedicated jobs.
-# Exclude it before balancing the 16 regular file owners so its historical
-# weight does not reserve capacity in a numbered job that will not execute it.
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
-TORTURE_FILE = "tests/c/test_gcc_torture_self.py"
-TORTURE_SHARDS = ("gcc-torture-1/2", "gcc-torture-2/2")
 # pyproject.toml starts six workers. Each holds about 300 MiB after collection,
 # so on a hosted macOS runner, which has three cores and leaves the tests less
 # than 3 GiB, six of them leave no room for the programs they start.
@@ -54,18 +48,10 @@ def require(condition, message):
 
 def shard_names(marker):
     count = SHARD_COUNTS[marker]
-    names = [f"{index}/{count}" for index in range(1, count + 1)]
-    return names + (list(TORTURE_SHARDS) if marker == "integration" else [])
-
-
-def torture_shard(text, marker):
-    return marker == "integration" and text in TORTURE_SHARDS
+    return [f"{index}/{count}" for index in range(1, count + 1)]
 
 
 def parse_shard(text, marker):
-    """Numbered file owners and two explicit integration program owners."""
-    if torture_shard(text, marker):
-        return SHARD_COUNTS[marker] + TORTURE_SHARDS.index(text) + 1
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text or "")
     require(match is not None and int(match[2]) == SHARD_COUNTS[marker]
             and int(match[1]) <= SHARD_COUNTS[marker], "invalid pytest shard")
@@ -101,14 +87,7 @@ def assign(files, marker):
 
 
 def file_plan(files, marker):
-    names = shard_names(marker)
-    if marker == "integration":
-        require(files.count(TORTURE_FILE) == 1, "missing or duplicate torture source file")
-        files = [path for path in files if path != TORTURE_FILE]
-    owners = dict(zip(names, assign(files, marker)))
-    if marker == "integration":
-        owners.update({name: [TORTURE_FILE] for name in TORTURE_SHARDS})
-    return owners
+    return dict(zip(shard_names(marker), assign(files, marker)))
 
 
 def files_for_shard(files, shard, marker):
@@ -118,51 +97,6 @@ def files_for_shard(files, shard, marker):
 
 def shard_files(root, shard, marker):
     return files_for_shard(test_files(root), shard, marker)
-
-
-def torture_partition_nodes(nodes, shard):
-    """Assign complete original xdist program groups, never individual cases.
-
-    Called after the loadgroup hook has added the concrete group suffix to
-    the original collected node. Preserve original collection order and fail
-    if the named file ceases to declare an unambiguous program group.
-    """
-    require(shard in TORTURE_SHARDS, "invalid torture shard")
-    require(isinstance(nodes, list) and all(isinstance(node, str) for node in nodes),
-            "invalid torture node inventory")
-    result, canonical = [], set()
-    for node in nodes:
-        name, separator, group = node.rpartition("@")
-        require(separator and name.startswith(TORTURE_FILE + "::")
-                and group.startswith("gcc_torture:") and group != "gcc_torture:"
-                and "]" not in group, "torture node lacks its exact program group")
-        require(name not in canonical, "duplicate canonical torture node")
-        canonical.add(name)
-        owner = int(hashlib.sha256(group.encode("utf-8")).hexdigest()[:16], 16) % len(TORTURE_SHARDS)
-        if shard == TORTURE_SHARDS[owner]:
-            result.append(node)
-    return result
-
-
-def torture_partition_inventory(expected, selected, shard):
-    owned = torture_partition_nodes(expected, shard)
-    ran = torture_partition_nodes(selected, shard)
-    require(set(selected) <= set(expected), "unexpected selected torture node")
-    require(owned and ran, "empty torture program owner")
-    return owned, ran
-
-
-def validate_torture_inventory(inventory, shard):
-    require(inventory.get("marker") == "integration" and inventory.get("partition") == "remainder"
-            and inventory.get("shard") == shard and inventory.get("files") == [TORTURE_FILE]
-            and inventory.get("transferred") == [] and inventory.get("unexpected") == [],
-            "invalid torture owner inventory")
-    expected, selected = torture_partition_inventory(inventory.get("original_expected"),
-                                                     inventory.get("torture_full_selected"), shard)
-    require(inventory.get("expected") == expected and inventory.get("selected") == selected
-            and inventory.get("gated_out") == sorted(set(expected) - set(selected)),
-            "torture program partition changed")
-    return expected, selected
 
 
 class ShardCollection:
