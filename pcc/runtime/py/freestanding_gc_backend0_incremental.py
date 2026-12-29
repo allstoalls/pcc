@@ -131,6 +131,9 @@ pcc_gc_managed_pointer_index_contains = extern(
 )
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_py_gc_minor_graph_lock_depth = extern("pcc_py_gc_minor_graph_lock_depth", (), c_int64)
+pcc_thread_no_park_depth = extern("pcc_thread_no_park_depth", (), c_int64)
+pcc_thread_owns_stopped_world = extern("pcc_thread_owns_stopped_world", (), c_int64)
 pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
 pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
 pcc_gc_tracked_shard_index = extern("pcc_gc_tracked_shard_index", (c_ptr,), c_int64)
@@ -308,7 +311,11 @@ def _hold(node, obj) -> i64:
 def _queue_release(obj) -> None:
     cell = malloc(16)
     if ptr_is_null(cell) != 0:
-        py_decref(obj)
+        # The caller may hold the graph lock. Running a terminal
+        # deallocator here on allocation failure would run program code
+        # in that critical section. No safe record exists: fail-stop
+        # without dropping the still-owned reference.
+        pcc_platform_abort()
         return
     store_ptr(cell, 8, obj)
     head_slot = global_addr("pcc_gc_full_release_head")
@@ -323,7 +330,7 @@ def _queue_release(obj) -> None:
             published = 1
         else:
             head = observed
-    atomic_store_i32(global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")
+    atomic_rmw_i32("or", global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")
 
 
 @c_abi_export("pcc_gc_backend0_full_release")
@@ -334,7 +341,10 @@ def _release(obj) -> None:
     count: i64 = atomic_load_i64(obj, 0, "acquire")
     trying: i64 = 1
     while trying != 0:
-        if count <= 1:
+        if count <= 0:
+            pcc_platform_abort()
+            return
+        if count == 1:
             trying = 0
             _queue_release(obj)
         else:
@@ -351,6 +361,15 @@ def _release(obj) -> None:
 def pcc_gc_backend0_full_drain_releases() -> i64:
     """Release, on the calling mutator, the references the collector thread
     left behind; the number released."""
+    # Every entry (including the worker-shutdown path) must preserve
+    # published owners while the caller holds a no-park, graph, or world
+    # lease. A later ordinary mutator gate can take the pending request.
+    if (pcc_thread_no_park_depth() != 0
+            or pcc_py_gc_minor_graph_lock_depth() != 0
+            or pcc_thread_owns_stopped_world() != 0):
+        if atomic_load_i64(global_addr("pcc_gc_full_release_head"), 0, "acquire") != 0:
+            atomic_rmw_i32("or", global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")
+        return 0
     cell = int_to_ptr(
         atomic_rmw_i64("xchg", global_addr("pcc_gc_full_release_head"), 0, 0, "acq_rel")
     )
