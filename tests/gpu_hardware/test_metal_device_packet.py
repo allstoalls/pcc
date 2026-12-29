@@ -374,6 +374,32 @@ def test_plan_packet_requires_exactly_the_plan_buffers():
 
 
 @_needs_arm64_darwin
+def test_checked_map_on_device_matches_the_original_cpu_expression(runner):
+    from pcc.ir.structured.interpreter import execute
+    from pcc.ir.structured.kernel import lower_map
+    from tests.kernel.test_eqsat_map import map_inputs
+
+    fn, matrix = map_inputs()
+    values = tuple(x for row in matrix for x in row)
+    module = lower_map(fn, (3, 11))
+    source = emit_metal_source(module)
+    assert source.count("as_type<int>(") == 3
+    args = PccPackedArgs(launch_device="metal:0")
+    for _ in range(2):
+        args.add_buffer(PccBufferHandle(nbytes=4 * len(values), dtype="i32", device="metal:0"))
+    data = struct.pack("<33i", *values)
+    launch = launch_plan_on_device(
+        runner, plan_metal_launch(module, args), source,
+        {"src": data, "out": bytes(len(data))}, readback=("out",),
+    )
+    if not _executed(launch.result):
+        return
+    assert launch.result.completed, launch.result.to_dict()
+    assert struct.unpack("<33I", launch.output("out")) == tuple(execute(fn, (x,)) for x in values)
+    assert not launch.to_dict()["fallback_used"]
+
+
+@_needs_arm64_darwin
 def test_kernel_ir_copy_plan_executes_on_the_owned_device(runner):
     module = _copy_module()
     values = (1.5, -2.25, 3.0, 4.75)

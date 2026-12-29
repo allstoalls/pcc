@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from pcc.kernel_ir import binary32
-from pcc.kernel_ir.ir import POSITION_KINDS, KernelModule, MemoryScope
+from pcc.kernel_ir.ir import POSITION_KINDS, KernelIRError, KernelModule, MemoryScope, wrapping_binary_names
 from pcc.kernel_ir.scalar_semantics import KernelScalarError, coerce_pod_scalar
 from pcc.kernel_ir.tirx_adapter import (
     PLAIN_TIR_FREEZE_MARKER,
@@ -657,6 +657,18 @@ inline void report(device uint* status, uint gid, uint fault, uint operand) {{
 }}
 }}  // namespace pcc_rt
 """
+
+
+def _wrapping_i32(expr: dict[str, Any], prior: set[str]) -> str:
+    """Compute on unsigned bits. Signed overflow must never enter the MSL."""
+    try:
+        left, right = wrapping_binary_names(expr)
+    except KernelIRError as exc:
+        raise MetalFinalizeError(str(exc)) from exc
+    if left not in prior or right not in prior:
+        raise MetalFinalizeError("wrapping operands require prior i32 definitions")
+    symbol = {"add": "+", "sub": "-", "mul": "*"}[expr["op"]]
+    return f"as_type<int>(as_type<uint>({left}) {symbol} as_type<uint>({right}))"
 
 
 def _indexed_expr_to_metal(
@@ -2944,6 +2956,7 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
         reduced_locals: set[str] = set()
         imported_reduction_attrs: dict[str, dict[str, Any]] = {}
         structured_depth = 1
+        i32_definitions: set[str] = set()
         loop_serial = 0
         # The thread's fault word and the status buffer it is reported to,
         # once a fault_scope has opened them.
@@ -3122,7 +3135,16 @@ def emit_metal_source(module: KernelModule | PlainTirModule) -> str:
                     raise MetalFinalizeError(f"{entry}: bad scalar assignment {attrs!r}")
                 prefix = f"{_metal_scalar_type(dtype)} " if declare else ""
                 indent = "    " * structured_depth
-                value_text = expr(attrs.get("expr"))
+                record = attrs.get("expr")
+                if isinstance(record, dict) and record.get("kind") == "wrapping_binary":
+                    if (dtype != "i32" or declare is not True or target in i32_definitions
+                            or structured_depth != 1 or group is not None):
+                        raise MetalFinalizeError("wrapping arithmetic requires a fresh top-level i32 scalar")
+                    value_text = _wrapping_i32(record, i32_definitions)
+                else:
+                    value_text = expr(record)
+                if dtype == "i32" and declare is True and structured_depth == 1:
+                    i32_definitions.add(target)
                 if group is not None:
                     # A dead thread evaluates nothing.
                     kept = f"({_metal_scalar_type(dtype)})0" if declare else target

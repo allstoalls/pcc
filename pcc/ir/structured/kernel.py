@@ -43,6 +43,11 @@ def lower_map(function: Function, shape: tuple[int, int]) -> KernelModule:
     count = _element_count(shape)
     if function.blocks or sum(op.opcode == "arg" for op in function.operations) != 1:
         raise ValueError("kernel map requires one argument and no control flow")
+    # Keep the map ABI and launch geometry fixed. Only lane-local arithmetic
+    # can change. The same certificate covers every lane (eqsat_map.same_map).
+    from pcc.ir.eqsat.optimize import optimize
+
+    function = optimize(function, "metal").function
     src = BufferParam("src", ScalarType.I32, rank=2, shape=shape)
     out = BufferParam("out", ScalarType.I32, rank=2, shape=shape)
     gid = {"kind": "thread_id_x"}

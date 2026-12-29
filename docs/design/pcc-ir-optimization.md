@@ -154,6 +154,18 @@ do not establish the semantics of every descriptor, binder, collector or
 target instruction. The regression programs exercise these boundaries
 separately from the arithmetic theorem.
 
+For the one-input i32 map, [the lifting theorem](../../pcc/proof/eqsat_map.py)
+extends the scalar check to arbitrary lane sequences and bounds the padded
+grid of 32-thread groups. The [Metal emitter](../../pcc/kernel_ir/metal_finalize.py)
+uses unsigned arithmetic and bitcasts the result back to i32. It admits
+wrapping operations on prior top-level i32 scalar definitions. The guard
+precedes the first load. The [host tests](../../tests/kernel/test_eqsat_map.py)
+check rejected certificates and malformed operands. The [device test](../../tests/gpu_hardware/test_metal_device_packet.py)
+runs 33 elements in two groups, then compares every output bit with the
+original structured interpreter. Set `PCC_GPU_HARDWARE_STRICT=1` to require
+a device. This path uses the host compiler's owned launcher. It does not
+automatically migrate a Python loop or choose a device based on timing.
+
 ### Shared backend checks
 
 For a shared backend change, account for every row of the
@@ -211,7 +223,7 @@ kernel_module = lower_fill(folded, (2, 3))
 | [passes.py](../../pcc/ir/structured/passes.py) | `run(fn, names)` preflights the ordered list and reports every actual change. It preserves repeated names. | Share analysis lifetimes and per-pass reporting with the production dispatcher. |
 | [interpreter.py](../../pcc/ir/structured/interpreter.py) | `execute(fn, args, budget=...)` evaluates one structured function, including loops, within the step budget. `execute_ir(text, args, budget=..., name=...)` runs one integer definition with branches, switches and PHIs. It reads the blocks and edges that the emitters use, after their verifier accepts them. `execute_indexed(module, args, budget=..., name=...)` runs those same verified integer records directly from the builder or decoder. Inline error edges are rejected before execution. Every operation, PHI and terminator costs one step. Results are wrapped bit patterns, computed without the constant folder. Poison is followed, and a branch, divisor or result that depends on it is refused. So are calls, memory, floating point, pointers, integers above i64 and flags the parser does not record, on every path. | Calls and memory need defined effects first. Runtime behavior remains a separate gate. |
 | [cpu.py](../../pcc/ir/structured/cpu.py) | The [CPU builder](../../pcc/ir/ir.py) emits either an entire `evaluate` function or one expression in an existing block. `emit_expression` checks argument counts and widths before emission and leaves the exit to its caller. | In-place control flow and target-specific native ABI qualification. |
-| [kernel.py](../../pcc/ir/structured/kernel.py) | A closed i32 constant supplies a fill. `lower_map` takes one verified i32 argument and applies the function to each element of a rank-two `src` buffer. Both use [Kernel IR](pcc-kernel-ir.md). | The map is an explicit host path. The CPU reference handles wrapping arithmetic. Device lowering of wrapping operations, submission and lifetime require separate evidence. |
+| [kernel.py](../../pcc/ir/structured/kernel.py) | A closed i32 constant supplies a fill. `lower_map` takes one verified i32 argument and applies the function to each element of a rank-two `src` buffer. Both use [Kernel IR](pcc-kernel-ir.md). | A checked map can run through the owned Metal packet launcher. The CPU reference remains independent. This test does not cover an application-owned GC or persistent device buffer. |
 | [structured_projection.py](../../pcc/frontends/python/structured_projection.py) | `project_module_function(module, name)` projects one typed function whose parameters, locals and result are `pcc.i64`. Its body can assign locals, use `if`, `while` and early returns, compare two lanes and combine them with `+`, `-` or `*`. The operations wrap modulo 2**64. Ordinary `int`, `pcc.u64`, calls, globals, truth tests, `break`, possibly unassigned locals and other statements are refused with their source location. | Ordinary Python uses the single-return arithmetic subset. Argument conversion, recursion accounting, safepoints and frames stay with that route. |
 | [C structured_projection.py](../../pcc/frontends/c/structured_projection.py) | `project_translation_unit_function(unit, name, target)` projects one definition whose parameters and result share an `unsigned int`, `unsigned long` or `unsigned long long` lane sized by the target layout. Its body returns `+`, `-` or `*` of parameters and integer constants that do not outrank the lane. The operations wrap modulo 2**N. Signed and promoted types, volatile access, pointers, casts, calls, globals, typedef names, operations between two constants and other statements are refused with their source location. | The ordinary C route does not select it. Typedef resolution, mixed widths and conversions need conversion operations first. |
 | [ownership effects.py](../../pcc/analysis/ownership/effects.py) | `permits` checks erase, duplicate and move. DCE, InstCombine and SimplifyCFG share function attributes collected after the complete parameter list. SimplifyCFG checks speculation before hoisting. | Moves involving a pointer need lifetime and root facts. Indexed transformations still need their own operand and effect checks. |
