@@ -40,10 +40,12 @@ HELPERS = {
     "_revalidate_callback_holds": "pcc_gc_backend0_revalidate_callback_holds",
     "_append_dropped_holds": "pcc_gc_backend0_append_dropped_holds",
     "_recheck_batch": "pcc_gc_backend0_recheck_batch",
+    "_settle_late_finalizers": "pcc_gc_backend0_settle_late_finalizers",
+    "_pending_finalizer_index": "pcc_gc_backend0_pending_finalizer_index",
 }
 MACROS = {"collect_hold", "collect_rearm", "collect_clear"}
 UNIQUE = (set(EXTERNAL) - {"pcc_gc_default_table_lock", "pcc_gc_default_table_unlock"}) | {
-    "_maybe_finalize_unreachable", "_recheck_batch", "_capture_callback_holds",
+    "_maybe_finalize_unreachable", "_recheck_batch", "_settle_late_finalizers", "_capture_callback_holds",
     "_revalidate_callback_holds", *MACROS,
 }
 
@@ -249,6 +251,7 @@ def walk(stmts, env):
             "_maybe_finalize_unreachable": ("_maybe_finalize_unreachable(callback_holds, count)", "FinalizeBatch()"),
             "_revalidate_callback_holds": ("_revalidate_callback_holds(callback_holds, unreachable, count)", "ValidateHolds()"),
             "_recheck_batch": ("_recheck_batch(unreachable, count)", "RecheckBatch()"),
+            "_settle_late_finalizers": ("_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)", "SettleLate()"),
             "collect_rearm": ("collect_rearm(count, unreachable)", "RearmBatch()"),
             "py_weakref_clear_gc0_candidates": ("py_weakref_clear_gc0_candidates()", "ClearLateWeak()"),
             "collect_clear": ("collect_clear(count, unreachable)", "ClearReferents()"),
@@ -291,7 +294,7 @@ from __future__ import annotations
 from pcc.proof.collector_finalization_events import (
     Schedule, End, Step, HoldBatch, PendingAllocate, PendingNull, QueueWeak, CaptureHolds, ValidateHolds, UnlockTable,
     ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable, RecheckBatch,
-    RearmBatch, ClearLateWeak, ClearReferents,
+    SettleLate, RearmBatch, ClearLateWeak, ClearReferents,
 )
 from pcc.proof.runtime import Bool, Int, Nat, nonneg
 

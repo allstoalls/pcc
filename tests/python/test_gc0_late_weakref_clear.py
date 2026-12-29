@@ -68,7 +68,7 @@ class LateWeakrefCollection(WeakBatch):
             _tracked_table_owned_by_current=lambda: int(self.table_depth > 0),
             pcc_gc_tracked_count_flush=lambda: None,
             pcc_gc_tracked_materialize=lambda: 0,
-            py_user_del_pending=lambda obj: int(obj in self.finalizers),
+            py_user_del_pending=lambda obj: int(obj in self.finalizers and not self.load(obj, 12) & 4),
             pcc_capi_cext_finalize_pending=lambda obj: 0,
             pcc_thread_world_release_held=self.release_for_user_code,
             pcc_thread_world_reacquire_held=self.reacquire_after_user_code,
@@ -459,3 +459,46 @@ def test_acquired_young_view_sizes_verdict_allocation(old, young):
     )
     assert model.ns["_collect"](0, 0) == 0
     assert sizes == ([young * 8] if young else [])
+
+
+def test_late_finalizer_retry_exhaustion_retains_fields_and_callback_free_weak_targets():
+    model=LateWeakrefCollection()
+    first=model.target(finalizable=True)
+    child=model.target()
+    installer=model.target(finalizable=True)
+    model.edges[first].append(child)
+    model.refcounts[child]+=1
+    late=[]
+    attempts=[]
+    def install():
+        # A callback-free reference created during the unlocked first
+        # window must survive the eventual conservative mark of its target.
+        model.finalizers[first]=lambda: None
+        late.extend(model.ns["py_weakref_new"](obj,0) for obj in (first,child))
+        assert all(late)
+    model.finalizers[installer]=install
+    def disappears_when_resumed(obj):
+        if obj==first and obj in model.finalizers:
+            # Model an adversarial class change in the unlocked window:
+            # the predicate saw a finalizer, but there is none at dispatch.
+            assert not model.stopped and model.table_depth==0
+            attempts.append(obj)
+            return
+        model.finalize(obj)
+    model.ns["py_user_del_dispatch"]=disappears_when_resumed
+
+    assert model.collect("subset",[first,child,installer])==1
+    assert attempts==[first]*3
+    assert model.disposed==model.cleared==[installer]
+    assert model.edges[first]==[first,child] and model.edges[child]==[child]
+    assert [model.load(wr,16) for wr in late]==[first,child]
+    assert first in model.index and child in model.index
+    assert model.silent_passes[-1][1]=={installer}
+    # Stop adversarial mutation, so the next collection finalizes first
+    # and clears both callback-free weakrefs before either referent.
+    model.ns["py_user_del_dispatch"]=model.finalize
+    model.late_dead=late
+    assert model.collect("subset",[first,child])==2
+    assert model.cleared[-2:]==model.disposed[-2:]==[first,child]
+    assert all(model.load(wr,16)==0 for wr in late)
+    assert model.events.count(("finalizer",first))==1

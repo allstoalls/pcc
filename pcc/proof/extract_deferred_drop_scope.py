@@ -12,7 +12,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
-        "_collect": "744c96f8e0016c2241dc70c7073bc4f65ececf67619f67c1283dd017cd25dc98",
+        "_collect": "bb158f5d2558273aad72dd8758e2aa1bbe37dbb3c7d24ce0ca8981b57f899402",
         "_open_deferred_drops": "134dd7cdeb514a33306ec625683c884f2260aa5bc1020e0aaab389760f27e454",
         "_close_deferred_drops": "24838e019678169cd2f74ca45fa06dd36f62a19a16b5122fa74e3c599bf802c7",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",
@@ -69,7 +69,10 @@ known) return before any decrement or terminal finish when the helper
 takes this owner; the single-thread quiet leaf bypass has no user code.
 The collector opens before preparing weak callbacks, closes before
 releasing all table/world levels for user callbacks, reopens after
-reacquiring both, and closes after its final dematerialization.
+reacquiring both, and closes after its final dematerialization. The
+late-finalizer settlement may repeat the close/user/open sequence; its
+actual source and bounded repeated window are separately proved in
+late_finalizers, then the same active scope resumes.
 The private FIFO detaches both ends, loads the next record before
 returning the original owner, and frees each record. It is drained
 after the final all-depth release, even with no survivor-array entries.

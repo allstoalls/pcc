@@ -19,7 +19,7 @@ def begins_with_the_world_stopped() -> Bool:
 
 
 def keeps_it_while_finalizers_run() -> Bool:
-    """The world runs once within a collection, and the word is not written then."""
+    """The word remains set through each unlocked callback window."""
     return True
 
 

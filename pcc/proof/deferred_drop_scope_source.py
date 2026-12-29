@@ -11,7 +11,10 @@ known) return before any decrement or terminal finish when the helper
 takes this owner; the single-thread quiet leaf bypass has no user code.
 The collector opens before preparing weak callbacks, closes before
 releasing all table/world levels for user callbacks, reopens after
-reacquiring both, and closes after its final dematerialization.
+reacquiring both, and closes after its final dematerialization. The
+late-finalizer settlement may repeat the close/user/open sequence; its
+actual source and bounded repeated window are separately proved in
+late_finalizers, then the same active scope resumes.
 The private FIFO detaches both ends, loads the next record before
 returning the original owner, and frees each record. It is drained
 after the final all-depth release, even with no survivor-array entries.

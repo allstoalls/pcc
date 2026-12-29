@@ -12,7 +12,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 HASHES = {
-    "_collect": "744c96f8e0016c2241dc70c7073bc4f65ececf67619f67c1283dd017cd25dc98",
+    "_collect": "bb158f5d2558273aad72dd8758e2aa1bbe37dbb3c7d24ce0ca8981b57f899402",
     "_finish_subset": "6ad753cc89654c7b67af3b70f7ed121a7be9053b6f44a71a53893ea53a39fe2f",
     "_append_dropped_holds": "0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585",
     "_prepare_subset": "567b2d55a950b4e9d64f3da477419f82424329c954409a34f804d33417e861f6",

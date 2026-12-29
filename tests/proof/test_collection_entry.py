@@ -27,8 +27,15 @@ def runtime_with(folder, name, old, new):
         if path.name != name:
             (folder / path.name).symlink_to(path)
     text = (RUNTIME / name).read_text("utf-8")
-    assert text.count(old) == 1, text.count(old)
-    (folder / name).write_text(text.replace(old, new), "utf-8")
+    marker = '@c_abi_export("pcc_gc_backend0_collect_impl")'
+    if name == COLLECTOR and text.count(old) != 1 and marker in text:
+        prefix, body = text.split(marker, 1)
+        assert body.count(old) == 1, body.count(old)
+        text = prefix + marker + body.replace(old, new)
+    else:
+        assert text.count(old) == 1, text.count(old)
+        text = text.replace(old, new)
+    (folder / name).write_text(text, "utf-8")
     return str(folder)
 
 
@@ -156,3 +163,13 @@ def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, name, old, ne
     assert body.rstrip().endswith("return False")
     with pytest.raises(CheckError):
         check_with_facts(text)
+
+
+def test_late_retry_cannot_skip_world_reacquisition(tmp_path):
+    source=extract_collection_entry.translate(runtime_with(tmp_path,COLLECTOR,
+        "        _maybe_finalize_unreachable(record, 1)\n        pcc_thread_world_reacquire_held(depth)",
+        "        _maybe_finalize_unreachable(record, 1)"))
+    body=source.split("def keeps_it_while_finalizers_run() -> Bool:")[1].split("def ")[0]
+    assert body.rstrip().endswith("return False")
+    with pytest.raises(CheckError):
+        check_with_facts(source)

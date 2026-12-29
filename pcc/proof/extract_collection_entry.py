@@ -144,6 +144,44 @@ def only_known_addresses(trees, binding):
     return True
 
 
+LATE_HANDOFF = [
+    "record = ptr_add(records, index * _CALLBACK_RECORD_BYTES)",
+    "_close_deferred_drops(deferred_drops)",
+    "table_depth: i64 = pcc_gc_default_table_release_held()",
+    OPENS,
+    "_maybe_finalize_unreachable(record, 1)",
+    CLOSES,
+    "pcc_gc_default_table_reacquire_held(table_depth)",
+    "_open_deferred_drops(deferred_drops)",
+    "_revalidate_callback_holds(records, unreachable, count)",
+    "_recheck_batch(unreachable, count)",
+    "attempts = attempts + 1",
+    "index = _pending_finalizer_index(unreachable, count, 0)",
+]
+
+
+def late_handoff_valid(tree, collect):
+    helper = next((node for node in tree.body if isinstance(node, ast.FunctionDef)
+                   and node.name == "_settle_late_finalizers"), None)
+    if helper is None:
+        return False
+    loops = [s for s in helper.body if isinstance(s, ast.While)]
+    if len(loops) != 2 or plain(loops[0].test) != "index < count and attempts < count":
+        return False
+    if [plain(s) for s in loops[0].body] != LATE_HANDOFF:
+        return False
+    if any(touches_protocol(s) for s in helper.body if s is not loops[0]):
+        return False
+    expected = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)"
+    calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name) and n.func.id == "_settle_late_finalizers"]
+    return len(calls) == 1 and plain(calls[0]) == expected and any(
+        isinstance(s, ast.If) and plain(s.test) == "weak_callbacks != 0 or finalized != 0"
+        and [plain(n) for n in s.body[:2]] == ["_recheck_batch(unreachable, count)", expected]
+        for s in collect.body
+    )
+
+
 def translate(root=RUNTIME):
     trees = {}
     for name in sorted(os.listdir(root)):
@@ -162,11 +200,12 @@ def translate(root=RUNTIME):
     after = texts[stopped + 1 + gives_way:begin] if begin > stopped >= 0 else ["?"]
     begins_stopped = stops_first and after == [TIME, "pcc_gc_reclaim_retired_index_tables()", "pcc_gc_default_table_lock()"]
     ends, quiet_window = collection_paths(body[begin + 1:]) if begin >= 0 else (False, False)
+    quiet_window = quiet_window and late_handoff_valid(trees[SOURCE], collect)
     others = only_known_addresses(trees, body[0] if body else None)
     parts = [HEADER, ENTERS.format(answer="not collecting" if gives_way else "True")]
     for title, text, value in (
         ("begins_with_the_world_stopped", "The word becomes 1 in the stop that the thread has just made.", begins_stopped),
-        ("keeps_it_while_finalizers_run", "The world runs once within a collection, and the word is not written then.", quiet_window),
+        ("keeps_it_while_finalizers_run", "The word remains set through each unlocked callback window.", quiet_window),
         ("ends_before_the_world_runs", "The word becomes 0 in the stop that ends the collection.", ends),
         ("nobody_else_writes", "No other function of the runtime writes the word.", others),
     ):

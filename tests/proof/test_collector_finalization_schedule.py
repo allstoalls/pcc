@@ -33,9 +33,17 @@ def test_finalization_schedule_theorems():
 
 def changed(tmp_path, old, new):
     text = projection.SOURCE.read_text()
-    assert text.count(old) == 1, old
+    # Choose the actual top-level orchestration, not the separately bound
+    # per-record retry helper which now also releases these leases.
+    prefix, body = text.split('@c_abi_export("pcc_gc_backend0_collect_impl")', 1)
+    if old in body:
+        assert body.count(old) == 1, old
+        body = body.replace(old, new)
+    else:
+        assert prefix.count(old) == 1, old
+        prefix = prefix.replace(old, new)
     path = tmp_path / projection.SOURCE.name
-    path.write_text(text.replace(old, new))
+    path.write_text(prefix+'@c_abi_export("pcc_gc_backend0_collect_impl")'+body)
     return path
 
 
@@ -127,6 +135,7 @@ def run_actual_cut(weak, pending, depth):
     batch = object()
     records = object()
     queue = object()
+    deferred = object()
     count = 3
 
     def put(event):
@@ -178,7 +187,12 @@ def run_actual_cut(weak, pending, depth):
     def loop(n, ptr, constructor):
         phase(ptr, n, constructor)
 
+    def settle(ptr, selected, n, drop_scope):
+        assert ptr is records and selected is batch and n == count and drop_scope is deferred
+        put(events.SettleLate())
+
     scope = {
+        "deferred_drops": deferred,
         "unreachable": batch, "count": count, "i64": int,
         "collect_hold": hold, "stack_alloc": alloc, "store_ptr": store, "null": lambda: None,
         "py_weakref_queue_gc0_batch": enqueue,
@@ -191,6 +205,7 @@ def run_actual_cut(weak, pending, depth):
         "pcc_gc_default_table_reacquire_held": lambda token: put(events.LockTable()) if token == 3 else pytest.fail("wrong table depth"),
         "_revalidate_callback_holds": validate,
         "_recheck_batch": lambda ptr, n: phase(ptr, n, events.RecheckBatch),
+        "_settle_late_finalizers": settle,
         "collect_rearm": lambda n, ptr: loop(n, ptr, events.RearmBatch),
         "py_weakref_clear_gc0_candidates": lambda: put(events.ClearLateWeak()),
         "collect_clear": lambda n, ptr: loop(n, ptr, events.ClearReferents),

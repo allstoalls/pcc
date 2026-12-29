@@ -11,6 +11,11 @@ the heap/layout, references/counts/roots and disposal plan must be
 witnessed in the same post-callback snapshot. The batch here is the
 revalidated node array. Original callback holds dropped from that view
 are retained and released by callback_hold_ownership/callback_hold_release.
+This direct recheck-to-rearm cut is the completed, stable verdict branch:
+late_finalizers proves each additional unlocked callback window and its
+fresh recheck, and the monotone closed-mark fallback preserves Marked.
+The latter uses the mark traversal contracts and does not assert that the
+old recheck memory is the final memory if fallback added marks.
 """
 from __future__ import annotations
 

@@ -35,6 +35,8 @@ OWNED_SYMBOLS = {
     "pcc_gc_backend0_mark_root_slots",
     "pcc_gc_backend0_mark_runtime_roots",
     "pcc_gc_backend0_maybe_finalize_unreachable",
+    "pcc_gc_backend0_pending_finalizer_index",
+    "pcc_gc_backend0_settle_late_finalizers",
     "pcc_gc_backend0_capture_callback_holds",
     "pcc_gc_backend0_revalidate_callback_holds",
     "pcc_gc_backend0_append_dropped_holds",

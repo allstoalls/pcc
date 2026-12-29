@@ -555,6 +555,55 @@ def _revalidate_callback_holds(records, unreachable, count: i64) -> None:
         i = i + 1
 
 
+@c_abi_export("pcc_gc_backend0_pending_finalizer_index")
+def _pending_finalizer_index(unreachable, count: i64, start: i64) -> i64:
+    i: i64 = start
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if (ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0
+                and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0):
+            obj = load_ptr(node, 0)
+            if py_user_del_pending(obj) != 0 or pcc_capi_cext_finalize_pending(obj) != 0:
+                return i
+        i = i + 1
+    return count
+
+
+@c_abi_export("pcc_gc_backend0_settle_late_finalizers")
+def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops) -> None:
+    # Earlier callbacks can install a finalizer on an already examined
+    # object. Reconsider the current unreachable set, never a stale node.
+    # Every retry returns all leases before calling user code and restores
+    # them before the next graph verdict. In the quiescent case a successful
+    # finalizer sets its own finalized bit and cannot run twice.
+    index: i64 = _pending_finalizer_index(unreachable, count, 0)
+    attempts: i64 = 0
+    while index < count and attempts < count:
+        record = ptr_add(records, index * _CALLBACK_RECORD_BYTES)
+        _close_deferred_drops(deferred_drops)
+        table_depth: i64 = pcc_gc_default_table_release_held()
+        depth: i64 = pcc_thread_world_release_held()
+        _maybe_finalize_unreachable(record, 1)
+        pcc_thread_world_reacquire_held(depth)
+        pcc_gc_default_table_reacquire_held(table_depth)
+        _open_deferred_drops(deferred_drops)
+        _revalidate_callback_holds(records, unreachable, count)
+        _recheck_batch(unreachable, count)
+        attempts = attempts + 1
+        index = _pending_finalizer_index(unreachable, count, 0)
+
+    # Hostile concurrent class changes can prevent a selected finalizer
+    # from running in its unlocked window. Do not retry forever or clear
+    # the graph underneath a still-pending finalizer. Conservatively keep
+    # each remaining pending object's graph intact for a later collection.
+    while index < count:
+        node = load_ptr(unreachable, index * 8)
+        pcc_gc_backend0_mark_reachable(load_ptr(node, 0))
+        if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
+            pcc_platform_abort()
+        index = _pending_finalizer_index(unreachable, count, index + 1)
+
+
 @c_abi_export("pcc_gc_backend0_append_dropped_holds")
 def _append_dropped_holds(records, count: i64, survivors, survivor_count: i64) -> i64:
     # The disposal loop emitted surviving nodes in the validated batch.
@@ -894,6 +943,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
         finalized = 1
     if weak_callbacks != 0 or finalized != 0:
         _recheck_batch(unreachable, count)
+        _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)
         # The recheck erased the batch bit; rearm only the original disposal
         # set's still-unreachable members. Resurrected and newly allocated
         # targets do not belong to this cut.

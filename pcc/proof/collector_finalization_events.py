@@ -97,6 +97,11 @@ class RecheckBatch(Event):
 
 
 @dataclass(frozen=True)
+class SettleLate(Event):
+    pass
+
+
+@dataclass(frozen=True)
 class RearmBatch(Event):
     pass
 
@@ -211,6 +216,11 @@ class Rechecked(Gate):
 
 
 @dataclass(frozen=True)
+class Settled(Gate):
+    pass
+
+
+@dataclass(frozen=True)
 class Rearmed(Gate):
     pass
 
@@ -266,7 +276,9 @@ def advance(gate: Gate, event: Event) -> Gate:
             return Validated()
         case (Validated(), RecheckBatch()):
             return Rechecked()
-        case (Rechecked(), RearmBatch()):
+        case (Rechecked(), SettleLate()):
+            return Settled()
+        case (Settled(), RearmBatch()):
             return Rearmed()
         case (Rearmed(), ClearLateWeak()):
             return LateCleared()

@@ -91,6 +91,7 @@ rest of it:
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:
             _recheck_batch(unreachable, count)
+            _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)
             collect_rearm(count, unreachable)
         py_weakref_clear_gc0_candidates()
         collect_clear(count, unreachable)

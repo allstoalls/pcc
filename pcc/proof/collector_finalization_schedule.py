@@ -26,7 +26,7 @@ from pcc.proof.arithmetic import nat_eq_refl
 from pcc.proof.collector_finalization_events import (
     Schedule, Step, End, HoldBatch, PendingAllocate, PendingNull, QueueWeak,
     CaptureHolds, ValidateHolds, UnlockTable, ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable,
-    RecheckBatch, RearmBatch, ClearLateWeak, ClearReferents, Begin, Held, Queued,
+    RecheckBatch, SettleLate, RearmBatch, ClearLateWeak, ClearReferents, Begin, Held, Queued,
     Unlocked, Running, Finalized, Restopped, Relocked, Rechecked, Rearmed, LateCleared,
     Bad, advance, accepted,
 )
@@ -46,7 +46,7 @@ def clear_tail() -> Schedule:
 
 def after_finalization(depth: Int) -> Schedule:
     return Step(ReacquireWorld(depth), Step(LockTable(), Step(ValidateHolds(), Step(RecheckBatch(),
-        Step(RearmBatch(), clear_tail())))))
+        Step(SettleLate(), Step(RearmBatch(), clear_tail()))))))
 
 
 def resumed_user(depth: Int) -> Schedule:
@@ -160,4 +160,8 @@ def no_release_without_capture(pending: Int, callbacks: Int) -> Eq[
 
 
 def no_recheck_without_identity_validation() -> Eq[advance(Relocked(), RecheckBatch()), Bad()]:
+    return Refl()
+
+
+def no_rearm_without_late_finalizer_settlement() -> Eq[advance(Rechecked(), RearmBatch()), Bad()]:
     return Refl()
