@@ -29,6 +29,8 @@ _gethostbyaddr _gethostbyname _gethostname _getnameinfo _getpeername
 _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
 _recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair
+_getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
+_endgrent _endpwent _setgrent _setpwent
 _confstr _execve _fork _getegid _geteuid _getgid _getgrouplist _getgroups
 _getloadavg _getlogin_r _getpgid _getpgrp _getpid _getppid _getpriority
 _getrlimit _getrusage _getsid _getuid _initgroups _kill _nice _setegid
@@ -48,4 +50,11 @@ _pthread_detach _pthread_join _pthread_kill _pthread_mutex_destroy
 _pthread_mutex_init _pthread_mutex_lock _pthread_mutex_trylock
 _pthread_mutex_unlock _pthread_self _pthread_setname_np _pthread_sigmask
 _pthread_threadid_np _sched_get_priority_max _sched_get_priority_min _sched_yield
+""".split())
+
+# Only the standard library provider uses macOS's installed locale database
+# and its accompanying multibyte encodings and collation weights. A native
+# extension cannot borrow these C functions as a generic libc provider.
+DARWIN_LOCALE_ABI = frozenset("""
+_localeconv _mbstowcs _nl_langinfo _setlocale _wcscoll _wcsxfrm
 """.split())

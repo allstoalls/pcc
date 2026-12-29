@@ -145,8 +145,8 @@ def _libsystem_exports_symbol(symbol: str) -> bool:
     library FFI. No compiler, assembler, linker or symbol-list subprocess is used.
     A different host cannot establish the target library's exported symbols.
     """
-    from .darwin_platform_abi import DARWIN_SYSTEM_ABI
-    if symbol not in DARWIN_SYSTEM_ABI:
+    from .darwin_platform_abi import DARWIN_LOCALE_ABI, DARWIN_SYSTEM_ABI
+    if symbol not in DARWIN_SYSTEM_ABI and symbol not in DARWIN_LOCALE_ABI:
         return False
     name = symbol[1:]
     if _NATIVE_PATCH_WORDS:
@@ -194,9 +194,10 @@ def _validated_symbol_inventory(symbols, label):
 
 
 def _validate_import_names(imports, weak_imports, host_import_symbols=()) -> None:
-    from .darwin_platform_abi import DARWIN_SYSTEM_ABI
+    from .darwin_platform_abi import DARWIN_LOCALE_ABI, DARWIN_SYSTEM_ABI
     denied = [name for name in imports
-              if name not in host_import_symbols and name not in DARWIN_SYSTEM_ABI]
+              if name not in host_import_symbols and name not in DARWIN_SYSTEM_ABI
+              and name not in DARWIN_LOCALE_ABI]
     if denied:
         raise LinkError(
             "undefined Mach-O symbol(s): " + ", ".join(repr(name) for name in denied)

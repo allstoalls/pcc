@@ -218,12 +218,12 @@ class ExtensionSymbolTests(unittest.TestCase):
 
         self.assertTrue(DARWIN_SYSTEM_ABI.isdisjoint(DARWIN_C_LIBRARY))
         with patch.object(macho_exec, "_libsystem_exports_symbol", return_value=True):
-            for name in ("_malloc", "_strlen", "_strftime", "_localtime_r", "_strdup", "_strerror_r"):
+            for name in ("_malloc", "_strlen", "_strftime", "_localtime_r", "_strdup", "_strerror_r", "_mktime", "_tzset"):
                 with self.subTest(name=name), self.assertRaisesRegex(LinkError, name):
                     macho_exec.link_executable([_unit("_main", name)])
             for name in ("_read", "_open", "_pthread_create", "_dlopen"):
                 self.assertEqual(_imports(macho_exec.link_executable([_unit("_main", name)]))[name][0], 1)
-        for name in ("_strdup", "_strerror_r"):
+        for name in ("_strdup", "_strerror_r", "_setlocale", "_wcscoll"):
             with self.subTest(name=name), self.assertRaisesRegex(BackendUnavailable, name):
                 _shared_image([_unit("_PyInit_demo", name)], export_symbols=("_PyInit_demo",))
 
