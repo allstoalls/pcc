@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from pcc.backend import macho_obj
+from pcc.backend.ar_writer import write_archive
 from pcc.backend.arm64_asm_driver import assemble_file
 from pcc.backend.macho_archive import ArchiveError, read_archive, select_members
 
@@ -88,6 +89,20 @@ def test_reads_members_and_their_symbols(tmp_path):
     assert "_early" in by_name["early.o"].defines
     assert "_late" in by_name["late.o"].defines
     assert "_early" in by_name["late.o"].undefined
+
+
+def test_every_member_starts_at_a_multiple_of_eight():
+    """ld rounds the end of a member up to four before it reads the next."""
+    for name in ("_a", "_ab", "_abc", "_abcd"):
+        data = write_archive([("one.o", _object(_unit(name))), ("two.o", _object(_unit("_other")))])
+        assert [member.name for member in read_archive(data)] == ["one.o", "two.o"]
+        offset, starts = 8, []
+        while offset < len(data):
+            assert data[offset + 58:offset + 60] == b"`\n"
+            starts.append(offset % 8)
+            offset += 60 + int(data[offset + 48:offset + 58])
+            offset += offset % 2
+        assert starts == [0, 0, 0]
 
 
 def test_only_needed_members_are_pulled(tmp_path):

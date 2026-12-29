@@ -35,6 +35,7 @@ def main():
     print(function_address_offsets(payload))
     print(_scan_stack_map_payload(payload))
     print(function_address_offsets(bytearray(payload)))
+    print(_scan_stack_map_payload(memoryview(payload)))
     for cut in (0, 1, 31):
         short = payload[:HEADER_SIZE + FUNCTION_SIZE + cut]
         try:

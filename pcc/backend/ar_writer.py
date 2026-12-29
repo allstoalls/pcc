@@ -63,6 +63,9 @@ def write_archive(members: list[tuple[str, bytes]]) -> bytes:
         raise ArchiveFormatError("archive cannot mix object formats")
     symbols.sort()
     strings = b"".join(symbol + b"\0" for symbol, _index in symbols)
+    # The length of the index is a multiple of eight, and so is that of an
+    # object: ld looks for the next member at a multiple of four.
+    strings += b"\0" * (-len(strings) % 8)
     index_size = 4 + len(symbols) * 8 + 4 + len(strings)
     index_placeholder = _member("__.SYMDEF SORTED", b"\0" * index_size, 8)
     offset = 8 + len(index_placeholder)

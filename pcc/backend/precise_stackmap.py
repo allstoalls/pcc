@@ -1036,7 +1036,7 @@ def encode_stack_map(value: PreciseStackMap, *, final_image: bool = False) -> by
     return bytes(output)
 
 
-def _take(payload: bytes, offset: int, shape: struct.Struct, label: str):
+def _take(payload, offset: int, shape: struct.Struct, label: str):
     end = offset + shape.size
     if end > len(payload):
         raise PreciseStackMapError(f"truncated {label}")
@@ -1522,9 +1522,7 @@ def validate_stack_map_payload(
         _remember_validated_table(table_key)
 
 
-def _skip_safepoint_records(
-    payload: bytes, cursor: int, record_count: int,
-) -> int:
+def _skip_safepoint_records(payload, cursor: int, record_count: int) -> int:
     """Bound the fixed-width record range without expanding shared locations.
 
     Callers bound aggregate record/function counts and the physical table.
@@ -1634,7 +1632,7 @@ def _scan_runtime_table(payload) -> tuple:
     return function_count, functions, 0, 0
 
 
-def _scan_stack_map_payload(payload: bytes, *, compact_budget=None):
+def _scan_stack_map_payload(payload, *, compact_budget=None):
     """Structurally scan one relocatable stack-map payload.
 
     Returns (function_count, [(function_id, fn_start, fn_end), ...],
