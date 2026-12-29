@@ -361,10 +361,8 @@ def _handler(args):
     return run(args, identity, measure)
 
 
-def freeze_inputs(costs, objects, output, *, indices=None, top=6):
-    """Copy exact PIDX bytes, including traceback paths, from a verified cold pair."""
-    data = costs.read_bytes()
-    report = json.loads(data)
+def fixed_modules(report):
+    """Bind the complete Stage2 module inventory to a cold pair before selecting work."""
     require(report["schema"] == "pcc.optimization_opportunities.v1", "need M2 stage costs")
     first, second = report["stages"]
     fixed_pair(first, second, report["comparison"])
@@ -377,8 +375,16 @@ def freeze_inputs(costs, objects, output, *, indices=None, top=6):
     require(len(by_index) == len(rows) == duration(actual, "multi_files")
             and set(by_index) == set(range(len(rows))) and len({r["module"] for r in rows}) == len(rows),
             "incomplete module inventory")
+    return actual, by_index
+
+
+def freeze_inputs(costs, objects, output, *, indices=None, top=6):
+    """Copy exact PIDX bytes, including traceback paths, from a verified cold pair."""
+    data = costs.read_bytes()
+    actual, by_index = fixed_modules(json.loads(data))
+    compiler = actual["image_sha256"]
     if indices is None:
-        require(0 < top <= len(rows), "invalid module count")
+        require(0 < top <= len(by_index), "invalid module count")
         indices = sorted(by_index, key=lambda i: (-duration(by_index[i], "backend_task_ms"), i))[:top]
     require(indices and len(set(indices)) == len(indices) and all(i in by_index for i in indices),
             "duplicate or unknown module")

@@ -102,6 +102,7 @@ qualified:
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
+| `scripts/pcc_optimization_schedule.py` | [Model a Stage2 priority order](#model-a-stage2-priority-order) and check it against a separate chain without launching workers. |
 | `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) or [refine a pass sequence](#refine-a-compiler-policy-over-several-rounds) on trusted Darwin arm64 input. |
 | `scripts/pcc_optimization_trials.py` | [Compare and replay performance trials](#compare-and-replay-performance-trials) for sealed handlers, HTTP servers and indexed emission. Check the full cold pair separately. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
@@ -295,6 +296,32 @@ modules' share of the worker window at unchanged occupancy. It requires
 lower worker time in both groups, the combined set and lower batch elapsed
 time. Each phase's CPU, instruction and per-process RSS results remain
 separate. Compare full cold stages independently.
+
+## Model a Stage2 priority order
+
+Use two [independently captured cost reports](#rank-bootstrap-costs-offline)
+with both `--stage1-handoffs` and `--stage2-compiler-dir`. Each report must
+pair matching compiler images and per-module artifacts. Use a common target,
+pass setting, Stage2 worker count and module set across the reports. The
+chain digests must differ. Pick the holdout before searching.
+
+```sh
+uv run --frozen python scripts/pcc_optimization_schedule.py "$TRAIN" --holdout "$HOLDOUT" \
+    --rounds 8 --output "$OUT/order.json"
+uv run --frozen python scripts/pcc_optimization_schedule.py "$TRAIN" --holdout "$HOLDOUT" \
+    --rounds 8 --replay "$OUT/order.json" --output "$OUT/rechecked.json"
+cmp "$OUT/order.json" "$OUT/rechecked.json"
+```
+
+The reference starts ready tasks in task-number order. Each proposal adds
+one late module to a priority list for both halves of the chain. A backend
+can start only after its frontend finishes. Read `model_priority` for the
+final choice. An empty list retains the reference. Compare `reference_ms`
+with `lower_bound_ms` in `holdout` before investigating a live change.
+Their difference bounds the time that reordering alone could save **in
+this model**. Pending PIDX bytes count completed frontend outputs whose
+backends have yet to finish. Live RSS, worker admission, contention, retries
+and launch costs require separate measurements.
 
 ## Search and replay a mem2reg size plan
 
