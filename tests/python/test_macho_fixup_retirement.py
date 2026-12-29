@@ -31,12 +31,12 @@ def _fixup_input(tmp_path, *, count=8, tlv=True, fault=None):
         "__text", "__TEXT", data=struct.pack("<II", 0x94000000, 0xD65F03C0),
         align_log2=2, flags=obj.TEXT_SECTION_FLAGS,
         symbols=(obj.TextSymbol("_main", 0),),
-        relocations=(obj.Relocation(0, "_puts", spec.ARM64_RELOC_BRANCH26, True, 2),),
+        relocations=(obj.Relocation(0, "_read", spec.ARM64_RELOC_BRANCH26, True, 2),),
     )]
     for segment, section in (("__DATA", "__const"), ("__DATA", "__data")):
         data = bytearray(8 * (count + 1))
         struct.pack_into("<q", data, 0, 7 if section == "__const" else 255)
-        relocations = [relocation(0, "_puts")]
+        relocations = [relocation(0, "_read")]
         relocations.extend(relocation(8 * (index + 1), "_main") for index in range(count))
         if section == "__data":
             if fault == "addend":
@@ -74,7 +74,7 @@ def _fixup_input(tmp_path, *, count=8, tlv=True, fault=None):
                 ),
             ),
         ])
-    imports = ("_puts", "__tlv_bootstrap") if tlv else ("_puts",)
+    imports = ("_read", "__tlv_bootstrap") if tlv else ("_read",)
     # Weak references exercise the real bind encoding on any host without
     # claiming that Linux can verify or execute Darwin's libSystem exports.
     value = native.NativeObject.from_sections(
@@ -298,7 +298,7 @@ def test_invalid_import_ordinal_keeps_public_validation_order(tmp_path, monkeypa
             if frame.f_code is macho_exec._prepare_executable_image.__code__:
                 values = frame.f_locals
                 if "import_ordinal" in values and "seg_fixups" not in values:
-                    values["import_ordinal"]["_puts"] = 1 << 24
+                    values["import_ordinal"]["_read"] = 1 << 24
         return getattribute(self, name)
 
     monkeypatch.setattr(macho_exec._Out, "__getattribute__", invalid_ordinal)

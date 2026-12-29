@@ -140,6 +140,8 @@ def _check_exports(merged, export_symbols):
 
 def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=False,
                    accelerate_symbols=()):
+    from .darwin_platform_abi import DARWIN_SYSTEM_ABI
+
     # Share the executable linker's native loader intrinsic and host oracle.
     # Do not turn an unsupported import into a different execution owner.
     boundaries = set()
@@ -151,11 +153,12 @@ def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=
             raise BackendUnavailable("owned shared libraries do not support weak-definition coalescing")
         if symbol.section_index and symbol.name in host_import_symbols:
             raise BackendUnavailable("owned shared library defines a host-provider symbol: " + symbol.name)
-        if symbol.section_index or symbol.weak_reference:
+        if symbol.section_index:
             continue
         if symbol.name in boundaries or symbol.name in host_import_symbols or symbol.name in accelerate_symbols:
             continue
-        if not _libsystem_exports_symbol(symbol.name):
+        if symbol.name not in DARWIN_SYSTEM_ABI or (
+                not symbol.weak_reference and not _libsystem_exports_symbol(symbol.name)):
             raise BackendUnavailable("owned shared library has an unsupported libSystem import: " + symbol.name)
 
 

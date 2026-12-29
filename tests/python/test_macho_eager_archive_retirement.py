@@ -46,14 +46,14 @@ def _member(name, references=()):
 
 
 def _fixture(last_selected=True):
-    entry = _unit("_main", ("_needed", "_optional"), weak=("_optional",))
+    entry = _unit("_main", ("_needed", "_open"), weak=("_open",))
     early = _member("_early", ("_main",))
     needed = _member("_needed", ("_early", "_next") if last_selected else ("_early",))
     following = _member("_next")
     groups = [
         [("early.o", early.to_macho()), ("needed.o", needed.to_macho()),
          ("duplicate.o", _unit("_main").to_macho()),
-         ("optional.o", _unit("_optional", ("_unprovided",)).to_macho()),
+         ("optional.o", _unit("_open", ("_unprovided",)).to_macho()),
          ("unused.o", _unit("_unused").to_macho())],
         [("next.o", following.to_macho()), ("last-unused.o", _unit("_last_unused").to_macho())],
     ]

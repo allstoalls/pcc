@@ -55,35 +55,35 @@ def test_body1_final_link_fails_without_publishing(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('representation',['native','raw','packed','decoded','source_view'])
 def test_weak_reference_survives_final_link_and_codec(representation,monkeypatch):
-    obj=_object('_optional',weak=True)
+    obj=_object('_open',weak=True)
     if representation=='raw': obj=obj.to_macho()
     elif representation=='packed': obj=decode_packed_native_object(encode_native_object(obj))
     elif representation=='decoded': obj=decode_native_object(encode_native_object(obj))
     monkeypatch.setattr(macho_exec,'_libsystem_exports_symbol',lambda name:pytest.fail('weak import needs no provider'))
     image=macho_exec.link_executable([obj],_consume_inputs=representation=='source_view',_direct_source_view=representation=='source_view')
-    assert _imports(image)=={'_optional':(1,True)}
+    assert _imports(image)=={'_open':(1,True)}
     symbols=spec.parse_object(image).symbols()
-    assert next(s for s in symbols if s['name']=='_optional')['n_desc']&0x40
+    assert next(s for s in symbols if s['name']=='_open')['n_desc']&0x40
 
 
 def test_relocatable_weak_roundtrip_and_strong_reference_dominance(monkeypatch):
-    weak=_object('_optional',True)
+    weak=_object('_open',True)
     merged=link_relocatable([weak])
-    assert next(s for s in spec.parse_object(merged).symbols() if s['name']=='_optional')['n_desc']&0x40
-    sections,undefined=assemble_file('.section __TEXT,__text,regular,pure_instructions\n.globl _other\n_other:\n bl _optional\n ret\n')
+    assert next(s for s in spec.parse_object(merged).symbols() if s['name']=='_open')['n_desc']&0x40
+    sections,undefined=assemble_file('.section __TEXT,__text,regular,pure_instructions\n.globl _other\n_other:\n bl _open\n ret\n')
     strong=NativeObject.from_sections(sections,undefined=undefined)
     monkeypatch.setattr(macho_exec,'_libsystem_exports_symbol',lambda name:False)
-    with pytest.raises(LinkError,match="'_optional'"):
+    with pytest.raises(LinkError,match="'_open'"):
         macho_exec.link_executable([weak,strong])
 
 
 def test_weak_reference_does_not_extract_archive_member(monkeypatch):
-    weak=_object('_optional',True)
-    sections,undefined=assemble_file('.section __TEXT,__text,regular,pure_instructions\n.globl _optional\n_optional:\n bl _archive_missing\n ret\n')
+    weak=_object('_open',True)
+    sections,undefined=assemble_file('.section __TEXT,__text,regular,pure_instructions\n.globl _open\n_open:\n bl _archive_missing\n ret\n')
     provider=NativeObject.from_sections(sections,undefined=undefined).to_macho()
     monkeypatch.setattr(macho_exec,'_libsystem_exports_symbol',lambda name:False)
     image=macho_exec.link_executable([weak],archives=[write_archive([('optional.o',provider)])])
-    assert _imports(image)=={'_optional':(1,True)}
+    assert _imports(image)=={'_open':(1,True)}
 
 
 def test_dynamic_import_requires_its_selected_library_provider(monkeypatch):
@@ -113,7 +113,7 @@ def test_real_libsystem_import_executes(tmp_path):
 @pytest.mark.pcc_gate(probe=lambda: not (sys.platform=='darwin'))
 def test_cross_host_cannot_guess_darwin_exports():
     with pytest.raises(LinkError,match='target libSystem is unavailable'):
-        macho_exec.link_executable([_object('_f')])
+        macho_exec.link_executable([_object('_getpid')])
 
 
 def test_failed_link_keeps_existing_output(tmp_path,monkeypatch):
@@ -132,7 +132,7 @@ def test_failed_link_keeps_existing_output(tmp_path,monkeypatch):
 def test_weak_state_changes_incremental_native_and_packed_identity():
     import hashlib
     from pcc.backend.macho_incremental import _hash_native_shape, _hash_packed_native_shape
-    strong=_object('_optional');weak=_object('_optional',True)
+    strong=_object('_open');weak=_object('_open',True)
     digests=[]
     for obj in [strong,weak]:
         native_digest=hashlib.sha256();_hash_native_shape(native_digest,obj)
@@ -183,8 +183,8 @@ def test_cached_image_revalidates_actual_dynamic_provider(tmp_path,monkeypatch):
 def test_missing_weak_function_pointer_executes_as_null(tmp_path):
     sections,undefined=assemble_file(
         '.section __TEXT,__text,regular,pure_instructions\n.globl _main\n_main:\n'
-        ' adrp x0, _pcc_test_optional_undefined@GOTPAGE\n'
-        ' ldr x0, [x0, _pcc_test_optional_undefined@GOTPAGEOFF]\n ret\n')
-    obj=NativeObject.from_sections(sections,undefined=undefined,weak_undefined=('_pcc_test_optional_undefined',))
+        ' adrp x0, _pcc_test_open_undefined@GOTPAGE\n'
+        ' ldr x0, [x0, _pcc_test_open_undefined@GOTPAGEOFF]\n ret\n')
+    obj=NativeObject.from_sections(sections,undefined=undefined,weak_undefined=('_pcc_test_open_undefined',))
     path=tmp_path/'weak-null';path.write_bytes(macho_exec.link_executable([obj]));path.chmod(0o755)
     assert subprocess.run([str(path)],capture_output=True,timeout=10).returncode==0
