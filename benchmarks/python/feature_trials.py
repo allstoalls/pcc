@@ -36,12 +36,22 @@ def score(samples, batches):
     return results
 
 
-def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420):
+def selected_names(group, features):
+    """Keep the same program and registry order for a focused measurement."""
+    names = costs.groups()[group]
+    if not features:
+        return names
+    if len(set(features)) != len(features) or not set(features).issubset(names):
+        raise ValueError(f"expected distinct features of {group}: {features}")
+    return [name for name in names if name in features]
+
+
+def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=()):
     if pairs < 5 or min(size, batches, timeout) < 1 or size % 16:
         raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
+    names = selected_names(group, features)
     out.mkdir()
     program = costs.prepare(group, out / "src")
-    names = costs.groups()[group]
     archives = {arm: root / "runtime/libpy_runtime_pcc_py.a" for arm, root in roots.items()}
     revisions = {arm: (root / "revision").read_text().strip() for arm, root in roots.items()}
     if revisions["base"] != revisions["control"] or revisions["base"] == revisions["trial"]:
@@ -86,7 +96,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     orders = [trials.order("python-features", i) for i in range(-1, pairs)]
     plan = dict(orders=orders, schema="pcc.python-feature-pairs.v1", group=group, revisions=revisions,
                 driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
-                commands=commands, size=size, batches=batches, pairs=pairs)
+                commands=commands, size=size, batches=batches, pairs=pairs, features=list(features))
     trials._save(out / "plan.json", plan)
     env = user._program_environment(out)
     samples, launches = [], []
@@ -94,7 +104,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         row, launch = {}, {}
         for label in order:
             arm = "cpython" if label == "reference" else label
-            command = [*commands[arm], str(size), str(batches)]
+            command = [*commands[arm], str(size), str(batches), *features]
             stdout, launch[arm] = costs.invoke(command, env, out, timeout)
             row[arm] = costs.parse_output(stdout, names, size)
         samples.append(row)
@@ -111,6 +121,7 @@ def main():
     for arm in ARMS:
         parser.add_argument("--" + arm, type=Path, required=True)
     parser.add_argument("--group", choices=costs.groups(), required=True)
+    parser.add_argument("--feature", action="append", default=[], help="measure just this case of the group, repeatable")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--pairs", type=int, default=5)
@@ -119,7 +130,7 @@ def main():
     args = parser.parse_args()
     roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
     report = compare(roots, args.out.resolve(), args.group, native=args.native,
-                     pairs=args.pairs, size=args.size, batches=args.batches)
+                     pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature)
     for row in report["results"]:
         if row["count"] == args.size * 16:
             comparison = row["comparison"]

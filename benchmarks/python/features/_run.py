@@ -9,7 +9,10 @@ from subject import CASES
 def main():
     size = int(sys.argv[1])
     batches = int(sys.argv[2])
+    selected = sys.argv[3:]
     for name, entry in CASES.items():
+        if selected and name not in selected:
+            continue
         operation, expected = entry
         # Warm up outside the timed region and check the fixed small answer.
         answer = operation(64)

@@ -9,10 +9,8 @@ import pytest
 from benchmarks.python import feature_costs as costs
 
 
-@pytest.mark.parametrize("group", sorted(costs.groups()))
-def test_individual_cost_cases_have_checked_answers(tmp_path, group):
+def _checked_rows(tmp_path, group, names, features=()):
     script = costs.prepare(group, tmp_path / "src")
-    names = costs.groups()[group]
     # The fixed answers and scaled result checks are exercised on CPython.
     # Replace the clock so this is only a correctness test.
     driver = """
@@ -23,12 +21,33 @@ time.perf_counter_ns = itertools.count(1).__next__
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
     result = subprocess.run(
-        [*costs.reference_command(group, script)[:-1], "-I", "-c", driver, str(script.parent), str(script), "64", "2"],
+        [*costs.reference_command(group, script)[:-1], "-I", "-c", driver, str(script.parent), str(script), "64", "2", *features],
         capture_output=True, text=True, timeout=20,
     )
     assert (result.returncode, result.stderr) == (0, ""), result.stderr
     rows = costs.parse_output(result.stdout, names, 64)
     assert all(elapsed == 1 for _, elapsed in rows.values())
+    return rows
+
+
+def test_focused_pairs_keep_sizes_and_registry_order(tmp_path):
+    from benchmarks.python.feature_trials import selected_names
+
+    features = ["python.calls.keyword-only-methods", "python.classes.list-set-bases"]
+    names = selected_names("classes", features)
+    assert names == features[::-1]
+    rows = _checked_rows(tmp_path, "classes", names, features)
+    assert list(rows) == [(name, count) for name in names for count in (64, 256, 1024)]
+    assert selected_names("classes", []) == costs.groups()["classes"]
+    for invalid in (features * 2, ["python.str.upper"], ["unknown"]):
+        with pytest.raises(ValueError, match="distinct features"):
+            selected_names("classes", invalid)
+
+
+@pytest.mark.parametrize("group", sorted(costs.groups()))
+def test_individual_cost_cases_have_checked_answers(tmp_path, group):
+    names = costs.groups()[group]
+    rows = _checked_rows(tmp_path, group, names)
     for name in names:
         assert rows[name, 64][0] != rows[name, 1024][0] or name in {
             "core.primitive.dict_set",

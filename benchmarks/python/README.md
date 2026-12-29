@@ -132,6 +132,12 @@ uv run --frozen python -m benchmarks.python.feature_trials \
   --out "$OUT" --group operations --pairs 5 --batches 128
 ```
 
+Use `--feature python.calls.keyword-only-methods` with `--group classes` to
+time one case at all three sizes. Repeat the option for more cases in the
+group. The complete source is still compiled for every arm. Selection happens
+at launch and the report records the requested names. A focused run only
+qualifies the selected cases. Omit the option to measure the whole group.
+
 The programs share one input directory. The two base builds must have
 identical source, archive and executable bytes. Every launch checks each
 answer against CPython. The first launch warms up the programs. Later
