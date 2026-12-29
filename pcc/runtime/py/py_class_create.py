@@ -42,6 +42,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_FLAG_IMMORTAL,
     PYPROPERTYOBJECT_DOC_OFFSET,
     PYPROPERTYOBJECT_FDEL_OFFSET,
@@ -214,6 +215,7 @@ py_func_try_vector_call_named_roots = extern(
 )
 py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_container_method_call_roots = extern("pcc_container_method_call_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_number_new_roots = extern("pcc_number_new_roots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_instance_call_borrowed_roots = extern(
     "py_instance_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
@@ -3374,6 +3376,11 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             if direct <= 0:
                 return i64(direct)
         elif has_receiver == 0 and _is_function(load_ptr(callable_slot, 0)) != 0:
+            method = load_ptr(callable_slot, 0)
+            if count == 2 and (load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_NATIVE_MEMBER) != 0:
+                direct = int(pcc_number_new_roots(method, sources, result_slot))
+                if direct <= 0:
+                    return i64(direct)
             direct = int(pcc_container_method_call_roots(load_ptr(callable_slot, 0), sources, count, result_slot))
             if direct <= 0:
                 return i64(direct)

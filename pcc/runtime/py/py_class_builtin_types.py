@@ -212,6 +212,8 @@ py_class_is_bytes_subclass = extern("py_class_is_bytes_subclass", (c_ptr,), c_in
 _class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
 py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_class_number_base = extern("py_class_number_base", (c_ptr,), c_int64)
+py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), c_int64)
+pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
 _instance_builtin_payload_slot = extern("pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
@@ -1201,6 +1203,56 @@ def _new_receiver_error(owner, cls: c_ptr, subtype: int) -> c_ptr:
     return _super_raise_message(3, parts, 7)
 
 
+def _immutable_new_input(tag: int, value, exact: int):
+    # A subclass of float gets its own float payload. Integers of every
+    # size and bytes can retain the original exact immutable value.
+    if tag == PY_TYPE_FLOAT and exact == 0:
+        return py_float_from_f64(py_float_to_f64(value))
+    py_incref(value)
+    return value
+
+
+define_global_i32("pcc_number_new_value_map", 1)
+
+
+@c_abi_export("pcc_number_new_roots")
+def _number_new_roots(method, sources, result_slot) -> int:
+    """Try the already selected native allocator with exactly (cls, value).
+
+    The caller guarantees two authoritative roots and no keywords. A
+    decline has not called anything observable. After an allocation the
+    result or error is final. The source class must have a real numeric
+    payload slot. Builtins, conversions and other allocators keep the binder.
+    """
+    entry = load_ptr(method, _TUPLE_METHOD_ENTRY_OFFSET)
+    tag: int = PY_TYPE_INT
+    if ptr_eq(entry, function_addr("pcc_float_new_entry")) != 0:
+        tag = PY_TYPE_FLOAT
+    elif ptr_eq(entry, function_addr("pcc_int_new_entry")) == 0:
+        return 1
+    cls_slot = load_ptr(sources, 0)
+    value_slot = load_ptr(sources, C_POINTER_SIZE)
+    cls = load_ptr(cls_slot, 0)
+    if (not _ptr_is_class(cls) or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0
+            or _member_tag(load_ptr(value_slot, 0)) != tag or py_class_number_base(cls) != tag
+            or py_obj_call_context_is_deferred() != 0):
+        return 1
+    payload = stack_alloc(C_POINTER_SIZE)
+    store_ptr(payload, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_number_new_value_map"), payload)
+    store_ptr(payload, 0, _immutable_new_input(tag, load_ptr(value_slot, 0), 0))
+    status: int = -1
+    if ptr_is_null(load_ptr(payload, 0)) == 0:
+        store_ptr(result_slot, 0, _instance_with_payload(load_ptr(cls_slot, 0), load_ptr(payload, 0)))
+        if ptr_is_null(load_ptr(result_slot, 0)) == 0:
+            status = pcc_gc_publish_owned_root(result_slot)
+        pcc_gc_store_root(payload, null())
+    pcc_gc_frame_leave(payload)
+    if status != 0:
+        return _special_error(cstr("number construction failed without an exception"))
+    return 0
+
+
 def _number_new_value(tag: int, positional, keywords, exact: int):
     """NEW immutable value for a validated int, float or bytes allocator.
 
@@ -1215,10 +1267,7 @@ def _number_new_value(tag: int, positional, keywords, exact: int):
                  or (_member_tag(keywords) == PY_TYPE_DICT and py_dict_len(keywords) == 0))):
         value = pcc_gc_load_ptr(positional, ptr_add(positional, PYTUPLEOBJECT_ITEMS_OFFSET))
         if _member_tag(value) == tag:
-            if tag == PY_TYPE_FLOAT and exact == 0:
-                return py_float_from_f64(py_float_to_f64(value))
-            py_incref(value)
-            return value
+            return _immutable_new_input(tag, value, exact)
     return py_builtin_type_construct(tag, positional, keywords)
 
 

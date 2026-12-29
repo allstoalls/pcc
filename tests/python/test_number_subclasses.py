@@ -110,6 +110,41 @@ class Conversion:
         return -2.25
 
 
+class Allocator(int):
+    def __new__(cls, value):
+        events.append("first")
+        return super().__new__(cls, value + 1)
+
+
+def later(cls, value):
+    events.append("later")
+    return int.__new__(cls, value + 2)
+
+
+def operand(value):
+    events.append("operand")
+    Allocator.__new__ = staticmethod(later)
+    if value < 0:
+        raise ValueError("operand failed")
+    return value
+
+
+class Derived(Allocator):
+    def __new__(cls, value):
+        return super().__new__(cls, operand(value))
+
+
+class ConvertInt(int):
+    def __new__(cls, value):
+        return super().__new__(cls, value)
+
+
+class RejectConversion:
+    def __int__(self):
+        events.append("int")
+        raise ValueError("conversion failed")
+
+
 def construct():
     whole = (1 << 155) + 3
     real = float("-0.0")
@@ -160,7 +195,13 @@ class MyInt(int):
 
 
 
+events = []
 construct()
+print("selected before arguments", Derived(4), Derived(4), events)
+show("failed operand", lambda: Derived(-1))
+print("conversions", ConvertInt(Conversion()), Celsius(Conversion()), ConvertInt(True))
+show("failed conversion", lambda: ConvertInt(RejectConversion()))
+print("single evaluation", events)
 i = I(5)
 f = F(1.5)
 show("mro", lambda: [c.__name__ for c in I.__mro__])

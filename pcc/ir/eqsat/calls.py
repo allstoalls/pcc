@@ -73,7 +73,7 @@ def first_merge_order(has_callable):
     return order
 
 
-@lru_cache(maxsize=72)
+@lru_cache(maxsize=80)
 def _search(n, k, merged):
     # Shapes are independent of the user's values. Cache no AST, object or
     # name. Validate the result at every use, including cache hits.
@@ -93,6 +93,21 @@ def _search(n, k, merged):
     if root.opcode != "slots" or any(plan[i].opcode != "input" for i in root.operands):
         return None
     return KeywordPlan(tuple(plan[i].value for i in root.operands), root.value)
+
+
+def positional_order(n):
+    """The positional roots for an already resolved allocator."""
+    if type(n) is not int or not 1 <= n <= 8:
+        return None
+    from pcc.proof.eqsat_allocator import accepts
+
+    plan = _search(n, 0, False)
+    if (plan is None or type(plan.counts) is not int or type(plan.order) is not tuple
+            or any(type(i) is not int for i in plan.order)):
+        return None
+    if not accepts(list(range(n)), list(plan.order), plan.counts):
+        return None
+    return plan.order
 
 
 def keyword_plan(n, k, *, merged):

@@ -2822,21 +2822,24 @@ class CallObjectLoweringMixin:
                     keywords.append(("**", argument.args[0]))
         return arguments, tuple(keywords)
 
-    def _call_operand_sources(self, operands, roots, target, label, excluded):
+    def _call_operand_sources(self, operands, roots, target, label, excluded, *, require_local=True):
         """The slots that a call reads its operands from, in their order.
 
         A private name and a constant are read where they are. Any other
-        operand gets a root, appended to ``roots``. None, and no code, when
-        no operand is a name that keeps its object: the roots are then the
-        call's to take. ``excluded``: slots that the call uses otherwise.
+        operand gets a root, appended to ``roots``. The normal caller takes
+        temporary roots when no local is borrowed. A selected allocator
+        can also borrow the temporaries from this frame. ``excluded`` lists
+        slots the call uses otherwise.
         """
         if (not 1 <= len(operands) <= 8
                 or self._has_unpacked_operands(operands, ())
                 or any(self._expr_returns_unsafe_raw_pointer(operand) for operand in operands)):
             return None
-        if not any(name_keeps_operand(self, operand, operands[index + 1:])
-                   and not any(slot is self.env[operand.ident][0] for slot in excluded)
-                   for index, operand in enumerate(operands)):
+        if require_local and not any(
+            name_keeps_operand(self, operand, operands[index + 1:])
+            and not any(slot is self.env[operand.ident][0] for slot in excluded)
+            for index, operand in enumerate(operands)
+        ):
             return None
         sources = []
         for index, operand in enumerate(operands):

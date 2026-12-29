@@ -3597,23 +3597,41 @@ class MethodCallExpressionLoweringMixin:
             self._emit_post_call_err_check(expr.span)
             # Python resolves the attribute before evaluating call operands.
             positional, keywords = self._slot_call_split_operands(expr)
-            args = self._emit_slot_call_args_tuple(positional, "super.new.args")
-            roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "super.new.kwargs", callable_root)
-            roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            status = self.builder.call(
-                self.runtime["py_obj_call_slots"],
-                [self._as_gc_ptr(callable_root), self._as_gc_ptr(args),
-                 self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
-                name=self._fresh("super.new.invoke"),
-            )
-            self._slot_call_note_published(output)
-            self._slot_call_check_status(status, "super allocator call", expr.span)
-            self._emit_post_call_err_check(expr.span)
+            sources = None
+            if (not keywords and not self._has_unpacked_operands(expr.args, expr.kwargs)
+                    and not getattr(self, "_generator_ctx_stack", ())):
+                from pcc.ir.eqsat.calls import positional_order
+
+                order = positional_order(len(positional))
+                if order is not None:
+                    sources = self._call_operand_sources(
+                        positional, roots, target, "super.new", (output, callable_root, receiver, origin),
+                        require_local=False,
+                    )
+            if sources is not None:
+                # Lookup and operand evaluation are complete. Only the
+                # private transport to the selected callable changes.
+                self._emit_borrowed_vector_call(
+                    callable_root, None, tuple(sources[i] for i in order), output, expr.span, "super.new",
+                )
+            else:
+                args = self._emit_slot_call_args_tuple(positional, "super.new.args")
+                roots.append(args)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                kwargs = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "super.new.kwargs", callable_root)
+                roots.append(kwargs)
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                status = self.builder.call(
+                    self.runtime["py_obj_call_slots"],
+                    [self._as_gc_ptr(callable_root), self._as_gc_ptr(args),
+                     self._as_gc_ptr(kwargs), self._as_gc_ptr(output)],
+                    name=self._fresh("super.new.invoke"),
+                )
+                self._slot_call_note_published(output)
+                self._slot_call_check_status(status, "super allocator call", expr.span)
+                self._emit_post_call_err_check(expr.span)
             self._release_slot_call_roots(tuple(roots[1:]))
         finally:
             self._try_err_block = previous

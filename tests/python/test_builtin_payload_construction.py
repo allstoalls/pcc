@@ -7,6 +7,7 @@ import pytest
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    PY_FLAG_IMMORTAL,
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
@@ -70,6 +71,84 @@ def test_exact_constructor_keeps_input_and_skips_conversion(base, tag, source):
         assert fallback[-1] == (tag, args, keywords)
     assert value(PY_TYPE_MEMORYVIEW, (source,), {}, 1) is missing
     assert len(fallback) == 6
+
+
+def test_borrowed_allocator_guard_and_ownership():
+    class Integer(int):
+        pass
+
+    class Real(float):
+        pass
+
+    entries = {"pcc_int_new_entry": object(), "pcc_float_new_entry": object()}
+    tags = {int: PY_TYPE_INT, float: PY_TYPE_FLOAT}
+    events = []
+    deferred = failed = False
+
+    def allocate(cls, payload):
+        assert frame[0] is payload
+        events.append("allocate")
+        return None if failed else (cls, payload)
+
+    def drop(slot, value):
+        assert slot is frame and slot[0] is not None and value is None
+        events.append("drop")
+        slot[0] = value
+
+    frame = {}
+    runtime = load_functions(RUNTIME / "py_class_builtin_types.py", [
+        "_number_new_roots", "_immutable_new_input",
+    ], {
+        "function_addr": entries.__getitem__,
+        "load_ptr": lambda ptr, offset: ptr[offset],
+        "ptr_eq": lambda left, right: left is right,
+        "_ptr_is_class": lambda obj: isinstance(obj, type),
+        "load_i32": lambda obj, offset: PY_FLAG_IMMORTAL if obj in (int, bool, float) else 0,
+        "_member_tag": lambda obj: tags.get(type(obj), -1),
+        "py_class_number_base": lambda cls: tags.get(cls.__base__, 0),
+        "py_obj_call_context_is_deferred": lambda: deferred,
+        "stack_alloc": lambda size: frame,
+        "store_ptr": lambda ptr, offset, value: ptr.__setitem__(offset, value),
+        "null": lambda: None, "ptr_is_null": lambda obj: obj is None,
+        "global_addr": lambda name: name,
+        "pcc_gc_frame_enter": lambda layout, ptr: events.append("enter"),
+        "py_incref": lambda obj: events.append("retain"),
+        "py_float_to_f64": float,
+        "py_float_from_f64": lambda x: struct.unpack("d", struct.pack("d", x))[0],
+        "_instance_with_payload": allocate,
+        "pcc_gc_publish_owned_root": lambda slot: events.append("publish") or 0,
+        "pcc_gc_store_root": drop,
+        "pcc_gc_frame_leave": lambda ptr: events.append("leave"),
+        "cstr": str, "_special_error": lambda message: -1,
+    }, local_helpers=False)
+
+    def attempt(entry, cls, value):
+        events.clear()
+        out = {0: None}
+        slots = {0: {0: cls}, C_POINTER_SIZE: {0: value}}
+        method = {runtime["_TUPLE_METHOD_ENTRY_OFFSET"]: entry}
+        status = runtime["_number_new_roots"](method, slots, out)
+        assert slots[0][0] is cls and slots[C_POINTER_SIZE][0] is value
+        return status, out[0]
+
+    integer, real = entries.values()
+    for args in [(object(), Integer, 1), (integer, 7, 1), (integer, int, 1),
+                 (integer, Real, 1), (integer, Integer, True), (integer, Integer, Integer(1)),
+                 (real, Real, 1), (real, Real, Real(1.0))]:
+        assert attempt(*args) == (1, None) and not events
+    deferred = True
+    assert attempt(integer, Integer, 1) == (1, None) and not events
+    deferred = False
+    whole, signed = 2**170 + 17, -0.0
+    status, (cls, payload) = attempt(integer, Integer, whole)
+    assert status == 0 and cls is Integer and payload is whole
+    assert events == ["enter", "retain", "allocate", "publish", "drop", "leave"]
+    status, (cls, payload) = attempt(real, Real, signed)
+    assert status == 0 and cls is Real and payload is not signed and payload.hex() == signed.hex()
+    assert events == ["enter", "allocate", "publish", "drop", "leave"]
+    failed = True
+    assert attempt(integer, Integer, whole) == (-1, None)
+    assert events == ["enter", "retain", "allocate", "drop", "leave"]
 
 
 def test_payload_base_queries_use_actual_mro_identities():

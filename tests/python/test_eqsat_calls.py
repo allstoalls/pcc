@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from pcc.ir.eqsat import calls
-from pcc.proof import eqsat_call
+from pcc.proof import eqsat_allocator, eqsat_call
 from tests.python.test_shared_call_binding import _emit, _function
 
 
@@ -18,6 +18,42 @@ def test_each_packing_shape_reconstructs_the_words_in_runtime_order():
                     assert plan is None
                 else:
                     assert plan == calls.KeywordPlan(tuple(range(n + 2 * k)), n + 256 * k)
+
+
+def test_allocator_order_is_checked_even_on_cache_hits(monkeypatch):
+    for n in range(1, 9):
+        assert calls.positional_order(n) == tuple(range(n))
+    for n in (0, 9, False, True):
+        assert calls.positional_order(n) is None
+    for order, count in [((1, 0), 2), ((0, 1), 1), ((0, 0), 2), ((False, True), 2), ((0, 1), True)]:
+        monkeypatch.setattr(calls, "_search", lambda *args: calls.KeywordPlan(order, count))
+        assert calls.positional_order(2) is None
+
+
+def test_real_numeric_allocators_use_roots_after_lookup_only_with_a_proof(monkeypatch):
+    text = Path("benchmarks/python/features/classes.py").read_text()
+    program = text[text.index("class Increment(int):"):text.index("class Word(bytes):")]
+    selected = _emit(program)
+    monkeypatch.setattr(eqsat_allocator, "accepts", lambda *args: False)
+    rejected = _emit(program)
+    for owner in ("Increment", "HalfStep"):
+        symbol = "user_binding_" + owner + "___new__"
+        body = _function(selected, symbol)
+        assert body.index("@py_super_new_lookup_slots(") < body.index("@py_obj_call_vector_borrowed_roots(")
+        assert "@py_tuple_from_owned_roots(" not in body
+        packed = _function(rejected, symbol)
+        assert packed.index("@py_super_new_lookup_slots(") < packed.index("@py_tuple_from_owned_roots(")
+        assert "@py_obj_call_slots(" in packed
+
+
+@pytest.mark.parametrize("operands", ["cls, *xs", "cls, value, base=10", "cls, value, **kw"])
+def test_allocators_with_unpacking_or_keywords_retain_the_binder(operands):
+    code = ("class N(int):\n    def __new__(cls, value, xs, kw):\n"
+            f"        return super().__new__({operands})\n")
+    body = _function(_emit(code), "user_binding_N___new__")
+    assert "@py_super_new_lookup_slots(" in body
+    assert "super.new.invoke.borrowed.roots" not in body
+    assert "@py_obj_call_slots(" in body
 
 
 def test_an_incorrect_search_result_is_rejected(monkeypatch):

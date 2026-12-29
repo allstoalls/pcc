@@ -158,6 +158,14 @@ checker and keeps the ordinary route on rejection.
   authoritative slots and the runtime's non-consuming call contract. The
   live method lookup still precedes argument evaluation. A binder without
   a vector entry can still materialize the containers at run time.
+  For positional `super().__new__` calls the [allocator proof](../../pcc/proof/eqsat_allocator.py)
+  checks each occurrence and the argument count. It also relates two roots
+  to a bound class and one payload. The [runtime](../../pcc/runtime/py/py_class_builtin_types.py)
+  requires the selected native entry, a real numeric subclass and an exact
+  input of the matching type. It retains an integer or copies a float.
+  Conversions keep their ordinary hooks. The proof assumes correct lookup,
+  rooting and allocation. The [executable cases](../../tests/python/test_number_subclasses.py)
+  include a change of allocator during argument evaluation.
   For a leading `**mapping`, `same_first_merge` checks that no earlier
   keywords exist and that the mapping and optional diagnostic target
   retain their order. The [runtime merge](../../pcc/runtime/py/py_call_splat_runtime.py)
