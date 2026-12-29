@@ -51,6 +51,16 @@ class GccTortureOptionPolicyTests(unittest.TestCase):
         )
         self.assertEqual(options.standard, "-std=c99")
 
+    def test_the_time_factor_of_a_case_scales_both_sides(self):
+        options = harness.gcc_torture_comparison_options("/* { dg-timeout-factor 8 } */", platform="linux")
+        self.assertEqual((options.timeout_factor, options.unmodeled_directives), (8, ()))
+        case = harness.Path(__file__).resolve().parents[1] / "projects/gcc-torture-execute/memclr.c"
+        with patch.object(harness, "_run_native_program") as native, \
+                patch.object(harness, "_run_pcc_worker") as owned:
+            harness.run_native(case, case.parent, 20)
+            harness.run_pcc(case, case.parent, 20)
+        self.assertEqual((native.call_args.args[2], owned.call_args.args[2]), (80, 80))
+
     def test_ansi_is_c89_on_both_paths(self):
         options = harness.gcc_torture_comparison_options('/* { dg-options "-ansi" } */')
         self.assertEqual(options.standard, "-std=c89")

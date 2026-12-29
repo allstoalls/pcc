@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -58,6 +60,8 @@ class GccTortureComparisonOptions:
     # The reference's own spelling of the case's dialect. pcc emits a body for
     # every inline function it calls, as GNU89 does, and takes no option.
     reference_args: tuple[str, ...] = ()
+    #: How many times the ordinary time GCC allows the case (dg-timeout-factor).
+    timeout_factor: int = 1
 
 
 def _gcc_directives(source: str):
@@ -107,7 +111,11 @@ def gcc_torture_comparison_options(
     unmodeled = []
     reference_args = []
     seen_options = False
+    timeout_factor = 1
     for name, body in _gcc_directives(source):
+        if name == "dg-timeout-factor":
+            timeout_factor = int(body)
+            continue
         if name not in ("dg-options", "dg-additional-options"):
             if (
                 name.startswith("dg-require-")
@@ -165,7 +173,7 @@ def gcc_torture_comparison_options(
         standard = additional_standards[-1]
     target_platform = sys.platform if platform is None else platform
     link_args = ("-lm",) if target_platform.startswith("linux") else ()
-    return GccTortureComparisonOptions(standard, link_args, tuple(unmodeled), tuple(reference_args))
+    return GccTortureComparisonOptions(standard, link_args, tuple(unmodeled), tuple(reference_args), timeout_factor)
 
 
 def gcc_torture_case_options(case_path: Path) -> GccTortureComparisonOptions:
@@ -178,6 +186,27 @@ def gcc_torture_case_options(case_path: Path) -> GccTortureComparisonOptions:
             stacklevel=2,
         )
     return options
+
+
+#: The platforms of gcc_torture_gaps.json, by the target of pcc on them.
+GCC_TORTURE_PLATFORMS = {
+    "darwin-arm64": "arm64-apple-darwin",
+    "linux-arm64": "aarch64-unknown-linux-gnu",
+    "linux-x86_64": "x86_64-unknown-linux-gnu",
+    "windows-x86_64": "x86_64-w64-windows-gnu",
+}
+
+
+def gcc_torture_platform() -> str:
+    machine = {"aarch64": "arm64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+    return {"win32": "windows"}.get(sys.platform, sys.platform) + "-" + machine
+
+
+def gcc_torture_refusals(path: Path, platform_name: str) -> dict[str, str]:
+    """The message of pcc's refusal for each program that it does not support on a platform."""
+    return {case: gap["message"]
+            for gap in json.loads(path.read_text(encoding="utf-8")) if platform_name in gap["platforms"]
+            for case in gap["cases"]}
 
 
 def subprocess_env():
@@ -234,6 +263,10 @@ def gcc_torture_link_args(program: tuple[Path, ...]) -> tuple[str, ...]:
     return link_args
 
 
+def _case_timeout(program: tuple[Path, ...], timeout: int) -> int:
+    return timeout * gcc_torture_case_options(program[0]).timeout_factor
+
+
 def _read_case_source(case_path: Path) -> str:
     try:
         return case_path.read_text(encoding="utf-8")
@@ -262,7 +295,8 @@ def compile_native(case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIME
 
 
 def run_native(case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIMEOUT):
-    return _run_native_program(gcc_torture_program(case_path), repo_root, timeout)
+    program = gcc_torture_program(case_path)
+    return _run_native_program(program, repo_root, _case_timeout(program, timeout))
 
 
 @lru_cache(maxsize=None)
@@ -285,14 +319,16 @@ def _run_native_program(program: tuple[Path, ...], repo_root: Path, timeout: int
 
 
 def compile_pcc(case_path: Path, timeout: int = DEFAULT_TIMEOUT) -> PccCompileResult:
-    return _run_pcc_worker("compile", gcc_torture_program(case_path)[0], timeout)
+    program = gcc_torture_program(case_path)
+    return _run_pcc_worker("compile", program[0], _case_timeout(program, timeout))
 
 
 def run_pcc(
     case_path: Path, repo_root: Path, timeout: int = DEFAULT_TIMEOUT
 ) -> PccCompileResult:
     del repo_root
-    return _run_pcc_worker("run", gcc_torture_program(case_path)[0], timeout)
+    program = gcc_torture_program(case_path)
+    return _run_pcc_worker("run", program[0], _case_timeout(program, timeout))
 
 
 def gcc_torture_units(program: tuple[Path, ...]) -> list[TranslationUnit]:

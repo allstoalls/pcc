@@ -152,6 +152,7 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
 - `projects/c-testsuite`: `tests/c/test_c_testsuite.py`.
 - `projects/clang-c-tests`: `tests/c/test_clang_c.py`.
 - `projects/gcc-torture-execute`: `tests/c/test_gcc_torture_execute.py`.
+  `tests/gcc_torture_gaps.json` names the programs that pcc refuses on a platform, with the message.
 - `projects/lua-5.5.0`: `tests/c/test_lua.py`, `tests/c/test_project.py`.
 - `projects/lz4-1.10.0`: `tests/c/test_lz4.py`.
 - `projects/zlib-1.3.1`: `tests/c/test_zlib.py`, PostgreSQL integration.

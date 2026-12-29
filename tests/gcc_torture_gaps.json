@@ -1,0 +1,604 @@
+[
+  {
+    "gap": "GNU attributes",
+    "message": "GNU aligned(256) on function",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "align-3.c"
+    ]
+  },
+  {
+    "gap": "GNU attributes",
+    "message": "GNU attribute 'alias' on a declaration is not implemented",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "alias-2.c",
+      "alias-3.c",
+      "alias-4.c"
+    ]
+  },
+  {
+    "gap": "GNU attributes",
+    "message": "GNU attribute 'gnu_inline' on a declaration is not implemented",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "va-arg-pack-1.c"
+    ]
+  },
+  {
+    "gap": "GNU attributes",
+    "message": "GNU attribute 'scalar_storage_order' on a struct or union is not implemented",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "20230630-2.c",
+      "20230630-4.c",
+      "pr86659-1.c",
+      "pr86659-2.c",
+      "pr87623.c"
+    ]
+  },
+  {
+    "gap": "__builtin_apply",
+    "message": "void expression cannot be a variadic or unprototyped argument",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr47237.c"
+    ]
+  },
+  {
+    "gap": "__builtin_types_compatible_p of typeof and incomplete arrays",
+    "message": "unsupported GNU type compatibility operand",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "builtin-types-compatible-p.c"
+    ]
+  },
+  {
+    "gap": "a call that can never run and names no function",
+    "message": "link_error",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "ieee/fp-cmp-7.c",
+      "medce-1.c"
+    ]
+  },
+  {
+    "gap": "a cast to a union type",
+    "message": "invalid cast to non-scalar type",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "960416-1.c"
+    ]
+  },
+  {
+    "gap": "a function defined inside a function",
+    "message": "before 'LBRACE' ('{')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "20000822-1.c",
+      "20010209-1.c",
+      "20010605-1.c",
+      "20030501-1.c",
+      "20040520-1.c",
+      "20061220-1.c",
+      "20090219-1.c",
+      "920612-2.c",
+      "921017-1.c",
+      "921215-1.c",
+      "931002-1.c",
+      "nest-align-1.c",
+      "nest-stdar-1.c",
+      "nestfunc-1.c",
+      "nestfunc-2.c",
+      "nestfunc-3.c",
+      "nestfunc-7.c",
+      "pr103405.c",
+      "pr22061-3.c",
+      "pr22061-4.c",
+      "pr71494.c"
+    ]
+  },
+  {
+    "gap": "a range of case labels",
+    "message": "before 'ELLIPSIS' ('...')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr34154.c"
+    ]
+  },
+  {
+    "gap": "a structure member whose length is not constant",
+    "message": "Not a constant expression: identifier",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "20040308-1.c",
+      "20040411-1.c",
+      "20040423-1.c",
+      "20041218-2.c",
+      "20070919-1.c",
+      "20221006-1.c",
+      "align-nest.c",
+      "pr22061-1.c",
+      "pr82210.c"
+    ]
+  },
+  {
+    "gap": "a structure member whose length is not constant",
+    "message": "before 'LBRACKET' ('[')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr41935.c"
+    ]
+  },
+  {
+    "gap": "a vector value that is all zero as an operand on Windows",
+    "message": "aggregate value source not translated yet",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "pr70903.c"
+    ]
+  },
+  {
+    "gap": "an integer constant spelled with a type",
+    "message": "before 'INT_CONST_DEC' ('1')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "int-compare.c"
+    ]
+  },
+  {
+    "gap": "an object of a quarter of the address space",
+    "message": "array is too large",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "991014-1.c"
+    ]
+  },
+  {
+    "gap": "complex integer types",
+    "message": "C complex types are not implemented for this spelling",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "20050121-1.c",
+      "complex-6.c",
+      "pr104604.c",
+      "pr56837.c"
+    ]
+  },
+  {
+    "gap": "complex integer types",
+    "message": "before 'ID' ('i')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "20041124-1.c",
+      "20041201-1.c",
+      "pr38151.c"
+    ]
+  },
+  {
+    "gap": "complex numbers as variadic arguments",
+    "message": "C complex types are not implemented as variadic or unprototyped arguments",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64"],
+    "cases": [
+      "20020411-1.c"
+    ]
+  },
+  {
+    "gap": "complex types on Windows",
+    "message": "C complex types are not implemented for target x86_64-w64-windows-gnu",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20010605-2.c",
+      "20020227-1.c",
+      "20020411-1.c",
+      "20030910-1.c",
+      "20070614-1.c",
+      "960512-1.c",
+      "complex-1.c",
+      "complex-2.c",
+      "complex-4.c",
+      "complex-5.c",
+      "ieee/cdivchkd.c",
+      "ieee/cdivchkf.c",
+      "ieee/cdivchkld.c",
+      "pr38969.c",
+      "pr42248.c",
+      "pr49644.c"
+    ]
+  },
+  {
+    "gap": "decimal floating types",
+    "message": "before 'ID' ('d64')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr80692.c"
+    ]
+  },
+  {
+    "gap": "division by a complex number",
+    "message": "C complex types are not implemented for division by a complex operand",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64"],
+    "cases": [
+      "complex-5.c",
+      "ieee/cdivchkd.c",
+      "ieee/cdivchkf.c"
+    ]
+  },
+  {
+    "gap": "division by a complex number",
+    "message": "C complex types are not implemented for division by a complex operand",
+    "platforms": ["darwin-arm64", "linux-x86_64"],
+    "cases": [
+      "ieee/cdivchkld.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('l')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "920415-1.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('l1')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "920428-2.c",
+      "nestfunc-5.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('lab1')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "920721-4.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('lbl1')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "980526-1.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('mylabel')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "930406-1.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('nonlocal')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "nestfunc-6.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('nonlocal_lab')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr51447.c"
+    ]
+  },
+  {
+    "gap": "labels declared with __label__",
+    "message": "before 'ID' ('xlab')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "920501-7.c",
+      "comp-goto-2.c",
+      "pr24135.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "C complex types are not implemented for by-value extended long double components",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "ieee/cdivchkld.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "C complex types are not implemented for operands of type fp128",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "20010605-2.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not decode argument in '__pcc_internal_pr39228_c_testl': fp128",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "pr39228.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not decode argument in '__pcc_internal_pr39228_c_testl': x86_fp80",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "pr39228.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not decode argument in 'test': fp128",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "20020413-1.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not decode argument in 'test': x86_fp80",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20020413-1.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not decode argument in 'test1': fp128",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "pr44942.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not decode argument in 'test1': x86_fp80",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "pr44942.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not split global type from initializer",
+    "platforms": ["linux-arm64", "windows-x86_64"],
+    "cases": [
+      "20040709-1.c",
+      "960215-1.c",
+      "960405-1.c",
+      "align-2.c",
+      "ieee/fp-cmp-3.c",
+      "ieee/fp-cmp-4l.c",
+      "ieee/fp-cmp-8l.c",
+      "regstack-1.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not split trailing type token from 'fp128'",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "20030914-1.c",
+      "20080502-1.c",
+      "930622-2.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "could not split trailing type token from 'x86_fp80'",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20030914-1.c",
+      "20080502-1.c",
+      "930622-2.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "does not support instruction in",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "stdarg-1.c",
+      "stdarg-2.c",
+      "va-arg-5.c",
+      "va-arg-6.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "does not understand LLVM type 'fp128'",
+    "platforms": ["linux-arm64"],
+    "cases": [
+      "20040208-1.c",
+      "20040709-2.c",
+      "20040709-3.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "global array initializer could not be lowered as a compile-time constant",
+    "platforms": ["linux-arm64", "windows-x86_64"],
+    "cases": [
+      "ieee/copysign1.c",
+      "ieee/copysign2.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "invalid cast expression",
+    "platforms": ["linux-arm64", "windows-x86_64"],
+    "cases": [
+      "960513-1.c",
+      "conversion.c",
+      "ieee/20010226-1.c",
+      "ieee/inf-1.c",
+      "ieee/inf-2.c",
+      "ieee/inf-3.c",
+      "ieee/pr36332.c"
+    ]
+  },
+  {
+    "gap": "long double wider than a double (binary128 on ARM Linux, x87 on Windows)",
+    "message": "x86_fp80 storage requires an x86_64 Linux target context",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20040208-1.c",
+      "20040709-2.c",
+      "20040709-3.c",
+      "stdarg-1.c",
+      "stdarg-2.c",
+      "va-arg-5.c",
+      "va-arg-6.c"
+    ]
+  },
+  {
+    "gap": "stack storage of run-time size on Windows",
+    "message": "does not support run-time sized stack allocation",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20070824-1.c",
+      "920929-1.c",
+      "built-in-setjmp.c",
+      "builtins/lib/chk.c",
+      "builtins/memcpy-chk-lib.c",
+      "builtins/memcpy-chk.c",
+      "builtins/memmove-chk-lib.c",
+      "builtins/memmove-chk.c",
+      "builtins/mempcpy-chk-lib.c",
+      "builtins/mempcpy-chk.c",
+      "builtins/memset-chk-lib.c",
+      "builtins/memset-chk.c",
+      "builtins/snprintf-chk-lib.c",
+      "builtins/snprintf-chk.c",
+      "builtins/sprintf-chk-lib.c",
+      "builtins/sprintf-chk.c",
+      "builtins/stpcpy-chk-lib.c",
+      "builtins/stpcpy-chk.c",
+      "builtins/stpncpy-chk-lib.c",
+      "builtins/stpncpy-chk.c",
+      "builtins/strcat-chk-lib.c",
+      "builtins/strcat-chk.c",
+      "builtins/strcpy-chk-lib.c",
+      "builtins/strcpy-chk.c",
+      "builtins/strncat-chk-lib.c",
+      "builtins/strncat-chk.c",
+      "builtins/strncpy-chk-lib.c",
+      "builtins/strncpy-chk.c",
+      "builtins/vsnprintf-chk-lib.c",
+      "builtins/vsnprintf-chk.c",
+      "builtins/vsprintf-chk-lib.c",
+      "builtins/vsprintf-chk.c",
+      "frame-address.c",
+      "pr36321.c",
+      "pr64242.c",
+      "pr84521.c",
+      "pr86528.c"
+    ]
+  },
+  {
+    "gap": "stack storage of run-time size on Windows",
+    "message": "has no native lowering for intrinsic 'llvm.stacksave'",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20040811-1.c",
+      "pr43220.c",
+      "vla-dealloc-1.c"
+    ]
+  },
+  {
+    "gap": "the corpus copy has no gcc.dg directory, so no compiler finds the included file",
+    "message": "header not found: ../../gcc.dg/pr98304-1.c",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr98304-2.c"
+    ]
+  },
+  {
+    "gap": "the corpus copy has no gcc.dg directory, so no compiler finds the included file",
+    "message": "header not found: ../../gcc.dg/tree-ssa/pr105777.c",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr105777.c"
+    ]
+  },
+  {
+    "gap": "the corpus copy has no gcc.dg directory, so no compiler finds the included file",
+    "message": "header not found: ../../gcc.dg/tree-ssa/pr109938.c",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr109938.c"
+    ]
+  },
+  {
+    "gap": "the corpus copy has no gcc.dg directory, so no compiler finds the included file",
+    "message": "header not found: ../../gcc.dg/tree-ssa/pr109986.c",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr109986.c"
+    ]
+  },
+  {
+    "gap": "the corpus copy has no gcc.dg directory, so no compiler finds the included file",
+    "message": "header not found: ../../gcc.dg/tree-ssa/pr30314.c",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr30314.c"
+    ]
+  },
+  {
+    "gap": "the difference of two label addresses as a constant",
+    "message": "initializer is not a compile-time constant",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr70460.c"
+    ]
+  },
+  {
+    "gap": "typeof of an expression with run-time size",
+    "message": "before 'TYPEOF' ('typeof')",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "20020412-1.c",
+      "va-arg-22.c"
+    ]
+  },
+  {
+    "gap": "va_start with one argument (C23)",
+    "message": "wrong number of arguments for macro: va_start",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "pr117432.c"
+    ]
+  },
+  {
+    "gap": "volatile complex objects",
+    "message": "C complex types are not implemented with a volatile qualifier",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "builtins/complex-1-lib.c",
+      "builtins/complex-1.c",
+      "complex-7.c"
+    ]
+  },
+  {
+    "gap": "weak functions on Windows",
+    "message": "weak function definitions are not implemented for target x86_64-w64-windows-gnu",
+    "platforms": ["windows-x86_64"],
+    "cases": [
+      "20030125-1.c"
+    ]
+  },
+  {
+    "gap": "x87 inline assembly",
+    "message": "inline assembly templates are not implemented for this form",
+    "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
+    "cases": [
+      "990413-2.c"
+    ]
+  }
+]
