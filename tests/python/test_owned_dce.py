@@ -202,12 +202,14 @@ def test_native_dce_matches_host_bytes(tmp_path, pcc_runtime_archive, monkeypatc
 from dce import dce_module_text
 
 def main():
-    with open(sys.argv[1], "r") as stream:
-        text = stream.read()
+    # This is a byte-parity gate for the pass, not a platform text-file
+    # newline contract. The host input and expected IR both use LF bytes.
+    with open(sys.argv[1], "rb") as stream:
+        text = stream.read().decode("utf-8")
     result, changed = dce_module_text(text)
     print(changed)
-    with open(sys.argv[2], "w") as stream:
-        stream.write(result)
+    with open(sys.argv[2], "wb") as stream:
+        stream.write(result.encode("utf-8"))
 
 main()
 """)
