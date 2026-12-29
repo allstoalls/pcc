@@ -66,7 +66,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYTUPLEOBJECT_LEN_OFFSET,
 )
 
-from pcc.extern import extern, c_abi_export, c_ptr, c_double, c_int32, c_int64, c_void
+from pcc.extern import extern, c_abi_export, c_abi_typed_export, c_ptr, c_double, c_int32, c_int64, c_void
 from pcc.unsafe import (
     atomic_load_i64,
     atomic_rmw_i64,
@@ -4947,6 +4947,49 @@ def py_repr_enter(record: c_ptr, o: c_ptr) -> int:
 @c_abi_export("py_repr_leave")
 def py_repr_leave(record: c_ptr) -> None:
     _repr_leave(record)
+
+
+# Py_ReprEnter outlives the call. Its heap records also make up a separate
+# list so Py_ReprLeave never frees a caller's stack record.
+define_thread_local_ptr_null("pcc_tls_capi_repr")
+PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
+PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
+PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
+
+
+@c_abi_typed_export("Py_ReprEnter", "i32", ("ptr",))
+def Py_ReprEnter(o) -> int:
+    record = PyMem_Malloc(24)
+    if ptr_is_null(record):
+        PyErr_NoMemory()
+        return -1
+    if _repr_enter(record, o) == 0:
+        PyMem_Free(record)
+        return 1
+    py_incref(o)
+    store_ptr(record, 16, global_load_ptr("pcc_tls_capi_repr"))
+    global_store_ptr("pcc_tls_capi_repr", record)
+    return 0
+
+
+@c_abi_typed_export("Py_ReprLeave", "void", ("ptr",))
+def Py_ReprLeave(o) -> None:
+    link = global_addr("pcc_tls_capi_repr")
+    record = load_ptr(link, 0)
+    while not ptr_is_null(record):
+        if ptr_eq(load_ptr(record, 0), o):
+            active = global_addr("pcc_tls_repr_in_progress")
+            while not ptr_eq(load_ptr(active, 0), record):
+                if ptr_is_null(load_ptr(active, 0)):
+                    return
+                active = ptr_add(load_ptr(active, 0), 8)
+            store_ptr(active, 0, load_ptr(record, 8))
+            store_ptr(link, 0, load_ptr(record, 16))
+            PyMem_Free(record)
+            py_decref(o)
+            return
+        link = ptr_add(record, 16)
+        record = load_ptr(link, 0)
 
 
 def _format_list_str(o):

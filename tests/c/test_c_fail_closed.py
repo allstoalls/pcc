@@ -27,6 +27,21 @@ def test_pointer_slot_does_not_change_c_address_of():
         _generate("void **f(char *p) { return &((void *)p); }")
 
 
+def test_slot_value_selects_read_or_storage_before_emission():
+    declarations = "int read_item(void); int *array(void); int index(void);"
+    expression = "__builtin_pcc_slot_value(read_item(), array()[index()])"
+    read = _generate(declarations + "int f(void) { return " + expression + "; }")
+    address = _generate(declarations + "int *f(void) { return &" + expression + "; }")
+    def calls(ir, name):
+        return sum("call " in line and name in line for line in ir.splitlines())
+    assert [calls(read, f) for f in ("read_item", "array", "index")] == [1, 0, 0]
+    assert [calls(address, f) for f in ("read_item", "array", "index")] == [0, 1, 1]
+    with pytest.raises(CodegenError, match="address-only lvalue"):
+        _generate("int g(void); int *f(void) { return &__builtin_pcc_slot_value(1, g()); }")
+    with pytest.raises(CodegenError, match="read and a stored slot"):
+        _generate("int f(void) { return __builtin_pcc_slot_value(1); }")
+
+
 def test_static_assert_rejects_nonconstant_condition_instead_of_disappearing():
     source = """
         int runtime_value(void) { return 1; }

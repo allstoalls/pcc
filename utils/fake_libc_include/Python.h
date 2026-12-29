@@ -1184,6 +1184,8 @@ void PyUnicodeWriter_Discard(PyUnicodeWriter *writer);
 int PyUnicodeWriter_WriteChar(PyUnicodeWriter *writer, Py_UCS4 ch);
 int PyUnicodeWriter_WriteUTF8(PyUnicodeWriter *writer, const char *str, Py_ssize_t size);
 int PyUnicodeWriter_WriteStr(PyUnicodeWriter *writer, PyObject *obj);
+int PyUnicodeWriter_WriteRepr(PyUnicodeWriter *writer, PyObject *obj);
+int PyUnicodeWriter_Format(PyUnicodeWriter *writer, const char *format, ...);
 int PyUnicodeWriter_WriteSubstring(
     PyUnicodeWriter *writer,
     PyObject *str,
@@ -1251,6 +1253,8 @@ Py_hash_t PyObject_HashNotImplemented(PyObject *obj);
 int PyCallable_Check(PyObject *obj);
 PyObject *PyObject_Str(PyObject *obj);
 PyObject *PyObject_Repr(PyObject *obj);
+int Py_ReprEnter(PyObject *obj);
+void Py_ReprLeave(PyObject *obj);
 PyObject *PyObject_Bytes(PyObject *obj);
 PyObject *PyObject_Format(PyObject *obj, PyObject *format_spec);
 #define Py_PRINT_RAW 1
@@ -1520,7 +1524,15 @@ int PyModule_AddStringConstant(PyObject *module, const char *name, const char *v
 
 PyObject *PyImport_ImportModule(const char *name);
 
+#if __has_builtin(__builtin_pcc_slot_value) && !defined(__cplusplus)
+/* A value read projects a class to its C type. Taking the address yields
+ * contiguous borrowed slots of the tuple payload, including for subclasses. */
+PyObject **_PyTuple_Items(PyObject *obj);
+#define PyTuple_GET_ITEM(obj, index) __builtin_pcc_slot_value( \
+    PyTuple_GetItem((PyObject *)(obj), (index)), _PyTuple_Items((PyObject *)(obj))[(index)])
+#else
 #define PyTuple_GET_ITEM(obj, index) PyTuple_GetItem((obj), (index))
+#endif
 #define PyTuple_GET_SIZE(obj) PyTuple_Size((obj))
 #define PyTuple_SET_ITEM(obj, index, value) ((void)PyTuple_SetItem((obj), (index), (value)))
 #define PyList_GET_ITEM(obj, index) PyList_GetItem((obj), (index))

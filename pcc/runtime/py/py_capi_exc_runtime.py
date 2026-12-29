@@ -1027,12 +1027,20 @@ def PyErr_NormalizeException(exc, val, tb) -> None:
 # snprintf dependency; float text reuses the freestanding stdio emitter.
 
 
+PyUnicodeWriter_WriteUTF8 = extern("PyUnicodeWriter_WriteUTF8", (c_ptr, c_ptr, c_int64), c_int32)
+PyUnicodeWriter_WriteChar = extern("PyUnicodeWriter_WriteChar", (c_ptr, c_int32), c_int32)
+
+
 def _append_bytes(out, cap: int, out_len: int, text, text_len: int) -> int:
     if ptr_is_null(out) or cap == 0:
         return out_len
     if ptr_is_null(text):
         text = cstr("(null)")
         text_len = 6
+    if cap == -1:
+        if out_len < 0 or PyUnicodeWriter_WriteUTF8(out, text, text_len) != 0:
+            return -1
+        return out_len + text_len
     while text_len > 0 and out_len + 1 < cap:
         store_i8(out, out_len, load_i8(text, 0))
         out_len = out_len + 1
@@ -1157,18 +1165,24 @@ def _append_pointer(out, cap: int, out_len: int, value) -> int:
     return out_len
 
 
-def _format_message(message, message_cap: int, format, cursor) -> None:
+def _format_message(message, message_cap: int, format, cursor) -> int:
+    """Append to a fixed diagnostic buffer or an unbounded Unicode writer (cap -1)."""
     out_len = 0
     if ptr_is_null(message) or message_cap == 0:
-        return
-    store_i8(message, 0, 0)
+        return -1
+    if message_cap > 0:
+        store_i8(message, 0, 0)
     if ptr_is_null(format):
-        return
+        return -1
     p = format
-    while load_i8(p, 0) != 0:
+    while out_len >= 0 and load_i8(p, 0) != 0:
         if load_i8(p, 0) != 37:  # '%'
-            out_len = _append_bytes(message, message_cap, out_len, p, 1)
-            p = ptr_add(p, 1)
+            # Keep multibyte UTF-8 sequences together for the writer.
+            size: int = 1
+            while load_i8(p, size) != 0 and load_i8(p, size) != 37:
+                size += 1
+            out_len = _append_bytes(message, message_cap, out_len, p, size)
+            p = ptr_add(p, size)
             continue
         p = ptr_add(p, 1)
         if load_i8(p, 0) == 37:
@@ -1249,6 +1263,10 @@ def _format_message(message, message_cap: int, format, cursor) -> None:
             out_len = _append_pointer(message, message_cap, out_len, value)
         elif conv == 99:  # 'c'
             value = va_arg_i32(cursor)
+            if message_cap == -1:
+                if PyUnicodeWriter_WriteChar(message, value) != 0:
+                    return -1
+                continue
             ch = stack_alloc(1)
             store_i8(ch, 0, value & 255)
             out_len = _append_bytes(message, message_cap, out_len, ch, 1)
@@ -1283,6 +1301,7 @@ def _format_message(message, message_cap: int, format, cursor) -> None:
             ch = stack_alloc(1)
             store_i8(ch, 0, conv)
             out_len = _append_bytes(message, message_cap, out_len, ch, 1)
+    return -1 if out_len < 0 else 0
 
 
 @c_abi_typed_export("PyUnicode_FromFormat", "ptr", ("ptr",))
@@ -1293,6 +1312,15 @@ def PyUnicode_FromFormat(format):
     _format_message(message, 2048, format, cursor)
     va_end(cursor)
     return py_str_new(message, strlen(message))
+
+
+@c_abi_typed_export("PyUnicodeWriter_Format", "i32", ("ptr", "ptr"))
+@c_abi_variadic_export("PyUnicodeWriter_Format")
+def PyUnicodeWriter_Format(writer, format) -> int:
+    cursor = va_start()
+    result = _format_message(writer, -1, format, cursor)
+    va_end(cursor)
+    return result
 
 
 @c_abi_typed_export("PyUnicode_FromFormatV", "ptr", ("ptr", "ptr"))

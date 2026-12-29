@@ -278,6 +278,7 @@ _KEYWORD_BACKED_FEATURES = frozenset((
 ))
 _C_QUERIED_BUILTINS = frozenset((
     "__builtin_pcc_initializer_address",
+    "__builtin_pcc_slot_value",
     "__builtin_isfinite", "__builtin_isinf", "__builtin_isnan", "__builtin_signbit",
 ))
 

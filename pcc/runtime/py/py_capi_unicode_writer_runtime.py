@@ -10,7 +10,7 @@ Owned surface (stable C ABI names):
 
   PyUnicodeWriter_Create, PyUnicodeWriter_Finish, PyUnicodeWriter_Discard,
   PyUnicodeWriter_WriteChar, PyUnicodeWriter_WriteUTF8, PyUnicodeWriter_WriteStr,
-  PyUnicodeWriter_WriteSubstring
+  PyUnicodeWriter_WriteRepr, PyUnicodeWriter_WriteSubstring
 
 Constants (inlined per the pcc-Python runtime-module contract):
   PY_EXC_VALUEERROR = 2, PY_EXC_SYSTEMERROR = 9, PY_EXC_OVERFLOWERROR = 10
@@ -50,6 +50,7 @@ PyMem_Realloc = extern("PyMem_Realloc", (c_ptr, c_int64), c_ptr)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
 PyObject_Str = extern("PyObject_Str", (c_ptr,), c_ptr)
+PyObject_Repr = extern("PyObject_Repr", (c_ptr,), c_ptr)
 PyUnicode_AsUTF8AndSize = extern("PyUnicode_AsUTF8AndSize", (c_ptr, c_ptr), c_ptr)
 PyUnicode_Substring = extern("PyUnicode_Substring", (c_ptr, c_int64, c_int64), c_ptr)
 
@@ -206,7 +207,15 @@ def PyUnicodeWriter_WriteUTF8(writer, text, size: int) -> int:
 
 @c_abi_typed_export("PyUnicodeWriter_WriteStr", "i32", ("ptr", "ptr"))
 def PyUnicodeWriter_WriteStr(writer, obj) -> int:
-    text = PyObject_Str(obj)
+    return _write_owned_text(writer, PyObject_Str(obj))
+
+
+@c_abi_typed_export("PyUnicodeWriter_WriteRepr", "i32", ("ptr", "ptr"))
+def PyUnicodeWriter_WriteRepr(writer, obj) -> int:
+    return _write_owned_text(writer, PyObject_Repr(obj))
+
+
+def _write_owned_text(writer, text) -> int:
     if ptr_is_null(text):
         return -1
     size_slot = stack_alloc(8)

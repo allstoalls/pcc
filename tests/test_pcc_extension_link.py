@@ -179,3 +179,41 @@ def test_protobuf_upb_link_and_import(tmp_path, pcc_runtime_archive, compiler, m
         compile_site=str(site), runtime_site=str(site),
         expected_stdout="1 test.proto True", expected_extensions=(image.resolve(),),
     )
+
+
+# Standalone C extension. The complete asyncpg import also needs its two
+# Cython modules. Their decoders fill the record's slots after allocation.
+RECORD_DRIVER = """
+from asyncpg.protocol import record
+
+def check():
+    desc = record.RecordDescriptor({'field': 0}, ('field',))
+    for i in range(40):
+        row = desc.make_record(record.Record, 1)
+        if type(row) is not record.Record or len(row) != 1:
+            raise AssertionError('record shape')
+        del row
+    print('record', i + 1)
+
+check()
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+def test_asyncpg_record_link_and_import(tmp_path, pcc_runtime_archive, monkeypatch):
+    compiler, run = _extension_driver(tmp_path, pcc_runtime_archive, "pcc0", monkeypatch)
+    source = REPO / "projects/asyncpg-0.32.0/asyncpg/protocol/record/recordobj.c"
+    obj = tmp_path / "recordobj.o"
+    _compile_object(run, source, obj, source.parent)
+    site = tmp_path / "site"
+    package = site / "asyncpg/protocol"
+    package.mkdir(parents=True)
+    image = package / ("record" + pcc_native_extension_suffix(current_platform_tag()))
+    run("--backend=self", "--emit-shared", str(image), str(obj))
+    assert linked_libraries(image.read_bytes()) == ["/usr/lib/libSystem.B.dylib"]
+    compile_run_assert_no_libpython(
+        compiler, tmp_path, driver_src=RECORD_DRIVER, label="asyncpg.protocol.record",
+        compile_site=str(site), runtime_site=str(site), expected_stdout="record 40",
+        expected_extensions=(image.resolve(),),
+    )

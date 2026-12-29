@@ -2863,12 +2863,29 @@ class CCodeGenerator(
                 self._tag_unsigned_return(address)
         return address
 
+    @staticmethod
+    def _slot_value_operands(node):
+        """A header may expose a converted read and the address of its backing slot.
+
+        Select before evaluation. A read must not compute an additional address,
+        and taking the address must not fetch the item (even for a one-past slot).
+        """
+        if (isinstance(node, c_ast.FuncCall) and isinstance(node.name, c_ast.ID)
+                and node.name.name == "__builtin_pcc_slot_value"):
+            if node.args is None or len(node.args.exprs) != 2:
+                raise CodegenError("slot value requires a read and a stored slot")
+            return node.args.exprs
+        return None
+
     def _is_stored_lvalue_shape(self, node):
         """Select the address path without evaluating or probing a value path.
 
         Aggregate call/cast rvalues retain their existing materialization owner.
         This predicate does not claim that every legal C lvalue is modeled.
         """
+        operands = self._slot_value_operands(node)
+        if operands is not None:
+            return self._is_stored_lvalue_shape(operands[1])
         if isinstance(node, (c_ast.ID, c_ast.ArrayRef, c_ast.CompoundLiteral)):
             return True
         if isinstance(node, c_ast.Constant):
@@ -2897,6 +2914,10 @@ class CCodeGenerator(
         an attempted value lowering followed by an address fallback.
         """
         if isinstance(node, (c_ast.ID, c_ast.CompoundLiteral)):
+            return
+        operands = self._slot_value_operands(node)
+        if operands is not None:
+            self._validate_address_shape(operands[1], defer_generic=defer_generic)
             return
         if isinstance(node, c_ast.Constant) and node.type in ('string', 'wstring'):
             return
@@ -3034,6 +3055,9 @@ class CCodeGenerator(
         The result retains the full pointee, including arrays rather than their
         ordinary value-context decay. Unknown forms never fall back to a read.
         """
+        operands = self._slot_value_operands(node)
+        if operands is not None:
+            return self._codegen_lvalue_address(operands[1])
         self._validate_address_shape(node)
         if isinstance(node, c_ast.ID):
             if node.name in {'__func__', '__FUNCTION__', '__PRETTY_FUNCTION__'}:
@@ -5149,6 +5173,9 @@ class CCodeGenerator(
         if isinstance(node, c_ast.FuncCall):
             # A prototype is enough: do not depend on a previously emitted
             # definition or evaluate a callee to discover its result type.
+            operands = self._slot_value_operands(node)
+            if operands is not None:
+                return self._infer_sizeof_operand_ir_type(operands[0])
             if isinstance(node.name, c_ast.ID):
                 if node.name.name == "__builtin_types_compatible_p":
                     return int32_t
@@ -6333,6 +6360,12 @@ class CCodeGenerator(
                 return self.codegen_unwind_builtin(callee, node)
             if callee == "__builtin_pcc_pointer_slot":
                 return self._codegen_pointer_slot(node)
+            if callee == "__builtin_pcc_slot_value":
+                read, slot = self._slot_value_operands(node)
+                self._validate_address_shape(slot)
+                value, _ = self.codegen(read)
+                self._set_expr_ir_type(node, value.type)
+                return value, None
             if (callee in ("__builtin_setjmp", "__builtin_longjmp")
                     and not is_x86_64_windows_triple(str(self.module.triple))):
                 return self._codegen_builtin_jump(callee, node)

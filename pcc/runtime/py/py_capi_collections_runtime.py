@@ -9,6 +9,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
     PY_TYPE_LIST,
@@ -117,6 +118,15 @@ def PyTuple_Size(obj) -> int:
         _raise_collection(3, cstr("expected tuple"))
         return -1
     return py_tuple_len(items)
+
+
+@c_abi_typed_export("_PyTuple_Items", "ptr", ("ptr",))
+def _PyTuple_Items(obj) -> c_ptr:
+    payload = py_tuple_payload(obj)
+    if ptr_is_null(payload):
+        _raise_collection(3, cstr("expected tuple"))
+        return null()
+    return ptr_add(payload, PYTUPLEOBJECT_ITEMS_OFFSET)
 
 
 @c_abi_typed_export("PyTuple_GetItem", "ptr", ("ptr", "i64"))
