@@ -8,7 +8,7 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 SOURCE=Path(extract.RUNTIME)/"freestanding_gc_backend0_incremental.py"
 PINS={
 "_scan":"6b58cc6d3913e7b25cf60f557663b96ee395d3503d28e1cd49c27c3f25c6da1b",
-"_scan_requires_stop":"bcc15265af4d5cc8cceeed6d2bb1d1d07d172c5c125d62dd471afe088deb5625",
+"_scan_requires_stop":"ffe1528f4ad971a51b24c68f252ae2c6d632f5fe10d186b32eb6500a00e6127a",
 "_subtract":"26291cce9adca97f884e50b86e7dacfdab5799ec465b7877c22012552a614579",
 "_group":"365410e2c7d3db7af9ad831e2ce55e8c916b41568cf4752b42c3f0f5fc1c9e1c",
 "_mark":"8b31707228289f2064a05731df15b6ec1b5de3f081efed8c5149a3fea00fd026",

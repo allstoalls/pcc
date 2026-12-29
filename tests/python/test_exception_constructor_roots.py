@@ -34,6 +34,7 @@ class _Memory:
     def __init__(self, phase, fail=None):
         self.phase, self.fail = phase, fail
         self.objects, self.frames = [], {}
+        self.track_calls = []
         self.graph_depth = self.pin_metric = self.moves = 0
         self.cls = self.make(PY_TYPE_CLASS, 1)
         self.value = self.make(PY_TYPE_LIST)
@@ -129,6 +130,14 @@ class _Memory:
         value.flags &= ~16384
         self.gc("publish")
 
+    def track(self, value):
+        assert value.alive and not value.flags & 16384
+        assert any(value in slots.fields.values() for slots in self.frames.values())
+        assert value not in self.track_calls
+        self.track_calls.append(value)
+        value.flags |= 2
+        self.gc("track")
+
     def pin(self, value):
         assert value.alive
         value.flags |= 64
@@ -182,7 +191,7 @@ class _Memory:
             "pcc_gc_load_ptr": gc_load, "pcc_gc_store_root": self.store_root,
             "pcc_gc_alloc": self.alloc, "py_str_new": self.string,
             "pcc_gc_store_ptr": self.store_ref, "py_exc_builtin_class": lookup,
-            "pcc_gc_publish_initialized": self.publish,
+            "pcc_gc_publish_initialized": self.publish, "py_gc_track": self.track,
             "pcc_gc_note_write_barrier": lambda _owner, _value: self.gc("barrier"),
             "pcc_py_gc_minor_graph_lock": lock, "pcc_py_gc_minor_graph_unlock": unlock,
             "pcc_gc_take_slot": self.take_slot,
@@ -195,11 +204,12 @@ class _Memory:
 
 
 @pytest.mark.parametrize("phase", ["allocation", "frame_enter", "load_root", "field_store",
-                                    "string", "publish", "log", "frame_leave", "graph_unlock"])
+                                    "string", "publish", "track", "log", "frame_leave", "graph_unlock"])
 def test_exception_constructs_from_healed_inputs_and_returns_one_owner(phase):
     memory = _Memory(phase)
     result = memory.namespace["py_exc_alloc"](memory.cls, "message")
     assert result.alive and result.tag == PY_TYPE_EXC and result.references == 1
+    assert result.flags & 2 and memory.track_calls == [result]
     assert result.fields[16] is memory.cls
     assert result.fields[24].alive and result.fields[24].references == 1
     assert not memory.frames and not memory.graph_depth and memory.pin_metric == 0
@@ -213,12 +223,14 @@ def test_exception_constructor_failure_balances_owned_and_borrowed_slots(fail):
     assert memory.cls.alive and memory.value.alive and memory.value.references == 1
     assert not memory.frames and not memory.graph_depth and memory.pin_metric == 0
     assert not any(value.alive and value.tag == PY_TYPE_EXC for value in memory.objects)
+    assert memory.track_calls == []
 
 
 def test_exception_value_is_rooted_before_class_lookup_and_object_allocation():
     memory = _Memory("lookup")
     result = memory.namespace["py_exc_new_with_value"](8, memory.value)
     assert result.alive and result.fields[16] is memory.cls
+    assert result.flags & 2 and memory.track_calls == [result]
     assert result.fields[24] is memory.value and memory.value.references == 2
     assert not memory.frames and memory.pin_metric == 0
 

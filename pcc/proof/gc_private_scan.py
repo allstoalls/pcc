@@ -76,3 +76,9 @@ def closed_sender_retirement(outside:Nat)->And[
         Eq[retire_waiter(outside,False),outside]]:
     # The rejection branch does not publish a ring edge.
     return Both(linear(),linear())
+
+
+def fixed_mutable_types_request_stop(flag:Bool)->And[
+        Eq[stopped_request(12,flag,False,True,True),True],
+        Eq[stopped_request(14,flag,False,True,True),True]]:
+    return Both(Refl(),Refl())

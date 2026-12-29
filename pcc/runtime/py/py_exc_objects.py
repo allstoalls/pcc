@@ -102,6 +102,7 @@ py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), 
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_gc_alloc         = extern("pcc_gc_alloc",         (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr), c_ptr)
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_gc_publish_initialized = extern(
     "pcc_gc_publish_initialized", (c_ptr,), c_void
 )
@@ -189,7 +190,11 @@ def _exc_construct_finish(borrowed, owned, complete: int, log_code: int, log_tag
     elif log_code == 9:
         pcc_diagnostics_runtime_log_event_code(6, 9, log_tag, 0, pcc_gc_load_ptr(null(), owned))
     if complete != 0:
+        # The class/message cells have been initialized. Publish the cycle
+        # collector membership before the owned constructor result escapes.
+        # A later cause/context/dict/traceback store may create a cycle.
         pcc_gc_publish_initialized(pcc_gc_load_ptr(null(), owned))
+        py_gc_track(pcc_gc_load_ptr(null(), owned))
     pcc_gc_store_root(ptr_add(owned, 8), null())
     if complete == 0:
         pcc_gc_store_root(owned, null())
@@ -718,7 +723,6 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_number_check = extern("py_number_check", (c_ptr,), c_int64)
 py_index_ssize = extern("py_index_ssize", (c_ptr,), c_int64)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 define_global_i32("pcc_unicode_borrowed_map", -2)
 define_global_i32("pcc_unicode_owned_map", 8)
