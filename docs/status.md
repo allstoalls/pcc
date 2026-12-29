@@ -117,6 +117,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    [86 of 90 c10 core sources](reports/pytorch-claim-policy.md#strict-native-c10-census). The others need submodules.
    With stand-ins for these, all 56 of [c10's test programs](reports/pytorch-claim-policy.md#c10s-own-tests) pass.
    Next are pcc1 and Linux on the same sources, the submodules themselves, and then ATen.
+   For [Python extension projects](repository-map.md#python-extension-project-priorities),
+   start with [protobuf's upb link and import](https://github.com/allstoalls/pcc/issues/391),
+   then asyncpg, the Rust extensions through pydantic-core, and grpcio.
+   Keep source, link and native execution results separate.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit
