@@ -128,6 +128,7 @@ qualified:
 | `scripts/gen_opcode_tables.py [--check]` | Regenerate `pcc/stdlib/_opcode.py`, the stack effects and properties of the bytecode instructions that `opcode` and `dis` read, from the host interpreter. `--check` fails when stale. |
 | `scripts/gen_library_facts.py [--check]` | Regenerate `pcc/frontends/python/library_facts.py`: the names that library modules assign in each other, the fields that library subclasses move, and the library sources whose enums need `enum`. `--check` fails when stale (`tests/python/test_library_facts.py`). |
 | `scripts/build_library_objects.py [MODULE ...]` | Compile the standard library once into `pcc/runtime/library/TARGET.pcl`, which programs link instead of compiling its modules ([how it is used](compiler-cache-retention.md#the-compiled-standard-library)). |
+| `scripts/ci_library_objects.py --out DIR` | In a CI job that built Stage1, compile that library once for the wheel and for the test jobs of the platform. |
 
 For the documentation migration itself,
 [`check_agent_guide_migration.py`](../scripts/check_agent_guide_migration.py)

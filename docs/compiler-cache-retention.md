@@ -145,7 +145,9 @@ a program's modules scan and parse only the sources that are not in it.
 | Total size, checked at most once every five minutes | 512 MiB |
 
 The least recently used objects are deleted first. `PCC_MODULE_OBJECT_CACHE_DIR`
-names another directory, and `off` turns the cache off. Builds that choose
+names another directory, and `off` turns the cache off. Under a memory guard
+(`PCC_WORKER_TREE_STATE_PATH`) only a directory that is named there is used, so
+stage builds and measurements compile everything. Builds that choose
 their own object cache or checkpoints, such as Stage1, do not use it.
 Deleting the directory is safe and only costs a compile.
 `PCC_MODULE_OBJECT_CACHE_BYTES` sets another total size and lifts the limit

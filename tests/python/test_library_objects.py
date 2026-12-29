@@ -23,7 +23,7 @@ SOURCES = "a" * 64
 @pytest.fixture
 def installation(tmp_path, monkeypatch):
     # This fixture writes synthetic library objects; it does not run a compiler.
-    # The CI worker guard intentionally disables caches for real compilations.
+    # Under a memory guard only a named directory keeps objects.
     for name in ("PCC_LIBRARY_OBJECTS", "PCC_MODULE_OBJECT_CACHE_BYTES",
                  "PCC_WORKER_TREE_STATE_PATH"):
         monkeypatch.delenv(name, raising=False)
