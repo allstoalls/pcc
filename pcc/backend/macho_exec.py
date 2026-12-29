@@ -45,7 +45,7 @@ from .macho_codesign import _CD_HEADER_SIZE as _CD_FIXED
 from .macho_codesign import _align8, build_signature
 from .macho_exports import build_exports_trie
 from .macho_archive import ArchiveError, RUNTIME_MAIN_ENTRY, read_archive, select_members
-from .macho_obj import _build_string_table
+from .macho_obj import _build_string_table, is_user_data_section
 from .macho_link import (
     LinkInput,
     LinkError,
@@ -1841,6 +1841,14 @@ def _chained_fixups(seg_infos, seg_count: int, imports, provider_ordinals, weak_
     ) + b"\0" * (starts_off - 28) + bytes(starts) + imports_blob + bytes(sym_blob)
 
 
+def _data_section_bounds(segment, section):
+    """ld64 boundary symbols for a regular user data section."""
+    if not is_user_data_section(segment, section):
+        return ()
+    suffix = segment + "$" + section
+    return ("section$start$" + suffix, "section$end$" + suffix)
+
+
 def _prepare_executable_image(
     merged: NativeObject,
     *,
@@ -1914,7 +1922,7 @@ def _prepare_executable_image(
             defined[symbol["name"]] = symbol
         elif kind == spec.N_UNDF:
             undefined.append(symbol)
-    imports = sorted([symbol["name"] for symbol in undefined])
+    imports = {symbol["name"] for symbol in undefined}
     weak_imports = {
         symbol["name"] for symbol in undefined if symbol["n_desc"] & spec.N_WEAK_REF
     }
@@ -1930,8 +1938,19 @@ def _prepare_executable_image(
                 "name": table_symbol, "n_type": spec.N_SECT | spec.N_EXT,
                 "n_sect": index, "n_desc": 0, "n_value": section["addr"],
             }
-            imports = [name for name in imports if name != table_symbol]
+            imports.discard(table_symbol)
             weak_imports.discard(table_symbol)
+        # Bind only after the last merge. An intermediate object may acquire
+        # more contributions, and the end address is one past the payload.
+        for edge, name in enumerate(_data_section_bounds(section["segname_str"], section["sectname_str"])):
+            if name in imports:
+                defined[name] = {
+                    "name": name, "n_type": spec.N_SECT, "n_sect": index, "n_desc": 0,
+                    "n_value": section["addr"] + (section["size"] if edge else 0),
+                }
+                imports.remove(name)
+                weak_imports.discard(name)
+    imports = sorted(imports)
     collisions = [name for name in host_import_symbols if name in defined]
     if collisions:
         raise LinkError("shared image defines host-provider symbols: " + ", ".join(collisions))

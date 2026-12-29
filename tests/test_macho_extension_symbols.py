@@ -263,6 +263,42 @@ class ExtensionSymbolTests(unittest.TestCase):
         )
         self.assertSignature(image)
 
+    def test_linker_array_bounds_cover_the_final_merged_section(self):
+        # ld64 section$start / section$end as used by upb/port/def.inc.
+        names = ("section$start$__DATA$__items", "section$end$__DATA$__items")
+        refs = NativeObject.from_sections([
+            Section("__text", "__TEXT", _RET, align_log2=2, flags=TEXT_SECTION_FLAGS,
+                    symbols=(TextSymbol("_main", 0),)),
+            Section("__data", "__DATA", bytes(16), relocations=tuple(
+                Relocation(i * 8, name, spec.ARM64_RELOC_UNSIGNED, False, 3)
+                for i, name in enumerate(names)
+            )),
+        ], undefined=names)
+        with self.assertRaisesRegex(BackendUnavailable, "unsupported libSystem import"):
+            _shared_image([refs])
+        first = NativeObject.from_sections([
+            Section("__items", "__DATA", b"abcd", align_log2=2, symbols=(TextSymbol("_first", 0),)),
+        ])
+        second = NativeObject.from_sections([
+            Section("__items", "__DATA", b"01234567", align_log2=3, symbols=(TextSymbol("_second", 0),)),
+        ])
+        partial = macho_exec.prepare_executable_object([refs, first], _relinked=True)
+        self.assertEqual({s.name for s in partial.symbols if not s.section_index}, set(names))
+        for image, base in ((macho_exec.link_executable([partial, second]), macho_exec.TEXT_BASE),
+                            (_shared_image([partial, second]), 0)):
+            parsed = spec.parse_object(image)
+            sections = {s["sectname_str"]: s for s in parsed.sections()}
+            items = sections["__items"]
+            self.assertEqual(items["size"], 16)  # includes four bytes of alignment padding
+            start = items["addr"]
+            words = struct.unpack_from("<QQ", image, sections["__data"]["offset"])
+            self.assertEqual([w & ((1 << 36) - 1) for w in words], [start - base, start + 16 - base])
+            symbols = {s["name"]: s for s in parsed.symbols()}
+            self.assertEqual([symbols[n]["n_value"] for n in names], [start, start + 16])
+            self.assertTrue(all(symbols[n]["n_type"] == spec.N_SECT for n in names))
+            self.assertTrue(set(names).isdisjoint(_imports(image)))
+            self.assertSignature(image)
+
     def test_zerofill_export_uses_its_virtual_address_without_file_payload(self):
         obj = NativeObject.from_sections([
             Section("__text", "__TEXT", _RET, align_log2=2,

@@ -25,6 +25,7 @@ from .macho_exec import (
     LIBSYSTEM,
     PAGE,
     TEXT_BASE,
+    _data_section_bounds,
     _link_shared_template,
     _libsystem_exports_symbol,
     _validated_symbol_inventory,
@@ -141,6 +142,9 @@ def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=
                    accelerate_symbols=()):
     # Share the executable linker's native loader intrinsic and host oracle.
     # Do not turn an unsupported import into a different execution owner.
+    boundaries = set()
+    for section in merged.sections:
+        boundaries.update(_data_section_bounds(section.segname, section.sectname))
     for symbol in merged.symbols:
         # dyld would have to choose one exported weak definition for all images.
         if symbol.weak_definition and not weak_definitions_are_private:
@@ -149,7 +153,7 @@ def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=
             raise BackendUnavailable("owned shared library defines a host-provider symbol: " + symbol.name)
         if symbol.section_index or symbol.weak_reference:
             continue
-        if symbol.name in host_import_symbols or symbol.name in accelerate_symbols:
+        if symbol.name in boundaries or symbol.name in host_import_symbols or symbol.name in accelerate_symbols:
             continue
         if not _libsystem_exports_symbol(symbol.name):
             raise BackendUnavailable("owned shared library has an unsupported libSystem import: " + symbol.name)
