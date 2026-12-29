@@ -405,12 +405,14 @@ class Lowerer:
             # below performs a self 32-bit write when upper bits matter.
             return []
         if dest.kind == "reg":
-            if source.kind == "address":
-                return [f"  lea {_text(dest)}, [rbp - {source.payload}]"]
-            if source.kind == "global":
-                return x64._materialize_global_address(str(source.payload), _text(dest))
-            if source.kind == "constant_gep":
-                return x64._materialize_constant_gep(str(source.payload),_text(dest))
+            if source.kind in ("address", "global", "constant_gep"):
+                # An address is formed whole, also for a narrower ptrtoint.
+                whole = _text(_register(int(dest.payload), 8))
+                if source.kind == "address":
+                    return [f"  lea {whole}, [rbp - {source.payload}]"]
+                if source.kind == "global":
+                    return x64._materialize_global_address(str(source.payload), whole)
+                return x64._materialize_constant_gep(str(source.payload), whole)
             if source.kind == "imm" and dest.width == 8 and 0 <= int(source.payload) <= 0xFFFFFFFF:
                 # A write of the low half clears the high one, two bytes shorter.
                 return [f"  mov {_text(_register(int(dest.payload), 4))}, {_text(source)}"]

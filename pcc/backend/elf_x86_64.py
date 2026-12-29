@@ -28,6 +28,7 @@ from pcc.unsafe import (
     abi_constant, load_i32, load_i64, load_ptr, null, ptr_is_null, store_i32, store_i64,
 )
 
+from .linux_jump_intrinsics import JUMP_FUNCTIONS, jump_object
 from .precise_stackmap import (
     ARCH_X86_64,
     ARCH_AARCH64,
@@ -1497,6 +1498,11 @@ def _link_static_executable_image(
         if archive_selections is not None:
             archive_selections.extend((archive_index, name) for name in selected_names)
         objects.extend(selected)
+        definitions, undefined = _global_state(objects)
+    if not undefined.isdisjoint(JUMP_FUNCTIONS):
+        # The functions share labels, so a program that has its own version of
+        # one of them must bring all that it uses.
+        objects.append(jump_object(machine == EM_AARCH64))
         definitions, undefined = _global_state(objects)
     if any(obj.machine != machine for obj in objects):
         raise ElfError("cannot mix ELF machines in a link")

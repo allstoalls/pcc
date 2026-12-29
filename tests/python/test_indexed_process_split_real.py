@@ -42,7 +42,7 @@ def _counted_root_witness(obj, module):
     owners = {
         "indexed_split_leaf": (
             "user_indexed_split_leaf_bump",
-            ("pcc_gc_store_root", "pcc_gc_root_move", "py_cleanup_one_root_preserving_exception"),
+            ("pcc_gc_clear_root", "pcc_gc_root_move", "py_cleanup_one_root_preserving_exception"),
         ),
         "indexed_split_entry": (
             "user_indexed_split_entry_choose",

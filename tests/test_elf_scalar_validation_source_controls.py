@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import pytest
 from tests.elf_direct_rela_preimage import (
+    JUMP_CALL, JUMP_IMPORT, JUMP_OWNER_SHA256, without_jump_functions,
     ARCHIVE_OWNER_SHA256, ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER,
     LIBRARY_CALL, LIBRARY_COPIES, LIBRARY_OWNER_SHA256, PROPERTY_NOTE, without_library_copies,
     MERGE_CHECK, MERGE_CONSTANTS, MERGE_FLAGS,
@@ -21,8 +22,19 @@ def _live_owner():
     return (Path(__file__).resolve().parents[1] / "pcc/backend/elf_x86_64.py").read_text()
 
 
-def test_library_copies_restore_the_exact_previous_owner():
+def test_jump_functions_restore_the_exact_previous_owner():
     live = _live_owner()
+    assert hashlib.sha256(live.encode()).hexdigest() == JUMP_OWNER_SHA256
+    previous = without_jump_functions(live)
+    assert hashlib.sha256(previous.encode()).hexdigest() == LIBRARY_OWNER_SHA256
+    assert without_jump_functions(previous) == previous
+    for change in (JUMP_IMPORT, JUMP_CALL):
+        with pytest.raises(AssertionError):
+            without_jump_functions(live.replace(change, change + "# drift\n"))
+
+
+def test_library_copies_restore_the_exact_previous_owner():
+    live = without_jump_functions(_live_owner())
     assert hashlib.sha256(live.encode()).hexdigest() == LIBRARY_OWNER_SHA256
     previous = without_library_copies(live)
     assert hashlib.sha256(previous.encode()).hexdigest() == BLOCK_OWNER_SHA256

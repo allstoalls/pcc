@@ -282,6 +282,7 @@ def test_certificate_mode_drops_loops_without_a_certificate(monkeypatch):
     assert compute_bounded_int_abi_function_names(_module(_HELPER_LOOP)) == []
 
 
+@pytest.mark.usefixtures("host_compiler")  # the checker, pcc.proof, runs on the host Python only
 def test_certified_loop_compiles_to_the_raw_i64_abi(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

@@ -1788,6 +1788,8 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                     conversion = load_i8(format, offset)
 
         wide: i64 = 0
+        # Bits of an h or hh argument; it arrives promoted to int.
+        narrow: i64 = 0
         if conversion == 108:
             # ``long`` has 32 bits on Windows; ``long long`` has 64 everywhere.
             wide: i64 = 0 if load_i8(target_sys_platform(), 0) == 119 else 1
@@ -1803,9 +1805,11 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
             offset = offset + 1
             conversion = load_i8(format, offset)
         elif conversion == 104:
+            narrow: i64 = 16
             offset = offset + 1
             conversion = load_i8(format, offset)
             if conversion == 104:
+                narrow: i64 = 8
                 offset = offset + 1
                 conversion = load_i8(format, offset)
 
@@ -1857,6 +1861,10 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                 signed_value = va_arg_i64(cursor)
             else:
                 signed_value = va_arg_i32(cursor)
+                if narrow == 8:
+                    signed_value = ((signed_value & 255) ^ 128) - 128
+                elif narrow == 16:
+                    signed_value = ((signed_value & 65535) ^ 32768) - 32768
             index = _format_emit_integer(
                 output,
                 capacity,
@@ -1884,6 +1892,10 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                 unsigned_value = va_arg_i64(cursor)
             else:
                 unsigned_value = va_arg_u32(cursor)
+                if narrow == 8:
+                    unsigned_value = unsigned_value & 255
+                elif narrow == 16:
+                    unsigned_value = unsigned_value & 65535
             base: i64 = 10
             uppercase: i64 = 0
             if conversion == 120 or conversion == 88:

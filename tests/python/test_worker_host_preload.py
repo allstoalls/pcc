@@ -56,6 +56,8 @@ def test_unsupported_routes_are_not_started(monkeypatch):
 
 @pytest.mark.pcc_gate(platforms=("linux",))  # try_run admits only the Linux host route
 def test_private_transport_preserves_budget_and_observation_types(tmp_path, monkeypatch):
+    from pcc.frontends.python.worker_process_fork_server import compiler_environment
+
     monkeypatch.setenv(preload.ENABLE_ENV, "1")
     monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", "/same-guard")
     for name in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
@@ -70,7 +72,9 @@ def test_private_transport_preserves_budget_and_observation_types(tmp_path, monk
     tasks = [{"class": "class", "inputs": [1, 2], "report_path": "private"}]
 
     def broker(command, *, env, check):
-        assert check and env == {"PYTHONPATH": "/exact/compiler", "PCC_PY_FRONTEND_JOBS": "1"}
+        # The child compiles with this compiler, whatever directory it starts in.
+        assert check and env == compiler_environment({"PYTHONPATH": "/exact/compiler", "PCC_PY_FRONTEND_JOBS": "1"})
+        assert env["PYTHONSAFEPATH"] == "1" and env["PYTHONPATH"].endswith(":/exact/compiler")
         request = json.loads(Path(command[-2]).read_text())
         assert request["width"] == 6 and request["tree_budget"] == 6 * 1024**3
         assert request["coordinator_env"]["PCC_WORKER_TREE_STATE_PATH"] == "/same-guard"

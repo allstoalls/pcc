@@ -294,7 +294,10 @@ class CSSALoweringMixin:
             term = ssa_block.terminator
             if isinstance(term, SSAReturn):
                 if term.value is None:
-                    self.builder.ret_void()
+                    if isinstance(return_type, ir.VoidType):
+                        self.builder.ret_void()
+                    else:  # C89 allows a bare return here
+                        self.builder.ret(self._zero_initializer(return_type))
                 else:
                     ret_val = self._resolve_ssa_value(
                         term.value, value_map,

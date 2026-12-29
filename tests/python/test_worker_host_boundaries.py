@@ -113,10 +113,23 @@ def test_pool_host_models_keep_dependency_and_callback_boundaries(monkeypatch):
 
 
 def test_rss_host_models_keep_units_errors_and_windows_callback(monkeypatch):
+    import io
     import sys
 
-    for platform, expected in (("darwin", 37), ("linux", 37 * 1024)):
+    from pcc.frontends.python import worker_resource_host_rss as host_rss
+
+    def without_procfs(*args, **kwargs):
+        raise FileNotFoundError("/proc/self/status")
+
+    def procfs(path, *args, **kwargs):
+        assert path == "/proc/self/status"
+        return io.StringIO("VmPeak:\t  900 kB\nVmHWM:\t   41 kB\n")
+
+    # What getrusage says on Linux can be the parent's from before exec.
+    for platform, files, expected in (("darwin", without_procfs, 37), ("linux", without_procfs, 37 * 1024),
+                                      ("linux", procfs, 41 * 1024)):
         with monkeypatch.context() as selected:
+            selected.setattr(host_rss, "open", files, raising=False)
             selected.setattr(workers, "sys", SimpleNamespace(platform=platform))
             selected.setitem(sys.modules, "resource", SimpleNamespace(
                 RUSAGE_SELF=11,
@@ -130,6 +143,7 @@ def test_rss_host_models_keep_units_errors_and_windows_callback(monkeypatch):
 
         with monkeypatch.context() as selected:
             selected.setattr(workers, "sys", SimpleNamespace(platform="linux"))
+            selected.setattr(host_rss, "open", without_procfs, raising=False)
             selected.setitem(sys.modules, "resource", SimpleNamespace(RUSAGE_SELF=0, getrusage=failing))
             assert workers._host_coordinator_rss_bytes() == -1
 

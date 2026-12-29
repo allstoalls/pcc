@@ -8137,7 +8137,12 @@ class CCodeGenerator(
     def codegen_Return(self, node):
 
         if node.expr is None:
-            self.builder.ret_void()
+            # C89 allows a bare return here; the caller must not use the value.
+            func_ret_type = self.function.return_value.type
+            if isinstance(func_ret_type, ir.VoidType):
+                self.builder.ret_void()
+            else:
+                self.builder.ret(self._zero_initializer(func_ret_type))
         else:
             retval, _ = self.codegen(node.expr)
             # Implicit convert to function return type

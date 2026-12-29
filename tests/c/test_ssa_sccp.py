@@ -99,3 +99,22 @@ def test_char_and_long_follow_the_target(target, char_below_zero, long_wraps):
     # 1 << 32 leaves the value 0 in a 32-bit long.
     wide = constants("int f(void) { long value = (long)4294967296LL; return value == 0; }")
     assert (4294967296 in wide) is not bool(long_wraps)
+
+
+@pytest.mark.parametrize("spelling", ["signed char", "char signed"])
+@pytest.mark.parametrize("triple", ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-darwin"])
+def test_signed_char_is_signed_where_plain_char_is_not(spelling, triple):
+    ast = _get_parser().parse(
+        "int f(void) { " + spelling + " a = -30; int b = a; if (b == -30) return 1; return 0; }"
+    )
+    result = SSASCCPAnalyzer(triple).analyze(SSABuilder(triple).build_function(ast.ext[0]))
+    constants = {state.constant for state in result.values.values()}
+    assert -30 in constants and 226 not in constants and result.folded_branches
+
+
+def test_typedef_of_signed_char_keeps_its_sign():
+    ast = _get_parser().parse("typedef signed char narrow; typedef const char plain;")
+    builder = SSABuilder("aarch64-unknown-linux-gnu")
+    builder.index_file_scope(ast)
+    assert builder._resolve_typedef_type_name("narrow") == "signed char"
+    assert builder._resolve_typedef_type_name("plain") == "char"

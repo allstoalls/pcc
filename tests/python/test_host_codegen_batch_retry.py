@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 
 import pytest
@@ -136,7 +137,12 @@ atomic_text(root / ("complete." + str(index) + "." + str(attempt)),
     # leader's grown reservation fits alone but not beside the staged peer.
     mib = 1024 ** 2
     owner = workers._coordinator_rss_bytes()
-    startup_peak = max(owner, workers._worker_peak_rss_bytes())
+    # What a worker holds before it does anything, by its own account: on
+    # Linux the peak of this process is no part of it.
+    startup_peak = int(subprocess.run(
+        [sys.executable, "-B", "-c", "from pcc.frontends.python import pipeline_frontend_workers as workers\n"
+                                     "print(workers._worker_peak_rss_bytes())"],
+        check=True, capture_output=True, text=True, timeout=30).stdout)
     growth = startup_peak + 128 * mib
     available = 2 * policy.peak_reservation(startup_peak + 32 * mib) + 32 * mib
     budget = owner + policy.RSS_HEADROOM_BYTES + available

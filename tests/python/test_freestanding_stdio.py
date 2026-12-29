@@ -575,6 +575,10 @@ int main(int argc, char **argv) {
     if (snprintf(via_v, sizeof(via_v), "%td:%zd:%ju", (ptrdiff_t)-4294967298LL,
                  (long)4294967299LL, (uintmax_t)4294967300ULL) != 33) return 20;
     if (strcmp(via_v, "-4294967298:4294967299:4294967300") != 0) return 21;
+    /* h and hh convert the promoted argument back to its narrow type. */
+    if (snprintf(via_v, sizeof(via_v), "%hhd:%hhu:%hhx:%hd:%hu:%hi", 4105, -1, -2, 65535,
+                 65537, 32768) != 20) return 22;
+    if (strcmp(via_v, "9:255:fe:-1:1:-32768") != 0) return 23;
     if (small[0] != 'a' || small[3] != 'd' || small[4] != '\0') return 7;
     if (snprintf((char *)0, 0, "x:%d", 123) != 5) return 8;
     stream = fopen(argv[1], "w");

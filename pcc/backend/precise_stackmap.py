@@ -1538,7 +1538,7 @@ def _skip_safepoint_records(
     return end
 
 
-def function_address_offsets(payload: bytes, *, compact_budget=None) -> tuple[int, ...]:
+def function_address_offsets(payload, *, compact_budget=None) -> tuple[int, ...]:
     """Return byte offsets which must carry function-symbol relocations.
 
     Walks the payload with the same header/function/record/location layout

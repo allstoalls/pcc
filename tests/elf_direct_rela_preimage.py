@@ -33,8 +33,26 @@ MERGE_FLAGS = '            type=section_type,\n            flags=section_flags,\
 PREVIOUS_MERGE_FLAGS = '            type=section_type,\n            flags=raw[2],\n'
 
 
+# setjmp and longjmp for programs that name them.
+JUMP_OWNER_SHA256 = 'aab150f4d471d9b19e7c6b97b46ca0dd4ea42ddce74c7618a85f6dc93ca8de1e'
+JUMP_IMPORT = 'from .linux_jump_intrinsics import JUMP_FUNCTIONS, jump_object\n'
+JUMP_CALL = '    if not undefined.isdisjoint(JUMP_FUNCTIONS):\n        # The functions share labels, so a program that has its own version of\n        # one of them must bring all that it uses.\n        objects.append(jump_object(machine == EM_AARCH64))\n        definitions, undefined = _global_state(objects)\n'
+
+
+def without_jump_functions(source):
+    """Restore the exact owner from before the link supplied setjmp."""
+    if JUMP_IMPORT not in source:
+        return source
+    assert hashlib.sha256(source.encode()).hexdigest() == JUMP_OWNER_SHA256
+    assert source.count(JUMP_IMPORT) == source.count(JUMP_CALL) == 1
+    source = source.replace(JUMP_IMPORT, "").replace(JUMP_CALL, "")
+    assert hashlib.sha256(source.encode()).hexdigest() == LIBRARY_OWNER_SHA256
+    return source
+
+
 def without_library_copies(source):
     """Restore the exact owner from before a program could replace a C function."""
+    source = without_jump_functions(source)
     if LIBRARY_COPIES not in source:
         return source
     assert hashlib.sha256(source.encode()).hexdigest() == LIBRARY_OWNER_SHA256

@@ -394,12 +394,15 @@ class SSASCCPAnalyzer:
         ]
         if not tokens:
             return ""
-        if "signed" in tokens and len(tokens) > 1:
+        # Plain ``char`` follows the target, so ``signed char`` keeps its word.
+        if "signed" in tokens and len(tokens) > 1 and "char" not in tokens:
             tokens.remove("signed")
         joined = " ".join(tokens)
         aliases = {
             "signed": "int",
             "unsigned": "unsigned int",
+            "char signed": "signed char",
+            "char unsigned": "unsigned char",
             "int unsigned": "unsigned int",
             "short int": "short",
             "int short": "short",

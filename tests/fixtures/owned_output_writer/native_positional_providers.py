@@ -21,12 +21,8 @@ def main(path):
         assert fcntl.fcntl(stream, fcntl.F_GETFL) & os.O_APPEND == 0
         assert put(Index(fd), b'XY', Index(2)) == 2
         for buffer in (bytearray(b'Z'), memoryview(b'Q')):
-            try:
-                put(fd, buffer, 4)
-            except NotImplementedError:
-                pass
-            else:
-                raise AssertionError('unimplemented buffer export silently accepted')
+            assert put(fd, buffer, 4) == 1
+            assert os.pread(fd, 1, 4) == bytes(buffer)
         try:
             put(fd=fd, buffer=b'X', offset=0)
         except TypeError:
@@ -37,7 +33,7 @@ def main(path):
         assert resize(Index(fd), Index(12)) is None
         assert stream.tell() == 8
         stream.seek(0)
-        assert stream.read() == b'abXYefgh\0\0\0\0'
+        assert stream.read() == b'abXYQfgh\0\0\0\0'
         assert resize(fd, 4) is None
         for invalid in ('', 1.5, 2 ** 100):
             try:

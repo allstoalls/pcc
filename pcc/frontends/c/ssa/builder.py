@@ -4036,17 +4036,21 @@ class SSABuilder:
             return "int"
         if name.endswith("*"):
             return name
-        # Drop qualifiers and the redundant `signed` keyword.
-        tokens = [
-            t for t in name.split()
-            if t not in ("const", "volatile", "restrict", "register", "signed")
-        ]
+        # Drop qualifiers and the redundant `signed` keyword. It is not
+        # redundant for char, whose plain form is unsigned on some targets.
+        words = name.split()
+        dropped = ("const", "volatile", "restrict", "register")
+        if "char" not in words:
+            dropped += ("signed",)
+        tokens = [t for t in words if t not in dropped]
         if not tokens:
             return "int"
         joined = " ".join(tokens)
         aliases = {
             "unsigned": "unsigned int",
             "unsigned int": "unsigned int",
+            "char signed": "signed char",
+            "char unsigned": "unsigned char",
             "int unsigned": "unsigned int",
             "short int": "short",
             "int short": "short",
@@ -4134,6 +4138,7 @@ class SSABuilder:
             "short": 30,
             "unsigned char": 22,
             "char": 20,
+            "signed char": 20,
             "_Bool": 10,
         }
         lr = _RANK.get(left_name, 40)

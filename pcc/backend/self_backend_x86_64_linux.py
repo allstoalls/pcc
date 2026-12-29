@@ -1895,7 +1895,12 @@ def _emit_indexed_pointer_add(func: ParsedFunction, index_value: str, elem_size:
         raise BackendUnavailable("x86_64 self backend cannot index into zero-sized element type")
     const_index = const_int_from_value(index_value)
     if const_index is not None:
-        return _emit_add_immediate_to_r11(const_index * elem_size)
+        offset = const_index * elem_size
+        if -2147483648 <= offset <= 2147483647:
+            return _emit_add_immediate_to_r11(offset)
+        # lea holds 32 signed bits. Address arithmetic wraps at 64.
+        offset = ((offset + (1 << 63)) & ((1 << 64) - 1)) - (1 << 63)
+        return [f"  mov r10, {offset}", "  add r11, r10"]
 
     lines = _materialize_index_to_r10(func, index_value)
     if elem_size == 1:
