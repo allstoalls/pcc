@@ -647,6 +647,10 @@ Python, C, C++, Go, Rust, Java
   for the dependencies used with PyTorch. Go, Rust and Java compile small
   programs on macOS arm64. Their target projects remain open, and some
   Rust programs still need an external `rustc` check.
+- **WebAssembly.** `--target wasm64-unknown-unknown` compiles a C, C++ or Python
+  program to one page for a browser or one script for Node or Deno, with pcc's
+  own backend, linker and runtime. The other frontends reach it too. See
+  [WebAssembly programs](docs/wasm64.md) for browser versions and limits.
 - **Tools.** `--emit-llvm=PATH` writes the IR, `-g` adds line information and
   `--diagnostic-format=json` or `sarif` makes errors machine-readable. Commands
   to inspect binaries and generate C bindings are

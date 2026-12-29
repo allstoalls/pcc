@@ -69,7 +69,8 @@ missing from this page, or when an entry here no longer exists.
 - `pcc/backend/`: the self backend: instruction selection, assemblers, object
   writers, linkers and archivers.
 - `pcc/runtime/`: the runtime. `py/` holds the pcc-Python runtime modules,
-  `include/` the C ABI headers, `src/` the internal C headers; `Makefile` and
+  `include/` the C ABI headers, `src/` the internal C headers, `wasm64/` the
+  JavaScript host and page of [WebAssembly programs](wasm64.md); `Makefile` and
   `shared_managed_build.py` build the archives.
 - `pcc/stdlib/`: self-host standard-library replacements.
 - `pcc/package/`: package inspection, install manifests and the NumPy array
