@@ -646,6 +646,30 @@ for item in (Mixin(), Both()):
     print(item.n(), item.x(), item.sn(4), item.cn(4))
     item.nothing()
 ''',
+    'local_explicit_start': '''\
+class Root:
+    def read(self): return 10
+    @classmethod
+    def owner(cls): return ("root", cls.__name__)
+
+class Middle(Root):
+    def read(self): return 20
+    @classmethod
+    def owner(cls): return ("middle", cls.__name__)
+
+def make():
+    class Local(Middle):
+        def values(self):
+            return super(Middle, self).read(), super().read()
+
+        @classmethod
+        def owners(cls):
+            return super(Middle, cls).owner(), super().owner()
+    return Local()
+
+obj = make()
+print(obj.values(), obj.owners())
+''',
     'replaced_methods': '''\
 """Cooperative calls whose target changes after the classes were made."""
 

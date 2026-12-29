@@ -2167,7 +2167,7 @@ class MethodCallExpressionLoweringMixin:
                         self.current_func_def.name,
                         current_method_kind,
                     )
-                receiver_param = self._super_receiver_param(from_class)
+                receiver_param = self._super_receiver_param(current_class)
                 receiver_name = receiver_param.name if receiver_param is not None else ""
                 operands = (expr.args, expr.kwargs)
                 parent_fd = self.class_lowering._find_method_def(parent_info.name, attr.name)
@@ -2194,8 +2194,10 @@ class MethodCallExpressionLoweringMixin:
                         expr, attr.name, from_class, super_args, declared=(method_fn, parent_fd),
                     )
                 span = getattr(expr, "span", None)
+                # An explicit start class can differ from the __class__ cell
+                # captured by a local method, even with the same receiver.
                 method, method_self, recv_val = self._emit_super_method_operands(
-                    (), attr.name, from_class, code, span,
+                    super_args, attr.name, from_class, code, span,
                 )
                 receiver = recv_val
                 owns_receiver = False
