@@ -1,4 +1,4 @@
-"""Compare native single-worker PCO emission with the deferred PIDX handoff.
+"""Compare native worker routes, or compilers on one deferred route.
 
 Run inside the process-tree guard on Darwin. Both routes must reproduce each
 original packed object and the split route must also reproduce the PIDX.
@@ -14,9 +14,10 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, perf_host_load as host
 from scripts.replay_pcc_codegen_worker import MANIFEST_SCHEMA, prepare_replay
 from scripts.run_pcc_compile_ab import parse_time_output
+from scripts.verify_nolibpython import check_native_linkage
 
 
 def inputs(manifest):
@@ -98,7 +99,8 @@ def measure(directory, template, module, direct, hashes):
             output = packed
         if output.is_symlink() or trials.sha(output) != hashes[str(module["pco"])]:
             raise ValueError("packed object differs from original for " + module["name"])
-    return dict(module=module["name"], direct=direct, pco=hashes[str(module["pco"])], phases=phases)
+    return dict(module=module["name"], direct=direct, pco=hashes[str(module["pco"])],
+                pidx=None if direct else hashes[str(module["pidx"])], phases=phases)
 
 
 def totals(runs):
@@ -106,6 +108,82 @@ def totals(runs):
     return {key: aggregate(phase[key] for phase in phases) for key, aggregate in
             (("elapsed_s", sum), ("cpu_s", sum), ("instructions", sum), ("max_rss_bytes", max),
              ("peak_footprint_bytes", max))}
+
+
+def compare_compilers(compilers, receipt, manifests, output, *, factor, pairs=5, replay=None, timeout=2400):
+    """Hold AST, exports, module assignment and both expected artifacts fixed.
+
+    The outer sampler enforces a bound on the tree. The trial driver owns
+    the lock, rotates the duplicate build and handles busy windows.
+    """
+    if sys.platform != "darwin" or set(compilers) != set(trials.ARMS):
+        raise ValueError("expected three Darwin compilers")
+    from pcc.frontends.python.pipeline_frontend_workers import read_worker_manifest
+
+    modules = [inputs(path) for path in manifests]
+    if not modules or len({item["index"] for item in modules}) != len(modules):
+        raise ValueError("expected distinct frozen modules")
+    context = read_worker_manifest(str(manifests[0]))
+    shared = manifests[0].read_text().splitlines()[2:-1]
+    for item in modules:
+        index = int(item["index"])
+        if (item["manifest"].read_text().splitlines()[2:-1] != shared
+                or index >= len(context["module_names"]) or context["module_names"][index] != item["name"]):
+            raise ValueError("worker contexts or assigned modules differ")
+
+    def identity():
+        if len({(p.stat().st_dev, p.stat().st_ino) for p in compilers.values()}) != 3:
+            raise ValueError("need independently built compilers")
+        for compiler in compilers.values():
+            check_native_linkage(compiler)
+        arms = {key: trials.sha(path) for key, path in compilers.items()}
+        if arms["base"] != arms["control"] or arms["trial"] == arms["base"]:
+            raise ValueError("need a matching control and a different candidate")
+        hashes = seal(compilers["base"], receipt, modules)
+        marks = modules[0]["ast"].parent / "replaced_definitions.json"
+        if marks.exists():
+            hashes[str(marks)] = trials.sha(marks)
+        for path in sorted(set(context["src_paths"])):
+            hashes[path] = trials.sha(path)
+        return dict(arms=arms, inputs=hashes, observer=trials.sha(__file__),
+                    objects=[[m["name"], hashes[str(m["pidx"])], hashes[str(m["pco"])]] for m in modules])
+
+    def batch(arm, directory):
+        directory.mkdir()
+        before = host.sample()
+        runs = [measure(directory / item["index"], templates[arm], item, False, frozen["inputs"])
+                for item in modules]
+        load = host.window(before, host.sample(), os.cpu_count())
+        objects = [[run["module"], run["pidx"], run["pco"]] for run in runs]
+        return dict(**totals(runs), runs=runs, objects=objects), load
+
+    frozen = identity()
+    output.mkdir()
+    templates = {}
+    for arm, compiler in compilers.items():
+        # measure() installs each module's original manifest in a private directory.
+        command, env = prepare_replay(compiler=compiler, manifest=manifests[0], stage_receipt=receipt,
+                                      output_dir=output / arm, native_object=1)
+        if (command[:3] != ["/usr/bin/time", "-lp", str(compiler)]
+                or env.get("PCC_PYTHON_IR_PASSES") != "off"
+                or env.get("PCC_PY_FRONTEND_IR_CACHE") != "0"
+                or env.get("PCC_SELF_BACKEND_OBJECT_CACHE") != "0"
+                or env.get("PCC_PY_FRONTEND_WORKER_TIMING") != "1"):
+            raise ValueError("expected cache-free timed native codegen workers")
+        for key in list(env):
+            if key.startswith("PCC_WORKER_TREE_"):
+                del env[key]
+        env.update({k: v for k, v in os.environ.items() if k.startswith("PCC_WORKER_TREE_")})
+        templates[arm] = (command, env)
+
+    def sealed():
+        if identity() != frozen:
+            raise ValueError("inputs changed during worker replay")
+        return frozen
+
+    args = argparse.Namespace(case="codegen", workers=1, factor=factor, rounds=1, pairs=pairs,
+                              timeout=timeout, output=output / "study", replay=replay)
+    return trials.run(args, sealed, batch)
 
 
 def compare(compiler, receipt, manifests, output, pairs):
@@ -146,8 +224,22 @@ def main():
     parser.add_argument("--stage-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pairs", type=int, default=5)
+    parser.add_argument("--control", type=Path)
+    parser.add_argument("--trial", type=Path)
+    parser.add_argument("--factor")
+    parser.add_argument("--replay", type=Path)
     parser.add_argument("manifests", nargs="+", type=Path)
     args = parser.parse_args()
+    if args.control or args.trial or args.factor or args.replay:
+        if not (args.control and args.trial and args.factor):
+            parser.error("compiler comparison needs --control, --trial and --factor")
+        report = compare_compilers(
+            dict(base=args.compiler.resolve(), control=args.control.resolve(), trial=args.trial.resolve()),
+            args.stage_receipt.resolve(), [p.resolve() for p in args.manifests], args.output.resolve(),
+            factor=args.factor, pairs=args.pairs, replay=args.replay,
+        )
+        print(json.dumps(report["result"]))
+        return
     result = compare(args.compiler.resolve(), args.stage_receipt.resolve(),
                      [p.resolve() for p in args.manifests], args.output.resolve(), args.pairs)
     print(json.dumps(result["comparison"]))

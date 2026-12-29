@@ -469,6 +469,26 @@ the deferred plan. Each arm must match every lifted tree, the export bytes,
 the replacement mapping and all ordered task assignments. The measurements
 exclude code generation and linking. Qualify emitted programs separately.
 
+To test code generation on actual deferred workers, choose Stage2 singleton
+manifests before measuring the candidate. Use the original compile guard
+as `RECEIPT`. Run the following command inside the same outer watchdog with
+`--no-performance-lock`. The driver takes the checkout lock for each
+rotating triple. Use distinct, byte-identical base builds for the first
+two compilers. A successful cold pair can supply them as pcc1 and pcc2.
+
+```sh
+uv run --frozen python -m scripts.research.compare_codegen_routes \
+    --compiler "$BASE/pcc1" --control "$BASE/pcc2" --trial "$NEW/pcc1" \
+    --stage-receipt "$RECEIPT" --factor "$CHANGE" --output "$OUT" "$@"
+```
+
+Pass the manifests as positional arguments. Each serial replay must
+reproduce both the original PIDX and packed object. The warmup is
+excluded. Read the five alternating comparisons in `study/report.json`.
+Use `--replay PREVIOUS/study/report.json` with a new output path to
+repeat the measurement on the sealed inputs. Check a separate set of
+modules and the ordinary cold build before applying the change.
+
 For a Stage2 experiment, freeze the input set before measuring the
 candidate. Use a verified cold pair with both sets of handoffs. Set
 `OBJECTS` to its retained `pcc2.pcc-pco.PID` directory. The default six

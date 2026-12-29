@@ -1,5 +1,8 @@
 """The serial worker trial must replay the actual module and measure both stages."""
 
+from contextlib import nullcontext
+from copy import deepcopy
+import json
 from pathlib import Path
 
 import pytest
@@ -70,3 +73,53 @@ def test_original_sidecar_requires_its_own_index_and_no_libpython(tmp_path):
         module["result"].write_text(invalid)
         with pytest.raises(ValueError, match="ownership mismatch"):
             routes.inputs(module["manifest"])
+
+
+def test_compiler_trials_check_both_phases_and_reject_a_changed_control(tmp_path, monkeypatch):
+    module = frozen(tmp_path)
+    source = tmp_path / "logic.py"
+    source.write_text("pass\n")
+    manifest = module["manifest"]
+    manifest.write_text(manifest.read_text().replace("\tfile\n", f"\t{source}\n")
+                        .replace("\tlogic.py\n", f"\t{source}\n"))
+    receipt = tmp_path / "stage.json"
+    receipt.write_text(json.dumps({"environment": dict(
+        PCC_PYTHON_IR_PASSES="off", PCC_PY_FRONTEND_IR_CACHE="0", PCC_SELF_BACKEND_OBJECT_CACHE="0",
+        PCC_PY_FRONTEND_WORKER_TIMING="1", PCC_WORKER_TREE_STATE_PATH="expired",
+    )}))
+    compilers = {arm: tmp_path / arm for arm in routes.trials.ARMS}
+    for key, path in compilers.items():
+        path.write_text("trial" if key == "trial" else "baseline")
+        path.chmod(0o755)
+    monkeypatch.setattr(routes.sys, "platform", "darwin")
+    monkeypatch.setattr(routes.trials.platform, "platform", lambda: "test")
+    monkeypatch.setattr(routes, "check_native_linkage", lambda p: [])
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", "current")
+    monkeypatch.setattr(routes.trials, "_quiet", lambda _: [0, 0, 0])
+    monkeypatch.setattr(routes.trials, "try_exclusive_file_lock", lambda _: nullcontext(True))
+    monkeypatch.setattr(routes.host, "window", lambda *_: {"background_percent": 1})
+    monkeypatch.setattr(routes.host, "sample", lambda: None)
+    calls = []
+
+    def measure(directory, template, item, direct, hashes):
+        command, env = template
+        assert env["PCC_WORKER_TREE_STATE_PATH"] == "current" and not direct
+        arm = Path(command[2]).name
+        calls.append(arm)
+        phase = dict(elapsed_s=1 if arm == "trial" else 2, cpu_s=3, instructions=5,
+                     max_rss_bytes=1, peak_footprint_bytes=2)
+        return dict(module=item["name"], direct=False, phases=[phase, phase],
+                    pco=hashes[str(item["pco"])], pidx=hashes[str(item["pidx"])])
+
+    monkeypatch.setattr(routes, "measure", measure)
+    report = routes.compare_compilers(compilers, receipt, [manifest], tmp_path / "out", factor="read")
+    assert len(calls) == 3 * (1 + 5)
+    assert routes.trials.audit(report)["selected"] == "trial"
+    for field in ("pidx", "pco", "phases"):
+        invalid = deepcopy(report["attempts"])
+        invalid[0]["rows"]["trial"]["runs"][0][field] = [] if field == "phases" else "0" * 64
+        with pytest.raises(ValueError, match="incomplete deferred worker"):
+            routes.trials.evaluate(report["plan"], invalid)
+    compilers["control"].write_text("changed")
+    with pytest.raises(ValueError, match="matching control"):
+        routes.compare_compilers(compilers, receipt, [manifest], tmp_path / "other", factor="read")

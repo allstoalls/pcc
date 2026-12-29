@@ -32,10 +32,11 @@ SCHEMA = "pcc.optimization_trials.v1"
 ARMS = ("base", "trial", "control")
 # Primary metric first. Secondary metrics can veto a choice. Only QPS
 # increases are favourable. A reference never replaces the duplicate base.
-COMPILATIONS = ("emit", "application", "frontend")
+COMPILATIONS = ("emit", "application", "frontend", "codegen")
 COMPILE_METRICS = ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes")
 METRICS = {
     "emit": COMPILE_METRICS,
+    "codegen": COMPILE_METRICS,
     "application": (*COMPILE_METRICS, "tree_rss_bytes"),
     "frontend": (*COMPILE_METRICS, "tree_rss_bytes"),
     "handler": ("qps", "cpu_us", "peak_rss_bytes", "latency_p99_ms"),
@@ -101,6 +102,19 @@ def _check_work(plan, arm, row):
                 and all(isinstance(work.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", work[k])
                         for k in ("ast", "exports", "jobs", "replacements")),
                 "incomplete frontend handoff")
+    if case == "codegen":
+        runs = row["runs"]
+        require(runs and all(item["direct"] is False and len(item["phases"]) == 2 for item in runs)
+                and [[r["module"], r["pidx"], r["pco"]] for r in runs] == row["objects"],
+                "incomplete deferred worker comparison")
+        for key in COMPILE_METRICS:
+            aggregate = max if key == "max_rss_bytes" else sum
+            values = [phase[key] for run in runs for phase in run["phases"]]
+            # Darwin time can round one short phase down to 0.00 CPU seconds.
+            require(all(type(v) in (int, float) and math.isfinite(v)
+                        and (v >= 0 if key == "cpu_s" else v > 0) for v in values)
+                    and row[key] == aggregate(values),
+                    "worker totals differ")
     if case == "application":
         answer = row.get("answer")
         require(isinstance(answer, str) and re.fullmatch(r"[0-9a-f]{64}", answer),
