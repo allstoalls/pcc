@@ -20,7 +20,7 @@ def host(monkeypatch, tmp_path):
             state["archives"].append(ARCHIVE)
         return state["exit"]
 
-    monkeypatch.setattr(tool, "current_archive", lambda: state["archives"][-1])
+    monkeypatch.setattr(tool, "current_archive", lambda target: state["archives"][-1])
     monkeypatch.setattr(tool, "host_shortage", lambda: "")
     monkeypatch.setattr(tool, "performance_lock_path", lambda _root: tmp_path / "lock")
     monkeypatch.setattr(tool.subprocess, "call", call)
@@ -47,6 +47,13 @@ def test_build_is_guarded_and_replaces_its_old_logs(host, tmp_path, capsys, monk
     assert "PCC_TEST_NO_NATIVE_PROVISIONING" not in options["env"]
     assert list(logs.iterdir()) == []
     assert capsys.readouterr().out.splitlines()[-1] == ARCHIVE
+
+
+@pytest.mark.parametrize("arguments, wanted", [([], ""), (["--target", "wasm64-unknown-unknown"], "wasm64-unknown-unknown")])
+def test_target_reaches_the_build(host, tmp_path, arguments, wanted):
+    assert tool.main(["--out", str(tmp_path / "logs"), *arguments]) == 0
+    [(command, _options)] = host["commands"]
+    assert command[-1] == wanted and "sys.argv[2] or host_target_triple()" in command[-3]
 
 
 def test_failed_build_returns_its_status(host, tmp_path, capsys):

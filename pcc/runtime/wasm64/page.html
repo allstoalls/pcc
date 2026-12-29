@@ -23,9 +23,7 @@ __PCC_HOST__
   const source = document.getElementById('host').textContent + `
 self.onmessage = async ({ data }) => {
   try {
-    const status = await run(Uint8Array.fromBase64
-      ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0)),
-      { write: (stream, bytes) => self.postMessage({ stream, bytes }) });
+    const status = await run(await unpack(data), { write: (stream, bytes) => self.postMessage({ stream, bytes }) });
     self.postMessage({ status });
   } catch (error) {
     self.postMessage({ failure: String(error && error.stack || error) });

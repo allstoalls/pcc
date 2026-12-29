@@ -1,6 +1,6 @@
 """Build this checkout's runtime archive once, guarded, under the shared performance lock.
 
-    uv run python scripts/build_runtime_archive.py --out DIR
+    uv run python scripts/build_runtime_archive.py --out DIR [--target TRIPLE]
 
 Native test and probe runs need an archive that matches the compiler and runtime
 sources of their checkout. This does nothing when the archive is current. Otherwise it
@@ -34,7 +34,7 @@ BUILD = """
 import sys
 from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
 from pcc.frontends.python.pipeline_targets import host_target_triple
-print(ensure_target_runtime(sys.argv[1], host_target_triple()))
+print(ensure_target_runtime(sys.argv[1], sys.argv[2] or host_target_triple()))
 """
 
 
@@ -49,13 +49,14 @@ def build_environment(environ=None, *, allow_build: bool) -> dict[str, str]:
     return env
 
 
-def build_command() -> list[str]:
-    return [sys.executable, "-c", BUILD, str(ROOT / "pcc" / "runtime")]
+def build_command(target: str = "") -> list[str]:
+    """Build for ``target``, or for this host when it is empty."""
+    return [sys.executable, "-c", BUILD, str(ROOT / "pcc" / "runtime"), target]
 
 
-def current_archive() -> str:
+def current_archive(target: str = "") -> str:
     """The archive that matches this checkout, or an empty string."""
-    found = subprocess.run(build_command(), cwd=ROOT, env=build_environment(allow_build=False),
+    found = subprocess.run(build_command(target), cwd=ROOT, env=build_environment(allow_build=False),
                            capture_output=True, text=True, timeout=300)
     return found.stdout.strip() if found.returncode == 0 else ""
 
@@ -78,27 +79,28 @@ def host_shortage() -> str:
     return vnode_shortage(values.stdout)
 
 
-def guarded_command(out: Path, timeout: float, max_rss_gib: float) -> list[str]:
+def guarded_command(out: Path, timeout: float, max_rss_gib: float, target: str = "") -> list[str]:
     return [
         sys.executable, str(ROOT / "scripts" / "run_process_tree_sample.py"),
         "--no-performance-lock", "--cwd", str(ROOT), "--timeout", str(timeout),
         "--max-tree-rss-bytes", str(int(max_rss_gib * 1024**3)),
         "--result", str(out / LOGS[0]), "--samples", str(out / LOGS[1]),
         "--stdout", str(out / LOGS[2]), "--stderr", str(out / LOGS[3]),
-        "--", *build_command(),
+        "--", *build_command(target),
     ]
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--out", type=Path, required=True, help="directory for the logs, outside the repository")
+    parser.add_argument("--target", default="", help="target triple of the archive; this host's by default")
     parser.add_argument("--timeout", type=float, default=5400.0, help="seconds for the build itself")
     parser.add_argument("--max-rss-gib", type=float, default=12.0, help="memory cap of the build's process tree")
     args = parser.parse_args(argv)
     out = args.out.resolve()
     if out.is_relative_to(ROOT):
         parser.error("--out must be outside the repository")
-    archive = current_archive()
+    archive = current_archive(args.target)
     if archive:
         print(f"already current\n{archive}")
         return 0
@@ -115,10 +117,10 @@ def main(argv=None) -> int:
         print(f"lock acquired after {started - asked:.0f} s", flush=True)
         for name in LOGS:
             (out / name).unlink(missing_ok=True)
-        code = subprocess.call(guarded_command(out, args.timeout, args.max_rss_gib), cwd=ROOT,
+        code = subprocess.call(guarded_command(out, args.timeout, args.max_rss_gib, args.target), cwd=ROOT,
                                env=build_environment(allow_build=True))
     print(f"build exit {code} after {time.monotonic() - started:.0f} s", flush=True)
-    archive = current_archive() if code == 0 else ""
+    archive = current_archive(args.target) if code == 0 else ""
     if not archive:
         print(f"no current archive; read {out / LOGS[3]}", file=sys.stderr)
         return code or 1

@@ -3,9 +3,10 @@
 The suffix of the output chooses its form: ``.html`` is a page that runs the
 program when a browser opens it, ``.mjs`` and ``.js`` run under Node or Deno,
 and any other name receives the WebAssembly module, for a page that loads it
-with ``pcc/runtime/wasm64/host.mjs``.
+with ``pcc/runtime/wasm64/host.mjs``. The first two carry the module gzipped.
 """
 import base64
+import gzip
 import os
 
 from .wasm64_link import archive_definitions, link_wasm64
@@ -16,8 +17,7 @@ HOST_FUNCTIONS = frozenset(("pcc_host_syscall",))
 _SCRIPT_END = """
 const words = globalThis.process ? globalThis.process.argv.slice(1) : ['program'];
 const environment = globalThis.process ? globalThis.process.env : {};
-const status = await run(Uint8Array.from(atob('__PCC_MODULE__'), (letter) => letter.charCodeAt(0)),
-  { args: words, env: environment });
+const status = await run(await unpack('__PCC_MODULE__'), { args: words, env: environment });
 if (globalThis.process) globalThis.process.exitCode = status;
 """
 
@@ -39,7 +39,7 @@ def package_wasm64_program(module: bytes, output: str) -> bytes:
     directory = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime", "wasm64")
     with open(os.path.join(directory, "host.mjs"), encoding="utf-8") as stream:
         host = stream.read()
-    encoded = base64.b64encode(module).decode("ascii")
+    encoded = base64.b64encode(gzip.compress(module, mtime=0)).decode("ascii")
     if suffix == ".html":
         with open(os.path.join(directory, "page.html"), encoding="utf-8") as stream:
             page = stream.read()

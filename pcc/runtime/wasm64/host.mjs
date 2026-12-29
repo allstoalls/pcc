@@ -485,6 +485,13 @@ export async function instantiate(source, options = {}) {
   return { instance, exports: instance.exports, host, files: host.files };
 }
 
+/** The bytes of a module that is written as text: gzip data in base64. */
+export async function unpack(text) {
+  const bytes = Uint8Array.fromBase64
+    ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
 /** Run a program to its end and return its exit status. */
 export async function run(source, options = {}) {
   const program = await instantiate(source, options);
