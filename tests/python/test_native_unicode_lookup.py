@@ -82,6 +82,10 @@ def repeated_lookup():
 repeated_lookup()
 for key in ("LATIN SMALL LETTER A", "hangul syllable ga", "CJK UNIFIED IDEOGRAPH-4e00",
             "CJK UNIFIED IDEOGRAPH-33479", b"EURO SIGN", "SHAKING FACE",
+            b"cjk compatibility ideograph-fa70", "CJK COMPATIBILITY IDEOGRAPH-FA6E",
+            "CJK UNIFIED IDEOGRAPH-04e00", "CJK UNIFIED IDEOGRAPH-4e_00",
+            "tangut ideograph-17000", "KHITAN SMALL SCRIPT CHARACTER-18CFF",
+            "EGYPTIAN HIEROGLYPH-143FA", "NUSHU CHARACTER-1B2FB",
             "LINE FEED", "KEYCAP DIGIT ONE", "LATIN CAPITAL LETTER A WITH MACRON AND GRAVE",
             "CJK UNIFIED IDEOGRAPH-2A6E0", "not a name", "a" * 257, 1):
     try:

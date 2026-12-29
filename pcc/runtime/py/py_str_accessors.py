@@ -786,6 +786,69 @@ def _name_block_search(key, length: int, offsets, blocks: int, data, size: int) 
     return -1
 
 
+@c_abi_export("pcc_unicode_range_code")
+def pcc_unicode_range_code(key, ranges) -> int:
+    """Read an algorithmic Unicode name directly from exact str or bytes.
+
+    The generated (prefix, first, last) tuples are sorted by code point.
+    Parse the suffix first, then compare only the matching range's prefix.
+    Return -1 for the ordinary decoder, including subclasses and aliases.
+    """
+    if ptr_is_null(key) or ptr_is_null(ranges) or _type_of(ranges) != PY_TYPE_TUPLE:
+        return -1
+    tag: int = _type_of(key)
+    if tag != PY_TYPE_STR and tag != PY_TYPE_BYTES:
+        return -1
+    length: int = _stringlike_len(key)
+    if length < 6 or length > 256:
+        return -1
+    data = _stringlike_data(key)
+    start: int = length - 4
+    while start >= length - 6 and start > 1 and load_i8(data, start - 1) != 45:
+        start = start - 1
+    if start <= 1 or start < length - 6 or load_i8(data, start) == 48:
+        return -1
+    point: int = 0
+    i: int = start
+    while i < length:
+        digit: int = load_i8(data, i) & 255
+        if 48 <= digit <= 57:
+            point = point * 16 + digit - 48
+        elif 65 <= digit <= 70:
+            point = point * 16 + digit - 55
+        elif 97 <= digit <= 102:
+            point = point * 16 + digit - 87
+        else:
+            return -1
+        i = i + 1
+    count: int = load_i64(ranges, PYTUPLEOBJECT_LEN_OFFSET)
+    index: int = 0
+    while index < count:
+        row = load_ptr(ranges, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+        if ptr_is_null(row) or _type_of(row) != PY_TYPE_TUPLE or load_i64(row, PYTUPLEOBJECT_LEN_OFFSET) != 3:
+            return -1
+        first = load_ptr(row, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE)
+        last = load_ptr(row, PYTUPLEOBJECT_ITEMS_OFFSET + 2 * C_POINTER_SIZE)
+        if not is_tagged_int(first) or not is_tagged_int(last) or point < untag_int(first):
+            return -1
+        if point <= untag_int(last):
+            prefix = load_ptr(row, PYTUPLEOBJECT_ITEMS_OFFSET)
+            if ptr_is_null(prefix) or _type_of(prefix) != PY_TYPE_STR or _stringlike_len(prefix) != start:
+                return -1
+            expected = _stringlike_data(prefix)
+            i = 0
+            while i < start:
+                letter: int = load_i8(data, i) & 255
+                if 97 <= letter <= 122:
+                    letter = letter - 32
+                if letter != load_i8(expected, i):
+                    return -1
+                i = i + 1
+            return point
+        index = index + 1
+    return -1
+
+
 @c_abi_export("pcc_unicode_name_code")
 def pcc_unicode_name_code(key, offsets, data) -> int:
     """Exact bytes only. -1 means absent, -2 asks for the general decoder."""

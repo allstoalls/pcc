@@ -9,6 +9,42 @@ from tests.python.runtime_body_model import load_functions
 from tests.python.test_native_unicode_lookup import port
 
 
+def test_algorithmic_names_check_the_range_and_its_prefix():
+    def byte(data, i):
+        assert 0 <= i < len(data)
+        return data[i]
+
+    env = dict(PY_TYPE_TUPLE=tuple, PY_TYPE_STR=str, PY_TYPE_BYTES=bytes,
+               PYTUPLEOBJECT_ITEMS_OFFSET=24, PYTUPLEOBJECT_LEN_OFFSET=16, C_POINTER_SIZE=8,
+               ptr_is_null=lambda obj: obj is None, _type_of=type,
+               _stringlike_data=lambda s: s.encode() if type(s) is str else s,
+               _stringlike_len=len, load_i8=byte, load_i64=lambda obj, offset: len(obj),
+               load_ptr=lambda obj, offset: obj[(offset - 24) // 8],
+               is_tagged_int=lambda value: type(value) is int, untag_int=int)
+    path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_str_accessors.py"
+    load_functions(path, {"pcc_unicode_range_code"}, env, local_helpers=False)
+    lookup = env["pcc_unicode_range_code"]
+    ranges = port._NAME_RANGES
+    previous = 0
+    for prefix, first, last in ranges:
+        assert previous < first <= last
+        previous = last
+        for point in (first, (first + last) // 2, last):
+            name = unicodedata.name(chr(point))
+            assert lookup(name, ranges) == lookup(name.lower().encode(), ranges) == point
+            assert lookup("X" + name[1:], ranges) == -1
+        for point in (first - 1, last + 1):
+            key = prefix + "%04X" % point
+            if unicodedata.name(chr(point), None) != key:
+                assert lookup(key, ranges) == -1
+    for key in (None, 7, b"", b"A-4000", b"CJK UNIFIED IDEOGRAPH-04E00",
+                "CJK UNIFIED IDEOGRAPH-+4E00", "CJK UNIFIED IDEOGRAPH-4E_00",
+                "CJK UNIFIED IDEOGRAPH-4E00\0", "CJK UNIFIED IDEOGRAPH-004E00"):
+        assert lookup(key, ranges) == -1
+    for table in (None, (), (None,), ((1,),), ((1, 1, 0x5000),)):
+        assert lookup("CJK UNIFIED IDEOGRAPH-4E00", table) == -1
+
+
 @pytest.fixture(scope="module")
 def search():
     def add(p, offset):
