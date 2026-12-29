@@ -247,6 +247,16 @@ uv run python -m scripts.research.compare_bootstrap_workers \
     --modules "$COUNT"
 ```
 
+For singleton pools with the same known concurrency limit, add `--width 6`
+(or the recorded width). The ordinary pair driver supplies six. Each
+`worker_window.capacity` counts unused worker milliseconds before the first
+width launches, between that boundary and the last launch, and after the
+last launch. Cancellations occupy slots until they finish. Missing events
+leave the window absent. Dividing unused worker time by width estimates
+the gap to perfect occupancy at the same task durations. Memory limits,
+dependencies and process overhead can prevent filling those slots. This
+calculation cannot establish an elapsed time gain.
+
 Each stage directory contains `profile/stageN.result.json` and normally
 `profile/stageN.json`. Passing the profile directory itself also works.
 Keep the following optional files beside the profile directory.

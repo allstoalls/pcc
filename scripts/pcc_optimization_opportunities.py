@@ -273,9 +273,11 @@ _ADMISSION = re.compile(
 _GROUPS = {"codegen", "indexed-frontend", "indexed-backend", "unknown"}
 
 
-def worker_window(lines, profile_ms, deferred, expected):
+def worker_window(lines, profile_ms, deferred, expected, *, width=None):
     """Sweep concurrent intervals, retaining unlabelled time as unknown."""
+    require(width is None or type(width) is int and width > 0, "invalid worker width")
     starts = {}
+    launches = Counter()
     completed = []
     events = defaultdict(Counter)
     attempts = Counter()
@@ -297,6 +299,7 @@ def worker_window(lines, profile_ms, deferred, expected):
         if action in ("start", "calibrate"):
             require(key not in starts, "duplicate worker start")
             starts[key] = stamp
+            launches[stamp] += 1
         else:
             require(action in ("retire", "cancel") and key in starts, "unmatched worker end")
             start = starts.pop(key)
@@ -315,9 +318,25 @@ def worker_window(lines, profile_ms, deferred, expected):
     active = Counter()
     occupancy = Counter()
     alone = Counter()
+    launched = 0
+    idle = {"initial": 0.0, "interior": 0.0, "drain": 0.0}
+    count = sum(launches.values())
     for stamp in sorted(events):
         delta = stamp - previous
-        occupancy[sum(active.values())] += delta
+        live = sum(active.values())
+        occupancy[live] += delta
+        if width is not None:
+            require(live <= width, "admission concurrency exceeds supplied width")
+            # Count elapsed time once for each empty slot. Even when admission
+            # never fills the pool the first width starts delimit the ramp.
+            if launched == count:
+                period = "drain"
+            elif launched < width:
+                period = "initial"
+            else:
+                period = "interior"
+            idle[period] += (width - live) * delta
+        launched += launches[stamp]
         if len(active) == 1:
             alone[next(iter(active))] += delta
         active.update(events[stamp])
@@ -341,6 +360,12 @@ def worker_window(lines, profile_ms, deferred, expected):
         "worker_elapsed_sum_ms": round(sum(k * v for k, v in occupancy.items()) * 1000),
         "attempts": dict(attempts),
     }
+    if width is not None:
+        window["capacity"] = {
+            "width": width, "launches": count,
+            "unused_worker_ms": round(sum(idle.values()) * 1000),
+            "unused_worker_ms_by_period": {k: round(v * 1000) for k, v in idle.items()},
+        }
     if anchored:
         window["coordinator_pid"] = anchors[0][2]
         window["delay_before_first_worker_ms"] = round(first * 1000 - stop)

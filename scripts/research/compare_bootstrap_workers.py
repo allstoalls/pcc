@@ -6,24 +6,35 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from scripts.pcc_optimization_opportunities import module_metrics, require
+from scripts.pcc_optimization_opportunities import module_metrics, require, worker_window
 
 
-def read_workers(log, count):
+def read_workers(log, count, *, width=None):
     data = log.read_bytes()
     identity = {}
-    modules = module_metrics(data.decode().splitlines(), identity, count)
+    lines = data.decode().splitlines()
+    modules = module_metrics(lines, identity, count)
     require(modules and not any(m["route"] == "indexed-sidecar" and "backend_route" not in m
                                 for m in modules.values()), "missing indexed backend timings")
     routes = Counter(m.get("backend_route", m["route"]) for m in modules.values())
     require(len(routes) == 1, "mixed worker routes")
+    if width is not None:
+        # No coordinator clock here. Only use the span between admission events.
+        window, _ = worker_window(lines, None, False, None, width=width)
+        if window:
+            per_module = 2 if next(iter(routes)) in (
+                "indexed-deferred-sidecar", "indexed-sidecar-backend",
+            ) else 1
+            require(window["attempts"].get("retire") == count * per_module,
+                    "expected complete singleton admissions for the worker width")
+            identity["worker_window"] = window
     return dict(identity, log_sha256=sha256(data).hexdigest(), routes=dict(routes)), modules
 
 
-def compare(stage1, stage2, count):
+def compare(stage1, stage2, count, *, width=None):
     require(count > 0, "expected positive module count")
-    first, left = read_workers(stage1, count)
-    second, right = read_workers(stage2, count)
+    first, left = read_workers(stage1, count, width=width)
+    second, right = read_workers(stage2, count, width=width)
     require(first["target"] == second["target"], "stage targets differ")
     require(left.keys() == right.keys(), "stage module names differ")
     counters = ("instructions", "blocks", "fallback_records")
@@ -58,9 +69,10 @@ def main():
     parser.add_argument("stage1", type=Path)
     parser.add_argument("stage2", type=Path)
     parser.add_argument("--modules", type=int, required=True, help="multi_files from the paired profiles")
+    parser.add_argument("--width", type=int, help="shared concurrency limit for singleton worker pools")
     args = parser.parse_args()
     try:
-        print(json.dumps(compare(args.stage1, args.stage2, args.modules), indent=2))
+        print(json.dumps(compare(args.stage1, args.stage2, args.modules, width=args.width), indent=2))
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
 

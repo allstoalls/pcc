@@ -116,6 +116,43 @@ def event(action, pid, phase, stamp):
             f"indices=[] modules=[] mapping_offset=0 peak_bytes=0 monotonic_s={stamp} input_count=1\n")
 
 
+def test_unused_capacity_conserves_worker_time_including_retries():
+    log = [
+        event("start", 3, "codegen", 10), event("calibrate", 4, "unknown", 11),
+        event("cancel", 3, "codegen", 13), event("retire", 4, "unknown", 15),
+        event("start", 5, "codegen", 16), event("retire", 5, "codegen", 17),
+    ]
+    row, _ = tool.worker_window(log, None, False, None, width=2)
+    capacity = row["capacity"]
+    assert capacity["launches"] == 3
+    assert capacity["unused_worker_ms_by_period"] == dict(initial=1000, interior=4000, drain=1000)
+    assert capacity["unused_worker_ms"] == 6000 == 2 * row["span_ms"] - row["worker_elapsed_sum_ms"]
+    with pytest.raises(ValueError, match="exceeds supplied width"):
+        tool.worker_window(log, None, False, None, width=1)
+    with pytest.raises(ValueError, match="invalid worker width"):
+        tool.worker_window([], None, False, None, width=0)
+
+
+def test_capacity_uses_a_shared_timestamp_for_simultaneous_launches(tmp_path):
+    path = tmp_path / "log"
+    path.write_text("".join(records()))
+    assert "worker_window" not in workers.read_workers(path, 1, width=6)[0]
+    log = [event("start", 3, "codegen", 2), event("retire", 3, "codegen", 4)]
+    with path.open("a") as stream:
+        stream.writelines(log)
+    report = workers.compare(path, path, 1, width=6)
+    assert report["stage1"]["worker_window"]["capacity"]["unused_worker_ms_by_period"] == dict(
+        initial=0, interior=0, drain=10000,
+    )
+    log.extend([event("start", 4, "codegen", 2), event("retire", 4, "codegen", 4)])
+    row, _ = tool.worker_window(log, None, False, None, width=2)
+    assert row["capacity"]["unused_worker_ms"] == 0
+    with path.open("a") as stream:
+        stream.writelines(log[2:])
+    with pytest.raises(ValueError, match="complete singleton admissions"):
+        workers.read_workers(path, 1, width=6)
+
+
 def deferred(folder):
     path = folder / "profile/stage2.json"
     change(path, total_ms=2000, phase_totals_ms={tool.EXPORT: 1200},

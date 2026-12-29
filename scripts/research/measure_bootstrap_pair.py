@@ -155,7 +155,7 @@ def summarize(run):
     require(first["image_sha256"] == second["image_sha256"], "compiler images differ")
     require(first["modules"] == second["modules"] > 0, "module inventories differ")
     workers = compare(*(run / "images" / f"stage{n}.compile-process" / "target.stderr"
-                        for n in (1, 2)), first["modules"])
+                        for n in (1, 2)), first["modules"], width=6)
     require(workers["matching_ir_counts"] == first["modules"]
             and workers["counters"]["fallback_records"]["stage1"] == 0, "worker counter drift or fallback")
     return dict(schema="pcc.self_compile_pair.v1", scope="single observation including execution checks",
