@@ -151,8 +151,6 @@ def _failure(state, result, action):
 
 
 def _new_state():
-    if not _library:
-        raise error("the zlib library is not available")
     return _State(_Z_STREAM_SIZE)
 
 
