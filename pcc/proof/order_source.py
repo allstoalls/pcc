@@ -13,6 +13,7 @@ def takes() -> List[Order]:
     """Where a lock is taken."""
     return (
         Cons(Acquire(),  # freestanding_allocator.py: pcc_allocator_lock_acquire
+        Cons(AcqRel(),  # freestanding_gc_backend0_incremental.py: _join_barred_worker
         Cons(AcqRel(),  # freestanding_gc_backend0_incremental.py: _worker_start
         Cons(AcqRel(),  # freestanding_gc_backend0_incremental.py: pcc_gc_backend0_worker_shutdown
         Cons(AcqRel(),  # freestanding_gc_pressure.py: pcc_gc_pressure_poll
@@ -40,6 +41,7 @@ def takes() -> List[Order]:
         Cons(Acquire(),  # freestanding_windows_process.py: lock
         Cons(AcqRel(),  # freestanding_windows_signal.py: ensure_handler
         Cons(AcqRel(),  # freestanding_windows_socket.py: ensure
+        Cons(AcqRel(),  # freestanding_windows_threads.py: pthread_once
         Cons(Acquire(),  # py_capi_thread_runtime.py: PyThread_acquire_lock
         Cons(Acquire(),  # py_capi_thread_runtime.py: PyThread_acquire_lock_timed
         Cons(Acquire(),  # py_capi_type_runtime.py: PyMutex_Lock
@@ -56,7 +58,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _start_fresh_on_carrier
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_cancel
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_carrier_pool_stop
-        Nil()))))))))))))))))))))))))))))))))))))))))))))
+        Nil()))))))))))))))))))))))))))))))))))))))))))))))
     )
 
 

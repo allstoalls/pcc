@@ -22,7 +22,9 @@ FILES = {
         "pcc_gc_backend0_clear_slot": "9530080943640aead7be7f1ab1d5e372fa9bd17294c509d441c1e9abebbe73bf",
     },
     "py_capi_cext_runtime.py": {
-        "pcc_capi_dealloc_cext_object": "409f3c21da51cf76cfa736e628c9803ec20b64126330bff8458d0e11fd972d81",
+        # A deallocator may keep the body or queue the object. A queued object
+        # leaves the watch at 0, so its hold is not counted as completed here.
+        "pcc_capi_dealloc_cext_object": "c0e70d55b9a92bd8cb5313555462a4af2a2a1e95928239f14e402d46f7426c0f",
         "pcc_capi_cext_release_hold": "bb7ceb952d7eb7b77aaafcee829e19cee2effa6d66ea69073083d058bc8e9802",
         "_cext_terminal_result": "76abe758e67d4c83d35293a2ed355bc9b9de7a152784d9117307c943509556ae",
     },

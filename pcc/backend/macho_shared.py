@@ -140,6 +140,8 @@ def _check_exports(merged, export_symbols):
 
 def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=False,
                    accelerate_symbols=()):
+    from .darwin_platform_abi import DARWIN_SYSTEM_ABI
+
     # Share the executable linker's native loader intrinsic and host oracle.
     # Do not turn an unsupported import into a different execution owner.
     boundaries = set()
@@ -151,11 +153,12 @@ def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=
             raise BackendUnavailable("owned shared libraries do not support weak-definition coalescing")
         if symbol.section_index and symbol.name in host_import_symbols:
             raise BackendUnavailable("owned shared library defines a host-provider symbol: " + symbol.name)
-        if symbol.section_index or symbol.weak_reference:
+        if symbol.section_index:
             continue
         if symbol.name in boundaries or symbol.name in host_import_symbols or symbol.name in accelerate_symbols:
             continue
-        if not _libsystem_exports_symbol(symbol.name):
+        if symbol.name not in DARWIN_SYSTEM_ABI or (
+                not symbol.weak_reference and not _libsystem_exports_symbol(symbol.name)):
             raise BackendUnavailable("owned shared library has an unsupported libSystem import: " + symbol.name)
 
 
@@ -199,6 +202,9 @@ def link_shared_library(objects, *, target, identity, link_args=(), host_import_
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
     merged = prepare_executable_object(objects, _relinked=True)
     _check_exports(merged, export_symbols)
+    if any(name.startswith("_PyInit_") for name in export_symbols):
+        from .darwin_c_library import extension_imports
+        host_import_symbols = extension_imports(merged.symbols, host_import_symbols)
     definitions = [symbol for symbol in merged.symbols if symbol.section_index]
     if not definitions:
         raise BackendUnavailable("owned shared library requires at least one concrete definition")

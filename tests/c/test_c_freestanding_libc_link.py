@@ -233,6 +233,8 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
     runtime_py = Path(__file__).resolve().parents[2] / "pcc" / "runtime" / "py"
     assert FREESTANDING_C_LIBC_PY_MODULES == (
         "freestanding_mem_str",
+        "freestanding_sort",
+        "freestanding_libc_portable",
         "freestanding_strtoint",
         "freestanding_libc_numeric",
         "freestanding_allocator",
@@ -248,6 +250,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_linux_libc",
         "freestanding_linux_files",
         "freestanding_linux_names",
+        "freestanding_posix_fnmatch",
         "freestanding_linux_time",
         "freestanding_time_calendar",
         "freestanding_time_format",
@@ -304,7 +307,8 @@ def test_linux_freestanding_c_archive_closes_explicit_symbol_dependencies():
     for symbol in ("sscanf", "vsscanf"):
         assert exports[symbol] == "freestanding_scan"
     assert exports["pcc_numeric_scan_double"] == "freestanding_libc_numeric"
-    for symbol in ("trunc", "copysign"):
+    assert exports["bsearch"] == exports["qsort"] == "freestanding_sort"
+    for symbol in ("trunc", "copysign", "strtof"):
         assert exports[symbol] == "freestanding_libc_numeric"
     assert exports["pcc_process_call_main"] == exports["pcc_process_main_boundary"] == "freestanding_process_main"
     assert exports.keys().isdisjoint(globals_)

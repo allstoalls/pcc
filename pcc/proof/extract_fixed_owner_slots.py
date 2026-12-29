@@ -302,7 +302,8 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'runtime/py/py_obj_dealloc.py:py_dealloc_file': 'bb32af2b816172defdc45b13fde535369861c43d0e44f6838757e2ea7e4c2aa0',
  'runtime/py/py_obj_ops_dispatch.py:_func_attribute_dict': 'ada6f677b59db56eceb9f44b382c4a31b220fe226652ccf7e6ba1262f1369f57',
  'runtime/py/py_obj_ops_dispatch.py:_func_member_dict': '2eaa557589142b43f25be3d6aa99f2d169febfa22a6940c0b3f1d6edf790feb6',
- 'slots declarations': '425c05a4b6d77d49d7493e49b9cef603bdde573d588988d0d113588ef4dcc5f1',
+ # With the extern of the read-only edge walk, which goes through the same slice.
+ 'slots declarations': '25f269a175d292667a3ec8166f5f4cda168abd763373e240981f20f17cd5b582',
  'tag table': '3a008a1b2e7ef313f5189ed947b4606b6bfeeccb8fc5493b1d328e942a99589d'}
 
 

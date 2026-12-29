@@ -26,6 +26,8 @@ OWNER = "freestanding_process_threads.py"
 #: Where 1 is written for a program on macOS.
 ALONE = ("freestanding_runtime_debug.py", "pcc_process_alone")
 ENTRY = ("freestanding_c_linux_start.py", "pcc_c_linux_start")
+#: The start of a program for a WebAssembly engine.
+ENGINE = ("freestanding_wasm64_start.py", "pcc_wasm64_start")
 START = ("freestanding_linux_threads.py", "pthread_create")
 LOADER = "freestanding_linux_static_loader.py"
 SPAWN = "pcc_linux_thread_spawn"
@@ -132,14 +134,18 @@ def translate(root=RUNTIME, published=PUBLISHED):
     # alone, and here the word is never 0.
     entered = f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    publish_counts_alone()"
     owner = [plain(item) for item in without_text(trees[OWNER].body)] if OWNER in trees else []
+    # A wasm64 program has one thread by design, and its start says so before
+    # anything else runs.
+    engine = [plain(item) for item in body(ENGINE)] if ENGINE[0] in trees else [says(1)]
     required = {
         ENTRY[0]: [says(1)],
         START[0]: [says(-1)],
         OWNER: [f"define_global_i32('{WORD}', 0)", says(-1)],
         ALONE[0]: [READS, READS, says(1)],
+        ENGINE[0]: [says(1)],
     }
     others = (
-        uses == 1 and required.keys() <= trees.keys() and [plain(item) for item in body(ALONE)] == [entered]
+        uses == 1 and engine[:1] == [says(1)] and required.keys() <= trees.keys() and [plain(item) for item in body(ALONE)] == [entered]
         and owner.count(f"define_global_i32('{WORD}', 0)") == 1
     )
     for name, tree in trees.items():

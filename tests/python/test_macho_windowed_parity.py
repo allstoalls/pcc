@@ -116,7 +116,7 @@ def test_archive_backreferences_unused_members_and_weak_refs_match_eager(
 ):
     # Reuse the established archive-state fixture constructors. The earlier
     # member becomes needed only after a later member has been selected.
-    inputs = [_unit("_main", ("_late", "_optional"), weak=("_optional",)),
+    inputs = [_unit("_main", ("_late", "_open"), weak=("_open",)),
               _unit("_explicit", ("_main",))]
     if reverse_explicit:
         inputs.reverse()
@@ -124,7 +124,7 @@ def test_archive_backreferences_unused_members_and_weak_refs_match_eager(
         ("early.o", _unit("_early", ("_main",)).to_macho()),
         ("late.o", _unit("_late", ("_early", "_next")).to_macho()),
         ("duplicate.o", _unit("_main").to_macho()),
-        ("optional.o", _unit("_optional", ("_unprovided",)).to_macho()),
+        ("optional.o", _unit("_open", ("_unprovided",)).to_macho()),
         ("unused.o", _unit("_unused").to_macho()),
     ]), write_archive([
         ("duplicate-early.o", _unit("_early").to_macho()),
@@ -136,8 +136,8 @@ def test_archive_backreferences_unused_members_and_weak_refs_match_eager(
     symbols = {row["name"]: row for row in state[1]}
     assert {"_early", "_late", "_next"}.issubset(symbols)
     assert not {"_unprovided", "_unused"}.intersection(symbols)
-    assert symbols["_optional"]["n_type"] & spec.N_TYPE == spec.N_UNDF
-    assert symbols["_optional"]["n_desc"] & spec.N_WEAK_REF
+    assert symbols["_open"]["n_type"] & spec.N_TYPE == spec.N_UNDF
+    assert symbols["_open"]["n_desc"] & spec.N_WEAK_REF
 
 
 def test_extension_export_roots_pull_only_required_members(tmp_path):

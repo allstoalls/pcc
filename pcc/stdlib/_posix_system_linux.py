@@ -518,6 +518,120 @@ def eventfd_write(fd, value):
     _k.check(_k.system_call(1, _k.int_argument(fd), _k.bytes_address(word), 8))
 
 
+def timerfd_create(clockid, /, *, flags=0):
+    """Create and return a timer file descriptor.
+
+  clockid
+    A valid clock ID constant as timer file descriptor.
+
+    time.CLOCK_REALTIME
+    time.CLOCK_MONOTONIC
+    time.CLOCK_BOOTTIME
+  flags
+    0 or a bit mask of os.TFD_NONBLOCK or os.TFD_CLOEXEC.
+
+    os.TFD_NONBLOCK
+        If *TFD_NONBLOCK* is set as a flag, read doesn't blocks.
+        If *TFD_NONBLOCK* is not set as a flag, read block until the timer fires.
+
+    os.TFD_CLOEXEC
+        If *TFD_CLOEXEC* is set as a flag, enable the close-on-exec flag"""
+    return _k.check(_k.call(283, _k.int_argument(clockid), _k.index(flags) & 0xFFFFFFFF, 0, 0, 0, 0))
+
+
+def _timer_seconds(value):
+    """Nanoseconds of a time in seconds, rounded down as CPython does here."""
+    if type(value) is not float:
+        kind = type(value)
+        if not hasattr(kind, "__float__") and not hasattr(kind, "__index__"):
+            raise TypeError("must be real number, not " + _k.type_name(value))
+        value = float(value)
+    scaled = value * 1000000000
+    if not -9223372036854775808 <= scaled < 9223372036854775808:
+        raise OverflowError("timestamp out of range for C PyTime_t")
+    result = int(scaled)
+    return result - 1 if result > scaled else result
+
+
+def _timer_nanoseconds(value):
+    number = _k.index(value)
+    if not -9223372036854775808 <= number <= 9223372036854775807:
+        raise OverflowError("int too big to convert")
+    return number
+
+
+def _timer_pair(words, seconds):
+    """The next expiration and the interval of a kernel's itimerspec."""
+    interval = (load_i64(words, 0), load_i64(words, 8))
+    following = (load_i64(words, 16), load_i64(words, 24))
+    if seconds:
+        return (following[0] + following[1] * 1e-9, interval[0] + interval[1] * 1e-9)
+    return (following[0] * 1000000000 + following[1], interval[0] * 1000000000 + interval[1])
+
+
+def _set_timer(fd, flags, initial, interval, seconds):
+    words = stack_alloc(32)
+    store_i64(words, 0, interval // 1000000000)
+    store_i64(words, 8, interval % 1000000000)
+    store_i64(words, 16, initial // 1000000000)
+    store_i64(words, 24, initial % 1000000000)
+    before = stack_alloc(32)
+    _k.check(_k.system_call(286, fd, flags, words, before))
+    return _timer_pair(before, seconds)
+
+
+def _get_timer(fd, seconds):
+    words = stack_alloc(32)
+    _k.check(_k.system_call(287, _k.fileno(fd), words))
+    return _timer_pair(words, seconds)
+
+
+def timerfd_settime(fd, /, *, flags=0, initial=0.0, interval=0.0):
+    """Alter a timer file descriptor's internal timer in seconds.
+
+  fd
+    A timer file descriptor.
+  flags
+    0 or a bit mask of TFD_TIMER_ABSTIME or TFD_TIMER_CANCEL_ON_SET.
+  initial
+    The initial expiration time, in seconds.
+  interval
+    The timer's interval, in seconds."""
+    number = _k.fileno(fd)
+    return _set_timer(number, _k.int_argument(flags), _timer_seconds(initial), _timer_seconds(interval), True)
+
+
+def timerfd_settime_ns(fd, /, *, flags=0, initial=0, interval=0):
+    """Alter a timer file descriptor's internal timer in nanoseconds.
+
+  fd
+    A timer file descriptor.
+  flags
+    0 or a bit mask of TFD_TIMER_ABSTIME or TFD_TIMER_CANCEL_ON_SET.
+  initial
+    initial expiration timing in nanoseconds.
+  interval
+    interval for the timer in nanoseconds."""
+    number = _k.fileno(fd)
+    return _set_timer(number, _k.int_argument(flags), _timer_nanoseconds(initial), _timer_nanoseconds(interval), False)
+
+
+def timerfd_gettime(fd, /):
+    """Return a tuple of a timer file descriptor's (next expiration, interval) in float seconds.
+
+  fd
+    A timer file descriptor."""
+    return _get_timer(fd, True)
+
+
+def timerfd_gettime_ns(fd, /):
+    """Return a tuple of a timer file descriptor's (next expiration, interval) in nanoseconds.
+
+  fd
+    A timer file descriptor."""
+    return _get_timer(fd, False)
+
+
 def pidfd_open(pid, flags=0):
     """Return a file descriptor referring to the process *pid*."""
     return _k.check(_k.call(434, _k.int_argument(pid), _k.int_argument(flags), 0, 0, 0, 0))

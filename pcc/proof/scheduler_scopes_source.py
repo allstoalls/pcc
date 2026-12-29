@@ -68,7 +68,7 @@ from pcc.proof.runtime import Nat, Bool
 # py_virtual_thread_runtime.py:py_virtual_thread_carrier_queue_depth: balanced, 2 paths, d4246b08b96ed3fc7cff0226520349ac35d5dca48e9326b857a3a85bdbdd3028
 # py_virtual_thread_runtime.py:py_virtual_thread_run_carrier_pool: balanced, 3 paths, 9c39ed3ee4b3425c698684bf060df1df1f973a56fa234cf431bc70cd5459d267
 # py_virtual_thread_runtime.py:_persistent_carrier_worker: balanced, 2 paths, a78b666724bfc17382303752b0b35d5dd0fc0021e710372715e7920a5b22c3b2
-# py_virtual_thread_runtime.py:_carrier_pool_open: balanced, 4 paths, ef410a2e6936d871a15946b6d0b92cb3978fe6525d03b7f7d74e24941b31acbb
+# py_virtual_thread_runtime.py:_carrier_pool_open: balanced, 4 paths, 7ada41e081836c604f68754e303a0a658e9ff109d4244f3d5ec5326dc50d8380
 # py_virtual_thread_runtime.py:py_virtual_thread_carrier_pool_stop: balanced, 3 paths, 32675a035ab3a3e9027380c520fc0092e7a02970036377337ae6bababa8fbbfb
 # py_virtual_thread_runtime.py:_cancel_deliver: balanced, 2 paths, c1ac575a1a16851308b271f34083ef1ac153b3c60b8cc68b9f86131d57e419ec
 # py_virtual_thread_runtime.py:_cancel_requeue: balanced, 2 paths, 6c3b54641ea76106b7a21c8854c6661982d5f19c03e27d101a2961118ea93175

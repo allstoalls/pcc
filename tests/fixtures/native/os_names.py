@@ -2,7 +2,8 @@
 import os, posix, sys
 
 # The headers of the kernel and of glibc that CPython was built with decide these.
-BUILD = {"STATX_DIOALIGN", "STATX_DIO_READ_ALIGN", "STATX_MNT_ID_UNIQUE", "STATX_SUBVOL", "STATX_WRITE_ATOMIC"}
+BUILD = {"PIDFD_NONBLOCK", "POSIX_SPAWN_CLOSEFROM", "RWF_APPEND", "RWF_DSYNC", "RWF_HIPRI", "RWF_NOWAIT", "RWF_SYNC", "TFD_TIMER_CANCEL_ON_SET",
+         "STATX_DIOALIGN", "STATX_DIO_READ_ALIGN", "STATX_MNT_ID_UNIQUE", "STATX_SUBVOL", "STATX_WRITE_ATOMIC"}
 print(sorted(name for name in dir(os) if not name.startswith("_") and name not in BUILD | {"sys", "Mapping", "MutableMapping"}))
 print(sorted(name for name in dir(posix) if not name.startswith("_") and name not in BUILD | {"environ"}))
 print(sorted(set(os.__all__) - BUILD))

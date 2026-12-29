@@ -516,6 +516,9 @@ def _scheduler_steps(scheduler):
     if _k.DARWIN:
         raise NotImplementedError("The scheduler option is not supported in this system.")
     policy, parameters = scheduler
+    # Named, not imported: a program that spawns need not link _posix_system.
+    if type(parameters).__name__ != "sched_param" or type(parameters).__module__ != "posix":
+        raise TypeError("must have a sched_param object")
     priority = _k.int_argument(parameters.sched_priority).to_bytes(4, "little", signed=True)
     if policy is None:
         return [(142, 0, priority)]

@@ -1271,6 +1271,26 @@ The platform goals are intentionally different: the Linux
 static closure targets zero C/libc runtime dependencies, while Darwin may call
 an explicitly enumerated libSystem ABI and must not be described as zero-libc.
 
+The Darwin linker checks [the platform list](../pcc/backend/darwin_platform_abi.py)
+before asking dyld whether a symbol exists. It also checks weak references and
+cached executable imports. [The C library inventory](../pcc/backend/darwin_c_library.py)
+names the functions and stream variables a native Python program exports to
+its extensions. A standalone C program or shared library instead draws the
+members it needs from the verified runtime archive. The archive provides
+memory, string, allocator, numeric, stream, sorting, TZif and calendar code.
+Linux and Darwin share the timezone reader in `freestanding_linux_time.py`.
+
+For [the extension tests](../tests/test_pcc_extension_link.py), inspect the
+Mach-O export trie and dyld chained imports. The main executable has ordinal
+`-1` and libSystem has ordinal `1`. A list of load commands alone cannot show
+which definition of `malloc` or `strrchr` an extension will call.
+The [Darwin source check](../pcc/proof/extract_darwin_threads.py) also checks
+direct runtime lookups of libSystem symbols. The C API writes to PCC streams
+directly. Only an external stream can reach the foreign `fwrite` and `fflush`
+bridges. Error text comes from PCC's Darwin errno table. Explicit application
+FFI, optional standard-library providers and system frameworks have separate
+dependencies.
+
 ### GPU kernels (Metal, experimental)
 
 macOS on Apple silicon only. Xcode's offline Metal tools are not needed. A

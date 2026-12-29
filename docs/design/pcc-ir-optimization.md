@@ -141,6 +141,11 @@ uv run --frozen python -m pcc.proof.recheck "$CERT"
 The [native checker tests](../../tests/proof/test_native_checker.py) also
 compare the host and compiled checkers' certificates and execute the
 predicates on accepted and rejected inputs in a separate native program.
+The [executable regression](../../tests/python/test_eqsat_native.py) inspects
+the module captured during the same compilation that produced the tested
+binary. It checks scalar cancellation, a tagged mask and both a literal and
+an opaque keyword mapping with pcc0 and pcc1, then compares the program's
+output with CPython.
 
 The same bounded graph has two other Python consumers. Each has a separate
 checker and keeps the ordinary route on rejection.

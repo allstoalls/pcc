@@ -15,7 +15,7 @@ from pcc.extern import c_int64, c_obj, extern
 
 _NATIVE = _sys.implementation.name == "pcc"
 _name_code = extern("pcc_unicode_name_code", (c_obj, c_obj, c_obj), c_int64)
-_range_code = extern("pcc_unicode_range_code", (c_obj, c_obj), c_int64)
+_range_lookup = extern("pcc_unicode_range_lookup", (c_obj, c_obj), c_obj)
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
@@ -9794,9 +9794,9 @@ def lookup(name, /):
 If a character with the given name is found, return the
 corresponding character.  If not found, KeyError is raised."""
     if _NATIVE:
-        point = _range_code(name, _NAME_RANGES)
-        if point >= 0:
-            return chr(point)
+        value = _range_lookup(name, _NAME_RANGES)
+        if value is not None:
+            return value
     data = _name_bytes(name)
     value = _find_name(data)
     if value is None:

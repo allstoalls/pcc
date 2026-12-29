@@ -23,7 +23,10 @@ class _Pointer:
         self.data, self.base = data, base
 
 
-def _module(calls=()):
+PATTERN = SOURCE.with_name("freestanding_posix_fnmatch.py")
+
+
+def _module(calls=(), target=b"linux"):
     """The module's functions over byte arrays and a list of kernel results."""
     calls, errors, entry, globals_ = list(calls), [], _Pointer({}), {}
 
@@ -41,6 +44,7 @@ def _module(calls=()):
 
     names = {
         "i64": int, "c_ptr": object, "syscall6": syscall6, "pcc_errno_set": errors.append,
+        "target_sys_platform": lambda: _Pointer(target),
         "target_platform_machine": lambda: _Pointer(b"x86_64"), "null": lambda: None,
         "cstr": lambda text: _Pointer(text.encode() + b"\0"), "ptr_is_null": lambda value: value is None,
         "load_i8": lambda pointer, offset: (pointer.data[pointer.base + offset] ^ 128) - 128,
@@ -49,7 +53,7 @@ def _module(calls=()):
         "malloc": lambda size: _Pointer(bytearray(size)), "stack_alloc": lambda size: _Pointer(bytearray(size)),
         "global_addr": lambda name: entry, "global_load_ptr": globals_.get, "global_store_ptr": globals_.__setitem__,
     }
-    tree = ast.parse(SOURCE.read_text())
+    tree = ast.parse(SOURCE.read_text() + "\n" + PATTERN.read_text())
     tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
     for node in tree.body:
         node.decorator_list = []
@@ -58,6 +62,7 @@ def _module(calls=()):
 
 
 MATCH = _module()[0]["fnmatch_c"]
+DARWIN_MATCH = _module(target=b"darwin")[0]["fnmatch_c"]
 
 
 def _matches(pattern, text, flags=0):
@@ -76,6 +81,10 @@ def _matches(pattern, text, flags=0):
 ])
 def test_file_name_patterns(pattern, text, flags, expected):
     assert _matches(pattern, text, flags) is expected
+    if not flags & (LEADING_DIR | CASEFOLD):
+        mac_flags = (flags & PERIOD) | (2 if flags & PATHNAME else 0) | (1 if flags & NOESCAPE else 0)
+        result = DARWIN_MATCH(_Pointer(pattern.encode() + b"\0"), _Pointer(text.encode() + b"\0"), mac_flags)
+        assert (result == 0) is expected
 
 
 @pytest.mark.pcc_gate(platforms=("linux",))
@@ -139,9 +148,14 @@ def test_the_module_only_needs_owned_runtime_services(tmp_path, target):
     from pcc.frontends.python.owned_runtime_build import runtime_modules
 
     output = tmp_path / "freestanding_linux_names.ll"
+    runtime_ir(PATTERN, output, target)
+    pattern = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
+    assert "fnmatch" in {s.name for s in pattern if s.section_index}
+    assert not {s.name for s in pattern if not s.section_index and s.name}
+    assert "freestanding_posix_fnmatch" in runtime_modules(str(ROOT / "pcc/runtime"), target)
     runtime_ir(SOURCE, output, target)
     symbols = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
-    assert {"fnmatch", "getpwuid", "endpwent", "mbrtowc", "mbrlen"} <= {
+    assert {"getpwuid", "endpwent", "mbrtowc", "mbrlen"} <= {
         symbol.name for symbol in symbols if symbol.section_index != 0}
     assert {symbol.name for symbol in symbols if symbol.section_index == 0 and symbol.name} == {
         "pcc_errno_set", "malloc"}

@@ -786,6 +786,65 @@ def _name_block_search(key, length: int, offsets, blocks: int, data, size: int) 
     return -1
 
 
+def _jamo_index(table, count: int, spelling: int) -> int:
+    """Index of a four-byte, space-padded Jamo short name."""
+    i: int = 0
+    while i < count:
+        if load_i32(table, i * 4) == spelling:
+            return i
+        i = i + 1
+    return -1
+
+
+def _hangul_syllable_code(data, length: int) -> int:
+    """Invert the Unicode Standard section 3.12 syllable name algorithm."""
+    prefix = cstr("HANGUL SYLLABLE ")
+    i: int = 0
+    while i < 16:
+        letter: int = load_i8(data, i) & 255
+        if 97 <= letter <= 122:
+            letter = letter - 32
+        if letter != load_i8(prefix, i):
+            return -1
+        i = i + 1
+    # Leading and trailing consonants can be empty. Only the medial
+    # component contains A, E, I, O, U, W or Y, so the split is unique.
+    parts = stack_alloc(12)
+    memset(parts, 32, 12)
+    part: int = 0
+    used: int = 0
+    while i < length:
+        letter = load_i8(data, i) & 223
+        if letter < 65 or letter > 90:
+            return -1
+        if (letter == 65 or letter == 69 or letter == 73 or letter == 79
+                or letter == 85 or letter == 87 or letter == 89):
+            if part == 8:
+                return -1
+            if part == 0:
+                part = 4
+                used = 0
+        elif part == 4:
+            part = 8
+            used = 0
+        if used >= 3:
+            return -1
+        store_i8(parts, part + used, letter)
+        used = used + 1
+        i = i + 1
+    # Both operands are read in native byte order. The blank leading
+    # entry at index 11 is IEUNG, the blank trailing entry means no coda.
+    leading = cstr("G   GG  N   D   DD  R   M   B   BB  S   SS      J   JJ  C   K   T   P   H   ")
+    medial = cstr("A   AE  YA  YAE EO  E   YEO YE  O   WA  WAE OE  YO  U   WEO WE  WI  YU  EU  YI  I   ")
+    trailing = cstr("    G   GG  GS  N   NJ  NH  D   L   LG  LM  LB  LS  LT  LP  LH  M   B   BS  S   SS  NG  J   C   K   T   P   H   ")
+    l_index: int = _jamo_index(leading, 19, load_i32(parts, 0))
+    v_index: int = _jamo_index(medial, 21, load_i32(parts, 4))
+    t_index: int = _jamo_index(trailing, 28, load_i32(parts, 8))
+    if l_index < 0 or v_index < 0 or t_index < 0:
+        return -1
+    return 0xAC00 + (l_index * 21 + v_index) * 28 + t_index
+
+
 @c_abi_export("pcc_unicode_range_code")
 def pcc_unicode_range_code(key, ranges) -> int:
     """Read an algorithmic Unicode name directly from exact str or bytes.
@@ -803,6 +862,8 @@ def pcc_unicode_range_code(key, ranges) -> int:
     if length < 6 or length > 256:
         return -1
     data = _stringlike_data(key)
+    if 17 <= length <= 23 and (load_i8(data, 0) & 223) == 72:
+        return _hangul_syllable_code(data, length)
     start: int = length - 4
     while start >= length - 6 and start > 1 and load_i8(data, start - 1) != 45:
         start = start - 1
@@ -847,6 +908,17 @@ def pcc_unicode_range_code(key, ranges) -> int:
             return point
         index = index + 1
     return -1
+
+
+@c_abi_export("pcc_unicode_range_lookup")
+def pcc_unicode_range_lookup(key, ranges):
+    """Return the character directly, or None for the ordinary name decoder."""
+    point: int = pcc_unicode_range_code(key, ranges)
+    if point >= 0:
+        return py_chr_from_i64(point)
+    none = global_load_ptr("py_None")
+    py_incref(none)
+    return none
 
 
 @c_abi_export("pcc_unicode_name_code")

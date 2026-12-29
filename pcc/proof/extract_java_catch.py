@@ -24,12 +24,16 @@ CORE = frozenset(('call', 'raise_nonnull', 'bind', 'drop_slots', 'finish'))
 # slots, branch joins, borrowed slots, graph/guard gates and typed catch flow.
 # Do not roll these forward without auditing those owners again.
 LOCKS = {
-    'lowerer': 'bfee5b757599408aa6d9fa369e3358bd4b1e493783bd29b09231677e695b18a3',
+    # The terminal report of resume_throw is a method of its own, which the
+    # wasm64 end of an unwinding shares, and every program target is admitted.
+    # Neither adds an owner, a slot or a catch edge.
+    'lowerer': 'c759da43870253a12ea1218a9d5119dd695f2ee17f349f1164c51f23c5ee54d9',
     'frame': '0e14a2cf6e80d4bb96b0ae726049a27f4de84bcbd89e70a9a020e94721703f73',
     'sema': '0d591e632ef7107b1a9af1b214b964d4ce3e79f6aa5c6d1e69a93f9bbaab1917',
     # Includes the reviewed annotation and ordinary explicit generic method
     # parser routes. No new catch-owned slot or lowerer route is introduced.
-    'parser': '3fbf9f8e41b1aed7f5f9f62543f753ecbcfa7d011270e4697c8dce4bb998798c',
+    # Nor does the entry's `String[] args`, which is parsed and not modeled.
+    'parser': '45c15cd4daefc55c2dc4f7126d5c33b4e87275993c1552a039fa2bb0633882ac',
     'base_parser': 'c147519a870b18ecbc86bf6f93865b8163ae994cc9339d02a0ebbb59910806a4',
     'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
     'object_project': '6671798bacb01aec6f68e76ce6be3cb04945a2dd3bb499e8ff7ff996c971bd74',

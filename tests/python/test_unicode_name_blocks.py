@@ -9,7 +9,12 @@ from tests.python.runtime_body_model import load_functions
 from tests.python.test_native_unicode_lookup import port
 
 
-def test_algorithmic_names_check_the_range_and_its_prefix():
+@pytest.fixture(scope="module")
+def range_code():
+    def word(data, offset):
+        assert 0 <= offset and offset + 4 <= len(data)
+        return int.from_bytes(data[offset:offset + 4], "little")
+
     def byte(data, i):
         assert 0 <= i < len(data)
         return data[i]
@@ -18,12 +23,37 @@ def test_algorithmic_names_check_the_range_and_its_prefix():
                PYTUPLEOBJECT_ITEMS_OFFSET=24, PYTUPLEOBJECT_LEN_OFFSET=16, C_POINTER_SIZE=8,
                ptr_is_null=lambda obj: obj is None, _type_of=type,
                _stringlike_data=lambda s: s.encode() if type(s) is str else s,
-               _stringlike_len=len, load_i8=byte, load_i64=lambda obj, offset: len(obj),
+               _stringlike_len=lambda s: len(s.encode()) if type(s) is str else len(s),
+               cstr=str.encode, stack_alloc=bytearray, load_i32=word,
+               memset=lambda data, c, n: data.__setitem__(slice(0, n), bytes([c]) * n),
+               store_i8=lambda data, pos, c: data.__setitem__(pos, c),
+               load_i8=byte, load_i64=lambda obj, offset: len(obj),
                load_ptr=lambda obj, offset: obj[(offset - 24) // 8],
                is_tagged_int=lambda value: type(value) is int, untag_int=int)
     path = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_str_accessors.py"
-    load_functions(path, {"pcc_unicode_range_code"}, env, local_helpers=False)
-    lookup = env["pcc_unicode_range_code"]
+    load_functions(path, {"pcc_unicode_range_code", "_hangul_syllable_code", "_jamo_index"},
+                   env, local_helpers=False)
+    return env["pcc_unicode_range_code"]
+
+
+def test_hangul_syllable_names_and_near_misses(range_code):
+    ranges = port._NAME_RANGES
+    for point in range(0xAC00, 0xD7A4):
+        name = unicodedata.name(chr(point))
+        assert range_code(name, ranges) == point
+        assert range_code(name.lower().encode(), ranges) == point
+    for tail in ("", "G", "AAA", "GA ", "GA1", "GA\\0", "AAN", "GGAAGG", "KKA",
+                 "AAAGG", "ANGX", "AGA", "AAAAAAA", "ㄱ", "ß", "@", "G-A"):
+        name = "HANGUL SYLLABLE " + tail
+        with pytest.raises(KeyError):
+            unicodedata.lookup(name)
+        assert range_code(name, ranges) == -1
+    for key in (b"HANGUL SYLLABLE G\\xff", b"HANGUL SYLLABLE GA\\0", b"HANGUL_SYLLABLE GA"):
+        assert range_code(key, ranges) == -1
+
+
+def test_algorithmic_names_check_the_range_and_its_prefix(range_code):
+    lookup = range_code
     ranges = port._NAME_RANGES
     previous = 0
     for prefix, first, last in ranges:

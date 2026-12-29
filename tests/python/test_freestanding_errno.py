@@ -105,7 +105,7 @@ def test_errno_message_and_native_tls_are_thread_isolated(
         # Both real Mach-O objects contain the fallback native TLS
         # descriptor; its initializer names the libSystem TLV bootstrap.
         # Self emits the access sequence itself, not a loader-free descriptor.
-        expected = {"error", "dlclose", "dlopen", "dlsym", "tlv_bootstrap"}
+        expected = {"error", "tlv_bootstrap"}
         assert undefined_names == expected
     else:
         assert undefined_names == set()
@@ -169,7 +169,7 @@ def test_errno_message_and_native_tls_are_thread_isolated(
         "  if (strcmp(message, strerror(EACCES)) != 0) return 15;\n"
         "  if (pcc_errno_message_into(9999, message, sizeof(message)) != 0) return 16;\n"
         '  if (strstr(message, "9999") == NULL) return 17;\n'
-        "#if defined(__linux__) && defined(__GLIBC__)\n"
+        "#if (defined(__linux__) && defined(__GLIBC__)) || defined(__APPLE__)\n"
         "  for (int code = 0; code <= 133; code++) {\n"
         "    if (pcc_errno_message_into(code, message, sizeof(message)) != 0) return 24;\n"
         "    if (strcmp(message, strerror(code)) != 0) return 25;\n"
@@ -232,17 +232,17 @@ def test_errno_owned_linux_object_has_no_undefined_raw_closure(tmp_path):
     }
 
 
-def test_errno_darwin_retains_named_libsystem_callback_abi(tmp_path):
+def test_errno_darwin_uses_the_os_slot_without_a_message_lookup(tmp_path):
     from pcc.backend.owned_object_emit import emit_owned_object
     from tests.owned_ir_validation import verify_ir_text
 
     target = "arm64-apple-darwin"
     ir = _emit_ir(tmp_path, target)
     verify_ir_text(ir)
-    assert "@__error" in ir and "@dlopen" in ir and "@dlsym" in ir
+    assert "@__error" in ir and "@dlopen" not in ir and "@dlsym" not in ir
     body = re.search(r"^define[^\n]*@pcc_errno_message_into\([^\n]*\{\n(.*?)^}", ir, re.M | re.S)
     assert body is not None
-    assert re.search(r"call i32 \(i32, ptr, i64\) %[^\n]+\(i32 [^,]+, ptr [^,]+, i64 [^)]+\)", body.group(1)), body.group(1)
+    assert "@pcc_errno_darwin_c_locale_message" in body.group(1)
     assert "@pcc_null_callee_trap" not in body.group(1)
     from pcc.backend.macho_spec import parse_object, N_EXT, N_TYPE, N_UNDF
 
@@ -252,7 +252,7 @@ def test_errno_darwin_retains_named_libsystem_callback_abi(tmp_path):
     symbols = obj.symbols()
     assert {row["name"] for row in symbols if row["n_type"] & N_EXT
             and row["n_type"] & N_TYPE == N_UNDF} == {
-        "___error", "__tlv_bootstrap", "_dlclose", "_dlopen", "_dlsym",
+        "___error", "__tlv_bootstrap",
     }
     # The bootstrap must be the actual TLV descriptor relocation, not an
     # arbitrary undefined-symbol relaxation.

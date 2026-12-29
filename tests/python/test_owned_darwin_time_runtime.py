@@ -88,10 +88,10 @@ def test_time_calendar_member_is_required_by_every_target_runtime(target):
     names = owned.runtime_modules(str(RUNTIME), target)
     assert names.count(CALENDAR) == 1
     assert len(names) == len(set(names))
+    assert names.count("freestanding_time_format") == 1
     if target == DARWIN:
-        assert "freestanding_time_format" not in names
-    else:
-        assert names.count("freestanding_time_format") == 1
+        assert names.count("freestanding_linux_time") == 1
+        assert names.count("freestanding_posix_timezone") == 1
     config = {"threads": True, "refcount": "atomic"}
     manifest = {
         "target_triple": target,
@@ -129,14 +129,14 @@ def test_calendar_exports_exact_raw_abi_without_libc_dependency(calendar_object)
     )
 
 
-def test_non_darwin_formatter_links_to_the_same_calendar_abis(
+def test_formatter_links_to_the_same_calendar_abis(
     calendar_object, tmp_path,
 ):
     target, _, calendar = calendar_object
-    if target == DARWIN:
-        return  # Darwin deliberately retains libSystem strftime.
     _, formatter = _compile_member("freestanding_time_format", target, tmp_path)
     _, symbols = _defined_symbols(formatter)
+    if target == DARWIN:
+        symbols = {name[1:] for name in symbols}
     assert not (set(symbols) & CALENDAR_EXPORTS)
     assert "strftime" in symbols
     assert _undefined(formatter) == {
@@ -196,8 +196,7 @@ define i32 @main() {
     assert spec.parse_object(image).header["filetype"] == spec.MH_EXECUTE
     assert not _undefined(image)
     assert "_strftime" not in {row["name"] for row in spec.parse_object(image).symbols()}
-    # Adding a strftime consumer still requires the real Darwin library;
-    # calendar extraction must not silently replace its implementation.
+    # The calendar alone must not supply strftime or let dyld supply it.
     formatter_caller = emit_owned_object("""declare i64 @strftime(ptr, i64, ptr, ptr)
 define i64 @format_probe() {
   %result = call i64 @strftime(ptr null, i64 0, ptr null, ptr null)

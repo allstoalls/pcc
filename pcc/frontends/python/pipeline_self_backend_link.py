@@ -836,6 +836,9 @@ def run_link_command(
             export_symbols = tuple(verified_capi_export_symbols(str(runtime_archive)))
         if not export_symbols:
             raise SelfBackendLinkError("verified C-API export inventory is empty")
+        if target_os_name(selected_target) == "darwin":
+            from pcc.backend.darwin_c_library import extension_exports
+            export_symbols = extension_exports(export_symbols)
     else:
         validate_pcc_self_link_surface(
             extra_link_args=extra_link_args,
