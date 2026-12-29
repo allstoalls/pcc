@@ -87,21 +87,23 @@ def library_aliases() -> dict:
     return names
 
 
-def division_ir(target: str) -> str:
-    """A module with DIVISIONS for a target.
+AARCH64_DIVISIONS = ("""  sdiv w8, w0, w1
+  msub w9, w8, w1, w0
+  lsl x9, x9, #32
+  orr x0, x8, x9
+  ret
+""", """  sdiv x8, x0, x1
+  msub x1, x8, x1, x0
+  mov x0, x8
+  ret
+""")
 
-    ``c_library_divisions`` makes the object. That module loads the emitters
-    of all targets, which a Darwin link must not depend on.
-    """
-    lines = ['target triple = "' + target + '"']
+
+def division_assembly(names, bodies, prefix: str = "", long_is_int: bool = False) -> str:
+    """The functions of ``names``. ``bodies`` divides ``int`` first and 64 bits second."""
+    text = ""
     for name, c_type in DIVISIONS:
-        kind = "i32" if c_type == "int" or c_type == "long" and "windows" in target else "i64"
-        pair = "{ " + kind + ", " + kind + " }"
-        lines += [
-            "define " + pair + " @" + name + "(" + kind + " %a, " + kind + " %b) {",
-            "  %q = sdiv " + kind + " %a, %b", "  %r = srem " + kind + " %a, %b",
-            "  %first = insertvalue " + pair + " undef, " + kind + " %q, 0",
-            "  %both = insertvalue " + pair + " %first, " + kind + " %r, 1",
-            "  ret " + pair + " %both", "}",
-        ]
-    return "\n".join(lines) + "\n"
+        if name in names:
+            small = c_type == "int" or c_type == "long" and long_is_int
+            text += ".globl " + prefix + name + "\n.p2align 2\n" + prefix + name + ":\n" + bodies[0 if small else 1]
+    return text

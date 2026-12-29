@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 import pytest
-from pcc.backend import macho_exec, macho_spec as spec
+from pcc.backend import darwin_platform_abi, macho_exec, macho_spec as spec
 from pcc.backend.arm64_asm_driver import assemble_file
 from pcc.backend.macho_link import LinkError, link_relocatable_native, link_relocatable
 from pcc.backend.native_object import NativeObject, encode_native_object, decode_native_object, decode_packed_native_object
@@ -180,11 +180,14 @@ def test_cached_image_revalidates_actual_dynamic_provider(tmp_path,monkeypatch):
 
 # Darwin arm64 weak-bind execution required
 @pytest.mark.pcc_gate(probe=lambda: not (sys.platform != 'darwin' or os.uname().machine != 'arm64'))
-def test_missing_weak_function_pointer_executes_as_null(tmp_path):
+def test_missing_weak_function_pointer_executes_as_null(tmp_path, monkeypatch):
+    # A named system function that this version of macOS does not have.
+    monkeypatch.setattr(darwin_platform_abi, 'DARWIN_SYSTEM_ABI',
+                        frozenset(darwin_platform_abi.DARWIN_SYSTEM_ABI) | {'_pcc_test_optional_undefined'})
     sections,undefined=assemble_file(
         '.section __TEXT,__text,regular,pure_instructions\n.globl _main\n_main:\n'
-        ' adrp x0, _pcc_test_open_undefined@GOTPAGE\n'
-        ' ldr x0, [x0, _pcc_test_open_undefined@GOTPAGEOFF]\n ret\n')
-    obj=NativeObject.from_sections(sections,undefined=undefined,weak_undefined=('_pcc_test_open_undefined',))
+        ' adrp x0, _pcc_test_optional_undefined@GOTPAGE\n'
+        ' ldr x0, [x0, _pcc_test_optional_undefined@GOTPAGEOFF]\n ret\n')
+    obj=NativeObject.from_sections(sections,undefined=undefined,weak_undefined=('_pcc_test_optional_undefined',))
     path=tmp_path/'weak-null';path.write_bytes(macho_exec.link_executable([obj]));path.chmod(0o755)
     assert subprocess.run([str(path)],capture_output=True,timeout=10).returncode==0

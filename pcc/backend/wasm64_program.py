@@ -9,7 +9,6 @@ import base64
 import gzip
 import os
 
-from .c_library_divisions import division_object
 from .c_library_names import DIVISIONS, library_aliases
 from .wasm64_encode import UNWIND_ENDED
 from .wasm64_link import archive_definitions, link_wasm64
@@ -58,11 +57,28 @@ def unwind_ended_object() -> bytes:
         "  call void @__pcc_cxx_terminate()\n  unreachable\n}\n", TARGET)
 
 
+def division_object() -> bytes:
+    """C's functions that return a quotient and a remainder as one structure."""
+    from .owned_object_emit import emit_owned_object
+    lines = ['target triple = "' + TARGET + '"']
+    for name, c_type in DIVISIONS:
+        kind = "i32" if c_type == "int" else "i64"
+        pair = "{ " + kind + ", " + kind + " }"
+        lines += [
+            "define " + pair + " @" + name + "(" + kind + " %a, " + kind + " %b) {",
+            "  %q = sdiv " + kind + " %a, %b", "  %r = srem " + kind + " %a, %b",
+            "  %first = insertvalue " + pair + " undef, " + kind + " %q, 0",
+            "  %both = insertvalue " + pair + " %first, " + kind + " %r, 1",
+            "  ret " + pair + " %both", "}",
+        ]
+    return emit_owned_object("\n".join(lines) + "\n", TARGET)
+
+
 def library_definitions(runtime: str) -> dict[str, tuple[str, bytes]]:
     """What the runtime archive at a path defines, and the functions written here."""
     with open(runtime, "rb") as stream:
         definitions = archive_definitions(stream.read())
-    divisions = division_object(TARGET)
+    divisions = division_object()
     for name, _kind in DIVISIONS:
         definitions[name] = ("wasm64_divisions.o", divisions)
     definitions["__pcc_unwind"] = ("wasm64_unwind.o", unwind_object())

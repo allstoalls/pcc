@@ -412,6 +412,7 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         pass
 
     namespace = dict(
+        __name__="pcc.backend.macho_exec", __package__="pcc.backend",
         LinkError=LinkError, ArchiveError=ArchiveFailure,
         spec=types.SimpleNamespace(MachOFormatError=ArchiveFailure),
         PreciseStackMapError=ArchiveFailure, RUNTIME_TABLE_VERSION=3,

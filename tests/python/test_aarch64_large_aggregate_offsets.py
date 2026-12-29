@@ -81,3 +81,38 @@ def test_the_code_of_a_long_copy_does_not_grow():
     assert lengths == {5 + 1}
     assert len(zero_address("x13", 1 << 30, func)) < 10
     assert func.platform_intrinsic_labels == 4
+
+
+def test_an_object_holds_the_loops_in_their_order():
+    """The owned object is written without assembly text, one record per instruction as it is made."""
+    from pcc.backend.macho_spec import parse_object
+    from pcc.backend.owned_object_emit import emit_owned_object
+    data = emit_owned_object("""target triple = "arm64-apple-darwin"
+declare void @use([500 x i64]*)
+define void @f([500 x i64]* %from) {
+entry:
+  %filled = alloca [500 x i64]
+  %copied = alloca [500 x i64]
+  store [500 x i64] zeroinitializer, [500 x i64]* %filled
+  %value = load [500 x i64], [500 x i64]* %from
+  store [500 x i64] %value, [500 x i64]* %copied
+  call void @use([500 x i64]* %filled)
+  call void @use([500 x i64]* %copied)
+  ret void
+}
+""", "arm64-apple-darwin")
+    section = next(s for s in parse_object(data).sections() if s["sectname_str"] == "__text")
+    code = data[section["offset"]:section["offset"] + section["size"]]
+    words = [int.from_bytes(code[at:at + 4], "little") for at in range(0, len(code), 4)]
+    loops = 0
+    for at, word in enumerate(words):
+        back = (word >> 5 & 0x7FFFF) - (1 << 19)
+        if word & 0xFF000000 != 0xB5000000 or back >= 0:
+            continue
+        index, body = word & 31, words[at + back:at]
+        assert words[at + back - 1] == 0xD2800000 | 4000 << 5 | index  # movz index, #4000
+        assert body[0] == 0xD1000000 | 8 << 10 | index << 5 | index  # sub index, index, #8
+        assert body[-1] & 0xFFE0FC00 == 0xF8206800 and body[-1] >> 16 & 31 == index  # str
+        assert [w & 0xFFE0FC00 for w in body[1:-1]] in ([], [0xF8606800])  # ldr
+        loops += 1
+    assert loops >= 2

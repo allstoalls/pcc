@@ -8,8 +8,12 @@ import sys
 
 import pytest
 
+from pcc.backend import macho_spec
 from pcc.driver import cli_bootstrap
 from pcc.package import build_exec
+
+# The build runs for the host.
+OBJECT_MAGIC = b"\xcf\xfa\xed\xfe" if sys.platform == "darwin" else b"\x7fELF"
 
 
 def _source(tmp_path):
@@ -33,7 +37,7 @@ def test_owned_c_plan_never_discovers_or_invokes_host_toolchain(tmp_path, monkey
     assert not (root / "build").exists()
 
 
-def test_owned_c_action_emits_actual_elf_object_without_external_tools(tmp_path, monkeypatch):
+def test_owned_c_action_emits_an_object_without_external_tools(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import parse_relocatable
 
     root = _source(tmp_path)
@@ -44,9 +48,13 @@ def test_owned_c_action_emits_actual_elf_object_without_external_tools(tmp_path,
     assert report["ok"], report
     action = report["actions"][0]
     assert action["status"] == "passed"
-    obj = parse_relocatable(Path(action["output"]).read_bytes())
-    assert obj.machine in {62, 183}
-    assert any(symbol.name == "answer" and symbol.section_index != 0 for symbol in obj.symbols)
+    data = Path(action["output"]).read_bytes()
+    if sys.platform == "darwin":
+        assert "_answer" in {symbol["name"] for symbol in macho_spec.parse_object(data).symbols() if symbol["n_sect"]}
+    else:
+        obj = parse_relocatable(data)
+        assert obj.machine in {62, 183}
+        assert any(symbol.name == "answer" and symbol.section_index != 0 for symbol in obj.symbols)
     assert report["compiler_execution"] == "cpython-hosted"
     assert report["host_free_build_claim"] is False
 
@@ -65,7 +73,7 @@ def test_owned_compile_commands_preserve_paths_defines_and_outputs(tmp_path, mon
     report = build_exec.execute_build_actions("demo", root, execute=True, from_compile_commands=True, abi_mode="cpython-compat")
     assert report["ok"], report
     assert Path(report["actions"][0]["output"]) == root / "objects with spaces" / "answer.o"
-    assert Path(report["actions"][0]["output"]).read_bytes().startswith(b"\x7fELF")
+    assert Path(report["actions"][0]["output"]).read_bytes().startswith(OBJECT_MAGIC)
     command = report["actions"][0]["command"]
     assert "--cpp-arg=-I" + str(include) in command
     assert "--cpp-arg=-DVALUE=40" in command
@@ -232,7 +240,7 @@ def test_owned_meson_target_replays_only_selected_c_source_without_ninja(tmp_pat
     assert len(report["actions"]) == 1
     assert report["actions"][0]["source"] == str(root / "answer.c")
     output = Path(report["actions"][0]["output"])
-    assert output.read_bytes().startswith(b"\x7fELF")
+    assert output.read_bytes().startswith(OBJECT_MAGIC)
     assert output.parent.name == "owned-target"
     assert not (build / "other.o").exists()
     assert not (build / "answer.o").exists()
@@ -366,6 +374,15 @@ def test_native_wrapper_returns_same_owned_plan_as_shared_api(tmp_path):
     assert native == shared
 
 
+def _macho_program(answer):
+    from pcc.backend import macho_exec
+    from pcc.backend.arm64_asm_driver import assemble_file
+    from pcc.backend.native_object import NativeObject
+    sections, undefined = assemble_file(
+        ".section __TEXT,__text,regular,pure_instructions\n.globl _main\n.p2align 2\n_main:\n  b _answer\n")
+    return macho_exec.link_executable([NativeObject.from_sections(sections, undefined=undefined), answer])
+
+
 def test_owned_object_executes_its_actual_c_function(tmp_path, monkeypatch):
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     from pcc.backend.owned_elf_link import assemble
@@ -374,14 +391,18 @@ def test_owned_object_executes_its_actual_c_function(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", "")
     report = build_exec.execute_build_actions("demo", root, execute=True, abi_mode="cpython-compat")
     assert report["ok"], report
-    obj = parse_relocatable(Path(report["actions"][0]["output"]).read_bytes())
-    if obj.machine == 62:
+    data = Path(report["actions"][0]["output"]).read_bytes()
+    obj = None if sys.platform == "darwin" else parse_relocatable(data)
+    if obj is None:
+        target = ""
+    elif obj.machine == 62:
         target = "x86_64-unknown-linux-gnu"
         assembly = ".intel_syntax noprefix\n.text\n.globl _start\n_start:\n  call answer\n  mov rdi, rax\n  mov eax, 60\n  syscall\n"
     else:
         target = "aarch64-unknown-linux-gnu"
         assembly = ".text\n.globl _start\n_start:\n  bl answer\n  mov x8, #93\n  svc #0\n"
-    image = link_static_executable([assemble(assembly, target), obj], entry="_start")
+    image = (link_static_executable([assemble(assembly, target), obj], entry="_start")
+             if target else _macho_program(data))
     executable = tmp_path / "answer"
     executable.write_bytes(image)
     executable.chmod(0o755)

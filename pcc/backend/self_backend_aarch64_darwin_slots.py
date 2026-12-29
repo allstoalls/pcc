@@ -253,8 +253,13 @@ def store_to_address(addr_reg: str, src_reg: str, value_type: TypeDesc) -> list[
 IN_LINE_BYTES = 256
 
 
-def _word_loop(func: ParsedFunction, size: int, index: str, words: list[str]) -> list[str]:
-    """Run ``words`` for every 8 bytes at ``index``, from the last to the first.
+def _word_loop(
+    func: ParsedFunction, size: int, index: str, data_reg: str, target: str, source: str = ""
+) -> list[str]:
+    """Move ``data_reg`` to ``target`` for every 8 bytes at ``index``, from the last to the first.
+
+    With a ``source`` it is loaded from there each time. The body is written here,
+    after the loop's head: a direct emission records an instruction when it is made.
 
     CBNZ leaves the flags of an earlier comparison alone.
     """
@@ -263,7 +268,9 @@ def _word_loop(func: ParsedFunction, size: int, index: str, words: list[str]) ->
     lines = emit_const_to_reg(TypeDesc("int", 64), index, size)
     lines.append(label + ":")
     lines.append(emitted_addsub_immediate_line("sub", index, index, 8))
-    lines.extend(words)
+    if source:
+        lines.append(emitted_register_offset_memory_line("ldr", data_reg, source, index))
+    lines.append(emitted_register_offset_memory_line("str", data_reg, target, index))
     lines.append(emitted_branch_line("cbnz", label, index))
     return lines
 
@@ -287,10 +294,7 @@ def copy_address_to_address(
         if base == "sp":
             base = _pick_temp_xreg(src_addr_reg, data_reg, index)
             lines.append(emitted_move_register_line(base, "sp"))
-        lines.extend(_word_loop(func, looped, index, [
-            emitted_register_offset_memory_line("ldr", data_reg, src_addr_reg, index),
-            emitted_register_offset_memory_line("str", data_reg, base, index),
-        ]))
+        lines.extend(_word_loop(func, looped, index, data_reg, base, src_addr_reg))
     for offset, chunk_size in aggregate_copy_chunks(size - looped):
         offset += looped
         reg = _pick_copy_data_reg(src_addr_reg, dst_addr_reg, chunk_size=chunk_size)
@@ -433,9 +437,7 @@ def zero_address(addr_reg: str, size: int, func: ParsedFunction | None = None) -
     if func is not None and size > IN_LINE_BYTES:
         looped = size & ~7
         index = _pick_temp_xreg(addr_reg, zero_reg, "x17")
-        lines.extend(_word_loop(func, looped, index, [
-            emitted_register_offset_memory_line("str", zero_reg, addr_reg, index),
-        ]))
+        lines.extend(_word_loop(func, looped, index, zero_reg, addr_reg))
     for offset, chunk_size in aggregate_copy_chunks(size - looped):
         offset += looped
         reg = zero_reg if chunk_size > 4 else f"w{zero_reg[1:]}"

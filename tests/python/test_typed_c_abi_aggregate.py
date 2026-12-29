@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import os
 import subprocess
 from pathlib import Path
@@ -169,24 +170,14 @@ entry:
 
     asm_text = emit_x86_64_linux_asm(ir_text)
 
-    # The owned emitter transfers exact FP bits via a scratch GPR. Check both
-    # lanes and their offsets, not the obsolete direct-movsd spill spelling.
-    incoming = (
-        "  movq r11, xmm0\n"
-        "  mov QWORD PTR [r10], r11\n"
-        "  movq r11, xmm1\n"
-        "  mov QWORD PTR [r10 + 8], r11"
-    )
-    outgoing = (
-        "  mov rax, QWORD PTR [r10]\n"
-        "  movq xmm0, rax\n"
-        "  mov rax, QWORD PTR [r10 + 8]\n"
-        "  movq xmm1, rax"
-    )
     # Two function entries plus the forwarding call's return, and two returns
     # plus the forwarding call's arguments must each transfer both SSE lanes.
-    assert asm_text.count(incoming) == 3
-    assert asm_text.count(outgoing) == 3
+    lanes = r"  movsd QWORD PTR \[rbp - (\d+)\], xmm0\n  movsd QWORD PTR \[rbp - (\d+)\], xmm1\n"
+    incoming = re.findall(lanes, asm_text)
+    lanes = r"  movsd xmm0, QWORD PTR \[rbp - (\d+)\]\n  movsd xmm1, QWORD PTR \[rbp - (\d+)\]\n"
+    outgoing = re.findall(lanes, asm_text)
+    assert len(incoming) == len(outgoing) == 3
+    assert all(int(first) - int(second) == 8 for first, second in incoming + outgoing)
     assert "call pcc_pair_identity" in asm_text
     from pcc.backend.elf_x86_64 import parse_relocatable
     from pcc.backend.owned_object_emit import emit_owned_object

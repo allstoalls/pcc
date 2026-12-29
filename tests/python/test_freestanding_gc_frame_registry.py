@@ -302,6 +302,7 @@ def test_frame_registry_has_one_strict_source_owner():
     # Collector identity, pressure and deferred work have independent TLS owners.
     # Keep the complete current inventory, not the earlier pre-deferred-sweep set.
     assert FREESTANDING_GC_THREAD_LOCAL_GLOBALS == TLS_STORAGE_SYMBOLS | set(OTHER_GC_TLS_STORAGE) | {
+        "pcc_gc_deferred_drop_scope",
         "pcc_gc_cms_worker_current", "pcc_gc_pressure_image_depth", "pcc_gc_pressure_owner",
         "pcc_gc_gray_local_batch",
         # The allocation staging ring of freestanding_gc_alloc_stage.

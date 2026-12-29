@@ -100,8 +100,10 @@ def run_owned_cpp(units, tmp_path, monkeypatch):
     from pcc.frontends.c.codegen.c_codegen import postprocess_ir_text
     from pcc.frontends.cpp import CppParser
     from tests.cpp.owned_execution import entry_definition, generate_owned_cpp_unit
+    from tests.darwin_system_library import lend_system_library
     objects, entry, support = [], None, []
     with monkeypatch.context() as patch:
+        lend_system_library(patch)
         patch.setattr(subprocess, 'Popen', lambda *a, **k: pytest.fail('owned compile/link invoked a tool'))
         for filename, source in units:
             parser = CppParser(target_triple=TARGET)

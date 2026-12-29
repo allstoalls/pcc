@@ -431,9 +431,10 @@ def _with_library_aliases(objects, pool, entry):
                 (defined if symbol.section else wanted).add(symbol.name)
     if entry not in defined:
         return objects, pool
-    if any(name in wanted and name not in defined for name, _type in DIVISIONS):
-        from .c_library_divisions import division_object
-        pool = pool + [parse_object(division_object("x86_64-pc-windows-msvc"))]
+    divisions = [name for name, _type in DIVISIONS if name in wanted and name not in defined]
+    if divisions:
+        from .c_library_divisions import windows_division_object
+        pool = pool + [windows_division_object(divisions)]
     aliases = {name: aliases[name] for name in aliases
                if name in wanted and name not in defined and aliases[name] in defined}
     if not aliases:

@@ -17,7 +17,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from pcc.backend import macho_exec
+from pcc.backend import darwin_c_library, macho_exec
 from pcc.backend.macho_codesign import parse_signature
 from pcc.backend.native_object import OwnedMergedSourceView, encode_native_object
 from pcc.frontends.python import pipeline
@@ -49,6 +49,7 @@ def _files(tmp_path):
     archive = tmp_path / "libfixture.a"
     archive.write_bytes(formats._archive([
         ("api.o", formats._unit("_PyFixture_Api")),
+        ("malloc.o", formats._unit("_malloc")),
         ("unused.o", formats._unit("_unused_runtime_member")),
     ]))
     Path(str(archive) + ".capi_syms").write_text("_PyFixture_Api\n", encoding="utf-8", newline="\n")
@@ -164,6 +165,8 @@ def test_pipeline_wrapper_runs_real_verified_consuming_object_link(tmp_path, mon
     prepare = Mock(wraps=macho_exec.prepare_executable_object)
     finish = Mock(wraps=macho_exec.link_prepared_executable)
     verify = Mock(return_value=True)
+    # The program must define the C functions that extensions take from it.
+    monkeypatch.setattr(darwin_c_library, "_EXTENSION_SYMBOLS", ("_malloc",))
     monkeypatch.setattr(macho_exec, "prepare_executable_object", prepare)
     monkeypatch.setattr(macho_exec, "link_prepared_executable", finish)
     monkeypatch.setattr(pipeline, "_runtime_archive_wheel_stamp_matches", lambda _: False)
@@ -182,7 +185,7 @@ def test_pipeline_wrapper_runs_real_verified_consuming_object_link(tmp_path, mon
         )
     assert output.is_file()
     image = output.read_bytes()
-    assert set(formats._exports(image)) == {"_PyFixture_Api"}
+    assert set(formats._exports(image)) == {"_PyFixture_Api", "_malloc"}
     assert "_unused_runtime_member" not in {
         row["name"] for row in formats.spec.parse_object(image).symbols()
     }
@@ -246,11 +249,13 @@ def test_verified_exports_fit_the_compact_budget_or_fail_before_publication(tmp_
     from pcc.backend.precise_stackmap import CompactStackMapBudget
 
     obj, archive, output = _files(tmp_path)
+    # The program must define the C functions that extensions take from it.
+    monkeypatch.setattr(darwin_c_library, "_EXTENSION_SYMBOLS", ("_malloc",))
     monkeypatch.setattr(subprocess, "run", _forbidden)
     monkeypatch.setattr(stackmap_host_budget, "host_compact_stackmap_budget", lambda: None)
     _run(obj, archive, output)
     expected = output.read_bytes()
-    assert set(formats._exports(expected)) == {"_PyFixture_Api"}
+    assert set(formats._exports(expected)) == {"_PyFixture_Api", "_malloc"}
     for limit in (128, 4_000_000):
         budget = CompactStackMapBudget(
             limit, 1000, set_header_bytes=224, set_entry_bytes=16,

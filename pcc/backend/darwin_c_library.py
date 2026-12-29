@@ -66,7 +66,7 @@ def library_name_objects(pending):
     These are ``sinl`` for ``sin``, and the functions whose result is a structure.
     """
     from .arm64_asm_driver import assemble_file
-    from .c_library_names import DIVISIONS, division_ir, library_aliases
+    from .c_library_names import AARCH64_DIVISIONS, DIVISIONS, division_assembly, library_aliases
     from .native_object import NativeObject
 
     aliases = library_aliases()
@@ -74,17 +74,10 @@ def library_name_objects(pending):
     for name in aliases:
         if "_" + name in pending:
             lines.append(".globl _" + name + "\n.p2align 2\n_" + name + ":\n  b _" + aliases[name] + "\n")
+    lines.append(division_assembly([name for name, _type in DIVISIONS if "_" + name in pending], AARCH64_DIVISIONS, "_"))
     objects = []
-    if lines:
+    if any(lines):
         sections, undefined = assemble_file(".section __TEXT,__text,regular,pure_instructions\n" + "".join(lines))
-        objects.append(NativeObject.from_sections(sections, undefined=undefined))
-    if any("_" + name in pending for name, _type in DIVISIONS):
-        from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
-        from .self_backend_parse import parse_self_backend_module
-
-        transport = emit_aarch64_darwin_indexed_transport(
-            parse_self_backend_module(division_ir("arm64-apple-darwin")), optimize=True, structured_instructions=True)
-        sections, undefined = transport.assemble_sections()
         objects.append(NativeObject.from_sections(sections, undefined=undefined))
     return objects
 

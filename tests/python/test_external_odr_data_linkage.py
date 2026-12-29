@@ -107,10 +107,9 @@ def test_const_array_is_a_weak_object_on_elf_and_darwin():
     assert ".weak_definition _value" in emit_aarch64_darwin_asm(str(module))
 
 
-@pytest.mark.parametrize("target", ["x86_64-pc-windows-msvc"])
-def test_target_capability_is_explicit(target):
-    with pytest.raises(CodegenError, match="external_odr data.*unavailable"):
-        _module("const int value=7;", target)
+@pytest.mark.parametrize("target", ["x86_64-pc-windows-msvc", "wasm64-unknown-unknown"])
+def test_every_program_target_has_the_linkage(target):
+    assert _module("const int value=7;", target, marked=0).module.globals["value"].linkage == "weak_odr"
 
 
 @pytest.mark.parametrize("body", ["weak global i32 7",

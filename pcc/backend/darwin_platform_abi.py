@@ -6,7 +6,10 @@ C function inventories separate even when Linux implements an OS entry itself.
 """
 
 DARWIN_SYSTEM_ABI = frozenset("""
-___error __tlv_bootstrap __Exit __exit _environ _atexit _exit _abort
+___error ___stack_chk_fail ___stack_chk_guard __tlv_bootstrap
+_backtrace _backtrace_symbols _backtrace_symbols_fd
+_newlocale _duplocale _freelocale _uselocale _strtod_l _strtof_l _strtold_l
+__Exit __exit _environ _atexit _exit _abort
 __NSGetArgc __NSGetArgv
 _sigsetjmp _siglongjmp
 _dlclose _dlerror _dlopen _dlsym _dladdr

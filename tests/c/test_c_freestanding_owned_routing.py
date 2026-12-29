@@ -231,13 +231,13 @@ def macho_object(name, calls=None):
 
 def test_macho_receipt_records_actual_members_and_declared_imports(monkeypatch):
     from pcc.backend import macho_exec, macho_spec
-    wanted = macho_object('_wanted', '_puts').to_macho()
+    wanted = macho_object('_wanted', '_write').to_macho()
     unused = macho_object('_unused').to_macho()
     archive = write_archive([('wanted.o', wanted), ('unused.o', unused)])
     observed = []
     def controlled_export_oracle(name):
         observed.append(name)
-        return name == '_puts'
+        return name == '_write'
     monkeypatch.setattr(macho_exec, '_libsystem_exports_symbol', controlled_export_oracle)
     monkeypatch.setattr(subprocess, 'run', forbidden)
     receipt = {'old': 'must be replaced only on success'}
@@ -249,9 +249,9 @@ def test_macho_receipt_records_actual_members_and_declared_imports(monkeypatch):
         'member_sha256': hashlib.sha256(wanted).hexdigest(),
     }]
     assert receipt['dynamic_libraries'] == [{'ordinal': 1, 'install_name': '/usr/lib/libSystem.B.dylib'}]
-    assert receipt['imports'] == [{'symbol': '_puts', 'library_ordinal': 1, 'weak': False}]
+    assert receipt['imports'] == [{'symbol': '_write', 'library_ordinal': 1, 'weak': False}]
     assert receipt['image_sha256'] == hashlib.sha256(image).hexdigest()
-    assert observed == ['_puts']
+    assert observed == ['_write']
     assert 'old' not in receipt
     import struct
     parsed = macho_spec.parse_object(image)
@@ -260,7 +260,7 @@ def test_macho_receipt_records_actual_members_and_declared_imports(monkeypatch):
     name_offset, = struct.unpack_from('<I', declared[0].raw, 8)
     assert declared[0].raw[name_offset:].split(b'\0', 1)[0] == b'/usr/lib/libSystem.B.dylib'
     imports = [row for row in parsed.symbols() if (row['n_type'] & macho_spec.N_TYPE) == macho_spec.N_UNDF]
-    assert [(row['name'], (row['n_desc'] >> 8) & 255) for row in imports] == [('_puts', 1)]
+    assert [(row['name'], (row['n_desc'] >> 8) & 255) for row in imports] == [('_write', 1)]
     # The optional receipt does not change the produced image.
     assert image == macho_exec.link_executable([macho_object('_main', '_wanted')], archives=[archive])
 
@@ -271,7 +271,7 @@ def test_failed_macho_import_admission_does_not_publish_receipt(monkeypatch):
     monkeypatch.setattr(macho_exec, '_libsystem_exports_symbol', lambda name: False)
     receipt = {'sentinel': 'retained'}
     with pytest.raises(LinkError, match='not exported'):
-        macho_exec.link_executable([macho_object('_main', '_missing')], link_receipt=receipt)
+        macho_exec.link_executable([macho_object('_main', '_write')], link_receipt=receipt)
     assert receipt == {'sentinel': 'retained'}
 
 
@@ -279,14 +279,14 @@ def test_darwin_emitter_map_has_real_hashes_without_sdk_owner_claims(tmp_path, m
     import json
     from pcc.backend import arm64_asm_driver, macho_exec
     evaluator = CEvaluator(target_triple='arm64-apple-darwin')
-    wanted = macho_object('_wanted', '_puts').to_macho()
+    wanted = macho_object('_wanted', '_write').to_macho()
     archive = tmp_path/'libpy_runtime_pcc_py.a'
     archive.write_bytes(write_archive([('wanted.o', wanted)]))
     monkeypatch.setattr(evaluator, '_system_cc', forbidden)
     monkeypatch.setattr(evaluator, '_self_link_target_identity', lambda units: 'self-aarch64-darwin-v0')
     monkeypatch.setattr(evaluator, '_self_backend_asm_text', lambda units: 'host fixture; no assembly parsing')
     monkeypatch.setattr(arm64_asm_driver, 'assemble_file', lambda text: macho_sections('_main', '_wanted'))
-    monkeypatch.setattr(macho_exec, '_libsystem_exports_symbol', lambda name: name == '_puts')
+    monkeypatch.setattr(macho_exec, '_libsystem_exports_symbol', lambda name: name == '_write')
     monkeypatch.setattr(subprocess, 'run', forbidden)
     output, link_map = tmp_path/'program', tmp_path/'darwin.map'
     evaluator.emit_executable([('host model fixture',)], str(output), optimize=False,
@@ -301,7 +301,7 @@ def test_darwin_emitter_map_has_real_hashes_without_sdk_owner_claims(tmp_path, m
     imports = [json.loads(line[len('# dynamic_import '):]) for line in text.splitlines()
                if line.startswith('# dynamic_import ')]
     assert libraries == [{'ordinal': 1, 'install_name': '/usr/lib/libSystem.B.dylib'}]
-    assert imports == [{'symbol': '_puts', 'library_ordinal': 1, 'weak': False}]
+    assert imports == [{'symbol': '_write', 'library_ordinal': 1, 'weak': False}]
     assert '.tbd' not in text
     assert 'physical reexport owners are not established' in text
 
@@ -309,12 +309,12 @@ def test_darwin_emitter_map_has_real_hashes_without_sdk_owner_claims(tmp_path, m
 def test_macho_receipt_retains_weak_import_without_claiming_export_admission(monkeypatch):
     from pcc.backend import macho_exec
     from pcc.backend.native_object import NativeObject
-    sections, undefined = macho_sections('_main', '_optional')
-    obj = NativeObject.from_sections(sections, undefined=undefined, weak_undefined=('_optional',))
+    sections, undefined = macho_sections('_main', '_dladdr')
+    obj = NativeObject.from_sections(sections, undefined=undefined, weak_undefined=('_dladdr',))
     monkeypatch.setattr(macho_exec, '_libsystem_exports_symbol', forbidden)
     receipt = {}
     macho_exec.link_executable([obj], link_receipt=receipt)
-    assert receipt['imports'] == [{'symbol': '_optional', 'library_ordinal': 1, 'weak': True}]
+    assert receipt['imports'] == [{'symbol': '_dladdr', 'library_ordinal': 1, 'weak': True}]
 
 
 def test_macho_selection_receipt_keeps_repeated_scan_order(monkeypatch):

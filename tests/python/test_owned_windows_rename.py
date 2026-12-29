@@ -106,6 +106,8 @@ def test_windows_rename_within_an_owned_directory_gives_the_new_name_alone(
         return pointer
 
     windows.ns.update({
+        'errno_from_windows': lambda code: {2: 2, 5: 13, 32: 13, 183: 17}.get(code, 22),
+        'note_error': lambda code, number: None,
         'MoveFileExW': move, 'CreateFileW': open_source, 'calloc': zeroed,
         'NtSetInformationFile': set_information, 'CloseHandle': lambda handle: calls.append(('close',)) or 1,
         'component_valid': windows.ns['tempdir_component_valid'],

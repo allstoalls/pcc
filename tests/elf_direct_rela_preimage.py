@@ -34,8 +34,8 @@ PREVIOUS_MERGE_FLAGS = '            type=section_type,\n            flags=raw[2]
 
 
 # setjmp and longjmp for programs that name them.
-DIVISION_OWNER_SHA256 = 'cd28016039ca1208e94350d1c12144ee77f2dfa500d99406b8d9d5c646bd80b5'
-DIVISION_CALL = '    if "div" in undefined or "ldiv" in undefined or "lldiv" in undefined or "imaxdiv" in undefined:\n        from .c_library_divisions import division_object\n        objects.append(parse_relocatable(division_object(\n            ("aarch64" if machine == EM_AARCH64 else "x86_64") + "-unknown-linux-gnu")))\n        definitions, undefined = _global_state(objects)\n'
+DIVISION_OWNER_SHA256 = 'a66110bf9dc6e9181535affcda182d3e5702ab6412fcf9785f3341acc5c621b3'
+DIVISION_CALL = '    divisions = undefined.intersection(("div", "ldiv", "lldiv", "imaxdiv"))\n    if divisions:\n        from .c_library_divisions import elf_division_object\n        objects.append(elf_division_object(divisions, machine == EM_AARCH64))\n        definitions, undefined = _global_state(objects)\n'
 JUMP_OWNER_SHA256 = 'aab150f4d471d9b19e7c6b97b46ca0dd4ea42ddce74c7618a85f6dc93ca8de1e'
 JUMP_IMPORT = 'from .linux_jump_intrinsics import JUMP_FUNCTIONS, jump_object\n'
 JUMP_CALL = '    if not undefined.isdisjoint(JUMP_FUNCTIONS):\n        # The functions share labels, so a program that has its own version of\n        # one of them must bring all that it uses.\n        objects.append(jump_object(machine == EM_AARCH64))\n        definitions, undefined = _global_state(objects)\n'

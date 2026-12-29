@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from pcc.backend.macho_exec import link_executable
+from tests.darwin_system_library import lend_system_library
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 from pcc.frontends.python.pipeline import compile_python
@@ -124,6 +125,7 @@ extern long read_order(void);
 @pytest.mark.parametrize("registers", ("0", "1"))
 def test_memset_return_order_bytes_and_unaligned_boundaries_execute(tmp_path, monkeypatch, indexed, registers):
     monkeypatch.setenv("PCC_SELF_CALLEE_SAVED_REGISTERS", registers)
+    lend_system_library(monkeypatch)
     library = emit(compile_ir(tmp_path, TARGETS[0]), indexed, tmp_path)
     driver = emit_owned_object(_c_ir(driver_source(), TARGETS[0]), TARGETS[0])
     output = tmp_path / "fills"

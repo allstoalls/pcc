@@ -284,6 +284,7 @@ def test_windows_unhandled_exception_reports_code_rva_target_and_frames():
         stack_alloc=memory.malloc, load_ptr=memory.load, load_i64=memory.load, load_i32=memory.load,
         load_i8=memory.load, store_i8=memory.store, cstr=cstr, null=lambda: 0,
         ptr_to_int=lambda value: value, int_to_ptr=lambda value: value,
+        signal_fault=lambda code: 0,
         GetModuleHandleW=lambda name: base, GetStdHandle=lambda kind: ("handle", kind),
         WriteFile=write_file, GetCurrentThreadStackLimits=stack_limits,
     )

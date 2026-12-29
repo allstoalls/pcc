@@ -69,9 +69,32 @@ def test_a_function_with_a_floating_value_makes_tail_calls(target, direct):
 
 def test_the_unwind_rows_follow_the_released_frame(monkeypatch):
     monkeypatch.setenv("PCC_SELF_X86_64_UNWIND_TABLES", "1")
+    lines = [line.strip() for line in emit_self_asm('''target triple = "x86_64-unknown-linux-gnu"
+declare void @note()
+define i64 @step(ptr %next, i64 %n) {
+entry:
+  call void @note()
+  %rest = sub i64 %n, 1
+  %result = musttail call i64 (ptr, i64) %next(ptr %next, i64 %rest)
+  ret i64 %result
+}
+''', LINUX).splitlines()]
+    jump = next(position for position, line in enumerate(lines) if line == "jmp rax")
+    assert lines[jump - 8:jump + 2] == [
+        ".cfi_remember_state", "pop rbx", ".cfi_restore 3", "pop r12", ".cfi_restore 12",
+        "pop rbp", ".cfi_def_cfa 7, 8", ".cfi_restore 6", "jmp rax", ".cfi_restore_state"]
+    start = lines.index("step:")
+    assert lines[start + 1:start + 11] == [
+        ".cfi_startproc", "push rbp", ".cfi_def_cfa_offset 16", ".cfi_offset 6, -16", "mov rbp, rsp",
+        ".cfi_def_cfa_register 6", "push r12", ".cfi_offset 12, -24", "push rbx", ".cfi_offset 3, -32"]
+
+
+def test_a_function_without_a_frame_keeps_the_unwind_rows_of_its_caller(monkeypatch):
+    monkeypatch.setenv("PCC_SELF_X86_64_UNWIND_TABLES", "1")
     lines = [line.strip() for line in emit_self_asm(str(countdown(LINUX, 3, floating=True)), LINUX).splitlines()]
-    jump = next(position for position, line in enumerate(lines) if line == "jmp r11")
-    assert lines[jump - 3:jump + 2] == ["pop rbp", ".cfi_def_cfa 7, 8", ".cfi_restore 6", "jmp r11", ".cfi_restore_state"]
+    start, end = lines.index("step:"), lines.index(".size step, .-step")
+    assert lines[start + 1] == ".cfi_startproc" and lines[end - 1] == ".cfi_endproc"
+    assert not [line for line in lines[start:end] if "rsp" in line or line.startswith((".cfi_def", ".cfi_off"))]
 
 
 @pytest.mark.parametrize("target", TARGETS)

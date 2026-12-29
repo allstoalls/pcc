@@ -90,6 +90,8 @@ class _WindowsBoundaries:
             utf16=self.utf16, free=self.free, CreateFileW=self.create,
             SetFileTime=self.set_time, CloseHandle=self.close,
             GetLastError=self.error, pcc_errno_set=self.set_errno,
+            note_error=lambda code, number: None,
+            errno_from_windows=lambda code: {5: 13, 6: 9}.get(code, 22),
         ))
 
     def ticks(self, offset):
@@ -269,7 +271,6 @@ def _check_windows_tar_time_handle_binding():
             self.locals = self.env = locals_
             self.events = []
             self.builder = SimpleNamespace(bitcast=self.bitcast)
-            self._EXTERN_CTYPE_IR = {"c_ptr": "fake-pointer-type"}
             self._try_err_block = None
 
         def bitcast(self, value, want, name=None):
@@ -279,6 +280,9 @@ def _check_windows_tar_time_handle_binding():
 
         def _fresh(self, name):
             return name
+
+        def _extern_ctype_ir(self, name):
+            return {"c_ptr": "fake-pointer-type"}[name]
 
         def _emit_expr_with_cpy_operand_cleanup(self, expr, unused, **keywords):
             assert unused == () and keywords == {"as_object": False, "rooted_pcc_lifetimes": ()}

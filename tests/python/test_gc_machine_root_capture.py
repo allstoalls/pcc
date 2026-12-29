@@ -88,8 +88,10 @@ def test_capture_executes_with_live_callee_registers_and_buffer_canaries(
     tmp_path, monkeypatch, indexed, registers,
 ):
     from pcc.backend.macho_exec import link_executable
+    from tests.darwin_system_library import lend_system_library
 
     monkeypatch.setenv("PCC_SELF_CALLEE_SAVED_REGISTERS", registers)
+    lend_system_library(monkeypatch)
     target = TARGETS[0]
     library = emit(capture_ir(tmp_path, target), indexed, tmp_path)
     trampoline = decode_native_object(encode_assembly_object(sentinel_trampoline(), target))

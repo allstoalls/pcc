@@ -116,7 +116,7 @@ def test_countstring_actual_ordinary_static_string_ir():
     # The original typed IR is unchanged since the prior qualification.
     # Bind the current x86 emitter object separately from that IR identity.
     assert sha256(str(body).encode()).hexdigest() == "5e712d0c18062d0beb274693a95d60e75eaadd5c5a38635fe8c3f706f4bbdc73"
-    assert binding.object_sha256 == "e28b55f3a2fa8b917cfebb2e74657912a7c1cd83cee065e21699bfdddcfc8ffb"
+    assert binding.object_sha256 == "eb11f80152c6738e4b69d23e6ff2bd18c6a32d79c1f31d8d49794a3a5c1d5ba2"
 
 
 @pytest.mark.parametrize("old,new",[

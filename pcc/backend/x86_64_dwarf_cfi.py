@@ -107,6 +107,43 @@ class X86CfiProcedure:
         )
 
 
+_PUSHED = {"  push rbx": 3, "  push r12": 12, "  push r13": 13, "  push r14": 14, "  push r15": 15}
+
+
+def _annotate_pushed_frame(lines: list[str], start: int) -> list[str]:
+    """Annotate a function that keeps its caller's registers with PUSH below RBP.
+
+    ``leave`` or the pops in reverse end it, before RET or the jump of a tail call.
+    """
+    rows = [*lines[:start + 1], ".cfi_startproc", lines[start + 1], ".cfi_def_cfa_offset 16", ".cfi_offset 6, -16",
+            lines[start + 2], ".cfi_def_cfa_register 6"]
+    i = start + 3
+    pushed = []
+    while lines[i] in _PUSHED:
+        pushed.append(lines[i])
+        rows += [lines[i], f".cfi_offset {_PUSHED[lines[i]]}, {-16 - 8 * len(pushed)}"]
+        i += 1
+    pops = ["  pop " + line[7:] for line in reversed(pushed)] + ["  pop rbp"]
+    while i < len(lines) - 1:
+        line = lines[i]
+        ending = pops if lines[i:i + len(pops)] == pops else ["  leave"] if line == "  leave" and not pushed else None
+        if ending is not None:
+            last = lines[i + len(ending)]
+            if last != "  ret" and not last.startswith("  jmp "):
+                raise X86EncodeError("DWARF CFI requires the canonical PCC epilogue")
+            rows.append(".cfi_remember_state")
+            for pop, push in zip(ending, reversed(pushed)):
+                rows += [pop, f".cfi_restore {_PUSHED[push]}"]
+            rows += [ending[-1], ".cfi_def_cfa 7, 8", ".cfi_restore 6", last, ".cfi_restore_state"]
+            i += len(ending) + 1
+            continue
+        if line in ("  ret", "  leave") or line.startswith(("  pop ", "  push ", "  mov rbp,", "  enter ")):
+            raise X86EncodeError("DWARF CFI does not recognize PCC's frame teardown")
+        rows.append(line)
+        i += 1
+    return [*rows, ".cfi_endproc", lines[-1]]
+
+
 def annotate_pcc_frame(lines: list[str], symbol: str, frame_size: int,
                        saved_rbx: int, saved_area: int) -> list[str]:
     """Annotate an already optimized legacy PCC frame without changing code."""
@@ -117,6 +154,14 @@ def annotate_pcc_frame(lines: list[str], symbol: str, frame_size: int,
     allocate = f"  sub rsp, {frame_size}"
     save_rbx = f"  mov QWORD PTR [rsp + {saved_rbx}], rbx"
     start = next((i for i, line in enumerate(lines) if line == label), -1)
+    if start >= 0 and lines[-1] == f".size {symbol}, .-{symbol}" and not any(
+            line.startswith(("  push ", "  pop ", "  call ", "  leave", "  enter ")) or "rsp," in line
+            for line in lines[start:]):
+        # Without a frame the return address stays where the caller put it.
+        return [*lines[:start + 1], ".cfi_startproc", *lines[start + 1:-1], ".cfi_endproc", lines[-1]]
+    if (start >= 0 and lines[-1] == f".size {symbol}, .-{symbol}" and lines[start + 1:start + 3] == [push_frame, set_frame]
+            and (lines[start + 3:start + 4] != [allocate] or save_rbx not in lines)):
+        return _annotate_pushed_frame(lines, start)
     if start < 0 or lines[start + 1:start + 4] != [push_frame, set_frame, allocate]:
         raise X86EncodeError("DWARF CFI requires the canonical PCC frame prologue")
     save = next((i for i in range(start + 4, len(lines)) if lines[i] == save_rbx), -1)

@@ -33,7 +33,7 @@ def test_host_frontier_cannot_promote_production_stages():
     assert report["production_qualified"] is False
     assert all(row["status"] == "UNRUN" for row in report["stages"].values())
     assert report["host_pcc_development"] == []
-    assert report["limits"] == {"per_process_tree_seconds": 90, "tree_rss_bytes": 1024 ** 3}
+    assert report["limits"] == {"per_process_tree_seconds": 600, "tree_rss_bytes": 1024 ** 3}
 
 
 @pytest.mark.parametrize('case', ['pass', 'missing', 'changed', 'symlink', 'extra', 'legacy'])
@@ -946,7 +946,7 @@ def test_native_alloc_validates_its_own_output(same_run_numpy_model, monkeypatch
         assert command == [state['compiler'], '--backend=self', '--no-cache', '--emit-obj', str(output),
                            '--cpp-arg=-I' + str(includes[0]), '--cpp-arg=-DNPY_INTERNAL_BUILD', str(source)]
         assert env['PCC_RUNTIME_ARCHIVE'] == state['runtime'] and cwd == root
-        assert native and timeout == 90 and rss_limit == 1024 ** 3
+        assert native and timeout == 600 and rss_limit == 1024 ** 3
         if case == 'valid':
             output.write_bytes((out / 'c.o').read_bytes())
         elif case == 'malformed':
@@ -984,7 +984,7 @@ def test_numpy_ci_separates_independent_inputs_from_objects_with_same_run_stage1
                  "needs.validation-plan.outputs.source == 'true'", "!inputs.performance_ab",
                  "contains(fromJSON(needs.validation-plan.outputs.matrix_native_stage1).include.*.platform, 'linux-x86_64')"):
         assert term in condition
-    assert '    timeout-minutes: 5\n' in consumer and '--no-install-project' in consumer
+    assert '    timeout-minutes: 20\n' in consumer and '--no-install-project' in consumer
     assert "stage1-native-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}" in consumer
     assert '--stage1-private-config-bundle' in consumer and 'run-id:' not in consumer
     assert '--native-alloc-object' in consumer

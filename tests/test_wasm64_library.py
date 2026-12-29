@@ -18,9 +18,8 @@ import pytest
 
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.wasm64_link import link_wasm64
-from pcc.backend.c_library_divisions import division_object
 from pcc.backend.c_library_names import library_aliases
-from pcc.backend.wasm64_program import HOST_FUNCTIONS
+from pcc.backend.wasm64_program import HOST_FUNCTIONS, division_object
 from pcc.driver.cli_core import cli_main
 from tests.wasm64_host import HOST, UNAVAILABLE, call_exports, run_script
 
@@ -105,7 +104,7 @@ define i64 @divided(i64 %a, i64 %b) {
     for _name, data in objects:
         for symbol in WasmInput(data, "object").symbols:
             (wanted if symbol.undefined else defined).add(symbol.name)
-    archive = {name: ("division", division_object(TARGET)) for name in ("div",)}
+    archive = {name: ("division", division_object()) for name in ("div",)}
     unit = ("wrappers", emit_owned_object("\n".join(wrappers), TARGET))
     exports = ["fma_bits", "fmal_bits", "remainder_bits", "quotient_bits", "next_bits", "divided"]
     return link_wasm64([unit, *objects], exports, archive=archive, aliases=library_aliases(),

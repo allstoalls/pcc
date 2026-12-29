@@ -16,6 +16,9 @@ STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
 MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 OWNED_SYMBOLS = {
+    "pcc_gc_backend0_filter_exported_views",
+    "pcc_gc_backend0_prepare_memoryview_exports",
+    "pcc_gc_backend0_retain_exported_views",
     "pcc_gc_backend0_ignore_value_edge",
     "pcc_gc_backend0_rearm_raw_weak_candidates",
     "pcc_gc_backend0_recheck_batch_mode",
@@ -91,7 +94,6 @@ RAW_IMPORTS = {
     "pcc_gc_backend0_mark_reachable",
     "pcc_gc_backend0_visit_subtract",
     # Mapped native roots use the runtime's atomic pointer load.
-    "pcc_gc_load_ptr",
     "pcc_gc_continuation_root_head",
     "pcc_gc_default_table_lock",
     "pcc_gc_default_table_unlock",
@@ -142,6 +144,9 @@ RAW_IMPORTS = {
     "py_user_del_dispatch",
     "py_weakref_invalidate",
     "py_weakref_clear_gc0_candidates",
+    "pcc_memoryview_gc_has_exports",
+    "pcc_memoryview_gc_prepare_clear",
+    "pcc_thread_gc_release_hold",
 }
 
 
@@ -255,7 +260,8 @@ def test_backend0_collector_compiles_as_strict_object(tmp_path: Path, emitter: s
         line.split()[-1].lstrip("_")
         for line in undefined.stdout.splitlines()
         if line.strip()
-    } - COMPILER_SUPPORT == RAW_IMPORTS
+        # Mach-O reaches a thread's storage through dyld. LLVM clears memory with bzero on macOS.
+    } - COMPILER_SUPPORT - {"tlv_bootstrap", "memset", "bzero"} == RAW_IMPORTS - {"memset"}
 
     symbols = subprocess.run(
         ["nm", "-g", str(obj)],

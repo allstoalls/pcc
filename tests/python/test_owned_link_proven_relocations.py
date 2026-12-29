@@ -17,6 +17,7 @@ import pytest
 from pcc.backend import macho_spec as spec
 from pcc.backend import native_object as native_object_module
 from pcc.backend.macho_exec import link_executable
+from tests.darwin_system_library import lend_system_library
 from pcc.backend.macho_link import link_relocatable_native
 from pcc.backend.macho_obj import (
     DATA_SECTION_FLAGS,
@@ -336,6 +337,7 @@ def _mixed_text_inputs():
 # The final link checks its imports against the libSystem of the host.
 @pytest.mark.pcc_gate(platforms=("darwin",))
 def test_macho_text_links_identically_without_individual_records(monkeypatch):
+    lend_system_library(monkeypatch)
     main, helper = _mixed_text_inputs()
     expected = link_executable([_macho(main), _macho(helper)])
     cases = (

@@ -84,16 +84,16 @@ def test_final_builtin_archive_does_not_rescan_discarded_state(
     ) is output
     assert inputs == ([] if consume else original)
     states = [event[1] for event in events if event[0] == "state"]
-    assert len(states) == count
-    if count:
-        assert states[0] == ({"_main"}, {"_late"})
+    # Without an archive one scan finds the functions that the linker itself supplies.
+    assert len(states) == max(count, 1)
+    assert states[0] == ({"_main"}, {"_late"})
     if count == 2:
         assert states[1] == ({"_main", "_early", "_late"}, {"_next"})
     expected_names = ["early.o", "late.o", "next.o"][:0 if not count else count + 1]
     assert [row["member"] for row in selected] == expected_names
     assert [row["archive_index"] for row in selected] == ([0, 0, 1][:len(expected_names)])
     assert [event[0] for event in events] == (
-        ["validate"] + ["state", "read"] * count
+        ["validate"] + (["state", "read"] * count or ["state"])
         + (["validate"] if count else []) + ["merge"]
     )
     assert events[-1] == ("merge", 1 + len(expected_names), {

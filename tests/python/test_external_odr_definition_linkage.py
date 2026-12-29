@@ -94,12 +94,12 @@ def test_ordinary_wire_omits_marker_and_legacy_module_remains_readable(tmp_path,
 
 
 @pytest.mark.parametrize("target", [TARGET, "amd64-linux", "arm64-apple-darwin", "aarch64-apple-macosx15.0",
-                                    "aarch64-unknown-linux-gnu", "arm64-linux-musl"])
+                                    "aarch64-unknown-linux-gnu", "arm64-linux-musl", "x86_64-pc-windows-msvc"])
 def test_capability_uses_owned_target_contract(target):
     assert supports_external_odr_function_definitions(target)
 
 
-@pytest.mark.parametrize("target", ["arm64-linuxjunk", "x86_64-pc-windows-msvc", "x86_64-linux-windows-msvc", "arm64-notapple-darwinjunk"])
+@pytest.mark.parametrize("target", ["arm64-linuxjunk", "arm64-notapple-darwinjunk"])
 def test_unsupported_targets_are_not_admitted(target):
     assert not supports_external_odr_function_definitions(target)
     diagnostic = ("unsupported C target ABI" if target in ("arm64-notapple-darwinjunk", "arm64-linuxjunk")
