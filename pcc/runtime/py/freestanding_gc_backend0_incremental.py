@@ -523,7 +523,8 @@ def _scan_requires_stop(obj, tag: i64) -> i64:
             or tag == abi_constant("object.type.thread")
             or tag == abi_constant("object.type.func")
             or tag == abi_constant("object.type.class")
-            or tag == abi_constant("object.type.tuple")):
+            or tag == abi_constant("object.type.tuple")
+            or tag == abi_constant("object.type.property")):
         return 1
     if tag == abi_constant("object.type.list"):
         if (atomic_load_i32(obj, abi_constant("object.header.flags_offset"), "acquire")
