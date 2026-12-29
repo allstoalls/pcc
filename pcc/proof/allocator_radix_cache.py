@@ -47,13 +47,13 @@ def in_slab_index(key: Nat,base: Nat,lower: Eq[base<=key,True]) -> Eq[base+(key-
 
 def hit_agrees(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,span: Nat,key: Nat,
         base: Nat,
-        live: Eq[span==0,False],
+        live: Eq[span==0,False], kind: Eq[read(span)(0)==1,True],
         descriptor: Eq[cached_base(read,span),base],
         lower: Eq[base<=key,True],inside: Eq[key-base<16,True],
         coverage: Pi[Nat,lambda i:Fn[Eq[i<16,True],Eq[actual_walk(read,root,base+i),span]]]) -> Eq[
         actual_walk(read,root,key),cache_hit(read,span,key)]:
     authoritative: Eq[actual_walk(read,root,key),span] = rewrite(sym(in_slab_index(key,base,lower)),coverage(key-base)(inside))
-    return rewrite(live,rewrite(descriptor,rewrite(lower,rewrite(inside,authoritative))))
+    return rewrite(live,rewrite(descriptor,rewrite(lower,rewrite(inside,rewrite(kind,authoritative)))))
 
 
 def admitted_probe(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,cached: Nat,key: Nat,
@@ -70,7 +70,7 @@ def admitted_probe(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,cached: Nat,key: Nat,
 
 def covered_probe(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,cached: Nat,key: Nat,
         base: Nat,low: Eq[key==0,False],high: Eq[281474976710656<=key,False],
-        live: Eq[cached==0,False],descriptor: Eq[cached_base(read,cached),base],
+        live: Eq[cached==0,False],kind: Eq[read(cached)(0)==1,True],descriptor: Eq[cached_base(read,cached),base],
         coverage: Pi[Nat,lambda i:Fn[Eq[i<16,True],Eq[actual_walk(read,root,base+i),cached]]]) -> Eq[
         probe(read,root,cached,key),actual_walk(read,root,key)]:
     match known(base<=key):
@@ -86,7 +86,7 @@ def covered_probe(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,cached: Nat,key: Nat,
                         absurd(true_is_false(cache_hit(read,cached,key)==0,miss,hit)))
                 case Inl(inside):
                     return admitted_probe(read,root,cached,key,low,high,lambda hit:
-                        hit_agrees(read,root,cached,key,base,live,descriptor,lower,inside,coverage))
+                        hit_agrees(read,root,cached,key,base,live,kind,descriptor,lower,inside,coverage))
 
 
 def empty_cache_probe(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,key: Nat,
@@ -121,3 +121,22 @@ def not_object_preserves(read: Fn[Nat,Fn[Nat,Nat]],cached: Nat,key: Nat,
         live: Eq[span==0,False],kind: Eq[read(span)(0)==1,False]) -> Eq[
         fill_value(read,span,cached,key,True),cached]:
     return rewrite(low,rewrite(high,rewrite(miss,rewrite(live,rewrite(kind,Refl())))))
+
+def raw_never_hits(read: Fn[Nat,Fn[Nat,Nat]],span: Nat,key: Nat,
+        kind: Eq[read(span)(0)==1,False]) -> Eq[cache_hit(read,span,key),0]:
+    match known(span==0):
+        case Inl(empty):
+            return rewrite(empty,Refl())
+        case Inr(live):
+            match known(page_in_slab(key,cached_base(read,span))):
+                case Inl(inside):
+                    return rewrite(live,rewrite(inside,rewrite(kind,Refl())))
+                case Inr(outside):
+                    return rewrite(live,rewrite(outside,Refl()))
+
+
+def raw_probe_walks(read: Fn[Nat,Fn[Nat,Nat]],root: Nat,cached: Nat,key: Nat,
+        low: Eq[key==0,False],high: Eq[281474976710656<=key,False],
+        kind: Eq[read(cached)(0)==1,False]) -> Eq[
+        probe(read,root,cached,key),actual_walk(read,root,key)]:
+    return rewrite(low,rewrite(high,rewrite(raw_never_hits(read,cached,key,kind),Refl())))

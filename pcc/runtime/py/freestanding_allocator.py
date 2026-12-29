@@ -19,6 +19,7 @@ from pcc.unsafe import (
     atomic_load_i32,
     atomic_load_i64,
     atomic_store_i64,
+    atomic_store_i32,
     atomic_rmw_i64,
     define_global_i32,
     define_global_i64,
@@ -1690,15 +1691,15 @@ def _granule_radix_span_probe(key: i64) -> c_ptr:
     lock-free find)."""
     if key <= 0 or logical_shift_right_i64(key, 48) != 0:
         return null()
-    cached_bits: i64 = load_i64(
+    cached_bits: i64 = atomic_load_i64(
         global_addr("pcc_allocator_granule_span_cache"),
-        (logical_shift_right_i64(key, 4) & 4095) * 8,
+        (logical_shift_right_i64(key, 4) & 4095) * 8, "acquire",
     )
     if cached_bits != 0:
         cached_page: i64 = key - logical_shift_right_i64(
             ptr_diff(load_ptr(int_to_ptr(cached_bits), 16), null()), 12
         )
-        if cached_page >= 0 and cached_page < 16:
+        if cached_page >= 0 and cached_page < 16 and load_i64(int_to_ptr(cached_bits), 0) == 1:
             return int_to_ptr(cached_bits)
     return _granule_radix_walk(key)
 
@@ -1711,23 +1712,22 @@ def _granule_radix_span_key(key: i64) -> c_ptr:
     # free(), publish and retire stop walking four radix levels per object.
     # Any reader may cache an object (kind 1) span -- those are never retired
     # and a key is never rebound.  Raw (kind 2) spans are cached only by
-    # allocator-lock holders (``_granule_span_locked``) and retirement clears
-    # them before the address can be reused, so a hit is exactly what the
-    # radix leaf would answer.  A hit is accepted only when the cached slab's
-    # sixteen granules cover this page.
+    # allocator-lock holders (``_granule_span_locked``). Lock-free readers
+    # must ignore raw cache entries: a descriptor can outlive its binding.
+    # An object hit also requires coverage of this page.
     cache = global_addr("pcc_allocator_granule_span_cache")
     cache_slot: i64 = (logical_shift_right_i64(key, 4) & 4095) * 8
-    cached_bits: i64 = load_i64(cache, cache_slot)
+    cached_bits: i64 = atomic_load_i64(cache, cache_slot, "acquire")
     if cached_bits != 0:
         cached_page: i64 = key - logical_shift_right_i64(
             ptr_diff(load_ptr(int_to_ptr(cached_bits), 16), null()), 12
         )
-        if cached_page >= 0 and cached_page < 16:
+        if cached_page >= 0 and cached_page < 16 and load_i64(int_to_ptr(cached_bits), 0) == 1:
             return int_to_ptr(cached_bits)
     span = _granule_radix_walk(key)
     if ptr_is_null(span) == 0 and load_i64(span, 0) == 1:
-        if load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0) != 0:
-            store_i64(cache, cache_slot, ptr_diff(span, null()))
+        if atomic_load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0, "acquire") != 0:
+            atomic_store_i64(cache, cache_slot, ptr_diff(span, null()), "release")
     return span
 
 
@@ -1748,15 +1748,24 @@ def _granule_span_locked(ptr) -> c_ptr:
     ``_granule_retire_slab_locked`` clears a retired span's entries before its
     address can be reused.  Lock-free readers cache object spans only.
     """
-    span = pcc_gc_granule_span(ptr)
+    if ptr_is_null(ptr) != 0:
+        return null()
+    key: i64 = logical_shift_right_i64(ptr_diff(ptr, null()), 12)
+    if key <= 0 or logical_shift_right_i64(key, 48) != 0:
+        return null()
+    cache = global_addr("pcc_allocator_granule_span_cache")
+    cache_slot: i64 = (logical_shift_right_i64(key, 4) & 4095) * 8
+    cached_bits: i64 = atomic_load_i64(cache, cache_slot, "acquire")
+    if cached_bits != 0:
+        cached_page: i64 = key - logical_shift_right_i64(
+            ptr_diff(load_ptr(int_to_ptr(cached_bits), 16), null()), 12
+        )
+        if cached_page >= 0 and cached_page < 16:
+            return int_to_ptr(cached_bits)
+    span = _granule_radix_span_key(key)
     if ptr_is_null(span) == 0 and load_i64(span, 0) == 2:
-        if load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0) != 0:
-            key: i64 = logical_shift_right_i64(ptr_diff(ptr, null()), 12)
-            store_i64(
-                global_addr("pcc_allocator_granule_span_cache"),
-                (logical_shift_right_i64(key, 4) & 4095) * 8,
-                ptr_diff(span, null()),
-            )
+        if atomic_load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0, "acquire") != 0:
+            atomic_store_i64(cache, cache_slot, ptr_diff(span, null()), "release")
     return span
 
 
@@ -1879,8 +1888,7 @@ def _granule_retire_slab_locked(slab) -> i64:
         cache_slot: i64 = (
             logical_shift_right_i64(base_key + page_index, 4) & 4095
         ) * 8
-        if load_i64(span_cache, cache_slot) == span_bits:
-            store_i64(span_cache, cache_slot, 0)
+        atomic_cas_i64(span_cache, cache_slot, span_bits, 0, "acq_rel", "acquire")
         page_index = page_index + 1
     table = global_load_ptr("pcc_allocator_granule_table")
     if ptr_is_null(table) == 0:
@@ -2760,7 +2768,7 @@ def pcc_allocator_object_side_slot(ptr, create: i64) -> c_ptr:
     # array, and the cell's number comes from a multiplication that is checked.
     # pcc/proof/side_slot.py: the same address as the general way gives.
     address: i64 = ptr_diff(ptr, null())
-    cached: i64 = load_i64(global_addr("pcc_allocator_granule_span_cache"), (logical_shift_right_i64(address, 16) & 4095) * 8)
+    cached: i64 = atomic_load_i64(global_addr("pcc_allocator_granule_span_cache"), (logical_shift_right_i64(address, 16) & 4095) * 8, "acquire")
     if cached != 0:
         span = int_to_ptr(cached)
         slab_offset: i64 = address - load_i64(span, 16)
@@ -3182,11 +3190,11 @@ def _granule_object_start_uncached(ptr, object_bits: i64, object_slot: i64) -> i
     ) * 8
     cache = global_addr("pcc_allocator_granule_span_cache")
     span_bits: i64 = 0
-    cached_bits: i64 = load_i64(cache, cache_slot)
+    cached_bits: i64 = atomic_load_i64(cache, cache_slot, "acquire")
     if cached_bits != 0:
         cached_base = load_ptr(int_to_ptr(cached_bits), 16)
         cached_offset: i64 = ptr_diff(ptr, cached_base)
-        if cached_offset >= OBJECT_PREFIX_COMPACT and cached_offset < 65536:
+        if cached_offset >= OBJECT_PREFIX_COMPACT and cached_offset < 65536 and load_i64(int_to_ptr(cached_bits), 0) == 1:
             span_bits = cached_bits
     if span_bits == 0:
         root_bits: i64 = atomic_load_i64(
@@ -3223,8 +3231,8 @@ def _granule_object_start_uncached(ptr, object_bits: i64, object_slot: i64) -> i
         # Only object bindings survive trim/address reuse. A raw descriptor
         # remains allocated after retirement but no longer owns its address.
         if load_i64(int_to_ptr(span_bits), 0) == 1:
-            if load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0) != 0:
-                store_i64(cache, cache_slot, span_bits)
+            if atomic_load_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0, "acquire") != 0:
+                atomic_store_i64(cache, cache_slot, span_bits, "release")
     span = int_to_ptr(span_bits)
     if load_i64(span, 0) != 1:
         return -1
@@ -3519,15 +3527,17 @@ def pcc_allocator_granule_span_cache_set_fill(enabled: i64) -> i64:
     load of a zero slot and one compare, which biases against the cache rather
     than for it.
     """
+    # Quiescent benchmark control; concurrent fills are atomic but need
+    # not obey the new setting until their in-flight probes finish.
     cache = global_addr("pcc_allocator_granule_span_cache")
     index: i64 = 0
     while index < 4096:
-        store_i64(cache, index * 8, 0)
+        atomic_store_i64(cache, index * 8, 0, "release")
         index = index + 1
     value: i64 = 0
     if enabled != 0:
         value = 1
-    store_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0, value)
+    atomic_store_i32(global_addr("pcc_allocator_granule_span_cache_fill"), 0, value, "release")
     return 1
 
 

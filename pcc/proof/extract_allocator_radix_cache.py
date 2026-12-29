@@ -13,8 +13,8 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 FINGERPRINTS = {
-    "_granule_radix_span_probe": "bc869d7d936da3487c467af47eaa39a83897a8d097831d543f1be84fbadfe744",
-    "_granule_radix_span_key": "2953787add64b93d30c12dbe9079b74f506cd2659963168ad6e804700e241412",
+    "_granule_radix_span_probe": "9253c1811189d9c3e9d9eba84df565d5d0cca594131c93566b171afb1015da40",
+    "_granule_radix_span_key": "13a5bc951167696e31c3330a771d39a5dc9cabfb7c188634c559ea118aaae195",
 }
 GLOBALS = {
     "pcc_allocator_granule_span_cache": ("define_global_i64_array", [0] * 4096),
@@ -28,7 +28,7 @@ def translate(allocator=SOURCE):
     validate_walk(tree)
     validate_bindings(tree, {
         **{n: ("pcc.unsafe", n) for n in (
-            "load_i64", "load_i32", "load_ptr", "store_i64", "ptr_diff",
+            "load_i64", "atomic_load_i64", "atomic_load_i32", "load_ptr", "atomic_store_i64", "ptr_diff",
             "ptr_is_null", "global_addr", "logical_shift_right_i64",
             "int_to_ptr", "null", "define_global_i64_array", "define_global_i32")},
         "i64": ("pcc", "i64"),
@@ -82,7 +82,7 @@ def page_in_slab(key: Nat, base: Nat) -> Bool:
 def cache_hit(read: Fn[Nat, Fn[Nat, Nat]], span: Nat, key: Nat) -> Nat:
     if span == 0:
         return 0
-    if page_in_slab(key, cached_base(read, span)):
+    if page_in_slab(key, cached_base(read, span)) and read(span)(0) == 1:
         return span
     return 0
 

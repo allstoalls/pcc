@@ -21,7 +21,7 @@ from pcc.proof.ways import Unsupported
 
 EXPECTED = '''
 address: i64 = ptr_diff(ptr, null())
-cached: i64 = load_i64(global_addr("pcc_allocator_granule_span_cache"), (logical_shift_right_i64(address, 16) & 4095) * 8)
+cached: i64 = atomic_load_i64(global_addr("pcc_allocator_granule_span_cache"), (logical_shift_right_i64(address, 16) & 4095) * 8, "acquire")
 if cached != 0:
     span = int_to_ptr(cached)
     slab_offset: i64 = address - load_i64(span, 16)

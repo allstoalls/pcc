@@ -6,7 +6,7 @@ from pcc.proof.extract_allocator_hash_probe import SOURCE, translate as validate
 from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
-RETIRE = "6b9e9c04198e3ae2d1e62ffb96e8c9107f8d56c3af88972821bb7a64dbedfd0e"
+RETIRE = "2118fda10b98efe1e0d62efcdae5b19b0e408d2b2100054e99f49cf57a30a0c7"
 
 
 def translate(allocator=SOURCE):
@@ -16,7 +16,7 @@ def translate(allocator=SOURCE):
         **{n: ("pcc.unsafe", n) for n in (
             "ptr_is_null", "ptr_diff", "logical_shift_right_i64", "null",
             "load_i64", "store_i64", "global_addr", "global_load_ptr",
-            "ptr_add", "atomic_store_i64")},
+            "ptr_add", "atomic_store_i64", "atomic_cas_i64")},
         **{n: ("function", n) for n in (
             "_granule_retire_slab_locked", "_granule_find_slot",
             "_granule_radix_leaf_slot_locked", "pcc_gc_granule_span")},
