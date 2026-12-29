@@ -87,6 +87,7 @@ from pcc.frontends.c.codegen.c_libc_declarations import (
     refresh_libc_registry_from_declarative,
 )
 from pcc.frontends.c.codegen.c_complex_lowering import CComplexLoweringMixin
+from pcc.frontends.c.codegen.c_float_constants import convert_number, negate_number
 from pcc.frontends.c.codegen.c_vector_lowering import CVectorLoweringMixin, is_vector_ir_type
 from pcc.frontends.c.codegen.c_expression_flow import CExpressionFlowMixin
 from pcc.frontends.c.codegen.c_unevaluated_types import CUnevaluatedTypeMixin, UnevaluatedVLAType
@@ -1353,6 +1354,9 @@ class CCodeGenerator(
         return self._is_unsigned_val(lhs) or self._is_unsigned_val(rhs)
 
     def _int_to_float(self, val, target_type):
+        folded = convert_number(val, target_type, self._is_unsigned_val(val))
+        if folded is not None:
+            return folded
         if self._is_unsigned_val(val):
             return self.builder.uitofp(val, target_type)
         return self.builder.sitofp(val, target_type)
@@ -3301,7 +3305,7 @@ class CCodeGenerator(
             elif is_vector_ir_type(operand.type):
                 result = self._vector_unary("-", operand)
             else:
-                result = self.builder.fneg(operand, "negtmp")
+                result = negate_number(operand) or self.builder.fneg(operand, "negtmp")
 
         elif node.op == "!":
             operand, _ = self.codegen(node.expr)
@@ -3887,6 +3891,9 @@ class CCodeGenerator(
         if isinstance(val.type, ir.IntType) and self._is_floating_ir_type(target_type):
             return self._int_to_float(val, target_type)
         if self._is_floating_ir_type(val.type) and isinstance(target_type, ir.IntType):
+            folded = convert_number(val, target_type, target_unsigned is True)
+            if folded is not None:
+                return self._apply_integer_target_signedness(folded, target_unsigned)
             if target_unsigned is True:
                 return self._tag_unsigned(self.builder.fptoui(val, target_type))
             return self._apply_integer_target_signedness(

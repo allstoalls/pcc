@@ -1,5 +1,8 @@
 import os
+import struct
 import sys
+
+import pytest
 
 this_dir = os.path.dirname(os.path.abspath(__file__))
 # tests/{c,python}/<file>.py -> repo root is two levels up. This used to
@@ -135,3 +138,31 @@ def test_implicit_float_to_signed_return_still_uses_fptosi():
     ir_text = _generate_ir(source)
     assert "fptosi double" in ir_text
     assert "fptoui double" not in ir_text
+
+
+@pytest.mark.parametrize("expression, folded", [
+    # In range: toward zero.
+    ("(int)3.99", "i32 3"), ("(int)-3.99", "i32 -3"), ("(unsigned)4294967295.5", "i32 4294967295"),
+    ("(long long)1e18", "i64 1000000000000000000"),
+    # Outside the type the value is undefined in C. GCC gives the nearest one.
+    ("(int)2147483648.0f", "i32 2147483647"), ("(int)-1e30", "i32 -2147483648"), ("(int)(float)2147483647", "i32 2147483647"),
+    ("(unsigned)-5.0", "i32 0"),
+    # An integer constant is rounded once, to the type of the cast.
+    ("(float)16777217", "float 0x4170000000000000"), ("(double)9007199254740993LL", "double 0x4340000000000000"),
+    ("(float)4294967295u", "float 0x41F0000000000000"), ("-2.5", "double 0xC004000000000000"), ("-0.0", "double 0x8000000000000000"),
+])
+def test_a_constant_conversion_is_done_while_compiling(expression, folded):
+    result = {"i32": "int", "i64": "long long"}.get(folded.split()[0], folded.split()[0])
+    text = _generate_ir(f"{result} f(void) {{ return {expression}; }}")
+    returned = next(line.strip() for line in text.splitlines() if line.strip().startswith("ret "))
+    kind, number = returned.removeprefix("ret ").split()
+    expected_kind, expected = folded.split()
+    assert kind == expected_kind
+    if kind.startswith("i"):
+        assert (int(number) - int(expected)) % (1 << int(kind[1:])) == 0
+    else:
+        assert struct.pack(">d", _double(number)) == struct.pack(">d", _double(expected))
+
+
+def _double(text):
+    return struct.unpack(">d", bytes.fromhex(text[2:]))[0] if text.startswith("0x") else float(text)

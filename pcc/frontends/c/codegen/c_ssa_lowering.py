@@ -7,6 +7,7 @@ SSA lowering calls that single policy owner through self.
 
 from pcc.ir.compat import ir_c as ir
 
+from pcc.frontends.c.codegen.c_float_constants import convert_number
 from pcc.frontends.c.codegen.c_types import get_ir_type_from_names, int8_t, int32_t, int64_t
 from pcc.frontends.c.ast import c_ast as c_ast
 
@@ -841,11 +842,17 @@ class CSSALoweringMixin:
         # path, matching the generic implicit conversion's signedness choice.
         _FLOAT_TYPES = (ir.HalfType, ir.FloatType, ir.DoubleType)
         if isinstance(operand.type, _FLOAT_TYPES) and isinstance(target_type, ir.IntType):
+            folded = convert_number(operand, target_type, self._ssa_is_unsigned_type(result_type_name))
+            if folded is not None:
+                return folded
             if self._ssa_is_unsigned_type(result_type_name):
                 return self.builder.fptoui(operand, target_type)
             return self.builder.fptosi(operand, target_type)
         # Integer → float: pick signed vs unsigned based on source.
         if isinstance(operand.type, ir.IntType) and isinstance(target_type, _FLOAT_TYPES):
+            folded = convert_number(operand, target_type, self._ssa_is_unsigned_type(operand_type_name))
+            if folded is not None:
+                return folded
             if self._ssa_is_unsigned_type(operand_type_name):
                 return self.builder.uitofp(operand, target_type)
             return self.builder.sitofp(operand, target_type)

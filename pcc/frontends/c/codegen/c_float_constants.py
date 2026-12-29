@@ -4,6 +4,7 @@ Only compiler-owned integer arithmetic is used. A wide literal never passes
 through the host's binary64 representation before reaching its target format.
 """
 from pcc.backend.wide_float import encode_float_bits, encode_ratio, decode_float_bits
+from pcc.ir.compat import ir_c as ir
 
 
 class ConstFloatValue:
@@ -122,3 +123,45 @@ class ConstFloatValue:
         if op == ">": return cmp > 0
         if op == ">=": return cmp >= 0
         raise ValueError("invalid floating comparison: " + op)
+
+
+def convert_number(value, target_type, unsigned):
+    """An IR constant converted between integer and floating type, or None if that needs code.
+
+    A floating value outside the integer type has no defined result. It becomes
+    the nearest integer, as GCC folds it; an x86-64 instruction would give the
+    smallest one. ``unsigned`` describes the integer side.
+    """
+    if not isinstance(value, ir.Constant):
+        return None
+    number = value.value
+    if isinstance(value.type, ir.IntType):
+        if not isinstance(number, int) or not isinstance(target_type, (ir.FloatType, ir.DoubleType)):
+            return None
+        bits = value.type.width
+        number &= (1 << bits) - 1
+        if not unsigned and number >> (bits - 1):
+            number -= 1 << bits
+        rounded = ConstFloatValue.convert(number, 32 if isinstance(target_type, ir.FloatType) else 64)
+        return ir.Constant(target_type, float(rounded))
+    if not isinstance(number, (float, ConstFloatValue)) or not isinstance(target_type, ir.IntType):
+        return None
+    exact = number if isinstance(number, ConstFloatValue) else ConstFloatValue.convert(number, 64)
+    sign, numerator, denominator, special = decode_float_bits(exact.bits, exact.width)
+    if special:
+        return None
+    integer = numerator // denominator
+    if sign:
+        integer = -integer
+    low, high = (0, (1 << target_type.width) - 1) if unsigned else (
+        -(1 << (target_type.width - 1)), (1 << (target_type.width - 1)) - 1)
+    return ir.Constant(target_type, min(max(integer, low), high))
+
+
+def negate_number(value):
+    """The negated floating IR constant, or None if that needs code. A NaN keeps its instruction and its sign."""
+    if not isinstance(value, ir.Constant) or not isinstance(value.value, (float, ConstFloatValue)):
+        return None
+    if isinstance(value.value, float) and value.value != value.value:
+        return None
+    return ir.Constant(value.type, -value.value)
