@@ -63,6 +63,7 @@ qualified:
 |---|---|
 | `scripts/bootstrap.py` | The three-stage self-host build (`pcc0 -> pcc1 -> pcc2 -> pcc3`): pure Python, no shell. Owned `self` backend only: the LLVM oracle route was removed with the llvmlite dependency, so `--backend llvm` fails closed. Runs each stage under the process-tree guard (Job-object supervisor on Windows), executes the freshly built compiler natively (gate + refcount-provenance smoke), and requires byte identity on every format -- there is no metadata-normalized acceptance path. The chain ends after Stage2 when `pcc2` equals `pcc1`, the compiler that built it; otherwise Stage3 must give `pcc3` equal to `pcc2`. `--require-stage3` runs Stage3 anyway. Any drift is reported with its first differing offset and differing page count. |
 | `scripts/run_test_gates.py --gate NAME` | Closure/gate runners that used to be one shell script each: `b1-b6`, `d2-d6`, `final-language`, `coroutine-scheduler-roots`, `goal-closure-bundle`, `gc-production-contract`, `gc-longrun`. `--list` prints the names. |
+| `scripts/research/measure_bootstrap_pair.py` | [Measure the ordinary self build](#measure-the-ordinary-self-build) from one frozen source with six workers per stage. |
 | `scripts/verify_nolibpython.py` | No-libpython ratchet: rebuild the runtime archive, link a C smoke, then inspect the artifact's own load commands/imports (ELF dynamic section, Mach-O dylibs, PE import table) for libpython — no `ldd`/`readelf`/`nm`. |
 | `python -m scripts.numpy_census_parity BUILD RUNTIME CYTHON_REFERENCE HOST NATIVE` | Check both complete [NumPy scalar builds](developer-reference.md#source-compilation-and-linking) on macOS arm64. Supply the configured Meson directory, common runtime archive, independent Cython reference directory and the two census directories in pcc0, pcc1 order. Recheck header generation, Cython jobs, compile commands, object and extension bytes against local files. Run import and behavior tests separately. |
 | `python -m scripts.numpy_install_site OUT` | Install a [fresh NumPy source build](developer-reference.md#source-compilation-and-linking) through the building compiler's offline pip command. Set `PCC_RUNTIME_ARCHIVE` and, for native installation, `PCC1_BINARY`. Use `OUT/installed` as the only package site. |
@@ -145,6 +146,34 @@ Run `python -m scripts.research.compare_export_batches --source-root ROOT --nati
 under the same performance lock and process-tree guard. The tool uses one frozen native
 compiler, plans three sizes from the same package, and checks every lifted tree and the
 merged export graph against an independently executed control before reporting serial cost.
+
+## Measure the ordinary self build
+
+Only the coordinator runs this, with bootstrap approval. Start from a clean
+commit and an external, unused `OUT` directory. Set `PAIR` to a new path
+under it. Check the [resource rules](validation-workflow.md#heavy-builds-timing-and-bootstrap)
+before each launch.
+
+```sh
+export PCC_THREADS=1 PCC_REFCOUNT_KIND=atomic PCC_RUNTIME_BUILD_JOBS=6 PCC_NO_AUTO_PCC1=1
+uv run --frozen python scripts/build_runtime_archive.py --out "$OUT/archive"
+uv run --frozen python -m scripts.research.measure_bootstrap_pair "$PAIR"
+```
+
+The driver runs `scripts/bootstrap.py --stage 2 --backend self` under the
+shared lock and process-tree watchdog. It leaves host emission unsplit,
+uses the normal deferred native continuation and keeps the Python IR tier
+off in both stages. Each stage has a 1,800 s compile deadline. The full
+chain has a 3,600 s deadline and a 12 GiB tree cap.
+
+Read `pair-1/pair.json` with the phase profiles and the two compile guards
+under `pair-1/images`. Wall time includes the execution barrier, CPU and
+per-stage tree peaks cover compilation, and the outer peak covers both
+stages. Record background load and repeat with a new `--sample` number on
+the same frozen inputs if needed. Keep busy windows diagnostic. A single
+pair cannot attribute a speedup. This route checks the two compiler images
+and per-module IR counts. Use separate split-host evidence below for
+individual PIDX and PCO byte comparisons.
 
 ## Rank bootstrap costs offline
 

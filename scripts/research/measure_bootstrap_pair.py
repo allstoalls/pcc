@@ -1,0 +1,214 @@
+"""Run the ordinary, unsplit host and deferred native self builds in one cold chain.
+
+Use only with bootstrap approval, from the coordinating checkout. The two
+compilers get the same input, self backend, runtime and worker envelope.
+The driver measures one observation, never a performance verdict.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from scripts import build_runtime_archive, perf_host_load, pcc_optimization_trials
+from scripts.file_lock import exclusive_file_lock, performance_lock_path
+from scripts.pcc_optimization_opportunities import duration, require
+from scripts.pcc_optimization_trials import sha
+from scripts.research.compare_bootstrap_workers import compare
+
+
+FILES = ("pcc", "scripts", "utils", ".python-version", "run.py", "pyproject.toml", "uv.lock", "hatch_build.py")
+RUNTIME = "libpy_runtime_pcc_py.a"
+CAP = 12 << 30
+
+
+def _write(path, value):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
+        stream.write("\n")
+
+
+def _inputs(directory):
+    source = directory / "source"
+    files = {p.relative_to(source).as_posix(): sha(p) for p in sorted(source.rglob("*")) if p.is_file()}
+    return dict(source_files=len(files), source_sha256=pcc_optimization_trials.digest(files),
+                runtime={suffix: sha(directory / "runtime" / (RUNTIME + suffix))
+                         for suffix in ("", ".capi_syms", ".provenance.json")})
+
+
+def freeze(directory):
+    """One archive per revision. Later measurements reuse the identical source path."""
+    def git(*args, **kwargs):
+        return subprocess.run(["git", *args], cwd=ROOT, check=True, timeout=90, **kwargs)
+
+    revision = git("rev-parse", "HEAD", capture_output=True, text=True).stdout.strip()
+    git("diff", "--exit-code", "--quiet", revision, "--", *FILES)
+    if not directory.exists():
+        archive = build_runtime_archive.current_archive()
+        require(archive and Path(archive).is_file(), "build the matching runtime archive first")
+        directory.mkdir(parents=True)
+        (directory / "runtime").mkdir()
+        for suffix in ("", ".capi_syms", ".provenance.json"):
+            shutil.copyfile(archive + suffix, directory / "runtime" / (RUNTIME + suffix))
+        with tempfile.TemporaryFile() as stream:
+            git("archive", "--format=tar", revision, "--", *FILES, stdout=stream)
+            stream.seek(0)
+            with tarfile.open(fileobj=stream) as source:
+                source.extractall(directory / "source", filter="data")
+        _write(directory / "inputs.json", dict(revision=revision, **_inputs(directory)))
+    expected = json.loads((directory / "inputs.json").read_bytes())
+    require(expected == dict(revision=revision, **_inputs(directory)), "frozen inputs changed")
+    return expected
+
+
+def environment(directory, run):
+    # Do not inherit experimental compiler controls or a host compiler override.
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("PCC_", "PYTHON", "UV_"))}
+    runtime = str(directory / "runtime" / RUNTIME)
+    env.update(
+        PYTHONPATH=str(directory / "source"), PYTHONPYCACHEPREFIX=str(run / "bytecode"),
+        PYTHONUNBUFFERED="1", PYTHONNOUSERSITE="1", UV_NO_SYNC="1", UV_PROJECT_ENVIRONMENT=sys.prefix,
+        PCC_BOOTSTRAP_EXTERNAL_MEMORY_GUARD="1", PCC_BOOTSTRAP_MEASURE_COMPILE_WINDOW="1",
+        PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES=str(CAP), PCC_BOOTSTRAP_STAGE_TIMEOUT="1800",
+        PCC_BOOTSTRAP_PROFILE_DIR=str(run / "profile"), PCC_BOOTSTRAP_PYTHON_IR_PASSES="off",
+        PCC_BOOTSTRAP_STAGE1_PY_FRONTEND_JOBS="6", PCC_BOOTSTRAP_PY_FRONTEND_JOBS="6",
+        PCC_BOOTSTRAP_SELF_BACKEND_JOBS="6", PCC_BOOTSTRAP_MACHO_LINK_JOBS="8",
+        PCC_BOOTSTRAP_STAGE1_WORKER_TRACEBACK="1", PCC_DEBUG_WORKER_RERAISE="1",
+        PCC_NO_AUTO_PCC1="1", PCC_RUNTIME_ARCHIVE=runtime, PCC_THREADED_RUNTIME_ARCHIVE=runtime,
+        PCC_RUNTIME_CC="pcc", PCC_RUNTIME_HIGH="py", PCC_THREADS="1", PCC_REFCOUNT_KIND="atomic",
+        PCC_SELF_LINK="pcc", PCC_SELF_OBJ="pcc", PCC_IR_TO_OBJ_EMITTER="pcc",
+        PCC_PY_FRONTEND_IR_CACHE="0", PCC_SELF_BACKEND_OBJECT_CACHE="0",
+        PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
+        PCC_PY_FRONTEND_WORKER_TIMING="1", PCC_STAGE2_BACKEND_PHASE_TIMING="1",
+        PCC_STAGE2_LINK_PHASE_TIMING="1",
+    )
+    return env
+
+
+def _guard(folder):
+    row = json.loads((folder / "result.json").read_bytes())
+    require(row["schema"] == "pcc.process_tree_sample.v1"
+            and row["status"] == "COMPLETE" and row["returncode"] == 0
+            and not row.get("terminal_processes") and not row.get("post_exit_cleanup_pids")
+            and 0 < row["peak_tree_rss_bytes"] <= row["max_tree_rss_bytes"] == CAP,
+            f"incomplete guard at {folder}")
+    return row
+
+
+def _stage(run, number):
+    name = f"stage{number}"
+    folder = run / "images" / (name + ".compile-process")
+    guard = _guard(folder)
+    env = guard["environment"]
+    require(all(env.get(key) == value for key, value in {
+        "PCC_PY_FRONTEND_JOBS": "6", "PCC_SELF_BACKEND_JOBS": "6", "PCC_MACHO_LINK_JOBS": "8",
+        "PCC_PYTHON_IR_PASSES": "off", "PCC_PY_FRONTEND_IR_CACHE": "0", "PCC_SELF_BACKEND_OBJECT_CACHE": "0",
+        "PCC_DIRECT_INDEXED_KERNEL_CAPTURE": "1", "PCC_DIRECT_INDEXED_KERNEL_EMIT": "1",
+        "PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK": "1",
+        "PCC_RUNTIME_ARCHIVE": str(run.parent / "runtime" / RUNTIME),
+    }.items()), f"changed {name} compilation policy")
+    command = guard["command"]
+    compiler = str(run / "images" / "pcc1")
+    owner = ["-m", "pcc"] if number == 1 else ["--", compiler]
+    source = run.parent / "source"
+    path = run / "images" / f"pcc{number}"
+    invocation = [*owner, "--profile-json", str(run / "profile" / (name + ".json")),
+                  "--backend", "self", str(source / "pcc" / "__main__.py"), "-o", str(path)]
+    require(command[-len(invocation):] == invocation and guard["cwd"] == str(source),
+            f"wrong {name} compiler or input")
+    result = json.loads((run / "profile" / (name + ".result.json")).read_bytes())
+    data = json.loads((run / "profile" / (name + ".json")).read_bytes())
+    require(result["schema"] == "pcc.bootstrap_stage_result.v1" and result["stage"] == number
+            and result["backend"] == data["metadata"]["backend"] == "self"
+            and result["output"] == data["metadata"]["output_path"] == str(path)
+            and result["returncode"] == result["publish_barrier_returncode"] == 0
+            and data["schema"] == "pcc.profile.v1", f"wrong or failed {name}")
+    wall, compile_time, barrier = [duration(result, key) for key in
+                                   ("wall_ms", "compile_wall_ms", "publish_barrier_ms")]
+    require(wall == compile_time + barrier and compile_time and barrier, "inconsistent stage timing")
+    counters = data["counters"]
+    require(duration(counters, "multi_frontend_jobs") == 6
+            and duration(counters, "multi_frontend_action_cache_hits") == 0, "wrong worker or cache policy")
+    return dict(wall_ms=wall, compile_ms=compile_time, checks_ms=barrier,
+                compile_cpu_ms=duration(result, "compile_user_ms") + duration(result, "compile_sys_ms"),
+                compile_tree_rss_bytes=guard["peak_tree_rss_bytes"], image_sha256=sha(path),
+                guard_sha256=sha(folder / "result.json"), profile_sha256=sha(run / "profile" / (name + ".json")),
+                modules=duration(counters, "multi_files"))
+
+
+def summarize(run):
+    guard = _guard(run)
+    first, second = [_stage(run, n) for n in (1, 2)]
+    require(first["image_sha256"] == second["image_sha256"], "compiler images differ")
+    require(first["modules"] == second["modules"] > 0, "module inventories differ")
+    workers = compare(*(run / "images" / f"stage{n}.compile-process" / "target.stderr"
+                        for n in (1, 2)), first["modules"])
+    require(workers["matching_ir_counts"] == first["modules"]
+            and workers["counters"]["fallback_records"]["stage1"] == 0, "worker counter drift or fallback")
+    return dict(schema="pcc.self_compile_pair.v1", scope="single observation including execution checks",
+                stage1=first, stage2=second, workers=workers, pair_peak_rss_bytes=guard["peak_tree_rss_bytes"],
+                wall_delta_ms=second["wall_ms"] - first["wall_ms"],
+                cpu_delta_ms=second["compile_cpu_ms"] - first["compile_cpu_ms"])
+
+
+def measure(directory, sample):
+    directory = directory.resolve()
+    require(not directory.is_relative_to(ROOT) and sample > 0, "use an external directory and positive sample")
+    shortage = build_runtime_archive.host_shortage()
+    require(not shortage, shortage)
+    with exclusive_file_lock(performance_lock_path(ROOT), blocking=False):
+        inputs = freeze(directory)
+        run = directory / f"pair-{sample}"
+        run.mkdir()
+        source = directory / "source"
+        command = [sys.executable, str(ROOT / "scripts/run_process_tree_sample.py"),
+                   "--no-performance-lock", "--cwd", str(source), "--timeout", "3600",
+                   "--max-tree-rss-bytes", str(CAP), "--result", str(run / "result.json"),
+                   "--samples", str(run / "samples.tsv"), "--stdout", str(run / "stdout"),
+                   "--stderr", str(run / "stderr")]
+        if sys.platform == "darwin":
+            command.extend(["--darwin-preflight-reserve-bytes", str(8 << 30)])
+        command.extend(["--", sys.executable, "-B", str(source / "scripts/bootstrap.py"),
+                        "--stage", "2", "--backend", "self", "--out-dir", str(run / "images")])
+        preflight = pcc_optimization_trials._quiet(time.monotonic() + 180)
+        load = perf_host_load.HostLoad()
+        load.start()
+        before = perf_host_load.sample()
+        process = subprocess.run(command, cwd=ROOT, env=environment(directory, run))
+        load.record(before, "pair")
+        observations = dict(preflight=preflight, **load.report())
+        _write(run / "load.json", observations)
+        process.check_returncode()
+        require(_inputs(directory) == {k: v for k, v in inputs.items() if k != "revision"},
+                "input drift during measurement")
+        report = dict(summarize(run), inputs=inputs, load=observations)
+        _write(run / "pair.json", report)
+        return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--sample", type=int, default=1)
+    args = parser.parse_args()
+    try:
+        report = measure(args.directory, args.sample)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as error:
+        parser.error(str(error))
+    print(json.dumps({k: report[k] for k in ("stage1", "stage2", "wall_delta_ms", "cpu_delta_ms", "load")}))
+
+
+if __name__ == "__main__":
+    main()
