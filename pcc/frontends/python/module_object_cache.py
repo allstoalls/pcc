@@ -24,8 +24,9 @@ every other module, is compiled for one list of modules.
 The files live under ``~/.cache/pcc/module-objects``, one directory per
 module and settings with one file per set of exports.
 ``PCC_MODULE_OBJECT_CACHE_DIR`` names another directory; ``0`` or ``off``
-turns the cache off. A cache that cannot be read or written only costs a
-compile. The library modules that come compiled with an installation are
+turns the cache off. Under a memory guard, where a stage build or a
+measurement has to compile everything, only a named directory is used. A
+cache that cannot be read or written only costs a compile. The library modules that come compiled with an installation are
 asked for after the directory (``library_objects``).
 """
 
@@ -63,12 +64,13 @@ _REFUSED_WHEN_ON = (
     "PCC_PROFILE_WORKER_CPU_PC", "PCC_PROFILE_WORKER_GC",
 )
 _REFUSED_WHEN_SET = (
-    "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "PCC_WORKER_TREE_STATE_PATH",
-    "PCC_DEBUG_SELF_IR_DUMP_DIR", "PCC_STAGE1_CHECKPOINT_DIR",
+    "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "PCC_DEBUG_SELF_IR_DUMP_DIR", "PCC_STAGE1_CHECKPOINT_DIR",
     "PCC_STAGE2_CHECKPOINT_DIR", "PCC_DEFER_FRONTEND_CODEGEN_PLAN",
     "PCC_PYTHON_IR_PASS_TELEMETRY_PATH", "PCC_HOIST_PROFILE_PATH",
     "PCC_CODE_PROFILE", "PCC_COMPILE_PROGRESS_FILE", "PCC_STMT_PROGRESS_FILE",
 )
+# Where a memory guard publishes what its processes use.
+_GUARD_ENV = "PCC_WORKER_TREE_STATE_PATH"
 
 
 def _setting(name: str) -> str:
@@ -90,6 +92,8 @@ def cache_directory() -> str:
             return ""
     if chosen:
         return os.path.abspath(chosen)
+    if _setting(_GUARD_ENV):
+        return ""
     home = _setting("HOME")
     return os.path.join(home, ".cache", "pcc", "module-objects") if home else ""
 

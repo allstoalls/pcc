@@ -366,13 +366,26 @@ def test_a_cache_that_cannot_be_used_only_costs_a_compile(program, monkeypatch):
 @pytest.mark.parametrize("name,value", [
     (cache.DIRECTORY_ENV, "off"), (cache.DIRECTORY_ENV, "0"), ("PCC_SELF_BACKEND_OBJECT_CACHE", "0"),
     ("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0"), ("PCC_PY_FRONTEND_WORKER_TIMING", "1"),
-    ("PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "stage1"), ("PCC_WORKER_TREE_STATE_PATH", "/guard"),
-    ("PCC_DEBUG_SELF_IR_DUMP_DIR", "/dump"),
+    ("PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "stage1"), ("PCC_DEBUG_SELF_IR_DUMP_DIR", "/dump"),
 ])
 def test_compiles_whose_work_is_the_point_keep_nothing(program, monkeypatch, name, value):
     assert cache.cache_directory() == str(program.root / "objects")
     monkeypatch.setenv(name, value)
     assert cache.cache_directory() == "" and program.open() is None
+
+
+def test_under_a_memory_guard_only_a_named_directory_keeps_objects(program, monkeypatch):
+    """A stage build under the guard compiles everything. A guarded test run
+    names its directory, or each of its programs compiles the library again."""
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", "/guard")
+    assert cache.cache_directory() == str(program.root / "objects")
+    program.compile()
+    assert program.kept() is not None
+    monkeypatch.delenv(cache.DIRECTORY_ENV)
+    monkeypatch.setenv("HOME", str(program.root))
+    assert cache.cache_directory() == "" and program.open() is None
+    monkeypatch.delenv("PCC_WORKER_TREE_STATE_PATH")
+    assert cache.cache_directory() == str(program.root / ".cache/pcc/module-objects")
 
 
 def test_the_objects_unused_for_longest_go_first(program, tmp_path):

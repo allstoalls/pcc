@@ -2208,16 +2208,31 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
             ' --marker "${{ matrix.marker }}" --partition ${{ matrix.partition }}'
             " ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }}"
             ' --platform ${{ matrix.platform }} --bundle build/pytest-marker-input'
+            ' --library-objects build/pytest-marker-library'
             ' --research-source build/pytest-marker-baseline'
             " ${{ steps.shared_managed_owner.outputs.needed == 'true' &&"
             " '--shared-managed-input build/pytest-marker-managed-input' || '' }}"
             ' --out "build/pytest-markers/${{ matrix.marker }}"'
         ]
         assert marker.index(owner) < marker.index(download) < marker.index(execution)
-        # Exempt only the verified, source-owned transfer step from the
-        # global ban. Any second occurrence in the marker job still fails.
-        assert workflow.count(download) == 1
-        workflow = workflow.replace(download, "")
+        # The compiled library only saves time. Its absence is in the shard's
+        # receipt, and every test still runs.
+        library = named("Download the library that this platform's build job compiled")
+        assert [line for line in library.splitlines() if line.strip()
+                and not line.lstrip().startswith("#")] == [
+            "Download the library that this platform's build job compiled",
+            "        if: ${{ matrix.partition != 'pressure' }}",
+            "        continue-on-error: true",
+            "        uses: actions/download-artifact@v7",
+            "        with:",
+            "          name: library-objects-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "          path: build/pytest-marker-library",
+        ]
+        # Exempt only the verified, source-owned transfer steps from the
+        # global ban. Any other occurrence in the marker job still fails.
+        for transfer in (download, library):
+            assert workflow.count(transfer) == 1
+            workflow = workflow.replace(transfer, "")
         assert "continue-on-error:" not in workflow
 
     require_fail_closed_error_policy(text)
@@ -2243,6 +2258,9 @@ def test_workflow_starts_stage1_without_independent_validation_dependencies():
                      "name: java-managed-gc0-linux-x86_64-${{ github.sha }}-1"),
         text.replace("if: ${{ steps.shared_managed_owner.outputs.needed == 'true' }}",
                      "if: always()"),
+        text.replace("name: library-objects-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}\n"
+                     "          path: build/pytest-marker-library", "name: library-objects-any\n"
+                     "          path: build/pytest-marker-library"),
         text.replace("'--shared-managed-input build/pytest-marker-managed-input'", "''"),
         text.replace('--out "build/pytest-markers/${{ matrix.marker }}"\n',
                      '--out "build/pytest-markers/${{ matrix.marker }}" || true\n'),

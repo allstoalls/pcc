@@ -921,7 +921,7 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
     compiler, runtime = tmp_path / 'compiler', tmp_path / 'runtime'
     compiler.write_bytes(b'inert admitted compiler fixture')
     runtime.write_bytes(b'inert admitted runtime fixture')
-    manifest = {'source': source, 'producer': {},
+    manifest = {'source': source, 'producer': {}, 'target': 'x86_64-unknown-linux-gnu',
                 'paths': {'compiler': compiler.name, 'runtime': runtime.name},
                 'files': {path.name: {'sha256': gate.digest(path)} for path in (compiler, runtime)}}
     monkeypatch.setattr(gate, 'host_platform', lambda: 'linux-x86_64')
@@ -947,6 +947,9 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
         # Tests check the default passes and caches; the Stage owner keeps its own.
         for seen in (env, os.environ):
             assert {name: seen[name] for name in settings if name in seen} == ({} if shard else settings)
+            # The guard around a shard must not make each test compile the
+            # library again. A Stage build under the guard keeps nothing.
+            assert ('PCC_MODULE_OBJECT_CACHE_DIR' in seen) is bool(shard)
         executions.append(env)
     monkeypatch.setattr(gate, 'run_guarded', guarded)
     monkeypatch.setattr(gate, 'summarize', lambda *a, **kw: {'status': 'PASS'})
@@ -1218,6 +1221,48 @@ def test_windows_fixture_retention_refuses_reparse_ancestor_before_copy(tmp_path
     with pytest.raises(ValueError, match="reparse"):
         owner._copy_receipts(source, target, "marker")
     assert not target.exists()
+
+
+def test_a_guarded_shard_keeps_objects_where_every_test_looks_for_them(tmp_path, monkeypatch):
+    from pcc.frontends.python import module_object_cache
+
+    for name in list(os.environ):
+        if name.startswith("PCC_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    ordinary = module_object_cache.cache_directory()
+    monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", str(tmp_path / "guard.tsv"))
+    assert ordinary and module_object_cache.cache_directory() == ""
+    for name, value in gate.object_cache_settings(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    assert module_object_cache.cache_directory() == ordinary
+
+
+def test_each_platforms_library_is_compiled_once_and_reaches_its_shards():
+    workflow = (gate.ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
+    name = "library-objects-%s-${{ github.sha }}-${{ github.run_attempt }}"
+    for job, platform, step in (
+        ("other-platform-native-wheel", "${{ matrix.platform }}", "Compile the library once for the wheel and the tests"),
+        ("pcc1-package-parity", "macos-arm64", "Compile the library once for the tests"),
+    ):
+        body = _workflow_job(workflow, job)
+        made = _workflow_step(body, step)
+        kept = _workflow_step(body, "Preserve the compiled library for this platform's tests")
+        assert "scripts/ci_library_objects.py --out build/library-objects" in made
+        assert "name: " + name % platform in kept and "path: build/library-objects/*.pcl" in kept
+        assert body.index(made) < body.index(kept)
+    job = _workflow_job(workflow, "pytest-markers")
+    fetched = _workflow_step(job, "Download the library that this platform's build job compiled")
+    assert "name: " + name % "${{ matrix.platform }}" in fetched and "path: build/pytest-marker-library" in fetched
+    assert "continue-on-error: true" in fetched  # a slower run still tests everything
+    assert "--library-objects build/pytest-marker-library" in _workflow_step(
+        job, "Execute the complete marker selection with default six workers")
+
+
+def test_a_shard_without_the_library_says_so(tmp_path):
+    assert gate.admit_library(None, "target", tmp_path) == {"status": "ABSENT"}
+    assert gate.admit_library(tmp_path / "missing", "target", tmp_path) == {"status": "ABSENT"}
 
 
 def test_shared_managed_marker_handoff_is_scoped_and_same_attempt():

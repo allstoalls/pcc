@@ -10,6 +10,8 @@ py_ast 25.2 -> 3.0 s, objects byte-identical.
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import re
 import sys
 import textwrap
 import time
@@ -58,6 +60,53 @@ def test_cache_limits_link_caches_and_test_switches_stay_out_of_the_key(monkeypa
     monkeypatch.setenv("PCC_LIBRARY_LINK_CACHE_DIR", "off")
     monkeypatch.setenv("PCC_RUNTIME_LINK_CACHE_DIR", "/elsewhere")
     assert direct_object_cache._keyed_settings() == before
+
+
+def _read_by_the_compiler():
+    """The PCC_ names in the compiler's modules, without this list of names
+    and the launcher, which hands a test's command to another pcc."""
+    package = Path(direct_object_cache.__file__).resolve().parents[2]
+    places = [path for part in ("backend", "driver", "extern", "frontends", "ir", "stdlib")
+              for path in (package / part).rglob("*.py")]
+    left_out = {package / "frontends/python/direct_object_cache.py", package / "driver/cli_launcher.py"}
+    return set(re.findall(r"\bPCC_[A-Z0-9_]+", "\n".join(
+        path.read_text(encoding="utf-8") for path in places if path not in left_out)))
+
+
+def test_the_test_suites_own_variables_cost_no_compile(monkeypatch):
+    """A pytest worker has its own Go cache, and a CI job names its shard."""
+    names = {
+        "PCC_GO_REFERENCE_CACHE", "PCC_MARKER_SHARD", "PCC_MARKER_REPORT_DIR", "PCC_CI_STAGE1_MANIFEST",
+        "PCC_TEST_COMPILER", "PCC_TEST_COMPILER_LOG", "PCC_TEST_COMPILER_ROUTED", "PCC_CPP_REFERENCE",
+        "PCC_RESEARCH_SOURCE", "PCC_CLANG_C_REFERENCE", "PCC_CURRENT_PCC1", "PCC_REQUIRE_CURRENT_PCC1",
+        "PCC_RUN_CPYTHON_REFERENCE", "PCC_JAVA_REFERENCE", "PCC_DS4_ROOT", "PCC_PYTEST_AUTO_CLEAN",
+        "PCC_BUILD_BACKEND", "PCC_ACQUIRE_TEST_PCC1", "PCC_PLATFORM_TEST_COMPILER",
+        "PCC_SHARED_MANAGED_OBJECT", "PCC_PCC1_THREADED_GC_STRESS_RUNS",
+    }
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    before = direct_object_cache._keyed_settings()
+    for name in names:
+        monkeypatch.setenv(name, "/one/worker")
+    assert direct_object_cache._keyed_settings() == before
+    read = _read_by_the_compiler()
+    assert not names & read
+    suite = ("PCC_TEST_COMPILER", "PCC_CI_", "PCC_MARKER_", "PCC_RESEARCH_", "PCC_CPP_", "PCC_CLANG_C_REFERENCE")
+    assert set(suite) <= set(direct_object_cache._UNKEYED_PREFIXES)
+    assert not [name for name in read if name.startswith(suite)]
+
+
+@pytest.mark.parametrize("name,default,other", [
+    ("PCC_SELF_LINK", "pcc", "cc"), ("PCC_SELF_OBJ", "pcc", "system-as"), ("PCC_WITH_THREADS", "1", "0"),
+    ("PCC_REFCOUNT_KIND", "atomic", "plain"), ("PCC_IR_TO_OBJ_EMITTER", "pcc", "clang"),
+])
+def test_a_setting_that_names_its_default_is_no_setting(monkeypatch, name, default, other):
+    monkeypatch.delenv(name, raising=False)
+    before = direct_object_cache._keyed_settings()
+    monkeypatch.setenv(name, default)
+    assert direct_object_cache._keyed_settings() == before
+    monkeypatch.setenv(name, other)
+    assert name + "=" + other in direct_object_cache._keyed_settings()
 
 
 def test_store_and_read_round_trip(tmp_path):

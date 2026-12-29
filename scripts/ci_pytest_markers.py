@@ -596,6 +596,33 @@ def admit_shared_managed(directory, source, lease, bundle_path, runtime):
         return None, native, updates
 
 
+def admit_library(directory, target, compiler):
+    """Use the library that this platform's wheel job compiled.
+
+    A run whose wheel job did not get that far still tests. Its programs then
+    compile the library themselves, which the receipt says.
+    """
+    from scripts.ci_library_objects import install
+
+    if directory is None or not directory.is_dir():
+        return {"status": "ABSENT"}
+    return {"status": "INSTALLED", **install(directory, ROOT, target, compiler)}
+
+
+def object_cache_settings(home):
+    """Keep compiled modules for the whole job, although a guard watches it.
+
+    Without a named directory a guarded compile keeps nothing, and each test
+    program compiles every library module that it imports.
+    """
+    from pcc.frontends.python import module_object_cache
+
+    # The directory that a test without these settings uses too. One job
+    # compiles more than the ordinary limit, and the runner is discarded.
+    return {module_object_cache.DIRECTORY_ENV: str(Path(home) / ".cache" / "pcc" / "module-objects"),
+            module_object_cache.BYTES_ENV: str(4 * 1024 ** 3)}
+
+
 def run(args):
     from scripts.ci_worker_size_prior_gate import environment
     from scripts.bootstrap_platform import source_identity, build_configuration
@@ -669,7 +696,10 @@ def run(args):
             # Turn on the tests that wait for an explicit pcc1 or stress run.
             env.update(PCC_MARKER_SHARD=shard, PCC1=str(compiler), PCC1_BINARY=str(compiler),
                        PCC_ACQUIRE_TEST_PCC1=str(compiler),
-                       PCC_PCC1_THREADED_GC_STRESS_RUNS="3", PCC_JAVA_REFERENCE="1")
+                       PCC_PCC1_THREADED_GC_STRESS_RUNS="3", PCC_JAVA_REFERENCE="1",
+                       **object_cache_settings(Path.home()))
+            receipt["library_objects"] = admit_library(
+                getattr(args, "library_objects", None), manifest["target"], compiler)
         if args.research_source is not None:
             env.update(PCC_RESEARCH_SOURCE=str(args.research_source.resolve()), PCC_RESEARCH_BASELINE_SOURCE=str(ROOT))
         os.environ.update(env)
@@ -775,6 +805,8 @@ def main(argv=None):
     parser.add_argument("--platform", choices=tuple(PLATFORMS), required=True)
     parser.add_argument("--research-source", type=Path)
     parser.add_argument("--shared-managed-input", type=Path)
+    parser.add_argument("--library-objects", type=Path,
+                        help="the directory of the library that this run's wheel job compiled")
     parser.add_argument("--partition", choices=PARTITIONS, default="all")
     parser.add_argument("--shard", help="run job I of N of a marker group, as I/N")
     parser.add_argument("--in-place", action="store_true")

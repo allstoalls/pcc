@@ -17,8 +17,11 @@ identity.py) and PCC_SELF_BACKEND_OBJECT_CACHE is not off. The kernel is keyed
 by its own codec bytes (encode_indexed_module_file, the cross-process handoff
 format) and the names it leaves out. Settings that only steer
 scheduling, paths, timing or cache bookkeeping are left out of the key, and so
-are those that only the frontend reads: what they change is in the kernel. Any
-other PCC_ variable is in it, so an unknown setting can only cost a miss.
+are those that only the frontend reads: what they change is in the kernel. A
+setting that names its default is the same as none. The variables of the test
+suite, which no compiler module reads, are left out too: one differs between
+two pytest workers and would keep each from the other's objects. Any other
+PCC_ variable is in the key, so an unknown setting can only cost a miss.
 
 pcc/tools/compiler_cache_retention.py holds the directory to its size. A hit
 records that the object was used, and the coordinator asks for maintenance
@@ -44,6 +47,8 @@ _UNKEYED_PREFIXES = (
     "PCC_COMPILE_PROFILE_", "PCC_PERF_HOME",
     # The size and age limits of the caches.
     "PCC_COMPILER_CACHE_", "PCC_CACHE_TOTAL_",
+    # How the test suite routes a compile, its CI jobs and its references.
+    "PCC_TEST_COMPILER", "PCC_CI_", "PCC_MARKER_", "PCC_RESEARCH_", "PCC_CPP_", "PCC_CLANG_C_REFERENCE",
 )
 _UNKEYED = frozenset((
     "PCC_PY_FRONTEND_JOBS", "PCC_SELF_BACKEND_JOBS", "PCC_MACHO_LINK_JOBS",
@@ -61,7 +66,19 @@ _UNKEYED = frozenset((
     "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE",
     # Where the linker keeps what programs share.
     "PCC_LIBRARY_LINK_CACHE_DIR", "PCC_RUNTIME_LINK_CACHE_DIR",
+    # The tools of a runtime build. A routed test compile names a false one.
+    "PCC_RUNTIME_BUILD", "PCC_RUNTIME_CC", "PCC_RUNTIME_HIGH",
+    # Only tests read these.
+    "PCC_ACQUIRE_TEST_PCC1", "PCC_BUILD_BACKEND", "PCC_CURRENT_PCC1", "PCC_DS4_ROOT",
+    "PCC_GO_REFERENCE_CACHE", "PCC_JAVA_REFERENCE", "PCC_PCC1_THREADED_GC_STRESS_RUNS",
+    "PCC_PLATFORM_TEST_COMPILER", "PCC_PYTEST_AUTO_CLEAN", "PCC_REQUIRE_CURRENT_PCC1",
+    "PCC_RUN_CPYTHON_REFERENCE", "PCC_SHARED_MANAGED_OBJECT",
 ))
+# A setting with this value is read as if it were not set.
+_DEFAULTS = {
+    "PCC_IR_TO_OBJ_EMITTER": "pcc", "PCC_REFCOUNT_KIND": "atomic", "PCC_SELF_LINK": "pcc",
+    "PCC_SELF_OBJ": "pcc", "PCC_WITH_THREADS": "1",
+}
 # Settings that the frontend reads and the backend does not. They can change the
 # kernel, which is in the key of an object here. A cache that is asked before
 # code generation (module_object_cache) has to keep them in its key.
@@ -76,7 +93,10 @@ def _keyed_settings(carried=frozenset()) -> list:
             continue
         if any(name.startswith(prefix) for prefix in _UNKEYED_PREFIXES):
             continue
-        rows.append(name + "=" + str(os.environ.get(name, "")))
+        value = str(os.environ.get(name, ""))
+        if value and value == _DEFAULTS.get(name, ""):
+            continue
+        rows.append(name + "=" + value)
     return rows
 
 

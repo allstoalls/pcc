@@ -2135,8 +2135,24 @@ jobs:
         id: wheel_handoff
         run: uv run --frozen --no-sync python scripts/ci_stage1_compiler.py
 
-      - name: Build this machine's native wheel
+      # The wheel and every test job of this platform use the same file.
+      - name: Compile the library once for the wheel and the tests
         if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.wheel_handoff.outcome == 'success' }}
+        id: library_objects
+        run: uv run --frozen --no-sync python scripts/ci_library_objects.py --out build/library-objects
+
+      - name: Preserve the compiled library for this platform's tests
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.library_objects.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: library-objects-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: build/library-objects/*.pcl
+
+      - name: Build this machine's native wheel
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.library_objects.outcome == 'success' }}
         id: build
         run: python -m build --wheel --no-isolation --outdir dist
 
@@ -2321,6 +2337,22 @@ jobs:
             build/worker-prior-gate/**/*.tsv
             build/worker-prior-gate/**/*.xml
 
+      # The test jobs of macOS use this file. The wheel test below builds without it.
+      - name: Compile the library once for the tests
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.stage1_bundle.outcome == 'success' }}
+        id: library_objects
+        run: uv run --frozen --no-sync python scripts/ci_library_objects.py --out build/library-objects
+
+      - name: Preserve the compiled library for this platform's tests
+        if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.library_objects.outcome == 'success' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: library-objects-macos-arm64-${{ github.sha }}-${{ github.run_attempt }}
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+          path: build/library-objects/*.pcl
+
       - name: Build, install, and execute the native wheel
         if: ${{ !cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.native_prior.outcome == 'success' && steps.bound_find.outcome == 'success' && steps.qualification_evidence.outcome == 'success' }}
         id: native_wheel
@@ -2377,6 +2409,16 @@ jobs:
         with:
           name: stage1-native-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
           path: build/pytest-marker-input
+
+      # Without it each test compiles the library modules that it imports. The
+      # runner says so in its receipt, and the tests still run.
+      - name: Download the library that this platform's build job compiled
+        if: ${{ matrix.partition != 'pressure' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: library-objects-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/pytest-marker-library
 
       # Immutable comparison source, never an executable baseline compiler.
       - name: Refuse inherited Git runtime configuration before frozen checkout
@@ -2494,7 +2536,7 @@ jobs:
           PCC_BUILD_BACKEND: self
           PCC_RUNTIME_CC: pcc
           PCC_RUNTIME_HIGH: py
-        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker "${{ matrix.marker }}" --partition ${{ matrix.partition }} ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }} --platform ${{ matrix.platform }} --bundle build/pytest-marker-input --research-source build/pytest-marker-baseline ${{ steps.shared_managed_owner.outputs.needed == 'true' && '--shared-managed-input build/pytest-marker-managed-input' || '' }} --out "build/pytest-markers/${{ matrix.marker }}"
+        run: uv run --frozen --no-sync python scripts/ci_pytest_markers.py --marker "${{ matrix.marker }}" --partition ${{ matrix.partition }} ${{ matrix.shard && format('--shard {0}', matrix.shard) || '' }} --platform ${{ matrix.platform }} --bundle build/pytest-marker-input --library-objects build/pytest-marker-library --research-source build/pytest-marker-baseline ${{ steps.shared_managed_owner.outputs.needed == 'true' && '--shared-managed-input build/pytest-marker-managed-input' || '' }} --out "build/pytest-markers/${{ matrix.marker }}"
 
       - name: Preserve executed node reports, gaps and failures
         if: always()

@@ -178,6 +178,8 @@ def test_a_failed_compile_keeps_nothing_open(settings, tmp_path, compile_program
     ("PCC_WORKER_TREE_STATE_PATH", "guarded"),
 ))
 def test_cold_discovery_reuses_answers_only_within_the_compile(settings, tmp_path, setting, value):
+    if setting == "PCC_WORKER_TREE_STATE_PATH":
+        settings.delenv(module_object_cache.DIRECTORY_ENV)
     settings.setenv(setting, value)
     assert module_object_cache.cache_directory() == ""
 
