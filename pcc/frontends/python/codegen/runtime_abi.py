@@ -805,6 +805,7 @@ def _runtime_signatures_part_18():
     "py_obj_setattr_at": (_I64, [_PYOBJ, _CSTR, _PYOBJ, _PTR], False),
     "py_obj_get_declared_field": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_obj_set_declared_field": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
+    "py_obj_generic_set_declared_field": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_obj_delattr": (_I64, [_PYOBJ, _CSTR], False),
     "py_obj_getitem": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_obj_getitem_i64": (_PYOBJ, [_PYOBJ, _I64], False),

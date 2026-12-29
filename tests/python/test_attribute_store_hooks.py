@@ -707,6 +707,22 @@ def install(cls, name, value):
     setattr(cls, name, value)
 
 
+def forced(obj, value):
+    return object.__setattr__(obj, "first", value)
+
+
+# Warm one literal site, then change its descriptor and backing storage.
+forced_obj = Below("o", 0)
+for number in range(5):
+    print(forced(forced_obj, number), forced_obj.first)
+install(Plain, "first", Data())
+print(forced(forced_obj, 5), forced_obj.first)
+delattr(Plain, "first")
+backing = vars(forced_obj)
+for number in range(6, 10):
+    print(forced(forced_obj, number), backing["first"], forced_obj.first)
+
+
 full = property(lambda self: "full", lambda self, value: print("full set", value),
                 lambda self: print("full delete"))
 VALUES = (("full", full), ("data", Data()), ("only delete", OnlyDelete()), ("reader", Reader()),

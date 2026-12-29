@@ -1671,6 +1671,8 @@ int64_t py_obj_property_has_native_getter(PyObject *obj, const char *name, void 
  * setter a negative status, as py_obj_getattr and py_obj_setattr do. */
 PyObject *py_obj_get_declared_field(PyObject *obj, const char *name);
 int64_t py_obj_set_declared_field(PyObject *obj, const char *name, PyObject *value);
+/* object.__setattr__ with the same immutable name requirement. */
+int64_t py_obj_generic_set_declared_field(PyObject *obj, const char *name, PyObject *value);
 PyObject *py_func_new_named(void *entry, PyObject *captures_tuple, const char *name);
 /* Borrow evaluated authoritative inputs. Output must be distinct, registered
  * and empty. It may own NEW even on failure; caller must clean it up. */

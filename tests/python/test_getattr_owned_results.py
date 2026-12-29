@@ -502,3 +502,17 @@ def test_known_miss_owns_only_the_actual_default(fallback, pending, expected, ev
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), namespace)
     assert namespace["_getattr_missing"]("receiver", "name", fallback) == expected
     assert actual_events == events
+
+
+def test_getattr_reads_private_names_unless_the_default_changes_them():
+    stable = _function(_emit("def probe(obj, name):\n    return getattr(obj, name)\n"))
+    assert '@py_builtin_attr_name_text(' in stable and '@py_obj_getattr(' in stable
+    assert '@pcc_gc_root_copy' not in stable
+    changed = _function(_emit("def probe(obj, name, new):\n"
+                              "    target = obj\n"
+                              "    key = name\n"
+                              "    return getattr(target, key, ((target := new), (key := 'other')))\n"))
+    before_default = changed[:changed.index('walrus.binding')]
+    for slot in ('receiver', 'name'):
+        assert '@pcc_gc_root_copy_local(ptr %getattr.' + slot in before_default
+    assert changed.rindex('walrus.binding') < changed.index('@py_builtin_attr_name_text(')

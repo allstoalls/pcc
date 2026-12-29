@@ -69,14 +69,16 @@ class BuiltinTypeAttrLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            receiver = self._emit_slot_call_operand(expr.args[0], "getattr.receiver")
+            # Lookup only reads the receiver and the name. Reuse their
+            # slots unless a later operand can replace a binding.
+            receiver = self._emit_slot_call_operand(expr.args[0], "getattr.receiver", later=expr.args[1:])
             roots.append(receiver)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             name_expr = expr.args[1]
             name_root = None
             if not isinstance(name_expr, StrLit):
-                name_root = self._emit_slot_call_operand(name_expr, "getattr.name")
+                name_root = self._emit_slot_call_operand(name_expr, "getattr.name", later=expr.args[2:])
                 roots.append(name_root)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -217,11 +219,13 @@ class BuiltinTypeAttrLoweringMixin:
         )
 
     def _emit_owned_attribute_mutation(self, expr, runtime_name):
-        """Keep mutation operands owned, then publish its ordinary None value."""
+        """Keep operands live through the store and publish None when consumed."""
+        sinks = self._slot_call_result_sinks
+        discard = len(sinks) > 0 and sinks[-1][0] is expr and sinks[-1][1] is None
         sink = self._slot_call_result_sink(expr)
         output = sink
         roots = []
-        if output is None:
+        if output is None and not discard:
             output = self._new_slot_call_root("attribute.mutation.result")
             roots.append(output)
         previous = self._current_try_err_block()
@@ -230,20 +234,28 @@ class BuiltinTypeAttrLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            obj = self._emit_slot_call_operand(expr.args[0], "attribute.mutation.target")
+            # A statement can read a private target in place if evaluating
+            # the name and value cannot rebind it. Capture it otherwise.
+            obj = self._emit_slot_call_operand(
+                expr.args[0], "attribute.mutation.target", later=expr.args[1:] if discard else None,
+            )
             roots.append(obj)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             name_root = None
             if not isinstance(expr.args[1], StrLit):
-                name_root = self._emit_slot_call_operand(expr.args[1], "attribute.mutation.name")
+                name_root = self._emit_slot_call_operand(
+                    expr.args[1], "attribute.mutation.name", later=expr.args[2:] if discard else None,
+                )
                 roots.append(name_root)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
             operands = (obj,)
             order = ()
             if len(expr.args) == 3:
-                value = self._emit_slot_call_operand(expr.args[2], "attribute.mutation.value")
+                value = self._emit_slot_call_operand(
+                    expr.args[2], "attribute.mutation.value", later=() if discard else None,
+                )
                 roots.append(value)
                 operands = (obj, value)
                 order = (0, 2, 1)
@@ -251,6 +263,9 @@ class BuiltinTypeAttrLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
             if name_root is None:
                 name_ptr = self._attr_name_ptr(expr.args[1].value)
+                # Only an image constant can key the field cache by address.
+                if runtime_name == "py_obj_generic_setattr":
+                    runtime_name = "py_obj_generic_set_declared_field"
             else:
                 name_ptr = self._slot_call_runtime_call(
                     "py_builtin_attr_name_text", (name_root,), span=expr.span,
@@ -260,6 +275,12 @@ class BuiltinTypeAttrLoweringMixin:
                 argument_order=order, span=expr.span,
             )
             self._emit_attribute_error_if_status_failed(status, "attribute", expr.span)
+            if discard:
+                # The mutation returns a status. No Python result exists to
+                # retire until a consumer actually asks for None.
+                self._release_slot_call_roots(tuple(roots))
+                sinks[-1] = (expr, None, True)
+                return ir.Constant(_CSTR, None)
             # None is a borrowed canonical singleton at its literal producer.
             # Acquire this expression's owner explicitly, and publish it before
             # operand cleanup can run arbitrary finalizers or relocate values.

@@ -6373,19 +6373,34 @@ def py_obj_get_declared_field(obj, name):
     return py_obj_getattr(obj, name)
 
 
+def _store_declared_field(obj, name, value, through_object: int) -> int:
+    offset: int = _field_site_offset(obj, name)
+    if offset != 0:
+        cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
+        # object.__setattr__ skips the class hook, but still respects data
+        # descriptors. Only a live FIELD resolution rules those out.
+        if ((through_object != 0 or _class_may_hook_stores(cls) == 0)
+                and ptr_is_null(_instance_fields_dict(obj, cls)) != 0):
+            pcc_gc_store_field_ptr(obj, ptr_add(obj, offset & -2), value)
+            return 0
+    else:
+        _field_site_record(obj, name)
+    if through_object != 0:
+        return py_obj_generic_setattr(obj, name, value)
+    return py_obj_setattr(obj, name, value)
+
+
 @c_abi_export("py_obj_set_declared_field")
 def py_obj_set_declared_field(obj, name, value) -> int:
     """`obj.name = value` for any object, as py_obj_get_declared_field reads
     it. A negative result raised an error or found no such attribute."""
-    offset: int = _field_site_offset(obj, name)
-    if offset != 0:
-        cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
-        if _class_may_hook_stores(cls) == 0 and ptr_is_null(_instance_fields_dict(obj, cls)) != 0:
-            pcc_gc_store_field_ptr(obj, ptr_add(obj, offset & -2), value)
-            return 0
-        return py_obj_setattr(obj, name, value)
-    _field_site_record(obj, name)
-    return py_obj_setattr(obj, name, value)
+    return _store_declared_field(obj, name, value, 0)
+
+
+@c_abi_export("py_obj_generic_set_declared_field")
+def py_obj_generic_set_declared_field(obj, name, value) -> int:
+    """object.__setattr__ with an immutable image constant for the name."""
+    return _store_declared_field(obj, name, value, 1)
 
 
 def _fields_moved(inst) -> int:

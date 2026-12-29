@@ -46,3 +46,57 @@ def test_original_setter_lambda_tuple_shape_has_owned_none_return():
     assert re.search(r'\bcall[^\n]*@py_obj_setattr\(', body.group(0))
     assert re.search(r'\bcall[^\n]*@pcc_gc_retain\(ptr %none', body.group(0))
     check_frames(body.group(0))
+
+
+def test_mutation_statements_read_stable_inputs_and_discard_only_their_own_none():
+    text = emit('''def probe(item, value):
+    object.__setattr__(item, "field", value)
+    setattr(item, "extra", value)
+    delattr(item, "extra")
+    return value
+
+def nested(item, value):
+    setattr(item, "outer", setattr(item, "inner", value))
+    return item
+''')
+
+    def body(name):
+        return re.search(r'^define [^\n]*@user_lambda_owned_' + name + r'\(.*?^}', text, re.M | re.S)[0]
+
+    plain = body('probe')
+    for runtime in ('py_obj_generic_set_declared_field', 'py_obj_setattr', 'py_obj_delattr'):
+        assert plain.count('@' + runtime + '(') == 1
+    assert '@pcc_gc_root_copy' not in plain
+    assert '@pcc_gc_retain(ptr %none' not in plain
+    assert 'attribute.mutation.result' not in plain
+    nested = body('nested')
+    assert nested.count('@py_obj_setattr(') == 2
+    inner_result = nested.index('@pcc_gc_retain(ptr %none')
+    assert nested.index('@py_obj_setattr(') < inner_result < nested.rindex('@py_obj_setattr(')
+    check_frames(plain)
+    check_frames(nested)
+
+
+def test_object_setattr_keeps_dynamic_names_out_of_the_field_cache():
+    text = emit('''def probe(item, name, value):
+    object.__setattr__(item, name, value)
+    return object.__setattr__(item, "field", value)
+''')
+    body = re.search(r'^define [^\n]*@user_lambda_owned_probe\(.*?^}', text, re.M | re.S)[0]
+    assert body.count('@py_obj_generic_setattr(') == 1
+    assert body.count('@py_obj_generic_set_declared_field(') == 1
+    assert body.index('@py_builtin_attr_name_text(') < body.index('@py_obj_generic_setattr(')
+    check_frames(body)
+
+
+def test_mutation_statement_captures_target_before_value_rebinds_it():
+    text = emit('''def probe(item, other):
+    initial = item
+    setattr(initial, "field", (initial := other))
+    return initial
+''')
+    body = re.search(r'^define [^\n]*@user_lambda_owned_probe\(.*?^}', text, re.M | re.S)[0]
+    capture = re.search(r'@pcc_gc_root_copy_local\(ptr %attribute.mutation.target[^,]+, ptr %initial.addr', body)
+    assert capture is not None
+    assert capture.start() < body.index('walrus.binding') < body.index('@py_obj_setattr(')
+    check_frames(body)
