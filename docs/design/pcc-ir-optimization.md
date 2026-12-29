@@ -132,6 +132,28 @@ and compare structured, text, indexed, decoded and native results. Run
 `python -m pcc.proof export "$CERT" pcc/proof/eqsat.py` and
 `python -m pcc.proof.recheck "$CERT"` to check the general theorem separately.
 
+The same bounded graph has two other Python consumers. Each has a separate
+checker and keeps the ordinary route on rejection.
+
+- [Call packing](../../pcc/ir/eqsat/calls.py) proposes a vector for a single
+  private literal keyword mapping with distinct exact identifier keys or a
+  dynamic `super` call with named arguments. [The layout proof](../../pcc/proof/eqsat_call.py)
+  recovers the positional slots, named slots and names in order. It assumes
+  authoritative slots and the runtime's non-consuming call contract. The
+  live method lookup still precedes argument evaluation. A binder without
+  a vector entry can still materialize the containers at run time.
+- [Tagged tests](../../pcc/ir/eqsat/tagged.py) simplify the truth of
+  `local & nonnegative_literal` in branch conditions. A private local must be
+  bound and its low bit must identify a tagged integer. [The proof](../../pcc/proof/eqsat_tagged.py)
+  checks mask alignment and that the result fits in the tagged payload.
+  Heap integers, user-defined operators and exceptional truth tests keep
+  their ordinary lowering. No observed Python object is replaced.
+
+The two checks assume faithful lowering of the selected operations. They
+do not establish the semantics of every descriptor, binder, collector or
+target instruction. The regression programs exercise these boundaries
+separately from the arithmetic theorem.
+
 ### Shared backend checks
 
 For a shared backend change, account for every row of the

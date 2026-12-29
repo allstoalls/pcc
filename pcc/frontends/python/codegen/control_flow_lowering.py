@@ -11,6 +11,7 @@ from pcc.frontends.python.py_ast import (
     RawPointerType,
     Assign,
     Attr,
+    BinOp,
     BoolExpr,
     BoolLit,
     BoolType,
@@ -75,6 +76,50 @@ def _jumping_conditions_enabled() -> bool:
     restores the ``cond.end`` phi lowering."""
     value = str(os.environ.get("PCC_JUMPING_CONDITIONS", "") or "").strip().lower()
     return value not in ("0", "false", "no", "off")
+
+
+def _mask_test(expr):
+    """Only the truth of a local masked by a small exact integer is needed."""
+    return (isinstance(expr, BinOp) and expr.op == "&" and isinstance(expr.lhs, Name)
+            and isinstance(expr.lhs.ty, (IntType, DynType))
+            and expr.lhs.ty.name in ("int", "dyn")
+            and isinstance(expr.rhs, IntLit) and type(expr.rhs.value) is int
+            and 0 <= expr.rhs.value < 1 << 62)
+
+
+def _emit_tagged_exit(host, expr, blocks, values, when_true, when_false):
+    """Append the checked fast edge. Continue lowering the ordinary operator on a miss."""
+    if (not _mask_test(expr) or getattr(host, "_generator_ctx_stack", ())
+            or getattr(host, "_runtime_port_module", False) or getattr(host, "_python_library", False)
+            or getattr(host, "_freestanding_module", False)
+            or host._frame_root_slot_for_operand(expr.lhs) is None):
+        return
+    from pcc.frontends.python.codegen.call_object_lowering import frame_operand_sources
+    from pcc.ir.eqsat.tagged import checked_mask
+
+    shifted = checked_mask(expr.rhs.value)
+    if shifted is None:
+        return
+    sources = frame_operand_sources(host, (expr.lhs,))
+    if sources is None:
+        return
+    # Boundness was checked by frame_operand_sources. No callback, allocation
+    # or safepoint occurs between reading the slot and branching on the bits.
+    # The ordinary path re-reads the slot and owns its operands as usual.
+    i64 = ir.IntType(64)
+    b = host.builder
+    word = b.ptrtoint(b.load(sources[0][0]), i64, name=host._fresh("mask.word"))
+    bit = b.and_(word, ir.Constant(i64, 1), name=host._fresh("mask.tag"))
+    fast = host.current_function.append_basic_block(name=host._fresh("mask.tagged"))
+    other = host._append_unlikely_block("mask.object")
+    b.cbranch(b.icmp_unsigned("!=", bit, ir.Constant(i64, 0)), fast, other)
+    b.position_at_end(fast)
+    hits = b.and_(word, ir.Constant(i64, shifted), name=host._fresh("mask.bits"))
+    blocks.append(fast)
+    values.append(b.icmp_unsigned("!=", hits, ir.Constant(i64, 0)))
+    when_true.append(None)
+    when_false.append(None)
+    b.position_at_end(other)
 
 
 def resumable_loop_else(host, stmt):
@@ -437,6 +482,7 @@ class ControlFlowLoweringMixin:
         if self._is_text_test(cond_expr):
             self._emit_text_test_exits(cond_expr, exit_blocks, exit_values, exit_true, exit_false)
             return
+        _emit_tagged_exit(self, cond_expr, exit_blocks, exit_values, exit_true, exit_false)
         value = self._emit_condition_value(cond_expr)
         exit_blocks.append(self.builder.block)
         exit_values.append(value)
@@ -478,7 +524,9 @@ class ControlFlowLoweringMixin:
         exit_true: list = []
         exit_false: list = []
         cond_i1 = None
-        if _jumping_conditions_enabled() and (isinstance(stmt.cond, BoolExpr) or self._is_text_test(stmt.cond)):
+        if _jumping_conditions_enabled() and (
+            isinstance(stmt.cond, BoolExpr) or self._is_text_test(stmt.cond) or _mask_test(stmt.cond)
+        ):
             self._emit_condition_exits(
                 stmt.cond, exit_blocks, exit_values, exit_true, exit_false,
             )
@@ -914,7 +962,9 @@ class ControlFlowLoweringMixin:
 
         self.builder.branch(cond_bb)
         self.builder.position_at_end(cond_bb)
-        if _jumping_conditions_enabled() and (isinstance(stmt.cond, BoolExpr) or self._is_text_test(stmt.cond)):
+        if _jumping_conditions_enabled() and (
+            isinstance(stmt.cond, BoolExpr) or self._is_text_test(stmt.cond) or _mask_test(stmt.cond)
+        ):
             exit_blocks: list = []
             exit_values: list = []
             exit_true: list = []
