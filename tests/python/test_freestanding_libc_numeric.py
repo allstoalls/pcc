@@ -534,6 +534,38 @@ def _host_strtod() -> object:
     return function
 
 
+@pytest.mark.pcc_gate(unavailable=None if sys.platform == "darwin" and platform.machine() == "arm64" else "owned in-process loader requires Darwin arm64")
+def test_strtof_rounds_once_to_binary32(tmp_path: Path) -> None:
+    """C17 7.22.1.3. Check the float ABI, tail bits, end pointer and range."""
+    engine, symbols, _, error, reset = _native_math_functions(tmp_path)
+    signature = ctypes.CFUNCTYPE(ctypes.c_float, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    owned = signature(symbols["_strtof"])
+    owned._pcc_owned_memory = engine
+    reference = signature(("strtof", ctypes.CDLL(None)))
+    cases = [
+        "0", "-0", "  -1.25end", "17e+bad", "none", "inf", "-infinity", "NaN(foo)",
+        "1.000000059604644775390625", "1.000000059604644775390625000000000001",
+        "-1.00000017881393432617187499999999999", "0x1.0000010000000001p0",
+        "0x1.ffffffp127", "0x1.fffffep127", "0x1p-126", "0x1p-149",
+        "-0x1p-150", "0x1.00000001p-150", "3.4028234663852886e38", "1.40129846e-45",
+    ]
+    for exponent in range(-50, 43):
+        for digits in ("10000001", "314159265358979323846", "99999999999999999999"):
+            cases.append(digits[0] + "." + digits[1:] + "e" + str(exponent) + "!")
+    for text in cases:
+        actual, end = _call_strtod(owned, text)
+        expected, stop = _call_strtod(reference, text)
+        assert end == stop, text
+        if math.isnan(expected):
+            assert math.isnan(actual), text
+        else:
+            assert struct.pack("f", actual) == struct.pack("f", expected), text
+    for text in ("-1e-200", "1e40", "0x1p128", "0x1p-151"):
+        reset(0)
+        _call_strtod(owned, text)
+        assert error.value == 34, text
+
+
 @pytest.mark.pcc_gate(unavailable=None if sys.platform == "darwin" and platform.machine() == "arm64" else "owned in-process loader requires Darwin arm64; executable ABI tests cover other targets")
 def test_strtod_full_precision_hex_endptr_and_errno_match_c_oracle(
     tmp_path: Path,

@@ -424,15 +424,18 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
     init = "_PyInit_" + name
     inputs, exports = darwin_shared_inputs(objects, target, export_symbols=(init,))
     # A static resolution check can pull in private runtime definitions.
-    # A separate dylib may import only the verified C API from its host.
+    # The host also publishes its C library. Darwin extensions bind those
+    # functions to the program even when libSystem offers the same names.
     linked = prepare_executable_object(inputs, archives=[runtime])
     archive_imports = required(linked)
     del linked
     extension = prepare_executable_object(inputs, _relinked=True)
+    from pcc.backend.darwin_c_library import extension_imports
+    host = set(extension_imports(extension.symbols, capi))
     imports = required(extension)
-    frameworks = framework_imports(archive_imports | (imports - capi), link_args)
+    frameworks = framework_imports(archive_imports | (imports - host), link_args)
     unresolved = sorted(archive_imports - frameworks)
-    unavailable = sorted(imports - capi - frameworks)
+    unavailable = sorted(imports - host - frameworks)
     has_init = any(s.external and s.section_index and s.name == init for s in extension.symbols)
     result = {
         "owner": "native pcc" if native else "host pcc", "objects": len(objects), "missing": missing,

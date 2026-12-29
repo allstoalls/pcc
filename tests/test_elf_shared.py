@@ -219,12 +219,11 @@ def test_strong_imports_are_named_and_weak_ones_may_be_absent():
 
 def test_published_names_are_the_runtime_modules_c_functions():
     """The list is written down, so it must follow the modules that define the names."""
+    from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY
     from pcc.frontends.python.owned_runtime_build import runtime_modules
 
     private = ("pcc_", "py_", "Py", "_Py", "g_", "__pcc")
-    # Startup, and Darwin's spelling of the standard streams.
-    internal = {"_start", "__stdinp", "__stdoutp", "__stderrp"}
-    for target, machine in ((X86, elf.EM_X86_64), (ARM, elf.EM_AARCH64)):
+    for target, machine in ((X86, elf.EM_X86_64), (ARM, elf.EM_AARCH64), ("arm64-apple-darwin", None)):
         defined = set()
         for module in runtime_modules(str(ROOT / "pcc" / "runtime"), target):
             if not module.startswith("freestanding_"):
@@ -235,7 +234,14 @@ def test_published_names_are_the_runtime_modules_c_functions():
                         "c_abi_export", "c_abi_typed_export", "c_abi_variadic_export", "define_global_i64",
                         "define_global_ptr_null", "define_global_ptr_to_global"):
                     defined.add(ast.literal_eval(node.args[0]))
-        names = c_library_names(machine)
+        internal = {"_start"}
+        if machine is None:
+            assert all(name.startswith("_") for name in DARWIN_C_LIBRARY)
+            names = tuple(name[1:] for name in DARWIN_C_LIBRARY)
+        else:
+            # Only Darwin also exposes its spelling of the standard streams.
+            internal.update(("__stdinp", "__stdoutp", "__stderrp"))
+            names = c_library_names(machine)
         assert len(names) == len(set(names))
         assert set(names) == {name for name in defined if not name.startswith(private)} - internal
 

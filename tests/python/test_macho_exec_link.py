@@ -38,7 +38,7 @@ def _run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw)
 
 
-# Calls libSystem's puts (an import bound through stub+GOT), reads its own
+# Calls libSystem's write (an import bound through stub+GOT), reads its own
 # __DATA, and returns a computed status.
 WITH_IMPORTS = """\
 .section __DATA,__data
@@ -48,7 +48,7 @@ _counter:
   .quad 41
 .section __TEXT,__cstring,cstring_literals
 Lmsg:
-  .byte 104, 105, 0
+  .byte 104, 105, 10, 0
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2
 .globl _main
@@ -56,9 +56,11 @@ _main:
   paciasp
   stp x29, x30, [sp, #-16]!
   mov x29, sp
-  adrp x0, Lmsg@PAGE
-  add x0, x0, Lmsg@PAGEOFF
-  bl _puts
+  mov x0, #1
+  adrp x1, Lmsg@PAGE
+  add x1, x1, Lmsg@PAGEOFF
+  mov x2, #3
+  bl _write
   adrp x9, _counter@PAGE
   add x9, x9, _counter@PAGEOFF
   ldur x0, [x9]
@@ -87,7 +89,7 @@ _main:
 .subsections_via_symbols
 """
 
-# Two objects: main calls a helper defined in the other one, which calls puts.
+# Two objects: main calls a helper defined in the other one, which calls write.
 UNIT_MAIN = """\
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2
@@ -106,7 +108,7 @@ _main:
 UNIT_HELPER = """\
 .section __TEXT,__cstring,cstring_literals
 Lg:
-  .byte 121, 111, 0
+  .byte 121, 111, 10, 0
 .section __TEXT,__text,regular,pure_instructions
 .p2align 2
 .globl _greet
@@ -114,9 +116,11 @@ _greet:
   paciasp
   stp x29, x30, [sp, #-16]!
   mov x29, sp
-  adrp x0, Lg@PAGE
-  add x0, x0, Lg@PAGEOFF
-  bl _puts
+  mov x0, #1
+  adrp x1, Lg@PAGE
+  add x1, x1, Lg@PAGEOFF
+  mov x2, #3
+  bl _write
   movz w0, #7
   ldp x29, x30, [sp], #16
   autiasp
@@ -317,16 +321,16 @@ def test_the_dyld_surface_is_what_was_chosen():
     assert (import_word >> 8) & 1 == 0  # non-weak import
     name_offset = import_word >> 9
     imported_name = fixups[symbols_off + name_offset:].split(b"\0", 1)[0]
-    assert imported_name == b"_puts"
+    assert imported_name == b"_write"
 
     bind_word, = struct.unpack_from("<Q", image, got["offset"])
     assert bind_word >> 63 == 1
-    assert bind_word & 0xFFFFFF == 0  # index of _puts in the import table
+    assert bind_word & 0xFFFFFF == 0  # index of _write in the import table
     assert (bind_word >> 51) & 0xFFF == 0  # one-site chain terminator
 
-    puts = next(symbol for symbol in obj.symbols() if symbol["name"] == "_puts")
-    assert puts["n_type"] == spec.N_UNDF | spec.N_EXT
-    assert (puts["n_desc"] >> 8) & 0xFF == 1
+    write = next(symbol for symbol in obj.symbols() if symbol["name"] == "_write")
+    assert write["n_type"] == spec.N_UNDF | spec.N_EXT
+    assert (write["n_desc"] >> 8) & 0xFF == 1
 
 
 def test_dynamic_symbol_table_partitions_match_the_nlist_order():
@@ -456,11 +460,11 @@ def test_fails_closed_when_entry_is_data_or_import_shape_is_unsupported():
             segname="__DATA",
             data=b"\0" * 8,
             relocations=(macho_obj.Relocation(
-                0, "_puts", spec.ARM64_RELOC_POINTER_TO_GOT,
+                0, "_write", spec.ARM64_RELOC_POINTER_TO_GOT,
                 pcrel=False, length=3,
             ),),
         ),
-    ], undefined=("_puts",))
+    ], undefined=("_write",))
     with pytest.raises(LinkError, match="relocation type .* not applied"):
         link_executable([unsupported_import])
 
@@ -480,21 +484,21 @@ def _import_data_pointer_object(segname, sectname, addend):
             segname=segname,
             data=struct.pack("<q", addend),
             relocations=(macho_obj.Relocation(
-                0, "_puts", spec.ARM64_RELOC_UNSIGNED,
+                0, "_write", spec.ARM64_RELOC_UNSIGNED,
                 pcrel=False, length=3,
             ),),
         ),
-    ], undefined=("_puts",))
+    ], undefined=("_write",))
 
 
 def test_binds_an_import_in_a_data_pointer_and_fails_closed_otherwise():
     """50889ccd binds an import in a __DATA/__DATA_CONST pointer with a chained
     bind whose addend field holds 8 bits; anything else still refuses."""
     image = link_executable([_import_data_pointer_object("__DATA", "__data", 7)])
-    assert b"_puts" in image
-    with pytest.raises(LinkError, match=r"import '_puts' data pointer addend 256 does not fit a chained bind"):
+    assert b"_write" in image
+    with pytest.raises(LinkError, match=r"import '_write' data pointer addend 256 does not fit a chained bind"):
         link_executable([_import_data_pointer_object("__DATA", "__data", 256)])
-    with pytest.raises(LinkError, match=r"import '_puts' in a data pointer"):
+    with pytest.raises(LinkError, match=r"import '_write' in a data pointer"):
         link_executable([_import_data_pointer_object("__TEXT", "__const", 0)])
 
 

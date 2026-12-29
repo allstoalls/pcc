@@ -27,7 +27,7 @@ ntohs pow printf puts qsort recv rint rintf rintl round roundf scalbn send
 setenv setlocale setsockopt shutdown signal sin sinf sinh snprintf sprintf
 sqrt sqrtf sqrtl strcat strchr strchrnul strcmp strcoll strcpy strcspn
 strerror strftime strlen strncmp strncpy strnlen strpbrk strrchr strspn strstr
-strtod strtol strtoll strtoul strtoull tan tanf tanh time tolower toupper
+strtod strtof strtol strtoll strtoul strtoull tan tanf tanh time tolower toupper
 towlower towupper trunc truncf unsetenv vfprintf vprintf vsnprintf wcwidth
 """.split())
 

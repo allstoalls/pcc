@@ -48,6 +48,18 @@ The target OS's kernel/platform ABI is the execution boundary, not a license
 to rely on an external compiler or language runtime. This is the required
 end state, not a claim that every current implementation already meets it.
 
+On Darwin, linking libSystem gives access to named OS interfaces. It does
+not authorize its C library as an alternative implementation. The Mach-O
+linker must refuse imports outside the [Darwin ABI list](../pcc/backend/darwin_platform_abi.py)
+unless the symbol has an explicit provider such as the main program or a
+requested framework. Classify calls by what they do on that target. A Linux
+implementation of `read` does not make `read` a C library fallback on Darwin.
+
+PCC Python extensions must bind their C services to the loading program's
+runtime. Check each symbol's provider and the executable's exports as well as
+loaded libraries. Audit runtime symbol lookups in source separately. Foreign
+objects that cross the API keep their ownership, including a foreign `FILE *`.
+
 ## CPython library contract (maintainer directive, 2026-09-08)
 
 Priority: native pcc1 self-hosting and the collector migration remain P0. CPython

@@ -160,12 +160,24 @@ def runtime_announces(trees):
         return False
     for name, tree in trees.items():
         opened = [node for node in ast.walk(tree) if is_open(node)]
-        for node in called(tree, LOOKS):
-            argument = node.args[0]
-            if not (isinstance(argument, ast.Call) and plain(argument.func) == "cstr" and isinstance(argument.args[0], ast.Constant)):
+        # A foreign FILE* still belongs to its originating C library. Only
+        # after the PCC-owned stream path has returned may these two bridges
+        # ask dyld for the matching host operation.
+        lookups = called(tree, LOOKS)
+        if lookups:
+            if name != "py_capi_misc_runtime.py" or len(lookups) != 2:
                 return False
-            if argument.args[0].value.startswith(SPAWNERS + ("dlopen",)):
-                return False
+            for function, symbol, direct in (
+                ("pcc_capi_file_write", "fwrite", "fwrite_c(data, 1, n, fp)"),
+                ("pcc_capi_file_flush", "fflush", "fflush_c(fp)"),
+            ):
+                statements = body_text(functions(tree).get(function))
+                guard = "if _is_pcc_owned_file(fp) != 0:\n    return " + direct
+                lookup = f"host_{symbol} = darwin_libsystem_symbol(cstr('{symbol}'))"
+                if guard not in statements or lookup not in statements:
+                    return False
+                if statements.index(guard) >= statements.index(lookup):
+                    return False
         if name == EXTENSION[0]:
             if len(opened) != len([node for node in ast.walk(extension) if is_open(node)]):
                 return False

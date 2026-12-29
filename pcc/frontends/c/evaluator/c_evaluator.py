@@ -108,6 +108,8 @@ _LINUX_FREESTANDING_NON_EXEC_LINK_OPTIONS = frozenset(
 )
 FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_mem_str",
+    "freestanding_sort",
+    "freestanding_libc_portable",
     "freestanding_strtoint",
     "freestanding_libc_numeric",
     "freestanding_allocator",
@@ -123,6 +125,7 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_linux_libc",
     "freestanding_linux_files",
     "freestanding_linux_names",
+    "freestanding_posix_fnmatch",
     "freestanding_linux_time",
     "freestanding_time_calendar",
     "freestanding_time_format",
@@ -1657,7 +1660,12 @@ class CEvaluator(object):
             with open(path, "rb") as stream:
                 objects.append(stream.read())
         archive_paths = list(external_archives)
+        if runtime is None:
+            from pcc.backend.darwin_c_library import c_runtime_path
+            runtime = c_runtime_path(objects, self.target_triple, external_archives)
         if runtime is not None:
+            if map_path and os.path.realpath(runtime) == os.path.realpath(map_path):
+                raise BackendUnavailable("link map output aliases the C runtime")
             archive_paths.append(runtime)
         archives = []
         for path in archive_paths:
@@ -2138,8 +2146,7 @@ class CEvaluator(object):
         Running a C program used to shell out to `cc` for assemble+link, so
         *running* C required a host C compiler even though `--emit-obj`
         already wrote the object with pcc's own assembler and object writer.
-        Undefined libc symbols become ordinary dylib imports, which is what
-        the Mach-O linker already does for every pcc-linked image.
+        Resolve C functions from the same PCC archive used for emitted programs.
         """
         from pcc.backend.arm64_asm_driver import assemble_file
         from pcc.backend.macho_exec import link_executable
@@ -2149,7 +2156,13 @@ class CEvaluator(object):
         native_object = NativeObject.from_sections(
             sections, undefined=undefined,
         )
-        image = link_executable([native_object], entry="_main")
+        from pcc.backend.darwin_c_library import c_runtime_path
+        path = c_runtime_path([native_object], "arm64-apple-darwin")
+        archives = []
+        if path is not None:
+            with open(path, "rb") as stream:
+                archives.append(stream.read())
+        image = link_executable([native_object], archives=archives, entry="_main")
         with open(bin_path, "wb") as stream:
             stream.write(image)
         os.chmod(bin_path, 0o755)

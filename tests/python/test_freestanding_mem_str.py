@@ -18,6 +18,8 @@ MEM_STR_SYMBOLS = (
     "mempcpy",
     "memmove",
     "memset",
+    "pcc_memmove_address",
+    "pcc_memset_address",
     "bzero",
     "explicit_bzero",
     "memcmp",
@@ -297,9 +299,16 @@ def test_self_backend_mem_str_object_is_closed_and_c_callable(tmp_path):
 #include <stdio.h>
 #include <string.h>
 
+extern void *pcc_memmove_address(void);
+extern void *pcc_memset_address(void);
+
 int main(void) {
     char value[16] = "abcdef";
-    memmove(value + 1, value, 6);
+    void *(*move)(void *, const void *, size_t) = pcc_memmove_address();
+    void *(*fill)(void *, int, size_t) = pcc_memset_address();
+    if (move != memmove || fill != memset) return 1;
+    if (fill(value + 6, 0, 10) != value + 6) return 2;
+    if (move(value + 1, value, 6) != value + 1) return 3;
     printf("%s:%zu:%d:%d\n",
            value,
            strlen(value),
