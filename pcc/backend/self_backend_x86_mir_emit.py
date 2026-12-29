@@ -91,6 +91,9 @@ def _register(index: int, width: int) -> Location:
     return _REGISTER_LOCATIONS[index][_WIDTH_SLOTS[width]]
 
 
+_WIDTH_NAMES = {1: "BYTE PTR", 2: "WORD PTR", 4: "DWORD PTR", 8: "QWORD PTR"}
+
+
 def _reg_text(location: Location) -> str:
     return _GP_NAMES[int(location.payload)][_WIDTH_SLOTS[location.width]]
 
@@ -100,7 +103,7 @@ def _text(location: Location) -> str:
         return _reg_text(location)
     if location.kind == "imm":
         return str(location.payload)
-    size = {1: "BYTE PTR", 2: "WORD PTR", 4: "DWORD PTR", 8: "QWORD PTR"}[location.width]
+    size = _WIDTH_NAMES[location.width]
     if location.kind == "slot":
         return f"{size} [rbp - {location.payload}]"
     if location.kind == "incoming":
@@ -147,6 +150,17 @@ def _store_place(filled: int, count: int) -> int:
     that the stores fill the ``count`` bytes and nothing else.
     """
     return filled if filled + 16 <= count else count - 16
+
+
+def _pieces(count: int) -> list[tuple[int, int]]:
+    """The offsets and widths of the moves that cover ``count`` bytes and nothing else."""
+    pieces = [(offset, 8) for offset in range(0, count - 7, 8)]
+    offset = count & ~7
+    for width in (4, 2, 1):
+        if count & width:
+            pieces.append((offset, width))
+            offset += width
+    return pieces
 
 
 def _filled(count: int, byte: int) -> list[str]:
@@ -370,12 +384,14 @@ class Lowerer:
         home = self.record(value, ty)
         lines: list[str] = []
         base, displacement = self.record_place(instruction_id, pointer, pointer_type, lines)
+        if home is None:
+            # Zeros have no home, so their record may have any size.
+            for offset, width in _pieces(ty.slot_size):
+                lines.append(f"  mov {_WIDTH_NAMES[width]} [{base}{_displaced(displacement + offset)}], 0")
+            return lines
         for offset in range(0, ty.slot_size, 8):
             word = f"QWORD PTR [{base}{_displaced(displacement + offset)}]"
-            if home is None:
-                lines.append(f"  mov {word}, 0")
-            else:
-                lines.extend((f"  mov r10, {_text(self.part(home, offset))}", f"  mov {word}, r10"))
+            lines.extend((f"  mov r10, {_text(self.part(home, offset))}", f"  mov {word}, r10"))
         return lines
 
     def extract_part(self, data) -> list[str]:
@@ -397,8 +413,8 @@ class Lowerer:
         lines = self.copy_words(self.words(record_type, self.record(value, record_type), dest))
         if ty.is_struct or ty.is_array:
             home = self.record(part, ty)
-            return lines + self.copy_words([(self.part(dest, offset + at), self.part(home, at))
-                                            for at in range(0, ty.slot_size, 8)])
+            return lines + self.copy_words([(self.part(dest, offset + at, width), self.part(home, at, width))
+                                            for at, width in _pieces(ty.slot_size)])
         source = self.location(part, ty)
         return lines + self.copy_words([(self.part(dest, offset, source.width), source)])
 
@@ -1478,9 +1494,10 @@ class Lowerer:
                              else self.copy(_register(_REG_BASE[text],8),self.part(home,offset)))
             return lines
         lines=self.copy(_register(0,8),self.hidden_place())
+        if home is None:
+            return lines+[f"  mov {_WIDTH_NAMES[width]} [rax{_displaced(offset)}], 0" for offset,width in _pieces(ty.slot_size)]
         for offset in range(0,ty.slot_size,8):
-            if home is None:lines.append(f"  mov QWORD PTR [rax{_displaced(offset)}], 0")
-            else:lines.extend((f"  mov r10, {_text(self.part(home,offset))}",f"  mov QWORD PTR [rax{_displaced(offset)}], r10"))
+            lines.extend((f"  mov r10, {_text(self.part(home,offset))}",f"  mov QWORD PTR [rax{_displaced(offset)}], r10"))
         return lines
 
     def leave_frame(self):

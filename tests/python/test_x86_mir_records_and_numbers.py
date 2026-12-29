@@ -1,5 +1,6 @@
 """Floating numbers and records in typed x64 MIR, run against the same computations in Python."""
 import math
+import re
 import struct
 
 import pytest
@@ -384,6 +385,49 @@ def test_records_pass_through_calls_registers_stack_and_memory(monkeypatch, tmp_
                 "declare i64 @crowded(i64, i64, i64, i64, i64, { i64, i64 }, i64, { i64, i64, i64 })\n")
     assert all(_admitted(text, name) for name in ("both", "nothing", "three", "mixed", "crowded"))
     assert _admitted(declared + text[text.index("define i64 @use"):], "use")
+
+
+ZEROED = {"{ i8 }": 1, "{ i8, i1 }": 2, "[3 x i8]": 3, "{ i32 }": 4, "[7 x i8]": 7, "{ i64 }": 8, "{ i32, i32, i32 }": 12,
+          "[15 x i8]": 15, "[4 x i32]": 16}
+
+
+def _zeroing_functions():
+    """Each writes ones to 32 bytes, zeros to a record from the ninth on, and gives the words mixed into one."""
+    text = "%whole = type { { i8, i8 }, [2 x i8], i32 }\ndefine [5 x i32] @none() {\nentry:\n  ret [5 x i32] zeroinitializer\n}\n"
+    bodies = [(size, f"  store {ty} zeroinitializer, ptr %at\n") for ty, size in ZEROED.items()]
+    bodies.append((20, "  %got = call [5 x i32] @none()\n  store [5 x i32] %got, ptr %at\n"))
+    bodies.append((2, "  %old = load %whole, ptr %at\n  %new = insertvalue %whole %old, { i8, i8 } zeroinitializer, 0\n"
+                      "  store %whole %new, ptr %at\n"))
+    cases = []
+    for number, (size, body) in enumerate(bodies):
+        text += (f"define i64 @zero{number}() {{\nentry:\n  %room = alloca [4 x i64]\n"
+                 + "".join(f"  %p{word} = getelementptr i8, ptr %room, i64 {8 * word}\n  store i64 -1, ptr %p{word}\n"
+                           for word in range(4))
+                 + "  %at = getelementptr i8, ptr %room, i64 8\n" + body + "  %s0 = load i64, ptr %p0\n"
+                 + "".join(f"  %w{word} = load i64, ptr %p{word}\n  %m{word} = mul i64 %s{word - 1}, 3\n"
+                           f"  %s{word} = add i64 %m{word}, %w{word}\n" for word in range(1, 4))
+                 + "  ret i64 %s3\n}\n")
+        room = b"\xff" * 8 + bytes(size) + b"\xff" * (24 - size)
+        cases.append((f"zero{number}", (), _crowded(struct.unpack("<4q", room))))
+    return text, cases
+
+
+@NATIVE_LINUX_X86_64
+@pytest.mark.parametrize("typed", ("1", "0"))
+def test_zeros_fill_a_record_of_any_size_and_nothing_else(monkeypatch, tmp_path, typed):
+    text, cases = _zeroing_functions()
+    _run(text, cases, tmp_path, monkeypatch, typed)
+
+
+@pytest.mark.parametrize("ty", ZEROED)
+def test_the_stores_of_zeros_have_the_size_of_the_record(monkeypatch, ty):
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
+    function = f"define void @f(ptr %p) {{\nentry:\n  store {ty} zeroinitializer, ptr %p\n  ret void\n}}\n"
+    assert _admitted(function, "f")
+    stores = re.findall(r"mov (BYTE|WORD|DWORD|QWORD) PTR \[r\w+(?: \+ (\d+))?\], 0", x64.emit_x86_64_linux_asm(TRIPLE + function))
+    covered = [byte for width, offset in stores
+               for byte in range(int(offset or 0), int(offset or 0) + {"BYTE": 1, "WORD": 2, "DWORD": 4, "QWORD": 8}[width])]
+    assert covered == list(range(ZEROED[ty]))
 
 
 @pytest.mark.parametrize("function", (
