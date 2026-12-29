@@ -122,6 +122,7 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_scan",
     "freestanding_linux_libc",
     "freestanding_linux_files",
+    "freestanding_linux_names",
     "freestanding_linux_time",
     "freestanding_time_calendar",
     "freestanding_time_format",

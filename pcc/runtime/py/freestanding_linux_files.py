@@ -86,6 +86,16 @@ def fchown_c(fd: i64, owner: i64, group: i64) -> i64:
     return _result(syscall6(_number(93, 55), fd, owner, group, 0, 0, 0))
 
 
+@c_abi_typed_export("chown", "i32", ("ptr", "i32", "i32"))
+def chown_c(path: c_ptr, owner: i64, group: i64) -> i64:
+    return _result(syscall6(_number(260, 54), -100, path, owner, group, 0, 0))
+
+
+@c_abi_typed_export("rename", "i32", ("ptr", "ptr"))
+def rename_c(old: c_ptr, new: c_ptr) -> i64:
+    return _result(syscall6(_number(264, 38), -100, old, -100, new, 0, 0))
+
+
 @c_abi_typed_export("fsync", "i32", ("i32",))
 def fsync_c(fd: i64) -> i64:
     return _result(syscall6(_number(74, 82), fd, 0, 0, 0, 0, 0))
@@ -123,6 +133,11 @@ def utimes_c(path: c_ptr, times: c_ptr) -> i64:
 @c_abi_typed_export("gettimeofday", "i32", ("ptr", "ptr"))
 def gettimeofday_c(output: c_ptr, zone: c_ptr) -> i64:
     return _result(syscall6(_number(96, 169), output, zone, 0, 0, 0, 0))
+
+
+@c_abi_typed_export("getuid", "i32", ())
+def getuid_c() -> i64:
+    return syscall6(_number(102, 174), 0, 0, 0, 0, 0, 0)
 
 
 @c_abi_typed_export("geteuid", "i32", ())

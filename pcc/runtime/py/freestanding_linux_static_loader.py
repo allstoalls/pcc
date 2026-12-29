@@ -4,11 +4,12 @@
 come from the table of names that the program's linker publishes, then from
 libraries that were opened with RTLD_GLOBAL. That table is the program's C
 library, so it also stands for the host's: a library that was linked with
-libc.so.6 uses the owned one. RTLD_NOW refuses a library when a name is
-missing; RTLD_LAZY lets it open and ends the program where the missing
-function is called. A library that needs any other library, thread-local
-storage or an indirect function is refused through ``dlerror``. No external
-loader is consulted.
+libc.so.6 uses the owned one. On ARM the host's loader belongs to it too,
+which has the value that every library's stack guards are compared with.
+RTLD_NOW refuses a library when a name is missing; RTLD_LAZY lets it open
+and ends the program where the missing function is called. A library that
+needs any other library, thread-local storage or an indirect function is
+refused through ``dlerror``. No external loader is consulted.
 """
 
 from pcc import i64
@@ -39,6 +40,8 @@ define_global_ptr_null("pcc_shared_libraries")
 define_global_i64("pcc_shared_library_owner", 0)
 define_global_i64("pcc_shared_library_depth", 0)
 define_global_i64("pcc_shared_library_exit_hook", 0)
+# The value of stack guards on ARM; x86-64 keeps it beside the thread pointer.
+define_global_i64("__stack_chk_guard", 0)
 
 # One open library. Every address in the record lies inside its mapping.
 _NEXT = 0
@@ -482,7 +485,8 @@ def _relocate(library: c_ptr, head: c_ptr, path: c_ptr, table: i64, size: i64, l
 def _is_c_library(name: c_ptr) -> i64:
     """Whether the program itself stands for this library of the host."""
     if (_same(name, cstr("libc.so.6")) or _same(name, cstr("libm.so.6"))
-            or _same(name, cstr("libdl.so.2")) or _same(name, cstr("libpthread.so.0"))):
+            or _same(name, cstr("libdl.so.2")) or _same(name, cstr("libpthread.so.0"))
+            or _same(name, cstr("ld-linux-aarch64.so.1"))):
         return 1
     return 0
 
@@ -697,6 +701,13 @@ def _open_file(path: c_ptr, flags: i64) -> c_ptr:
         reason = _map(library, head, fd, load_i64(fields, 48))
     close(fd)
     linked: i64 = 0
+    guard = global_addr("__stack_chk_guard")
+    if load_i64(guard, 0) == 0:
+        # Before any code of a library runs. A zero byte in front stops
+        # string functions, as in glibc.
+        number: i64 = 278 if load_i8(target_platform_machine(), 0) == 97 else 318  # getrandom
+        syscall6(number, ptr_to_int(guard), 8, 0, 0, 0, 0)
+        store_i8(guard, 0, 0)
     if ptr_is_null(reason):
         linked = _link(library, head, path, 1 - (flags >> 1 & 1))
     else:

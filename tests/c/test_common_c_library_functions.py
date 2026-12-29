@@ -176,3 +176,32 @@ int main(void) {
 }
 """
     assert CEvaluator().evaluate(program, optimize=False) == 42
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_names_of_files_and_users(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.write_text("x")
+    program = """
+#include <fnmatch.h>
+#include <pwd.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <wchar.h>
+int main(void) {
+    struct passwd *root = getpwuid(0);
+    if (!root || strcmp(root->pw_name, "root") || root->pw_uid != 0 || root->pw_dir[0] != '/') return 1;
+    endpwent();
+    if (fnmatch("*.[ch]", "main.c", 0) || fnmatch("*.[ch]", "main.o", 0) != FNM_NOMATCH) return 2;
+    if (!fnmatch("a*", "a/b", FNM_PATHNAME) || fnmatch("a*", "a/b", 0)) return 3;
+    wchar_t wide = 0;
+    mbstate_t state;
+    memset(&state, 0, sizeof state);
+    if (mbrtowc(&wide, "q", 1, &state) != 1 || wide != 'q' || mbrlen("", 1, &state) != 0) return 4;
+    if (rename("OLD", "NEW") || access("OLD", F_OK) == 0 || access("NEW", F_OK)) return 5;
+    if (rename("OLD", "NEW") != -1 || chown("NEW", getuid(), -1)) return 6;
+    return 42;
+}
+""".replace("OLD", old.as_posix()).replace("NEW", new.as_posix())
+    assert CEvaluator().evaluate(program, optimize=False) == 42

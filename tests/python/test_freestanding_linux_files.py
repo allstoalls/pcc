@@ -25,12 +25,15 @@ CALLS = {
     "readlink": (("p", "out", 9), 267, 78, (CWD, "p", "out", 9)),
     "fchmod": ((3, 0o640), 91, 52, (3, 0o640)),
     "fchown": ((3, 1, -1), 93, 55, (3, 1, -1)),
+    "chown": (("p", 1, -1), 260, 54, (CWD, "p", 1, -1)),
+    "rename": (("p", "q"), 264, 38, (CWD, "p", CWD, "q")),
     "fsync": ((3,), 74, 82, (3,)),
     "ftruncate": ((3, 1 << 33), 77, 46, (3, 1 << 33)),
     "pread": ((3, "out", 9, 1 << 33), 17, 67, (3, "out", 9, 1 << 33)),
     "pwrite": ((3, "out", 9, 1 << 33), 18, 68, (3, "out", 9, 1 << 33)),
     "utimes": (("p", None), 280, 88, (CWD, "p", None)),
     "gettimeofday": (("out", None), 96, 169, ("out", None)),
+    "getuid": ((), 102, 174, ()),
     "geteuid": ((), 107, 175, ()),
 }
 
@@ -70,7 +73,7 @@ def test_calls_pass_kernel_arguments_and_errno(machine, name):
         module, calls, errors = _module(machine, raw)
         result = module[name + "_c"](*arguments)
         assert calls == [words]
-        if name == "geteuid":  # It always succeeds.
+        if name in ("getuid", "geteuid"):  # They always succeed.
             assert result == raw and errors == []
             continue
         assert result == (-1 if raw < 0 else raw)

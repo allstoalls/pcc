@@ -69,8 +69,8 @@ def says_first(body, call):
     return found > 0
 
 
-#: A library that needs another one is not loaded. The names are those of the C library.
-OTHERS = ["libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0"]
+#: A library that needs another one is not loaded. The names are those of the C library and its loader.
+OTHERS = ["libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "ld-linux-aarch64.so.1"]
 IS_C_LIBRARY = " or ".join(f"_same(name, cstr('{name}'))" for name in OTHERS)
 IS_C_LIBRARY = f"if {IS_C_LIBRARY}:\n    return 1\nreturn 0"
 NEEDED = "load_i64(int_to_ptr(position), 0) == 1"

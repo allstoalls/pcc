@@ -13,33 +13,34 @@ from .elf_x86_64 import EM_X86_64
 
 _NAMES = """
     _Exit __assert_fail __cxa_atexit __cxa_finalize __errno_location __fprintf_chk __memcpy_chk
-    __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __strcpy_chk __vsnprintf_chk
-    _exit abort abs accept access acos acosf acosh acoshf alarm aligned_alloc arc4random_buf
-    asin asinf asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol atoll bind
-    bsearch bzero calloc cbrt ccos ccosf ccosh ccoshf ceil ceilf chmod cimag cimagf clearerr
-    clock close conj conjf connect copysign cos cosf cosh creal crealf csin csinf csinh csinhf
-    ctan ctanf ctanh ctanhf difftime dlclose dlerror dlopen dlsym erf erfc exit exp exp2
-    explicit_bzero expm1 fabs fabsf fchmod fchown fclose fcntl fdopen feof ferror fflush fgetc
-    fgets fileno floor fmod fmodf fopen fork fprintf fputc fputs fread free freopen frexp fscanf
-    fseek fstat fsync ftell ftruncate fwrite getc getcwd getenv geteuid getpagesize getpeername
-    getpid getrlimit getrusage getsockname getsockopt gettimeofday htonl htons hypot isalnum
-    isalpha isatty isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper
-    iswalnum iswalpha iswcntrl iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit
-    labs ldexp listen llabs localeconv localtime localtime_r log log10 log1p log1pf log2 log2f
-    logf lseek lstat madvise malloc malloc_usable_size memalign memchr memcmp memcpy memmove
-    mempcpy memrchr memset mkdir mmap modf modff mprotect munmap nanosleep nextafter ntohl ntohs
-    open pclose perror pipe poll popen posix_memalign pow pread printf pthread_cond_broadcast
+    __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __stack_chk_guard __strcpy_chk
+    __vsnprintf_chk _exit abort abs accept access acos acosf acosh acoshf alarm aligned_alloc
+    arc4random_buf asin asinf asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol
+    atoll bind bsearch bzero calloc cbrt ccos ccosf ccosh ccoshf ceil ceilf chmod chown cimag
+    cimagf clearerr clock close conj conjf connect copysign cos cosf cosh creal crealf csin
+    csinf csinh csinhf ctan ctanf ctanh ctanhf difftime dlclose dlerror dlopen dlsym endpwent
+    erf erfc exit exp exp2 explicit_bzero expm1 fabs fabsf fchmod fchown fclose fcntl fdopen
+    feof ferror fflush fgetc fgets fileno floor fmod fmodf fnmatch fopen fork fprintf fputc
+    fputs fread free freopen frexp fscanf fseek fstat fsync ftell ftruncate fwrite getauxval
+    getc getcwd getenv geteuid getpagesize getpeername getpid getpwuid getrlimit getrusage
+    getsockname getsockopt gettimeofday getuid htonl htons hypot isalnum isalpha isatty isblank
+    iscntrl isdigit isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
+    iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp listen llabs
+    localeconv localtime localtime_r log log10 log1p log1pf log2 log2f logf lseek lstat madvise
+    malloc malloc_usable_size mbrlen mbrtowc memalign memchr memcmp memcpy memmove mempcpy
+    memrchr memset mkdir mmap modf modff mprotect munmap nanosleep nextafter ntohl ntohs open
+    pclose perror pipe poll popen posix_memalign pow pread printf pthread_cond_broadcast
     pthread_cond_destroy pthread_cond_init pthread_cond_signal pthread_cond_timedwait
     pthread_cond_wait pthread_create pthread_detach pthread_join pthread_mutex_destroy
     pthread_mutex_init pthread_mutex_lock pthread_mutex_trylock pthread_mutex_unlock putc
-    putchar puts pwrite qsort read readlink realloc recv remove rint rintf rmdir round roundf
-    scalbn sched_yield send setenv setitimer setlocale setpgid setrlimit setsockopt shutdown
-    sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sin sinf sinh
-    snprintf socket sprintf sqrt sscanf stat stderr stdin stdout strcat strchr strchrnul strcmp
-    strcoll strcpy strcspn strerror strftime strlen strncmp strncpy strnlen strpbrk strrchr
-    strspn strstr strtod strtol strtoll strtoul strtoull sysconf tan tanf tanh time tmpfile
-    tmpnam tolower toupper towlower towupper trunc truncf ungetc unlink unsetenv usleep utime
-    utimes vfprintf vfscanf vprintf vsnprintf vsprintf vsscanf waitpid wcwidth write
+    putchar puts pwrite qsort read readlink realloc recv remove rename rint rintf rmdir round
+    roundf scalbn sched_yield send setenv setitimer setlocale setpgid setrlimit setsockopt
+    shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sin sinf
+    sinh snprintf socket sprintf sqrt sscanf stat stderr stdin stdout strcat strchr strchrnul
+    strcmp strcoll strcpy strcspn strerror strftime strlen strncmp strncpy strnlen strpbrk
+    strrchr strspn strstr strtod strtol strtoll strtoul strtoull sysconf tan tanf tanh time
+    tmpfile tmpnam tolower toupper towlower towupper trunc truncf ungetc unlink unsetenv usleep
+    utime utimes vfprintf vfscanf vprintf vsnprintf vsprintf vsscanf waitpid wcwidth write
 """.split()
 _X86_64_NAMES = """
     acoshl acosl asinl atan2l atanl ccoshl ccosl cimagl conjl copysignf copysignl creall csinhl csinl

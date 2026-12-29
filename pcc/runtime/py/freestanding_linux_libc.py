@@ -201,20 +201,27 @@ def sysconf_c(name: i64) -> i64:
 
 @c_abi_export("pcc_linux_page_size")
 def _page_size() -> i64:
-    # AT_PAGESZ from the auxiliary vector: 4096 on x86-64, while arm64
-    # kernels also use 16384 and 65536.
+    # 4096 on x86-64, while arm64 kernels also use 16384 and 65536.
+    size: i64 = getauxval(6)  # AT_PAGESZ
+    return size if size > 0 else 4096
+
+
+@c_abi_export("getauxval")
+def getauxval(kind: i64) -> i64:
+    """The value the kernel gave the process for kind, or 0 with ENOENT."""
+    # Pairs of words. AT_NULL ends them.
     vector = stack_alloc(1024)
     fd: i64 = open_file_flags(cstr("/proc/self/auxv"), 0, 0, -100)
-    if fd < 0:
-        return 4096
-    size: i64 = read(fd, vector, 1024)
-    close(fd)
-    offset: i64 = 0
-    while offset + 16 <= size:
-        if load_i64(vector, offset) == 6:
-            return load_i64(vector, offset + 8)
-        offset = offset + 16
-    return 4096
+    if fd >= 0:
+        size: i64 = read(fd, vector, 1024)
+        close(fd)
+        offset: i64 = 0
+        while offset + 16 <= size:
+            if load_i64(vector, offset) == kind:
+                return load_i64(vector, offset + 8)
+            offset = offset + 16
+    pcc_errno_set(2)
+    return 0
 
 
 @c_abi_export("isatty")
@@ -589,21 +596,7 @@ def setrlimit_c(resource: i64, limits: c_ptr) -> i64:
 def getpagesize_c() -> i64:
     if load_i8(target_platform_machine(), 0) != 97:
         return 4096
-    # An arm64 kernel has 4, 16 or 64 KiB pages and states which in the
-    # auxiliary vector: pairs of words, AT_PAGESZ is 6 and AT_NULL ends it.
-    size: i64 = 4096
-    entry = stack_alloc(16)
-    fd: i64 = open_file_flags(cstr("/proc/self/auxv"), 0, 0, -100)
-    if fd < 0:
-        return size
-    while read(fd, entry, 16) == 16:
-        kind: i64 = load_i64(entry, 0)
-        if kind == 6:
-            size = load_i64(entry, 8)
-        if kind == 6 or kind == 0:
-            break
-    close(fd)
-    return size
+    return _page_size()
 
 
 @c_abi_typed_export("fcntl", "i32", ("i32", "i32"))

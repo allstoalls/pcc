@@ -244,6 +244,19 @@ def test_libraries_see_each_other_only_through_the_global_scope(build, position_
     assert refused[1:] == ["1 0", "end"]
 
 
+def test_a_library_reads_the_programs_guard_value(build, position_independent, work, run):
+    """Compilers for ARM read the value of stack guards from this name."""
+    from pcc.backend.elf_shared import link_shared_library
+
+    first = build("unguarded", "int first(void) { return 1; }")
+    obj = position_independent(
+        "guarded", "extern unsigned long __stack_chk_guard;"
+        "int both(void) { return __stack_chk_guard != 0 && (__stack_chk_guard & 255) == 0; }")
+    second = work / "guarded.so"
+    second.write_bytes(link_shared_library([obj], host_import_symbols=("__stack_chk_guard",)))
+    assert run("together", first, second) == ["1", "1 0", "end"]
+
+
 def test_files_that_cannot_load_are_named_with_the_reason(library, work, run):
     data = library.read_bytes()
     header = struct.unpack_from("<16sHHIQQQIHHHHHH", data)
