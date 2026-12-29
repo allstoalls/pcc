@@ -674,7 +674,7 @@ def prepares(
     """If the preparation returns, the switch is barred, the thread has left its last batch, and only then may an object exist."""
     match bars(fuel, w, h, m, p, alive, ready, word, lives, flag):
         case Bars(barred, answer, first, kept):
-            match waits(suc(suc(fuel)), w, h, barred, fair, kept):
+            match waits(suc(suc(fuel)), w, h, h.gate(barred), fair, fair(barred)(kept)):
                 case StillWaits(ended):
                     return NotYet(step(reads_count(m, Global(15), 0, frozen, fixed), step(
                         fixes(frozen == nonneg(0), m), stops(step(first, stops(ended)))

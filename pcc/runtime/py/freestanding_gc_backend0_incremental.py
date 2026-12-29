@@ -1332,6 +1332,7 @@ def _worker_start() -> None:
     if atomic_cas_i32(gate, 0, 0, 1, "acq_rel", "acquire") != 0:
         return
     if (atomic_load_i32(global_addr("pcc_gc_full_worker_shutdown"), 0, "acquire") == 0
+            and atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") > 0
             and atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") == 0):
         _join_previous_worker()
         if load_i32(global_addr("pcc_gc_full_worker_atexit"), 0) == 0:
@@ -1443,10 +1444,23 @@ def pcc_gc_backend0_full_set_concurrent(enabled: i64) -> i64:
     return 1 if previous > 0 else 0
 
 
+@c_abi_export("pcc_gc_backend0_full_join_barred_worker")
+def _join_barred_worker() -> None:
+    # The permanent bar was published before this call. A starter already
+    # inside the lifecycle lease may have read the old mode and still be
+    # publishing its handle. Join only after that lease has ended.
+    gate = global_addr("pcc_gc_full_worker_lifecycle")
+    while atomic_cas_i32(gate, 0, 0, 1, "acq_rel", "acquire") != 0:
+        pcc_thread_safepoint()
+    _join_previous_worker()
+    atomic_store_i32(gate, 0, 0, "release")
+
+
 @c_abi_export("pcc_gc_backend0_full_end_concurrent")
 def pcc_gc_backend0_full_end_concurrent() -> None:
-    """No collector thread runs from here on. A running one ends first."""
+    """No collector thread runs from here on. Join any admitted starter."""
     pcc_gc_backend0_full_set_concurrent(-1)
+    _join_barred_worker()
     while atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") != 0:
         pcc_thread_safepoint()
 

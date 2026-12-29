@@ -74,7 +74,7 @@ def pcc_rt_object_alloc(descriptor, elements: int) -> c_ptr:
     stride: int = load_i64(descriptor, 16)
     if prefix < _FIRST or stride < 0 or stride > _MOST_STRIDE or elements > _MOST_ELEMENTS:
         return null()
-    if load_i32(global_addr("pcc_counted_objects_ready"), 0) == 0:
+    if atomic_load_i32(global_addr("pcc_counted_objects_ready"), 0, "acquire") == 0:
         _prepare()
     if atomic_load_i32(global_addr("pcc_gc_backend4_auto_step_pending"), 0, "acquire") != 0:
         pcc_gc_safepoint()

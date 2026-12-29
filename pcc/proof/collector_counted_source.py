@@ -90,7 +90,7 @@ def pcc_gc_backend0_full_end_concurrent_loop1(fuel: Nat, w: World, h: Host, m: M
 
 
 def pcc_gc_backend0_full_end_concurrent(fuel: Nat, w: World, h: Host, m: Memory) -> Out[Unit]:
-    return bind(pcc_gc_backend0_full_set_concurrent(fuel, w, h, m, (nonneg(0) - nonneg(1))), lambda m: lambda t1: bind(pcc_gc_backend0_full_end_concurrent_loop1(fuel, w, h, m), lambda m: lambda _: Done(m, Tt())))
+    return bind(pcc_gc_backend0_full_set_concurrent(fuel, w, h, m, (nonneg(0) - nonneg(1))), lambda m: lambda t1: bind(gate(h, m), lambda m: lambda _: bind(pcc_gc_backend0_full_end_concurrent_loop1(fuel, w, h, m), lambda m: lambda _: Done(m, Tt()))))
 
 
 def prepare(fuel: Nat, w: World, h: Host, m: Memory) -> Out[Unit]:

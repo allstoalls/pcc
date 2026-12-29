@@ -258,8 +258,10 @@ MUTANTS = {
         INCREMENTAL, "thread", "    while previous >= 0 and settled == 0:\n", "    while settled == 0:\n",
     ),
     "the thread goes on behind the bar": (
-        INCREMENTAL, "thread", 'atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") > 0\n',
-        'atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") != 0\n',
+        INCREMENTAL, "thread", 'atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") > 0\n'
+        '            and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0',
+        'atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") != 0\n'
+        '            and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0',
     ),
     "objects may exist before the thread has ended": (
         OBJECTS, "thread", '    pcc_gc_backend0_full_end_concurrent()\n    atomic_store_i32(global_addr("pcc_counted_objects_ready"), 0, 1, "release")\n',

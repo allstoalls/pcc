@@ -1,0 +1,131 @@
+{
+  "parent": "9e0baa7d091369d59f990c04cd43fb57aacb67ca",
+  "platform": "Linux x86-64",
+  "source_sha256": "1c3b0989c0e19099f2aa4601c09241eace587196ee86e9ac155e3fa02aebff92",
+  "before_archive_sha256": "a1392150b3c07e17ca6358a4d8d96fc465c43c5856cd9322fd45a495f10d0d4b",
+  "after_archive_sha256": "d7ec3c78b3735917c8009061edc7c195c9d208c67e17a0cb7ff8551c047d7a53",
+  "before_binary_sha256": "4c37c7d0dd57726fbdbdf3d87752f91f43c2eab81b38dd2a2a0a5c499fc43ccc",
+  "after_binary_sha256": "676c401046c30a9223bfd1bf4fc81e02b44524980a2cbb90353ed9c8fa1f4fef",
+  "observations": [
+    {
+      "arm": "before",
+      "repetition": 0,
+      "simultaneous": false,
+      "exit": 8,
+      "ready": 1,
+      "worker": 0,
+      "handle": 1,
+      "counted_allocation_and_root_intact": false
+    },
+    {
+      "arm": "before",
+      "repetition": 0,
+      "simultaneous": true,
+      "exit": 8,
+      "ready": 1,
+      "worker": 0,
+      "handle": 1,
+      "counted_allocation_and_root_intact": false
+    },
+    {
+      "arm": "before",
+      "repetition": 1,
+      "simultaneous": false,
+      "exit": 8,
+      "ready": 1,
+      "worker": 0,
+      "handle": 1,
+      "counted_allocation_and_root_intact": false
+    },
+    {
+      "arm": "before",
+      "repetition": 1,
+      "simultaneous": true,
+      "exit": 8,
+      "ready": 1,
+      "worker": 0,
+      "handle": 1,
+      "counted_allocation_and_root_intact": false
+    },
+    {
+      "arm": "before",
+      "repetition": 2,
+      "simultaneous": false,
+      "exit": 8,
+      "ready": 1,
+      "worker": 0,
+      "handle": 1,
+      "counted_allocation_and_root_intact": false
+    },
+    {
+      "arm": "before",
+      "repetition": 2,
+      "simultaneous": true,
+      "exit": 8,
+      "ready": 1,
+      "worker": 0,
+      "handle": 1,
+      "counted_allocation_and_root_intact": false
+    },
+    {
+      "arm": "after",
+      "repetition": 0,
+      "simultaneous": false,
+      "exit": 0,
+      "ready": 1,
+      "worker": 0,
+      "handle": 0,
+      "counted_allocation_and_root_intact": true
+    },
+    {
+      "arm": "after",
+      "repetition": 0,
+      "simultaneous": true,
+      "exit": 0,
+      "ready": 1,
+      "worker": 0,
+      "handle": 0,
+      "counted_allocation_and_root_intact": true
+    },
+    {
+      "arm": "after",
+      "repetition": 1,
+      "simultaneous": false,
+      "exit": 0,
+      "ready": 1,
+      "worker": 0,
+      "handle": 0,
+      "counted_allocation_and_root_intact": true
+    },
+    {
+      "arm": "after",
+      "repetition": 1,
+      "simultaneous": true,
+      "exit": 0,
+      "ready": 1,
+      "worker": 0,
+      "handle": 0,
+      "counted_allocation_and_root_intact": true
+    },
+    {
+      "arm": "after",
+      "repetition": 2,
+      "simultaneous": false,
+      "exit": 0,
+      "ready": 1,
+      "worker": 0,
+      "handle": 0,
+      "counted_allocation_and_root_intact": true
+    },
+    {
+      "arm": "after",
+      "repetition": 2,
+      "simultaneous": true,
+      "exit": 0,
+      "ready": 1,
+      "worker": 0,
+      "handle": 0,
+      "counted_allocation_and_root_intact": true
+    }
+  ]
+}

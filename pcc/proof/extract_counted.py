@@ -47,7 +47,7 @@ CONSTANTS = "py_abi_constants.py"
 HEADER_FLAGS = {"PY_FLAG_IMMORTAL": 0, "PY_FLAG_GC_TRACKED": 1, "PY_FLAG_GC_DEALLOCATING": 2}
 #: Calls that change no word of the model: the statistics that pace collections, the choice of the collector, and a pause.
 SILENT = ("pcc_gc_note_alloc", "pcc_gc_fix_backend", "pcc_platform_sleep_ns")
-GATES = ("pcc_thread_safepoint", "pcc_gc_safepoint", "pcc_thread_safepoint_gate")
+GATES = ("pcc_thread_safepoint", "pcc_gc_safepoint", "pcc_thread_safepoint_gate", "_join_barred_worker")
 ANSWERS = {"pcc_allocator_object_publish_fresh": "publish", "pcc_gc_pointer_register": "register"}
 EFFECTS = {"py_gc_track": "track", "py_gc_untrack": "untrack", "pcc_gc_free_object_memory": "free"}
 VISITOR = "Fn[Memory, Ptr, Int, Out[Unit]]"
