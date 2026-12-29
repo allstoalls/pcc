@@ -179,6 +179,24 @@ def test_protobuf_upb_link_and_import(tmp_path, pcc_runtime_archive, compiler, m
         compile_site=str(site), runtime_site=str(site),
         expected_stdout="1 test.proto True", expected_extensions=(image.resolve(),),
     )
+    _check_bindings(tmp_path, image,
+                    {"_malloc", "_realloc", "_free", "_strrchr", "_qsort", "_strtof"},
+                    {"___error", "__setjmp", "__longjmp"})
+
+
+def _check_bindings(tmp_path, image, required, platform):
+    """Check the real host export trie and each extension's dyld ordinals."""
+    from tests.test_macho_extension_symbols import _exports, _imports
+
+    imports = _imports(image.read_bytes())
+    provided = _exports((tmp_path / "app").read_bytes())
+    assert required <= imports.keys()
+    for name, (ordinal, weak, _) in imports.items():
+        assert not weak, name
+        if name in platform:
+            assert ordinal == 1, name
+        else:
+            assert ordinal == -1 and name in provided, (name, ordinal)
 
 
 # Standalone C extension. The complete asyncpg import also needs its two
@@ -217,3 +235,4 @@ def test_asyncpg_record_link_and_import(tmp_path, pcc_runtime_archive, monkeypat
         compile_site=str(site), runtime_site=str(site), expected_stdout="record 40",
         expected_extensions=(image.resolve(),),
     )
+    _check_bindings(tmp_path, image, {"_strrchr"}, set())

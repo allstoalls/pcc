@@ -195,6 +195,22 @@ def _shared_image(objects, **kwargs):
 
 
 class ExtensionSymbolTests(unittest.TestCase):
+    def test_extension_imports_use_the_programs_c_library(self):
+        from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY, extension_exports
+
+        exports = extension_exports(("_PyLong_FromLong",))
+        self.assertEqual(len(exports), len(set(exports)))
+        self.assertIn("_PyLong_FromLong", exports)
+        for name in ("_strrchr", "_malloc", "_free", "_qsort", "_strtof", "_puts"):
+            with self.subTest(name=name):
+                self.assertIn(name, exports)
+                image = _shared_image([_unit("_PyInit_example", name)],
+                                      export_symbols=("_PyInit_example",))
+                self.assertEqual(_imports(image)[name][:2], (-1, False))
+        self.assertNotIn("___error", DARWIN_C_LIBRARY)
+        # Ordinary dylibs do not assume a PCC interpreter as their host.
+        self.assertEqual(_imports(_shared_image([_unit("_example", "_puts")]))["_puts"][0], 1)
+
     def assertSignature(self, image):
         signature = parse_signature(image)
         self.assertEqual(signature.dataoff + signature.datasize, len(image))
