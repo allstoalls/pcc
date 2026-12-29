@@ -47,8 +47,27 @@ def plain():
         print(e.__traceback__ is not None)
         print(getattr(e, "__traceback__", "missing") is not None)
 
+class Saved:
+    def __enter__(self):
+        return self
+    def __exit__(self, kind, error, tb):
+        self.trace = tb
+        self.frame = tb.tb_frame
+        print(kind is KeyError, tb is error.__traceback__)
+        return True
+
+def suppressed():
+    with Saved() as saved:
+        inner()
+    tb = saved.trace
+    print(tb.tb_frame is saved.frame, tb.tb_frame.f_code.co_name)
+    print(tb.tb_next.tb_frame.f_code.co_name, tb.tb_next.tb_next is None)
+    tb.tb_next = None
+    print(saved.trace.tb_next is None)
+
 outer()
 plain()
+suppressed()
 """
 
 

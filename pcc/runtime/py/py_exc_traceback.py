@@ -1092,7 +1092,28 @@ def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
 
     # A finalizer may reenter here and publish first. No cache mutex or graph
     # lock spans construction, and the losing candidate never escapes.
-    store_ptr(candidate, 0, py_class_new_builtin(name, null(), 0, null(), 0))
+    # Each frame and traceback receives these fields as it is built. Declare
+    # them once so ordinary stores need no per-instance attribute dictionary.
+    # A suspended frame can still leave f_locals unbound.
+    fields = stack_alloc(7 * C_POINTER_SIZE)
+    count: int = 6
+    if ptr_eq(cache, global_addr("py_frame_class_cache")) != 0:
+        count = 7
+        store_ptr(fields, 0, cstr("f_code"))
+        store_ptr(fields, C_POINTER_SIZE, cstr("f_lineno"))
+        store_ptr(fields, 2 * C_POINTER_SIZE, cstr("f_lasti"))
+        store_ptr(fields, 3 * C_POINTER_SIZE, cstr("f_globals"))
+        store_ptr(fields, 4 * C_POINTER_SIZE, cstr("f_locals"))
+        store_ptr(fields, 5 * C_POINTER_SIZE, cstr("f_generator"))
+        store_ptr(fields, 6 * C_POINTER_SIZE, cstr("f_back"))
+    else:
+        store_ptr(fields, 0, cstr("tb_frame"))
+        store_ptr(fields, C_POINTER_SIZE, cstr("tb_lineno"))
+        store_ptr(fields, 2 * C_POINTER_SIZE, cstr("tb_lasti"))
+        store_ptr(fields, 3 * C_POINTER_SIZE, cstr("_pcc_source"))
+        store_ptr(fields, 4 * C_POINTER_SIZE, cstr("_pcc_carets"))
+        store_ptr(fields, 5 * C_POINTER_SIZE, cstr("tb_next"))
+    store_ptr(candidate, 0, py_class_new_builtin(name, null(), 0, fields, count))
     _tb_adopt(candidate)
     if ptr_is_null(load_ptr(candidate, 0)):
         return _tb_error(cstr("class cache allocation failed"))
@@ -1148,7 +1169,7 @@ def py_frame_is(o) -> int:
 
 
 def _tb_discard_class(candidate) -> None:
-    # Only our unexposed, empty, zero-base synthetic class reaches this path.
+    # Only our unexposed, zero-base synthetic class reaches this path.
     # Its self-MRO entries are borrowed, and its initial reference is the sole
     # owner. Demote this unpublished shell so ordinary class disposal can
     # retire its allocation and MRO even on refcount-only GC0.

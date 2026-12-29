@@ -39,6 +39,7 @@ class Model:
         self.collections = 0
         self.ns = dict(
             C_POINTER_SIZE=abi.C_POINTER_SIZE, PY_FLAG_IMMORTAL=abi.PY_FLAG_IMMORTAL, _TB_VALUE=8,
+            stack_alloc=lambda size: self.alloc(),
             null=lambda: 0, ptr_is_null=lambda x: int(x == 0),
             ptr_eq=lambda x, y: int(x == y), ptr_add=lambda p, n: p + n,
             cstr=lambda s: s, global_addr=lambda s: s,
@@ -156,7 +157,12 @@ class Model:
 
     def construct(self, name, bases, n_bases, fields, n_fields):
         assert not self.mutex and not self.depth
-        assert bases == n_bases == fields == n_fields == 0
+        assert bases == n_bases == 0
+        expected = {
+            'frame': ('f_code', 'f_lineno', 'f_lasti', 'f_globals', 'f_locals', 'f_generator', 'f_back'),
+            'traceback': ('tb_frame', 'tb_lineno', 'tb_lasti', '_pcc_source', '_pcc_carets', 'tb_next'),
+        }
+        assert tuple(self.load(fields, i * abi.C_POINTER_SIZE) for i in range(n_fields)) == expected[name]
         self.move()
         if self.construct_hook:
             hook, self.construct_hook = self.construct_hook, None
@@ -232,6 +238,17 @@ class Model:
 
     def cache(self, cache, registered, destination, candidate):
         return self.ns['_tb_cache_class'](cache, registered, 'traceback', destination, candidate)
+
+
+def test_cached_frame_declares_its_own_fields_and_registers_clear():
+    m = Model()
+    installed = []
+    m.ns.update(global_addr=lambda key: 700 if key == "py_frame_class_cache" else key,
+                _frame_class_add_clear=lambda cls: installed.append(cls) or 0)
+    destination, candidate = m.root(), m.root()
+    assert m.ns['_tb_cache_class'](700, 800, 'frame', destination, candidate) == 0
+    assert installed == [m.load(destination)] == [m.load(700)]
+    assert not m.mutex and not m.depth
 
 
 def test_cache_survives_collection_and_registers_once():
