@@ -122,7 +122,12 @@ def test_termcap_object_requires_external_provider(target, machine, tmp_path):
         assert name in str(exc.value)
 
 
-@pytest.mark.parametrize("target", ("arm64-apple-darwin", "x86_64-pc-windows-msvc"))
-def test_termcap_does_not_claim_unsupported_target(target):
+def test_darwin_has_the_same_declarations_and_states_its_version():
+    source = preprocess("#include <termcap.h>\n#ifndef NCURSES_VERSION\n#error no version\n#endif\n",
+                        target_triple="arm64-apple-darwin")
+    _assert_declarations(source)
+
+
+def test_termcap_does_not_claim_unsupported_target():
     with pytest.raises(RuntimeError, match="termcap.h: unsupported target ABI"):
-        preprocess("#include <termcap.h>\n", target_triple=target)
+        preprocess("#include <termcap.h>\n", target_triple="x86_64-pc-windows-msvc")

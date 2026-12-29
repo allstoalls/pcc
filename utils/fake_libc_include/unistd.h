@@ -4,6 +4,12 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
+/* Programs choose their POSIX code by this. Darwin states 200112 as well; the
+   owned Linux C library lacks some of what 200809 added. */
+#if defined(__APPLE__) || defined(__PCC_HOST_DARWIN__) || defined(__linux__)
+#define _POSIX_VERSION 200112L
+#endif
+
 ssize_t read(int fd, void *buf, size_t count);
 ssize_t write(int fd, const void *buf, size_t count);
 int close(int fd);
