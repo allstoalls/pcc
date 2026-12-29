@@ -127,8 +127,8 @@ An explicit adapter can pass its contract while ordinary use and performance rem
   separate. Leave CI/workflows and legacy cleanup outside frontend work.
 - Limit searches to the workspace and session scratch directory. Report missing artifacts or build them when
   authorized. Avoid browsing other user folders or attributing work to other sessions from timestamps or
-  processes. Cloud agents must not access the user's Mac. After a shared runtime/backend batch they wait for
-  the user's relayed Mac QPS assessment. Label local Mac measurements and user-reported results separately.
+  processes. Cloud agents must not access the user's Mac.
+  Label local Mac measurements and user-reported results separately.
 - Re-read files before editing. Fix repeated shapes at their common owner and check enclosing counts. Keep
   multiline imports readable and name scratch-frame layouts and slots. Check each semantic change with
   `git diff --check` and its focused validation.
