@@ -1,6 +1,7 @@
 """Private frame synchronization cut and stable stopped-request work."""
 from __future__ import annotations
-from pcc.proof.gc_private_scan_source import private_list, requires_stop, stopped_request, request_projection
+from pcc.proof.gc_private_scan_source import (private_list, requires_stop, stopped_request, request_projection,
+    payload_edges,publish_ring,retire_waiter)
 from pcc.proof.gc_cext_stop_resume_source import NeedStop, next_index, next_ordinal, gray_after
 from pcc.proof.gc_cext_stop_resume import same_cursor_on_request
 from pcc.proof.gc_incremental_cost import stable_scan_call_bound, regular_scan
@@ -19,6 +20,17 @@ def private_types_request_stop(flag:Bool)->And[
         And[Eq[stopped_request(28,flag,False,True,True),True],
             Eq[stopped_request(29,flag,False,True,True),True]]]]:
     return Both(Refl(),Both(Refl(),Both(Refl(),Refl())))
+
+def scheduler_types_request_stop(flag:Bool)->And[
+    Eq[stopped_request(30,flag,False,True,True),True],
+    Eq[stopped_request(31,flag,False,True,True),True]]:
+    return Both(Refl(),Refl())
+
+def channel_cursor_preserved(index:Nat,ordinal:Nat,gray:Nat)->And[
+    Eq[next_index(index,request_projection(31,False,False,True,True)),index],
+    And[Eq[next_ordinal(ordinal,request_projection(31,False,False,True,True)),ordinal],
+        Eq[gray_after(gray,request_projection(31,False,False,True,True)),gray]]]:
+    return same_cursor_on_request(index,ordinal,gray)
 
 def stopped_no_request(tag:Nat,flag:Bool,cext:Bool,live:Bool)->Eq[
     stopped_request(tag,flag,cext,False,live),False]:
@@ -40,3 +52,27 @@ def bounded_private_request_units(slots:Nat,fuel:Nat,requests:Nat,
         matched:Eq[requests<=3*(regular_scan(slots,fuel).partials+regular_scan(slots,fuel).finals),True]
         )->Eq[128*requests<=3*(128+slots),True]:
     return linear(stable_scan_call_bound(slots,fuel,room),matched)
+
+
+def bounded_channel_request_units(capacity:Nat,fuel:Nat,requests:Nat,
+        room:Eq[capacity+1<=fuel,True],
+        matched:Eq[requests<=3*(regular_scan(capacity,fuel).partials+
+                                regular_scan(capacity,fuel).finals),True]
+        )->Eq[128*requests<=3*(128+capacity),True]:
+    # Each physical ring position is visited, including unoccupied slots.
+    return bounded_private_request_units(capacity,fuel,requests,room,matched)
+
+
+def buffered_sender_handoff(outside:Nat)->And[
+        Eq[payload_edges(outside,True,False),outside+1],
+        And[Eq[publish_ring(outside,True),outside+2],
+            Eq[retire_waiter(outside,True),outside+1]]]:
+    # Empty ring target and distinct live sender slot are required. A
+    # successful _channel_wake_sender_arm publishes before clearing 168.
+    return Both(linear(),Both(linear(),linear()))
+
+def closed_sender_retirement(outside:Nat)->And[
+        Eq[publish_ring(outside,False),outside+1],
+        Eq[retire_waiter(outside,False),outside]]:
+    # The rejection branch does not publish a ring edge.
+    return Both(linear(),linear())

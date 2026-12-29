@@ -25,6 +25,40 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                      'py_coroutine_run': '78ffbdf89c103f888f4e6c1f1e07b1e27345cca74aaa3af6a2a16e8aa3e81b24',
                      'py_task_set_result': 'df22daf6717552649f3c7d0f2520799f90f928b7655c6324376e44e283c4afff',
                      'py_task_set_waiter': '6787fad8feae9223c83769370ee04d46a16388f107d6ea2115b06eb913dcd924'},
+ 'py_virtual_thread_runtime.py': {'_channel_group_reserve': '5bb95d21d4d6914bb01cdd1039a5846041b7e683a5a7565273f4ab2009b3f6b1',
+                                 '_channel_group_release': 'f218de9199110dc5d0c195ff32886f11218fc555d2d281e40d86f09e2038bba6',
+                                 '_channel_queue_push': '4f466e7ec94800dc82fa2c21f346e96bf0ec9a17942ea6d39024f9506b414148',
+                                 '_channel_queue_unlink': '3b9beb332e00e6152749c5975408f8b5d083076af5240b668b5c610da6c9cdba',
+                                 '_channel_queue_pop': '5bd9a361c730859a3b2567ac50f3ac33fe12e6ccc3ae7d3fce5c77056da94602',
+                                 '_ready_commit': 'c2e0e80d440cbf116e6dc88f40b997150b4b14e93a576f17066a6407066ac744',
+                                 '_pooled_node_root': '78bb0144a8e4ba7ffd6127c798fd146a3720f7ee429789cd5f2d9d08494d2c1c',
+                                 '_channel_wake_recv_arm': '74c04d45ebed97c7a30790d416d7c1a7ff76bc2b67ea89d5cf4cf517fefd74a0',
+                                 '_channel_store_immediate': '6b5879b5cd6470ad6e994c39d84c7bfc64d6c7f89678a21823f9d2c090b0c701',
+                                 'py_virtual_thread_channel_select2_begin': 'ff65246ddf274d39c81d37cbf7a478d1431bceff4c77d7aebe9f3fdcffd96d97',
+                                 '_ready_release': 'afac3b4eb748486d97808d3d0bfd02f3b55441fda3eb76cc61f1c513d6393cb8',
+                                 '_channel_detach_wait_locked': '3a7d374bcccd6cf24dd0bbc60958f85e4bfc758be477564cb4180c130a5d51d2',
+                                 '_channel_endpoint_new': 'c6fb90aa3cea448223a8d2cc578555fca519b846079428a76867899dc6dd4297',
+                                 '_channel_fill_from_sender': '83b07f4e1ea44f6161269bc00146ec34b41730f7ab1cc7e7b2480de659d3c1b8',
+                                 '_channel_pair_new': '621001f29b21c119738c81dc76b519f2d2a82c7ff9554bc005c539599bbbe7b7',
+                                 '_channel_publish_ready': '278784431b0dac0e1c7d9f841e2372566014acc21f16ae34c6c03a87905447bf',
+                                 '_channel_recv_now': '3f4b06bf470b2e22f083637278bf6f985862cecae3740d4b08e03573b72dfc28',
+                                 '_channel_result_tuple': 'da9e3f27fb61d983321c4953f789b51b98d12448713dc46f7a63fd86bd5123d7',
+                                 '_channel_ring_clear': 'fea943e090f41fa0479ef93c817a6c116909c5a3c540648382e1237c59961675',
+                                 '_channel_ring_pop': '9d1d27c62f9f292f58808b007d1e4902596578b98b6d48c6c688395b7b009716',
+                                 '_channel_ring_push': 'f3f5499751859db4e939bf19be3873983517fdb41d0bfce90e6eff05e26a5d96',
+                                 '_channel_ring_slot': '20cebcc2c5c2df8f27e197572e9f4f4670111be762579a6ec19585c6ae79ddf3',
+                                 '_channel_take_sender': '8bb4f9649526c17030c54e756dfcde8d53d9f009158707b74b0d856920d28f17',
+                                 '_channel_task_clear': 'aa944e41efe08c6301c3d811bbd0f932d7e59b6d32f5ec896fd6c2bfd618b278',
+                                 '_channel_terminal_cleanup_locked': 'c18444fe174c1e5fb22d92676d879e628a3d247829e69f54e632e6cf6af0ea2e',
+                                 '_channel_wake_sender_arm': 'b0da94a629239c2c5abe27c7795dc5be8261b1b08d49828323391758ea3ffd12',
+                                 '_run_ready_step': '099f5080c775b2f6708098507192eb9968b714b125c7af3519c51a825ec5fc3f',
+                                 '_scheduler_lock': '49e7b154b171326778f6533311913b2f81ba262754c46624bec05b961a9e2c54',
+                                 '_scheduler_unlock': 'e0d21530d70098159ac16ae5275353a68b016902dcd522b74ea1b1082a11fd7b',
+                                 'py_virtual_thread_channel_close_receiver': '3434130ec56715c722d092c3f1c9544e1df48fa645bc7648225919c46a8df0ba',
+                                 'py_virtual_thread_channel_recv_begin': 'b218521b0ac764e9666d9c4e02dace4b1a11ba783d6dc588bdb14cf68bafccae',
+                                 'py_virtual_thread_channel_send_begin': '9d626f85c33e2c58b358c9c79fa693344494654aa8fdf1b1409d55a0fd5e53d7',
+                                 'py_virtual_thread_channel_send_result': 'ddbb86172b19a6e02f906739057903c21519275f51718270b687a3c78c9ddbee',
+                                 'py_virtual_thread_new': '4d337a9c1ae9c663f797b6eebadfba4d7b2df8a0381edfa305e86a664e35100a'},
  'py_obj.py': {'pcc_gc_alloc': '2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df',
                'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b'},
  'freestanding_allocator.py': {'pcc_allocator_alloc_live_alone': '2a9217189ef93714eec6f3560184b95fcb2686d562809db7aa74e2cbbc7e37d1'},
@@ -32,7 +66,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
- 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': '2d2babf8182b4e255662a91c1ee2a829d1fa6f741191a8a853767a6cc401e655',
+ 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': 'bcc15265af4d5cc8cceeed6d2bb1d1d07d172c5c125d62dd471afe088deb5625',
                                              '_scan': '6b58cc6d3913e7b25cf60f557663b96ee395d3503d28e1cd49c27c3f25c6da1b',
                                              '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
                                              '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
@@ -50,7 +84,8 @@ def translate(root=ROOT):
     flag=ast.parse((root/"py_abi_constants.py").read_text())
     expected={"PY_FLAG_LIST_GENERATOR_FRAME":4194304,"PY_TYPE_LIST":5,
               "PY_TYPE_GEN":15,"PY_TYPE_COROUTINE":20,"PY_TYPE_TASK":28,
-              "PY_TYPE_CONTINUATION":29}
+              "PY_TYPE_CONTINUATION":29,"PY_TYPE_VIRTUAL_THREAD":30,
+              "PY_TYPE_VTHREAD_CHANNEL":31}
     for name,value in expected.items():
         wanted=normalized(ast.parse(f"{name} = {value}").body[0])
         if sum(normalized(node)==wanted for node in flag.body)!=1:
@@ -60,16 +95,32 @@ def translate(root=ROOT):
     from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
     if ABI_CONSTANTS["object.list.generator_frame_flag"]!=4194304:
         raise ValueError("unsupported private scan ABI flag")
-    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29)):
+    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31)):
         if ABI_CONSTANTS["object.type."+name]!=value:
             raise ValueError("unsupported private scan ABI tag")
+    for key,value in {
+        "object.pointer.size":8,
+        "object.vthread_channel.core.kind_offset":16,
+        "object.vthread_channel.core.capacity_offset":24,
+        "object.vthread_channel.core.items_offset":128,
+        "object.vthread_channel.endpoint.core_offset":24,
+        "object.virtual_thread.channel_owner_a_offset":136,
+        "object.virtual_thread.channel_owner_b_offset":144,
+        "object.virtual_thread.channel_value_offset":168,
+        "object.virtual_thread.channel_arm_a_offset":152,
+        "object.virtual_thread.channel_arm_b_offset":160,
+    }.items():
+        if ABI_CONSTANTS[key]!=value:
+            raise ValueError("unsupported scheduler slot ABI: "+key)
     resume.translate(root/"freestanding_gc_backend0_incremental.py")
     return '''"""Completed private-slot admission and cursor projection.
 
 A successful retained concurrent scan still is not ownership of the
 mutable slot. The classified families return the existing stopped sentinel.
 The LIST flag is type-specific and set by the private frame constructor;
-unmarked lists use the ordinary synchronized list entry. Object/flag
+unmarked lists use the ordinary synchronized list entry. Virtual thread
+and channel pointer readers use stopped turns, not the scheduler mutex.
+Object/flag
 identity, a successful stop and the existing exact disposition proof are
 premises. The Done value below is only the absence of a request in this
 projection, not a completed physical visit. No statement about other
@@ -79,11 +130,22 @@ from __future__ import annotations
 from pcc.proof.runtime import Bool, Nat
 from pcc.proof.gc_cext_stop_resume_source import NeedStop, Done, ScanResult
 
+def payload_edges(outside:Nat,waiting:Bool,ring:Bool)->Nat:
+    # Only the two distinct owning slots are projected. The queue arm
+    # points to a raw group whose root owns the task, not its payload.
+    return outside+(1 if waiting else 0)+(1 if ring else 0)
+
+def publish_ring(outside:Nat,accepted:Bool)->Nat:
+    return payload_edges(outside,True,accepted)
+
+def retire_waiter(outside:Nat,accepted:Bool)->Nat:
+    return payload_edges(outside,False,accepted)
+
 def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or private_list(tag, flag)
+    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or private_list(tag, flag)
 
 def stopped_request(tag:Nat,flag:Bool,cext:Bool,concurrent:Bool,live:Bool)->Bool:
     return concurrent and live and requires_stop(tag,flag,cext)

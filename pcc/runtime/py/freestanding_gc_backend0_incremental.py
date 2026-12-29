@@ -515,7 +515,9 @@ def _scan_requires_stop(obj, tag: i64) -> i64:
     if (tag == abi_constant("object.type.gen")
             or tag == abi_constant("object.type.coroutine")
             or tag == abi_constant("object.type.task")
-            or tag == abi_constant("object.type.continuation")):
+            or tag == abi_constant("object.type.continuation")
+            or tag == abi_constant("object.type.virtual_thread")
+            or tag == abi_constant("object.type.vthread_channel")):
         return 1
     if tag == abi_constant("object.type.list"):
         if (atomic_load_i32(obj, abi_constant("object.header.flags_offset"), "acquire")
