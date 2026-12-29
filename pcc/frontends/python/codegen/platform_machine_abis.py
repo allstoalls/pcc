@@ -426,6 +426,8 @@ C_LIBRARY_ABIS = {
     "strrchr": ("(c_ptr,c_int32)", "c_ptr"),
     "strnlen": ("(c_ptr,c_int64)", "c_int64"),
     "pcc_c_run_first_at_exit": ("(c_ptr,)", "c_void"),
+    "fileno": ("(c_ptr,)", "c_int32"),
+    "isatty": ("(c_int64,)", "c_int64"),
     "pcc_platform_sleep_ns": ("(c_int64,)", "c_int64"),
     "pcc_platform_write": ("(c_int64,c_ptr,c_int64)", "c_int64"),
     "pcc_c_create_exclusive": ("(c_ptr,c_int64)", "c_int64"),

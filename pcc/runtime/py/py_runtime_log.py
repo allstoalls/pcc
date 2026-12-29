@@ -64,6 +64,7 @@ define_global_i64("pcc_log_device", 0)
 define_global_i64("pcc_log_inode", 0)
 define_global_i32("pcc_diagnostics_runtime_log_fast_state", -1)
 define_global_i32("pcc_log_write_lock", 0)
+define_global_i32("pcc_log_turn", 0)
 define_thread_local_i32("pcc_log_emitting", 0)
 define_global_i64("pcc_log_thread_trace_dropped", 0)
 
@@ -176,11 +177,8 @@ def _init_once() -> None:
         global_store_ptr("pcc_log_file_path", path)
         if mask != 0 and _has_file_path(path) != 0:
             # Register outside the raw sink and before publishing logging.
-            # Windows uses its existing native handle and file-ID protocol.
-            platform: int = load_i8(target_sys_platform(), 0)
-            if platform == 100 or platform == 108:
-                if atexit(function_addr("pcc_runtime_log_close")) == 0:
-                    store_i32(global_addr("pcc_log_stream"), 0, -2)
+            if atexit(function_addr("pcc_runtime_log_close")) == 0:
+                store_i32(global_addr("pcc_log_stream"), 0, -2)
         if mask == 0:
             atomic_store_i32(
                 global_addr("pcc_diagnostics_runtime_log_fast_state"), 0, 0, "release"
@@ -345,6 +343,12 @@ def _open_stream(should_close: c_ptr) -> int:
         fields = stack_alloc(160)
         if stream >= 3:
             if fstat_fields(stream, fields) == 0 and _same_file(fields) != 0:
+                # Windows opens the file to look at its path, which costs more
+                # than the write. There one event in 256 looks for a new file.
+                turn: int = load_i32(global_addr("pcc_log_turn"), 0)
+                store_i32(global_addr("pcc_log_turn"), 0, (turn + 1) & 255)
+                if turn != 0 and load_i8(target_sys_platform(), 0) == 119:
+                    return stream
                 if stat_fields(path, fields) == 0 and _same_file(fields) != 0:
                     return stream
                 close(stream)

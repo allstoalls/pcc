@@ -16,6 +16,12 @@ extern FILE *__stderrp;
 #define stdin __stdinp
 #define stdout __stdoutp
 #define stderr __stderrp
+#elif defined(_WIN32)
+/* As Microsoft's library gives them, so that a program links with either. */
+FILE *__acrt_iob_func(unsigned index);
+#define stdin __acrt_iob_func(0)
+#define stdout __acrt_iob_func(1)
+#define stderr __acrt_iob_func(2)
 #else
 extern FILE *stdin;
 extern FILE *stdout;

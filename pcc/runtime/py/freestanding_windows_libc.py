@@ -10,7 +10,7 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     cstr, define_global_i64_array, define_global_null_ptr_array, f32_copysign, f32_floor, f32_sqrt, free,
-    global_addr, load_i32, load_i64, load_i8, malloc, memcpy, null, ptr_add, ptr_is_null,
+    global_addr, load_i32, load_i64, load_i8, load_ptr, malloc, memcpy, null, ptr_add, ptr_is_null,
     stack_alloc, store_i32, store_i64, store_i8, store_ptr, strlen,
 )
 
@@ -27,6 +27,8 @@ strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_long)
 set_errno = extern("pcc_errno_set", (c_int32,), c_void)
 errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 errno_message = extern("pcc_errno_windows_message", (c_int64,), c_ptr)
+fileno = extern("fileno", (c_ptr,), c_int32)
+isatty = extern("isatty", (c_int64,), c_int64)
 localtime_r = extern("localtime_r", (c_ptr, c_ptr), c_ptr)
 platform_read = extern("pcc_win_read", (c_int64, c_ptr, c_int64), c_int64)
 platform_write = extern("pcc_win_write", (c_int64, c_ptr, c_int64), c_int64)
@@ -96,6 +98,24 @@ def status(result: i64) -> i64:
         set_errno(0 - result)
         return -1
     return result
+
+
+@c_abi_typed_export("__acrt_iob_func", "ptr", ("u32",))
+def standard_stream(index: i64) -> c_ptr:
+    """stdin, stdout or stderr by its number."""
+    if index == 0:
+        return load_ptr(global_addr("stdin"), 0)
+    return load_ptr(global_addr("stdout"), 0) if index == 1 else load_ptr(global_addr("stderr"), 0)
+
+
+@c_abi_typed_export("_fileno", "i32", ("ptr",))
+def descriptor_of(stream: c_ptr) -> i64:
+    return fileno(stream)
+
+
+@c_abi_typed_export("_isatty", "i32", ("i32",))
+def is_terminal(descriptor: i64) -> i64:
+    return isatty(descriptor)
 
 
 @c_abi_typed_export("strerror", "ptr", ("i32",))

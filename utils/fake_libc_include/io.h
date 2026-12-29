@@ -16,5 +16,7 @@ int _read(int fd, void *buf, unsigned int count);
 int _write(int fd, const void *buf, unsigned int count);
 int _close(int fd);
 long long _lseeki64(int fd, long long offset, int origin);
+int _isatty(int fd);
+int _fileno(FILE *stream);
 
 #endif
