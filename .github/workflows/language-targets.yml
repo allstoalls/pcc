@@ -19,6 +19,8 @@ on:
       - "tests/integration/test_language_targets.py"
       - "tests/test_wasm64_*.py"
       - "tests/wasm64_host.py"
+      - "tests/functional/execution.py"
+      - "tests/java/object_execution.py"
       - ".github/workflows/language-targets.yml"
 
 permissions:
@@ -53,7 +55,8 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
-            !/projects/
+            !/projects/*
+            ${{ matrix.target == 'wasm64-unknown-unknown' && '/projects/ghc-9.14.2/libraries/' || '!/projects/*' }}
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version
@@ -71,3 +74,15 @@ jobs:
       - name: Run the wasm64 backend, linker and library tests
         if: ${{ matrix.target == 'wasm64-unknown-unknown' }}
         run: uv run --no-sync python -m pytest tests/test_wasm64_control_flow.py tests/test_wasm64_library.py tests/test_wasm64_link.py tests/test_wasm64_operations.py tests/test_wasm64_programs.py tests/test_wasm64_values.py -m "" -q --tb=short
+      - name: Run the execution tests of the managed and functional languages as WebAssembly
+        if: ${{ matrix.target == 'wasm64-unknown-unknown' }}
+        env:
+          PCC_TEST_OBJECT_TARGET: wasm64-unknown-unknown
+        run: >-
+          uv run --no-sync python -m pytest -q --tb=short
+          tests/prolog/test_execution.py tests/scheme/test_execution.py tests/ocaml/test_execution.py
+          tests/typescript/test_execution.py tests/haskell/test_execution.py
+          tests/java/test_source_assert_statements.py tests/java/test_source_class_model.py
+          tests/java/test_source_instanceof_patterns.py tests/java/test_source_object_domain.py
+          tests/java/test_source_object_projects.py tests/java/test_source_java_throw_unwind.py
+          tests/java/test_source_java_catch_unwind.py

@@ -137,12 +137,21 @@ def _host_rows():
 
 def _hosts_entry(name, families):
     """The canonical name, aliases and addresses of a name in the hosts file,
-    or None."""
+    or None.
+
+    The GNU C library keeps repeated addresses. When only IPv4 is wanted, it
+    reads an IPv4-mapped address and the loopback address of IPv6 as IPv4.
+    """
     name = name.lower()
     canonical = None
     aliases = []
     addresses = []
     for family, packed, names in _host_rows():
+        if family == INET6 and INET6 not in families:
+            if packed[:12] == bytes(10) + b"\xff\xff":
+                family, packed = INET, packed[12:]
+            elif packed == bytes(15) + b"\x01":
+                family, packed = INET, b"\x7f\x00\x00\x01"
         if family not in families or name not in [item.lower() for item in names]:
             continue
         if canonical is None:
@@ -152,8 +161,7 @@ def _hosts_entry(name, families):
         for item in names[1:]:
             if item not in aliases and item != canonical:
                 aliases.append(item)
-        if (family, packed) not in addresses:
-            addresses.append((family, packed))
+        addresses.append((family, packed))
     return None if canonical is None else (canonical, aliases, addresses)
 
 

@@ -188,7 +188,7 @@ def find_captures(checker, closure):
                 visit(children[0], MOVE if once else MUTABLE)
             for child in children[1:]:
                 visit(child)
-        elif kind in {'clone', 'derived_eq', 'array_len', 'str_length', 'format_args', 'assert_compare'}:
+        elif kind in {'clone', 'derived_eq', 'array_len', 'str_length', 'format_args', 'std_output', 'assert_compare'}:
             for child in children:
                 visit(child, SHARED)
         else:

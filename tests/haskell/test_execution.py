@@ -11,7 +11,7 @@ from pcc.frontends.haskell.packages import read_package
 from pcc.frontends.haskell.programs import elaborate
 from pcc.frontends.source_tree import SourceError
 from pcc.ir.functional import compile_program
-from tests.functional.execution import DARWIN, HOST, UNAVAILABLE, c_object, execute, programs
+from tests.functional.execution import DARWIN, HOST, PROGRAM, UNAVAILABLE, c_object, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
 LIBRARIES = Path(__file__).parents[2] / "projects/ghc-9.14.2/libraries"
@@ -53,7 +53,7 @@ def test_a_program_prints_what_ghc_prints(tmp_path, name):
     module = compile_program(elaborate(source.read_text(), source.name, libraries(*packages)), HOST)
     outcome = execute(module, tmp_path, text=given.read_text() if given.exists() else "", objects=c_objects(*packages))
     expected = (PROGRAMS / (name + ".expected")).read_bytes().decode()  # One program writes other ends of lines.
-    assert outcome.output + f"--- status {outcome.status}\n" + outcome.errors == expected
+    assert outcome.output + f"--- status {outcome.status}\n" + outcome.errors.replace(PROGRAM + ": ", "program: ") == expected
     if outcome.status == 0:
         assert outcome.growth[0] == 0 and (outcome.growth[1] == 0 or name in CYCLES)
 

@@ -775,7 +775,7 @@ class MoveChecker:
             # that may or may not run, whether or not it is emitted.
             after = self.expression(children[0], clone(state))
             return join([state] + ([after] if after is not None else []))
-        if kind == "format_args":
+        if kind in {"format_args", "std_output"}:
             for child in children:  # each argument is borrowed, never moved
                 if self.checker.place(child) is not None:
                     self.read_place(child, state, consume=False)

@@ -66,6 +66,9 @@ which the Windows runtime shares.
 - **Files** are in memory and start empty, except for those that the page
   passes in `files`. There are no processes and no network, and a program
   cannot reach the page's document.
+- **`zlib`**, `gzip` and `zipfile` use pcc's own implementation, as on Windows
+  and on a Linux without the library. The compressed bytes can differ from those
+  of another zlib; every library reads them.
 - **Waiting** blocks the worker or the process. A program that waits for
   something that cannot happen stops with an error that says so.
 - **Calls through a pointer** must use the type of the function. WebAssembly

@@ -279,7 +279,7 @@ class Lowerer:
             self.allocate_locals(child)
 
     def std_output(self, expr: Expr):
-        """Write println!/eprintln!'s literal pieces and captures in order."""
+        """Evaluate the arguments of println!/eprintln! once, then write the literal pieces and the arguments."""
         from .std_output import StdOutput
         plan = expr.value
         values = [self.expression(child) for child in expr.children]
@@ -294,12 +294,16 @@ class Lowerer:
                     fd, self.builder.extract_value(text, 0),
                     self.builder.zext(self.builder.extract_value(text, 1), ir.IntType(64))
                     if self.target.pointer_bits < 64 else self.builder.extract_value(text, 1)])
-            if index < len(values):
-                self.std_display(writer, fd, values[index], expr.children[index].ty)
+            if index < len(plan.order):
+                argument = plan.order[index]
+                self.std_display(writer, fd, values[argument], expr.children[argument].ty)
         return None
 
     def std_display(self, writer, fd, value, ty):
-        b = self.builder
+        from .semantics import resolve
+        b, ty = self.builder, resolve(ty)
+        while isinstance(ty, SharedReference) and not is_borrowed_str(ty):
+            value, ty = b.load(value), resolve(ty.referent)
         if ty == STATIC_STR or is_borrowed_str(ty):
             b.call(writer.write_helper(), [fd, b.extract_value(value, 0), b.extract_value(value, 1)])
         elif ty == "bool":
@@ -308,8 +312,6 @@ class Lowerer:
                 fd, b.select(value, b.extract_value(true, 0), b.extract_value(false, 0)),
                 b.select(value, b.extract_value(true, 1), b.extract_value(false, 1))])
         else:
-            from .semantics import resolve
-            ty = resolve(ty)
             signed = not (ty == RUST_U8 or str(ty).startswith("u"))
             width = value.type.width
             if width > 64:

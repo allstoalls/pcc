@@ -1,5 +1,6 @@
 """CPython's socket over pcc's _socket: conversions, errors, name service."""
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -49,3 +50,40 @@ def test_resolver_gives_the_same_compiled(tmp_path, pcc_runtime_archive, monkeyp
     expected = _run([sys.executable, "-B", str(main), str(files)], tmp_path)
     assert expected[0] == 0, expected[2]
     assert _run([str(binary), str(files)], tmp_path) == expected
+
+
+HOSTS = """\
+127.0.0.1 localhost
+::1 localhost ip6-localhost
+10.1.1.1 dup a
+10.1.1.1 dup b
+::ffff:10.2.2.2 mapped
+fe80::5 six
+"""
+# What the GNU C library 2.41 gives gethostbyname_ex() for these lines.
+IPV4_OF = {
+    "localhost": ("localhost", ["ip6-localhost"], ["127.0.0.1", "127.0.0.1"]),
+    "ip6-localhost": ("localhost", ["ip6-localhost"], ["127.0.0.1"]),
+    "dup": ("dup", ["a", "b"], ["10.1.1.1", "10.1.1.1"]),
+    "mapped": ("mapped", [], ["10.2.2.2"]),
+}
+
+
+@pytest.mark.parametrize("name", [*IPV4_OF, "six"])
+def test_the_hosts_file_answers_as_in_the_gnu_c_library(name, tmp_path, monkeypatch):
+    """Lines may repeat an address, and IPv6 lines can answer for IPv4."""
+    for module in ("_socket_inet", "_socket_names"):
+        spec = importlib.util.spec_from_file_location(module, STDLIB / (module + ".py"))
+        loaded = importlib.util.module_from_spec(spec)
+        monkeypatch.setitem(sys.modules, module, loaded)
+        spec.loader.exec_module(loaded)
+    (tmp_path / "hosts").write_text(HOSTS)
+    (tmp_path / "resolv.conf").write_text("nameserver 127.0.0.1\n")
+    monkeypatch.setattr(loaded, "FOLDER", str(tmp_path) + "/")
+    found = loaded._hosts_entry(name.encode(), (loaded.INET,))
+    if name == "six":
+        assert found is None
+        return
+    canonical, aliases, addresses = found
+    assert (canonical.decode(), [item.decode() for item in aliases],
+            [".".join(map(str, packed)) for _, packed in addresses]) == IPV4_OF[name]

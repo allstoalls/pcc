@@ -2,8 +2,8 @@
 
 Step 4 of "Command-line entry" in docs/multilanguage-roadmap.md. The Rust
 Reference's main function (crates and source files) and std's println!/
-eprintln! with implicit identifier captures of integer, bool and &str
-Display values. The owned program is admitted without rustc, emitted and
+eprintln! with positional, named and captured arguments of integer, bool and
+&str Display values. The owned program is admitted without rustc, emitted and
 linked by pcc alone; rustc (PCC_RUSTC, else `rustc`) is a labeled reference,
 compared on exit status, stdout and stderr.
 """
@@ -34,6 +34,13 @@ PROGRAMS = {
                    "        i += 1;\n    }\n}\n",
                    0, "line 0\nline 1\nline 2\n", ""),
     "empty-main": ("fn main() {}\n", 0, "", ""),
+    # Every argument is evaluated once, in the order written, before anything is printed.
+    "arguments": ("fn shown(n: i32) -> i32 { println!(\"made {}\", n); n * 2 }\nstruct P { x: i32, y: u8 }\nfn main() {\n"
+                  "    let six = 6;\n    let p = P { x: -3, y: 200 };\n    let r = &p.x;\n    let word = \"text\";\n    let w = &word;\n"
+                  "    println!(\"{}\", six * 7);\n    println!(\"{1}-{0}-{1} {}\", shown(1), shown(2));\n"
+                  "    println!(\"{a} {six} {} {a}\", p.y, a = p.x);\n    println!(\"{} {} {}\", r, w, *r + 1);\n"
+                  "    eprintln!(\"{}{}\", \"e\", !true);\n    println!(\"{} {}\", p.x, { let q = six + 1; q });\n}\n",
+                  0, "42\nmade 1\nmade 2\n4-2-4 2\n-3 6 200 -3\n-3 text -2\n-3 7\n", "efalse\n"),
     "inferred-unsigned": ("fn take(v: u32) -> u32 { v }\nfn main() {\n    let n = 4000000000;\n"
                           "    let m = take(n);\n    println!(\"{n} {m}\");\n}\n",
                           0, "4000000000 4000000000\n", ""),
@@ -81,6 +88,7 @@ def test_owned_rust_program_matches_the_rustc_reference(name, tmp_path):
 @pytest.mark.parametrize("name,text,message", [
     ("nomain", "fn helper() -> u32 { 1 }\n", "declares no fn main"),
     ("char-display", "fn main() {\n    let c = 'x';\n    println!(\"{c}\");\n}\n", "only integer, bool and &str"),
+    ("moved", "struct P { x: i32 }\nfn take(p: P) {}\nfn main() {\n    let p = P { x: 1 };\n    take(p);\n    println!(\"{}\", p.x);\n}\n", "moved"),
     ("type-error", "fn main() {\n    let x: u32 = true;\n    println!(\"{x}\");\n}\n", ""),
 ])
 def test_rust_errors_fail_without_output(name, text, message, tmp_path, capsys):

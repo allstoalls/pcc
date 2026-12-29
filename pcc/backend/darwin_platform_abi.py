@@ -7,6 +7,7 @@ C function inventories separate even when Linux implements an OS entry itself.
 
 DARWIN_SYSTEM_ABI = frozenset("""
 ___error __tlv_bootstrap __exit _environ _atexit _exit _abort
+__NSGetArgc __NSGetArgv
 __setjmp __longjmp _sigsetjmp _siglongjmp
 _dlclose _dlerror _dlopen _dlsym _dladdr
 _host_statistics64 _mach_host_self _mach_port_deallocate _mach_task_self_
@@ -36,7 +37,7 @@ _getloadavg _getlogin_r _getpgid _getpgrp _getpid _getppid _getpriority
 _getrlimit _getrusage _getsid _getuid _initgroups _kill _nice _setegid
 _seteuid _setgid _setgroups _setpgid _setpriority _setregid _setreuid
 _setrlimit _setsid _setuid _sigaction _sigaltstack _sigemptyset
-_siginterrupt _sigpending _sigprocmask _sigsuspend _sigwait _sysconf
+_siginterrupt _signal _sigpending _sigprocmask _sigsuspend _sigwait _sysconf
 _sysctlbyname _system _uname _wait4 _waitid _waitpid
 _posix_spawn _posix_spawn_file_actions_addchdir_np
 _posix_spawn_file_actions_addclose _posix_spawn_file_actions_adddup2

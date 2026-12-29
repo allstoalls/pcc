@@ -518,6 +518,16 @@ def eventfd_write(fd, value):
     _k.check(_k.system_call(1, _k.int_argument(fd), _k.bytes_address(word), 8))
 
 
+def _indented(function):
+    """Indent the lines after the first as the builtin has them. The compiler removes the margin of a docstring."""
+    text = function.__doc__
+    if text is not None:
+        first, *lines = text.split("\n")
+        function.__doc__ = "\n".join([first] + ["  " + line if line else line for line in lines])
+    return function
+
+
+@_indented
 def timerfd_create(clockid, /, *, flags=0):
     """Create and return a timer file descriptor.
 
@@ -586,6 +596,7 @@ def _get_timer(fd, seconds):
     return _timer_pair(words, seconds)
 
 
+@_indented
 def timerfd_settime(fd, /, *, flags=0, initial=0.0, interval=0.0):
     """Alter a timer file descriptor's internal timer in seconds.
 
@@ -601,6 +612,7 @@ def timerfd_settime(fd, /, *, flags=0, initial=0.0, interval=0.0):
     return _set_timer(number, _k.int_argument(flags), _timer_seconds(initial), _timer_seconds(interval), True)
 
 
+@_indented
 def timerfd_settime_ns(fd, /, *, flags=0, initial=0, interval=0):
     """Alter a timer file descriptor's internal timer in nanoseconds.
 
@@ -616,6 +628,7 @@ def timerfd_settime_ns(fd, /, *, flags=0, initial=0, interval=0):
     return _set_timer(number, _k.int_argument(flags), _timer_nanoseconds(initial), _timer_nanoseconds(interval), False)
 
 
+@_indented
 def timerfd_gettime(fd, /):
     """Return a tuple of a timer file descriptor's (next expiration, interval) in float seconds.
 
@@ -624,6 +637,7 @@ def timerfd_gettime(fd, /):
     return _get_timer(fd, True)
 
 
+@_indented
 def timerfd_gettime_ns(fd, /):
     """Return a tuple of a timer file descriptor's (next expiration, interval) in nanoseconds.
 

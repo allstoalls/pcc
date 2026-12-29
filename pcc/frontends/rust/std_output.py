@@ -3,7 +3,7 @@
 std's `_print`/`_eprint` write the formatted line to stdout/stderr and panic
 ("failed printing to stdout") if the write fails. The writer
 (pcc/frontends/platform_output.py) writes each literal piece and Display
-capture in order: integers (up to 64 bits) as decimal, bool as true/false and
+argument in order: integers (up to 64 bits) as decimal, bool as true/false and
 `&str` as its bytes, retrying EINTR. Any other write failure exits with
 status 101, Rust's panic status, without std's panic message (not
 implemented). No fmt::Arguments layout, stream lock, buffering or SIGPIPE

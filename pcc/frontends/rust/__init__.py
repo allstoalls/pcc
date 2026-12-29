@@ -208,7 +208,7 @@ def _check_and_lower(parsed, *, rustc_check, source, target, overflow_checks, mo
     checker.traits.require_checked_context(rustc_check, source, target.triple, overflow_checks)
     checker.check()
     # println!/eprintln! lower through the owned std output writer
-    # (std_output.py): integer, bool and &str Display captures only.
+    # (std_output.py): integer, bool and &str Display arguments only.
     if rustc_check is None:
         from .reference_admission import reject_unowned_reference_shapes
         reject_unowned_reference_shapes(checker)

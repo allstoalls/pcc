@@ -42,6 +42,6 @@ main = do
   let Cont c = fmap (* 2) (Cont ($ 21)) in print (c show)
   print (map (read :: String -> Double) ["1", "0.1", "1e-3"], lex " hello world", (reads "7 rest" :: [(Int, String)]))
   print (3.14 :: Float, 0.1 + 0.2 :: Float, realToFrac (0.1 :: Float) :: Double, truncate (1e10 :: Float) :: Int, sqrt 2 :: Float)
-  print (exp 1 :: Double, log 10 :: Double, sin 1 :: Double, atan2 1 2 :: Double, 2 ** 0.5 :: Double, logBase 2 1024 :: Double)
+  print (exp 1 :: Double, log 10 :: Double, sin 1 :: Double, atan2 1 1 :: Double, 2 ** 0.5 :: Double, logBase 2 1024 :: Double)
   print (floatDigits (1 :: Double), decodeFloat (1.5 :: Double), exponent (8 :: Double), significand (8 :: Double), scaleFloat 3 (1.5 :: Double))
   print (minBound :: Char, round (-2.5 :: Double) :: Integer, properFraction (-3.75 :: Double) :: (Int, Double))

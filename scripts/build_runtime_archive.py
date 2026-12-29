@@ -29,12 +29,19 @@ from scripts.file_lock import exclusive_file_lock, performance_lock_path  # noqa
 LOGS = ("result.json", "samples.tsv", "stdout.log", "stderr.log", "result.json.worker-rss.tsv")
 VNODE_NAMES = ("kern.num_vnodes", "kern.free_vnodes", "kern.maxvnodes")
 
-# The build chooses its own path and checks what it produced.
+# The build chooses its own path and checks what it produced. Java, Scala and Go
+# programs also link the object of the managed runtime beside the archive.
 BUILD = """
 import sys
+from pcc.driver.cli_program_link import is_program_target
 from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
 from pcc.frontends.python.pipeline_targets import host_target_triple
-print(ensure_target_runtime(sys.argv[1], sys.argv[2] or host_target_triple()))
+from pcc.runtime.shared_managed_build import managed_runtime_inputs
+target = sys.argv[2] or host_target_triple()
+archive = ensure_target_runtime(sys.argv[1], target)
+if is_program_target(target):
+    managed_runtime_inputs(sys.argv[1], archive, target)
+print(archive)
 """
 
 

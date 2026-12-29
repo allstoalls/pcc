@@ -1175,24 +1175,23 @@ class Checker:
             self.current_function = previous_function
 
     def std_output(self, expr):
-        """println!/eprintln! captures are shared borrows of Display values.
+        """println!/eprintln! arguments are shared borrows of Display values.
 
-        Implemented Display: integers up to 64 bits, bool and `&str`. The
-        captures resolve at the call site, as format_args!'s implicit
-        identifiers do; each is Copy here, so no capture moves its local.
+        Implemented Display: integers up to 64 bits, bool and `&str`, also
+        through shared references. Captured names resolve at the call site,
+        as format_args!'s implicit identifiers do.
         """
         plan = expr.value
-        if not expr.children:
-            token = plan.format_token or plan.token
-            expr.children = [Expr("name", token, capture) for capture in plan.captures]
         for child in expr.children:
-            ty = _root(self.expression(child))
+            ty = _root(self.expression(child, place_context=self.place(child) is not None))
+            while isinstance(ty, SharedReference) and not is_borrowed_str(ty):
+                ty = _root(ty.referent)
             # An unsuffixed literal's integer variable is Display whatever
             # type inference later selects (i32 by default).
             if not (isinstance(ty, InferredInteger) or ty in INTEGERS or ty == "bool"
                     or ty == STATIC_STR or is_borrowed_str(ty)):
                 raise child.token.error(
-                    f"{plan.name}! capture {child.value!r} of type {ty}: only integer, bool and &str "
+                    f"{plan.name}! argument of type {ty}: only integer, bool and &str "
                     "Display output is implemented")
         return "()"
 

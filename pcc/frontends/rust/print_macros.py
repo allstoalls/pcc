@@ -2,7 +2,7 @@
 
 rust-lang/rust@1.95.0/library/std/src/macros.rs: the empty arm prints a LF;
 the general arm passes format_args_nl! to the defining crate's _print/_eprint.
-Keep that hygienic target and the ordered literal pieces/Display captures.
+Keep that hygienic target, the literal pieces and the Display arguments in order.
 No Rust fmt::Arguments layout, stdio lock, panic, or host write is invented.
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .builtin_macros import MacroExpansion
+from .std_macros import Placeholder, format_arguments, macro_arguments
 
 
 @dataclass(frozen=True)
@@ -18,7 +19,10 @@ class StdOutputExpansion(MacroExpansion):
     callee: tuple[str, str, str]
     format_token: object
     literal_pieces: tuple[str, ...]
-    # A format plan is not evaluated, borrowed, or formatted by Python.
+    # The argument shown after each piece but the last: an index into the node's
+    # children, which are the written arguments and then the captured names.
+    order: tuple[int, ...]
+    # The captured names, in the order in which they are shown.
     captures: tuple[str, ...]
     source_span: tuple[int, int]
     module_scope: tuple[int, ...]
@@ -29,38 +33,18 @@ class StdOutputExpansion(MacroExpansion):
             'runtime (stream locking and write-error panic); std output is not implemented')
 
 
-def _literal_format(token):
-    # fmt grammar admitted here: literal text, escaped braces, and an exact
-    # implicit ASCII identifier with default Display. Other valid format
-    # grammar is explicitly outside the owner, never interpreted by str.format.
-    from .syntax import _KEYWORDS
-    value = token.literal_value
-    parts, captures, text = [], [], []
-    i = 0
-    while i < len(value):
-        char = value[i]
-        if char not in '{}':
-            text.append(char)
-            i += 1
-        elif i + 1 < len(value) and value[i + 1] == char:
-            text.append(char)
-            i += 2
-        elif char == '}':
-            raise token.error("invalid format string: unmatched '}'")
-        else:
-            end = value.find('}', i + 1)
-            if end < 0:
-                raise token.error("invalid format string: unclosed '{'")
-            name = value[i + 1:end]
-            if not (name.isascii() and name.isidentifier() and name != '_' and name not in _KEYWORDS):
-                raise token.error('only implicit plain identifier Display captures are implemented; '
-                                  'positional arguments and format specifications are not supported')
-            parts.append(''.join(text)); text.clear()
-            captures.append(name)
-            i = end + 1
-    text.append('\n')
-    parts.append(''.join(text))
-    return tuple(parts), tuple(captures)
+def _display_pieces(node, format_token):
+    """The literal text around each placeholder, and the argument that each one shows."""
+    texts, order = [''], []
+    for piece in node.value.pieces:
+        if isinstance(piece, str):
+            texts[-1] += piece
+            continue
+        if piece != Placeholder(piece.argument, 'Display'):
+            raise format_token.error('format specifications of println! and eprintln! are not implemented')
+        order.append(piece.argument)
+        texts.append('')
+    return tuple(texts), tuple(order)
 
 
 def expand_std_output(parser, token):
@@ -73,24 +57,29 @@ def expand_std_output(parser, token):
         raise opener.error(f'expected delimited input after {token.text}!')
     literal = None
     if parser.token.text == closer:
-        parts, captures, args = ('\n',), (), ()
+        parts, order, captures, args, children = ('\n',), (), (), (), []
+        close = parser.expect(closer)
     else:
         literal = parser.token
         if literal.kind != 'string':
             raise literal.error(f'{token.text}! requires a format string literal; '
                                 'format strings produced by other macros are not implemented')
         parser.take()
-        if parser.accept(',') and parser.token.text != closer:
-            raise parser.token.error('explicit positional and named format arguments are not implemented')
-        parts, captures = _literal_format(literal)
+        if parser.token.text != closer:
+            parser.expect(',')
+        written = macro_arguments(parser, closer)
+        close = parser.tokens[parser.pos - 1]
+        node = format_arguments(parser, token, literal, written, newline=True)
+        parts, order = _display_pieces(node, literal)
+        children = node.children
+        captures = tuple(children[index].value for index in order if index >= len(written))
         args = (literal.literal_value,)
-    close = parser.expect(closer)
     plan = StdOutputExpansion(
         token, token.text, args, None,
         ('std', 'io', '_print' if token.text == 'println' else '_eprint'),
-        literal, parts, captures, (offset(parser, token), offset(parser, close) + 1), parser._macro_scope)
+        literal, parts, order, captures, (offset(parser, token), offset(parser, close) + 1), parser._macro_scope)
     parser.macro_expansions.append(plan)
-    return Expr('std_output', token, plan)
+    return Expr('std_output', token, plan, children)
 
 
 def require_unshadowed_output(parser, first):

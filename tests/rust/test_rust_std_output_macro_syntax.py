@@ -16,6 +16,8 @@ TARGET = 'x86_64-unknown-linux-gnu'
     (r'println!("\u{e9}\0{{}}{{\n}} 😀")', '_print', ('é\0{}{\n} 😀\n',), ()),
     ('eprintln![r#"{{a}} {who}: {what}{who}"#,]', '_eprint', ('{a} ', ': ', '', '\n'), ('who','what','who')),
     ('println!("already LF\\n")', '_print', ('already LF\n\n',), ()),
+    ('println!("{} {b}", 1, b = 2)', '_print', ('', ' ', '\n'), ()),
+    ('println!("{0}{a}{1}{}{a}", 1, 2,)', '_print', ('', '', '', '', '', '\n'), ('a', 'a')),
 ])
 def test_output_plan_is_source_bound_ordered_and_not_a_python_or_c_write(call, callee, pieces, captures):
     s = '// 😀\r\nfn f(){' + call + ';}'
@@ -43,14 +45,18 @@ def test_output_plan_is_source_bound_ordered_and_not_a_python_or_c_write(call, c
     ('println!(42)', 'format string literal'),
     ('eprintln!(env!("FOO"))', 'format strings produced by other macros'),
     ('println!("}")', 'unmatched'),
-    ('println!("{")', 'unclosed'),
-    ('println!("{}")', 'positional arguments'),
-    ('println!("{:04}")', 'format specifications'),
-    ('println!("{4}")', 'positional arguments'),
-    ('println!("{a.x}")', 'implicit plain identifier'),
-    ('println!(r"{_}")', 'implicit plain identifier'),
-    ('println!("{}", 123)', 'explicit positional'),
-    ('println!("{a}", a=42)', 'explicit positional'),
+    ('println!("{")', 'string was terminated'),
+    ('println!("{}")', '1 positional argument in format string, but there are no arguments'),
+    ('println!("{} {}", 1)', '2 positional arguments in format string, but there is 1 argument'),
+    ('println!("{:04}", 7)', 'format specifications'),
+    ('println!("{:?}", 7)', 'format specifications'),
+    ('println!("{4}")', 'invalid reference to positional argument 4'),
+    ('println!("{a.x}")', 'expected `}`, found `.`'),
+    ('println!(r"{_}")', 'no argument named `_`'),
+    ('println!("", 123)', 'argument never used'),
+    ('println!("{a}", a=42, b=1)', 'named argument never used'),
+    ('println!("{a}{}", a=42, 1)', 'positional arguments cannot follow named'),
+    ('println!("{}" 1)', 'expected'),
     ('println!("x"]', "expected"),
 ])
 def test_invalid_or_unimplemented_input_never_returns_a_false_literal(call,message):
