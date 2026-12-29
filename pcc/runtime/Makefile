@@ -110,6 +110,7 @@ FREESTANDING_PY_MODULES += freestanding_signal_flags
 FREESTANDING_PY_MODULES += freestanding_fault_report
 FREESTANDING_PY_MODULES += freestanding_memory_trace
 FREESTANDING_PY_MODULES += freestanding_library_call
+FREESTANDING_PY_MODULES += freestanding_inflate freestanding_deflate
 FREESTANDING_PY_MODULES += freestanding_time_calendar
 FREESTANDING_PY_MODULES += freestanding_runtime_traps
 FREESTANDING_PY_MODULES += freestanding_gc_deferred_free

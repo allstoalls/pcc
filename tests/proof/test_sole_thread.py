@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -78,9 +79,9 @@ def test_a_runtime_that_breaks_the_rules_is_not_modelled(tmp_path, name, old, ne
 @pytest.mark.parametrize("old, new", [("pthread_create", "pthread_create clone"), ("pthread_create", ""), ("usleep", "usleep syscall")])
 def test_a_library_that_gets_another_way_to_a_thread_is_not_modelled(tmp_path, old, new):
     text = Path(extract_sole_thread.PUBLISHED).read_text("utf-8")
-    assert f" {old} " in text
+    assert re.search(rf"\b{old}\b", text)
     names = tmp_path / "names.py"
-    names.write_text(text.replace(f" {old} ", f" {new} ", 1), "utf-8")
+    names.write_text(re.sub(rf"\b{old}\b", new, text, count=1), "utf-8")
     facts = extract_sole_thread.translate(published=names)
     body = facts.split("def foreign_code_starts_them_there() -> Bool:")[1].split("def ")[0]
     assert body.rstrip().endswith("return False")

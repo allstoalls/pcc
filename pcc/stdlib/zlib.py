@@ -14,8 +14,9 @@ decompressobj([wbits[, zdict]]) -- Return a decompressor object.
 Compressor objects support compress() and flush() methods; decompressor
 objects support decompress() and flush()."""
 
-# A port of CPython's Modules/zlibmodule.c over the system's zlib. Without the
-# library the checksums still work, and everything else raises ``error``.
+# A port of CPython's Modules/zlibmodule.c over the system's zlib, or over the
+# runtime's own (freestanding_inflate, freestanding_deflate) where there is none:
+# on Windows, in WebAssembly, and on a Linux without the library.
 from __future__ import annotations
 
 from _clibrary import (
@@ -27,6 +28,7 @@ from _compression_library import (
     Codec as _Codec, Decompressor as _Decompressor, Output as _Output, State as _State,
     refuse_subclass as _refuse_subclass,
 )
+from pcc.extern import c_int64 as _c_int64, c_rawptr as _c_rawptr, extern as _extern
 from pcc.unsafe import (
     call_c_abi as _call_c_abi, call_i64_ptr2 as _call_i64_ptr2, call_i32_ptr_i32 as _call_i32_ptr_i32,
     call_ptr0 as _call_ptr0, int_to_ptr as _int_to_ptr, load_i32 as _load_i32, load_i64 as _load_i64,
@@ -80,22 +82,33 @@ _UINT_MAX = 0xFFFFFFFF
 _CHECKSUM_PART = 0x40000000
 _MISSING = object()
 
+_own_inflate = _extern("pcc_zlib_inflate_function", (_c_int64,), _c_rawptr)
+_own_deflate = _extern("pcc_zlib_deflate_function", (_c_int64,), _c_rawptr)
 _library = _open_library((b"/usr/lib/libz.1.dylib\0", b"/usr/lib/libz.dylib\0"), (b"libz.so.1\0",))
-_version_function = _library_function(_library, b"zlibVersion\0")
-_deflate_init = _library_function(_library, b"deflateInit2_\0")
-_deflate = _library_function(_library, b"deflate\0")
-_deflate_end = _library_function(_library, b"deflateEnd\0")
-_deflate_copy = _library_function(_library, b"deflateCopy\0")
-_deflate_set_dictionary = _library_function(_library, b"deflateSetDictionary\0")
-_inflate_init = _library_function(_library, b"inflateInit2_\0")
-_inflate = _library_function(_library, b"inflate\0")
-_inflate_end = _library_function(_library, b"inflateEnd\0")
-_inflate_copy = _library_function(_library, b"inflateCopy\0")
-_inflate_set_dictionary = _library_function(_library, b"inflateSetDictionary\0")
-_adler32 = _library_function(_library, b"adler32\0")
-_adler32_combine = _library_function(_library, b"adler32_combine\0")
-_crc32 = _library_function(_library, b"crc32\0")
-_crc32_combine = _library_function(_library, b"crc32_combine\0")
+
+
+def _function(name, table, number):
+    """The system library's function, or the runtime's own where there is no library."""
+    if _library:
+        return _library_function(_library, name)
+    return _ptr_to_int(table(number))
+
+
+_version_function = _function(b"zlibVersion\0", _own_inflate, 0)
+_deflate_init = _function(b"deflateInit2_\0", _own_deflate, 0)
+_deflate = _function(b"deflate\0", _own_deflate, 1)
+_deflate_end = _function(b"deflateEnd\0", _own_deflate, 2)
+_deflate_copy = _function(b"deflateCopy\0", _own_deflate, 3)
+_deflate_set_dictionary = _function(b"deflateSetDictionary\0", _own_deflate, 4)
+_inflate_init = _function(b"inflateInit2_\0", _own_inflate, 1)
+_inflate = _function(b"inflate\0", _own_inflate, 2)
+_inflate_end = _function(b"inflateEnd\0", _own_inflate, 3)
+_inflate_copy = _function(b"inflateCopy\0", _own_inflate, 4)
+_inflate_set_dictionary = _function(b"inflateSetDictionary\0", _own_inflate, 5)
+_adler32 = _function(b"adler32\0", _own_inflate, 6)
+_adler32_combine = _function(b"adler32_combine\0", _own_deflate, 5)
+_crc32 = _function(b"crc32\0", _own_inflate, 7)
+_crc32_combine = _function(b"crc32_combine\0", _own_deflate, 6)
 
 
 def _library_version():

@@ -1,11 +1,11 @@
 """Darwin LP64 scalar interfaces over the PCC runtime and the process clock."""
 from pcc import i64
-from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, extern
+from pcc.extern import c_abi_typed_export, c_int32, c_long, c_ptr, extern
 from pcc.unsafe import clock_gettime, load_i64, null, stack_alloc, unsigned_div_i64
 
 __pcc_freestanding__ = True
 
-strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
+strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_long)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 
 
