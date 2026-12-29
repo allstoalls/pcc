@@ -28,18 +28,18 @@ def _is_exception_class(value):
     return isinstance(value, type) and issubclass(value, BaseException)
 
 
-def _matcher(condition):
-    """The test ``split`` and ``subgroup`` apply to each exception."""
+def _matches_by_type(condition):
+    """Validate once. Type matches need no closure or per-child Python call."""
     if _is_exception_class(condition):
-        return lambda exc: isinstance(exc, condition)
+        return True
     if isinstance(condition, tuple):
         for item in condition:
             if not _is_exception_class(item):
                 break
         else:
-            return lambda exc: isinstance(exc, condition)
+            return True
     elif callable(condition) and not isinstance(condition, type):
-        return condition
+        return False
     raise TypeError("expected an exception type, a tuple of exception types, "
                     "or a callable (other than a class)")
 
@@ -59,22 +59,23 @@ def _subset(group, exceptions):
     return result
 
 
-def _split(exc, matches, with_rest):
-    """The part of ``exc`` that ``matches`` accepts, and the rest."""
-    if matches(exc):
+def _split(exc, condition, with_rest):
+    """The selected part of ``exc`` and the rest, in traversal order."""
+    by_type = _matches_by_type(condition)
+    if (isinstance(exc, condition) if by_type else condition(exc)):
         return exc, None
-    return _split_group(exc, matches, with_rest)
+    return _split_group(exc, condition, by_type, with_rest)
 
 
-def _split_group(group, matches, with_rest):
+def _split_group(group, condition, by_type, with_rest):
     """Visit each child once, descending only into unmatched groups."""
     matched = []
     rest = [] if with_rest else None
     for item in group.exceptions:
-        if matches(item):
+        if (isinstance(item, condition) if by_type else condition(item)):
             matched.append(item)
         elif isinstance(item, BaseExceptionGroup):
-            accepted, other = _split_group(item, matches, with_rest)
+            accepted, other = _split_group(item, condition, by_type, with_rest)
             if accepted is not None:
                 matched.append(accepted)
             if with_rest and other is not None:
@@ -166,19 +167,22 @@ class BaseExceptionGroup(BaseException):
         if len(args) != 1:
             raise TypeError("BaseExceptionGroup.derive() takes exactly one argument "
                             f"({len(args)} given)")
-        return BaseExceptionGroup(self._message, args[0])
+        # This implementation always derives a builtin group. Its __new__
+        # validates the sequence, selects the type and sets BaseException.args.
+        # Keep group.derive itself dynamic so overrides still see the list.
+        return BaseExceptionGroup.__new__(BaseExceptionGroup, self._message, args[0])
 
     def split(self, *args):
         if len(args) != 1:
             raise TypeError("BaseExceptionGroup.split() takes exactly one argument "
                             f"({len(args)} given)")
-        return _split(self, _matcher(args[0]), True)
+        return _split(self, args[0], True)
 
     def subgroup(self, *args):
         if len(args) != 1:
             raise TypeError("BaseExceptionGroup.subgroup() takes exactly one argument "
                             f"({len(args)} given)")
-        return _split(self, _matcher(args[0]), False)[0]
+        return _split(self, args[0], False)[0]
 
     @classmethod
     def __class_getitem__(cls, item, /):
@@ -228,10 +232,12 @@ class ExceptStar:
     handled for a bare ``raise``, and returns whether there is any.
     """
 
+    __slots__ = ("original", "rest", "raised", "matched")
+
     def __init__(self, exc):
         self.original = exc
         self.rest = exc
-        self.raised = []
+        self.raised = None
         self.matched = None
 
     def match(self, kind):
@@ -262,6 +268,8 @@ class ExceptStar:
         return True
 
     def add(self, exc):
+        if self.raised is None:
+            self.raised = []
         self.raised.append(exc)
 
     def leave(self):
@@ -269,9 +277,11 @@ class ExceptStar:
         _set_handled(self.original)
 
     def finish(self):
+        if self.raised is None and self.rest is None:
+            return False
         result = self._remaining()
         self.rest = None
-        self.raised = []
+        self.raised = None
         if result is None:
             return False
         _set_handled(result)
@@ -279,7 +289,7 @@ class ExceptStar:
 
     def _remaining(self):
         original = self.original
-        found = self.raised
+        found = [] if self.raised is None else self.raised
         if self.rest is not None:
             found.append(self.rest)
         if not found:

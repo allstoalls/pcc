@@ -97,6 +97,25 @@ def derived_state():
         print(part.__traceback__ is group.__traceback__, repr(part.__cause__))
 
 
+def derived_arguments():
+    first = KeyError(1)
+    group = BaseExceptionGroup("source", [first, KeyboardInterrupt()])
+    items = [first]
+    result = group.derive(items)
+    items.append(ValueError(2))
+    print(type(result) is ExceptionGroup, result.args[1] is items, result.exceptions == (first,))
+    print(type(group.derive((KeyboardInterrupt(),))) is BaseExceptionGroup)
+    show(group.derive, [])
+    show(group.derive, [42])
+    calls = []
+    def derive(children):
+        calls.append(children)
+        return BaseExceptionGroup("instance", children)
+    group.derive = derive
+    accepted, rejected = group.split((KeyError, ValueError))
+    print(accepted.message, rejected.message, len(calls), calls[0][0] is first)
+
+
 def select():
     tree = Mine("top", [ValueError(1), ExceptionGroup("in", [TypeError(2), ValueError(3)]), OSError(4)])
     tree.add_note("noted")
@@ -188,6 +207,7 @@ def bad_types():
 
 construct()
 derived_state()
+derived_arguments()
 select()
 for error in (ValueError(1), OSError(5), ZeroDivisionError("z"), ExceptionGroup("g", [ValueError(1), ValueError(2)]),
               ExceptionGroup("g", [ValueError(1), TypeError(2), OSError(3)]),
