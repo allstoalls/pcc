@@ -290,7 +290,7 @@ int main(void) {
   dprintf(1, "%s %d\n", "direct", 7); printf("%d\n", raise(SIGCHLD)); at_quick_exit(last); quick_exit(3);
 }
 """
-C_INPUT = "12,0x1F word\n1.5e3 -.25 123456789\nx"
+C_INPUT = "12,0x1F word\n1.5e3 -.25 1234567\nx"
 C_OUTPUT = """3 12 31 word
 4 1500 -0.25 12 67
 0 x

@@ -57,12 +57,8 @@ __attribute__((weak)) void __pcc_unwind(void *exception, void *frame_pointer) {
 # frame may catch reaches the language's __pcc_unwind_ended, which takes the
 # place of the walker's return. Functions of other languages have no marks
 # there, so an exception passes through them.
-_WASM64_WALKER = """
-__attribute__((weak)) void __pcc_unwind(void *exception, void *frame_pointer) {
-    (void)frame_pointer;
-    __builtin_pcc_unwind(0, 0, exception);
-}
-"""
+# The entry itself is IR (pcc.backend.wasm64_program), so only its type is here.
+_WASM64_WALKER = "void __pcc_unwind(void *exception, void *frame_pointer);\n"
 
 
 def _architecture(target_triple):
@@ -76,7 +72,7 @@ def available(target_triple):
 
 
 def source(target_triple):
-    """The neutral weak entry, to be compiled by the owned frontend."""
+    """The neutral weak entry, or its declaration, for the owned frontend."""
     if not available(target_triple):
         raise ValueError("no shared exception unwinder for " + str(target_triple))
     architecture = _architecture(target_triple)

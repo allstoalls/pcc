@@ -9,6 +9,7 @@ import base64
 import gzip
 import os
 
+from .wasm64_encode import UNWIND_ENDED
 from .wasm64_link import archive_definitions, link_wasm64
 
 TARGET = "wasm64-unknown-unknown"
@@ -44,10 +45,12 @@ process.exitCode = await run(await unpack('__PCC_MODULE__'), { args: process.arg
 
 
 def library_aliases() -> dict[str, str]:
-    """Other names of the C library's functions."""
+    """Other names of the functions that programs link."""
     names = {"strtold": "strtod", "nexttoward": "nextafter", "nexttowardl": "nextafter"}
     for name in _DOUBLE_FUNCTIONS.split(" "):
         names[name + "l"] = name
+    # What C++ does with an exception that nothing catches.
+    names[UNWIND_ENDED] = "__pcc_cxx_terminate"
     return names
 
 
@@ -67,13 +70,26 @@ def division_object() -> bytes:
     return emit_owned_object("\n".join(lines) + "\n", TARGET)
 
 
+def unwind_object() -> bytes:
+    """The shared entry that throws: the engine finds the frame that catches."""
+    from .owned_object_emit import emit_owned_object
+
+    return emit_owned_object(
+        'target triple = "' + TARGET + '"\n'
+        "declare void @llvm.pcc.unwind.enter(ptr, ptr, ptr)\n"
+        "define void @__pcc_unwind(ptr %exception, ptr %frame) {\n"
+        "  call void @llvm.pcc.unwind.enter(ptr null, ptr null, ptr %exception)\n"
+        "  unreachable\n}\n", TARGET)
+
+
 def library_definitions(runtime: str) -> dict[str, tuple[str, bytes]]:
-    """What the runtime archive at a path defines, and the divisions."""
+    """What the runtime archive at a path defines, and the functions written here."""
     with open(runtime, "rb") as stream:
         definitions = archive_definitions(stream.read())
     divisions = division_object()
     for name, _kind in _DIVISIONS:
         definitions[name] = ("wasm64_divisions.o", divisions)
+    definitions["__pcc_unwind"] = ("wasm64_unwind.o", unwind_object())
     return definitions
 
 

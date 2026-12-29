@@ -353,7 +353,7 @@ class WasmLinker:
             self._include(member)
             pending.extend(symbol.name for symbol in member.symbols if symbol.undefined)
         for name, meant in self.aliases.items():
-            if name in seen and name not in self.symbols and meant in self.symbols:
+            if name not in self.symbols and meant in self.symbols:
                 self.symbols[name] = self.symbols[meant]
 
     def _definition(self, symbol: LinkSymbol) -> LinkSymbol | None:
