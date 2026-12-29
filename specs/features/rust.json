@@ -4364,7 +4364,7 @@
       "chapter_ids": [
         "rust.ref.4"
       ],
-      "scope": "Host pcc and python -m pcc: a crate-root .rs file whose fn main() takes no parameters and returns () compiles through pcc/driver/cli_rust_program.py (owned admission without rustc, self backend, owned Mach-O or static ELF link; startup calls main and exits 0) on arm64 Darwin and x86_64 Linux hosts. println!/eprintln! write integer (up to 64 bits), bool and &str Display captures through pcc/frontends/rust/std_output.py; other Display types and format specifications stay explicit errors, and a failed write exits 101 without std's panic text. Missing: native pcc1, whose closure does not contain the Rust frontend. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md.",
+      "scope": "Host pcc and python -m pcc: a crate-root .rs file whose fn main() takes no parameters and returns () compiles through pcc/driver/cli_rust_program.py (owned admission without rustc, self backend, owned Mach-O or static ELF link; startup calls main and exits 0) on arm64 Darwin and x86_64 Linux hosts. println!/eprintln! write integer (up to 64 bits), bool and &str Display arguments (positional, numbered, named and captured, also behind references) through pcc/frontends/rust/std_output.py; other Display types and format specifications stay explicit errors, and a failed write exits 101 without std's panic text. Missing: native pcc1, whose closure does not contain the Rust frontend. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md.",
       "status": "missing",
       "tests": [
         "tests/python/test_cli_language_entry.py::test_program_routes_are_recognized_by_suffix",

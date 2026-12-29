@@ -67,7 +67,8 @@ What each program may use today:
 - **Go:** one `package main` file; `print`/`println` of integers, booleans and
   strings; run-time panics exit with status 2.
 - **Rust:** one crate root with `fn main()`; `println!`/`eprintln!` with
-  `{name}` captures of integers, `bool` and `&str`; no format specifications.
+  positional, named and captured integers, `bool` and `&str`; no format
+  specifications.
 - **Java:** `public static void main(String[] args)` that does not use `args`;
   `System.out.print`/`println` of integers, `boolean` and string literals.
 - **C++:** the C++17 subset in [multi-language status](multilanguage-status.md).
