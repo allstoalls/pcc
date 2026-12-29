@@ -6,10 +6,10 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, Break, BytesLit,
     Call, ClassDef, Compare, ComplexLit, Continue, Delete, DictExpr, DictType,
-    ExceptHandler, Expr, ExprStmt, FloatLit, For, FuncDef, FuncType, Global,
+    DynType, ExceptHandler, Expr, ExprStmt, FloatLit, For, FuncDef, FuncType, Global,
     If, IfExpr, Import, ImportFrom, IntLit, Lambda, ListExpr, Module, Name,
-    NoneLit, Nonlocal, Pass, Raise, Return, Slice, Stmt, StrLit, Subscript,
-    Try, TupleExpr, UnaryOp, While, With,
+    NoneLit, Nonlocal, Pass, Raise, Return, Slice, Stmt, StrLit, StrType,
+    Subscript, Try, TupleExpr, UnaryOp, While, With,
 )
 
 # The audited AST-bearing field table.  Shared rather than re-listed so a new
@@ -1513,13 +1513,25 @@ class CpyCallLoweringMixin:
                 pos_exprs,
             )
         if self._has_starred_unpack(pos_exprs):
-            # The current kw helper accepts a flat positional argv; feeding it
-            # the pcc ``*`` sentinel would silently pass one object instead of
-            # expanding the iterable.  It also cannot preserve legal source
-            # forms where an explicit keyword precedes the starred operand.
-            raise NotImplementedError(
-                "CPython fallback call cannot yet preserve combined *args "
-                "and explicit keywords"
+            # ``f(*args, k=v)`` is ``f(*args, **{"k": v})``: the kw helper below
+            # takes a flat positional argv and would pass the iterable as one
+            # object. The list is evaluated before the dictionary, so a keyword
+            # that precedes a positional operand keeps its diagnosis.
+            kinds = [kind for kind, _index in operand_order]
+            if not kwargs or "kw" not in kinds or "arg" in kinds[kinds.index("kw"):]:
+                raise NotImplementedError(
+                    "CPython fallback call cannot yet preserve an explicit "
+                    "keyword before *args"
+                )
+            span = kwargs[0][1].span
+            text = StrType(name="str")
+            pairs = []
+            for keyword, value in kwargs:
+                pairs.append((StrLit(span=span, ty=text, value=keyword), value))
+            mapping_type = DictType(name="dict", key=text, value=DynType(name="dyn"))
+            return self._emit_cpy_call_arglist_kwdict(
+                fn_val, name_hint, pos_exprs,
+                DictExpr(span=span, ty=mapping_type, pairs=tuple(pairs)),
             )
         live_owned = self._begin_cpy_operand_evaluation(fn_val)
         n_pos = len(pos_exprs)

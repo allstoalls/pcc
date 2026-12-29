@@ -17,7 +17,7 @@ pytestmark = pytest.mark.xdist_group(name="closure_standalone_codegen")
 
 
 def _assert_every_module_compiles_standalone(results, label):
-    failed = sorted(mod for mod, count in results["per_module"].items() if count == -1)
+    failed = [f"{mod}: {error}" for mod, error in sorted(results["per_module_errors"].items())]
     assert results["per_module_ok"] == results["files"] and not failed, (
         f"{label} standalone codegen failed for "
         f"{results['files'] - results['per_module_ok']}/{results['files']} "

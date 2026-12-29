@@ -8,6 +8,8 @@ import subprocess
 
 import pytest
 
+from scripts.verify_nolibpython import check_native_linkage
+
 pytestmark = [pytest.mark.integration, pytest.mark.pcc_gate(env="PCC_RUN_PCC1_PIP_NUMPY_NETWORK")]
 
 REPO = Path(__file__).resolve().parents[2]
@@ -136,10 +138,4 @@ def test_pcc1_pip_install_numpy_from_network_then_array_add(tmp_path):
             f"GC{backend}: {run.stdout!r}"
         )
 
-    linkage = subprocess.run(
-        ["otool", "-L", str(app)], text=True, capture_output=True, timeout=30
-    )
-    assert linkage.returncode == 0, linkage.stderr
-    lowered = linkage.stdout.lower()
-    assert "libpython" not in lowered
-    assert "python3" not in lowered
+    check_native_linkage(app)

@@ -11,6 +11,7 @@ import zipfile
 
 import pytest
 
+from scripts.verify_nolibpython import check_native_linkage
 from tests.python.pcc1_gate import find_current_pcc1
 
 pytestmark = pytest.mark.integration
@@ -192,11 +193,7 @@ def _sync(project: Path, env: dict[str, str], timeout: int = 180) -> dict[str, o
 
 
 def _assert_no_libpython(path: Path) -> None:
-    linkage = _run(["otool", "-L", str(path)], timeout=30)
-    assert linkage.returncode == 0, linkage.stderr
-    lowered = linkage.stdout.lower()
-    assert "libpython" not in lowered, linkage.stdout
-    assert "python3" not in lowered, linkage.stdout
+    check_native_linkage(path)
 
 
 def test_uv_locked_generic_graph_is_transactional_and_repeat_is_noop(

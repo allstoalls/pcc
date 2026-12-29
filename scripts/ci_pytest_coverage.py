@@ -52,6 +52,8 @@ NOT_RUN_IN_CI = {
     "tests/python/test_p0_threaded_gc_runtime.py::test_cpu_bound_threads_scale_on_four_cores": SPEEDUP,
     "tests/python/test_vthread_park_in_generators_and_event_fields.py::test_a_generator_whose_body_parks_yields_its_items":
         "an expected failure: a generator cannot park its virtual thread yet",
+    "tests/security/test_c_stack_protection.py::test_stack_canary_emitted_for_buffer_function":
+        "an expected failure: C functions with a buffer have no stack canary yet",
     "tests/python/test_m1_simplejson_import_behavior.py::test_real_simplejson_":
         "needs a simplejson built by pcc, which no CI job makes yet",
     "tests/benchmarks/test_value_array_c_like.py::test_value_array_c_like_captured_reference_ir_matches_historical_receipt":

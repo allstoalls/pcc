@@ -809,7 +809,7 @@ def test_native_module_constant_bindings_are_contextual_host_state():
 
 
 def _standalone_module_counts(src, mod, ir_scaffold_mode):
-    """Codegen one module alone: (total, actions, plumbing), or None."""
+    """Codegen one module alone: (total, actions, plumbing), or the text of its error."""
     from pcc.frontends.python import type_infer as _type_infer
     from pcc.frontends.python.codegen import layer1 as _layer1
     from pcc.frontends.python.py_lift import parse_and_lift
@@ -826,8 +826,8 @@ def _standalone_module_counts(src, mod, ir_scaffold_mode):
         )
         ir = cg.generate(typed)
         classified = _classify_py_cpy_calls(str(ir))
-    except Exception:
-        return None
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
     return classified["total"], classified["actions"], classified["plumbing"]
 
 
@@ -877,10 +877,12 @@ def _per_module_counts(srcs, mods, *, ir_scaffold_mode: str):
     per_module: dict[str, int] = {}
     per_module_actions: dict[str, int] = {}
     per_module_plumbing: dict[str, int] = {}
+    per_module_errors: dict[str, str] = {}
     per_module_ok = 0
     for mod in mods:
         row = counts[mod]
-        if row is None:
+        if isinstance(row, str):
+            per_module_errors[mod] = row
             per_module[mod] = -1
             per_module_actions[mod] = -1
             per_module_plumbing[mod] = -1
@@ -891,6 +893,7 @@ def _per_module_counts(srcs, mods, *, ir_scaffold_mode: str):
         print(f"[fallback:{ir_scaffold_mode}] per-module complete", flush=True)
     return {
         "per_module_ok": per_module_ok,
+        "per_module_errors": per_module_errors,
         "per_module": per_module,
         "per_module_actions": per_module_actions,
         "per_module_plumbing": per_module_plumbing,
@@ -919,7 +922,7 @@ class _ClosureCompileResults(dict):
         self._mode = ir_scaffold_mode
 
     def __missing__(self, key):
-        if key in ("per_module_ok", "per_module", "per_module_actions", "per_module_plumbing"):
+        if key in ("per_module_ok", "per_module_errors", "per_module", "per_module_actions", "per_module_plumbing"):
             phase = _per_module_counts(self._srcs, self._mods, ir_scaffold_mode=self._mode)
         elif key == "contextual_per_module":
             live_progress = os.environ.get("PCC_TEST_LIVE_PROGRESS") == "1"

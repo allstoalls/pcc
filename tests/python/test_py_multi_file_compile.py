@@ -292,7 +292,8 @@ class MultiFileCompileTests(unittest.TestCase):
             "write",
             "validate",
         ):
-            self.assertIn("link_macho_" + phase + "_ms", profile["counters"])
+            if sys.platform == "darwin":
+                self.assertIn("link_macho_" + phase + "_ms", profile["counters"])
 
     @pytest.mark.usefixtures("host_compiler")
     def test_multi_compile_direct_assembly_path_handoff_runs(self):
@@ -344,6 +345,8 @@ class MultiFileCompileTests(unittest.TestCase):
         self.assertEqual(profile["counters"]["multi_direct_native_object_modules"], 0)
         self.assertEqual(profile["counters"]["multi_direct_ir_text_bytes"], 0)
 
+    # The deferred linker (scripts/pcc_link_macho.py) writes Mach-O images only.
+    @pytest.mark.pcc_gate(platforms=("darwin",))
     @pytest.mark.usefixtures("host_compiler")
     def test_multi_compile_deferred_direct_link_runs(self):
         from pcc.frontends.python.pipeline import compile_python_multi
