@@ -569,6 +569,28 @@ and waited workers. Check elapsed time, peak memory, checked artifacts
 and launches in `study/report.json`. This experiment excludes the actual
 native coordinator and linking. Confirm any choice on an ordinary build.
 
+For a measured nomination, take the first 1, 4 and 16 modules of a
+[training cohort](#select-frontend-workers-for-a-profile) in order, then
+all 16 modules of its holdout. Use a different output directory for each.
+Supply their four study reports in that order. Use `generation` or
+`export_views`, the same factor and the same compiler builds throughout.
+
+```sh
+uv run --frozen python -m scripts.research.screen_codegen_trials \
+    --baseline "$PAIR/pair-1" --cohort export_views --output "$OUT/screen.json" \
+    "$ONE" "$FOUR" "$SIXTEEN" "$HOLDOUT"
+```
+
+The reader recomputes the cohort from the original logs, checks the base
+compiler and guard, and audits each study. Only the retained-PIDX pool
+and serial codegen trials are eligible. A regression at any scale vetoes
+the change. Both 16-module sets must independently beat the control noise.
+The signed holdout error compares the observed percentage change with
+the large training change. `cold_trial` recommends a separate self-build.
+It predicts neither the complete time nor the peak memory of that build.
+Add `--replay "$OUT/screen.json"` with a new output path to repeat the
+decision without launching any compiler.
+
 For a Stage2 experiment, freeze the input set before measuring the
 candidate. Use a verified cold pair with both sets of handoffs. Set
 `OBJECTS` to its retained `pcc2.pcc-pco.PID` directory. The default six
