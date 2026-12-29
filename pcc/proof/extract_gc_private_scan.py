@@ -82,6 +82,12 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                   '_obj_next_body': '5088c7b961b9f00cc15662e658e11df1aa2aec31a699a717bb1a4ba1fede1db5',
                                   'py_iter_copy': 'b748389764d9eab6e531c23981e3a75291c4163280f9a6a802344044c303b390',
                                   'py_obj_iter_next': 'd072e3e102442396ecf567a55d6ddbc23d8af37a9fd2628b6da893611de716c3'},
+ 'py_threading.py': {'py_threading_thread_new': '02c103121d40bff44b5a7a722ac495f23775c0f77e32790cdac289760ed592fe',
+                 '_thread_invoke': 'dbd4a70cd8b4d366582e72bf23e0ad83d03f7d9c781d046aab4aa9fbb5bc5436',
+                 'py_threading_thread_main': '01158c66dfe772a181eba7146205fca65bc29a47110d07a94d9f0b8ee9202035',
+                 'py_threading_thread_start': 'eac7989c085d21e258b640441af58f2150c071dffbea1251923bb3968402b98d',
+                 'py_dealloc_thread_thread': '749d432e95b6039eb4da7aaff7a58831f5363ceb4d08723551dcb17553624bdf',
+                 'pcc_thread_gc_release_hold': 'f8a66025c8a1465986a7a37cbee4af0a23fbca1b8fb03a0bf2bf133bcc73ab2d'},
  'py_obj.py': {'pcc_gc_alloc': '2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df',
                'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b'},
  'freestanding_allocator.py': {'pcc_allocator_alloc_live_alone': '2a9217189ef93714eec6f3560184b95fcb2686d562809db7aa74e2cbbc7e37d1'},
@@ -89,7 +95,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
- 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': 'ffe1528f4ad971a51b24c68f252ae2c6d632f5fe10d186b32eb6500a00e6127a',
+ 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': 'd72a0b1b82ea88c7d9e5a2c0a49232bd2ae9559b28227331597d7db680eb1728',
                                              '_scan': '6b58cc6d3913e7b25cf60f557663b96ee395d3503d28e1cd49c27c3f25c6da1b',
                                              '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
                                              '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
@@ -108,7 +114,7 @@ def translate(root=ROOT):
     expected={"PY_FLAG_LIST_GENERATOR_FRAME":4194304,"PY_TYPE_LIST":5,
               "PY_TYPE_GEN":15,"PY_TYPE_COROUTINE":20,"PY_TYPE_TASK":28,
               "PY_TYPE_CONTINUATION":29,"PY_TYPE_VIRTUAL_THREAD":30,
-              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14}
+              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27}
     for name,value in expected.items():
         wanted=normalized(ast.parse(f"{name} = {value}").body[0])
         if sum(normalized(node)==wanted for node in flag.body)!=1:
@@ -118,7 +124,7 @@ def translate(root=ROOT):
     from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
     if ABI_CONSTANTS["object.list.generator_frame_flag"]!=4194304:
         raise ValueError("unsupported private scan ABI flag")
-    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14)):
+    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14),("thread",27)):
         if ABI_CONSTANTS["object.type."+name]!=value:
             raise ValueError("unsupported private scan ABI tag")
     for key,value in {
@@ -169,7 +175,7 @@ def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or private_list(tag, flag)
+    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or private_list(tag, flag)
 
 def stopped_request(tag:Nat,flag:Bool,cext:Bool,concurrent:Bool,live:Bool)->Bool:
     return concurrent and live and requires_stop(tag,flag,cext)

@@ -12,13 +12,13 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
-        "_collect": "3962ab3edced17a8a9de5e55c79647c87a4a19a7014b0a955056ddb4747e524e",
+        "_collect": "53293d12244f7b7dcbfeab1da6e0477f13bf61e0ae17966acf264175073543b9",
         "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
         "_mark_cext_survivor": "f93c7667e5e3b1c51da153f516b789242fa06fc98d081ab0a1ff4151b05706bc",
-        "_release_survivor": "37f017c3413448b3ff23f59a77b35daa2eb7306a48dd83f918884dd4a718de69",
+        "_release_survivor": "999ee6a6c6eee39d762e5d37345b4021d012d922da93bbbd71ca05dc4bf9ac6d",
     },
     "freestanding_gc_sweep_slots.py": {
-        "pcc_gc_backend0_direct_dispose_tag": "d841593ec6f3268ac76aa29f6b366f6a0b8dac2bc64e332221873afa0b483ff0",
+        "pcc_gc_backend0_direct_dispose_tag": "6a1143d37482ccdf593008e5b625c725b373a9af1e2f7d6e5139e994e0fbb015",
         "pcc_gc_backend0_clear_slot": "9530080943640aead7be7f1ab1d5e372fa9bd17294c509d441c1e9abebbe73bf",
     },
     "py_capi_cext_runtime.py": {
@@ -69,12 +69,14 @@ def translate(root=ROOT):
     tail.translate(root)
     return '''"""Actual C-extension hold handoff and completion accounting.
 
-The source shares one direct-disposal predicate: class/extension targets
+The source shares one direct-disposal predicate: class/Thread/extension targets
 give back every cleared counted edge. C-extension nodes do not enter the
 forced-zero path. Each keeps the real original collector hold, remains
 a counted object, and enters the ordinary survivor array. For a still
 unreachable registry-proven extension, the same index gets a private
-one-byte marker, allocated lazily and zero initialized. The marker is
+one-byte marker, allocated lazily and zero initialized. A selected Thread
+uses the same marker and its separate typed release watch; the following
+extension-specific watch projection applies only to the C-extension arm. The marker is
 not another object owner. Index bounds are checked by the source, and
 original survivors plus dropped holds fit count+1.
 

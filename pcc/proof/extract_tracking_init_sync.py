@@ -9,7 +9,7 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
 WORDS={"pcc_gc_tracking_flag_mode","pcc_gc_tracking_young_bit"}
-PINS={'freestanding_gc_backend0_collector.py': {'_collect': '3962ab3edced17a8a9de5e55c79647c87a4a19a7014b0a955056ddb4747e524e'},
+PINS={'freestanding_gc_backend0_collector.py': {'_collect': '53293d12244f7b7dcbfeab1da6e0477f13bf61e0ae17966acf264175073543b9'},
  'freestanding_gc_backend0_incremental.py': {'_build': 'bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b',
                                              '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab',
                                              '_start': '45acf604fbfd85ea9ffab45b613fd761911c1030b19dd03e5f069eb7c7ec7af6'},

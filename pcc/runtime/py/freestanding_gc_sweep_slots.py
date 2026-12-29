@@ -34,7 +34,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 def pcc_gc_backend0_direct_dispose_tag(tag: i64) -> i64:
     # Classes and registry-valid extension objects give up their actual
     # counted hold only after user-code deallocation is safe.
-    if tag == abi_constant("object.type.class") or tag >= PY_TYPE_CEXT_TAG_BASE:
+    if tag == abi_constant("object.type.class") or tag == abi_constant("object.type.thread") or tag >= PY_TYPE_CEXT_TAG_BASE:
         return 0
     return 1
 

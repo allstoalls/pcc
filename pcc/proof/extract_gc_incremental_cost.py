@@ -19,7 +19,7 @@ FILES={
         '_group_value': '907d7edef9906bbbc0f3efaecb32285a8ac76305df0cef1c2898e5930b050285',
         '_mark_value': '183efb2fdedf5c83fe4814d694763cebe6c24dd0a26e9b7acca520c12f16c6e4',
         '_scan': '6b58cc6d3913e7b25cf60f557663b96ee395d3503d28e1cd49c27c3f25c6da1b',
-        '_scan_requires_stop': 'ffe1528f4ad971a51b24c68f252ae2c6d632f5fe10d186b32eb6500a00e6127a',
+        '_scan_requires_stop': 'd72a0b1b82ea88c7d9e5a2c0a49232bd2ae9559b28227331597d7db680eb1728',
         '_subtract': '26291cce9adca97f884e50b86e7dacfdab5799ec465b7877c22012552a614579',
         '_reach': '0e68d1c79ad1f250e63c666ece2a5b5b37b13ed60b0bd1cf049032444838bb69',
         '_mark_child': 'd2e3a563a53a7dca4e54a7c3839e855d50020bccb0401a542d22b648b07d137d',
@@ -42,7 +42,7 @@ FILES={
         'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
     },
     'freestanding_gc_backend0_collector.py': {
-        '_collect': '3962ab3edced17a8a9de5e55c79647c87a4a19a7014b0a955056ddb4747e524e',
+        '_collect': '53293d12244f7b7dcbfeab1da6e0477f13bf61e0ae17966acf264175073543b9',
         "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
         '_settle_late_finalizers': '86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',

@@ -2525,6 +2525,7 @@ def _cross_object_signatures_part_10():
     "pcc_gc_default_drain_deferred_nodes": ((), "c_void"),
     "pcc_gc_defer_last_drop": (("c_ptr",), "c_int64"),
     "pcc_gc_backend0_direct_dispose_tag": (("c_int64",), "c_int64"),
+    "pcc_thread_gc_release_hold": (("c_ptr",), "c_int64"),
     "pcc_capi_cext_release_hold": (("c_ptr",), "c_int64"),
     "pcc_gc_default_table_lock": ((), "c_void"),
     "pcc_gc_tracked_primary_index_cells": (("c_ptr",), "c_ptr"),

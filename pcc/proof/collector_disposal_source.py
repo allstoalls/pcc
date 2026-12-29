@@ -154,7 +154,7 @@ The loops are translated without these statements:
     if load_i32(node, 16) & _SUBSET_REACHABLE == 0:
         extension_obj = load_ptr(node, 0)
         extension_tag: i64 = load_i32(extension_obj, 8)
-        if extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0:
+        if extension_tag == abi_constant('object.type.thread') or (extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0):
             _mark_cext_survivor(cext_pending, count + 1, survivor_count)
     if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:
         pcc_thread_safepoint()

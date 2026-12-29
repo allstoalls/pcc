@@ -12,7 +12,7 @@ ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
         "_recheck_batch_mode": "14155a130eae1b1236f45aa3dcca1f02b483d7cc720e62469f5aea0fe5fcd1a4",
-        "_collect": "3962ab3edced17a8a9de5e55c79647c87a4a19a7014b0a955056ddb4747e524e",
+        "_collect": "53293d12244f7b7dcbfeab1da6e0477f13bf61e0ae17966acf264175073543b9",
         "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
         "_pending_finalizer_index": "947276899ceee36d87236a25f4d94170a88566f5b55fe90423bf2e9fd160dae3",
         "_settle_late_finalizers": "86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3",

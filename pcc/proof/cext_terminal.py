@@ -76,7 +76,7 @@ def nested_watch_restored(before: Nat,inner: Nat) -> Eq[restore_watch(before,inn
 def actual_extension_is_deferred(tag: Nat,high: Eq[65536<=tag,True]) -> Eq[
         deferred_kind(nonneg(tag)),True]:
     # For registered extension tags the direct-disposal predicate is false.
-    return or_right(nonneg(tag)==nonneg(10),not (nonneg(tag)<nonneg(65536)),
+    return or_right(nonneg(tag)==nonneg(10) or nonneg(tag)==nonneg(27),not (nonneg(tag)<nonneg(65536)),
                     rewrite(lt_false(tag,65536,high),Refl()))
 
 def mark_exact(old: Fn[Nat,Bool],index: Nat) -> Eq[mark_at(old,index)(index),True]:

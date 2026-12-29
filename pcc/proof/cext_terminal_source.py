@@ -1,11 +1,13 @@
 """Actual C-extension hold handoff and completion accounting.
 
-The source shares one direct-disposal predicate: class/extension targets
+The source shares one direct-disposal predicate: class/Thread/extension targets
 give back every cleared counted edge. C-extension nodes do not enter the
 forced-zero path. Each keeps the real original collector hold, remains
 a counted object, and enters the ordinary survivor array. For a still
 unreachable registry-proven extension, the same index gets a private
-one-byte marker, allocated lazily and zero initialized. The marker is
+one-byte marker, allocated lazily and zero initialized. A selected Thread
+uses the same marker and its separate typed release watch; the following
+extension-specific watch projection applies only to the C-extension arm. The marker is
 not another object owner. Index bounds are checked by the source, and
 original survivors plus dropped holds fit count+1.
 

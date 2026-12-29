@@ -21,6 +21,7 @@ from pcc.unsafe import (
     memset,
     define_global_ptr_null,
     define_thread_local_i64_block,
+    define_thread_local_ptr_null,
     free,
     function_addr,
     global_addr,
@@ -102,6 +103,7 @@ pcc_gc_scheduler_root_register_handle = extern(
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 py_virtual_thread_current = extern("py_virtual_thread_current", (), c_ptr)
@@ -2197,6 +2199,7 @@ def py_threading_thread_new(callable, args):
     store_i64(o, 96, 0)
     pcc_gc_store_ptr(o, ptr_add(o, 24), callable_value)
     pcc_gc_store_ptr(o, ptr_add(o, 32), args_value)
+    py_gc_track(o)
     return o
 
 
@@ -2379,6 +2382,23 @@ def py_threading_thread_is_alive(thread) -> int:
     return 1 if atomic_load_i64(thread, 64, "acquire") == 0 else 0
 
 
+# Collector-only terminal accounting. Each record belongs to its caller;
+# nesting restores the previous record, and no address is read after release.
+define_thread_local_ptr_null("pcc_thread_gc_release_watch_py")
+
+
+@c_abi_export("pcc_thread_gc_release_hold")
+def pcc_thread_gc_release_hold(thread) -> int:
+    record = stack_alloc(16)
+    store_ptr(record, 0, thread)
+    store_i64(record, 8, 0)
+    previous = global_load_ptr("pcc_thread_gc_release_watch_py")
+    global_store_ptr("pcc_thread_gc_release_watch_py", record)
+    py_decref_extern(thread)
+    global_store_ptr("pcc_thread_gc_release_watch_py", previous)
+    return load_i64(record, 8)
+
+
 @c_abi_export("py_dealloc_thread_thread")
 def py_dealloc_thread_thread(thread) -> None:
     if ptr_is_null(thread):
@@ -2392,4 +2412,7 @@ def py_dealloc_thread_thread(thread) -> None:
     py_decref_extern(pcc_gc_load_ptr(thread, ptr_add(thread, 40)))  # result
     pcc_cond_free(load_ptr(thread, 80))
     pcc_mutex_free(load_ptr(thread, 72))
+    watch = global_load_ptr("pcc_thread_gc_release_watch_py")
+    if ptr_is_null(watch) == 0 and ptr_eq(load_ptr(watch, 0), thread) != 0:
+        store_i64(watch, 8, 1)
     pcc_gc_free_object_memory(thread)

@@ -135,6 +135,7 @@ pcc_gc_default_table_unlock = extern(
     "pcc_gc_default_table_unlock", (), c_void
 )
 pcc_gc_backend0_direct_dispose_tag = extern("pcc_gc_backend0_direct_dispose_tag", (c_int64,), c_int64)
+pcc_thread_gc_release_hold = extern("pcc_thread_gc_release_hold", (c_ptr,), c_int64)
 pcc_capi_cext_release_hold = extern("pcc_capi_cext_release_hold", (c_ptr,), c_int64)
 pcc_gc_backend0_visit_subtract = extern(
     "pcc_gc_backend0_visit_subtract", (c_ptr,), c_void
@@ -790,6 +791,8 @@ def _release_survivor(obj, marks, index: i64) -> i64:
         # that hold uses the ordinary refcount/deallocation protocol, so a
         # concurrent new owner prevents death. Status 1 records a terminal
         # deallocator completion, not resurrection or a remaining owner.
+        if load_i32(obj, 8) == abi_constant("object.type.thread"):
+            return pcc_thread_gc_release_hold(obj)
         return 1 if pcc_capi_cext_release_hold(obj) == 1 else 0
     py_decref(obj)
     return 0
@@ -1146,7 +1149,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
             if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
                 extension_obj = load_ptr(node, 0)
                 extension_tag: i64 = load_i32(extension_obj, 8)
-                if extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0:
+                if extension_tag == abi_constant("object.type.thread") or (extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0):
                     _mark_cext_survivor(cext_pending, count + 1, survivor_count)
             survivor_count = survivor_count + 1
         i = i + 1

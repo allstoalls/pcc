@@ -104,7 +104,7 @@ CEXT_MARKER = (
     "if load_i32(node, 16) & _SUBSET_REACHABLE == 0:\n"
     "    extension_obj = load_ptr(node, 0)\n"
     "    extension_tag: i64 = load_i32(extension_obj, 8)\n"
-    "    if extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0:\n"
+    "    if extension_tag == abi_constant('object.type.thread') or (extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0):\n"
     "        _mark_cext_survivor(cext_pending, count + 1, survivor_count)"
 )
 LEFT_OUT = (
@@ -933,7 +933,7 @@ def translate_disposal(root=RUNTIME):
         tree = ast.parse(handle.read())
     kind = next(n for n in tree.body if isinstance(n,ast.FunctionDef)
                 and n.name == "pcc_gc_backend0_direct_dispose_tag")
-    expected = ["if tag == abi_constant('object.type.class') or tag >= PY_TYPE_CEXT_TAG_BASE:\n    return 0", "return 1"]
+    expected = ["if tag == abi_constant('object.type.class') or tag == abi_constant('object.type.thread') or tag >= PY_TYPE_CEXT_TAG_BASE:\n    return 0", "return 1"]
     if [ast.unparse(n) for n in kind.body] != expected:
         raise Unsupported(kind, "changed deferred-disposal kind")
     module = Module()

@@ -8,7 +8,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-PINS={'freestanding_gc_backend0_collector.py': {'_collect': '3962ab3edced17a8a9de5e55c79647c87a4a19a7014b0a955056ddb4747e524e',
+PINS={'freestanding_gc_backend0_collector.py': {'_collect': '53293d12244f7b7dcbfeab1da6e0477f13bf61e0ae17966acf264175073543b9',
                                            '_rearm_raw_weak_candidates': 'a7974ac606b0ecfdf8cc9e9fcae4a6f514a1be74613532e3a03f35ac63bc0874',
                                            '_recheck_batch_mode': '14155a130eae1b1236f45aa3dcca1f02b483d7cc720e62469f5aea0fe5fcd1a4',
                                            '_pending_finalizer_index': '947276899ceee36d87236a25f4d94170a88566f5b55fe90423bf2e9fd160dae3',
@@ -32,7 +32,7 @@ PINS={'freestanding_gc_backend0_collector.py': {'_collect': '3962ab3edced17a8a9d
                     'py_weakref_clear_gc0_candidates_open': '7a43338d4aa5a7fb8b888657667c76f28a92a1951525e6e8701987beca57fc1a',
                     'py_weakref_clear_gc0_candidates': '9528e30a66799e3734005d90f8289349212e1b21d4b95f9f06b75ceca7f338d6'},
  'freestanding_gc_sweep_slots.py': {'pcc_gc_backend0_clear_slot': '9530080943640aead7be7f1ab1d5e372fa9bd17294c509d441c1e9abebbe73bf',
-                                    'pcc_gc_backend0_direct_dispose_tag': 'd841593ec6f3268ac76aa29f6b366f6a0b8dac2bc64e332221873afa0b483ff0'}}
+                                    'pcc_gc_backend0_direct_dispose_tag': '6a1143d37482ccdf593008e5b625c725b373a9af1e2f7d6e5139e994e0fbb015'}}
 
 def translate(root=ROOT):
     root=Path(root)
