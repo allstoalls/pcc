@@ -54,6 +54,7 @@ def get_native_id():
     return _box_int(_system_number())
 
 
+_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 _system_set_name = extern("pcc_system_thread_set_name", (c_str,), c_int64)
 
 
@@ -66,7 +67,7 @@ def set_name(name):
     data = data.split(b"\0")[0]
     error = _system_set_name(data.decode(errors="ignore"))
     if error < 0:
-        raise OSError(-error, "cannot set the name of the thread")
+        raise OSError(_errno_public(-error), "cannot set the name of the thread")
 
 
 _main_ident = get_ident()

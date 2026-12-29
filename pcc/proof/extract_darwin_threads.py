@@ -33,7 +33,7 @@ START = ("freestanding_darwin_posix.py", "pcc_os_thread_create")
 EXTENSION = ("py_extension_loader_runtime.py", "_native_extension_import_into")
 CURL = ("py_http_runtime.py", "_open_system_libcurl")
 #: Files of other systems. Their names of the loader's and the thread functions are their own definitions.
-ELSEWHERE = ("freestanding_linux_", "freestanding_windows", "freestanding_c_linux_")
+ELSEWHERE = ("freestanding_linux_", "freestanding_windows", "freestanding_c_linux_", "freestanding_wasm64_")
 OPENS = frozenset({"dynamic_library_open", "dynamic_library_open_global", "darwin_library_open_first"})
 LOOKS = "darwin_libsystem_symbol"
 QUIET = (

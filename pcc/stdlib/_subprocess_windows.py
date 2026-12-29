@@ -39,6 +39,7 @@ py_subprocess_capture_start_redirected = extern(
     c_rawptr,
 )
 py_subprocess_capture_pid = extern("py_subprocess_capture_pid", (c_rawptr,), c_int64)
+_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 py_subprocess_capture_wait = extern(
     "py_subprocess_capture_wait", (c_rawptr, c_int64), c_int64
 )
@@ -257,7 +258,7 @@ def _run_redirected(args, check, stdin, stdout, stderr, timeout, text, encoding,
         py_subprocess_capture_close(handle)
         if pid == -2:
             raise FileNotFoundError(2, "No such file or directory", _program_name(spawn_args))
-        raise OSError(-pid, "subprocess spawn failed")
+        raise OSError(_errno_public(-pid), "subprocess spawn failed")
     try:
         returncode = py_subprocess_capture_wait(handle, timeout_ms)
         output = py_subprocess_capture_read(handle, 1)

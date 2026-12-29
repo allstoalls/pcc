@@ -64,8 +64,13 @@ def compile_run(compiler, root, source, *, suffix=".py", gc="0", expected="", ar
     output, environment = compile_program(
         compiler, root, source, suffix=suffix, gc=gc, extra_env=extra_env)
     log = root / "run.log"
-    run([str(output), *argv], cwd=root, env=environment, log_path=log,
-        timeout=30, rss_limit=8589934592, native=True)
+    try:
+        run([str(output), *argv], cwd=root, env=environment, log_path=log,
+            timeout=30, rss_limit=8589934592, native=True)
+    except Exception as error:
+        # The report of a CI run has the exception, not this directory.
+        error.add_note(log.read_text(encoding="utf-8", errors="replace")[-3000:] if log.exists() else "no output")
+        raise
     assert log.read_text(encoding="utf-8").replace("\r\n", "\n") == expected
     return output
 

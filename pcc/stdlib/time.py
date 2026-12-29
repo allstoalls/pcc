@@ -173,6 +173,7 @@ _localtime_r = extern("localtime_r", (c_rawptr, c_rawptr), c_rawptr)
 _breakdown = extern("pcc_time_breakdown", (c_int64, c_int64, c_int64, c_str, c_rawptr), c_int64)
 _errno_get = extern("pcc_errno_get", (), c_int)
 _errno_set = extern("pcc_errno_set", (c_int,), c_void)
+_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
 _new_text = extern("py_str_new", (c_rawptr, c_int64), c_obj)
 _str_utf8 = extern("py_str_utf8", (c_obj,), c_rawptr)
@@ -287,6 +288,7 @@ def _timestamp_seconds(seconds):
 
 
 def _time_error(number):
+    number = _errno_public(number)
     buffer = stack_alloc(256)
     size = _errno_message(number, buffer, 256)
     if size < 0:

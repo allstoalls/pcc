@@ -3825,13 +3825,6 @@
       "tools": {"macos-arm64": []}
     },
     {
-      "domain": "go",
-      "lane": "ordinary",
-      "nodeid": "tests/go/test_go_cli_program.py::test_dynamic_signed_shift_panic_stays_explicit_on_apple_arm64",
-      "platforms": ["macos-arm64"],
-      "tools": {"macos-arm64": []}
-    },
-    {
       "domain": "java",
       "lane": "integration",
       "nodeid": "tests/java/test_source_floating_darwin_abi.py::test_real_clang_caller_observes_tenth_java_float_on_darwin_arm64",

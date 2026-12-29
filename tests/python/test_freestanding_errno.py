@@ -259,8 +259,10 @@ def test_errno_darwin_retains_named_libsystem_callback_abi(tmp_path):
     references = [(section["sectname_str"], relocation)
                   for section in obj.sections() for relocation in obj.relocations(section)
                   if relocation["r_extern"] and symbols[relocation["r_symbolnum"]]["name"] == "__tlv_bootstrap"]
-    assert len(references) == 1 and references[0][0] == "__thread_vars"
-    assert references[0][1]["r_address"] == 0 and references[0][1]["r_length"] == 3
+    # errno, and the system's own code with the number it was given for.
+    assert {name for name, _ in references} == {"__thread_vars"}
+    assert sorted(row["r_address"] for _, row in references) == [0, 24, 48]
+    assert {row["r_length"] for _, row in references} == {3}
 
 
 def _guarded_callback_ir(tmp_path, target, argument):

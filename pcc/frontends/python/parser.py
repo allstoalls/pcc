@@ -18,6 +18,7 @@ from __future__ import annotations
 # (see pipeline.py's PCC_NATIVE_PARSER gate). Once PCC_NATIVE_PARSER
 # becomes the hard default, this file can be deleted wholesale.
 import ast as _py_ast
+import os as _os
 from typing import Optional
 
 from pcc.frontends.python import py_ast as pa
@@ -71,7 +72,7 @@ def _annotation_is_builtin_contract(node) -> bool:
 
 def _module_name_from_filename(filename: str) -> str:
     """Derive a module name from a filename (drop extension + directories)."""
-    base = filename.rsplit("/", 1)[-1]
+    base = (filename.replace("\\", "/") if _os.name == "nt" else filename).rsplit("/", 1)[-1]
     if base.endswith(".py"):
         base = base[:-3]
     return base or "<module>"

@@ -12,7 +12,7 @@ from .elf_x86_64 import EM_X86_64
 
 
 _NAMES = """
-    _Exit __assert_fail __cxa_atexit __cxa_finalize __errno_location __fprintf_chk __memcpy_chk
+    _Exit __assert_fail __cxa_atexit __cxa_finalize __cxa_thread_atexit_impl __errno_location __fprintf_chk __memcpy_chk
     __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail __stack_chk_guard __strcpy_chk
     __vsnprintf_chk _exit abort abs accept access acos acosf acosh acoshf alarm aligned_alloc
     arc4random_buf asin asinf asinh asinhf atan atan2 atan2f atanf atanh atanhf atexit atoi atol
@@ -33,7 +33,7 @@ _NAMES = """
     pthread_cond_destroy pthread_cond_init pthread_cond_signal pthread_cond_timedwait
     pthread_cond_wait pthread_create pthread_detach pthread_join pthread_mutex_destroy
     pthread_mutex_init pthread_mutex_lock pthread_mutex_trylock pthread_mutex_unlock putc
-    putchar puts pwrite qsort read readlink realloc recv remove rename rint rintf rmdir round
+    putchar puts pwrite qsort raise read readlink realloc recv remove rename rint rintf rmdir round
     roundf scalbn sched_yield send setenv setitimer setlocale setpgid setrlimit setsockopt
     shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sin sinf
     sinh snprintf socket sprintf sqrt sscanf stat stderr stdin stdout strcat strchr strchrnul

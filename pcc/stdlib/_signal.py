@@ -53,6 +53,7 @@ _on_main_thread = extern("py_signal_on_main_thread", (), c_int64)
 _set_deliver = extern("py_signal_set_deliver", (c_obj,), c_void)
 _set_interrupt_raises = extern("py_signal_set_interrupt_raises", (c_int64,), c_void)
 _errno = extern("pcc_errno_get", (), c_int)
+_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 _sleep = extern("pcc_platform_sleep_interruptible_ns", (c_int64,), c_int64)
 _thread_signal = extern("pcc_thread_signal", (c_int64, c_int64), c_int64)
 _monotonic = extern("pcc_platform_monotonic_ns", (), c_int64)
@@ -238,7 +239,7 @@ It raises KeyboardInterrupt."""
 
 def _install(number, handler, disposition):
     if _set_disposition(number, disposition) != 0:
-        error = _errno()
+        error = _errno_public(_errno())
         raise OSError(error, _strerror(error))
     _handlers[number] = handler
     if number == SIGINT:

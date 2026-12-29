@@ -128,10 +128,10 @@ def source_premises():
         raise ValueError("Java null conversion changed")
     if 'static void uncaught(Throwable error)' not in lib or 'halt(1);' not in lib:
         raise ValueError("Java terminal reporting changed")
-    return [(str(MANAGED_RUNTIME.relative_to(ROOT)) + ':' + name, digest(runtime[name])) for name in
+    return [(MANAGED_RUNTIME.relative_to(ROOT).as_posix() + ':' + name, digest(runtime[name])) for name in
             ("_new_handle", "_clone_object", "pcc_rt_managed_alloc", "pcc_rt_managed_clone", "pcc_rt_managed_drop")] + [
-        (str(MANAGED_IR.relative_to(ROOT)) + ':' + name, digest(ir[name])) for name in ("clone", "drop", "allocate", "owning_call")
-    ] + [(str(LIBRARY.relative_to(ROOT)), hashlib.sha256(LIBRARY.read_bytes()).hexdigest())]
+        (MANAGED_IR.relative_to(ROOT).as_posix() + ':' + name, digest(ir[name])) for name in ("clone", "drop", "allocate", "owning_call")
+    ] + [(LIBRARY.relative_to(ROOT).as_posix(), hashlib.sha256(LIBRARY.read_bytes()).hexdigest())]
 
 
 def translate(path=LOWERING, unwind_path=UNWIND):
@@ -218,10 +218,19 @@ def translate(path=LOWERING, unwind_path=UNWIND):
     if len(walk) != 2 or ast.unparse(walk[0]) != "unwind" or not isinstance(walk[1], ast.List) or len(walk[1].elts) != 2 or ast.unparse(walk[1].elts[1]) != "frame_pointer":
         raise ValueError("unsupported neutral walker route")
     walk_owner = owner(walk[1].elts[0])
-    report = arguments(resume[5], "b.call")
+    exact(resume[5], 'self.uncaught(b, value)')
+    # The end that the engine's own unwinding reaches on wasm64 reports the same way.
+    exact(resume[6], 'if is_wasm64_triple(self.module.triple) and "__pcc_unwind_ended" not in self.module.globals:\n'
+                     '    ended = ir.Function(self.module, ir.FunctionType(ir.VoidType(), [POINTER]), "__pcc_unwind_ended")\n'
+                     '    ended.linkage = "weak"\n'
+                     '    self.uncaught(ir.IRBuilder(ended.append_basic_block("entry")), ended.args[0])')
+    uncaught = body(ms['uncaught'])
+    if len(uncaught) != 2 or [item.arg for item in ms['uncaught'].args.args] != ["self", "b", "value"]:
+        raise ValueError('unprojectable Java terminal report')
+    report = arguments(uncaught[0], "b.call")
     if len(report) != 2 or ast.unparse(report[0]) != "self.library(TRAPS, 'uncaught', '(Ljava/lang/Throwable;)V')" or not isinstance(report[1], ast.List) or len(report[1].elts) != 1:
         raise ValueError("unsupported terminal report route")
-    report_owner = owner(report[1].elts[0]); terminal = ending(resume[6])
+    report_owner = owner(report[1].elts[0]); terminal = ending(uncaught[1])
     # Every user object-domain method has an internal body and the original
     # public ABI thunk. Check the complete boundary emitter and the mapping
     # from internal calls/vtables to bodies, not an inferred language identity.
@@ -289,17 +298,17 @@ def translate(path=LOWERING, unwind_path=UNWIND):
               ('return ["  test esp, esp", "  nop" if mark == "pass" else "  je " + mark]',)),
              (ROOT / "backend/self_backend_aarch64_darwin_calls.py", "_unwind_mark_lines",
               ('if mark == "pass":\n    return [emitted_fixed_instruction_line("nop")]',)))
-    premises = source_premises() + [(str(BACKEND.relative_to(ROOT)) + ':begin_site', digest(backend['begin_site'])),
+    premises = source_premises() + [(BACKEND.relative_to(ROOT).as_posix() + ':begin_site', digest(backend['begin_site'])),
         ('frontends/java/artifact.py:method_body_symbol', digest(private_symbol)),
         ('frontends/java/source_object_runtime.py:bind_entries', digest(runtime['bind_entries'])),
-        (str(tail_path.relative_to(ROOT)) + ':plan_aarch64_tail_calls', digest(planner))]
+        (tail_path.relative_to(ROOT).as_posix() + ':plan_aarch64_tail_calls', digest(planner))]
     for source_path, name, checks in paths:
         fn = next(x for x in ast.parse(source_path.read_text()).body if isinstance(x, ast.FunctionDef) and x.name == name)
         for check in checks:
             expected = ast.unparse(ast.parse(check).body[0])
             if not any(ast.unparse(x) == expected for x in ast.walk(fn)):
                 raise ValueError("unprojectable native pass mark: " + name)
-        premises.append((str(source_path.relative_to(ROOT)) + ':' + name, digest(fn)))
+        premises.append((source_path.relative_to(ROOT).as_posix() + ':' + name, digest(fn)))
     headers = '\n'.join('# ' + name + ' ' + sha for name, sha in premises)
     return f'''"""Java throw-only trace, projected from the actual lowering and neutral walker.
 

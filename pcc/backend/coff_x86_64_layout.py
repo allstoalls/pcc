@@ -97,6 +97,16 @@ def parse_object(data: bytes) -> CoffObject:
     symbol_map = {}
     weak_defaults = {}  # File index: the section, value and function flag there.
     weak_externals = []
+    # Several objects may hold one COMDAT section, such as an inline function
+    # of a header. Its first symbol after the section's own is then kept once:
+    # it reads as a weak definition. The code of the other copies stays in the
+    # image, where only its own unwind and debug sections still name it.
+    comdats = {}
+    followers = set()
+    own = {}  # File index of such a symbol: this object's copy, for followers.
+    for number in range(1, count + 1):
+        if struct.unpack_from("<I", data, 20 + number * 40 - 4)[0] & 0x1000:
+            comdats[number] = -1
     index = 0
     while index < nsyms:
         name, value, section, kind, storage, aux = struct.unpack_from("<8sIhHBB", data, symoff + index * 18)
@@ -121,9 +131,29 @@ def parse_object(data: bytes) -> CoffObject:
             continue
         if storage not in (EXTERNAL, STATIC) or section < 0 or section > count:
             raise CoffError("unsupported COFF symbol linkage: " + name)
+        shared = False
+        if section in comdats:
+            selection = comdats[section]
+            if selection < 0:
+                if storage != STATIC or not aux:
+                    raise CoffError("COMDAT section without its section symbol: " + name)
+                selection = data[symoff + (index + 1) * 18 + 14]
+                # Any, same size or exact match; 1 allows no second copy and an
+                # associative section (5) follows another one.
+                if selection not in (1, 2, 3, 4, 5):
+                    raise CoffError("unsupported COMDAT selection " + str(selection) + ": " + name)
+                comdats[section] = selection
+                if selection == 5:
+                    followers.add(section)
+            elif selection:
+                shared = storage == EXTERNAL and selection in (2, 3, 4)
+                comdats[section] = 0
         symbol_map[index] = len(symbols)
-        symbols.append(CoffSymbol(name, section, value, storage == EXTERNAL, bool(kind & 0x20)))
+        symbols.append(CoffSymbol(name, section, value, storage == EXTERNAL, bool(kind & 0x20), shared))
         index += 1 + aux
+        if shared:
+            own[index - 1 - aux] = len(symbols)
+            symbols.append(CoffSymbol(name, section, value, False, bool(kind & 0x20)))
     for place, name, default in weak_externals:
         found, section, value, function = weak_defaults.get(default, ("", 0, 0, False))
         if found != weak_default_name(name) or section > count or not section or (section < 0 and value):
@@ -135,8 +165,6 @@ def parse_object(data: bytes) -> CoffObject:
         name = name.rstrip(b"\0").decode()
         if name.startswith("/"):
             name = string(int(name[1:]))
-        if flags & 0x1000:
-            raise CoffError("COMDAT selection is not implemented")
         if raw + size > len(data):
             raise CoffError("COFF section outside file")
         skip = 0
@@ -152,9 +180,10 @@ def parse_object(data: bytes) -> CoffObject:
             offset, symbol, kind = struct.unpack_from("<IIH", data, relptr + ordinal * 10)
             if symbol not in symbol_map or offset + _width(kind) > size:
                 raise CoffError("invalid COFF relocation")
-            records.append(CoffRelocation(offset, symbol_map[symbol], kind))
+            place = own.get(symbol, symbol_map[symbol]) if index + 1 in followers else symbol_map[symbol]
+            records.append(CoffRelocation(offset, place, kind))
         log = (flags >> 20) & 15
-        sections.append(CoffSection(name, data[raw:raw + size], flags & ~0x01F00000,
+        sections.append(CoffSection(name, data[raw:raw + size], flags & ~0x01F01000,
                                     1 << (log - 1) if log else 1, tuple(records)))
     return CoffObject(tuple(sections), tuple(symbols))
 

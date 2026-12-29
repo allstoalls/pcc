@@ -193,9 +193,9 @@ def test_nominal_static_scope_and_type_controls(monkeypatch):
             static_source(text)
         assert not isinstance(caught.value, UnsupportedJava)
     monkeypatch.undo()
-    with pytest.raises(UnsupportedJava, match="admitted only for"):
+    with pytest.raises(UnsupportedJava, match="unsupported Java source target"):
         static_sources({"Slots.java": STATIC_NOMINAL}, entry_class="Slots",
-                        target="aarch64-unknown-linux-gnu")
+                        target="riscv64-unknown-linux-gnu")
 
 
 @pytest.mark.integration
