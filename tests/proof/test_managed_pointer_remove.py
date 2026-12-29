@@ -81,6 +81,7 @@ class RemoveTable(Table):
                 from pcc.proof.allocator_hash_probe_source import Hit
                 roster=[(home+d)&(self.cap-1) for d in range(self.cap)]
                 assert managed_probe(roster,observed.__getitem__,key)==Hit(where)
+                assert managed_probe(roster,self.tables[p].__getitem__,key)==Hit(where)
                 assert Counter(x for x in observed if x)==self.residents
             else:
                 self.tables[p][where]=0
@@ -128,6 +129,12 @@ class RemoveTable(Table):
         mask=self.cap-1
         zero_distance=next(d for d in range(1,self.cap) if not before[(hit.index+d)&mask])
         zero=(hit.index+zero_distance)&mask
+        for j,target in enumerate(physical):
+            if not target or ((j-hit.index)&mask)<=zero_distance:
+                continue
+            home_target=hashptr(target)&mask
+            roster=[(home_target+d)&mask for d in range(self.cap)]
+            assert managed_probe(roster,lambda i:model.logical_word(physical.__getitem__,hole,i),target)==Hit(j)
         for distance in range(1,self.cap):
             q=(hit.index+distance)&(self.cap-1)
             key=physical[q]
@@ -159,10 +166,12 @@ class RemoveTable(Table):
                     if not target or j==hole or target==key:
                         continue
                     home_target=hashptr(target)&(self.cap-1)
-                    if ((j-home_target)&(self.cap-1))>=((q-home_target)&(self.cap-1)):
-                        continue
                     target_roster=[(home_target+d)&(self.cap-1) for d in range(self.cap)]
                     assert managed_probe(target_roster,physical.__getitem__,target)==Hit(j)
+                    filled=lambda i:key if i==hole else physical[i]
+                    assert managed_probe(target_roster,filled,target)==Hit(j)
+                    if ((j-home_target)&(self.cap-1))>=((q-home_target)&(self.cap-1)):
+                        continue
                     post=lambda i:model.moved_word(physical.__getitem__,hole,q,i)
                     assert managed_probe(target_roster,post,target)==Hit(j)
                     self.other_hits+=1
@@ -336,3 +345,21 @@ def test_false_protected_move_destination_rejected():
         Session()._check_source("<false protected lookup>",
                                 "pcc.proof.managed_pointer_remove_path",
                                 head+"def protected_actual_move("+tail.replace(old,old.replace("Hit(index)","Hit(scan)")))
+
+
+@pytest.mark.parametrize("theorem,old,new", [
+    ("logical_hit_is_physical_hit", ")),read,read(index)),Hit(index)]:",
+     ")),read,read(index)),Hit(hole)]:"),
+    ("selected_move_keeps_both_hits", "lambda q:word(read,hole,read(probe),q),read(probe)),Hit(hole)]]:",
+     "lambda q:word(read,hole,read(probe),q),read(probe)),Hit(probe)]]:"),
+    ("protected_move_keeps_both_hits", "lambda q:word(read,hole,read(scan),q),read(index)),Hit(index)]]:",
+     "lambda q:word(read,hole,read(scan),q),read(index)),Hit(scan)]]:"),
+])
+def test_false_physical_hit_rejected(theorem,old,new):
+    source=(PROOF/"managed_pointer_remove_path.py").read_text()
+    head,tail=source.split("def "+theorem+"(",1)
+    assert old in tail
+    with pytest.raises(CheckError):
+        Session()._check_source("<false physical hit>",
+                                "pcc.proof.managed_pointer_remove_path",
+                                head+"def "+theorem+"("+tail.replace(old,new,1))

@@ -9,6 +9,12 @@ The first unchanged empty slot also proves that actual settled or
 far-side hits avoid a later pre-empty scan slot. Distinct actual hits
 justify distinct keys, so protected moves preserve those hits without
 assuming a separate key inequality or probe-distance premise.
+A logical hit also implies the same physical hit before its zero hole,
+and therefore selected and protected moves retain both kinds of hit even
+while the new hole still physically holds a duplicate. The same physical
+write preserves actual hits of future residents without asserting that
+their logical paths already avoid the hole. Initially the far-side
+residents survive clearing the origin, as derived from the empty anchor.
 The complete scan invariant and every resident's final chain still remain.
 """
 from __future__ import annotations
@@ -535,3 +541,169 @@ def protected_actual_move(bits: Nat,origin: Nat,hole: Nat,scan: Nat,zero: Nat,in
                 scan_before_zero,beyond,live,empty,resident)
             return actual_other_move_from_order(bits,hole,scan,index,read,home,h,i,s,live,moved_live,apart_hole,
                 before,resident,selected)
+
+
+def logical_to_physical_prefix(bits: Nat,home: Nat,hole: Nat,index: Nat,i: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],idx_bound: Eq[distance(power_two(bits),home,index)<power_two(bits),True],
+        hole_bound: Eq[distance(power_two(bits),home,hole)<power_two(bits),True],
+        hole_at: Eq[physical_index(bits,home,distance(power_two(bits),home,hole)),hole],
+        before: Eq[distance(power_two(bits),home,index)<distance(power_two(bits),home,hole),True],
+        earlier: Eq[i<distance(power_two(bits),home,index),True],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:logical_word(read,hole,q),read(index)),
+            Hit(physical_index(bits,home,distance(power_two(bits),home,index)))]) -> And[
+        Eq[read(physical_index(bits,home,i))==0,False],
+        Eq[read(physical_index(bits,home,i))==read(index),False]]:
+    q=physical_index(bits,home,i)
+    dh=distance(power_two(bits),home,hole)
+    away=trans(sym(cong(lambda slot:q==slot,hole_at)),
+        physical_distinct(bits,home,i,dh,h,linear(earlier,before),hole_bound))
+    same=word_other(read,hole,0,q,away)
+    match prefix_from_actual_hit(bits,home,0,power_two(bits),distance(power_two(bits),home,index),
+        i,lambda q:logical_word(read,hole,q),read(index),h,linear(),earlier,
+        linear(idx_bound),idx_bound,hit):
+        case Both(nonempty,miss):
+            return Both(rewrite(sym(same),nonempty),rewrite(sym(same),miss))
+
+
+def logical_hit_is_physical_hit(bits: Nat,home: Nat,hole: Nat,index: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],b: Eq[hole<power_two(bits),True],
+        idx: Eq[index<power_two(bits),True],apart: Eq[index==hole,False],
+        live: Eq[read(index)==0,False],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:logical_word(read,hole,q),read(index)),Hit(index)]) -> Eq[
+        managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(index)),Hit(index)]:
+    # The logical zero is after the actual hit, not merely distinct from
+    # it. Every cell in its successful prefix therefore agrees with the
+    # physical table irrespective of which duplicate is still at the hole.
+    cap=power_two(bits)
+    di=distance(cap,home,index)
+    dh=distance(cap,home,hole)
+    logical: Fn[Nat,Nat]=lambda q:logical_word(read,hole,q)
+    roster=roster_from(bits,home,0,cap)
+    key=read(index)
+    same=word_other(read,hole,0,index,apart)
+    logical_live: Eq[logical(index)==0,False]=rewrite(same,live)
+    logical_hit: Eq[managed_probe(roster,logical,logical(index)),Hit(index)]=trans(
+        cong(lambda k:managed_probe(roster,logical,k),same),hit)
+    before=actual_hit_before_empty(bits,home,index,hole,logical,h,idx,b,logical_live,
+        word_here(read,hole,0),logical_hit)
+    match physical_exhaustive(bits,home,index,h,idx):
+        case Both(index_bound,index_at):
+            match physical_exhaustive(bits,home,hole,h,b):
+                case Both(hole_bound,hole_at):
+                    exact=trans(hit,sym(cong(Hit,index_at)))
+                    reaches=hit_at_offset(bits,home,0,cap,di,read,key,linear(),linear(index_bound),
+                        live,cong(read,index_at),
+                        lambda i:lambda prior:logical_to_physical_prefix(bits,home,hole,index,i,read,
+                            h,index_bound,hole_bound,hole_at,before,prior,exact))
+                    return trans(reaches,cong(Hit,index_at))
+
+
+def selected_move_keeps_both_hits(bits: Nat,home: Nat,hole: Nat,probe: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],b: Eq[hole<power_two(bits),True],
+        c: Eq[probe<power_two(bits),True],apart: Eq[hole==probe,False],
+        live: Eq[read(probe)==0,False],
+        move: Eq[move_selected(power_two(bits),home,hole,probe,read(probe)),True],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(probe)),Hit(probe)]) -> And[
+        Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:moved_word(read,hole,probe,q),read(probe)),Hit(hole)],
+        Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:word(read,hole,read(probe),q),read(probe)),Hit(hole)]]:
+    # The real store leaves the moved key at both physical addresses until
+    # the next move or final clear. Its first actual hit must nevertheless
+    # be the new resident position, not the duplicate in the new hole.
+    roster=roster_from(bits,home,0,power_two(bits))
+    filled: Fn[Nat,Nat]=lambda q:word(read,hole,read(probe),q)
+    logical=actual_move_keeps_key_reachable(bits,home,hole,probe,read,h,b,c,apart,live,move,hit)
+    same=word_here(read,hole,read(probe))
+    filled_live: Eq[filled(hole)==0,False]=rewrite(same,live)
+    exact: Eq[managed_probe(roster,lambda q:logical_word(filled,probe,q),filled(hole)),Hit(hole)]=trans(
+        cong(lambda key:managed_probe(roster,lambda q:logical_word(filled,probe,q),key),same),logical)
+    physical=logical_hit_is_physical_hit(bits,home,probe,hole,filled,h,c,b,apart,filled_live,exact)
+    return Both(logical,trans(sym(cong(lambda key:managed_probe(roster,filled,key),same)),physical))
+
+
+def protected_slot_differs_from_scan(cap: Nat,origin: Nat,index: Nat,scan: Nat,zero: Nat,
+        scan_before_zero: Eq[distance(cap,origin,scan)<distance(cap,origin,zero),True],
+        protected: Or[Eq[distance(cap,origin,index)<distance(cap,origin,scan),True],
+            Eq[distance(cap,origin,zero)<distance(cap,origin,index),True]]) -> Eq[index==scan,False]:
+    match known(index==scan):
+        case Inr(apart):
+            return apart
+        case Inl(same):
+            distance_equal=cong(lambda q:distance(cap,origin,q),nat_eq_true(index,scan,same))
+            match protected:
+                case Inl(settled):
+                    bad: Empty=linear(distance_equal,settled)
+                    return absurd(bad)
+                case Inr(beyond):
+                    bad: Empty=linear(distance_equal,beyond,scan_before_zero)
+                    return absurd(bad)
+
+
+def protected_move_keeps_both_hits(bits: Nat,origin: Nat,hole: Nat,scan: Nat,zero: Nat,index: Nat,
+        read: Fn[Nat,Nat],home: Fn[Nat,Nat],
+        h: Eq[home(read(index))<power_two(bits),True],o: Eq[origin<power_two(bits),True],
+        i: Eq[index<power_two(bits),True],s: Eq[scan<power_two(bits),True],z: Eq[zero<power_two(bits),True],
+        scan_before_zero: Eq[distance(power_two(bits),origin,scan)<distance(power_two(bits),origin,zero),True],
+        protected: Or[Eq[distance(power_two(bits),origin,index)<distance(power_two(bits),origin,scan),True],
+            Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True]],
+        live: Eq[read(index)==0,False],moved_live: Eq[read(scan)==0,False],
+        empty: Eq[read(zero),0],apart_hole: Eq[index==hole,False],
+        resident: Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),read,read(index)),Hit(index)],
+        selected: Eq[managed_probe(roster_from(bits,home(read(scan)),0,power_two(bits)),read,read(scan)),Hit(scan)]) -> And[
+        Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:moved_word(read,hole,scan,q),read(index)),Hit(index)],
+        Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:word(read,hole,read(scan),q),read(index)),Hit(index)]]:
+    cap=power_two(bits)
+    roster=roster_from(bits,home(read(index)),0,cap)
+    filled: Fn[Nat,Nat]=lambda q:word(read,hole,read(scan),q)
+    logical=protected_actual_move(bits,origin,hole,scan,zero,index,read,home,h,o,i,s,z,
+        scan_before_zero,protected,live,moved_live,empty,apart_hole,resident,selected)
+    apart_scan=protected_slot_differs_from_scan(cap,origin,index,scan,zero,scan_before_zero,protected)
+    same=word_other(read,hole,read(scan),index,apart_hole)
+    filled_live: Eq[filled(index)==0,False]=rewrite(same,live)
+    exact: Eq[managed_probe(roster,lambda q:logical_word(filled,scan,q),filled(index)),Hit(index)]=trans(
+        cong(lambda key:managed_probe(roster,lambda q:logical_word(filled,scan,q),key),same),logical)
+    physical=logical_hit_is_physical_hit(bits,home(read(index)),scan,index,filled,h,s,i,apart_scan,filled_live,exact)
+    return Both(logical,trans(sym(cong(lambda key:managed_probe(roster,filled,key),same)),physical))
+
+
+def future_actual_hit_after_move(bits: Nat,hole: Nat,scan: Nat,index: Nat,read: Fn[Nat,Nat],
+        home: Fn[Nat,Nat],h: Eq[home(read(index))<power_two(bits),True],
+        idx: Eq[index<power_two(bits),True],live: Eq[read(index)==0,False],
+        moved_live: Eq[read(scan)==0,False],apart_hole: Eq[index==hole,False],
+        apart_scan: Eq[scan==index,False],
+        resident: Eq[managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),read,read(index)),Hit(index)],
+        selected: Eq[managed_probe(roster_from(bits,home(read(scan)),0,power_two(bits)),read,read(scan)),Hit(scan)]) -> Eq[
+        managed_probe(roster_from(bits,home(read(index)),0,power_two(bits)),
+            lambda q:word(read,hole,read(scan),q),read(index)),Hit(index)]:
+    # An unprocessed resident does not yet need a logical hit. Its physical
+    # hit survives overwriting any earlier hole with a distinct live key;
+    # the distinctness follows from the two actual successful searches.
+    return overwrite_keeps_other_hit(bits,home(read(index)),hole,index,read,read(scan),h,idx,live,
+        moved_live,actual_distinct_hits_different(bits,index,scan,read,home,apart_scan,resident,selected),
+        apart_hole,resident)
+
+
+def distance_to_self(cap: Nat,origin: Nat) -> Eq[distance(cap,origin,origin),0]:
+    not_less: Eq[origin<origin,False]=linear()
+    return rewrite(not_less,linear(monus_back(origin,origin,linear())))
+
+
+def initial_far_side_logical_hit(bits: Nat,home: Nat,origin: Nat,zero: Nat,index: Nat,read: Fn[Nat,Nat],
+        h: Eq[home<power_two(bits),True],o: Eq[origin<power_two(bits),True],
+        z: Eq[zero<power_two(bits),True],i: Eq[index<power_two(bits),True],
+        future_empty: Eq[0<distance(power_two(bits),origin,zero),True],
+        beyond: Eq[distance(power_two(bits),origin,zero)<distance(power_two(bits),origin,index),True],
+        live: Eq[read(index)==0,False],empty: Eq[read(zero),0],
+        hit: Eq[managed_probe(roster_from(bits,home,0,power_two(bits)),read,read(index)),Hit(index)]) -> Eq[
+        managed_probe(roster_from(bits,home,0,power_two(bits)),
+            lambda q:logical_word(read,origin,q),read(index)),Hit(index)]:
+    cap=power_two(bits)
+    origin_before_zero=trans(cong(lambda d:d<distance(cap,origin,zero),distance_to_self(cap,origin)),future_empty)
+    before=beyond_empty_actual_hit_before_scan(bits,home,origin,index,origin,zero,read,h,o,i,o,z,
+        origin_before_zero,beyond,live,empty,hit)
+    return clear_after_hit(bits,home,origin,index,read,h,o,i,live,before,hit)
