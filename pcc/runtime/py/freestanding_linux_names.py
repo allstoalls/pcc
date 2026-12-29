@@ -1,9 +1,7 @@
-"""C calls about names on static Linux programs: the user
-database and the characters of the C locale.
+"""The user database on static Linux programs.
 
-They are apart from the other C modules so that a C program with a function
-of one of these names, such as its own getpwuid, links those without a
-duplicate.
+Keep these entries separate so a program defining its own getpwuid can
+still link the character conversion functions without a duplicate symbol.
 """
 
 from pcc import i64
@@ -118,21 +116,3 @@ def getpwuid_c(user: i64) -> c_ptr:
 def endpwent_c() -> None:
     # getpwuid leaves no file open.
     return
-
-
-@c_abi_typed_export("mbrtowc", "i64", ("ptr", "ptr", "u64", "ptr"))
-def mbrtowc_c(output: c_ptr, text: c_ptr, size: i64, state: c_ptr) -> i64:
-    # setlocale offers the C locale alone, where every byte is a character.
-    if ptr_is_null(text):
-        return 0
-    if size == 0:
-        return -2
-    value: i64 = _byte(text, 0)
-    if not ptr_is_null(output):
-        store_i32(output, 0, value)
-    return 1 if value != 0 else 0
-
-
-@c_abi_typed_export("mbrlen", "i64", ("ptr", "u64", "ptr"))
-def mbrlen_c(text: c_ptr, size: i64, state: c_ptr) -> i64:
-    return mbrtowc_c(null(), text, size, state)

@@ -9,6 +9,8 @@ that names one of these functions and does not define it.
 
 from __future__ import annotations
 
+from .arm64_jump_intrinsics import RESTORE, SAVE
+
 JUMP_FUNCTIONS = (
     "setjmp", "_setjmp", "sigsetjmp", "__sigsetjmp", "longjmp", "_longjmp", "siglongjmp",
 )
@@ -23,23 +25,7 @@ _setjmp:
 sigsetjmp:
 .globl __sigsetjmp
 __sigsetjmp:
-  stp x19, x20, [x0]
-  stp x21, x22, [x0, #16]
-  stp x23, x24, [x0, #32]
-  stp x25, x26, [x0, #48]
-  stp x27, x28, [x0, #64]
-  stp x29, x30, [x0, #80]
-  mov x2, sp
-  str x2, [x0, #104]
-  str d8, [x0, #112]
-  str d9, [x0, #120]
-  str d10, [x0, #128]
-  str d11, [x0, #136]
-  str d12, [x0, #144]
-  str d13, [x0, #152]
-  str d14, [x0, #160]
-  str d15, [x0, #168]
-  str w1, [x0, #176]
+""" + SAVE + """  str w1, [x0, #176]
   cbz w1, L_pcc_setjmp_done
   add x2, x0, #184
   mov x0, #0
@@ -70,25 +56,7 @@ L_pcc_longjmp_mask:
   mov x8, #135
   svc #0
 L_pcc_longjmp_registers:
-  ldp x19, x20, [x9]
-  ldp x21, x22, [x9, #16]
-  ldp x23, x24, [x9, #32]
-  ldp x25, x26, [x9, #48]
-  ldp x27, x28, [x9, #64]
-  ldp x29, x30, [x9, #80]
-  ldr d8, [x9, #112]
-  ldr d9, [x9, #120]
-  ldr d10, [x9, #128]
-  ldr d11, [x9, #136]
-  ldr d12, [x9, #144]
-  ldr d13, [x9, #152]
-  ldr d14, [x9, #160]
-  ldr d15, [x9, #168]
-  ldr x2, [x9, #104]
-  mov sp, x2
-  mov w0, w10
-  ret
-"""
+""" + RESTORE
 
 _X86_64 = """.intel_syntax noprefix
 .text

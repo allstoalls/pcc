@@ -429,7 +429,7 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
     linked = prepare_executable_object(inputs, archives=[runtime])
     archive_imports = required(linked)
     del linked
-    extension = prepare_executable_object(inputs, _relinked=True)
+    extension = prepare_executable_object(inputs, _relinked=True, _python_extension=True)
     from pcc.backend.darwin_c_library import extension_imports
     host = set(extension_imports(extension.symbols, capi))
     imports = required(extension)
