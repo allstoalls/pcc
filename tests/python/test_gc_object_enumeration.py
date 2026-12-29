@@ -542,8 +542,11 @@ int main(void) {
        pcc_gc_managed_pointer_index_remove((void *)(uintptr_t)3)!=0 ||
        pcc_py_gc_managed_pointer_count!=count-1) return 18;
     live=0;
+    int64_t last_moved=-1;
+    int64_t moved_count=0;
     for(int64_t j=0;j<cap;j++) {
         if(table[j]!=expected[j]) return 30;
+        if(table[j]==moved) { last_moved=j; moved_count++; }
         if(table[j]){
             if(table[j]==removed || pcc_gc_managed_pointer_find_slot(table,cap,table[j])!=j) return 19;
             if(!path_reaches(table,cap,j,-1)) return 26;
@@ -555,6 +558,8 @@ int main(void) {
         }
     }
     if(live!=count-1) return 21;
+    if(moved_count!=1 || last_moved!=hole ||
+       pcc_gc_managed_pointer_find_slot(table,cap,moved)!=last_moved) return 41;
     /* Restore the registration before releasing the owning lock/epoch. */
     if(pcc_gc_managed_pointer_index_insert(removed)!=1 || pcc_py_gc_managed_pointer_count!=count ||
        pcc_gc_managed_pointer_find_slot(table,cap,removed)<0) return 22;

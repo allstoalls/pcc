@@ -10,6 +10,7 @@ import pytest
 from pcc.proof import extract_managed_pointer_remove as extract
 from pcc.proof import managed_pointer_remove_source as model
 from pcc.proof.managed_pointer_remove_reachability import first_zero_offset
+from pcc.proof.managed_pointer_remove_registry import last_matching_slot, removed_words
 from pcc.proof.session import CheckError, Session
 from tests.proof.test_managed_pointer_insert import Table
 from tests.python.runtime_body_model import load_functions
@@ -100,6 +101,7 @@ class RemoveTable(Table):
             assert self.events==[]
             return 0
         before=self.tables[self.slots][:]
+        removed=key
         old=Counter(x for x in before if x)
         self.residents=old-Counter([key])
         self.hole=hit.index
@@ -190,6 +192,20 @@ class RemoveTable(Table):
             if target:
                 home_target=hashptr(target)&mask
                 assert managed_probe([(home_target+d)&mask for d in range(self.cap)],physical.__getitem__,target)==Hit(j)
+        # Compose resident identity with actual initial and final lookup:
+        # every old survivor is found at the deterministic physical witness,
+        # every new resident came from an old slot, and the selected key is gone.
+        assert removed not in physical
+        for target in self.residents:
+            final_slot=last_matching_slot(self.cap,physical.__getitem__,target)
+            old_slot=last_matching_slot(self.cap,before.__getitem__,target)
+            assert physical.count(target)==before.count(target)==1
+            assert physical[final_slot]==before[old_slot]==target
+            roster=[((hashptr(target)&mask)+d)&mask for d in range(self.cap)]
+            assert managed_probe(roster,physical.__getitem__,target)==Hit(final_slot)
+            assert managed_probe(roster,before.__getitem__,target)==Hit(old_slot)
+        assert [removed_words(bits,hit.index,before.__getitem__,lambda key:hashptr(key)&mask,j)
+                for j in range(self.cap)]==physical
         assert trace==self.trace
         assert physical==self.tables[self.slots]
         assert model.valid_moves(hit.index,self.trace,self.cap)
@@ -390,3 +406,30 @@ def test_false_final_lookup_rejected():
         Session()._check_source("<false final backshift lookup>",
             "pcc.proof.managed_pointer_remove_reachability",
             head+"def complete_scan_all_hits("+tail.replace(old,old.replace("Hit(index)","Hit(hole_at)")))
+
+
+
+def test_registry_kernel_and_independent_certificate(tmp_path):
+    cert=tmp_path/"registry.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_remove_registry.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+@pytest.mark.parametrize("theorem,old,new", [
+    ("selected_identity_absent", "removed_words(bits,origin,read,home,index)==read(origin),False]:",
+     "removed_words(bits,origin,read,home,index)==read(origin),True]:"),
+    ("survivor_lookup", "Hit(last_matching_slot(power_two(bits),lambda q:removed_words(bits,origin,read,home,q),read(index)))]]:",
+     "Hit(origin)]]:"),
+    ("no_new_identity", "removed_words(bits,origin,read,home,index)))]]:",
+     "read(origin)))]]:"),
+])
+def test_false_registry_claim_rejected(theorem,old,new):
+    source=(PROOF/"managed_pointer_remove_registry.py").read_text()
+    head,tail=source.split("def "+theorem+"(",1)
+    assert old in tail and old!=new
+    with pytest.raises(CheckError):
+        Session()._check_source("<false registry lookup>",
+            "pcc.proof.managed_pointer_remove_registry",
+            head+"def "+theorem+"("+tail.replace(old,new,1))
