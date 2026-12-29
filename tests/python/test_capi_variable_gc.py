@@ -4,6 +4,8 @@ https://docs.python.org/3/c-api/gcsupport.html#c.PyObject_GC_NewVar
 https://docs.python.org/3/c-api/typeobj.html#c.PyTypeObject.tp_dealloc
 """
 
+import os
+
 import pytest
 
 from tests.python.capi_extension_probe import NO_SHARED_LINKER, run_native, run_reference
@@ -88,6 +90,7 @@ PROGRAM = "import variable\nprint(variable.exercise(), variable.exercise())\n"
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if os.name == "posix" else "requires a POSIX reference compiler")
 def test_cpython_reference(tmp_path):
     run_reference(tmp_path, "variable", EXTENSION, PROGRAM, "1 1\n")
 

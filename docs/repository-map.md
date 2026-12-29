@@ -212,3 +212,19 @@ On macOS arm64, `test_protobuf_upb_link_and_import` in
 `tests/test_pcc_extension_link.py` runs each compiler through the public
 object and shared library commands. It checks the loaded image path, absence
 of libpython and descriptor identity after lookup by filename.
+
+In the same file, `test_asyncpg_record_link_and_import` builds the upstream
+`recordobj.c` with pcc0 and imports `asyncpg.protocol.record` from an isolated
+site. It creates and drops 40 one-slot records through `RecordDescriptor`.
+The test checks the type and length before any protocol decoder fills the
+slots. It does not run the package initializer or connect to PostgreSQL.
+
+For [the two asyncpg protocol modules](https://github.com/allstoalls/pcc/issues/393),
+the source distribution supplies Cython 3.3.0 output. Both files request
+`internal/pycore_frame.h` for traceback handling. With the
+[NumPy limited API setting](developer-reference.md#source-compilation-and-linking),
+both instead reach the invalid portable `apg_bswap16` definition in
+`projects/asyncpg-0.32.0/asyncpg/pgproto/hton.h`. The parameter has no name,
+the body uses `x` and the return expression has two extra closing parentheses.
+The pgproto source also warns about CPython datetime internals.
+Keep the shipped C checks separate from regenerating C from the two pyx files.

@@ -118,9 +118,11 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    With stand-ins for these, all 56 of [c10's test programs](reports/pytorch-claim-policy.md#c10s-own-tests) pass.
    Next are pcc1 and Linux on the same sources, the submodules themselves, and then ATen.
    For [Python extension projects](repository-map.md#python-extension-project-priorities),
-   start with [protobuf's upb link and import](https://github.com/allstoalls/pcc/issues/391),
-   then asyncpg, the Rust extensions through pydantic-core, and grpcio.
-   Keep source, link and native execution results separate.
+   pcc0 and Stage1 pcc1 each built all 73 C units and imported
+   [protobuf's upb extension](https://github.com/allstoalls/pcc/issues/391) on macOS arm64.
+   Host pcc0 also built and ran [asyncpg's Record](https://github.com/allstoalls/pcc/issues/393)
+   in isolation. Its two Cython protocol modules still block the full package.
+   The Rust extensions through pydantic-core and then grpcio follow asyncpg.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,
    stories15M tokens and logits on Metal matched the CPU oracle bit for bit
