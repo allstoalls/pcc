@@ -76,15 +76,18 @@ def rank(first, second, count, size=16):
         h, n = left[name], right[name]
         require(all(h[k] == n[k] for k in ("instructions", "blocks", "fallback_records"))
                 and n["fallback_records"] == 0, "IR counters or fallback differ")
-        require(n["route"] == "indexed-sidecar" and n.get("backend_route") == "indexed-deferred-sidecar"
-                and not h.get("backend_route"), "expected direct host and deferred native workers")
+        split = n["route"] == "indexed-sidecar" and n.get("backend_route") == "indexed-deferred-sidecar"
+        direct = n["route"] == "indexed-native-sections" and "backend_route" not in n
+        require(h["route"] == "indexed-native-sections" and "backend_route" not in h
+                and (split or direct), "expected direct host and complete indexed native workers")
         row = dict(module=name, index=n["index"], stage1_ms=h["frontend_generate_ms"],
                    stage2_ms=n["frontend_generate_ms"],
                    delta_ms=round(n["frontend_generate_ms"] - h["frontend_generate_ms"], 6))
-        # The sidecar worker ends before decoding or backend emission. Its
-        # codegen_ms already includes generation and capture.
-        fields = ("manifest_read_ms", "export_view_ms", "parse_ms", "infer_ms",
-                  "codegen_ms", "decode_ms", "backend_inclusive_ms")
+        # Both clocks include generation and capture. A direct worker also
+        # stops its codegen clock after emission, even when retaining PIDX.
+        fields = ("manifest_read_ms", "export_view_ms", "parse_ms", "infer_ms", "codegen_ms")
+        if split:
+            fields += ("decode_ms", "backend_inclusive_ms")
         if all(n.get(k) is not None for k in fields):
             measured = sum(n[k] for k in fields)
             if measured >= 200:

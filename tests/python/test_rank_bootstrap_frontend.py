@@ -52,3 +52,27 @@ def test_module_choices_are_disjoint_and_use_the_correct_worker_clock(tmp_path, 
     right["mod0"]["blocks"] += 1
     with pytest.raises(ValueError, match="IR counters"):
         rank.rank(first, second, 100)
+
+
+def test_direct_native_worker_counts_backend_only_once(tmp_path, monkeypatch):
+    first, second = tmp_path / "host", tmp_path / "native"
+    first.touch()
+    second.touch()
+    host = dict(route="indexed-native-sections", instructions=10, blocks=4,
+                fallback_records=0, frontend_generate_ms=40, index=5)
+    native = dict(host, frontend_generate_ms=50, manifest_read_ms=3, parse_ms=5,
+                  infer_ms=2, export_view_ms=40, codegen_ms=150, backend_inclusive_ms=90)
+    monkeypatch.setattr(rank, "read_workers", lambda path, count: (
+        dict(target="darwin"), {"pkg": host if path == first else native}))
+    result = rank.rank(first, second, 1)
+    assert result["highest_export_share"][0]["export_share"] == 40 / 200
+    assert result["slowest_generation"][0]["delta_ms"] == 10
+    native["codegen_ms"] -= 1
+    assert rank.rank(first, second, 1)["highest_export_share"] == []
+    native["backend_route"] = "indexed-deferred-sidecar"
+    with pytest.raises(ValueError, match="complete indexed"):
+        rank.rank(first, second, 1)
+    native.pop("backend_route")
+    native["route"] = "indexed-sidecar"
+    with pytest.raises(ValueError, match="complete indexed"):
+        rank.rank(first, second, 1)

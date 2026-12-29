@@ -201,9 +201,10 @@ Pass `--replay "$OUT/choices.json"` with a new output to recompute the
 choices. Read `definitions.hottest` as the functions **being compiled**.
 Use the [worker sampling procedure](knowledge/profiling-hotspots.md) to
 identify the compiler functions doing that work. Class times include
-method times. For the export screen, the denominator is the sum of the
-reported input, inference, sidecar code generation, decode and backend
-times for that module. Omit incomplete records and totals under 200 ms
+method times. For the export screen, add the reported input, inference
+and code generation times for that module. Add decode and backend times
+only for a separate emitter. A direct worker includes emission in its
+code generation clock. Omit incomplete records and totals under 200 ms
 from that screen. Do not sum those times to estimate elapsed stage time.
 
 ### Reproduce the export input screen
