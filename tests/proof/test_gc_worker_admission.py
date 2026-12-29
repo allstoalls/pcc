@@ -23,6 +23,15 @@ def test_source_current():
     ("py_counted_objects.py",
      'if atomic_load_i32(global_addr("pcc_counted_objects_ready"), 0, "acquire") == 0:',
      'if load_i32(global_addr("pcc_counted_objects_ready"), 0) == 0:'),
+    ("freestanding_thread_kernel_pthread.py",
+     'if pcc_thread_vanished(handle) != 0:\n        # It ended with the process',
+     'if 0 != 0:\n        # It ended with the process'),
+    ("freestanding_thread_kernel_pthread.py",
+     'generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire") + 1',
+     'generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire")'),
+    ("freestanding_gc_backend0_incremental.py",
+     'atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 0, "release")',
+     'atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 1, "release")'),
 ])
 def test_mutated_runtime_rejected(tmp_path, file, before, after):
     for path in source.ROOT.glob("*.py"):

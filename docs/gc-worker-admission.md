@@ -86,3 +86,47 @@ guards now exist). Nine native regression cases passed, including both
 new counted-preparation modes, normal/explicit worker exit, concurrent
 mutator activity, and the direct-value extension automatic-cycling control.
 No CI run was used as evidence.
+
+### Inherited worker handle across a POSIX fork
+
+The actual fork preparation stops the world and acquires the world and
+allocator mutexes. The child publishes a different fork generation and
+survivor identity, renews its runtime synchronization primitives, leaves
+only the caller in the live-thread records, and resets the GC worker and
+lifecycle words. It does not clear the inherited worker handle. For a
+handle created in the parent's current generation and belonging to a
+non-surviving worker, the parent's successful join uses the platform
+join path; the child's successful join takes the vanished-thread path
+and disposes its process-local wrapper without waiting for the parent
+thread. Both null their own handle. The parent and child address spaces
+are distinct, not two logical owners of a single writable wrapper.
+Mutations that omit the fork generation advance, bypass the vanished
+branch or keep the old GC lifecycle lease in the child are rejected.
+
+The extended certificate checks this completed fork/reset and join-route
+composition (152 kernel, 154 independently rechecked declarations).
+This is conditional on the actual OS copy/survivor contract, nonwrapping
+generation increment, and a valid registered mutator calling fork
+rather than the collector itself. It does **not** prove disposition of
+all copied raw worker stacks, uncommitted starts, or the inherited heap
+and roots; those are not counted as freed by wrapper disposal.
+
+The [native fork witness](../tests/python/fixtures/gc_counted_worker_fork.c)
+starts the real concurrent collector and observes worker activity.
+In three repetitions on Linux x86-64, the actual `pcc_posix_fork` child
+observed the inherited handle with the worker flag cleared, completed
+counted preparation via its own vanished-handle join, and preserved
+32,000 rooted children across exact collection. The parent independently
+joined its original worker and preserved the same rooted graph. All
+three parent/child executions returned 0.
+
+Source SHA-256
+`c55d7ee5ba2ca22e6303eb86edb9a904e44812321581f5008e8cf45dd44c254a`;
+binary SHA-256
+`06a98f438dfcd9a17288ffb60890e394fa74af9194124faa540f60f3bc3f623f`;
+exact source-current runtime archive
+`d7ec3c78b3735917c8009061edc7c195c9d208c67e17a0cb7ff8551c047d7a53`
+from parent `c9e796805ed6cd396f4ed5fec391c33cf71e5f76`.
+
+All nine source/mutation/certificate tests and the three selected native
+regression cases passed after this proof-only extension.

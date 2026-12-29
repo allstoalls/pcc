@@ -31,6 +31,16 @@ PINS = {
         "pcc_thread_vanished": "d214ba0b8921b5b366f3918a9df9f3ae1abff48fcd512677b7d04b1233ee2124",
         "_handle_dispose": "3457fe2203326c96698644d5df46f28b8da3b39a2afb87f496f625fe611c157d",
         "pcc_thread_fork_finish": "9247caccfe3f4a8ab808f711b9509a6f1187966c68336efa432f48df27ca7566",
+        "pcc_thread_fork_prepare": "445477fce7cc23b55810433e2edc37f418b37da0628a60b3322ff5af5d7de192",
+        "_thread_records_keep_own": "ee5019fae5d351b79bc5553f0ccb6805f6cfb417e963480e6716e0b8562ef4b5",
+        "_world_become_sole": "91c6c33d5c42f9e866c83c97bb62527ef29376ea6326a6ebc4062a3f268570a0",
+        "_primitive_renew": "844a4b6a83bc753bf054d01028b824c706f02c40e9da3ed2a1f220bef93f2a90",
+        "_primitive_current": "6e9154c815709323227e8263016bbff20da3350bb91e97572228e8311655c191",
+        "pcc_mutex_free": "f0de27bea2f87ea988b3c3a8aee0c22b9dff3da42aac914f1b067921092651bf",
+        "pcc_cond_free": "a41d5e856b7741f400c15b3edac0f5996b5a9835265d1375d1f8845a87ffd5ba",
+    },
+    "freestanding_posix_process.py": {
+        "pcc_posix_fork": "766b89444b671fbc31f87f60d675040cdc713d12f23d49e7296c060521678671",
     },
 }
 
@@ -95,8 +105,9 @@ A successful thread join, valid platform gate exclusion, and the
 single-survivor fork reset contract are premises of this projection.
 """
 from __future__ import annotations
-from pcc.proof.runtime import Bool, Nat
+from pcc.proof.runtime import Bool, Data, Nat
 from pcc.proof.prelude import Cons, List, Nil
+from dataclasses import dataclass
 
 def admitted(positive: Bool, shutdown: Bool, worker: Bool) -> Bool:
     return positive and not shutdown and not worker
@@ -122,6 +133,46 @@ def later_starts(handles: Nat, attempts: List[Bool]) -> Nat:
             return handles
         case Cons(success, rest):
             return later_starts(start_handles(handles, admitted(False, False, False), success), rest)
+
+
+# Only completed fork transitions: the parent and child memories are distinct.
+# The child retains the inherited handle until an actual join-owner disposes
+# it via the vanished-thread branch. This does not model reclaimed OS stack
+# memory, raw unfinished starts, or all inherited heap roots.
+class ForkState(Data):
+    pass
+
+@dataclass(frozen=True)
+class F(ForkState):
+    handle: Nat
+    worker: Bool
+    gate: Bool
+
+def fork_state(handle: Nat, worker: Bool, gate: Bool, child: Bool) -> ForkState:
+    return F(handle, False, False) if child else F(handle, worker, gate)
+
+def vanished(same_generation: Bool, same_survivor: Bool) -> Bool:
+    return not same_generation and not same_survivor
+
+class JoinRoute(Data):
+    pass
+
+@dataclass(frozen=True)
+class Empty(JoinRoute):
+    pass
+
+@dataclass(frozen=True)
+class PlatformJoin(JoinRoute):
+    pass
+
+@dataclass(frozen=True)
+class DisposeCopy(JoinRoute):
+    pass
+
+def join_route(handle: Nat, same_generation: Bool, same_survivor: Bool) -> JoinRoute:
+    if handle == 0:
+        return Empty()
+    return DisposeCopy() if vanished(same_generation, same_survivor) else PlatformJoin()
 '''
 
 if __name__ == "__main__":

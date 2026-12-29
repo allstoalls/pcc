@@ -9,8 +9,9 @@ A successful thread join, valid platform gate exclusion, and the
 single-survivor fork reset contract are premises of this projection.
 """
 from __future__ import annotations
-from pcc.proof.runtime import Bool, Nat
+from pcc.proof.runtime import Bool, Data, Nat
 from pcc.proof.prelude import Cons, List, Nil
+from dataclasses import dataclass
 
 def admitted(positive: Bool, shutdown: Bool, worker: Bool) -> Bool:
     return positive and not shutdown and not worker
@@ -36,3 +37,43 @@ def later_starts(handles: Nat, attempts: List[Bool]) -> Nat:
             return handles
         case Cons(success, rest):
             return later_starts(start_handles(handles, admitted(False, False, False), success), rest)
+
+
+# Only completed fork transitions: the parent and child memories are distinct.
+# The child retains the inherited handle until an actual join-owner disposes
+# it via the vanished-thread branch. This does not model reclaimed OS stack
+# memory, raw unfinished starts, or all inherited heap roots.
+class ForkState(Data):
+    pass
+
+@dataclass(frozen=True)
+class F(ForkState):
+    handle: Nat
+    worker: Bool
+    gate: Bool
+
+def fork_state(handle: Nat, worker: Bool, gate: Bool, child: Bool) -> ForkState:
+    return F(handle, False, False) if child else F(handle, worker, gate)
+
+def vanished(same_generation: Bool, same_survivor: Bool) -> Bool:
+    return not same_generation and not same_survivor
+
+class JoinRoute(Data):
+    pass
+
+@dataclass(frozen=True)
+class Empty(JoinRoute):
+    pass
+
+@dataclass(frozen=True)
+class PlatformJoin(JoinRoute):
+    pass
+
+@dataclass(frozen=True)
+class DisposeCopy(JoinRoute):
+    pass
+
+def join_route(handle: Nat, same_generation: Bool, same_survivor: Bool) -> JoinRoute:
+    if handle == 0:
+        return Empty()
+    return DisposeCopy() if vanished(same_generation, same_survivor) else PlatformJoin()

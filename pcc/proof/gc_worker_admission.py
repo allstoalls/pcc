@@ -38,3 +38,30 @@ def barred_after_inflight(old: Nat, pending: Bool, success: Bool, attempts: List
     later_starts(after_join(start_handles(old, pending, success)), attempts), 0
 ]:
     return no_reopen(0, attempts)
+
+
+# The inherited wrapper is a process-local copy. The mutator fork caller is
+# not the GC worker. Provided the new generation differs from the inherited
+# handle generation, the child does not wait for the vanished OS thread.
+from pcc.proof.gc_worker_admission_source import (
+    DisposeCopy, Empty, F, PlatformJoin, fork_state, join_route,
+)
+from pcc.proof.prelude import And, Both
+
+def fork_parent_child(handle: Nat, worker: Bool, gate: Bool) -> And[
+    Eq[fork_state(handle, worker, gate, False), F(handle, worker, gate)],
+    Eq[fork_state(handle, worker, gate, True), F(handle, False, False)],
+]:
+    return Both(Refl(), Refl())
+
+def fork_handle_routes() -> And[
+    Eq[join_route(1, True, False), PlatformJoin()],
+    And[Eq[join_route(1, False, False), DisposeCopy()],
+        Eq[join_route(0, False, False), Empty()]],
+]:
+    return Both(Refl(), Both(Refl(), Refl()))
+
+def fork_child_cannot_reopen_after_join(attempts: List[Bool]) -> Eq[
+    later_starts(after_join(1), attempts), 0
+]:
+    return no_reopen(0, attempts)
