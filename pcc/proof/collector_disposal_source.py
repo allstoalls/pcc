@@ -63,14 +63,17 @@ These functions are the loops of ``_collect``. This is the rest of it:
         store_ptr(pending_cell, 8, null())
         weak_callbacks: i64 = py_weakref_queue_gc0_batch(pending_cell, unreachable, count)
         finalized: i64 = 0
+        callback_holds = null()
         if weak_callbacks > 0 or user_code != 0:
+            callback_holds = _capture_callback_holds(unreachable, count)
             pcc_gc_default_table_unlock()
             depth: i64 = pcc_thread_world_release_held()
             if weak_callbacks > 0:
                 py_weakref_run_queued_callbacks(pending_cell, 1)
-            _maybe_finalize_unreachable(unreachable, count)
+            _maybe_finalize_unreachable(callback_holds, count)
             pcc_thread_world_reacquire_held(depth)
             pcc_gc_default_table_lock()
+            _revalidate_callback_holds(callback_holds, unreachable, count)
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:
             _recheck_batch(unreachable, count)
@@ -83,6 +86,7 @@ These functions are the loops of ``_collect``. This is the rest of it:
         if ptr_is_null(survivors) != 0:
             pcc_platform_abort()
         collected, survivor_count = collect_free(i, count, unreachable, collected, survivors)
+        survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)
         _finish_subset()
         store_i32(collecting_slot, 0, 0)
         pcc_gc_tracked_dematerialize(materialization_owned)

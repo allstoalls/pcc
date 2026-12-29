@@ -44,8 +44,8 @@ def changed(tmp_path, old, new):
     # checked source branch/safety theorem, not just an AST hash, fails.
     ("        pcc_gc_default_table_unlock()\n        depth: i64 = pcc_thread_world_release_held()",
      "        depth: i64 = pcc_thread_world_release_held()"),
-    ("        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)\n        _maybe_finalize_unreachable(unreachable, count)",
-     "        _maybe_finalize_unreachable(unreachable, count)\n        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)"),
+    ("        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)\n        _maybe_finalize_unreachable(callback_holds, count)",
+     "        _maybe_finalize_unreachable(callback_holds, count)\n        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)"),
     ("        pcc_thread_world_reacquire_held(depth)",
      "        pcc_thread_world_reacquire_held(0)"),
     ("        pcc_thread_world_reacquire_held(depth)\n        pcc_gc_default_table_lock()",
@@ -86,14 +86,16 @@ def test_late_clear_before_recheck_has_no_proof(tmp_path):
 
 
 @pytest.mark.parametrize("old,new,message", (
-    ("        _maybe_finalize_unreachable(unreachable, count)\n", "", "missing or repeated critical"),
+    ("        _maybe_finalize_unreachable(callback_holds, count)\n", "", "missing or repeated critical"),
     ("        _recheck_batch(unreachable, count)\n", "", "missing or repeated critical"),
+    ("        callback_holds = _capture_callback_holds(unreachable, count)\n", "", "missing or repeated critical"),
+    ("        _revalidate_callback_holds(callback_holds, unreachable, count)\n", "", "missing or repeated critical"),
     ("    py_weakref_clear_gc0_candidates()\n", "", "missing or repeated critical"),
     ("    py_weakref_clear_gc0_candidates()\n", "    pcc_gc_note_object_freeing(obj)\n    py_weakref_clear_gc0_candidates()\n", "unsupported collector effect"),
     ('"pcc_thread_world_reacquire_held", (c_int64,), c_void', '"different_world_reacquire", (c_int64,), c_void', "ABI binding"),
     ("py_weakref_run_queued_callbacks(pending_cell, 1)", "py_weakref_run_queued_callbacks(pending_cell, 0)", "phase call arguments"),
-    ("        _maybe_finalize_unreachable(unreachable, count)\n",
-     "        _maybe_finalize_unreachable = py_user_del_dispatch\n        _maybe_finalize_unreachable(unreachable, count)\n", "shadowed phase operation"),
+    ("        _maybe_finalize_unreachable(callback_holds, count)\n",
+     "        _maybe_finalize_unreachable = py_user_del_dispatch\n        _maybe_finalize_unreachable(callback_holds, count)\n", "shadowed phase operation"),
 ))
 def test_unknown_or_missing_effect_is_not_interpreted(tmp_path, old, new, message):
     with pytest.raises(ValueError, match=message):
@@ -123,6 +125,7 @@ def run_actual_cut(weak, pending, depth):
     body, _ = projection.segment(projection.SOURCE)
     found = []
     batch = object()
+    records = object()
     queue = object()
     count = 3
 
@@ -147,6 +150,19 @@ def run_actual_cut(weak, pending, depth):
         put(events.QueueWeak(weak))
         return weak
 
+    def capture(ptr, n):
+        assert ptr is batch and n == count
+        put(events.CaptureHolds())
+        return records
+
+    def validate(ptr, selected, n):
+        assert ptr is records and selected is batch and n == count
+        put(events.ValidateHolds())
+
+    def finalize(ptr, n):
+        assert ptr is records and n == count
+        put(events.FinalizeBatch())
+
     def release():
         put(events.ReleaseWorld(depth))
         return depth
@@ -166,12 +182,14 @@ def run_actual_cut(weak, pending, depth):
         "unreachable": batch, "count": count, "i64": int,
         "collect_hold": hold, "stack_alloc": alloc, "store_ptr": store, "null": lambda: None,
         "py_weakref_queue_gc0_batch": enqueue,
+        "_capture_callback_holds": capture,
         "pcc_gc_default_table_unlock": lambda: put(events.UnlockTable()),
         "pcc_thread_world_release_held": release,
         "py_weakref_run_queued_callbacks": weak_callbacks,
-        "_maybe_finalize_unreachable": lambda ptr, n: phase(ptr, n, events.FinalizeBatch),
+        "_maybe_finalize_unreachable": finalize,
         "pcc_thread_world_reacquire_held": lambda token: put(events.ReacquireWorld(token)),
         "pcc_gc_default_table_lock": lambda: put(events.LockTable()),
+        "_revalidate_callback_holds": validate,
         "_recheck_batch": lambda ptr, n: phase(ptr, n, events.RecheckBatch),
         "collect_rearm": lambda n, ptr: loop(n, ptr, events.RearmBatch),
         "py_weakref_clear_gc0_candidates": lambda: put(events.ClearLateWeak()),

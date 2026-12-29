@@ -101,8 +101,8 @@ pcc_gc_pressure_collection_completed = extern("pcc_gc_pressure_collection_comple
         # world resumes; the collector now drains private metadata afterward.
         # Match the successful verdict tail, not any early cleanup branch.
         source = _function(source, "_collect",
-            "            survivor_count = survivor_count + 1\n        i = i + 1\n\n    _finish_subset()",
-            "            survivor_count = survivor_count + 1\n        i = i + 1\n\n    if ptr_is_null(pairs) != 0:\n        pcc_gc_pressure_collection_completed()\n    _finish_subset()")
+            "    survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)\n\n    _finish_subset()",
+            "    survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)\n\n    if ptr_is_null(pairs) != 0:\n        pcc_gc_pressure_collection_completed()\n    _finish_subset()")
     elif module == "freestanding_thread_kernel_pthread":
         source += '''
 

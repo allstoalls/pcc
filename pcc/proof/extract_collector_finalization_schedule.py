@@ -33,11 +33,15 @@ EXTERNAL = {
 HELPERS = {
     "_collect": "pcc_gc_backend0_collect_impl",
     "_maybe_finalize_unreachable": "pcc_gc_backend0_maybe_finalize_unreachable",
+    "_capture_callback_holds": "pcc_gc_backend0_capture_callback_holds",
+    "_revalidate_callback_holds": "pcc_gc_backend0_revalidate_callback_holds",
+    "_append_dropped_holds": "pcc_gc_backend0_append_dropped_holds",
     "_recheck_batch": "pcc_gc_backend0_recheck_batch",
 }
 MACROS = {"collect_hold", "collect_rearm", "collect_clear"}
 UNIQUE = (set(EXTERNAL) - {"pcc_gc_default_table_lock", "pcc_gc_default_table_unlock"}) | {
-    "_maybe_finalize_unreachable", "_recheck_batch", *MACROS,
+    "_maybe_finalize_unreachable", "_recheck_batch", "_capture_callback_holds",
+    "_revalidate_callback_holds", *MACROS,
 }
 
 
@@ -192,6 +196,10 @@ def walk(stmts, env):
         elif name == "weak_callbacks" and call(value, "py_weakref_queue_gc0_batch(pending_cell, unreachable, count)"):
             local[name] = "nonneg(weak)"
             event = "QueueWeak(nonneg(weak))"
+        elif name == "callback_holds" and call(value, "null()"):
+            pass
+        elif name == "callback_holds" and call(value, "_capture_callback_holds(unreachable, count)"):
+            event = "CaptureHolds()"
         elif name == "depth" and call(value, "pcc_thread_world_release_held()"):
             local[name] = "depth"
             event = "ReleaseWorld(depth)"
@@ -205,7 +213,8 @@ def walk(stmts, env):
         exact = {
             "pcc_gc_default_table_unlock": ("pcc_gc_default_table_unlock()", "UnlockTable()"),
             "py_weakref_run_queued_callbacks": ("py_weakref_run_queued_callbacks(pending_cell, 1)", "RunWeak()"),
-            "_maybe_finalize_unreachable": ("_maybe_finalize_unreachable(unreachable, count)", "FinalizeBatch()"),
+            "_maybe_finalize_unreachable": ("_maybe_finalize_unreachable(callback_holds, count)", "FinalizeBatch()"),
+            "_revalidate_callback_holds": ("_revalidate_callback_holds(callback_holds, unreachable, count)", "ValidateHolds()"),
             "pcc_gc_default_table_lock": ("pcc_gc_default_table_lock()", "LockTable()"),
             "_recheck_batch": ("_recheck_batch(unreachable, count)", "RecheckBatch()"),
             "collect_rearm": ("collect_rearm(count, unreachable)", "RearmBatch()"),
@@ -244,7 +253,7 @@ callees. Their observed AST fingerprints:
 """
 from __future__ import annotations
 from pcc.proof.collector_finalization_events import (
-    Schedule, End, Step, HoldBatch, PendingAllocate, PendingNull, QueueWeak, UnlockTable,
+    Schedule, End, Step, HoldBatch, PendingAllocate, PendingNull, QueueWeak, CaptureHolds, ValidateHolds, UnlockTable,
     ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable, RecheckBatch,
     RearmBatch, ClearLateWeak, ClearReferents,
 )

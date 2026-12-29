@@ -13,7 +13,10 @@ give/recover the mutator-exclusion view, with no competing collector using
 this batch. In particular, the batch's held object/node identities, readable
 node storage and exact counts/roots must remain valid through callbacks or
 be correctly revalidated. The object RC hold alone does not lease node
-storage against explicit C-extension untrack/retrack. An external recursive
+storage against explicit C-extension untrack/retrack. CaptureHolds records
+the acquired object identities before the unlock; ValidateHolds checks
+the current node/owner/hold after reacquisition, leaving dropped identities
+owned for release rather than following stale node storage. An external recursive
 table owner, an overlapping collector and an invalidated held-node lease are
 outside this model. The phase machine checks required ordering; it does
 not prove platform mutator exclusion, locking, callback roots or callee effects.
@@ -46,6 +49,16 @@ class PendingNull(Event):
 @dataclass(frozen=True)
 class QueueWeak(Event):
     callbacks: Int
+
+
+@dataclass(frozen=True)
+class CaptureHolds(Event):
+    pass
+
+
+@dataclass(frozen=True)
+class ValidateHolds(Event):
+    pass
 
 
 @dataclass(frozen=True)
@@ -152,6 +165,11 @@ class Queued(Gate):
 
 
 @dataclass(frozen=True)
+class Captured(Gate):
+    callbacks: Int
+
+
+@dataclass(frozen=True)
 class Unlocked(Gate):
     callbacks: Int
 
@@ -179,6 +197,11 @@ class Restopped(Gate):
 
 @dataclass(frozen=True)
 class Relocked(Gate):
+    pass
+
+
+@dataclass(frozen=True)
+class Validated(Gate):
     pass
 
 
@@ -219,8 +242,10 @@ def advance(gate: Gate, event: Event) -> Gate:
             return BothNull(pending)
         case (BothNull(pending), QueueWeak(callbacks)):
             return Queued(pending, callbacks)
-        case (Queued(pending, callbacks), UnlockTable()):
-            return Unlocked(callbacks) if nonneg(0) < callbacks or not (pending == nonneg(0)) else Bad()
+        case (Queued(pending, callbacks), CaptureHolds()):
+            return Captured(callbacks) if nonneg(0) < callbacks or not (pending == nonneg(0)) else Bad()
+        case (Captured(callbacks), UnlockTable()):
+            return Unlocked(callbacks)
         case (Queued(pending, callbacks), ClearLateWeak()):
             # With no user code, the initial stopped-world verdict is still
             # the view used by the clear loop, subject to its own premises.
@@ -237,7 +262,9 @@ def advance(gate: Gate, event: Event) -> Gate:
             return Restopped() if depth == token else Bad()
         case (Restopped(), LockTable()):
             return Relocked()
-        case (Relocked(), RecheckBatch()):
+        case (Relocked(), ValidateHolds()):
+            return Validated()
+        case (Validated(), RecheckBatch()):
             return Rechecked()
         case (Rechecked(), RearmBatch()):
             return Rearmed()

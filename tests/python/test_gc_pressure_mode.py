@@ -531,7 +531,7 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
     )
     text = transform.instrument_source((RUNTIME / 'freestanding_gc_backend0_collector.py').read_text(),
                                        'freestanding_gc_backend0_collector', 3)
-    bodies(text, {'_collect'}, ns)
+    bodies(text, {'_collect', '_append_dropped_holds'}, ns)
     pairs, candidate_count = (9000, 1) if subset else (0, 0)
     assert ns['_collect'](pairs, candidate_count) == 0
     assert p.counter(2) == expected
@@ -561,8 +561,8 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
 @pytest.mark.parametrize('copies', [0, 2])
 def test_gc0_pressure_transform_rejects_changed_or_duplicate_verdict_tail(copies):
     original = (RUNTIME / 'freestanding_gc_backend0_collector.py').read_text()
-    tail = ('            survivor_count = survivor_count + 1\n'
-            '        i = i + 1\n\n    _finish_subset()')
+    tail = ('    survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)\n'
+            '\n    _finish_subset()')
     assert original.count(tail) == 1
     changed = original.replace(tail, (tail + '\n') * copies)
     with pytest.raises(ValueError, match='GC pressure source shape changed: _collect'):

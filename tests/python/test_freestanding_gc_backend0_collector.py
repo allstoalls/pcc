@@ -29,6 +29,9 @@ OWNED_SYMBOLS = {
     "pcc_gc_backend0_mark_root_slots",
     "pcc_gc_backend0_mark_runtime_roots",
     "pcc_gc_backend0_maybe_finalize_unreachable",
+    "pcc_gc_backend0_capture_callback_holds",
+    "pcc_gc_backend0_revalidate_callback_holds",
+    "pcc_gc_backend0_append_dropped_holds",
     "pcc_gc_backend0_recheck_batch",
     "pcc_gc_backend0_recompute_reachability",
     "pcc_gc_backend0_visit_mapped_root_slots",
@@ -66,6 +69,8 @@ RAW_IMPORTS = {
     "pcc_gc_backend0_clear_referents",
     "pcc_gc_backend0_mark_reachable",
     "pcc_gc_backend0_visit_subtract",
+    # Mapped native roots use the runtime's atomic pointer load.
+    "pcc_gc_load_ptr",
     "pcc_gc_continuation_root_head",
     "pcc_gc_default_table_lock",
     "pcc_gc_default_table_unlock",

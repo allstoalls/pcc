@@ -25,7 +25,7 @@ from __future__ import annotations
 from pcc.proof.arithmetic import nat_eq_refl
 from pcc.proof.collector_finalization_events import (
     Schedule, Step, End, HoldBatch, PendingAllocate, PendingNull, QueueWeak,
-    UnlockTable, ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable,
+    CaptureHolds, ValidateHolds, UnlockTable, ReleaseWorld, RunWeak, FinalizeBatch, ReacquireWorld, LockTable,
     RecheckBatch, RearmBatch, ClearLateWeak, ClearReferents, Begin, Held, Queued,
     Unlocked, Running, Finalized, Restopped, Relocked, Rechecked, Rearmed, LateCleared,
     Bad, advance, accepted,
@@ -45,18 +45,18 @@ def clear_tail() -> Schedule:
 
 
 def after_finalization(depth: Int) -> Schedule:
-    return Step(ReacquireWorld(depth), Step(LockTable(), Step(RecheckBatch(),
-        Step(RearmBatch(), clear_tail()))))
+    return Step(ReacquireWorld(depth), Step(LockTable(), Step(ValidateHolds(), Step(RecheckBatch(),
+        Step(RearmBatch(), clear_tail())))))
 
 
 def resumed_user(depth: Int) -> Schedule:
-    return Step(UnlockTable(), Step(ReleaseWorld(depth),
-        Step(FinalizeBatch(), after_finalization(depth))))
+    return Step(CaptureHolds(), Step(UnlockTable(), Step(ReleaseWorld(depth),
+        Step(FinalizeBatch(), after_finalization(depth)))))
 
 
 def resumed_weak(depth: Int) -> Schedule:
-    return Step(UnlockTable(), Step(ReleaseWorld(depth),
-        Step(RunWeak(), Step(FinalizeBatch(), after_finalization(depth)))))
+    return Step(CaptureHolds(), Step(UnlockTable(), Step(ReleaseWorld(depth),
+        Step(RunWeak(), Step(FinalizeBatch(), after_finalization(depth))))))
 
 
 def source_quiet(depth: Int) -> Eq[
@@ -151,4 +151,13 @@ def no_referent_clear_before_late_weak_clear() -> Eq[advance(Rearmed(), ClearRef
 
 
 def quiet_world_must_not_skip_late_weak_clear() -> Eq[advance(Queued(nonneg(0), nonneg(0)), ClearReferents()), Bad()]:
+    return Refl()
+
+
+def no_release_without_capture(pending: Int, callbacks: Int) -> Eq[
+    advance(Queued(pending, callbacks), UnlockTable()), Bad()]:
+    return Refl()
+
+
+def no_recheck_without_identity_validation() -> Eq[advance(Relocked(), RecheckBatch()), Bad()]:
     return Refl()

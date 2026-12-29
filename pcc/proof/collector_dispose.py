@@ -1,4 +1,11 @@
-"""The disposal of a batch from end to end: ``_collect`` clears, frees, drains and releases as the model says."""
+"""The validated batch's clear, free, drain and release loops.
+
+Callback-time tracking changes can drop original held identities from the
+validated batch. The actual collector appends those holds to the release
+array separately; callback_hold_ownership and callback_hold_release prove
+that additional ownership and release cut. This theorem concerns the
+validated entries and never assumes a dropped hold disappeared.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass

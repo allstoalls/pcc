@@ -244,7 +244,11 @@ class LateWeakrefCollection(WeakBatch):
         self.unlink_node(node)
         self.store(node, 0, 0)
         self.empty_nodes.add(node)
-        self.refcounts[obj] = 0
+        # Untracking removes the node, not the actual collector hold.
+        # The original self-edge is removed here; its one reference ends
+        # while the collector still owns the separate acquired hold.
+        assert self.edges[obj] == [obj] and self.refcounts[obj] == 2
+        self.refcounts[obj] -= 1
         self.edges[obj] = []
 
     def clear_referents(self, obj):
@@ -371,6 +375,7 @@ def test_finalizer_invalidated_original_node_is_not_rearmed_or_dereferenced(scop
     assert model.silent_passes == [(2, {first}, 1)]
     assert model.cleared == model.disposed == [first]
     assert model.load(model.nodes[removed], 0) == 0
+    assert model.refcounts.get(removed, 0) == 0   # released the dropped hold
 
 
 @pytest.mark.parametrize("scope", ("full", "subset"))

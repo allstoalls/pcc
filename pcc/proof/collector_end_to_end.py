@@ -8,7 +8,9 @@ state transition and mark preservation; its directory and list effects
 are not proved here. A missing observed hold bit is conservative; the actual owned hold
 must still exist once per member, and
 the heap/layout, references/counts/roots and disposal plan must be
-witnessed in the same post-callback snapshot.
+witnessed in the same post-callback snapshot. The batch here is the
+revalidated node array. Original callback holds dropped from that view
+are retained and released by callback_hold_ownership/callback_hold_release.
 """
 from __future__ import annotations
 

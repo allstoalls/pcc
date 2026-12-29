@@ -448,21 +448,51 @@ def _recheck_batch(unreachable, count: i64) -> None:
     _mark_runtime_roots()
 
 
-@c_abi_export("pcc_gc_backend0_maybe_finalize_unreachable")
-def _maybe_finalize_unreachable(unreachable, count: i64) -> i64:
-    finalized: i64 = 0
+# Callback-time identities are owned objects, not borrowed tracked-node
+# pointers. An explicit untrack may recycle a node while the world is running.
+_CALLBACK_RECORD_BYTES = 16
+_CALLBACK_OBJECT = 0
+_CALLBACK_STATE = 8
+_CALLBACK_ZERO = 1
+_CALLBACK_DROPPED = 2
+
+
+@c_abi_export("pcc_gc_backend0_capture_callback_holds")
+def _capture_callback_holds(unreachable, count: i64):
+    if count <= 0:
+        return null()
+    if count > 576460752303423487:
+        pcc_platform_abort()
+        return null()
+    records = malloc(count * _CALLBACK_RECORD_BYTES)
+    if ptr_is_null(records) != 0:
+        pcc_platform_abort()
+        return null()
     i: i64 = 0
     while i < count:
         node = load_ptr(unreachable, i * 8)
         obj = null()
         if ptr_is_null(node) == 0:
             obj = load_ptr(node, 0)
+        record = ptr_add(records, i * _CALLBACK_RECORD_BYTES)
+        store_ptr(record, _CALLBACK_OBJECT, obj)
+        store_i64(record, _CALLBACK_STATE, 0)
+        i = i + 1
+    return records
+
+
+@c_abi_export("pcc_gc_backend0_maybe_finalize_unreachable")
+def _maybe_finalize_unreachable(records, count: i64) -> i64:
+    finalized: i64 = 0
+    i: i64 = 0
+    while i < count:
+        record = ptr_add(records, i * _CALLBACK_RECORD_BYTES)
+        obj = load_ptr(record, _CALLBACK_OBJECT)
         if ptr_is_null(obj) == 0 and is_tagged_int(obj) == 0:
             tag: i64 = load_i32(obj, 8)
             if pcc_capi_is_cext_type_tag(tag) != 0:
-                # An extension object's tp_finalize (PEP 442). The batch hold
-                # keeps it alive while it runs, and the recomputed
-                # reachability shows whether it resurrected the object.
+                # The actual batch hold keeps the object alive even if its
+                # tracked node is removed by another finalizer or mutator.
                 if pcc_capi_finalize_cext_object(obj) != 0:
                     finalized = 1
             elif (
@@ -475,21 +505,60 @@ def _maybe_finalize_unreachable(unreachable, count: i64) -> i64:
             ):
                 flags_before: i64 = load_i32(obj, 12)
                 py_user_del_dispatch(obj)
-                obj_after = load_ptr(node, 0)
-                if ptr_is_null(obj_after) == 0 and load_i64(obj_after, 0) == 0:
-                    # The finalizer guard released its temporary owner without
-                    # recursively deallocating. No mutator owns this zero;
-                    # retain it in our candidate pass, not the live root set.
-                    store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_FINALIZED_ZERO)
+                if load_i64(obj, 0) == 0:
+                    # Record the zero on the held identity, not a node that
+                    # may have been recycled while the callback ran.
+                    store_i64(record, _CALLBACK_STATE, _CALLBACK_ZERO)
                     finalized = 1
-                if (flags_before & 4) == 0:
-                    obj_after = load_ptr(node, 0)
-                    if ptr_is_null(obj_after) != 0:
-                        finalized: i64 = 1
-                    elif (load_i32(obj_after, 12) & 4) != 0:
-                        finalized: i64 = 1
+                if (flags_before & 4) == 0 and (load_i32(obj, 12) & 4) != 0:
+                    finalized = 1
         i = i + 1
     return finalized
+
+
+@c_abi_export("pcc_gc_backend0_revalidate_callback_holds")
+def _revalidate_callback_holds(records, unreachable, count: i64) -> None:
+    # The world and table are held again. Never dereference a saved node:
+    # lookup the owned object and require the current node/owner/hold to
+    # agree first. Any changed tracking identity conservatively leaves this
+    # cut, but its actual hold still belongs to the collector.
+    i: i64 = 0
+    while i < count:
+        record = ptr_add(records, i * _CALLBACK_RECORD_BYTES)
+        obj = load_ptr(record, _CALLBACK_OBJECT)
+        if ptr_is_null(obj) != 0:
+            store_ptr(unreachable, i * 8, null())
+        else:
+            node = py_gc_index_find(obj)
+            if (
+                ptr_is_null(node) == 0
+                and ptr_eq(node, load_ptr(unreachable, i * 8)) != 0
+                and ptr_eq(load_ptr(node, 0), obj) != 0
+                and (load_i32(node, 16) & _COLLECTOR_HELD) != 0
+            ):
+                if load_i64(record, _CALLBACK_STATE) == _CALLBACK_ZERO:
+                    store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_FINALIZED_ZERO)
+            else:
+                store_ptr(unreachable, i * 8, null())
+                store_i64(record, _CALLBACK_STATE, _CALLBACK_DROPPED)
+        i = i + 1
+
+
+@c_abi_export("pcc_gc_backend0_append_dropped_holds")
+def _append_dropped_holds(records, count: i64, survivors, survivor_count: i64) -> i64:
+    # The disposal loop emitted surviving nodes in the validated batch.
+    # Every dropped record had a null candidate entry, so append its
+    # original actual hold exactly once for release after world resume.
+    if ptr_is_null(records) == 0:
+        i: i64 = 0
+        while i < count:
+            record = ptr_add(records, i * _CALLBACK_RECORD_BYTES)
+            if load_i64(record, _CALLBACK_STATE) == _CALLBACK_DROPPED:
+                store_ptr(survivors, survivor_count * 8, load_ptr(record, _CALLBACK_OBJECT))
+                survivor_count = survivor_count + 1
+            i = i + 1
+        free(records)
+    return survivor_count
 
 
 @c_abi_export("pcc_gc_backend0_dealloc_unreachable")
@@ -689,19 +758,22 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # live weakref in the process on each collection.
     weak_callbacks: i64 = py_weakref_queue_gc0_batch(pending_cell, unreachable, count)
     finalized: i64 = 0
+    callback_holds = null()
     if weak_callbacks > 0 or user_code != 0:
         # Callbacks and finalizers are user code: they run with the world
         # resumed and the table unlocked, as CPython's gc_collect_internal
         # calls them after _PyEval_StartTheWorld. One may wait for a lock a
         # parked mutator holds. py_gc_collecting keeps every other GC0
         # collection out until this one ends.
+        callback_holds = _capture_callback_holds(unreachable, count)
         pcc_gc_default_table_unlock()
         depth: i64 = pcc_thread_world_release_held()
         if weak_callbacks > 0:
             py_weakref_run_queued_callbacks(pending_cell, 1)
-        _maybe_finalize_unreachable(unreachable, count)
+        _maybe_finalize_unreachable(callback_holds, count)
         pcc_thread_world_reacquire_held(depth)
         pcc_gc_default_table_lock()
+        _revalidate_callback_holds(callback_holds, unreachable, count)
         # Mutators ran: any of them may have resurrected a member.
         finalized = 1
     if weak_callbacks != 0 or finalized != 0:
@@ -803,6 +875,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
             store_ptr(survivors, survivor_count * 8, load_ptr(node, 0))
             survivor_count = survivor_count + 1
         i = i + 1
+    survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)
 
     _finish_subset()
     store_i32(collecting_slot, 0, 0)
