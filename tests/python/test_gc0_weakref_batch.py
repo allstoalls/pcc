@@ -36,6 +36,10 @@ class WeakBatch:
         self.heads = {"py_weakref_head": 0, "py_weakref_late_head": 0}
         self.none = 0xF000
         self.next = 0x10000
+        # Stack scratch is not a heap allocation or an owner. Keep its
+        # address stream disjoint so silent-pass heap invariants stay strict.
+        self.stack_next = 0x100000000
+        self.stack_sizes = []
         self.candidates = set()
         self.callbacks = {}
         self.refcounts = {}
@@ -99,7 +103,7 @@ class WeakBatch:
         )
         names = {"_py_none", "_unlink", "py_weakref_new", "py_dealloc_weakref",
                  "_weakref_run_callback", "py_weakref_invalidate_gc0_candidates",
-                 "py_weakref_clear_gc0_candidates", "py_weakref_refs_of",
+                 "py_weakref_clear_gc0_candidates", "py_weakref_clear_gc0_candidates_open", "py_weakref_refs_of",
                  "py_weakref_invalidate", "py_weakref_call", "py_weakref_callback", "_incref_unless_dying"}
         # Model targets are bare addresses without a type header.
         ns["_weakref_target_refused"] = lambda target: 0
@@ -190,8 +194,9 @@ class WeakBatch:
         return address
 
     def stack_alloc(self, size):
-        address = self.next
-        self.next += size + 16
+        address = self.stack_next
+        self.stack_next += size + 16
+        self.stack_sizes.append(size)
         return address
 
     def free(self, address):
@@ -540,6 +545,7 @@ def test_gc0_silent_clear_never_queues_or_retains_callback_owners():
     ordinary = model.ref(target, 0x8500)
     counts_before = dict(model.refcounts)
     next_before = model.next
+    stack_before = len(model.stack_sizes)
     # A callback queue allocation would fail. This phase must not attempt one.
     model.fail_at = 1
     assert model.ns["py_weakref_clear_gc0_candidates"]() == len(refs)
@@ -558,6 +564,7 @@ def test_gc0_silent_clear_never_queues_or_retains_callback_owners():
     assert not any(event[0] in ("retain", "release", "track") for event in model.events)
     assert model.malloc_calls == 0
     assert model.next == next_before
+    assert model.stack_sizes[stack_before:] == [8]
     assert model.ns["py_weakref_clear_gc0_candidates"]() == 0
 
 
@@ -1048,3 +1055,27 @@ def test_batch_early_pass_without_the_directory_is_the_full_list_pass():
     retired = _run_early_pass("disabled")
     assert retired[2:3] + retired[4:] == full[2:3] + full[4:]
     assert retired[3] >= 35
+
+
+def test_raw_clear_silent_pass_keeps_late_window_until_final_cut():
+    model=WeakBatch()
+    first,other=0x2000,0x3000
+    model.candidates.add(first)
+    model.words[0xE000]=1
+    a=model.ref(first,0x8000,late=True)
+    b=model.ref(other,0x8100,late=True)
+    head=model.late
+    before=(model.next,dict(model.refcounts),model.malloc_calls)
+    assert model.ns["py_weakref_clear_gc0_candidates_open"]()==1
+    assert model.late==head and model.windows==1
+    assert model.load(a,16)==0 and model.load(b,16)==other
+    assert (model.next,dict(model.refcounts),model.malloc_calls)==before
+    # A ref created by an unlocked extension clear belongs to the same late
+    # window; a later rearm decides it against the fresh graph.
+    c=model.ref(other,0x8200,late=True)
+    model.candidates.add(other)
+    assert model.ns["py_weakref_clear_gc0_candidates_open"]()==2
+    assert model.windows==1 and model.load(b,16)==model.load(c,16)==0
+    assert model.calls==[]
+    assert model.ns["py_weakref_clear_gc0_candidates"]()==0
+    assert model.late==0 and model.windows==0

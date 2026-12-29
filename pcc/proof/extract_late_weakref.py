@@ -10,7 +10,9 @@ from pcc.proof import extract
 
 ROOT = Path(extract.RUNTIME)
 FINGERPRINTS = {
-    "py_weakref_clear_gc0_candidates": "e59e6f32ba50e200b075380e614eb12af73b485b14dd8c0c595cbc0b4333099c",
+    "_clear_gc0_late_targets": "6686ec10f78145075376d4a287b180effa5b9bfa56db9ca064e47e4fcf1447bb",
+    "py_weakref_clear_gc0_candidates_open": "7a43338d4aa5a7fb8b888657667c76f28a92a1951525e6e8701987beca57fc1a",
+    "py_weakref_clear_gc0_candidates": "9528e30a66799e3734005d90f8289349212e1b21d4b95f9f06b75ceca7f338d6",
     "_restore_late_refs": "03a244bee8f4603886eaa92a5064103ed91be8f9b380049bdce96caa92650a14",
     "_close_late_window": "813628897ba5ad492ff475f23727f399bad4098ed60fbd6a5213af29836940f7",
     "_invalidate_layer_snapshot": "4c5300a13a529c38d9aff3d3d53d8fd286988521ea0083f78d426fb6d6796d2b",

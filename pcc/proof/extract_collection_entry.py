@@ -34,7 +34,8 @@ OPENS = "depth: i64 = pcc_thread_world_release_held()"
 CLOSES = "pcc_thread_world_reacquire_held(depth)"
 PAUSE_END = "pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())"
 PAUSE_RESTART = "collection_stw_start = pcc_platform_monotonic_us()"
-LATE_CALL = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"
+LATE_CALL = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)"
+LATE_RAW_CALL = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 1)"
 RAW_CALL = "_settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"
 
 
@@ -158,7 +159,7 @@ LATE_HANDOFF = [
     "pcc_gc_default_table_reacquire_held(table_depth)",
     "_open_deferred_drops(deferred_drops)",
     "_revalidate_callback_holds(records, unreachable, count)",
-    "_recheck_batch(unreachable, count)",
+    "_recheck_batch_mode(unreachable, count, value_mode)",
     "attempts = attempts + 1",
     "index = _pending_finalizer_index(unreachable, count, 0)",
 ]
@@ -181,7 +182,7 @@ def late_handoff_valid(tree, collect):
     expected = LATE_CALL
     calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Name) and n.func.id == "_settle_late_finalizers"]
-    return len(calls) == 1 and plain(calls[0]) == expected and any(
+    return len(calls) == 2 and {plain(c) for c in calls} == {expected,LATE_RAW_CALL} and any(
         isinstance(s, ast.If) and plain(s.test) == "weak_callbacks != 0 or finalized != 0"
         and [plain(n) for n in s.body[:2]] == ["_recheck_batch(unreachable, count)", "collection_stw_start = " + expected]
         for s in collect.body
@@ -210,20 +211,20 @@ def raw_handoff_valid(tree, collect):
         CLOSES, PAUSE_RESTART, "pcc_gc_default_table_reacquire_held(table_depth)",
         "_open_deferred_drops(deferred_drops)",
         "_revalidate_callback_holds(records, unreachable, count)",
-        "pcc_gc_backend0_cext_edge_mode(1)", "_recheck_batch(unreachable, count)",
-        "pcc_gc_backend0_cext_edge_mode(0)",
+        "_recheck_batch_mode(unreachable, count, 1)",
     ]
     if seq[-len(wanted):] != wanted or plain(loop.body[-1]) != "i = i + 1":
         return False
     if sum(isinstance(n, ast.Name) and n.id in PROTOCOL_NAMES for n in ast.walk(helper)) != 4:
         return False
     expected = RAW_CALL
-    outer = [s for s in collect.body if isinstance(s, ast.If) and plain(s.test) == "raw_seen != 0 and finalized == 0"]
+    outer = [s for s in collect.body if isinstance(s, ast.If) and plain(s.test) == "raw_seen != 0"]
     calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
              and n.func.id == "_settle_value_only_clear"]
     return (len(outer) == len(calls) == 1 and plain(calls[0]) == expected and
             [plain(s) for s in outer[0].body] == [
                 "if ptr_is_null(callback_holds) != 0:\n    callback_holds = _capture_callback_holds(unreachable, count)",
+                "if finalized != 0:\n    _recheck_batch_mode(unreachable, count, 1)\n    collection_stw_start = " + LATE_RAW_CALL,
                 "collection_stw_start = " + expected, "finalized = 1"])
 
 

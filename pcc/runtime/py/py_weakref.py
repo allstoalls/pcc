@@ -1244,20 +1244,9 @@ def _restore_late_refs(head, tail) -> None:
     pcc_py_gc_minor_graph_unlock()
 
 
-@c_abi_export("py_weakref_clear_gc0_candidates")
-def py_weakref_clear_gc0_candidates() -> int:
-    """GC0's late clear: settle the late list and close the weak window.
-
-    After finalizers the collector re-arms the still-dead part of its batch.
-    A late-list ref to a re-armed target is cleared silently, as CPython 3.15
-    clears refs to final-unreachable objects; every late ref then returns to
-    the ordinary list. This visits the late list only.
-    """
-    if pcc_thread_owns_stopped_world() == 0:
-        pcc_platform_abort()
-        return -1
+@c_abi_export("pcc_weakref_clear_gc0_late_targets")
+def _clear_gc0_late_targets(head, tail_out) -> int:
     count: int = 0
-    head = global_load_ptr("py_weakref_late_head")
     tail = null()
     wr = head
     while ptr_is_null(wr) == 0:
@@ -1269,8 +1258,42 @@ def py_weakref_clear_gc0_candidates() -> int:
             count += 1
         tail = wr
         wr = load_ptr(wr, _WEAKREF_NEXT)
+    if ptr_is_null(tail_out) == 0:
+        store_ptr(tail_out, 0, tail)
+    return count
+
+
+@c_abi_export("py_weakref_clear_gc0_candidates_open")
+def py_weakref_clear_gc0_candidates_open() -> int:
+    """Clear late refs to the current dead batch but keep its window open.
+
+    A genuine tp_clear can run arbitrary code with the world resumed.
+    Newly created refs still enter the late list until the final verdict.
+    No weak callback or counted drop is performed by this stopped cut.
+    """
+    if pcc_thread_owns_stopped_world() == 0 or load_i32(global_addr("pcc_weakref_late_windows"), 0) <= 0:
+        pcc_platform_abort()
+        return -1
+    return _clear_gc0_late_targets(global_load_ptr("py_weakref_late_head"), null())
+
+
+@c_abi_export("py_weakref_clear_gc0_candidates")
+def py_weakref_clear_gc0_candidates() -> int:
+    """GC0's final late clear: settle the late list and close the weak window.
+
+    After finalizers the collector re-arms the still-dead part of its batch.
+    A late-list ref to a re-armed target is cleared silently. Every late
+    ref then returns to the ordinary list, including any created by a
+    value-only extension clear callback while the late window stayed open.
+    """
+    if pcc_thread_owns_stopped_world() == 0:
+        pcc_platform_abort()
+        return -1
+    head = global_load_ptr("py_weakref_late_head")
+    tail_cell = stack_alloc(8)
+    count: int = _clear_gc0_late_targets(head, tail_cell)
     if ptr_is_null(head) == 0:
-        _restore_late_refs(head, tail)
+        _restore_late_refs(head, load_ptr(tail_cell, 0))
     _close_late_window()
     return count
 

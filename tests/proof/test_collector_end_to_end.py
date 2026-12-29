@@ -25,7 +25,7 @@ def test_current_collection_sources():
 @pytest.mark.parametrize("old,new", [
     ("_WEAKREF_TARGET = 16", "_WEAKREF_TARGET = 24"),
     ("    _close_late_window()\n    return count", "    return count"),
-    ("    _restore_late_refs(head, tail)\n    _close_late_window()", "    _close_late_window()"),
+    ("        _restore_late_refs(head, load_ptr(tail_cell, 0))\n    _close_late_window()", "        pass\n    _close_late_window()"),
     ("store_ptr(wr, _WEAKREF_TARGET, null())", "store_ptr(wr, _WEAKREF_CALLBACK, null())"),
 ])
 def test_changed_late_source_rejected(tmp_path, old, new):

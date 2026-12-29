@@ -17,7 +17,8 @@ MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 OWNED_SYMBOLS = {
     "pcc_gc_backend0_ignore_value_edge",
-    "pcc_gc_backend0_raw_clear_admitted",
+    "pcc_gc_backend0_rearm_raw_weak_candidates",
+    "pcc_gc_backend0_recheck_batch_mode",
     "pcc_gc_backend0_settle_value_only_clear",
     "pcc_gc_backend0_open_deferred_drops",
     "pcc_gc_backend0_close_deferred_drops",
@@ -55,7 +56,7 @@ RAW_IMPORTS = {
     "pcc_capi_clear_cext_object",
     "pcc_capi_visit_cext_object_edges",
     "pcc_gc_backend0_cext_edge_mode",
-    "pcc_gc_backend0_is_unreachable",
+    "py_weakref_clear_gc0_candidates_open",
     "pcc_thread_owns_stopped_world",
     "pcc_class_del_defined_count",
     "pcc_gc_tracking_young_bit",

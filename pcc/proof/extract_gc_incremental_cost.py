@@ -38,9 +38,9 @@ FILES={
         'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
     },
     'freestanding_gc_backend0_collector.py': {
-        '_collect': 'fa7651b05755d703917fef93cd2efb88a1d412af3571f095691d1a985d950b90',
-        "_settle_value_only_clear": "aaadb8ce0db48a45407d13dc07815ada52a43761d769bfb1a65c002bdc2c8f2f",
-        '_settle_late_finalizers': 'afdb2d64e559317dbbc19b371412fd1f00faf739e5e81b594988662d2315bb87',
+        '_collect': '3962ab3edced17a8a9de5e55c79647c87a4a19a7014b0a955056ddb4747e524e',
+        "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
+        '_settle_late_finalizers': '86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
         '_drain_deferred_drops': 'ab361e26b386da7a47d11e17179d3756bd41c6f3574e97632c5a915a057b9507',
         '_recheck_batch': 'a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49',
@@ -174,8 +174,10 @@ perform their own visits; charge physical positions and probes. The
 late-finalizer loop permits at most N additional whole-batch rechecks;
 its cost must charge each resumed callback and fresh graph. The raw-value
 C-extension branch separately permits at most N clear attempts and N
-value-graph rechecks, plus a final ordinary verdict. Each candidate also
-checks the current unreachable roster, so charge up to N such scans; no
+value-graph rechecks, plus a final ordinary verdict. Only actual value-only callback probes check the current batch pending
+finalizers. Each admitted attempt also re-arms candidates and clears the
+current late weak list, preserving the window for subsequent refs. Charge
+these roster and late-list scans per probe/attempt, not all N rows. No
 constant-time or hard-pause claim applies to those callbacks. Deferred
 release records use 16 bytes of payload per transferred actual counted
 owner and one private drain per record (allocator overhead and CAS

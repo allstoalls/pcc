@@ -1,0 +1,218 @@
+[
+  {
+    "n": 4096,
+    "pair": 0,
+    "tag": "A",
+    "elapsed_us": 189656,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 191914
+  },
+  {
+    "n": 4096,
+    "pair": 0,
+    "tag": "B",
+    "elapsed_us": 1161,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 4223
+  },
+  {
+    "n": 4096,
+    "pair": 1,
+    "tag": "B",
+    "elapsed_us": 1029,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 2980
+  },
+  {
+    "n": 4096,
+    "pair": 1,
+    "tag": "A",
+    "elapsed_us": 186604,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 189511
+  },
+  {
+    "n": 4096,
+    "pair": 2,
+    "tag": "A",
+    "elapsed_us": 174322,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 176617
+  },
+  {
+    "n": 4096,
+    "pair": 2,
+    "tag": "B",
+    "elapsed_us": 1055,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 3310
+  },
+  {
+    "n": 4096,
+    "pair": 3,
+    "tag": "B",
+    "elapsed_us": 855,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 2896
+  },
+  {
+    "n": 4096,
+    "pair": 3,
+    "tag": "A",
+    "elapsed_us": 211957,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 216605
+  },
+  {
+    "n": 4096,
+    "pair": 4,
+    "tag": "A",
+    "elapsed_us": 167425,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 172463
+  },
+  {
+    "n": 4096,
+    "pair": 4,
+    "tag": "B",
+    "elapsed_us": 1448,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 4730
+  },
+  {
+    "n": 4096,
+    "pair": 5,
+    "tag": "B",
+    "elapsed_us": 1037,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 3110
+  },
+  {
+    "n": 4096,
+    "pair": 5,
+    "tag": "A",
+    "elapsed_us": 198725,
+    "collected": 4096,
+    "clears": 0,
+    "process_cpu_us": 200671
+  },
+  {
+    "n": 8192,
+    "pair": 0,
+    "tag": "A",
+    "elapsed_us": 655730,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 659481
+  },
+  {
+    "n": 8192,
+    "pair": 0,
+    "tag": "B",
+    "elapsed_us": 2784,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 7892
+  },
+  {
+    "n": 8192,
+    "pair": 1,
+    "tag": "B",
+    "elapsed_us": 2066,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 4595
+  },
+  {
+    "n": 8192,
+    "pair": 1,
+    "tag": "A",
+    "elapsed_us": 770135,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 772328
+  },
+  {
+    "n": 8192,
+    "pair": 2,
+    "tag": "A",
+    "elapsed_us": 842752,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 847380
+  },
+  {
+    "n": 8192,
+    "pair": 2,
+    "tag": "B",
+    "elapsed_us": 2428,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 6521
+  },
+  {
+    "n": 8192,
+    "pair": 3,
+    "tag": "B",
+    "elapsed_us": 3038,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 6530
+  },
+  {
+    "n": 8192,
+    "pair": 3,
+    "tag": "A",
+    "elapsed_us": 843821,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 851297
+  },
+  {
+    "n": 8192,
+    "pair": 4,
+    "tag": "A",
+    "elapsed_us": 727716,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 736622
+  },
+  {
+    "n": 8192,
+    "pair": 4,
+    "tag": "B",
+    "elapsed_us": 2828,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 7898
+  },
+  {
+    "n": 8192,
+    "pair": 5,
+    "tag": "B",
+    "elapsed_us": 2346,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 5367
+  },
+  {
+    "n": 8192,
+    "pair": 5,
+    "tag": "A",
+    "elapsed_us": 769401,
+    "collected": 8192,
+    "clears": 0,
+    "process_cpu_us": 766504
+  }
+]

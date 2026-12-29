@@ -65,9 +65,6 @@ rest of it:
         pcc_gc_backend0_cext_edge_mode(1)
         _recompute_reachability()
         raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
-        if raw_seen != 0 and _raw_clear_admitted() == 0:
-            _recompute_reachability()
-            raw_seen = 0
         count = collect_select(tracked, unreachable)
         collect_flag(count, unreachable)
         user_code = collect_hold(count, unreachable)
@@ -96,14 +93,17 @@ rest of it:
             _open_deferred_drops(deferred_drops)
             _revalidate_callback_holds(callback_holds, unreachable, count)
             finalized = 1
-        if raw_seen != 0 and finalized == 0:
+        if raw_seen != 0:
             if ptr_is_null(callback_holds) != 0:
                 callback_holds = _capture_callback_holds(unreachable, count)
+            if finalized != 0:
+                _recheck_batch_mode(unreachable, count, 1)
+                collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 1)
             collection_stw_start = _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:
             _recheck_batch(unreachable, count)
-            collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
+            collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)
             collect_rearm(count, unreachable)
         py_weakref_clear_gc0_candidates()
         collect_clear(count, unreachable)

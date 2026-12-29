@@ -46,8 +46,10 @@ perform their own visits; charge physical positions and probes. The
 late-finalizer loop permits at most N additional whole-batch rechecks;
 its cost must charge each resumed callback and fresh graph. The raw-value
 C-extension branch separately permits at most N clear attempts and N
-value-graph rechecks, plus a final ordinary verdict. Each candidate also
-checks the current unreachable roster, so charge up to N such scans; no
+value-graph rechecks, plus a final ordinary verdict. Only actual value-only callback probes check the current batch pending
+finalizers. Each admitted attempt also re-arms candidates and clears the
+current late weak list, preserving the window for subsequent refs. Charge
+these roster and late-list scans per probe/attempt, not all N rows. No
 constant-time or hard-pause claim applies to those callbacks. Deferred
 release records use 16 bytes of payload per transferred actual counted
 owner and one private drain per record (allocator overhead and CAS

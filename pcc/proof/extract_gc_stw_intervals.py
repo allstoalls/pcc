@@ -56,11 +56,12 @@ def translate(root=ROOT):
                 any(isinstance(t,ast.Name) and t.id==n for t in s.targets)]
         require(len(stores)==1 and normalized(stores[0])==decl,"timer ABI "+n)
     for helper in (late,raw):
-        require(helper.args.args[-1].arg==TOKEN and ast.unparse(helper.args.args[-1].annotation)=="i64"
+        token_arg=helper.args.args[-2] if helper is late else helper.args.args[-1]
+        require(token_arg.arg==TOKEN and ast.unparse(token_arg.annotation)=="i64"
                 and ast.unparse(helper.returns)=="i64",helper.name+" token type")
     exact_token_sites(collect,{
         entry.TIME:1, entry.PAUSE_END:4, entry.PAUSE_RESTART:1,
-        TOKEN+" = "+entry.LATE_CALL:1,TOKEN+" = "+entry.RAW_CALL:1,
+        TOKEN+" = "+entry.LATE_CALL:1,TOKEN+" = "+entry.LATE_RAW_CALL:1,TOKEN+" = "+entry.RAW_CALL:1,
     })
     exact_token_sites(late,{entry.PAUSE_END:1,entry.PAUSE_RESTART:1,RETURN:1})
     exact_token_sites(raw,{entry.PAUSE_END:1,entry.PAUSE_RESTART:1,RETURN:2})
@@ -77,8 +78,8 @@ def translate(root=ROOT):
     require(texts.index(entry.TIME)==texts.index(entry.STOPPED[1])+2,
             "clock must begin after successful stop and owner rejection")
     require(texts[texts.index(entry.STOPPED[1])+1]==entry.GIVES_WAY,"entry owner gate")
-    raw_guard=next(n for n in raw.body[1].body if isinstance(n,ast.If)
-                   and ast.unparse(n.test)=="_raw_clear_admitted() == 0")
+    raw_guard=next(n for n in ast.walk(raw) if isinstance(n,ast.If)
+                   and ast.unparse(n.test)=="_pending_finalizer_index(unreachable, count, 0) < count")
     require([ast.unparse(n) for n in raw_guard.body]==[RETURN],"early raw return token")
     for fn in tree.body:
         if isinstance(fn,ast.FunctionDef) and fn.name not in names:

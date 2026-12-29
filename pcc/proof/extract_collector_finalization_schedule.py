@@ -139,7 +139,7 @@ def segment(source):
     # The raw clear transaction has a separate source-bound scope proof.
     # Require its complete handoff before specializing the branch away.
     require(raw_handoff_valid(tree, whole), "value-only callback scope")
-    raw_branches = [s for s in relevant if isinstance(s, ast.If) and ast.unparse(s.test) == "raw_seen != 0 and finalized == 0"]
+    raw_branches = [s for s in relevant if isinstance(s, ast.If) and ast.unparse(s.test) == "raw_seen != 0"]
     require(len(raw_branches) == 1, "value-only branch scope")
     relevant = [s for s in relevant if s is not raw_branches[0]]
     # Counted last-drop transfer has a separate TLS/queue proof. The

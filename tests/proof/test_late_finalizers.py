@@ -21,11 +21,11 @@ def test_late_finalizer_source():
     ('extern("py_user_del_pending", (c_ptr,), c_int64)','extern("wrong_pending", (c_ptr,), c_int64)'),
     ("_maybe_finalize_unreachable(record, 1)", "_maybe_finalize_unreachable(records, count)"),
     ("        _close_deferred_drops(deferred_drops)\n        table_depth:", "        table_depth:"),
-    ("        _recheck_batch(unreachable, count)\n        attempts", "        attempts"),
+    ("        _recheck_batch_mode(unreachable, count, value_mode)\n        attempts", "        attempts"),
     ("        pcc_gc_backend0_mark_reachable(load_ptr(node, 0))", "        pass"),
     ("index = _pending_finalizer_index(unreachable, count, index + 1)",
      "index = _pending_finalizer_index(unreachable, count, index)"),
-    ("        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)","        pass"),
+    ("        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)","        pass"),
 ])
 def test_changed_late_finalizer_source_refused(tmp_path,old,new):
     for file in projection.FILES:

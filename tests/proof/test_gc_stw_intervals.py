@@ -29,10 +29,10 @@ def test_interval_certificate(tmp_path):
      "        collection_stw_start = pcc_platform_monotonic_us()\n        pcc_thread_world_reacquire_held(depth)"),
     (projection.COLLECTOR,"    return collection_stw_start\n","    return 1\n"),
     (projection.COLLECTOR,
-     "collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)",
-     "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"),
-    (projection.COLLECTOR,"        if _raw_clear_admitted() == 0:\n            return collection_stw_start",
-     "        if _raw_clear_admitted() == 0:\n            return pcc_platform_monotonic_us()"),
+     "collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)",
+     "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)"),
+    (projection.COLLECTOR,"                if _pending_finalizer_index(unreachable, count, 0) < count:\n                    return collection_stw_start",
+     "                if _pending_finalizer_index(unreachable, count, 0) < count:\n                    return pcc_platform_monotonic_us()"),
     (projection.SCHEDULER,"if pause <= 0:\n        pause = 1","if pause <= 0:\n        pause = 2"),
 ])
 def test_invalid_interval_token_rejected(tmp_path,file,old,new):

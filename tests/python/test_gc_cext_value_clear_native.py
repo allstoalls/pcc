@@ -120,7 +120,15 @@ int main(void){
             Py_DECREF((PyObject *)o);
             if(retired!=1||pcc_gc_granule_is_object_start(o)==1)return 9;
         }
-        if(mode>=8){
+        if(mode==9||mode==10){
+            if(n!=1||clears!=1||retired!=1||live||violation||finalizers!=(mode==9?1:0))return 14;
+            if(wr){
+                PyObject *target=py_weakref_call(wr);
+                if(target!=Py_None)return 15;
+                Py_DECREF(target);Py_DECREF(wr);
+            }
+        }
+        if(mode==8||mode==11){
             if(n||clears||retired||!live||violation||finalizers)return 14;
             if(wr){
                 PyObject *target=py_weakref_call(wr);
@@ -159,7 +167,7 @@ def test_actual_cext_direct_clear(tmp_path,pcc_runtime_archive):
         b'mode=6 collected=1 clears=1 retired=1 live=1 violation=0\n'
         b'mode=7 collected=0 clears=1 retired=0 live=1 violation=0\n'
         b'mode=8 collected=0 clears=0 retired=0 live=1 violation=0\n'
-        b'mode=9 collected=0 clears=0 retired=0 live=1 violation=0\n'
-        b'mode=10 collected=0 clears=0 retired=0 live=1 violation=0\n'
+        b'mode=9 collected=1 clears=1 retired=1 live=0 violation=0\n'
+        b'mode=10 collected=1 clears=1 retired=1 live=0 violation=0\n'
         b'mode=11 collected=0 clears=0 retired=0 live=1 violation=0\n'
     )

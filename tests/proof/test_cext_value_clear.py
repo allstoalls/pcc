@@ -25,7 +25,8 @@ def test_independent_certificate(tmp_path,name):
     ("pcc_capi_clear_cext_object(load_ptr(record, _CALLBACK_OBJECT))","pcc_capi_clear_cext_object(obj)"),
     ("pcc_thread_world_reacquire_held(depth)","pcc_thread_world_reacquire_held(0)"),
     ("pcc_gc_backend0_cext_edge_mode(0)","pcc_gc_backend0_cext_edge_mode(1)"),
-    ("if _raw_clear_admitted() == 0:","if _raw_clear_admitted() != 0:"),
+    ("if _pending_finalizer_index(unreachable, count, 0) < count:","if _pending_finalizer_index(unreachable, count, 0) >= count:"),
+    ("py_weakref_clear_gc0_candidates_open()","py_weakref_clear_gc0_candidates()"),
     ("and (load_i32(node, 16) & _COLLECTOR_HELD) != 0):","and (load_i32(node, 16) & _COLLECTOR_HELD) == 0):"),
 ])
 def test_changed_clear_scope_rejected(tmp_path,old,new):

@@ -8,7 +8,7 @@ This module owns only the raw backend-0 collection state machine.
 from pcc import i64
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.runtime.py.py_abi_constants import (
-    PY_FLAG_GC_DEALLOCATING, PY_FLAG_GC_TRACKED, PY_FLAG_WEAK_REFERENCED, PY_TYPE_CEXT_TAG_BASE, PY_TYPE_DESCRIBED_LAYOUT,
+    PY_FLAG_GC_DEALLOCATING, PY_FLAG_GC_TRACKED, PY_TYPE_CEXT_TAG_BASE, PY_TYPE_DESCRIBED_LAYOUT,
     PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START,
     PY_TYPE_VALUEBOX,
 )
@@ -77,6 +77,9 @@ py_weakref_invalidate_gc0_candidates = extern(
 py_weakref_clear_gc0_candidates = extern(
     "py_weakref_clear_gc0_candidates", (), c_int64
 )
+py_weakref_clear_gc0_candidates_open = extern(
+    "py_weakref_clear_gc0_candidates_open", (), c_int64
+)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
@@ -112,7 +115,6 @@ pcc_capi_cext_clear_pending = extern("pcc_capi_cext_clear_pending", (c_ptr,), c_
 pcc_capi_clear_cext_object = extern("pcc_capi_clear_cext_object", (c_ptr,), c_int64)
 pcc_capi_visit_cext_object_edges = extern("pcc_capi_visit_cext_object_edges", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_gc_backend0_cext_edge_mode = extern("pcc_gc_backend0_cext_edge_mode", (c_int64,), c_int64)
-pcc_gc_backend0_is_unreachable = extern("pcc_gc_backend0_is_unreachable", (c_ptr,), c_int64)
 py_weakref_queue_gc0_batch = extern(
     "py_weakref_queue_gc0_batch", (c_ptr, c_ptr, c_int64), c_int64
 )
@@ -575,8 +577,15 @@ def _pending_finalizer_index(unreachable, count: i64, start: i64) -> i64:
     return count
 
 
+@c_abi_export("pcc_gc_backend0_recheck_batch_mode")
+def _recheck_batch_mode(unreachable, count: i64, value_mode: i64) -> None:
+    pcc_gc_backend0_cext_edge_mode(value_mode)
+    _recheck_batch(unreachable, count)
+    pcc_gc_backend0_cext_edge_mode(0)
+
+
 @c_abi_export("pcc_gc_backend0_settle_late_finalizers")
-def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64) -> i64:
+def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64, value_mode: i64) -> i64:
     # Earlier callbacks can install a finalizer on an already examined
     # object. Reconsider the current unreachable set, never a stale node.
     # Every retry returns all leases before calling user code and restores
@@ -596,7 +605,7 @@ def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, co
         pcc_gc_default_table_reacquire_held(table_depth)
         _open_deferred_drops(deferred_drops)
         _revalidate_callback_holds(records, unreachable, count)
-        _recheck_batch(unreachable, count)
+        _recheck_batch_mode(unreachable, count, value_mode)
         attempts = attempts + 1
         index = _pending_finalizer_index(unreachable, count, 0)
 
@@ -604,12 +613,14 @@ def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, co
     # from running in its unlocked window. Do not retry forever or clear
     # the graph underneath a still-pending finalizer. Conservatively keep
     # each remaining pending object's graph intact for a later collection.
+    pcc_gc_backend0_cext_edge_mode(value_mode)
     while index < count:
         node = load_ptr(unreachable, index * 8)
         pcc_gc_backend0_mark_reachable(load_ptr(node, 0))
         if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
             pcc_platform_abort()
         index = _pending_finalizer_index(unreachable, count, index + 1)
+    pcc_gc_backend0_cext_edge_mode(0)
     return collection_stw_start
 
 
@@ -618,22 +629,19 @@ def _ignore_value_edge(child, context) -> None:
     return
 
 
-@c_abi_export("pcc_gc_backend0_raw_clear_admitted")
-def _raw_clear_admitted() -> i64:
-    # A first, conservative value-only clear cut excludes batches with
-    # existing weakrefs or finalizers. Recheck this after every user
-    # callback. Those other batches keep the original slot-only verdict.
-    node = global_load_ptr("py_gc_head")
-    while ptr_is_null(node) == 0:
-        obj = load_ptr(node, 0)
-        if (ptr_is_null(obj) == 0 and load_i64(obj, 0) > 0
-                and pcc_gc_backend0_is_unreachable(obj) != 0):
-            if (load_i32(obj, 12) & PY_FLAG_WEAK_REFERENCED) != 0:
-                return 0
-            if py_user_del_pending(obj) != 0 or pcc_capi_cext_finalize_pending(obj) != 0:
-                return 0
-        node = load_ptr(node, 32)
-    return 1
+@c_abi_export("pcc_gc_backend0_rearm_raw_weak_candidates")
+def _rearm_raw_weak_candidates(unreachable, count: i64) -> None:
+    # A recheck erased the candidate bit. Only the current still-dead
+    # identities of this original owned batch may lose weak targets.
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            flags: i64 = load_i32(node, 16) & ~_COLLECTOR_WEAK_CANDIDATE
+            if (flags & _SUBSET_REACHABLE) == 0:
+                flags = flags | _COLLECTOR_WEAK_CANDIDATE
+            store_i32(node, 16, flags)
+        i = i + 1
 
 
 @c_abi_export("pcc_gc_backend0_settle_value_only_clear")
@@ -644,8 +652,6 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, c
     # next destructive callback.
     i: i64 = 0
     while i < count:
-        if _raw_clear_admitted() == 0:
-            return collection_stw_start
         node = load_ptr(unreachable, i * 8)
         if (ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0
                 and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0
@@ -656,6 +662,13 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, c
                 record = ptr_add(records, i * _CALLBACK_RECORD_BYTES)
                 if ptr_eq(obj, load_ptr(record, _CALLBACK_OBJECT)) == 0:
                     pcc_platform_abort()
+                # Each actual raw callback is preceded by a fresh pending
+                # check and silent late-ref clear. No global repeated scan
+                # for rows without a value-only callback.
+                if _pending_finalizer_index(unreachable, count, 0) < count:
+                    return collection_stw_start
+                _rearm_raw_weak_candidates(unreachable, count)
+                py_weakref_clear_gc0_candidates_open()
                 _close_deferred_drops(deferred_drops)
                 table_depth: i64 = pcc_gc_default_table_release_held()
                 pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
@@ -666,9 +679,7 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, c
                 pcc_gc_default_table_reacquire_held(table_depth)
                 _open_deferred_drops(deferred_drops)
                 _revalidate_callback_holds(records, unreachable, count)
-                pcc_gc_backend0_cext_edge_mode(1)
-                _recheck_batch(unreachable, count)
-                pcc_gc_backend0_cext_edge_mode(0)
+                _recheck_batch_mode(unreachable, count, 1)
         i = i + 1
     return collection_stw_start
 
@@ -933,11 +944,6 @@ def _collect(pairs, candidate_count: i64) -> i64:
     pcc_gc_backend0_cext_edge_mode(1)
     _recompute_reachability()
     raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
-    if raw_seen != 0 and _raw_clear_admitted() == 0:
-        # Do not clear weakrefs/finalize objects that the supported
-        # slot-only verdict would keep. Recompute before batch selection.
-        _recompute_reachability()
-        raw_seen = 0
 
     count: i64 = 0
     if load_i32(global_addr("pcc_gc_backend0_subset_active"), 0) != 0:
@@ -1022,11 +1028,15 @@ def _collect(pairs, candidate_count: i64) -> i64:
         _revalidate_callback_holds(callback_holds, unreachable, count)
         # Mutators ran: any of them may have resurrected a member.
         finalized = 1
-    # If an earlier user window ran, the initial readonly verdict is stale.
-    # Keep the ordinary final recheck rather than clearing from that view.
-    if raw_seen != 0 and finalized == 0:
+    if raw_seen != 0:
         if ptr_is_null(callback_holds) != 0:
             callback_holds = _capture_callback_holds(unreachable, count)
+        if finalized != 0:
+            # Ordinary weak callbacks/finalizers run before any clear.
+            # Restore the complete read-only verdict and settle newly
+            # pending finalizers, keeping the late weak window open.
+            _recheck_batch_mode(unreachable, count, 1)
+            collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 1)
         collection_stw_start = _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
         # The final verdict deliberately returns to writable slots only.
         # Any unresolved addressless edge contributes an external count,
@@ -1034,7 +1044,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
         finalized = 1
     if weak_callbacks != 0 or finalized != 0:
         _recheck_batch(unreachable, count)
-        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
+        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)
         # The recheck erased the batch bit; rearm only the original disposal
         # set's still-unreachable members. Resurrected and newly allocated
         # targets do not belong to this cut.
