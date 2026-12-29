@@ -12,6 +12,7 @@ successful operation must not clear the prior value.
 from pcc import i64
 from pcc.extern import c_abi_typed_export, c_ptr
 from pcc.unsafe import (
+    call_i32_i32_ptr_i64,
     cstr,
     darwin_errno_location,
     define_global_ptr_null,
