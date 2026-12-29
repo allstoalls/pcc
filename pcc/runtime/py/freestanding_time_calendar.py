@@ -1,7 +1,7 @@
 """Owned Gregorian calendar arithmetic shared by every platform runtime.
 
-This module exports only PCC calendar ABIs. Platform localtime and strftime
-owners remain separate, so Darwin continues to use libSystem's formatter.
+This module exports only PCC calendar ABIs. Time zone lookup and formatting
+remain separate so a calendar operation need not load either one.
 """
 
 from pcc import i64

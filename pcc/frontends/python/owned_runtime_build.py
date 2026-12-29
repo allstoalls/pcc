@@ -151,7 +151,11 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
             names.append("freestanding_linux_width_math")
             names.append("freestanding_linux_fenv")
     elif target_os_name(target) == "darwin":
-        names.extend(("freestanding_darwin_main", "freestanding_darwin_posix", "freestanding_posix_process", "freestanding_posix_faults"))
+        names.extend((
+            "freestanding_darwin_main", "freestanding_darwin_posix",
+            "freestanding_posix_process", "freestanding_posix_faults",
+            "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone",
+        ))
     if gc_stress_every:
         names.append("freestanding_gc_pressure")
     return names

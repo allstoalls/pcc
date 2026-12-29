@@ -1,9 +1,8 @@
 """Freestanding, target-honest errno storage and message formatting.
 
-Darwin enters the named libSystem ABI: ``__error`` is read directly before
-any lazy loader work, then ``strerror_r`` is resolved from libSystem and writes
-into caller-owned storage.  Linux keeps a pcc-owned native TLS errno and uses a
-deterministic glibc C-locale table, so the object has no libc or loader import.
+Darwin enters the named libSystem ABI for the thread's ``__error`` slot.
+Linux keeps a PCC-owned TLS errno. Both targets format messages in the
+caller's buffer without a dynamic symbol lookup.
 
 The raw syscall intrinsics continue to return negative errno values.  Wrappers
 that promise libc-style errno can publish one through ``pcc_errno_set``; a
@@ -13,10 +12,8 @@ successful operation must not clear the prior value.
 from pcc import i64
 from pcc.extern import c_abi_typed_export, c_ptr
 from pcc.unsafe import (
-    call_i32_i32_ptr_i64,
     cstr,
     darwin_errno_location,
-    darwin_libsystem_symbol,
     define_thread_local_i32,
     global_addr,
     load_i32,
@@ -383,6 +380,228 @@ def _linux_c_locale_message(value: i64) -> c_ptr:
     return null()
 
 
+@c_abi_typed_export("pcc_errno_darwin_c_locale_message", "ptr", ("i32",))
+def _darwin_c_locale_message(value: i64) -> c_ptr:
+    # Darwin errno numbers and C-locale messages checked against macOS 27.2.1.
+    if value == 0:
+        return cstr("Undefined error: 0")
+    if value == 1:
+        return cstr("Operation not permitted")
+    if value == 2:
+        return cstr("No such file or directory")
+    if value == 3:
+        return cstr("No such process")
+    if value == 4:
+        return cstr("Interrupted system call")
+    if value == 5:
+        return cstr("Input/output error")
+    if value == 6:
+        return cstr("Device not configured")
+    if value == 7:
+        return cstr("Argument list too long")
+    if value == 8:
+        return cstr("Exec format error")
+    if value == 9:
+        return cstr("Bad file descriptor")
+    if value == 10:
+        return cstr("No child processes")
+    if value == 11:
+        return cstr("Resource deadlock avoided")
+    if value == 12:
+        return cstr("Cannot allocate memory")
+    if value == 13:
+        return cstr("Permission denied")
+    if value == 14:
+        return cstr("Bad address")
+    if value == 15:
+        return cstr("Block device required")
+    if value == 16:
+        return cstr("Resource busy")
+    if value == 17:
+        return cstr("File exists")
+    if value == 18:
+        return cstr("Cross-device link")
+    if value == 19:
+        return cstr("Operation not supported by device")
+    if value == 20:
+        return cstr("Not a directory")
+    if value == 21:
+        return cstr("Is a directory")
+    if value == 22:
+        return cstr("Invalid argument")
+    if value == 23:
+        return cstr("Too many open files in system")
+    if value == 24:
+        return cstr("Too many open files")
+    if value == 25:
+        return cstr("Inappropriate ioctl for device")
+    if value == 26:
+        return cstr("Text file busy")
+    if value == 27:
+        return cstr("File too large")
+    if value == 28:
+        return cstr("No space left on device")
+    if value == 29:
+        return cstr("Illegal seek")
+    if value == 30:
+        return cstr("Read-only file system")
+    if value == 31:
+        return cstr("Too many links")
+    if value == 32:
+        return cstr("Broken pipe")
+    if value == 33:
+        return cstr("Numerical argument out of domain")
+    if value == 34:
+        return cstr("Result too large")
+    if value == 35:
+        return cstr("Resource temporarily unavailable")
+    if value == 36:
+        return cstr("Operation now in progress")
+    if value == 37:
+        return cstr("Operation already in progress")
+    if value == 38:
+        return cstr("Socket operation on non-socket")
+    if value == 39:
+        return cstr("Destination address required")
+    if value == 40:
+        return cstr("Message too long")
+    if value == 41:
+        return cstr("Protocol wrong type for socket")
+    if value == 42:
+        return cstr("Protocol not available")
+    if value == 43:
+        return cstr("Protocol not supported")
+    if value == 44:
+        return cstr("Socket type not supported")
+    if value == 45:
+        return cstr("Operation not supported")
+    if value == 46:
+        return cstr("Protocol family not supported")
+    if value == 47:
+        return cstr("Address family not supported by protocol family")
+    if value == 48:
+        return cstr("Address already in use")
+    if value == 49:
+        return cstr("Can't assign requested address")
+    if value == 50:
+        return cstr("Network is down")
+    if value == 51:
+        return cstr("Network is unreachable")
+    if value == 52:
+        return cstr("Network dropped connection on reset")
+    if value == 53:
+        return cstr("Software caused connection abort")
+    if value == 54:
+        return cstr("Connection reset by peer")
+    if value == 55:
+        return cstr("No buffer space available")
+    if value == 56:
+        return cstr("Socket is already connected")
+    if value == 57:
+        return cstr("Socket is not connected")
+    if value == 58:
+        return cstr("Can't send after socket shutdown")
+    if value == 59:
+        return cstr("Too many references: can't splice")
+    if value == 60:
+        return cstr("Operation timed out")
+    if value == 61:
+        return cstr("Connection refused")
+    if value == 62:
+        return cstr("Too many levels of symbolic links")
+    if value == 63:
+        return cstr("File name too long")
+    if value == 64:
+        return cstr("Host is down")
+    if value == 65:
+        return cstr("No route to host")
+    if value == 66:
+        return cstr("Directory not empty")
+    if value == 67:
+        return cstr("Too many processes")
+    if value == 68:
+        return cstr("Too many users")
+    if value == 69:
+        return cstr("Disc quota exceeded")
+    if value == 70:
+        return cstr("Stale NFS file handle")
+    if value == 71:
+        return cstr("Too many levels of remote in path")
+    if value == 72:
+        return cstr("RPC struct is bad")
+    if value == 73:
+        return cstr("RPC version wrong")
+    if value == 74:
+        return cstr("RPC prog. not avail")
+    if value == 75:
+        return cstr("Program version wrong")
+    if value == 76:
+        return cstr("Bad procedure for program")
+    if value == 77:
+        return cstr("No locks available")
+    if value == 78:
+        return cstr("Function not implemented")
+    if value == 79:
+        return cstr("Inappropriate file type or format")
+    if value == 80:
+        return cstr("Authentication error")
+    if value == 81:
+        return cstr("Need authenticator")
+    if value == 82:
+        return cstr("Device power is off")
+    if value == 83:
+        return cstr("Device error")
+    if value == 84:
+        return cstr("Value too large to be stored in data type")
+    if value == 85:
+        return cstr("Bad executable (or shared library)")
+    if value == 86:
+        return cstr("Bad CPU type in executable")
+    if value == 87:
+        return cstr("Shared library version mismatch")
+    if value == 88:
+        return cstr("Malformed Mach-o file")
+    if value == 89:
+        return cstr("Operation canceled")
+    if value == 90:
+        return cstr("Identifier removed")
+    if value == 91:
+        return cstr("No message of desired type")
+    if value == 92:
+        return cstr("Illegal byte sequence")
+    if value == 93:
+        return cstr("Attribute not found")
+    if value == 94:
+        return cstr("Bad message")
+    if value == 95:
+        return cstr("EMULTIHOP (Reserved)")
+    if value == 96:
+        return cstr("No message available on STREAM")
+    if value == 97:
+        return cstr("ENOLINK (Reserved)")
+    if value == 98:
+        return cstr("No STREAM resources")
+    if value == 99:
+        return cstr("Not a STREAM")
+    if value == 100:
+        return cstr("Protocol error")
+    if value == 101:
+        return cstr("STREAM ioctl timeout")
+    if value == 102:
+        return cstr("Operation not supported on socket")
+    if value == 103:
+        return cstr("Policy not found")
+    if value == 104:
+        return cstr("State not recoverable")
+    if value == 105:
+        return cstr("Previous owner died")
+    if value == 106:
+        return cstr("Interface output queue is full")
+    if value == 107:
+        return cstr("Capabilities insufficient")
+    return null()
+
+
 @c_abi_typed_export("pcc_errno_copy_message", "i32", ("ptr", "i64", "ptr"))
 def _copy_message(output, capacity: i64, message) -> i64:
     if ptr_is_null(output) or capacity <= 0:
@@ -403,6 +622,8 @@ def _write_unknown_error(output, capacity: i64, value: i64) -> i64:
     if ptr_is_null(output) or capacity <= 0:
         return -1
     prefix = cstr("Unknown error ")
+    if load_i8(target_sys_platform(), 0) == 100:
+        prefix = cstr("Unknown error: ")
     index: i64 = 0
     while load_i8(prefix, index) != 0 and index + 1 < capacity:
         store_i8(output, index, load_i8(prefix, index))
@@ -442,20 +663,10 @@ def pcc_errno_message_into(value: i64, output, capacity: i64) -> i64:
     if ptr_is_null(output) or capacity <= 0:
         return -1
 
-    # Snapshotting errno is the caller's responsibility.  This lookup is
-    # intentionally after pcc_errno_get() in PyErr_SetFromErrno.
-    host_strerror_r = darwin_libsystem_symbol(cstr("strerror_r"))
-    if not ptr_is_null(host_strerror_r):
-        store_i8(output, 0, 0)
-        result: i64 = call_i32_i32_ptr_i64(host_strerror_r, value, output, capacity, "darwin")
-        # For a number it does not know the system still writes its own
-        # text ("Unknown error: 999"), which is what CPython reports.
-        if result == 0 or load_i8(output, 0) != 0:
-            store_i8(output, capacity - 1, 0)
-            return 0
-        return _write_unknown_error(output, capacity, value)
-
-    message = _linux_c_locale_message(value)
+    if load_i8(target_sys_platform(), 0) == 100:
+        message = _darwin_c_locale_message(value)
+    else:
+        message = _linux_c_locale_message(value)
     if ptr_is_null(message):
         return _write_unknown_error(output, capacity, value)
     return _copy_message(output, capacity, message)

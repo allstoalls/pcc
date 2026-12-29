@@ -37,8 +37,24 @@ def test_invalid_extension_filename_is_not_an_ordinary_library(filename):
 
 SOURCE = r"""
 #include <Python.h>
+#include <time.h>
 extern int answer(void);
+static int compare_int(const void *left, const void *right) {
+    return *(const int *)left - *(const int *)right;
+}
 static PyObject *get(PyObject *self, PyObject *args) {
+    char text[64];
+    time_t seconds = 0;
+    struct tm date;
+    int items[] = {3, 1, 2};
+    qsort(items, 3, sizeof(int), compare_int);
+    char *end;
+    float value = strtof("1.125!", &end);
+    if (items[0] != 1 || items[1] != 2 || items[2] != 3 ||
+        value != 1.125f || *end != '!' || localtime_r(&seconds, &date) != &date ||
+        strftime(text, sizeof(text), "%Y-%m-%d", &date) != 10 ||
+        (strcmp(text, "1969-12-31") && strcmp(text, "1970-01-01")))
+        return PyLong_FromLong(-1);
     return PyLong_FromLong(answer());
 }
 static PyMethodDef methods[] = {
@@ -102,6 +118,7 @@ def test_compiler_links_and_loads_its_own_extension(tmp_path, pcc_runtime_archiv
         compiler, tmp_path, driver_src="import probe\ndef value():\n    return probe.get()\nprint(value())\n",
         compile_site=str(site), expected_stdout="42", expected_extensions=(image.resolve(),),
     )
+    _check_bindings(tmp_path, image, {"_qsort", "_strtof", "_localtime_r", "_strftime"}, set())
 
 
 PROTOBUF = REPO / "projects/protobuf-5.29.6"

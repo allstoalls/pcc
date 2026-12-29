@@ -40,6 +40,7 @@ class Memory:
         self.globals = {'pcc_time_zone_names': None}
         self.held = False
         ns = dict(i64=int, c_ptr=object, stack_alloc=self.stack, malloc=self.malloc,
+                  target_sys_platform=lambda: self.text('linux'),
                   free=self.free, null=lambda: None, ptr_is_null=lambda p:p is None,
                   ptr_add=self.add, cstr=self.text, load_i8=lambda p,o:self.load(p,o,1),
                   load_i32=lambda p,o:self.load(p,o,4), load_i64=lambda p,o:self.load(p,o,8),
@@ -245,3 +246,11 @@ def test_unowned_timezone_forms_fail_with_explicit_capability_status():
     memory = Memory('/unavailable/owned-time-zone')
     assert memory.convert(0) is None
     assert memory.error == 95
+
+
+def test_darwin_timezone_errors_use_darwin_errno():
+    for zone, stamp, code in (('/unavailable/owned-time-zone', 0, 45), ('UTC0', 2**63 - 1, 84)):
+        memory = Memory(zone)
+        memory.linux['target_sys_platform'] = lambda: memory.text('darwin')
+        assert memory.convert(stamp) is None
+        assert memory.error == code
