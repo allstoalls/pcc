@@ -1,6 +1,8 @@
 """The batch of a disposal as it lies in memory at the start, and as the clearing leaves it."""
 from __future__ import annotations
 
+from pcc.proof.collector_disposal_kind import deferred_kind
+
 from dataclasses import dataclass
 
 from pcc.proof.collector_batch import at
@@ -106,7 +108,7 @@ class ClosingClass[j: Job, u: Nat, b: Nat, o: Nat, role: Int, c: Nat, slots: Lis
     stays: Eq[touched(j.s, b, o), False]
     word: Eq[j.s.base.heap(b)(o), Link(At(c, 0))]
     thing: Eq[j.s.thing(c), True]
-    tag: Eq[j.kind(c) == nonneg(10), True]
+    tag: Eq[deferred_kind(j.kind(c)), True]
     more: Closing[j, u, slots, kids]
 
 
@@ -119,7 +121,7 @@ class Lays[j: Job, g: Fn[Nat, Flags], i: Nat, u: Nat](Laid[j, g, i, u]):
     known: Eq[j.s.k.tracked(u), True]
     word: Eq[j.s.base.heap(j.desk)(j.start + i * 8), Link(At(j.s.k.node(u), 0))]
     owner: Eq[j.s.base.heap(j.s.k.node(u))(0), Link(At(u, 0))]
-    choice: Eq[unmarked(g(u)) and not (j.kind(u) == nonneg(10)), j.freed(u)]
+    choice: Eq[unmarked(g(u)) and not (deferred_kind(j.kind(u))), j.freed(u)]
     node: Eq[j.s.thing(j.s.k.node(u)), False]
     away: Eq[j.s.k.node(u) == j.desk or j.s.k.node(u) == j.bag, False]
     thing: Eq[j.s.thing(u), True]
@@ -173,7 +175,7 @@ class PlanFreed[j: Job, g: Fn[Nat, Flags], off: Fn[Nat, Bool], i: Nat, u: Nat, r
 ):
     laid: Laid[j, g, i, u]
     goes: Eq[j.freed(u), True]
-    plain: Eq[j.kind(u) == nonneg(10), False]
+    plain: Eq[deferred_kind(j.kind(u)), False]
     fresh: Eq[off(u), False]
     closing: Closing[j, u, j.s.w.slots_of(At(u, 0)), j.bases(u)]
     more: Plan[j, g, joins(off, u), suc(i), rest, final]
@@ -290,10 +292,10 @@ def entry_of(
 def choice_now(
     j: Job, g: Fn[Nat, Flags], now: Fn[Nat, Flags], i: Nat, u: Nat, b: Bool, marks: Pi[Nat, lambda v: Eq[unmarked(now(v)), unmarked(g(v))]],
     laid: Laid[j, g, i, u], e: Eq[j.freed(u), b],
-) -> Eq[unmarked(now(u)) and not (j.kind(u) == nonneg(10)), b]:
+) -> Eq[unmarked(now(u)) and not (deferred_kind(j.kind(u))), b]:
     match laid:
         case Lays(_, _, _, choice, _, _, _, _):
-            return trans(cong(lambda x: x and not (j.kind(u) == nonneg(10)), marks(u)), trans(choice, e))
+            return trans(cong(lambda x: x and not (deferred_kind(j.kind(u))), marks(u)), trans(choice, e))
 
 
 def retitled(

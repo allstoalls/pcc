@@ -1,6 +1,8 @@
 """``_collect`` ends the storage of one dead object: what that changes, and what it leaves alone."""
 from __future__ import annotations
 
+from pcc.proof.collector_disposal_kind import deferred_kind
+
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import both, nat_eq_refl, nat_eq_true
@@ -57,7 +59,7 @@ def Objects(y: Yard, off: Fn[Nat, Bool]) -> Type:
 
 def NoClass(y: Yard, off: Fn[Nat, Bool]) -> Type:
     """No class ends."""
-    return Pi[Nat, lambda v: Fn[Eq[off(v), True], Eq[y.kind(v) == nonneg(10), False]]]
+    return Pi[Nat, lambda v: Fn[Eq[off(v), True], Eq[deferred_kind(y.kind(v)), False]]]
 
 
 def joins(off: Fn[Nat, Bool], u: Nat) -> Fn[Nat, Bool]:
@@ -234,7 +236,7 @@ class EndingClass[y: Yard, u: Nat, b: Nat, o: Nat, role: Int, c: Nat, slots: Lis
     apart: Eq[(y.s.thing(b) and o == 0) or (b == y.desk or b == y.bag), False]
     word: Eq[y.s.base.heap(b)(o), Link(At(c, 0))]
     thing: Eq[y.s.thing(c), True]
-    tag: Eq[y.kind(c) == nonneg(10), True]
+    tag: Eq[deferred_kind(y.kind(c)), True]
     more: Ending[y, u, slots, kids]
 
 
@@ -281,22 +283,22 @@ def second_true(a: Bool, b: Bool, e: Eq[a or b, True], no: Eq[a, False]) -> Eq[b
             return e
 
 
-def class_stays(y: Yard, off: Fn[Nat, Bool], c: Nat, classes: NoClass(y, off), tag: Eq[y.kind(c) == nonneg(10), True]) -> Eq[
+def class_stays(y: Yard, off: Fn[Nat, Bool], c: Nat, classes: NoClass(y, off), tag: Eq[deferred_kind(y.kind(c)), True]) -> Eq[
     off(c), False
 ]:
     match look(off(c)):
         case Inr(no):
             return no
         case Inl(yes):
-            return absurd(true_is_false(y.kind(c) == nonneg(10), tag, classes(c)(yes)))
+            return absurd(true_is_false(deferred_kind(y.kind(c)), tag, classes(c)(yes)))
 
 
 def loud_class(
-    y: Yard, off: Fn[Nat, Bool], u: Nat, c: Nat, classes: NoClass(y, off), plain_u: Eq[y.kind(u) == nonneg(10), False],
-    tag: Eq[y.kind(c) == nonneg(10), True],
+    y: Yard, off: Fn[Nat, Bool], u: Nat, c: Nat, classes: NoClass(y, off), plain_u: Eq[deferred_kind(y.kind(u)), False],
+    tag: Eq[deferred_kind(y.kind(c)), True],
 ) -> Eq[joins(off, u)(c), False]:
     return both_false(off(c), c == u, class_stays(y, off, c, classes, tag), differ(c, u, lambda same: true_is_false(
-        y.kind(c) == nonneg(10), tag, trans(cong(lambda x: y.kind(x) == nonneg(10), same), plain_u)
+        deferred_kind(y.kind(c)), tag, trans(cong(lambda x: deferred_kind(y.kind(x)), same), plain_u)
     )))
 
 
@@ -412,7 +414,7 @@ def ends_first(
 
 def ends_slots(
     y: Yard, off: Fn[Nat, Bool], u: Nat, counts: Fn[Nat, Nat], m: Memory, slots: List[Slot], kids: List[Nat],
-    objects: Objects(y, off), classes: NoClass(y, off), alive: Eq[off(u), False], plain_u: Eq[y.kind(u) == nonneg(10), False],
+    objects: Objects(y, off), classes: NoClass(y, off), alive: Eq[off(u), False], plain_u: Eq[deferred_kind(y.kind(u)), False],
     standing: Standing[y, off, joins(off, u), counts, m], zero: Eq[m.heap(u)(0), Count(nonneg(0))],
     ending: Ending[y, u, slots, kids], pays: Pays(lambda v: every(v), counts, kids),
 ) -> Slotted[y, off, u, drop(lambda v: every(v), counts, kids), m, end_all(m, slots)]:
@@ -473,7 +475,7 @@ def ends_slots(
                             missed(
                                 0 == 0, u == c, Count(nonneg(monus(counts(c), 1))), m.heap(u)(0), Count(nonneg(0)),
                                 differ(u, c, lambda same: true_is_false(
-                                    y.kind(c) == nonneg(10), tag, trans(sym(cong(lambda x: y.kind(x) == nonneg(10), same)), plain_u)
+                                    deferred_kind(y.kind(c)), tag, trans(sym(cong(lambda x: deferred_kind(y.kind(x)), same)), plain_u)
                                 )),
                                 zero,
                             ),

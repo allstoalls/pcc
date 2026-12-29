@@ -1,6 +1,8 @@
 """The loop of ``_collect`` that ends the storage of the dead objects, on a batch of any length."""
 from __future__ import annotations
 
+from pcc.proof.collector_disposal_kind import deferred_kind
+
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import both, nat_eq_of_eq, nat_eq_refl, nat_eq_true
@@ -29,7 +31,7 @@ from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, linear, nonneg
 # -- the question of the source ----------------------------------------------
 
 def ask_class(m: Memory, node: Ptr, f: Flags) -> Out[Bool]:
-    return bind(load_ptr(m, node, 0), lambda m: lambda q: bind(load_number(m, q, 8), lambda m: lambda t: Done(m, not (t == nonneg(10))))) if flags_zero(
+    return bind(load_ptr(m, node, 0), lambda m: lambda q: bind(load_number(m, q, 8), lambda m: lambda t: Done(m, not (deferred_kind(t))))) if flags_zero(
         flags_and(f, Bits(True, False, False, False, False, False, False))
     ) else Done(m, False)
 
@@ -51,33 +53,33 @@ def ask_left(m: Memory, node: Ptr) -> Out[Bool]:
 
 
 def class_read(m: Memory, n: Nat, u: Nat, k: Int, owner: Eq[load_ptr(m, At(n, 0), 0), Done(m, At(u, 0))], tag: Eq[m.heap(u)(8), Count(k)]) -> Eq[
-    bind(load_ptr(m, At(n, 0), 0), lambda m: lambda q: bind(load_number(m, q, 8), lambda m: lambda t: Done(m, not (t == nonneg(10))))),
-    Done(m, not (k == nonneg(10))),
+    bind(load_ptr(m, At(n, 0), 0), lambda m: lambda q: bind(load_number(m, q, 8), lambda m: lambda t: Done(m, not (deferred_kind(t))))),
+    Done(m, not (deferred_kind(k))),
 ]:
     return step(owner, step(reads_count(m, At(u, 0), 8, k, tag), Refl()))
 
 
 def class_asked(m: Memory, n: Nat, u: Nat, f: Flags, k: Int, owner: Eq[load_ptr(m, At(n, 0), 0), Done(m, At(u, 0))], tag: Eq[
     m.heap(u)(8), Count(k)
-]) -> Eq[ask_class(m, At(n, 0), f), Done(m, unmarked(f) and not (k == nonneg(10)))]:
+]) -> Eq[ask_class(m, At(n, 0), f), Done(m, unmarked(f) and not (deferred_kind(k)))]:
     match look(unmarked(f)):
         case Inl(yes):
-            return trans(branch(yes, class_read(m, n, u, k, owner, tag)), cong(lambda b: Done(m, b and not (k == nonneg(10))), sym(yes)))
+            return trans(branch(yes, class_read(m, n, u, k, owner, tag)), cong(lambda b: Done(m, b and not (deferred_kind(k))), sym(yes)))
         case Inr(no):
-            return trans(otherwise(no, Refl()), cong(lambda b: Done(m, b and not (k == nonneg(10))), sym(no)))
+            return trans(otherwise(no, Refl()), cong(lambda b: Done(m, b and not (deferred_kind(k))), sym(no)))
 
 
 def mark_asked(
     m: Memory, n: Nat, u: Nat, f: Flags, k: Int, owner: Eq[load_ptr(m, At(n, 0), 0), Done(m, At(u, 0))], state: Eq[m.heap(n)(16), State(f)],
     tag: Eq[m.heap(u)(8), Count(k)],
-) -> Eq[ask_mark(m, At(n, 0), At(u, 0)), Done(m, unmarked(f) and not (k == nonneg(10)))]:
+) -> Eq[ask_mark(m, At(n, 0), At(u, 0)), Done(m, unmarked(f) and not (deferred_kind(k)))]:
     return step(reads_flags(m, At(n, 0), 16, f, state), step(class_asked(m, n, u, f, k, owner, tag), Refl()))
 
 
 def free_asked(
     m: Memory, n: Nat, u: Nat, f: Flags, k: Int, owner: Eq[load_ptr(m, At(n, 0), 0), Done(m, At(u, 0))], state: Eq[m.heap(n)(16), State(f)],
     tag: Eq[m.heap(u)(8), Count(k)],
-) -> Eq[ask_free(m, At(n, 0)), Done(m, unmarked(f) and not (k == nonneg(10)))]:
+) -> Eq[ask_free(m, At(n, 0)), Done(m, unmarked(f) and not (deferred_kind(k)))]:
     return step(owner, step(mark_asked(m, n, u, f, k, owner, state, tag), Refl()))
 
 
@@ -302,7 +304,7 @@ def writes_array(
 def frees_one(
     y: Yard, off: Fn[Nat, Bool], counts: Fn[Nat, Nat], m: Memory, start: Nat, c: Nat, n: Nat, u: Nat, kids: List[Nat],
     standing: Standing[y, off, off, counts, m], objects: Objects(y, off), classes: NoClass(y, off), alive: Eq[off(u), False],
-    thing: Eq[y.s.thing(u), True], plain: Eq[y.kind(u) == nonneg(10), False], no_desk: Eq[y.s.thing(y.desk), False],
+    thing: Eq[y.s.thing(u), True], plain: Eq[deferred_kind(y.kind(u)), False], no_desk: Eq[y.s.thing(y.desk), False],
     ending: Ending[y, u, y.s.w.slots_of(At(u, 0)), kids], pays: Pays(lambda v: every(v), counts, kids),
 ) -> Ended[
     y, joins(off, u), drop(lambda v: every(v), counts, kids), start, c, n, m,
@@ -410,7 +412,7 @@ class TripLeft[
 ](Trip[y, start, g, off, i, Cons(Just(u), rest), nodes, Cons(u, left), kids, end]):
     """A marked object, or a class."""
     entry: Entered[y, start, g, i, u]
-    stays: Eq[unmarked(g(u)) and not (y.kind(u) == nonneg(10)), False]
+    stays: Eq[unmarked(g(u)) and not (deferred_kind(y.kind(u))), False]
     fresh: Eq[off(u), False]
     more: Trip[y, start, g, off, suc(i), rest, nodes, left, kids, end]
 
@@ -424,8 +426,8 @@ class TripFreed[
     others: List[Nat]
     split: Eq[kids, joined(own, others)]
     entry: Entered[y, start, g, i, u]
-    goes: Eq[unmarked(g(u)) and not (y.kind(u) == nonneg(10)), True]
-    plain: Eq[y.kind(u) == nonneg(10), False]
+    goes: Eq[unmarked(g(u)) and not (deferred_kind(y.kind(u))), True]
+    plain: Eq[deferred_kind(y.kind(u)), False]
     fresh: Eq[off(u), False]
     ending: Ending[y, u, y.s.w.slots_of(At(u, 0)), own]
     more: Trip[y, start, g, joins(off, u), suc(i), rest, nodes, left, others, end]
@@ -656,11 +658,11 @@ def joins_objects(y: Yard, off: Fn[Nat, Bool], u: Nat, objects: Objects(y, off),
     ), e)
 
 
-def joins_plain(y: Yard, off: Fn[Nat, Bool], u: Nat, classes: NoClass(y, off), plain: Eq[y.kind(u) == nonneg(10), False]) -> NoClass(
+def joins_plain(y: Yard, off: Fn[Nat, Bool], u: Nat, classes: NoClass(y, off), plain: Eq[deferred_kind(y.kind(u)), False]) -> NoClass(
     y, joins(off, u)
 ):
-    return lambda v: lambda e: joined_has(off(v), v == u, y.kind(v) == nonneg(10), False, classes(v), lambda same: trans(
-        cong(lambda x: y.kind(x) == nonneg(10), nat_eq_true(v, u, same)), plain
+    return lambda v: lambda e: joined_has(off(v), v == u, deferred_kind(y.kind(v)), False, classes(v), lambda same: trans(
+        cong(lambda x: deferred_kind(y.kind(x)), nat_eq_true(v, u, same)), plain
     ), e)
 
 
@@ -783,7 +785,7 @@ def frees_batch(
                                     ),
                                     left_turn(
                                         spare + suc(length(rest)), y.s.w, m, y.s.k.node(u), u, i, total, At(y.desk, start), c, y.bag, top, n,
-                                        unmarked(g(u)) and not (y.kind(u) == nonneg(10)),
+                                        unmarked(g(u)) and not (deferred_kind(y.kind(u))),
                                         free_asked(m, y.s.k.node(u), u, g(u), y.kind(u), owner, state, tag), stays, owner,
                                         usable_same(
                                             m.heap(y.bag)(top + n * 8), y.s.base.heap(y.bag)(top + n * 8), bag_upper(n)(linear()),
@@ -847,7 +849,7 @@ def frees_batch(
                                         ),
                                         freed_turn(
                                             spare + suc(length(rest)), y.s.w, m, At(y.s.k.node(u), 0), nonneg(i), nonneg(total), At(y.desk, start),
-                                            nonneg(c), At(y.bag, top), nonneg(n), unmarked(g(u)) and not (y.kind(u) == nonneg(10)),
+                                            nonneg(c), At(y.bag, top), nonneg(n), unmarked(g(u)) and not (deferred_kind(y.kind(u))),
                                             collect_free_loop1(
                                                 spare + suc(length(rest)), y.s.w, after, nonneg(suc(i)), nonneg(total), At(y.desk, start),
                                                 nonneg(suc(c)), At(y.bag, top), nonneg(n),

@@ -61,8 +61,9 @@ TAIL_OPEN = [
 ]
 TAIL_CLOSE = "if survivor_count > 0:\n    pcc_thread_world_reacquire_held(tail_world_depth)\n    pcc_gc_default_table_reacquire_held(tail_table_depth)"
 PRIVATE_TAIL = TAIL_OPEN + [
-    "i = 0", "while i < survivor_count:\n    py_decref(load_ptr(survivors, i * 8))\n    i = i + 1",
-    "free(survivors)", TAIL_CLOSE, "return collected",
+    "cext_marks = load_ptr(cext_pending, 0)", "i = 0",
+    "while i < survivor_count:\n    collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)\n    i = i + 1",
+    "if ptr_is_null(cext_marks) == 0:\n    free(cext_marks)", "free(survivors)", TAIL_CLOSE, "return collected",
 ]
 PROTOCOL_NAMES = {
     "collecting_slot", "pcc_resume_world", "pcc_stop_the_world",

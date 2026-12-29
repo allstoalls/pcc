@@ -100,8 +100,15 @@ TERMINAL_HEADER = (
     f"\nelif {INSTANCE_GATE}:\n    flags = flags | PY_FLAG_GC_DEALLOCATING",
     "store_i32(obj, 12, flags)",
 )
+CEXT_MARKER = (
+    "if load_i32(node, 16) & _SUBSET_REACHABLE == 0:\n"
+    "    extension_obj = load_ptr(node, 0)\n"
+    "    extension_tag: i64 = load_i32(extension_obj, 8)\n"
+    "    if extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0:\n"
+    "        _mark_cext_survivor(cext_pending, count + 1, survivor_count)"
+)
 LEFT_OUT = (
-    *TERMINAL_HEADER,
+    *TERMINAL_HEADER, CEXT_MARKER,
     "if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:\n    pcc_thread_safepoint()",
 )
 #: Calls that change no word of the model: weak references, the lengths and hash
@@ -262,6 +269,14 @@ class Omit(ast.NodeTransformer):
         self.seen = set()
 
     def generic_visit(self, node):
+        # The actual release always decrefs the original counted hold. The
+        # private marker and terminal completion count are separate source-
+        # bound effects; they do not change the reference-count projection.
+        if isinstance(node, ast.Assign) and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                                                and c.func.id == "_release_survivor" for c in ast.walk(node)):
+            if ast.unparse(node) != "collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)":
+                raise Unsupported(node, "changed deferred release")
+            return ast.copy_location(ast.parse("py_decref(load_ptr(survivors, i * 8))").body[0], node)
         if isinstance(node, ast.stmt) and (text := ast.unparse(node)) in LEFT_OUT:
             if text in self.seen:
                 raise Unsupported(node, "repeated omitted statement")
@@ -545,7 +560,7 @@ class Function:
             name = node.func.id
             if name in LOADS:
                 return LOADS[name]
-            if name in ("ptr_is_null", "ptr_eq", "is_tagged_int"):
+            if name in ("ptr_is_null", "ptr_eq", "is_tagged_int", "pcc_gc_backend0_direct_dispose_tag"):
                 return "Bool"
             if self.callee(name):
                 return self.callee(name)[1][1]
@@ -719,6 +734,8 @@ class Function:
         if name in ("ptr_is_null", "is_tagged_int"):
             test = {"ptr_is_null": "is_null", "is_tagged_int": "is_tagged"}[name]
             return self.value(args[0], env, "Ptr", lambda p: then(f"{test}({p})"))
+        if name == "pcc_gc_backend0_direct_dispose_tag":
+            return self.value(args[0], env, "Int", lambda tag: then(f"(not deferred_kind({tag}))"))
         if name == "ptr_eq":
             return self.value(args[0], env, "Ptr", lambda p: self.value(
                 args[1], env, "Ptr", lambda q: then(f"same_ptr({p}, {q})")))
@@ -824,7 +841,11 @@ DISPOSAL_HEADER = '''"""How a batch is chosen, held, cleared and freed, translat
 Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
 {files} and write it again. The names of globals are in ``collector_source.py``.
 
-These functions are the loops of ``{function}``. This is the rest of it:
+These functions are the counted-reference and direct-disposal projection
+of the loops of ``{function}``. Classes and C-extension tags are deferred
+counted owners. The private extension marker and the actual terminal
+completion count are separately checked in ``cext_terminal``. This is the
+rest of it:
 
 {rest}
 
@@ -835,6 +856,7 @@ The loops are translated without these statements:
 from __future__ import annotations
 
 from pcc.proof.collector_source import {uses}
+from pcc.proof.collector_disposal_kind import deferred_kind
 from pcc.proof.integer import int_add, int_eq, int_lt, int_mul, int_sub
 from pcc.proof.memory import (
     Bits, Count, Done, Global, Link, Memory, Null, Out, Ptr, State, Unfinished, World, bind, dispose, flags_and, flags_not,
@@ -848,6 +870,14 @@ from pcc.proof.runtime import Int, Nat, nonneg
 
 
 def translate_disposal(root=RUNTIME):
+    # The tag projection must match the actual shared helper exactly.
+    with open(os.path.join(root, "freestanding_gc_sweep_slots.py"), encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    kind = next(n for n in tree.body if isinstance(n,ast.FunctionDef)
+                and n.name == "pcc_gc_backend0_direct_dispose_tag")
+    expected = ["if tag == abi_constant('object.type.class') or tag >= PY_TYPE_CEXT_TAG_BASE:\n    return 0", "return 1"]
+    if [ast.unparse(n) for n in kind.body] != expected:
+        raise Unsupported(kind, "changed deferred-disposal kind")
     module = Module()
     for name, functions in SOURCES:
         module.read(os.path.join(root, name), functions)

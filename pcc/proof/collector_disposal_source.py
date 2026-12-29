@@ -5,7 +5,11 @@ Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
 ``freestanding_gc_sweep_slots.py`` or
 ``freestanding_gc_backend0_collector.py`` and write it again. The names of globals are in ``collector_source.py``.
 
-These functions are the loops of ``_collect``. This is the rest of it:
+These functions are the counted-reference and direct-disposal projection
+of the loops of ``_collect``. Classes and C-extension tags are deferred
+counted owners. The private extension marker and the actual terminal
+completion count are separately checked in ``cext_terminal``. This is the
+rest of it:
 
     @c_abi_export('pcc_gc_backend0_collect_impl')
     def _collect(pairs, candidate_count: i64) -> i64:
@@ -85,6 +89,8 @@ These functions are the loops of ``_collect``. This is the rest of it:
         survivors = malloc((count + 1) * 8)
         if ptr_is_null(survivors) != 0:
             pcc_platform_abort()
+        cext_pending = stack_alloc(8)
+        store_ptr(cext_pending, 0, null())
         collected, survivor_count = collect_free(i, count, unreachable, collected, survivors)
         survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)
         _finish_subset()
@@ -100,7 +106,10 @@ These functions are the loops of ``_collect``. This is the rest of it:
         if survivor_count > 0:
             tail_table_depth = pcc_gc_default_table_release_held()
             tail_world_depth = pcc_thread_world_release_held()
+        cext_marks = load_ptr(cext_pending, 0)
         collect_release(survivor_count, survivors)
+        if ptr_is_null(cext_marks) == 0:
+            free(cext_marks)
         free(survivors)
         if survivor_count > 0:
             pcc_thread_world_reacquire_held(tail_world_depth)
@@ -116,12 +125,18 @@ The loops are translated without these statements:
     elif finalized == 0 and weak_callbacks == 0 and (tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE and (tag != PY_TYPE_VALUEBOX))) and (flags == 0 or flags == load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)) and (load_i32(global_addr('pcc_class_del_defined_count'), 0) == 0):
         flags = flags | PY_FLAG_GC_DEALLOCATING
     store_i32(obj, 12, flags)
+    if load_i32(node, 16) & _SUBSET_REACHABLE == 0:
+        extension_obj = load_ptr(node, 0)
+        extension_tag: i64 = load_i32(extension_obj, 8)
+        if extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0:
+            _mark_cext_survivor(cext_pending, count + 1, survivor_count)
     if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:
         pcc_thread_safepoint()
 """
 from __future__ import annotations
 
 from pcc.proof.collector_source import in_collection, subset_node
+from pcc.proof.collector_disposal_kind import deferred_kind
 from pcc.proof.integer import int_add, int_eq, int_lt, int_mul, int_sub
 from pcc.proof.memory import (
     Bits, Count, Done, Global, Link, Memory, Null, Out, Ptr, State, Unfinished, World, bind, dispose, flags_and, flags_not,
@@ -136,7 +151,7 @@ def pcc_gc_backend0_is_unreachable(w: World, m: Memory, o: Ptr) -> Out[Int]:
 
 
 def pcc_gc_backend0_clear_slot(w: World, m: Memory, slot: Ptr, role: Int, context: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if (not (role == nonneg(1))) else bind(load_ptr(m, slot, 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda child: bind(store(m, slot, 0, Link(Null())), lambda m: lambda _: (Done(m, Tt()) if (is_null(child) or is_tagged(child)) else bind(pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t2: bind((bind(load_number(m, child, 8), lambda m: lambda t3: Done(m, (not (t3 == nonneg(10))))) if (not (t2 == nonneg(0))) else Done(m, False)), lambda m: lambda t4: (Done(m, Tt()) if t4 else bind(release(m, child), lambda m: lambda _: Done(m, Tt()))))))))))
+    return (Done(m, Tt()) if (not (role == nonneg(1))) else bind(load_ptr(m, slot, 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda child: bind(store(m, slot, 0, Link(Null())), lambda m: lambda _: (Done(m, Tt()) if (is_null(child) or is_tagged(child)) else bind(pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t2: bind((bind(load_number(m, child, 8), lambda m: lambda t3: Done(m, (not deferred_kind(t3)))) if (not (t2 == nonneg(0))) else Done(m, False)), lambda m: lambda t4: (Done(m, Tt()) if t4 else bind(release(m, child), lambda m: lambda _: Done(m, Tt()))))))))))
 
 
 def pcc_gc_backend0_clear_referents(w: World, m: Memory, obj: Ptr) -> Out[Unit]:
@@ -216,7 +231,7 @@ def collect_free_loop1(fuel: Nat, w: World, m: Memory, i: Int, count: Int, unrea
         case 0:
             return Unfinished()
         case _:
-            return (bind(load_ptr(m, item(unreachable, (i * nonneg(8))), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda node: bind((bind(load_ptr(m, node, 0), lambda m: lambda t2: bind((bind(load_i32(m, node, 16), lambda m: lambda t3: bind((bind(load_ptr(m, node, 0), lambda m: lambda t5: bind(load_number(m, t5, 8), lambda m: lambda t4: Done(m, (not (t4 == nonneg(10)))))) if flags_zero(flags_and(t3, Bits(True, False, False, False, False, False, False))) else Done(m, False)), lambda m: lambda t6: Done(m, t6))) if (not is_null(t2)) else Done(m, False)), lambda m: lambda t7: Done(m, t7))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t8: (bind(load_ptr(m, node, 0), lambda m: lambda t9: bind(Done(m, t9), lambda m: lambda obj: bind(store(m, obj, 0, Count(nonneg(0))), lambda m: lambda _: bind(store(m, item(unreachable, (collected * nonneg(8))), 0, Link(node)), lambda m: lambda _: bind(dispose(w, m, obj), lambda m: lambda _: bind(Done(m, (collected + nonneg(1))), lambda m: lambda collected: bind(Done(m, (i + nonneg(1))), lambda m: lambda i: collect_free_loop1(fuel - 1, w, m, i, count, unreachable, collected, survivors, survivor_count)))))))) if t8 else bind((bind(load_ptr(m, node, 0), lambda m: lambda t10: Done(m, (not is_null(t10)))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t11: bind((bind(load_ptr(m, node, 0), lambda m: lambda t12: bind(store(m, item(survivors, (survivor_count * nonneg(8))), 0, Link(t12)), lambda m: lambda _: bind(Done(m, (survivor_count + nonneg(1))), lambda m: lambda survivor_count: Done(m, survivor_count)))) if t11 else Done(m, survivor_count)), lambda m: lambda survivor_count: bind(Done(m, (i + nonneg(1))), lambda m: lambda i: collect_free_loop1(fuel - 1, w, m, i, count, unreachable, collected, survivors, survivor_count)))))))) if (i < count) else Done(m, Both(collected, survivor_count)))
+            return (bind(load_ptr(m, item(unreachable, (i * nonneg(8))), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda node: bind((bind(load_ptr(m, node, 0), lambda m: lambda t2: bind((bind(load_i32(m, node, 16), lambda m: lambda t3: bind((bind(load_ptr(m, node, 0), lambda m: lambda t5: bind(load_number(m, t5, 8), lambda m: lambda t4: Done(m, (not deferred_kind(t4))))) if flags_zero(flags_and(t3, Bits(True, False, False, False, False, False, False))) else Done(m, False)), lambda m: lambda t6: Done(m, t6))) if (not is_null(t2)) else Done(m, False)), lambda m: lambda t7: Done(m, t7))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t8: (bind(load_ptr(m, node, 0), lambda m: lambda t9: bind(Done(m, t9), lambda m: lambda obj: bind(store(m, obj, 0, Count(nonneg(0))), lambda m: lambda _: bind(store(m, item(unreachable, (collected * nonneg(8))), 0, Link(node)), lambda m: lambda _: bind(dispose(w, m, obj), lambda m: lambda _: bind(Done(m, (collected + nonneg(1))), lambda m: lambda collected: bind(Done(m, (i + nonneg(1))), lambda m: lambda i: collect_free_loop1(fuel - 1, w, m, i, count, unreachable, collected, survivors, survivor_count)))))))) if t8 else bind((bind(load_ptr(m, node, 0), lambda m: lambda t10: Done(m, (not is_null(t10)))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t11: bind((bind(load_ptr(m, node, 0), lambda m: lambda t12: bind(store(m, item(survivors, (survivor_count * nonneg(8))), 0, Link(t12)), lambda m: lambda _: bind(Done(m, (survivor_count + nonneg(1))), lambda m: lambda survivor_count: Done(m, survivor_count)))) if t11 else Done(m, survivor_count)), lambda m: lambda survivor_count: bind(Done(m, (i + nonneg(1))), lambda m: lambda i: collect_free_loop1(fuel - 1, w, m, i, count, unreachable, collected, survivors, survivor_count)))))))) if (i < count) else Done(m, Both(collected, survivor_count)))
 
 
 def collect_free(fuel: Nat, w: World, m: Memory, i: Int, count: Int, unreachable: Ptr, collected: Int, survivors: Ptr) -> Out[And[Int, Int]]:

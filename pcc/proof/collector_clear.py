@@ -1,6 +1,8 @@
 """``_collect`` clears the slots of the dead objects and lowers the counts of the live ones they named."""
 from __future__ import annotations
 
+from pcc.proof.collector_disposal_kind import deferred_kind
+
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import both, nat_eq_refl, nat_eq_true, not_of_false, not_of_true, suc_add, zero_add
@@ -38,7 +40,7 @@ def dead(k: Layout, active: Flags, g: Fn[Nat, Flags], v: Nat) -> Bool:
 
 def frees(k: Layout, active: Flags, g: Fn[Nat, Flags], kind: Fn[Nat, Int], v: Nat) -> Bool:
     """The collection frees the object itself. A dead class dies by its count instead."""
-    return dead(k, active, g, v) and not (kind(v) == nonneg(10))
+    return dead(k, active, g, v) and not (deferred_kind(kind(v)))
 
 
 # -- the test for a dead child -----------------------------------------------
@@ -375,9 +377,9 @@ def can_pay(d: Fn[Nat, Bool], counts: Fn[Nat, Nat], c: Nat, rest: List[Nat], pay
 # -- one slot ----------------------------------------------------------------
 
 def inner_verdict(m: Memory, c: Nat, d: Bool, n: Int, tag: Eq[m.heap(c)(8), Count(n)]) -> Eq[
-    bind(load_number(m, At(c, 0), 8), lambda m: lambda tag: Done(m, not (tag == nonneg(10)))) if not (one_if(d) == nonneg(0))
+    bind(load_number(m, At(c, 0), 8), lambda m: lambda tag: Done(m, not (deferred_kind(tag)))) if not (one_if(d) == nonneg(0))
     else Done(m, False),
-    Done(m, d and not (n == nonneg(10))),
+    Done(m, d and not (deferred_kind(n))),
 ]:
     match d:
         case False:
@@ -390,7 +392,7 @@ def let_go(w: World, m: Memory, child: Ptr) -> Out[Unit]:
     """What the source does with the object that a cleared slot named."""
     return Done(m, Tt()) if is_null(child) or is_tagged(child) else bind(
         pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t: bind(
-            bind(load_number(m, child, 8), lambda m: lambda tag: Done(m, not (tag == nonneg(10)))) if not (t == nonneg(0))
+            bind(load_number(m, child, 8), lambda m: lambda tag: Done(m, not (deferred_kind(tag)))) if not (t == nonneg(0))
             else Done(m, False),
             lambda m: lambda b: Done(m, Tt()) if b else bind(release(m, child), lambda m: lambda _: Done(m, Tt())),
         )
@@ -409,10 +411,10 @@ def by_answer(
 def then_goes(
     w: World, m: Memory, c: Nat, d: Bool, n: Int, b: Bool, end: Out[Unit],
     test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))], tag: Eq[m.heap(c)(8), Count(n)],
-    e: Eq[d and not (n == nonneg(10)), b],
+    e: Eq[d and not (deferred_kind(n)), b],
     rest: Eq[Done(m, Tt()) if b else bind(release(m, At(c, 0)), lambda m: lambda _: Done(m, Tt())), end],
 ) -> Eq[let_go(w, m, At(c, 0)), end]:
-    return step(test, step(inner_verdict(m, c, d, n, tag), by_answer(m, At(c, 0), d and not (n == nonneg(10)), b, end, e, rest)))
+    return step(test, step(inner_verdict(m, c, d, n, tag), by_answer(m, At(c, 0), d and not (deferred_kind(n)), b, end, e, rest)))
 
 
 def releases(m: Memory, c: Nat, n: Nat, e: Eq[m.heap(c)(0), Count(nonneg(n))], some: Eq[0 < n, True]) -> Eq[
@@ -427,7 +429,7 @@ def releases(m: Memory, c: Nat, n: Nat, e: Eq[m.heap(c)(0), Count(nonneg(n))], s
 
 def lets_live(
     w: World, m: Memory, c: Nat, n: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
-    kind: Eq[m.heap(c)(8), Count(tag)], stays: Eq[d and not (tag == nonneg(10)), False], e: Eq[m.heap(c)(0), Count(nonneg(n))],
+    kind: Eq[m.heap(c)(8), Count(tag)], stays: Eq[d and not (deferred_kind(tag)), False], e: Eq[m.heap(c)(0), Count(nonneg(n))],
     some: Eq[0 < n, True],
 ) -> Eq[let_go(w, m, At(c, 0)), Done(put(m, At(c, 0), 0, Count(nonneg(monus(n, 1)))), Tt())]:
     return then_goes(
@@ -438,7 +440,7 @@ def lets_live(
 
 def lets_dead(
     w: World, m: Memory, c: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
-    kind: Eq[m.heap(c)(8), Count(tag)], goes: Eq[d and not (tag == nonneg(10)), True],
+    kind: Eq[m.heap(c)(8), Count(tag)], goes: Eq[d and not (deferred_kind(tag)), True],
 ) -> Eq[let_go(w, m, At(c, 0)), Done(m, Tt())]:
     return then_goes(w, m, c, d, tag, True, Done(m, Tt()), test, kind, goes, Refl())
 
@@ -907,7 +909,7 @@ def gone_washed(
     k: Layout, active: Flags, g: Fn[Nat, Flags], kind: Fn[Nat, Int], gone: Fn[Nat, Bool], u: Nat,
     dies: Pi[Nat, lambda v: Eq[frees(k, active, g, kind, v), gone(v)]],
 ) -> Pi[Nat, lambda v: Eq[frees(k, active, at(u, washed(g(u)), g), kind, v), gone(v)]]:
-    return lambda v: trans(cong(lambda b: b and not (kind(v) == nonneg(10)), wash_alike(k, active, g, u)(v)), dies(v))
+    return lambda v: trans(cong(lambda b: b and not (deferred_kind(kind(v))), wash_alike(k, active, g, u)(v)), dies(v))
 
 
 def pays_alike(

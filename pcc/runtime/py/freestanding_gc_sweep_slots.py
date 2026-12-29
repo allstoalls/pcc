@@ -2,7 +2,7 @@
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
-from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_TUPLE, PY_TYPE_VTHREAD_CHANNEL
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CEXT_TAG_BASE, PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_TUPLE, PY_TYPE_VTHREAD_CHANNEL
 from pcc.unsafe import (
     abi_constant,
     global_addr,
@@ -30,6 +30,15 @@ pcc_gc_visit_object_slots = extern(
 py_decref = extern("py_decref", (c_ptr,), c_void)
 
 
+@c_abi_export("pcc_gc_backend0_direct_dispose_tag")
+def pcc_gc_backend0_direct_dispose_tag(tag: i64) -> i64:
+    # Classes and registry-valid extension objects give up their actual
+    # counted hold only after user-code deallocation is safe.
+    if tag == abi_constant("object.type.class") or tag >= PY_TYPE_CEXT_TAG_BASE:
+        return 0
+    return 1
+
+
 @c_abi_export("pcc_gc_backend0_clear_slot")
 def pcc_gc_backend0_clear_slot(slot, role: i64, context) -> None:
     if role != 1:  # only owned references are cleared/decref'd
@@ -39,11 +48,12 @@ def pcc_gc_backend0_clear_slot(slot, role: i64, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
     # The collection frees an unreachable child whatever its count says. Not a
-    # class: that one dies by its count, so every cleared reference must give
-    # its own back. The collection's hold keeps the count above zero here.
+    # class or C-extension: those die by their counts after the world
+    # resumes, so every cleared reference must give its own back. The
+    # actual collection hold keeps each deferred object above zero here.
     if (
         pcc_gc_backend0_is_unreachable(child) != 0
-        and load_i32(child, 8) != abi_constant("object.type.class")
+        and pcc_gc_backend0_direct_dispose_tag(load_i32(child, 8)) != 0
     ):
         return
     py_decref(child)

@@ -294,14 +294,14 @@ def test_the_live_child_does_not_keep_the_count(tmp_path):
 CLEARED = "        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:\n            # Revalidation"
 FREED_CHILD = '''    if (
         pcc_gc_backend0_is_unreachable(child) != 0
-        and load_i32(child, 8) != abi_constant("object.type.class")
+        and pcc_gc_backend0_direct_dispose_tag(load_i32(child, 8)) != 0
     ):
         return
     py_decref(child)'''
 FREE = "            store_ptr(unreachable, collected * 8, node)\n"
 MUTANTS = {
     "a class is freed": (
-        COLLECTOR, '            and load_i32(load_ptr(node, 0), 8) != abi_constant("object.type.class")\n        ):\n            obj = load_ptr(node, 0)\n'
+        COLLECTOR, '            and pcc_gc_backend0_direct_dispose_tag(load_i32(load_ptr(node, 0), 8)) != 0\n        ):\n            obj = load_ptr(node, 0)\n'
         "            pcc_gc_default_unlink", "        ):\n            obj = load_ptr(node, 0)\n            pcc_gc_default_unlink", "collector_free",
     ),
     "an object is freed twice": (
@@ -313,7 +313,7 @@ MUTANTS = {
         COLLECTOR, FREE, "            store_ptr(unreachable, i * 8 + 8, node)\n", "collector_free",
     ),
     "a kept object is forgotten": (COLLECTOR, "            survivor_count = survivor_count + 1\n", "            survivor_count = survivor_count + 0\n", "collector_free"),
-    "the hold is not released": (COLLECTOR, "        py_decref(load_ptr(survivors, i * 8))\n", "        py_incref(load_ptr(survivors, i * 8))\n", "collector_finish"),
+    "the hold is not released": (COLLECTOR, "        collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)\n", "        py_incref(load_ptr(survivors, i * 8))\n", "collector_finish"),
     "a node is not freed": (COLLECTOR, "        free(load_ptr(unreachable, i * 8))\n", "        load_ptr(unreachable, i * 8)\n", "collector_finish"),
 
     "a class reference is cleared": (SWEEP, "if role != 1:  # only", "if role != 2:  # only", "collector_clear"),

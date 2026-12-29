@@ -509,7 +509,8 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         atomic_load_i32=load_count,
         store_i32=store, store_i64=store, store_ptr=store,
         ptr_is_null=lambda value: value == 0,
-        null=lambda: 0, stack_alloc=lambda size: 8000 if size == 16 else pytest.fail('unexpected stack allocation'),
+        null=lambda: 0, stack_alloc=lambda size: 8000 if size == 16 else (
+            8016 if size == 8 else pytest.fail('unexpected stack allocation')),
         _SUBSET_REACHABLE=1, _prepare_subset=prepare_subset, _subset_node=subset_node,
         pcc_stop_the_world=stop, pcc_resume_world=resume,
         pcc_thread_safepoint=lambda: pytest.fail('unexpected contention'),

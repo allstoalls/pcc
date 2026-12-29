@@ -128,7 +128,7 @@ def segment(source):
     # A second synchronized handoff belongs to the private survivor-release
     # tail, *after* collecting is cleared. Exclude only that exact tail from
     # the hold-to-clear call census.
-    tail = TAIL_OPEN + ["collect_release(survivor_count, survivors)", "free(survivors)",
+    tail = TAIL_OPEN + ["cext_marks = load_ptr(cext_pending, 0)", "collect_release(survivor_count, survivors)", "if ptr_is_null(cext_marks) == 0:\n    free(cext_marks)", "free(survivors)",
                         TAIL_CLOSE, "return collected"]
     require([ast.unparse(s) for s in body[-len(tail):]] == tail, "private survivor handoff")
     require(not named_calls(body[:a] + body[b:-len(tail)], UNIQUE), "effect escaped hold/clear segment")

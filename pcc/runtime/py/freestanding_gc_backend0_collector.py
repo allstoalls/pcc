@@ -22,8 +22,10 @@ from pcc.unsafe import (
     is_tagged_int,
     load_i32,
     load_i64,
+    load_i8,
     load_ptr,
     malloc,
+    memset,
     null,
     ptr_add,
     ptr_is_null,
@@ -31,6 +33,7 @@ from pcc.unsafe import (
     stack_alloc,
     store_i32,
     store_i64,
+    store_i8,
     store_ptr,
 )
 
@@ -121,6 +124,8 @@ pcc_gc_tracked_dematerialize = extern("pcc_gc_tracked_dematerialize", (c_int64,)
 pcc_gc_default_table_unlock = extern(
     "pcc_gc_default_table_unlock", (), c_void
 )
+pcc_gc_backend0_direct_dispose_tag = extern("pcc_gc_backend0_direct_dispose_tag", (c_int64,), c_int64)
+pcc_capi_cext_release_hold = extern("pcc_capi_cext_release_hold", (c_ptr,), c_int64)
 pcc_gc_backend0_visit_subtract = extern(
     "pcc_gc_backend0_visit_subtract", (c_ptr,), c_void
 )
@@ -629,6 +634,36 @@ def _dealloc_unreachable(obj) -> None:
         py_dealloc_generic(obj)
 
 
+@c_abi_export("pcc_gc_backend0_mark_cext_survivor")
+def _mark_cext_survivor(pending, capacity: i64, index: i64) -> None:
+    # A private byte per survivor index, allocated only if the batch contains
+    # a still-unreachable extension. It is not an additional object owner.
+    marks = load_ptr(pending, 0)
+    if index < 0 or index >= capacity:
+        pcc_platform_abort()
+        return
+    if ptr_is_null(marks) != 0:
+        marks = malloc(capacity)
+        if ptr_is_null(marks) != 0:
+            pcc_platform_abort()
+            return
+        memset(marks, 0, capacity)
+        store_ptr(pending, 0, marks)
+    store_i8(marks, index, 1)
+
+
+@c_abi_export("pcc_gc_backend0_release_survivor")
+def _release_survivor(obj, marks, index: i64) -> i64:
+    if ptr_is_null(marks) == 0 and load_i8(marks, index) != 0:
+        # A selected extension still owns the actual GC hold. Returning
+        # that hold uses the ordinary refcount/deallocation protocol, so a
+        # concurrent new owner prevents death. Status 1 records a terminal
+        # deallocator completion, not resurrection or a remaining owner.
+        return 1 if pcc_capi_cext_release_hold(obj) == 1 else 0
+    py_decref(obj)
+    return 0
+
+
 @c_abi_export("py_gc_collect")
 def py_gc_collect() -> i64:
     return _collect(null(), 0)
@@ -824,9 +859,10 @@ def _collect(pairs, candidate_count: i64) -> i64:
             pcc_gc_backend0_clear_referents(obj)
         i = i + 1
 
-    # A class is not freed here: its instances and subclasses own counted
-    # references to it and read it while they are freed, so it dies by
-    # reference count when the last of them releases it.
+    # Classes and C-extension objects are not forcibly freed here. Classes
+    # are read by live instances and subclasses, and extension deallocators
+    # are user code. Every incoming edge to these objects was really debited;
+    # they keep their actual counted hold until the world runs again.
     # A freed member's hold ends with its storage. Every other member (a
     # resurrected one, a class) keeps its hold until the world runs again:
     # releasing it there may finalize or free, which is user code.
@@ -835,6 +871,8 @@ def _collect(pairs, candidate_count: i64) -> i64:
     survivors = malloc((count + 1) * 8)
     if ptr_is_null(survivors) != 0:
         pcc_platform_abort()
+    cext_pending = stack_alloc(8)
+    store_ptr(cext_pending, 0, null())
     survivor_count: i64 = 0
     while i < count:
         node = load_ptr(unreachable, i * 8)
@@ -842,7 +880,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
             ptr_is_null(node) == 0
             and ptr_is_null(load_ptr(node, 0)) == 0
             and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0
-            and load_i32(load_ptr(node, 0), 8) != abi_constant("object.type.class")
+            and pcc_gc_backend0_direct_dispose_tag(load_i32(load_ptr(node, 0), 8)) != 0
         ):
             obj = load_ptr(node, 0)
             pcc_gc_default_unlink_tracked_node(node)
@@ -879,6 +917,11 @@ def _collect(pairs, candidate_count: i64) -> i64:
             collected = collected + 1
         elif ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
             store_ptr(survivors, survivor_count * 8, load_ptr(node, 0))
+            if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
+                extension_obj = load_ptr(node, 0)
+                extension_tag: i64 = load_i32(extension_obj, 8)
+                if extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0:
+                    _mark_cext_survivor(cext_pending, count + 1, survivor_count)
             survivor_count = survivor_count + 1
         i = i + 1
     survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)
@@ -911,10 +954,13 @@ def _collect(pairs, candidate_count: i64) -> i64:
     if survivor_count > 0:
         tail_table_depth = pcc_gc_default_table_release_held()
         tail_world_depth = pcc_thread_world_release_held()
+    cext_marks = load_ptr(cext_pending, 0)
     i = 0
     while i < survivor_count:
-        py_decref(load_ptr(survivors, i * 8))
+        collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)
         i = i + 1
+    if ptr_is_null(cext_marks) == 0:
+        free(cext_marks)
     free(survivors)
     if survivor_count > 0:
         pcc_thread_world_reacquire_held(tail_world_depth)

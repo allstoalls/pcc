@@ -171,7 +171,7 @@ class CollectionWindow:
             "pcc_gc_tracked_dematerialize": lambda acquired: self.advance("dematerialize", 2),
             "pcc_gc_tracked_count_flush": lambda: None,
             "pcc_gc_note_generation": lambda *args: self.generations.append(args),
-            "stack_alloc": lambda _: "stack", "store_ptr": lambda *args: None,
+            "stack_alloc": self.stack_alloc, "store_ptr": lambda *args: None,
             "_gc_return_free_slabs": lambda: None,
             # An explicit collection makes no young request.
             "pcc_gc_young_requested": lambda: 0,
@@ -196,6 +196,11 @@ class CollectionWindow:
         self.ns["global_load_ptr"] = lambda name: None
         install(self.ns, RUNTIME / "py_obj.py", "pcc_gc_collect")
         install(self.ns, RUNTIME / "freestanding_gc_backend0_collector.py", "_collect", "py_gc_collect")
+
+    def stack_alloc(self, size):
+        key = f"stack-{len(self.memory.cells)}"
+        self.memory.cells[key] = bytearray(size)
+        return key
 
     def advance(self, name, duration):
         self.events.append(name)

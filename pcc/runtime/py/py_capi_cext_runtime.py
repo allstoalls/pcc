@@ -49,6 +49,8 @@ Owned surface (stable C ABI names):
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
+    PY_FLAG_GC_DEALLOCATING,
+    PY_FLAG_GC_TRACKED,
     PY_TYPE_BOOL,
     PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
@@ -67,6 +69,7 @@ from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_
 from pcc.unsafe import (
     atomic_load_i32,
     atomic_load_i64,
+    atomic_rmw_i32,
     atomic_store_i64,
     call_i32_ptr1,
     call_i64_ptr1,
@@ -80,11 +83,13 @@ from pcc.unsafe import (
     call_ptr_ptr_ptr_i32,
     call_void_ptr1,
     cstr,
+    define_thread_local_ptr_null,
     f32_narrow,
     f64_bits,
     function_addr,
     global_addr,
     global_load_ptr,
+    global_store_ptr,
     i64_to_float,
     is_tagged_int,
     load_f64,
@@ -1191,11 +1196,40 @@ pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void
 pcc_capi_cext_dealloc_enter = extern("pcc_capi_cext_dealloc_enter", (c_ptr,), c_ptr)
 pcc_capi_cext_dealloc_leave = extern("pcc_capi_cext_dealloc_leave", (c_ptr,), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
+pcc_capi_type_is_gc = extern("pcc_capi_type_is_gc", (c_ptr,), c_int64)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 pcc_capi_subtype_release = extern("pcc_capi_subtype_release", (c_ptr, c_ptr), c_void)
 PyObject_CallFinalizerFromDealloc = extern(
     "PyObject_CallFinalizerFromDealloc", (c_ptr,), c_int32
 )
+
+
+define_thread_local_ptr_null("pcc_capi_cext_release_watch")
+
+
+def _cext_terminal_result(o, result: int) -> int:
+    # Record only a deallocation of the exact outstanding collection hold.
+    # Other nested extension deaths do not change this record.
+    watch = global_load_ptr("pcc_capi_cext_release_watch")
+    if not ptr_is_null(watch) and ptr_eq(load_ptr(watch, 0), o) != 0:
+        store_i64(watch, 8, result)
+    return result
+
+
+@c_abi_typed_export("pcc_capi_cext_release_hold", "i64", ("ptr",))
+def pcc_capi_cext_release_hold(o) -> int:
+    # The collector holds a real positive reference, not a raw dying pointer.
+    # The ordinary drop may deallocate, resurrect, or leave another owner.
+    # Do not dereference o afterwards: its address may have been reused.
+    record = stack_alloc(16)
+    store_ptr(record, 0, o)
+    store_i64(record, 8, 0)
+    previous = global_load_ptr("pcc_capi_cext_release_watch")
+    global_store_ptr("pcc_capi_cext_release_watch", record)
+    py_decref(o)
+    global_store_ptr("pcc_capi_cext_release_watch", previous)
+    return load_i64(record, 8)
 
 
 @c_abi_typed_export("pcc_capi_dealloc_cext_object", "i64", ("ptr", "i64"))
@@ -1219,7 +1253,8 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     tp_finalize here, as CPython's subtype_dealloc does; another type with a
     tp_dealloc calls PyObject_CallFinalizerFromDealloc itself. A finalizer
     that resurrected the object leaves its count above zero: pcc then keeps
-    the object.
+    the object. The internal result distinguishes terminal completion (1)
+    from resurrection (2); 0 still means this is not an extension type.
     """
     offset = type_tag - (PY_TYPE_CEXT_TAG_BASE)
     count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
@@ -1232,7 +1267,7 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
         if not ptr_is_null(load_ptr(type_obj, 400)):  # tp_finalize
             if ptr_is_null(dealloc) or pcc_capi_type_is_python_class(type_obj) != 0:
                 if PyObject_CallFinalizerFromDealloc(o) != 0:
-                    return 1
+                    return _cext_terminal_result(o, 2)
         if ptr_is_null(dealloc):
             # The default subtype deallocator owns the legacy tp_del slot.
             # A custom tp_dealloc decides when to invoke it (e.g. Cython).
@@ -1244,8 +1279,11 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
         previous = pcc_capi_cext_dealloc_enter(o)
         call_void_ptr1(dealloc, o)
         pcc_capi_cext_dealloc_leave(previous)
-        if load_i64(o, 0) > 0:  # resurrected by its finalizer
-            return 1
+        if load_i64(o, 0) > 0:  # resurrected by its finalizer or legacy tp_del
+            atomic_rmw_i32("and", o, 12, ~PY_FLAG_GC_DEALLOCATING, "acq_rel")
+            if (load_i32(o, 12) & PY_FLAG_GC_TRACKED) == 0 and pcc_capi_type_is_gc(type_obj) != 0:
+                py_gc_track(o)
+            return _cext_terminal_result(o, 2)
         if (load_i32(o, 12) & 2) != 0:  # tracked again and never untracked
             py_gc_untrack(o)
     if not ptr_is_null(type_obj):
@@ -1256,7 +1294,7 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     # them on an object its finalizer resurrected.
     py_weakref_invalidate(o)
     pcc_gc_free_object_memory(o)
-    return 1
+    return _cext_terminal_result(o, 1)
 
 
 @c_abi_typed_export("pcc_capi_set_type", "void", ("ptr", "ptr"))

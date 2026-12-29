@@ -22,8 +22,8 @@ def test_private_return_actual_source():
     ("        pcc_gc_default_table_reacquire_held(tail_table_depth)",
      "        pcc_gc_default_table_reacquire_held(1)"),
     ("    free(unreachable)\n    # Dropping", "    # Dropping"),
-    ("    i = 0\n    while i < survivor_count:\n        py_decref(load_ptr(survivors, i * 8))",
-     "    i = 1\n    while i < survivor_count:\n        py_decref(load_ptr(survivors, i * 8))"),
+    ("    i = 0\n    while i < survivor_count:\n        collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)",
+     "    i = 1\n    while i < survivor_count:\n        collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)"),
 ])
 def test_bad_private_cleanup_rejected(tmp_path, old, new):
     for name in ("freestanding_gc_tracking.py", "freestanding_thread_kernel_pthread.py",

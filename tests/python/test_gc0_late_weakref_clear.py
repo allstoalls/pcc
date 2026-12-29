@@ -84,6 +84,9 @@ class LateWeakrefCollection(WeakBatch):
             pcc_gc_note_object_freeing=lambda obj: None,
             _dealloc_unreachable=self.disposed.append,
         )
+        load_functions(COLLECTOR.with_name("freestanding_gc_sweep_slots.py"), {
+            "pcc_gc_backend0_direct_dispose_tag",
+        }, self.ns, local_helpers=False)
         load_functions(COLLECTOR.with_name("freestanding_gc_tracking.py"), {
             "pcc_gc_default_table_release_held", "pcc_gc_default_table_reacquire_held",
         }, self.ns, local_helpers=False)
