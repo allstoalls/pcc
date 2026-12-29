@@ -47,6 +47,9 @@ def join_string_literals(left, right):
                 value = int(digits[1:], 16)
                 if value < 512:
                     body = body[:start] + '\\' + ('00' + oct(value)[2:])[-3:]
+                else:
+                    # Only a wide character has room for it. Escape the digit instead.
+                    tail = '\\' + ('00' + oct(ord(tail[0]))[2:])[-3:] + tail[1:]
         elif len(digits) < 3 and tail[0] in '01234567':
             body = body[:start] + '\\' + ('00' + digits)[-3:]
     return body + tail

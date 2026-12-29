@@ -119,8 +119,8 @@ def rwlock_wait(lock: c_ptr, held: i64) -> None:
 
 @c_abi_typed_export("pthread_rwlock_init", "i32", ("ptr", "ptr"))
 def pthread_rwlock_init(lock: c_ptr, attributes: c_ptr) -> i64:
-    atomic_store_i32(lock, 0, 0, "relaxed")
-    atomic_store_i32(lock, _WAITERS, 0, "relaxed")
+    atomic_store_i32(lock, 0, 0, "release")
+    atomic_store_i32(lock, _WAITERS, 0, "release")
     return 0
 
 

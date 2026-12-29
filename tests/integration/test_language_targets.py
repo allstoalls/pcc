@@ -6,6 +6,7 @@ where this host can run it: natively, or in a JavaScript engine for wasm64.
 The runtime of a target is built on first use; CI builds it before this file.
 """
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -20,9 +21,32 @@ pytestmark = pytest.mark.integration
 # Source, standard output and standard error.
 PROGRAMS = {
     "main.c": ("#include <stdio.h>\nint main(void) { printf(\"%d\\n\", 6 * 7); return 0; }\n", "42\n", ""),
+    # What C programs take from the standard library is the same on every target.
+    "library.c": (Path(__file__).with_name("standard_library.c").read_text(encoding="utf-8"),
+                  "standard library: 0 wrong\n", ""),
     "main.cpp": ("#include <cstdio>\n#include <string>\nint main() { std::string text(\"4\"); text += '2'; "
                  "std::puts(text.c_str()); }\n", "42\n", ""),
     "main.py": ("print(sum(value for value in range(4, 10) if value != 9) + 12)\n", "42\n", ""),
+    # The import system writes its caches with these functions of posix or nt.
+    "files.py": ("""
+import sys
+if sys.platform == "win32":
+    import nt as system
+else:
+    import posix as system
+path = sys.argv[0] + ".cache"
+flags = system.O_CREAT | system.O_EXCL | system.O_WRONLY
+descriptor = system.open(path, flags, 0o600)
+print(system.write(descriptor, b"bytecode"))
+system.close(descriptor)
+try:
+    system.open(path, flags)
+except FileExistsError:
+    print("exists")
+system.replace(path, path + ".new")
+system.mkdir(path)
+print(system.stat(path + ".new").st_size)
+""", "8\nexists\n8\n", ""),
     "main.go": ("package main\nfunc main() { println(6 * 7) }\n", "", "42\n"),
     # Slices that the managed runtime collects.
     "slices.go": (MANAGED_GO, "", "212\n"),

@@ -55,9 +55,10 @@ memory, and signals that the program sends to itself. Any other call fails
 with `ENOSYS`. `sys.platform` is therefore `"linux"`, and
 `platform.machine()` is `"wasm64"`.
 
-`freestanding_wasm64_libc.py` has the C library functions over that kernel. The
+`freestanding_wasm64_libc.py` has what is particular to one thread. The C library's
 portable ones are in `freestanding_c_library.py` and `freestanding_c_math.py`,
-which the Windows runtime shares.
+which all five targets share, and those of the system in
+`freestanding_linux_c_system.py`, which the two Linux runtimes share.
 
 ## Differences from other targets
 

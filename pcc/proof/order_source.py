@@ -74,7 +74,7 @@ def gives() -> List[Order]:
         Cons(Release(),  # freestanding_gc_tracking.py: pcc_gc_default_table_lock
         Cons(Release(),  # freestanding_gc_tracking.py: pcc_gc_default_table_unlock
         Cons(Release(),  # freestanding_linux_libc.py: _atexit_release
-        Cons(Relaxed(),  # freestanding_linux_thread_data.py: pthread_rwlock_init
+        Cons(Release(),  # freestanding_linux_thread_data.py: pthread_rwlock_init
         Cons(Release(),  # freestanding_linux_thread_data.py: pthread_rwlock_unlock
         Cons(Release(),  # freestanding_memory_trace.py: _release
         Cons(Release(),  # freestanding_platform_env.py: _env_lock_release

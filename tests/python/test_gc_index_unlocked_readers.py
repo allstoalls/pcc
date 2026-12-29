@@ -44,9 +44,34 @@ HARNESS = r"""
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include <stddef.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+/* This standalone component harness has its own allocator, so that the link
+   takes nothing from the runtime. Memory is never used twice, and freed memory
+   is overwritten at once: a reader of a freed table cannot miss it. */
+#define ARENA ((size_t)1 << 32)
+static atomic_ulong arena_used;
+static char *arena_base;
+
+__attribute__((constructor)) static void reserve_arena(void) {
+    arena_base = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+}
+
+void *malloc(size_t bytes) {
+    size_t room = (bytes + 31) & ~(size_t)15;
+    size_t start = atomic_fetch_add(&arena_used, room);
+    if (start + room > ARENA) return NULL;
+    *(size_t *)(arena_base + start) = room - 16;
+    return arena_base + start + 16;
+}
+
+void free(void *memory) {
+    if (memory == NULL) return;
+    size_t *words = memory;
+    for (size_t left = words[-2] / sizeof *words, i = 0; i < left; i++) words[i] = 0x5555555555555555u;
+}
 
 #ifdef PCC_INDEX_PUBLICATION_OOM
 extern void *pcc_py_gc_object_slots;
@@ -54,25 +79,24 @@ extern void *pcc_py_gc_object_published;
 static _Thread_local int inject_object_record_oom;
 static void *last_failed_object_slots;
 static long failed_object_records;
+#endif
 
-/* Replace only the raw allocation provider in this standalone component
-   harness. Fail the first 16B request after each object-table replacement:
-   that is its publication record. Retirement records and other tables still
-   allocate normally. Other threads never enter this injection branch. */
+/* Fail the first 16B request after each object-table replacement: that is its
+   publication record. Retirement records and other tables still allocate
+   normally. Other threads never enter this injection branch. */
 void *calloc(size_t count, size_t size) {
     if (count != 0 && size > ((size_t)-1) / count) return NULL;
     size_t bytes = count * size;
+#ifdef PCC_INDEX_PUBLICATION_OOM
     if (inject_object_record_oom && bytes == 16
             && pcc_py_gc_object_slots != last_failed_object_slots) {
         last_failed_object_slots = pcc_py_gc_object_slots;
         failed_object_records++;
         return NULL;
     }
-    void *result = malloc(bytes);
-    if (result != NULL) memset(result, 0, bytes);
-    return result;
-}
 #endif
+    return malloc(bytes);
+}
 
 void *pcc_gc_object_index_find(void *obj);
 extern void *pcc_py_gc_object_slots;
@@ -209,8 +233,8 @@ int main(void) {
     for (long i = 0; i < total; i += 997) {
         if (pcc_gc_object_index_find((void *)keys[i]) != (void *)nodes[i]) return 32;
     }
-    printf("unlocked-readers-ok %ld\n", atomic_load(&reader_rounds) >= READERS ? 1L : 0L);
-    return 0;
+    if (atomic_load(&reader_rounds) < READERS) return 34;
+    return write(1, "unlocked-readers-ok\n", 20) == 20 ? 0 : 35;
 }
 """
 
@@ -260,12 +284,10 @@ def test_index_lookups_without_the_lock_survive_concurrent_growth(
             use_compile_cache=False,
         )
     executable = Path(artifact.output_path)
-    env = {**os.environ, "MallocScribble": "1"}
     for attempt in range(3):
-        run = subprocess.run([str(executable)], capture_output=True, text=True,
-                             timeout=120, env=env)
+        run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120)
         assert run.returncode == 0, f"attempt {attempt}: {run.returncode} {run.stderr[-2000:]}"
-        assert run.stdout == "unlocked-readers-ok 1\n"
+        assert run.stdout == "unlocked-readers-ok\n"
 
 
 RECLAIM_PROBE = r"""

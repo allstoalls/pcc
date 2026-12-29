@@ -457,4 +457,6 @@ def test_the_source_runs_the_loops_in_the_proved_order():
     assert between[:2] == ["i: i64 = 0", "collected: i64 = 0"]
     assert between[2:] == [
         "survivors = malloc((count + 1) * 8)", "if ptr_is_null(survivors) != 0:", "pcc_platform_abort()",
+        # The extension survivors, none yet.
+        "cext_pending = stack_alloc(8)", "store_ptr(cext_pending, 0, null())",
     ]

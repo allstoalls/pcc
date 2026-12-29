@@ -5,12 +5,13 @@
  * no index storage, membership algorithms, allocator, or collector behavior.
  */
 #include "gc_index_native_dependencies.h"
-#include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 int32_t pcc_gc_alloc_stage_enabled = 0;
 _Noreturn void pcc_platform_abort(void) { abort(); }
 int64_t pcc_gc_alloc_stage_miss_drain(void) {
-    fprintf(stderr, "isolated index fixture has no allocation staging provider\n");
+    static const char message[] = "isolated index fixture has no allocation staging provider\n";
+    if (write(2, message, sizeof message - 1) < 0) _exit(1);
     abort();
 }

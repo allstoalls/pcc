@@ -24,6 +24,8 @@ int main(void) {
     (r'"\123"', '"4"', r'"\1234"'),
     (r'"\1"', '""', r'"\1"'),
     (r'L"\x41"', 'L"1"', r'L"\1011"'),
+    (r'L"\x20ac"', 'L"b7"', r'L"\x20ac\1427"'),
+    (r'L"\x20ac"', 'L"z"', r'L"\x20acz"'),
     ('"a"', '"b"', '"ab"'),
 ])
 def test_a_trailing_escape_takes_no_digit_from_the_next_literal(left, right, joined):

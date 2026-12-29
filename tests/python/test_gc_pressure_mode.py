@@ -372,7 +372,7 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         return p.cells.get(base, 0) if isinstance(base, str) else words.get(base + offset, 0)
 
     def load_count(base, offset, order):
-        if base == 'py_gc_collecting':
+        if base in ('py_gc_collecting', 'pcc_gc_tracking_flag_mode', 'pcc_gc_tracking_materialized'):
             assert (offset, order) == (0, 'acquire')
             return load(base, offset)
         assert (base, offset, order) == ('py_gc_tracked_count', 0, 'acquire')
@@ -537,6 +537,10 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         pcc_gc_tracked_dematerialize=dematerialize,
         pcc_gc_tracked_count_flush=lambda: None,
         _finish_subset=finish, _recompute_reachability=mark,
+        # No extension object and no exported memoryview in an empty verdict.
+        pcc_gc_backend0_cext_edge_mode=lambda mode: 0,
+        _filter_exported_views=lambda nodes, count: count,
+        _prepare_memoryview_exports=lambda nodes, count: assert_owned(),
         py_weakref_queue_gc0_batch=weak_candidates,
         # The late clear always closes the early pass's weak window; it
         # visits only the late list, empty here.
