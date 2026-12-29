@@ -129,12 +129,13 @@ checks the general theorem separately from each compile.
 concrete theorem. [Consumer tests](../../tests/python/test_eqsat.py) inject an
 incorrect extraction, check the ordinary worker on acceptance and rejection,
 and compare structured, text, indexed, decoded and native results. Export
-the arithmetic, call, tagged-value and map theorems for a separate check
+the arithmetic, call, tagged-value, handler and map theorems for a separate check
 with the following commands.
 
 ```sh
 uv run --frozen python -m pcc.proof export "$CERT" pcc/proof/eqsat.py \
-    pcc/proof/eqsat_call.py pcc/proof/eqsat_tagged.py pcc/proof/eqsat_map.py
+    pcc/proof/eqsat_call.py pcc/proof/eqsat_tagged.py pcc/proof/eqsat_star.py \
+    pcc/proof/eqsat_map.py
 uv run --frozen python -m pcc.proof.recheck "$CERT"
 ```
 
@@ -147,7 +148,7 @@ binary. It checks scalar cancellation, a tagged mask and both a literal and
 an opaque keyword mapping with pcc0 and pcc1, then compares the program's
 output with CPython.
 
-The same bounded graph has two other Python consumers. Each has a separate
+The same bounded graph has three other Python consumers. Each has a separate
 checker and keeps the ordinary route on rejection.
 
 - [Call packing](../../pcc/ir/eqsat/calls.py) proposes a vector for a single
@@ -172,7 +173,18 @@ checker and keeps the ordinary route on rejection.
   Heap integers, user-defined operators and exceptional truth tests keep
   their ordinary lowering. No observed Python object is replaced.
 
-The two checks assume faithful lowering of the selected operations. They
+- [Exception group handlers](../../pcc/ir/eqsat/handlers.py) move the private
+  `ExceptStar` box through each clause and eliminate it at the final merge.
+  For up to 16 clauses the [parser](../../pcc/frontends/python/except_star.py)
+  can keep the remainder, matched subgroup and raised exceptions in local
+  slots. Only a nonempty remainder or a new exception materializes the merge
+  context. The [proof](../../pcc/proof/eqsat_star.py) relates both traces for
+  arbitrary selection results, including a failed type check after the group
+  is exhausted. A proposed sequence must contain every original clause in
+  order. The [runtime](../../pcc/stdlib/_pcc_exception_groups.py) still calls
+  the live split and derive hooks and owns traceback and exception state.
+
+These checks assume faithful lowering of the selected operations. They
 do not establish the semantics of every descriptor, binder, collector or
 target instruction. The regression programs exercise these boundaries
 separately from the arithmetic theorem.

@@ -147,6 +147,32 @@ def select():
     print(parent.split(KeyError)[0].exceptions[0] is other.exceptions[0])
 
 
+class SplitPair(tuple):
+    pass
+
+
+class ReturnsPair(ExceptionGroup):
+    def split(self, kind):
+        if self.mode == 0:
+            return SplitPair((self, None))
+        if self.mode == 1:
+            return (self,)
+        return self, None, "extra"
+
+
+def split_result():
+    for i in range(3):
+        group = ReturnsPair("override", [ValueError(1)])
+        group.mode = i
+        try:
+            try:
+                raise group
+            except* ValueError as part:
+                print(i, part is group, sys.exception() is part)
+        except TypeError as exc:
+            print(i, str(exc))
+
+
 def star(error):
     log = []
     try:
@@ -209,6 +235,7 @@ construct()
 derived_state()
 derived_arguments()
 select()
+split_result()
 for error in (ValueError(1), OSError(5), ZeroDivisionError("z"), ExceptionGroup("g", [ValueError(1), ValueError(2)]),
               ExceptionGroup("g", [ValueError(1), TypeError(2), OSError(3)]),
               ExceptionGroup("g", [TypeError(1), ExceptionGroup("n", [KeyError(2), ValueError(3)]), LookupError(4)]),

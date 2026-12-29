@@ -148,11 +148,67 @@ def _output(run, source, names):
     return shown.getvalue()
 
 
-def test_groups_and_except_star_match_cpython(port):
+@pytest.mark.parametrize("use_slots", [True, False])
+def test_groups_and_except_star_match_cpython(port, monkeypatch, use_slots):
+    if not use_slots:
+        from pcc.proof import eqsat_star
+
+        monkeypatch.setattr(eqsat_star, "accepts", lambda before, after: False)
     source = _PROGRAM.read_text(encoding="utf-8").split("# Generators")[0]
     expected = _output(exec, source, {})
     names = {"ExceptionGroup": port.ExceptionGroup, "BaseExceptionGroup": port.BaseExceptionGroup}
     assert _output(parser_tree_as_ast.run, source, names) == expected
+
+
+def test_private_context_only_materializes_for_the_final_merge(port, monkeypatch):
+    created = []
+    original = port.ExceptStar
+
+    def observe(exc):
+        created.append(exc)
+        return original(exc)
+
+    monkeypatch.setattr(port, "ExceptStar", observe)
+    source = """try:
+    raise group
+except* ValueError:
+    pass
+except* KeyError:
+    pass
+"""
+    group = port.ExceptionGroup("whole", [ValueError(), KeyError()])
+    parser_tree_as_ast.run(source, {"group": group})
+    assert not created
+    remaining = port.ExceptionGroup("rest", [ValueError(), IndexError()])
+    with pytest.raises(port.ExceptionGroup) as error:
+        parser_tree_as_ast.run(source, {"group": remaining})
+    assert created == [remaining]
+    assert error.value.exceptions == (remaining.exceptions[1],)
+
+
+def test_star_plan_binds_each_occurrence_and_the_complete_state_chain(monkeypatch):
+    from dataclasses import replace
+
+    from pcc.frontends.python import py_parse
+    from pcc.ir.eqsat import handlers
+
+    for count in range(1, handlers.MAX_CLAUSES + 1):
+        assert handlers.checked_clauses(count) == tuple(range(count))
+    assert handlers.checked_clauses(handlers.MAX_CLAUSES + 1) is None
+    source = "try: fail()\nexcept* ValueError: f()\nexcept* KeyError: g()\n"
+
+    def expansion():
+        return py_parse.parse(source, "case.py").body[0].handlers[0][2][0].names[0][0]
+
+    assert expansion() == "_star_match"
+    start, a, b, finish = handlers._search(2)
+    for invalid in ((start, replace(a, value=1), replace(b, value=0), finish),
+                    (start, a, replace(b, operands=(0,)), finish),
+                    (start, a, b, replace(finish, opcode="finish")),
+                    (start, a, replace(b, value=True), finish),
+                    (start, a, finish)):
+        monkeypatch.setattr(handlers, "_search", lambda _: invalid)
+        assert expansion() == "ExceptStar"
 
 
 def test_split_keeps_metadata(port):

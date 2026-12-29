@@ -2,7 +2,7 @@
 
 CPython writes these in C (PEP 654). The compiler imports the two classes into
 a module that names them, and turns an ``except*`` statement into ordinary
-statements around an ``ExceptStar``.
+statements with either private local slots or an ``ExceptStar`` context.
 """
 from __future__ import annotations
 
@@ -223,6 +223,56 @@ def _same_metadata(first, second):
             and first.__context__ is second.__context__)
 
 
+def _star_match(rest, kind):
+    """Select one clause. Even an exhausted remainder must validate its type."""
+    _check_star_type(kind)
+    if rest is None:
+        return None, None
+    if isinstance(rest, kind):
+        matched = rest
+        if not isinstance(rest, BaseExceptionGroup):
+            matched = BaseExceptionGroup("", (rest,))
+        pair = matched, None
+    elif isinstance(rest, BaseExceptionGroup):
+        pair = rest.split(kind)
+        if type(pair) is not tuple:
+            raise TypeError(f"{type(rest).__name__}.split must return a tuple, "
+                            f"not {type(pair).__name__}")
+        size = len(pair)
+        if size < 2:
+            raise TypeError(f"{type(rest).__name__}.split must return a 2-tuple, "
+                            f"got tuple of size {size}")
+        # CPython requires an exact tuple but ignores extra items.
+        if size != 2:
+            pair = pair[0], pair[1]
+        matched = pair[0]
+    else:
+        return None, rest
+    if matched is not None:
+        _set_handled(matched)
+    return pair
+
+
+def _star_leave(original):
+    _set_handled(original)
+
+
+def _star_add(pending, exc):
+    if pending is None:
+        return [exc]
+    pending.append(exc)
+    return pending
+
+
+def _star_finish(original, rest, pending):
+    # The scalar path only materializes the merge context when some
+    # exception was raised or a subgroup remains unhandled.
+    context = ExceptStar(original)
+    context.rest = rest
+    context.raised = pending
+    return context.finish()
+
+
 class ExceptStar:
     """One execution of an ``except*`` statement's handlers.
 
@@ -241,36 +291,11 @@ class ExceptStar:
         self.matched = None
 
     def match(self, kind):
-        _check_star_type(kind)
-        rest = self.rest
-        matched = None
-        if rest is None:
-            return False
-        if isinstance(rest, kind):
-            matched = rest
-            self.rest = None
-            if not isinstance(rest, BaseExceptionGroup):
-                matched = BaseExceptionGroup("", (rest,))
-        elif isinstance(rest, BaseExceptionGroup):
-            pair = rest.split(kind)
-            if not isinstance(pair, tuple):
-                raise TypeError(f"{type(rest).__name__}.split must return a tuple, "
-                                f"not {type(pair).__name__}")
-            if len(pair) < 2:
-                raise TypeError(f"{type(rest).__name__}.split must return a 2-tuple, "
-                                f"got tuple of size {len(pair)}")
-            matched = pair[0]
-            self.rest = pair[1]
-        if matched is None:
-            return False
-        self.matched = matched
-        _set_handled(matched)
-        return True
+        self.matched, self.rest = _star_match(self.rest, kind)
+        return self.matched is not None
 
     def add(self, exc):
-        if self.raised is None:
-            self.raised = []
-        self.raised.append(exc)
+        self.raised = _star_add(self.raised, exc)
 
     def leave(self):
         self.matched = None
