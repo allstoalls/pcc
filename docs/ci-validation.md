@@ -80,10 +80,13 @@ audited `clang++`. The Linux integration lane retains the cases that use
 the Linux runtime archive.
 Linux x86_64 ordinary C++ targets 450 cases per batch to amortize worker
 startup. The ten-module packing limit and per-process-tree guards are unchanged.
-That job selects Clang 19 before capturing tool identities. The Linux
+That job selects Clang 20 before capturing tool identities. The Linux
 non-integration marker jobs use the same C++ reference for template tests.
 Clang 18 accepts a missing template argument list after the `template`
 disambiguator. [Clang 19 implements CWG 96](https://releases.llvm.org/19.1.0/tools/clang/docs/ReleaseNotes.html).
+Clang 19 still accepts a template template argument whose non-type parameter
+narrows the parameter's type, and a parameter pack before the last parameter.
+Clang 20 rejects both.
 
 `go-reference` opts in because its oracle calls use separate test-owned outputs
 and an explicit shared on-disk `PCC_GO_REFERENCE_CACHE`, not cross-module session

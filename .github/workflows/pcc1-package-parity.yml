@@ -712,13 +712,13 @@ jobs:
       - uses: astral-sh/setup-uv@v7
       - name: Install frozen host test dependencies only
         run: uv sync --frozen --dev --no-install-project
-      - name: Select Clang 19 for C++17 template disambiguation (CWG 96)
+      - name: Select Clang 20 for C++17 template disambiguation (CWG 96)
         if: ${{ matrix.domain == 'cpp' && matrix.lane == 'ordinary' }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19
-          test -x /usr/lib/llvm-19/bin/clang++
-          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+          sudo apt-get install -y --no-install-recommends clang-20
+          test -x /usr/lib/llvm-20/bin/clang++
+          echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
       - name: Install the pinned official Rust compiler and both checked targets
         if: ${{ matrix.domain == 'rust' }}
         shell: bash
@@ -2497,17 +2497,17 @@ jobs:
           name: java-managed-gc0-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}
           path: build/pytest-marker-managed-input
 
-      - name: Select the same Clang 19 template reference on Linux
+      - name: Select the same Clang 20 template reference on Linux
         if: ${{ runner.os == 'Linux' && matrix.partition != 'pressure' }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends clang-19 libclang1-19
-          /usr/bin/clang++-19 --version
-          echo "PCC_CPP_REFERENCE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
-          echo "PCC_CPP_ORACLE=/usr/bin/clang++-19" >> "$GITHUB_ENV"
-          echo "PCC_CLANG_C_REFERENCE=/usr/bin/clang-19" >> "$GITHUB_ENV"
-          test -f /usr/lib/llvm-19/lib/libclang-19.so.1
-          echo "PCC_CPP_INVENTORY_LIBCLANG=/usr/lib/llvm-19/lib/libclang-19.so.1" >> "$GITHUB_ENV"
+          sudo apt-get install -y --no-install-recommends clang-20 libclang1-20
+          /usr/bin/clang++-20 --version
+          echo "PCC_CPP_REFERENCE=/usr/bin/clang++-20" >> "$GITHUB_ENV"
+          echo "PCC_CPP_ORACLE=/usr/bin/clang++-20" >> "$GITHUB_ENV"
+          echo "PCC_CLANG_C_REFERENCE=/usr/bin/clang-20" >> "$GITHUB_ENV"
+          test -f /usr/lib/llvm-20/lib/libclang-20.so.1
+          echo "PCC_CPP_INVENTORY_LIBCLANG=/usr/lib/llvm-20/lib/libclang-20.so.1" >> "$GITHUB_ENV"
 
       # Ubuntu refuses every unprivileged perf event. The kernel's own default
       # lets a user sample the user-space code of that user's processes.
