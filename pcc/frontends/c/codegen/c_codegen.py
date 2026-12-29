@@ -7907,8 +7907,23 @@ class CCodeGenerator(
             expected, ir.PointerType
         ):
             return self.builder.bitcast(arg, expected)
+        if isinstance(expected, ir.PointerType) and self._is_aarch64_linux_va_list(arg.type):
+            # The library table declares a va_list parameter as a pointer.
+            # AAPCS64 passes this 32-byte structure as the address of a copy.
+            copy = self._alloca_in_entry(arg.type, "va_list.copy")
+            self.builder.store(arg, copy)
+            return self.builder.bitcast(copy, expected)
         # Numeric conversions
         return self._implicit_convert(arg, expected)
+
+    def _is_aarch64_linux_va_list(self, ir_type):
+        from pcc.backend.self_backend_target_match import is_aarch64_linux_triple
+
+        if not is_aarch64_linux_triple(str(self.module.triple)) or not _is_struct_ir_type(ir_type):
+            return False
+        members = self._aggregate_member_ir_types(ir_type)
+        return (len(members) == 5 and all(isinstance(member, ir.PointerType) for member in members[:3])
+                and all(isinstance(member, ir.IntType) and member.width == 32 for member in members[3:]))
 
     def _transparent_union_argument(self, arg, expected, arg_node):
         """GCC "Common Type Attributes": pass one member's value as the union.

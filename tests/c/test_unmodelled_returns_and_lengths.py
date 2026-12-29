@@ -92,3 +92,14 @@ def test_the_code_of_a_structure_copy_does_not_grow_with_the_structure(target):
                   "__builtin_memset(q, 7, sizeof v); use(*p); return k ? *q : v; }" % length)
         sizes.append(len(emit_owned_object(_ir(source, target), target)))
     assert abs(sizes[1] - sizes[0]) < 200 and sizes[1] < 8000
+
+
+@pytest.mark.parametrize("target", TARGETS)
+def test_a_library_function_without_a_header_takes_a_va_list(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    source = ("int f(char *p, const char *t, ...) { __builtin_va_list l; __builtin_va_start(l, t);"
+              " int r = vsprintf(p, t, l); __builtin_va_end(l); return r; }")
+    text = _ir(source, target)
+    assert emit_owned_object(text, target)
+    # The callee may change its copy only.
+    assert ("va_list.copy" in text) == (target == "aarch64-unknown-linux-gnu")
