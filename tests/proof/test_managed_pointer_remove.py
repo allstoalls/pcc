@@ -24,6 +24,7 @@ def test_projection():
 
 @pytest.mark.parametrize("old,new",[
     ("probe = (probe + 1) & mask","probe = (probe + 2) & mask"),
+    ("if hole < 0:", "if hole > 0:"),
     ("if ((probe - home) & mask) >= ((probe - hole) & mask):","if ((probe - home) & mask) > ((probe - hole) & mask):"),
     ("store_ptr(slots, hole * 8, key)\n                hole = probe","store_ptr(slots, probe * 8, key)\n                hole = probe"),
     ("store_ptr(slots, hole * 8, null())","store_ptr(slots, probe * 8, null())"),
@@ -196,6 +197,15 @@ class RemoveTable(Table):
         # every old survivor is found at the deterministic physical witness,
         # every new resident came from an old slot, and the selected key is gone.
         assert removed not in physical
+        from pcc.proof.allocator_hash_probe_source import Vacancy
+        removed_home=hashptr(removed)&mask
+        offset=first_zero_offset(bits,removed_home,0,self.cap,physical.__getitem__)
+        destination=(removed_home+offset)&mask
+        assert offset<self.cap and not physical[destination]
+        assert all(physical[(removed_home+d)&mask] for d in range(offset))
+        assert managed_probe([(removed_home+d)&mask for d in range(self.cap)],
+                             physical.__getitem__,removed)==Vacancy(destination)
+        assert self.probe(removed)==Vacancy(destination)
         for target in self.residents:
             final_slot=last_matching_slot(self.cap,physical.__getitem__,target)
             old_slot=last_matching_slot(self.cap,before.__getitem__,target)
@@ -433,3 +443,23 @@ def test_false_registry_claim_rejected(theorem,old,new):
         Session()._check_source("<false registry lookup>",
             "pcc.proof.managed_pointer_remove_registry",
             head+"def "+theorem+"("+tail.replace(old,new,1))
+
+
+
+def test_removed_vacancy_kernel_and_independent_certificate(tmp_path):
+    cert=tmp_path/"remove-vacancy.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_remove_vacancy.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_false_removed_hit_rejected():
+    source=(PROOF/"managed_pointer_remove_vacancy.py").read_text()
+    head,tail=source.split("def removed_lookup_vacancy(",1)
+    old="Vacancy(physical_index(bits,home(read(origin)),first_zero_offset"
+    assert tail.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<false removed hit>",
+            "pcc.proof.managed_pointer_remove_vacancy",
+            head+"def removed_lookup_vacancy("+tail.replace(old,old.replace("Vacancy","Hit")))

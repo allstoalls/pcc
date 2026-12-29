@@ -536,7 +536,15 @@ int main(void) {
     expected[current]=NULL;
     if(pcc_gc_managed_pointer_index_remove(removed)!=1 || pcc_py_gc_managed_pointer_count!=count-1 ||
        pcc_py_gc_managed_pointer_slots!=table || table[hole]!=moved) return 17;
-    if(pcc_gc_managed_pointer_find_slot(table,cap,removed)>=0 ||
+    /* Independently locate the first empty slot in the removed key's own
+     * cyclic lookup roster. A removed-key lookup must return that exact
+     * negative vacancy encoding before the repeated no-write removal. */
+    int64_t removed_home=pcc_gc_index_py_hash_ptr(removed)&mask;
+    int64_t vacancy_offset=0;
+    while(vacancy_offset<cap && expected[(removed_home+vacancy_offset)&mask]) vacancy_offset++;
+    if(vacancy_offset==cap) return 43;
+    int64_t vacancy=(removed_home+vacancy_offset)&mask;
+    if(pcc_gc_managed_pointer_find_slot(table,cap,removed)!=-vacancy-1 ||
        pcc_gc_managed_pointer_index_remove(removed)!=0 ||
        pcc_gc_managed_pointer_index_remove(NULL)!=0 ||
        pcc_gc_managed_pointer_index_remove((void *)(uintptr_t)3)!=0 ||
