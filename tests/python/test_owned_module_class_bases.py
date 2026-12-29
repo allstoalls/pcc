@@ -28,9 +28,9 @@ def _generate(source):
 
 @pytest.mark.parametrize("header,base,qualified", [
     ("import threading\n", "threading.get_ident", "threading.get_ident"),
-    ("from typing import Literal\n", "Literal", "typing.Literal"),
-    ("import typing\n", "typing.Literal", "typing.Literal"),
-    ("from typing import Final as Base\n", "Base", "typing.Final"),
+    ("from typing import get_origin\n", "get_origin", "typing.get_origin"),
+    ("import typing\n", "typing.get_origin", "typing.get_origin"),
+    ("from typing import cast as Base\n", "Base", "typing.cast"),
 ])
 def test_owned_module_name_without_a_native_class_is_rejected(header, base, qualified):
     source = header + "\n\nclass Derived(" + base + "):\n    a: int = 1\n"
@@ -63,6 +63,9 @@ def test_owned_module_name_without_a_native_class_is_rejected(header, base, qual
     "from typing import IO\nclass Derived(IO):\n    a: int = 1\n",
     "import typing\nclass Derived(typing.IO):\n    a: int = 1\n",
     "from typing import BinaryIO as Base\nclass Derived(Base):\n    a: int = 1\n",
+    "from typing import Literal\nclass Derived(Literal):\n    a: int = 1\n",
+    "import typing\nclass Derived(typing.Literal):\n    a: int = 1\n",
+    "from typing import Final as Base\nclass Derived(Base):\n    a: int = 1\n",
     # A TypedDict class binds a typing form (typeddict_classes.py).
     "from typing import TypedDict\n\n\nclass D(TypedDict):\n    a: int\n\n\nclass E(D, total=False):\n    b: str\n",
     "import typing\n\n\nclass D(typing.TypedDict):\n    a: int\n",
@@ -204,10 +207,46 @@ except TypeError as error:
 @pytest.mark.integration
 def test_compile_time_only_provider_class_base_is_rejected(tmp_path, pcc_runtime_archive):
     source = tmp_path / "meta.py"
-    source.write_text("import typing\n\n\nclass Meta(typing.Literal):\n    pass\n\n\nprint(Meta)\n")
-    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.Literal"):
+    source.write_text("import typing\n\n\nclass Meta(typing.get_origin):\n    pass\n\n\nprint(Meta)\n")
+    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.get_origin"):
         compile_python(str(source), str(tmp_path / "meta"), backend="self", ir_scaffold_mode="on",
                        runtime_archive=str(pcc_runtime_archive))
+
+
+@pytest.mark.integration
+def test_typing_special_forms_resolve_before_the_class_body(tmp_path, pcc_runtime_archive):
+    _check_provider_program(tmp_path, pcc_runtime_archive, "special_bases", '''import typing
+from typing import Annotated as Tag, Final as Base, Literal
+
+events = []
+def key():
+    events.append("key")
+    return 5
+
+try:
+    class Meta(typing.Literal):
+        events.append("literal body")
+except TypeError as exc:
+    print(str(exc), events)
+try:
+    class Bad(Base):
+        events.append("final body")
+except TypeError as exc:
+    print(str(exc), events)
+try:
+    class BadValue(Literal[key()]):
+        events.append("value body")
+except TypeError as exc:
+    print(str(exc), events)
+
+class Owner:
+    def read(self):
+        return 7
+class Derived(Tag[Owner, "label"]):
+    def read(self):
+        return super().read() + 5
+print(Derived.__bases__ == (Owner,), Derived().read(), Derived.__orig_bases__[0] == Tag[Owner, "label"])
+''')
 
 
 @pytest.mark.integration

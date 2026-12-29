@@ -57,14 +57,20 @@ _PROTOCOL_MODULE_CLASSES = (
     "TextIO",
 )
 
+# Class creation must evaluate the subscript before calling __mro_entries__.
+# A special form can raise a catchable TypeError there, or supply a real
+# base, as Annotated[Owner, ...] does.
+_SPECIAL_FORMS = (
+    "Annotated", "ClassVar", "Final", "Literal", "LiteralString", "Never", "NoReturn", "NotRequired",
+    "Optional", "ReadOnly", "Required", "Self", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs",
+)
+
 
 def _value_modules() -> dict:
     result = {}
     for owner, names in (
-        (FORMS, (
-            "Annotated", "Any", "AnyStr", "ClassVar", "Dict", "Final", "FrozenSet", "List", "Literal",
-            "LiteralString", "Never", "NewType", "NoReturn", "NotRequired", "Optional", "ReadOnly", "Required",
-            "Self", "Set", "Text", "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union",
+        (FORMS, _SPECIAL_FORMS + (
+            "Any", "AnyStr", "Dict", "FrozenSet", "List", "NewType", "Set", "Text", "Tuple", "Type", "Union",
             "assert_never", "assert_type", "cast", "clear_overloads", "dataclass_transform", "disjoint_base", "final",
             "get_args", "get_origin", "get_overloads", "no_type_check", "overload", "override", "reveal_type",
         )),
@@ -96,7 +102,7 @@ FINAL_MARK = "__final__"
 _OVERLOAD_READERS = ("clear_overloads", "get_overloads")
 # Resolve aliases through __mro_entries__ and inherit the actual IO and
 # protocol classes with their abstract methods. Import discovery uses this too.
-RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + (
+RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + _SPECIAL_FORMS + (
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
 )
 

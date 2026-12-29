@@ -70,11 +70,23 @@ PROTOCOL_MODULE_CLASSES = {
 }
 
 
+SPECIAL_FORMS = {
+    "Annotated", "ClassVar", "Final", "Literal", "LiteralString", "Never", "NoReturn", "NotRequired",
+    "Optional", "ReadOnly", "Required", "Self", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs",
+}
+
+
+def _base_provider(name):
+    if name in SPECIAL_FORMS:
+        return "_typing_forms"
+    return "_typing_protocols" if name in PROTOCOL_MODULE_CLASSES else "_typing_aliases"
+
+
 @pytest.mark.parametrize("name", sorted(
-    {n for n, owner in VALUE_MODULES.items() if owner == "_typing_aliases"} | PROTOCOL_MODULE_CLASSES
+    {n for n, owner in VALUE_MODULES.items() if owner == "_typing_aliases"} | PROTOCOL_MODULE_CLASSES | SPECIAL_FORMS
 ))
 def test_class_base_needs_the_same_provider_as_a_runtime_read(name):
-    provider = "_typing_protocols" if name in PROTOCOL_MODULE_CLASSES else "_typing_aliases"
+    provider = _base_provider(name)
     for header, spelling in [("import typing as T", "T." + name), (f"from typing import {name} as A", "A")]:
         source = header + "\nclass C(" + spelling + "): pass\n"
         assert provider in _iter_source_import_specs(source, top_level_only=False)
@@ -90,6 +102,9 @@ def test_class_base_needs_the_same_provider_as_a_runtime_read(name):
     ("import typing as T", "T.SupportsAbs[int]", "SupportsAbs"),
     ("from typing import IO", "IO[str]", "IO"),
     ("import typing as T", "T.TextIO", "TextIO"),
+    ("from typing import Final as Base", "Base", "Final"),
+    ("import typing as T", "T.Literal[42]", "Literal"),
+    ("import typing as T", "T.Annotated[int, 'unit']", "Annotated"),
 ])
 def test_both_lifts_bind_the_alias_in_the_base(tmp_path, header, base, name):
     source = f"{header}\nclass Child({base}): pass\n"
@@ -99,7 +114,7 @@ def test_both_lifts_bind_the_alias_in_the_base(tmp_path, header, base, name):
         _, exports, _ = build_closed_world_context([str(path)], ["child"], lift_indices=indices)
         info = exports["child"]["Child"]
         assert len(info["base_names"]) == 1
-        owner = "_typing_protocols" if name in PROTOCOL_MODULE_CLASSES else "_typing_aliases"
+        owner = _base_provider(name)
         assert info["base_origins"] == ((info["base_names"][0], owner + "." + name),)
 
 
