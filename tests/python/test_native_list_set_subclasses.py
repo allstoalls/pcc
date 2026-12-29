@@ -152,6 +152,66 @@ for item in L([4, 5]):
 nested = L()
 nested.append(nested)
 print(nested)
+
+
+class Left(list):
+    def __add__(self, other):
+        calls.append(("left", self is other))
+        if self is other:
+            return self
+        if self:
+            raise ValueError("stop here")
+        return NotImplemented
+
+
+class Right:
+    def __radd__(self, other):
+        calls.append(("right", other is left))
+        return other
+
+
+calls = []
+left = Left()
+right = Right()
+print("aliases", (left + left) is left, (left + right) is left)
+left.append(2)
+show("raised once", lambda: left + right)
+print(calls)
+
+
+def incomplete():
+    yield 7
+    raise ValueError("after one")
+
+
+items = L([9])
+keys = S([9])
+show("partial list init", lambda: list.__init__(items, incomplete()))
+show("partial set init", lambda: set.__init__(keys, incomplete()))
+print("kept", list(items), sorted(keys))
+print("update", keys.update([8], (9, 8)), sorted(keys))
+print("extend", items.extend(items), list(items))
+items.append(items)
+print("append self", items[-1] is items)
+items.clear()
+show("unhashable", lambda: keys.add(items))
+print("after hash error", sorted(keys))
+
+
+class Iterating(list):
+    def __iter__(self):
+        print("foreign iterator")
+        return iter([99])
+
+
+seq = Iterating([1, 2])
+seq.extend(seq)
+seq += seq
+print("aliased", len(seq), seq[0], seq[-1])
+list.__init__(seq, seq)
+print("cleared", len(seq))
+seq.extend(Iterating([3, 4]))
+print("foreign", len(seq), seq[0])
 '''
 
 
@@ -168,7 +228,7 @@ def _strict_ir(source):
 def test_container_subclasses_lower_natively_and_mark_their_classes():
     text = _strict_ir(PROGRAM)
     assert "strict.nolib.stub" not in text
-    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 5
+    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 7
 
 
 def test_unbound_list_contains_direct_call_and_binding_controls():

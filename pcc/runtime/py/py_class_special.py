@@ -3445,35 +3445,69 @@ _BINARY_CANDIDATE = 10
 _BINARY_RESULT = 12
 
 
+def _binary_function_slots(slots, receiver_index: int, method_index: int, argument_index: int,
+                           kind: int, extra_slot) -> int:
+    """Use the two already selected roots. A positive result declines before calling.
+
+    The outer binary frame owns both operands, the semantic classes and
+    the method chosen before either callback. A function descriptor that
+    binds its receiver would prepend it to the private one-argument tuple.
+    Give the same two occurrences to the non-consuming positional binder.
+    """
+    if (kind != 1 and kind != 2) or ptr_is_null(extra_slot) == 0:
+        return 1
+    method = ptr_add(slots, method_index * C_POINTER_SIZE)
+    descriptor = load_ptr(method, 0)
+    if (ptr_is_null(descriptor) != 0 or is_tagged_int(descriptor) != 0
+            or load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC
+            or _function_binds_instance(descriptor) == 0
+            or py_obj_call_context_is_deferred() != 0 or py_err_occurred() != 0):
+        return 1
+    sources = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(sources, 0, ptr_add(slots, receiver_index * C_POINTER_SIZE))
+    store_ptr(sources, C_POINTER_SIZE, ptr_add(slots, argument_index * C_POINTER_SIZE))
+    candidate = ptr_add(slots, _BINARY_CANDIDATE * C_POINTER_SIZE)
+    if py_obj_call_vector_borrowed_roots(method, null(), sources, 2, candidate, 0) != 0:
+        return -1
+    if ptr_is_null(load_ptr(candidate, 0)) != 0 or py_err_occurred() != 0:
+        return -1
+    return 0
+
+
 def _binary_selected_attempt(slots, tokens, receiver_index: int, class_index: int,
                              method_index: int, record, argument_index: int, extra_slot) -> int:
     # extra_slot: the caller's authoritative slot of a trailing argument
     # (pow()'s modulus), or NULL for an ordinary binary operation.
-    if load_i64(record, 0) == 0:
+    kind: int = load_i64(record, 0)
+    if kind == 0:
         return 0
-    count: int = 1
-    if ptr_is_null(extra_slot) == 0:
-        count = 2
-    if _special_tuple_new(slots, tokens, _BINARY_ARGS, count) != 0:
-        return -1
-    py_tuple_set_item(load_ptr(slots, _BINARY_ARGS * C_POINTER_SIZE), 0,
-        load_ptr(slots, argument_index * C_POINTER_SIZE))
-    if count == 2 and py_err_occurred() == 0:
-        py_tuple_set_item(load_ptr(slots, _BINARY_ARGS * C_POINTER_SIZE), 1,
-            load_ptr(extra_slot, 0))
-    if py_err_occurred() != 0:
-        return -1
-    status: int = _special_invoke_selected(
-        ptr_add(slots, receiver_index * C_POINTER_SIZE),
-        ptr_add(slots, class_index * C_POINTER_SIZE),
-        ptr_add(slots, method_index * C_POINTER_SIZE), record,
-        ptr_add(slots, _BINARY_ARGS * C_POINTER_SIZE),
-        ptr_add(slots, _BINARY_CANDIDATE * C_POINTER_SIZE), null())
+    status: int = _binary_function_slots(slots, receiver_index, method_index, argument_index, kind, extra_slot)
+    packed: int = 1 if status > 0 else 0
+    if packed != 0:
+        count: int = 1
+        if ptr_is_null(extra_slot) == 0:
+            count = 2
+        if _special_tuple_new(slots, tokens, _BINARY_ARGS, count) != 0:
+            return -1
+        py_tuple_set_item(load_ptr(slots, _BINARY_ARGS * C_POINTER_SIZE), 0,
+            load_ptr(slots, argument_index * C_POINTER_SIZE))
+        if count == 2 and py_err_occurred() == 0:
+            py_tuple_set_item(load_ptr(slots, _BINARY_ARGS * C_POINTER_SIZE), 1,
+                load_ptr(extra_slot, 0))
+        if py_err_occurred() != 0:
+            return -1
+        status = _special_invoke_selected(
+            ptr_add(slots, receiver_index * C_POINTER_SIZE),
+            ptr_add(slots, class_index * C_POINTER_SIZE),
+            ptr_add(slots, method_index * C_POINTER_SIZE), record,
+            ptr_add(slots, _BINARY_ARGS * C_POINTER_SIZE),
+            ptr_add(slots, _BINARY_CANDIDATE * C_POINTER_SIZE), null())
     if status != 0:
         return -1
     if _special_adopt(slots, tokens, _BINARY_CANDIDATE) != 0:
         return -1
-    _special_drop(slots, tokens, _BINARY_ARGS)
+    if packed != 0:
+        _special_drop(slots, tokens, _BINARY_ARGS)
     value = load_ptr(slots, _BINARY_CANDIDATE * C_POINTER_SIZE)
     if ptr_eq(value, global_load_ptr("py_NotImplemented")) != 0:
         _special_drop(slots, tokens, _BINARY_CANDIDATE)
