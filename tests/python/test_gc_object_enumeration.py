@@ -278,6 +278,9 @@ INSERT_PROGRAM = r"""
 extern int64_t pcc_py_gc_managed_pointer_cap;
 extern int64_t pcc_py_gc_managed_pointer_count;
 extern PyObject **pcc_py_gc_managed_pointer_slots;
+extern void *pcc_py_gc_managed_pointer_published;
+extern void *pcc_py_gc_index_retired_tables;
+extern int64_t pcc_gc_managed_pointer_index_seen(void *);
 extern int64_t pcc_gc_managed_pointer_index_contains(void *);
 extern int64_t pcc_gc_managed_pointer_index_insert(void *);
 extern int64_t pcc_gc_managed_pointer_rehash(int64_t);
@@ -300,6 +303,10 @@ int main(void) {
     pcc_py_gc_minor_graph_lock();
     int64_t cap=pcc_py_gc_managed_pointer_cap;
     PyObject **table=pcc_py_gc_managed_pointer_slots;
+    struct Published { PyObject **slots; int64_t cap; };
+    struct Retired { struct Retired *next; void *block; };
+    struct Published *old_record=(struct Published *)pcc_py_gc_managed_pointer_published;
+    if(!old_record || old_record->slots!=table || old_record->cap!=cap) return 31;
     int64_t slot=pcc_gc_managed_pointer_find_slot(table,cap,roots[0]);
     if(slot<0 || slot>=cap || table[slot]!=roots[0]) return 13;
     if(pcc_gc_managed_pointer_index_insert(roots[0])!=0 ||
@@ -324,6 +331,15 @@ int main(void) {
        remains present. Equality of counts excludes invented residents. */
     PyObject **copied=pcc_py_gc_managed_pointer_slots;
     int64_t copied_cap=pcc_py_gc_managed_pointer_cap;
+    struct Published *fresh=(struct Published *)pcc_py_gc_managed_pointer_published;
+    if(!fresh || fresh==old_record || fresh->slots!=copied || fresh->cap!=copied_cap) return 32;
+    int found_record=0,found_table=0;
+    for(struct Retired *r=(struct Retired *)pcc_py_gc_index_retired_tables;r;r=r->next) {
+        if(r->block==(void *)old_record) found_record=1;
+        if(r->block==(void *)table) found_table=1;
+    }
+    if(!found_record || !found_table || old_record->slots!=table || old_record->cap!=cap) return 33;
+    if(pcc_gc_managed_pointer_index_seen(roots[0])!=1 || pcc_gc_managed_pointer_index_seen(roots[1])!=1) return 34;
     int64_t copied_count=0;
     for(int64_t i=0;i<copied_cap;++i) {
         if(!copied[i]) continue;
