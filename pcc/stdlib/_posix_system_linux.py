@@ -852,8 +852,7 @@ def statx(path, mask, *, flags=0, dir_fd=None, follow_symlinks=True):
         the link points to.
 
     It's an error to use dir_fd or follow_symlinks when specifying path as
-      an open file descriptor.
-    """
+      an open file descriptor."""
     name = b""
     directory = 0
     by_descriptor = _k.names_descriptor(path)
