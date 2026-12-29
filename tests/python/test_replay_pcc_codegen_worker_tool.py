@@ -371,6 +371,31 @@ def test_capture_context_exports_real_selected_singleton_without_codegen(tmp_pat
     assert again.returncode != 0 and "existing" in again.stderr
 
 
+def test_capture_keeps_entry_and_same_named_package_in_separate_manifests(tmp_path):
+    from pcc.frontends.python import pipeline_frontend_workers as workers
+
+    entry = tmp_path / "tool.py"
+    entry.write_text("import tool\nprint(tool.VALUE)\n", encoding="utf-8")
+    package = tmp_path / "tool" / "__init__.py"
+    package.parent.mkdir()
+    package.write_text("VALUE = 42\n", encoding="utf-8")
+    original = workers.write_worker_manifest
+    receipt = _load_tool().capture_host_context(
+        host_source_root=ROOT, entry=entry, modules=["__main__", "tool"],
+        output_dir=tmp_path / "captured", jobs=1,
+    )
+    assert workers.write_worker_manifest is original
+    first, second = receipt["manifests"]
+    assert first["index"] != second["index"]
+    for selected, source in [(first, entry), (second, package)]:
+        manifest = workers.read_worker_manifest(selected["manifest"])
+        assert manifest["entry_module"] == "__main__"
+        assert manifest["assigned_indices"] == [selected["index"]]
+        assert manifest["module_names"][selected["index"]] == selected["module"]
+        assert Path(manifest["src_paths"][selected["index"]]) == source
+        assert not Path(manifest["result_path"]).exists()
+
+
 def test_capture_context_refuses_duplicate_modules_before_work(tmp_path):
     tool = _load_tool()
     out = tmp_path / "capture"
@@ -383,9 +408,10 @@ def test_capture_context_refuses_duplicate_modules_before_work(tmp_path):
 
 
 def test_capture_context_does_not_fall_through_to_compile(tmp_path, monkeypatch):
-    from pcc.frontends.python import pipeline
+    from pcc.frontends.python import pipeline, pipeline_frontend_workers
 
     tool = _load_tool()
+    original = pipeline_frontend_workers.write_worker_manifest
     source = tmp_path / "single.py"
     source.write_text("print(42)\n", encoding="utf-8")
     out = tmp_path / "capture"
@@ -403,3 +429,4 @@ def test_capture_context_does_not_fall_through_to_compile(tmp_path, monkeypatch)
         )
     assert not (out / "capture.json").exists()
     assert not (out / "unbuilt").exists()
+    assert pipeline_frontend_workers.write_worker_manifest is original

@@ -48,7 +48,9 @@ def _discover_stage1_closure(
     entry_src = os.path.abspath(entry_src)
     if not os.path.isfile(entry_src):
         raise pipeline.PyPipelineError("input file not found: " + entry_src)
-    module_name = pipeline._module_name_from_src(entry_src)
+    # A script can share its stem with a builtin or an imported package.
+    # Use the executable's identity even if both names are in the graph.
+    module_name = pipeline._entry_module_name_from_src(entry_src)
     ir_scaffold_mode = pipeline._resolve_ir_scaffold_mode(ir_scaffold_mode)
     direct_indexed_assembly = str(
         os.environ.get("PCC_DIRECT_INDEXED_KERNEL_EMIT", "") or ""
@@ -71,10 +73,12 @@ def _discover_stage1_closure(
                 modules,
                 recursive_stdlib=effective_recursive_stdlib,
                 ir_scaffold_mode=ir_scaffold_mode,
+                entry_module=module_name,
             )
             pipeline._validate_package_site_native_abi(sources)
     if (not modules or len(sources) != len(modules)
-            or len(set(modules)) != len(modules) or module_name not in modules):
+            or len(set(modules)) != len(modules)
+            or modules[0] != module_name or sources[0] != entry_src):
         raise pipeline.PyPipelineError("invalid production source closure")
     options = {
         "entry_module": module_name,

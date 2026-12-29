@@ -77,6 +77,26 @@ def test_probe_matches_production_discovery_node_set(package_entry, monkeypatch)
     assert not (package_entry.parent / "never-produced").exists()
 
 
+@pytest.mark.parametrize("stem", ["gc", "tool"])
+def test_probe_keeps_the_script_distinct_from_its_import(tmp_path, monkeypatch, stem):
+    entry = tmp_path / (stem + ".py")
+    if stem == "tool":
+        package = tmp_path / stem
+        package.mkdir()
+        (package / "__init__.py").write_text("VALUE = 42\n", encoding="utf-8")
+        entry.write_text("import tool\nprint(tool.VALUE)\n", encoding="utf-8")
+    else:
+        (tmp_path / "helper.py").write_text("VALUE = 42\n", encoding="utf-8")
+        entry.write_text("from helper import VALUE\nprint(VALUE)\n", encoding="utf-8")
+    production = _production_nodes(entry, monkeypatch)
+    sources, modules, options, _ = tool._discover_stage1_closure(str(entry), ir_scaffold_mode="on")
+    assert set(zip(modules, sources)) == production
+    assert options["entry_module"] == "__main__"
+    assert dict(zip(modules, sources))[options["entry_module"]] == str(entry)
+    if stem == "tool":
+        assert ("tool", str(package / "__init__.py")) in production
+
+
 @pytest.mark.parametrize("ir_scaffold_mode", ("on", "off"))
 def test_probe_uses_the_selected_production_modes(
     package_entry, monkeypatch, ir_scaffold_mode,

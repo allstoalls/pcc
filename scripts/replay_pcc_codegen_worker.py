@@ -288,10 +288,12 @@ def capture_host_context(
         # The child coordinator uses python -m pcc, so cwd is also part of
         # its import identity. Select the explicit source root for both.
         os.chdir(root)
-        from pcc.frontends.python import pipeline
+        from pcc.frontends.python import pipeline, pipeline_frontend_workers
         from pcc.driver.bootstrap_cache_identity import bootstrap_source_sha256
 
-        original = pipeline._write_python_frontend_worker_manifest
+        # Both WorkerManifestBatch.write and the single-manifest path call
+        # this serializer. Preserve the batch table for every delegated write.
+        original = pipeline_frontend_workers.write_worker_manifest
         receipt: dict = {}
 
         def capture_manifest(path, result_path, ir_dir, exports_path, ast_dir,
@@ -349,7 +351,7 @@ def capture_host_context(
             })
             raise _ContextCaptured()
 
-        pipeline._write_python_frontend_worker_manifest = capture_manifest
+        pipeline_frontend_workers.write_worker_manifest = capture_manifest
         try:
             # Use the same closed-world discovery and uncached coordinator as
             # compile_python_multi. Never call its outer compile/link driver:
@@ -357,7 +359,7 @@ def capture_host_context(
             # codegen or trigger an unrelated runtime build.
             src_paths, module_names, recursive_stdlib = (
                 pipeline._prepare_single_source_compile_closure(
-                    str(entry), pipeline._module_name_from_src(str(entry)),
+                    str(entry), pipeline._entry_module_name_from_src(str(entry)),
                     emit_llvm_only=False, ir_scaffold_mode="on",
                     recursive_stdlib=False, python_library=False,
                 )
@@ -365,7 +367,7 @@ def capture_host_context(
             entry_module = module_names[0]
             src_paths, module_names = pipeline._prepare_multi_source_compile_closure(
                 src_paths, module_names, recursive_stdlib=recursive_stdlib,
-                ir_scaffold_mode="on",
+                ir_scaffold_mode="on", entry_module=entry_module,
             )
             pipeline._validate_package_site_native_abi(src_paths)
             if any(module not in module_names for module in modules):
@@ -383,7 +385,7 @@ def capture_host_context(
         except _ContextCaptured:
             pass
         finally:
-            pipeline._write_python_frontend_worker_manifest = original
+            pipeline_frontend_workers.write_worker_manifest = original
         if not receipt or (out / "unbuilt").exists():
             raise ReplayError("source capture did not reach a codegen manifest")
         with (out / "capture.json").open("x", encoding="utf-8") as stream:
