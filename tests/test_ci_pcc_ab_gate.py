@@ -272,9 +272,10 @@ def test_numbered_marker_receipt_requires_exact_extended_time_budget(marker, par
     selection = ["tests/test_example.py::test_body"]
     inventory = dict(marker=marker, partition=partition, expected=selection,
                      selected=selection, gated_out=[], unexpected=[])
-    for i in range(3):
+    workers = 2 if marker == "not integration" else 3
+    for i in range(workers):
         artifact.put(f"pytest/inventory-gw{i}.json", inventory)
-    configuration = dict(marker=marker, workers=3, dist="loadgroup")
+    configuration = dict(marker=marker, workers=workers, dist="loadgroup")
     if partition != "all":
         configuration["partition"] = partition
     artifact.put("pytest/configuration.json", configuration)
@@ -466,9 +467,11 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
     assert gate.ORDINARY_SHARD_SECONDS == ORDINARY_SHARD_SECONDS == 5400
     assert gate.INTEGRATION_SHARD_SECONDS == INTEGRATION_SHARD_SECONDS == 7200
-    from scripts.ci_pytest_shards import DEFAULT_WORKERS, PLATFORM_SHARD_COUNTS, SHARD_COUNTS, WORKERS
+    from scripts.ci_pytest_shards import (
+        DEFAULT_WORKERS, ORDINARY_WORKERS, PLATFORM_SHARD_COUNTS, SHARD_COUNTS, WORKERS,
+    )
     assert (gate.SHARD_COUNTS, gate.PLATFORM_SHARD_COUNTS) == (SHARD_COUNTS, PLATFORM_SHARD_COUNTS)
-    assert gate.WORKERS == WORKERS and DEFAULT_WORKERS == 6
+    assert (gate.WORKERS, gate.ORDINARY_WORKERS) == (WORKERS, ORDINARY_WORKERS) and DEFAULT_WORKERS == 6
     assert 'len(inventories) == workers' in markers
 
 

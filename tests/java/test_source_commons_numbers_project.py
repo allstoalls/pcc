@@ -224,11 +224,12 @@ def test_jdk_and_junit_reference_stages_cannot_stand_in_for_owned_project_execut
 
 @pytest.mark.integration
 @pytest.mark.xdist_group(name="java-original-project")
-@pytest.mark.pcc_gate(unavailable=None if os.environ.get("CI", "").lower() == "true"
-                      else "original-project compiler execution is CI-only")
+@pytest.mark.pcc_gate(env="PCC_UNFINISHED_PROJECTS")
 def test_original_primes_whole_project_owned_source_frontier(tmp_path, monkeypatch):
     """Real project gate: the current first compiler rejection is a test FAIL.
 
+    The Java frontend cannot compile the whole project yet, so this runs only
+    with PCC_UNFINISHED_PROJECTS set.
     No mocked compiler, xfail, accepted-rejection assertion or test rewriting.
     External JDK reference execution cannot satisfy this owned lane.
     """

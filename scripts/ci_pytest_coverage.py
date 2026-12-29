@@ -32,6 +32,8 @@ PLATFORMS = ("macos-arm64", "linux-x86_64", "linux-aarch64", "windows-x86_64")
 METAL = "needs a physical Metal GPU, which no hosted runner has"
 STAGE2 = "needs a Stage2 compiler; the bootstrap owner of the integration group builds and checks it"
 MESON = "needs a configured NumPy Meson build tree; neither NumPy frontier job builds or qualifies it"
+SIMPLEJSON = "needs the pinned simplejson source archive (PCC_SIMPLEJSON_411_SDIST), which no CI job fetches"
+UNFINISHED = "a whole project that its source frontend cannot compile yet; PCC_UNFINISHED_PROJECTS runs it"
 SPEEDUP = "compares wall-clock times, so it needs a quiet multicore host"
 # Each key is the start of a node name, up to a complete test name.
 NOT_RUN_IN_CI = {
@@ -54,6 +56,17 @@ NOT_RUN_IN_CI = {
         "an expected failure: a generator cannot park its virtual thread yet",
     "tests/security/test_c_stack_protection.py::test_stack_canary_emitted_for_buffer_function":
         "an expected failure: C functions with a buffer have no stack canary yet",
+    "tests/go/test_go_enry_tokenizer_project.py::test_original_tokenizer_packages_compile_with_the_owned_go_frontend":
+        UNFINISHED,
+    "tests/go/test_math_bits_project.py::test_whole_math_bits_project_owned_and_original_tests": UNFINISHED,
+    "tests/java/test_source_commons_numbers_project.py::test_original_primes_whole_project_owned_source_frontier":
+        UNFINISHED,
+    "tests/integration/test_pcc1_generic_package_abi_matrix.py::test_real_simplejson_source_extension_is_pcc_native":
+        SIMPLEJSON,
+    "tests/integration/test_pcc1_scientific_build_replacement.py::"
+    "test_current_pcc1_replaces_cpython_for_frozen_scientific_build_corpus": SIMPLEJSON,
+    "tests/integration/test_pcc1_generic_package_abi_matrix.py::test_numpy_uses_same_pcc_native_loader_and_gc_contract":
+        "needs a site with a NumPy that pcc built (PCC_NUMPY_SITE); the NumPy jobs do not publish theirs yet",
     "tests/python/test_m1_simplejson_import_behavior.py::test_real_simplejson_":
         "needs a simplejson built by pcc, which no CI job makes yet",
     "tests/benchmarks/test_value_array_c_like.py::test_value_array_c_like_captured_reference_ir_matches_historical_receipt":

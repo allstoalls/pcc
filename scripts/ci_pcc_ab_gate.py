@@ -31,14 +31,15 @@ WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # This controller runs without the scripts package; a test keeps these equal to
 # ci_bootstrap_partition marker time budgets and ci_pytest_shards.SHARD_COUNTS,
-# PLATFORM_SHARD_COUNTS and WORKERS.
+# PLATFORM_SHARD_COUNTS, WORKERS and ORDINARY_WORKERS.
 BOOTSTRAP_SECONDS = 9000
 INTEGRATION_SECONDS = 3600
 ORDINARY_SHARD_SECONDS = 5400
 INTEGRATION_SHARD_SECONDS = 7200
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
-PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 8, "integration": 8}}
+PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 12, "integration": 10}}
 WORKERS = {"macos-arm64": 3}
+ORDINARY_WORKERS = {"linux-x86_64": 2, "macos-arm64": 2}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
 DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH
@@ -410,6 +411,8 @@ def validate_marker(archive, arm, platform, marker, partition, source_hash):
             and manifest.get("source", {}).get("clean_commit") is True,
             "marker input bundle source/run differs")
     workers = 6 if partition in ("bootstrap", "pressure") else WORKERS.get(platform, 6)
+    if marker == "not integration" and partition == "all":
+        workers = ORDINARY_WORKERS.get(platform, workers)
     expected_configuration = dict(marker=marker, workers=workers, dist="loadgroup")
     if partition != "all":
         expected_configuration["partition"] = partition

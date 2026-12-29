@@ -82,6 +82,8 @@ on:
       - "tests/conftest.py"
       - "tests/xdist_cpu_budget.py"
       - "tests/test_xdist_cpu_budget.py"
+      - "tests/uv_process_tree.py"
+      - "tests/test_uv_process_tree.py"
       - "tests/test_test_infrastructure_efficiency.py"
       - "uv.lock"
       - ".python-version"
@@ -366,6 +368,8 @@ on:
       - "tests/conftest.py"
       - "tests/xdist_cpu_budget.py"
       - "tests/test_xdist_cpu_budget.py"
+      - "tests/uv_process_tree.py"
+      - "tests/test_uv_process_tree.py"
       - "tests/test_test_infrastructure_efficiency.py"
       - "uv.lock"
       - ".python-version"
@@ -1270,7 +1274,7 @@ jobs:
           # One job per shard, and one for the GC pressure tests, which build
           # a runtime archive of their own. Few macOS machines are free at a time.
           shards = {'not integration': 24, 'integration': 16}
-          mac_shards = {'not integration': 8, 'integration': 8}
+          mac_shards = {'not integration': 12, 'integration': 10}
           jobs = []
           for platform, runner in runners.items():
               counts = mac_shards if platform == 'macos-arm64' else shards
@@ -2190,6 +2194,26 @@ jobs:
           ref: 80ebbc396aee40eedc1d829222f3362d10fa4c6c
           path: build/ds4-reference
           persist-credentials: false
+
+      # The replacement test of the proxy service runs one fixed version of it.
+      - uses: actions/checkout@v5
+        if: ${{ matrix.marker == 'integration' && matrix.partition != 'pressure' }}
+        env:
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: "core.autocrlf"
+          GIT_CONFIG_VALUE_0: "false"
+          GIT_CONFIG_KEY_1: "core.eol"
+          GIT_CONFIG_VALUE_1: "lf"
+        with:
+          ref: b4ce7759035ddd6be5af2a4451532b3870e64457
+          path: build/pinned-pproxy
+          sparse-checkout: projects/python-proxy
+          persist-credentials: false
+
+      - name: Name the pinned proxy source for its test
+        if: ${{ matrix.marker == 'integration' && matrix.partition != 'pressure' }}
+        shell: bash
+        run: echo "PCC_PPROXY_SOURCE=$PWD/build/pinned-pproxy/projects/python-proxy" >> "$GITHUB_ENV"
 
       - uses: actions/setup-python@v6
         with:

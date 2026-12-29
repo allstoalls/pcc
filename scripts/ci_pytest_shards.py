@@ -17,10 +17,10 @@ SHARD_COUNTS = {"not integration": 24, "integration": 16}
 # GitHub starts only a few macOS jobs at a time and cancels one that waits six
 # hours. Of 43 pytest jobs in run 52462164398, 25 never started, while the
 # others ran for 24 minutes on average.
-PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 8, "integration": 8}}
-# pyproject.toml starts six workers. Each holds about 300 MiB after collection,
-# so on a hosted macOS runner, which has three cores and leaves the tests less
-# than 3 GiB, six of them leave no room for the programs they start.
+PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 12, "integration": 10}}
+# pyproject.toml starts six workers. A hosted macOS runner has three cores and
+# leaves the tests less than 3 GiB, so six workers leave no room for the
+# programs they start.
 WORKERS = {"macos-arm64": 3}
 # #61 linux-x86_64 ordinary shard 1 ran six simultaneous pcc1 compiles
 # into their 900 s deadline. The exact old compiler and asyncio source
@@ -32,7 +32,9 @@ WORKERS = {"macos-arm64": 3}
 # Leave inner width to the existing per-worker CPU budget; fewer outer
 # workers reduce the latency of native compiles without changing test
 # selection, compiler options, runtime, memory or time acceptance limits.
-ORDINARY_WORKERS = {"linux-x86_64": 2}
+# On macOS three workers with a compiler each held up to 2.5 GiB of the 3 GiB in
+# run 52462164398, and 48 compiles of this group found no room to finish.
+ORDINARY_WORKERS = {"linux-x86_64": 2, "macos-arm64": 2}
 DEFAULT_WORKERS = 6
 FILE_PATTERNS = ("test_*.py", "*_test.py")  # pytest's python_files default
 

@@ -76,6 +76,10 @@ def _configured_sources(
     return site if installed else site.parent / "generated"
 
 
+def numpy_site_is_built() -> bool:
+    return bool(os.environ.get("PCC_NUMPY_SITE")) or (REPO / "build/head-truth/numpy-core/site").is_dir()
+
+
 def numpy_package_site() -> Path:
     """Select the same package site for the loader and the ABI checks."""
     return Path(

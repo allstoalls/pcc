@@ -395,10 +395,12 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
     assert 'sparse-checkout: ' + gate.FROZEN_SOURCE in baseline_checkout
     assert 'sparse-checkout-cone-mode: false' in baseline_checkout
     assert 'persist-credentials: false' in baseline_checkout
-    # Only the C program whose sources tests/ds4 pins by hash also keeps its bytes.
-    before, other_checkout = workflow.replace(baseline_checkout, '').split('GIT_CONFIG_COUNT:')
-    assert before.rsplit('\n      - ', 1)[1].startswith('uses: actions/checkout@v5\n')
-    assert 'repository: antirez/ds4' in other_checkout.split('\n      - ', 1)[0]
+    # The C program and the proxy, whose sources tests pin by hash, keep their bytes too.
+    parts = workflow.replace(baseline_checkout, '').split('GIT_CONFIG_COUNT:')
+    assert len(parts) == 3
+    for before, other_checkout, source in zip(parts, parts[1:], ('repository: antirez/ds4', 'path: build/pinned-pproxy')):
+        assert before.rsplit('\n      - ', 1)[1].startswith('uses: actions/checkout@v5\n')
+        assert source in other_checkout.split('\n      - ', 1)[0]
     assert 'git config' not in guard
     assert checkout_env == {
         'GIT_CONFIG_COUNT': '2',
@@ -553,7 +555,7 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
 
 @pytest.mark.parametrize("platform_id,ordinary,integration", [
     ("linux-x86_64", 2, 6), ("linux-aarch64", 6, 6),
-    ("macos-arm64", 3, 3), ("windows-x86_64", 6, 6),
+    ("macos-arm64", 2, 3), ("windows-x86_64", 6, 6),
 ])
 def test_platform_shards_use_exact_outer_width(tmp_path, platform_id, ordinary, integration):
     for marker, partition, workers in (("not integration", "all", ordinary),

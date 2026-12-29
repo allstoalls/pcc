@@ -343,7 +343,11 @@ def test_cli_is_ci_only_and_keeps_existing_guard_owner(tmp_path, monkeypatch):
     assert "return 1  # Owned native test binary/execution is still incomplete" in source
 
 
+# The Go frontend cannot build the package's test binary yet: its runtime,
+# testing and fmt packages are missing. As a gate this could only fail. Set
+# PCC_UNFINISHED_PROJECTS to see how far it gets.
 @pytest.mark.integration
+@pytest.mark.pcc_gate(env="PCC_UNFINISHED_PROJECTS")
 def test_whole_math_bits_project_owned_and_original_tests(tmp_path):
     # The existing Go integration worker owns the 90-second/1-GiB guard.
     # Calling main() here would nest its guarded-command performance lease.

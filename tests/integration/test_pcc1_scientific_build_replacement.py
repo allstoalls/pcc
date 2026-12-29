@@ -40,7 +40,7 @@ from tests.python.pcc1_gate import find_current_pcc1
 
 ROOT = Path(__file__).resolve().parents[2]
 NUMPY_SOURCE = ROOT / "projects" / "numpy-2.4.4"
-NUMPY_TREE_SHA256 = "3ab6d97b34440c2e5d02ed5458068533dfb72ac9372030cdd8daa0b55ce17525"
+NUMPY_TREE_SHA256 = "e5ebae1bf731db665b385bcc1f8da771a1f110d1397b3a44164a2a259827c0e7"
 SIMPLEJSON_SDIST_SHA256 = (
     "c08eb9f7a90f77ae470e19a07472e9a79ebc0d1c2315d86a72767665bd5ba79f"
 )
@@ -70,12 +70,16 @@ def _clean_tree_files(root: Path) -> list[Path]:
 
 
 def _tree_sha256(root: Path) -> str:
-    """Hash the release source tree, excluding local build/tool state."""
+    """Hash the release source tree, excluding local build/tool state.
+
+    Git stores the text files with LF. A checkout made before that rule keeps
+    the CRLF of a few files, and is the same source.
+    """
     digest = hashlib.sha256()
     for path in _clean_tree_files(root):
         digest.update(path.relative_to(root).as_posix().encode("utf-8"))
         digest.update(b"\0")
-        digest.update(path.read_bytes())
+        digest.update(path.read_bytes().replace(b"\r\n", b"\n"))
         digest.update(b"\0")
     return digest.hexdigest()
 
@@ -600,6 +604,9 @@ def _write_report(path: Path, report: dict[str, object]) -> None:
         destination.write_text(payload, encoding="utf-8")
 
 
+# Needs the pinned source archive, and only the Darwin arm64 linker makes an
+# extension from pcc's own objects.
+@pytest.mark.pcc_gate(env="PCC_SIMPLEJSON_411_SDIST", platforms=("darwin",), machines=("arm64",))
 def test_current_pcc1_replaces_cpython_for_frozen_scientific_build_corpus(
     tmp_path: Path,
     pcc_runtime_archive: Path,

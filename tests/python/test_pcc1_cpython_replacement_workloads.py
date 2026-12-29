@@ -164,7 +164,7 @@ def test_level_two_gate_is_one_hostless_owned_build_and_one_measured_run():
     gate = root / "tests" / "integration" / "test_pcc1_scientific_build_replacement.py"
     source = gate.read_text(encoding="utf-8")
 
-    assert "3ab6d97b34440c2e5d02ed5458068533dfb72ac9372030cdd8daa0b55ce17525" in source
+    assert "e5ebae1bf731db665b385bcc1f8da771a1f110d1397b3a44164a2a259827c0e7" in source
     assert "c08eb9f7a90f77ae470e19a07472e9a79ebc0d1c2315d86a72767665bd5ba79f" in source
     assert '"--no-index"' in source
     assert '"--build=owned"' in source

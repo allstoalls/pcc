@@ -9,7 +9,7 @@ import pytest
 
 from scripts.bootstrap_parity import native_environment
 from scripts.verify_nolibpython import linked_libraries
-from tests.integration.numpy_native_import import check_numpy_program, numpy_package_site
+from tests.integration.numpy_native_import import check_numpy_program, numpy_package_site, numpy_site_is_built
 from tests.integration.pcc_native_e2e import compile_run_assert_no_libpython, install_pcc_native
 from tests.integration.test_pcc1_scientific_build_replacement import (
     SIMPLEJSON_SDIST_SHA256,
@@ -67,6 +67,9 @@ def test_pure_python_wheel_uses_explicit_non_native_capability_profile(
     )
 
 
+# Needs the pinned source archive, and only the Darwin arm64 linker makes an
+# extension from pcc's own objects.
+@pytest.mark.pcc_gate(env="PCC_SIMPLEJSON_411_SDIST", platforms=("darwin",), machines=("arm64",))
 def test_real_simplejson_source_extension_is_pcc_native(
     tmp_path: Path, compiler: Path,
 ) -> None:
@@ -119,6 +122,7 @@ def test_real_simplejson_source_extension_is_pcc_native(
     )
 
 
+@pytest.mark.pcc_gate(probe=numpy_site_is_built)
 @pytest.mark.usefixtures("compiler")
 def test_numpy_uses_same_pcc_native_loader_and_gc_contract(tmp_path: Path) -> None:
     site = numpy_package_site()

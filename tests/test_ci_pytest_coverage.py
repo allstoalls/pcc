@@ -106,7 +106,7 @@ def planned_jobs(tmp_path, selection, full_chain="false"):
 def test_workflow_runs_each_shard_once_per_platform(tmp_path):
     jobs, chosen = planned_jobs(tmp_path, "both")
     assert chosen == list(MARKERS)
-    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 3 * (24 + 16 + 1) + 8 + 8 + 1
+    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 3 * (24 + 16 + 1) + 12 + 10 + 1
     for platform in coverage.PLATFORMS:
         for marker in MARKERS:
             rows = [row for row in jobs if (row["platform"], row["marker"]) == (platform, marker)]
@@ -481,8 +481,8 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
 
 
 @pytest.mark.parametrize("selection,full_chain,count", [
-    ("both", "false", 140), ("integration", "false", 60),
-    ("not integration", "false", 80), ("not integration", "true", 89),
+    ("both", "false", 146), ("integration", "false", 62),
+    ("not integration", "false", 84), ("not integration", "true", 95),
 ])
 def test_stage1_prerequisite_every_missing_shard_is_explicit_unrun(tmp_path, monkeypatch, selection, full_chain, count):
     planned, _ = planned_jobs(tmp_path, selection, full_chain)

@@ -530,7 +530,10 @@ def run(command, *, cwd, env, log_path, timeout, rss_limit, native=False, cancel
                     _publish_worker_tree(worker_state, sampled_at, rss_limit, process.pid, tree)
                 time.sleep(0.2)
             if process.returncode:
-                raise subprocess.CalledProcessError(process.returncode, command)
+                error = subprocess.CalledProcessError(process.returncode, command)
+                # A test report shows the exception, not the log file.
+                error.add_note(log_path.read_bytes()[-3000:].decode("utf-8", "replace"))
+                raise error
         finally:
             try:
                 if job:
