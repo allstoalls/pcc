@@ -207,3 +207,8 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
 Cargo manifests and jiter dependency without running upstream build scripts.
 The generated C and C++ files shipped in the distributions are references
 for Cython regeneration. These source checks do not qualify a native import.
+
+On macOS arm64, `test_protobuf_upb_link_and_import` in
+`tests/test_pcc_extension_link.py` runs each compiler through the public
+object and shared library commands. It checks the loaded image path, absence
+of libpython and descriptor identity after lookup by filename.
