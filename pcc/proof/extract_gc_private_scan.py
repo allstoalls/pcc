@@ -88,6 +88,24 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                  'py_threading_thread_start': 'eac7989c085d21e258b640441af58f2150c071dffbea1251923bb3968402b98d',
                  'py_dealloc_thread_thread': '749d432e95b6039eb4da7aaff7a58831f5363ceb4d08723551dcb17553624bdf',
                  'pcc_thread_gc_release_hold': 'f8a66025c8a1465986a7a37cbee4af0a23fbca1b8fb03a0bf2bf133bcc73ab2d'},
+ 'py_func.py': {'_func_new': '08052225466118a28d18b7c63405580913101d7c6f9cafe525f15b8d2762314e',
+                                  'py_func_attach_code_metadata': 'a5f9b5a97432dfcf25d2ee19c9b8c52991ddd8c3c0e79eb553793c9d4e8a4718'},
+ 'py_obj_ops_dispatch.py': {'_func_member_dict': 'de40e78ec8f3eb43e90a1475d698b47e57039615bde719e08718eae44ab8263a',
+                                  '_func_attribute_dict': '00f8a77f8e8c5335b6bd12acb7ddb694b3b342d2d63a14a44a35b5c19c497fb0',
+                                  'pcc_obj_setattr_by_record': '58a814dce681feeec9db34823d5e16537f4446539cb21dd48e3228864ddb7c1c'},
+ 'py_class.py': {'py_class_attrs_dict': '7bf052437b190fb7caec404660075d0dbf1ecaa08606f43f3ead29ad807f89de',
+                                  'py_class_attrs_retarget': '1f680626d24ebc79a6004ae01c3ee5e61d124223ca84c86eb31e5e0cf4bd7fd3',
+                                  'py_class_set_metaclass': '237b04e97023d1107b19344fc30cb42461efec3c5f4344458859b0e279783002',
+                                  'py_class_add_method': '0708213a538311a51e2cad00b765b1b9fb796735f881703a611eb7f9f0343f23',
+                                  'py_class_setattr': '60524516e15ea2269437a21437dab04c2a61690128d7c1686d19b3a393c63a96'},
+ 'py_class_create.py': {'py_class_new': 'db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b'},
+ 'py_tuple.py': {'py_tuple_new': '1a4fc3f030e19a837042e34a3f3ee9640d64761297fd098a6d230a91960467ef',
+                                  'py_tuple_set_item': '749648696c6c9d8afb91cd1cc423de76f1cacb416565e61ae3597adbe64d68ad',
+                                  'py_tuple_from_owned_roots': '83d078ad46026fb0d97a767c9304e35cc105145cd20dde146e4a6570ebb86309',
+                                  '_tuple_item_can_participate_in_cycle': 'fd77fe283cb049fada8e37bf170d2a185b80cc707dccdfa4385f4c106898833d',
+                                  '_tuple_track_if_needed': '75082fc7971084190b190d01e1e9f918553a1792029ebc81b8d4eac8fa85fadd'},
+ 'py_capi_collections_runtime.py': {'PyTuple_New': '729e791cd130bc908e9ae00443479ee04996b1c75757576c4238ef5bb73136c5',
+                                  'PyTuple_SetItem': 'ee7379d33bdf15a14f4aa96f208b2f131c3f25c3c7e196ccc857aa4025dbd2be'},
  'py_obj.py': {'pcc_gc_alloc': '2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df',
                'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b'},
  'freestanding_allocator.py': {'pcc_allocator_alloc_live_alone': '2a9217189ef93714eec6f3560184b95fcb2686d562809db7aa74e2cbbc7e37d1'},
@@ -95,7 +113,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
- 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': 'd72a0b1b82ea88c7d9e5a2c0a49232bd2ae9559b28227331597d7db680eb1728',
+ 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': '6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162',
                                              '_scan': '6b58cc6d3913e7b25cf60f557663b96ee395d3503d28e1cd49c27c3f25c6da1b',
                                              '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
                                              '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
@@ -114,7 +132,7 @@ def translate(root=ROOT):
     expected={"PY_FLAG_LIST_GENERATOR_FRAME":4194304,"PY_TYPE_LIST":5,
               "PY_TYPE_GEN":15,"PY_TYPE_COROUTINE":20,"PY_TYPE_TASK":28,
               "PY_TYPE_CONTINUATION":29,"PY_TYPE_VIRTUAL_THREAD":30,
-              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27}
+              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27,"PY_TYPE_TUPLE":7,"PY_TYPE_FUNC":9,"PY_TYPE_CLASS":10}
     for name,value in expected.items():
         wanted=normalized(ast.parse(f"{name} = {value}").body[0])
         if sum(normalized(node)==wanted for node in flag.body)!=1:
@@ -124,7 +142,7 @@ def translate(root=ROOT):
     from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
     if ABI_CONSTANTS["object.list.generator_frame_flag"]!=4194304:
         raise ValueError("unsupported private scan ABI flag")
-    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14),("thread",27)):
+    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14),("thread",27),("tuple",7),("func",9),("class",10)):
         if ABI_CONSTANTS["object.type."+name]!=value:
             raise ValueError("unsupported private scan ABI tag")
     for key,value in {
@@ -150,6 +168,8 @@ The LIST flag is type-specific and set by the private frame constructor;
 unmarked lists use the ordinary synchronized list entry. Virtual thread
 and channel pointer readers use stopped turns, not the scheduler mutex.
 Exception and iterator mutable owner slots use stopped turns too.
+Tuple construction can become tracked before its remaining plain stores;
+function members and class counted metadata are mutable after tracking.
 Object/flag
 identity, a successful stop and the existing exact disposition proof are
 premises. The Done value below is only the absence of a request in this
@@ -175,7 +195,7 @@ def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or private_list(tag, flag)
+    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or private_list(tag, flag)
 
 def stopped_request(tag:Nat,flag:Bool,cext:Bool,concurrent:Bool,live:Bool)->Bool:
     return concurrent and live and requires_stop(tag,flag,cext)

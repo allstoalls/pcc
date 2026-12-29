@@ -36,6 +36,9 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_IMMORTAL,
     PY_TYPE_CLASS,
     PY_TYPE_COROUTINE,
+    PY_TYPE_CONTINUATION,
+    PY_TYPE_DESCRIBED_LAYOUT,
+    PY_TYPE_FILE,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
     PY_TYPE_FUNC,
@@ -47,6 +50,10 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
+    PY_TYPE_TASK,
+    PY_TYPE_THREAD,
+    PY_TYPE_VIRTUAL_THREAD,
+    PY_TYPE_VTHREAD_CHANNEL,
     PY_TYPE_USER,
     PY_TYPE_WEAKREF,
 )
@@ -188,10 +195,6 @@ def _tuple_item_can_participate_in_cycle(item, depth: int = 0) -> int:
         return 0
     if not _ptr_can_have_header(item):
         return 0
-    if depth < 0:
-        depth = 0
-    if depth > 64:
-        return 0
 
     tag: int = load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag <= PY_TYPE_STR:
@@ -204,15 +207,15 @@ def _tuple_item_can_participate_in_cycle(item, depth: int = 0) -> int:
         return 1
     if tag == PY_TYPE_COROUTINE or tag == PY_TYPE_MEMORYVIEW or tag == PY_TYPE_WEAKREF:
         return 1
+    if (tag == PY_TYPE_THREAD or tag == PY_TYPE_TASK or tag == PY_TYPE_CONTINUATION
+            or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL
+            or tag == PY_TYPE_DESCRIBED_LAYOUT or tag == PY_TYPE_FILE):
+        return 1
     if tag == PY_TYPE_TUPLE:
-        length: int = load_i64(item, PYTUPLEOBJECT_LEN_OFFSET)
-        i: int = 0
-        while i < length:
-            child = pcc_gc_load_ptr(item, ptr_add(item, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
-            if _tuple_item_can_participate_in_cycle(child, depth + 1) != 0:
-                return 1
-            i = i + 1
-        return 0
+        # A nonempty nested tuple can carry a cycle, including after a
+        # later construction store. Do not inspect a mutable partial
+        # tuple or lose a real edge beyond an arbitrary recursion limit.
+        return 1 if load_i64(item, PYTUPLEOBJECT_LEN_OFFSET) > 0 else 0
     return 0
 
 

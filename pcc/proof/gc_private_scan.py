@@ -82,3 +82,10 @@ def fixed_mutable_types_request_stop(flag:Bool)->And[
         Eq[stopped_request(12,flag,False,True,True),True],
         Eq[stopped_request(14,flag,False,True,True),True]]:
     return Both(Refl(),Refl())
+
+
+def publication_families_request_stop(flag:Bool)->And[
+        Eq[stopped_request(7,flag,False,True,True),True],
+        And[Eq[stopped_request(9,flag,False,True,True),True],
+            Eq[stopped_request(10,flag,False,True,True),True]]]:
+    return Both(Refl(),Both(Refl(),Refl()))

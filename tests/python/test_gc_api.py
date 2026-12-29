@@ -146,7 +146,9 @@ def test_is_tracked_containers_true(tmp_path):
             print(gc.is_tracked([1, 2]))
             print(gc.is_tracked({"a": 1}))
             print(gc.is_tracked(C()))
-            # tuple of immutables is special: untracked
+            # Flat atomic tuples and the canonical empty tuple stay untracked.
+            # Nonempty nested tuples are conservatively tracked until a
+            # construction seal can justify immutability across all stores.
             print(gc.is_tracked((1, 2)))
             print(gc.is_tracked(((),)))
             print(gc.is_tracked(((1, 2), (3, 4))))
@@ -160,7 +162,7 @@ def test_is_tracked_containers_true(tmp_path):
             main()
         """)
     assert result.stdout.strip().split("\n") == [
-        "True", "True", "True", "False", "False", "False", "False"
+        "True", "True", "True", "False", "False", "True", "True"
     ]
 
 
