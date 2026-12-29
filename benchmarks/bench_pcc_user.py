@@ -35,6 +35,9 @@ def _launch_environment(directory: Path, source: Path, archive: Path, *, host: b
         "HOME": str(directory),
         "TMPDIR": str(directory / "tmp"),
         "XDG_CACHE_HOME": str(directory / "cache"),
+        # Both compilers can import package initializers from the source
+        # tree. Keep their bytecode outside the measured source closure.
+        "PYTHONPYCACHEPREFIX": str(directory / "pycache"),
         "LANG": os.environ.get("LANG", "en_US.UTF-8"),
         "PCC_SOURCE_ROOT": str(source),
         "PCC_REPO_ROOT": str(source),
@@ -51,8 +54,7 @@ def _launch_environment(directory: Path, source: Path, archive: Path, *, host: b
     if "LC_ALL" in os.environ:
         env["LC_ALL"] = os.environ["LC_ALL"]
     if host:
-        env.update(PYTHONPATH=str(source), PYTHONPYCACHEPREFIX=str(directory / "pycache"),
-                   PCC_NO_AUTO_PCC1="1")
+        env.update(PYTHONPATH=str(source), PCC_NO_AUTO_PCC1="1")
     return env
 
 

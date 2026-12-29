@@ -63,6 +63,8 @@ def test_compile_environment_binds_runtime_sources_and_archive(tmp_path, monkeyp
     assert env["PCC_SOURCE_ROOT"] == env["PCC_REPO_ROOT"] == str(root)
     assert env["PCC_RUNTIME_DIR"] == str(root / "pcc/runtime")
     assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
+    assert env["PYTHONPYCACHEPREFIX"] == str(tmp_path / "compiler/pycache")
+    assert ("PYTHONPATH" in env) is host
 
 
 def test_super_cases_separate_proxy_construction_from_method_binding(monkeypatch):
