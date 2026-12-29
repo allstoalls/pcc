@@ -16,6 +16,7 @@ from pcc.unsafe import (
     logical_shift_right_i64,
     atomic_cas_i64,
     cstr,
+    atomic_load_i32,
     atomic_load_i64,
     atomic_store_i64,
     atomic_rmw_i64,
@@ -3367,7 +3368,7 @@ def pcc_allocator_object_cells_enumerate_slice(
                     while cell < count and total < capacity and examined < budget:
                         obj = ptr_add(base, prefix + cell * stride)
                         if atomic_load_i64(obj, state_offset, "acquire") == GC_STATE_LIVE:
-                            flags: i64 = load_i32(obj, 12)
+                            flags: i64 = atomic_load_i32(obj, 12, "acquire")
                             if (flags & required_flags) == required_flags and (flags & excluded_flags) == 0:
                                 store_ptr(out, total * 8, obj)
                                 total = total + 1

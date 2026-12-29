@@ -9,7 +9,7 @@ from pcc.proof.extract_tracked_pool_duplicate import translate as validate_pool
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 RELEASE = "355bbe4220c0b74031cacdd88167587a6c33c9422ad6c6769db60890aa32fd14"
-REMOVE = "a34b87d923774bb7db3ec619da4b71520200765a55c48f56c1d924c6e0788752"
+REMOVE = "c1b99affe8e286b8f03c42daf73a5c29f397bbe1d34599d0b86a529d4f936d91"
 GLOBALS = {
     "py_gc_head": 'define_global_ptr_null("py_gc_head")',
     "pcc_gc_tracking_materialized": 'define_global_i32("pcc_gc_tracking_materialized", 0)',

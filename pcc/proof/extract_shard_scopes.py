@@ -13,12 +13,12 @@ UNLOCK = {"pcc_gc_tracked_shard_unlock", "_tracked_shard_unlock"}
 NAMES = LOCK | UNLOCK
 SCOPES = {
     ("freestanding_gc_backend0_incremental.py", "_find"): ("a36772691f03b72fbc190edcd677077589afb7c2cee53dee99ba7ae75717562b", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_hold"): ("08829c107504a3c95208ee552c22031a94e8d77f36f02d4ba7dc942a9eacb149", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_build"): ("4a0cab3969c1170001404c841c579a618296e9b4ed273a005ad2b0288bc16947", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_rooted"): ("361d8a98b8e8ea97e419a884cea1484d870df0496846188f69142b6c458d9f21", "shard", "concurrent != 0"),
-    ("freestanding_gc_backend0_incremental.py", "_sweep"): ("67a18aaa79b741a6d08b58ea75b12b37925a5eef14d27be49177d174e059c282", "shard", None),
+    ("freestanding_gc_backend0_incremental.py", "_hold"): ("f017e092436cc69c2d2e64e9f9f7d428017d5be05ca4970cafd63f3f4826636e", "shard", None),
+    ("freestanding_gc_backend0_incremental.py", "_build"): ("7e3372d6c00438bd5ca848af732752fab87e521d47ff6ce18826c3b954363bf1", "shard", None),
+    ("freestanding_gc_backend0_incremental.py", "_rooted"): ("fb653c220395191c2689449cc998ade317498b01354c54fb82a629ab2ed4ef71", "shard", "concurrent != 0"),
+    ("freestanding_gc_backend0_incremental.py", "_sweep"): ("237072d110d6bc366b9d1f96be6e7230db5dc10c776a9184ce8cd4336a6d5dae", "shard", None),
     ("freestanding_gc_tracking.py", "py_gc_track"): ("65dd70fe7f6ae5db9304d90bca86c5b27a28c2fcd35c1963d28d5e846cff2fbb", "index", "merged == 0"),
-    ("freestanding_gc_tracking.py", "py_gc_untrack"): ("2384a1e4caa87a495995c9d1ae462ae94b66d0476837110eb60824d672a50fd1", "index", "merged == 0"),
+    ("freestanding_gc_tracking.py", "py_gc_untrack"): ("b47bb5498cc8ef0e063ec970c1f01e9802e37a4ab2920bf7d16ae7492303f044", "index", "merged == 0"),
 }
 
 

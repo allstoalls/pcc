@@ -19,7 +19,7 @@ def test_borrowed_projection_is_current():
     ("tracking", "while ptr_eq(node, outer_head) == 0:", "while ptr_is_null(node) == 0:"),
     ("tracking", "if borrowed_young != 0:\n        return\n    store_i32", "if borrowed_young == 0:\n        return\n    store_i32"),
     ("tracking", "store_ptr(outer_head, _NODE_PREV, null())", "store_ptr(outer_head, _NODE_NEXT, null())"),
-    ("index", "store_ptr(side, 0, null())\n        return node", "store_ptr(side, 0, node)\n        return node"),
+    ("index", 'atomic_store_i64(side, 0, 0, "release")\n        return node', 'atomic_store_i64(side, 0, ptr_diff(node, null()), "release")\n        return node'),
 ])
 def test_changed_release_source_is_refused(tmp_path, owner, old, new):
     source = (extract.TRACKING if owner == "tracking" else extract.INDEX).read_text()

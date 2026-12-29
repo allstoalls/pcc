@@ -1,0 +1,192 @@
+"""Source-bound publication/invalidation ledger of a concurrent full-view node."""
+from pathlib import Path
+import ast
+import hashlib
+import sys
+
+from pcc.proof import extract
+from pcc.proof.extract_primary_side_index import function
+from pcc.proof.extract_root_transfer import normalized,validate_bindings
+
+ROOT=Path(extract.RUNTIME)
+FILES={
+    'freestanding_gc_backend0_incremental.py': {
+        '_find': 'a36772691f03b72fbc190edcd677077589afb7c2cee53dee99ba7ae75717562b',
+        '_hold': 'f017e092436cc69c2d2e64e9f9f7d428017d5be05ca4970cafd63f3f4826636e',
+        '_release': 'ca93639bde3490faf84901e68b7c360fa0634a33696338b1ebefa11c8467a095',
+        '_add': '708bdc653e958286e7cb280fd6e00999c8e28e3bab13524cf618bc6f6dae7932',
+        '_build': '7e3372d6c00438bd5ca848af732752fab87e521d47ff6ce18826c3b954363bf1',
+        '_scan': '1ac70b93db7fd76ae55bd27334b9098dda6b98429e4c9df2a0f846844298dea5',
+        '_subtract_slot': '4a2ebf919fea188206df7014e052d53bd9161e4bb2084900ba3fa2c7fba221cd',
+        '_reach': '0e68d1c79ad1f250e63c666ece2a5b5b37b13ed60b0bd1cf049032444838bb69',
+        '_mark_child': 'd2e3a563a53a7dca4e54a7c3839e855d50020bccb0401a542d22b648b07d137d',
+        '_rooted': 'fb653c220395191c2689449cc998ade317498b01354c54fb82a629ab2ed4ef71',
+        '_mark': '493c57b82e5a46789c88d35d7f143f069f9f7b13757f6f66f746706cc0ef14cd',
+        '_group_start': '8655424c40cf76b26ae2e0695199b3bfa2fcb7bdfbbd5cc1b140ae9d6432c2ff',
+        '_group_slot': '78fef5e57f8522d68ea875d9d12e739187760cc0a3f17e5752e01e57326b63ae',
+        '_group': 'f7d28b92f44371f0a53f3bc688e4b15c1e04acad2144ec2d12f58586f13037c0',
+        '_sweep': '237072d110d6bc366b9d1f96be6e7230db5dc10c776a9184ce8cd4336a6d5dae',
+        '_pack': 'd530203d1c01d701fb7d9a9924b9620cbe37fa5ab442b816850f7fc0f1b948f1',
+        'pcc_gc_backend0_full_abort': 'b7e40d89248387e7a869ba38ae702198d9e795da36401f5e5937e6155ba56239',
+        '_start': 'a33d403100715aae6b1c95fcc110b54a493042310caa0ced7affdfe08dfbaccf',
+        '_concurrent_batch': '36d693235794f81faa8c4507947d36f1f7347306e78b95141f04180861dccfb5',
+        '_stop': '8fd8f47d25312e3da92eaa02c2827bf9cb0fc6b42d747242fd4ca456e5b80b36',
+    },
+    'freestanding_gc_index_table.py': {
+        'py_gc_index_find': '02c248be01546acc1fa7237f22d2dbcab80231f48274518aeebcd402dd535b4d',
+        'py_gc_index_insert': '9f0893ca20b991ef48c67317222d895ec30a528e6433e6b24b0ff405361db865',
+        'py_gc_index_remove': 'c1b99affe8e286b8f03c42daf73a5c29f397bbe1d34599d0b86a529d4f936d91',
+    },
+    'freestanding_gc_tracking.py': {
+        '_flag_only_tracking': '6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5',
+        'py_gc_track': '65dd70fe7f6ae5db9304d90bca86c5b27a28c2fcd35c1963d28d5e846cff2fbb',
+        'py_gc_untrack': 'b47bb5498cc8ef0e063ec970c1f01e9802e37a4ab2920bf7d16ae7492303f044',
+        'pcc_gc_tracked_materialize': 'b803028185967f822252df65ef92e77ffe561b4661bc796251f18c4ee6833797',
+    },
+    'freestanding_allocator.py': {
+        'pcc_allocator_object_cells_enumerate_slice': 'e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037',
+        'pcc_gc_granule_is_object_start': '46e46dfb9939f634b43700fc4aa81ff7011985efef88d66c474258358a4fee50',
+        'pcc_allocator_trim_objects': '6f49a50df1092140cd43f9a139b7cb0dbafbde1aa45f00094d5d2a0fdc5eebe7',
+        '_recarve_object_slab_locked': '70fb01856e7db37bec5586fdf12ec4dd06fd0e52d091ab64d6e4ba5c5f29e61b',
+        'pcc_allocator_object_side_slot': '29fe8f0255c8005292800754407a00c58e687b6cbdde997740058a133a93c5b3',
+        '_object_side_slot_general': '4bb3dc9d80d056b8334dd40c6984364608133149e01a67f7b31a2f6310cc9f08',
+    },
+}
+
+
+def translate(root=ROOT):
+    root=Path(root)
+    trees={}
+    for file,hashes in FILES.items():
+        t=trees[file]=ast.parse((root/file).read_text())
+        validate_bindings(t,{name:("function",name) for name in hashes})
+        for name,wanted in hashes.items():
+            if hashlib.sha256(normalized(function(t,name)).encode()).hexdigest()!=wanted:
+                raise ValueError("unsupported full-view publication source: "+name)
+    # No ordinary read/write of the concurrently accessed identity or phase
+    # word in the full-view owner, including readers not listed above.
+    inc=trees["freestanding_gc_backend0_incremental.py"]
+    for node in ast.walk(inc):
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in {
+            "load_ptr","store_ptr","load_i64","store_i64","load_i32","store_i32",
+        } and len(node.args)>1 and isinstance(node.args[1],ast.Name) and node.args[1].id in {"_NODE_OBJECT","_NODE_BITS"}:
+            raise ValueError("non-atomic full-view word")
+    for file,names in {
+        "freestanding_gc_backend0_incremental.py":("atomic_load_i64","atomic_store_i64","atomic_load_i32","atomic_store_i32"),
+        "freestanding_gc_index_table.py":("atomic_load_i64","atomic_store_i64","int_to_ptr","ptr_diff"),
+        "freestanding_gc_tracking.py":("atomic_load_i32","atomic_store_i64"),
+        "freestanding_allocator.py":("atomic_load_i32",),
+    }.items():
+        validate_bindings(trees[file],{n:("pcc.unsafe",n) for n in names})
+    return '''"""Actual atomic full-view side-word and object lease protocol.
+
+A resolved exact cell side word is writer-serialized by the address shard.
+The incremental build initializes its block-owned node, then release-publishes
+the pointer through py_gc_index_insert. Lock-free _find acquires the side
+word. It may see a node that has just been untracked; the block remains
+allocated while this graph view is in use. Noncell index lookup is under
+the shard. No node identity/phase-bit access in the full-view owner is a
+plain load/store. The collector is the only writer of phase bits.
+
+Untrack under the same shard release-clears the side word and, for full
+view nodes, the original node's object word. It never recycles that block
+node. A scan may have read the old address and then encounters retirement:
+_hold takes the shard, rechecks the object's identity, reads a positive
+count and CAS-increments it before releasing the shard. Thus retirement
+first refuses the hold; hold first supplies a real counted owner until
+_release (or its checked mutator queue). Object memory, not merely the
+node, is protected by that owner. Immortality is the other hold result.
+
+The full build reads a cell only after the exact live acquire test, then
+acquires header flags and counts. A new tracking event publishes TRACKED
+and the young bit together; old tracked objects untrack under this shard
+while full_view_active is published. Cells are stable mapped spans,
+whereas the large index is enumerated only while stopped. Source
+phase contracts: flag-only mode and active full view; the concurrent
+batch holds the graph/no-park lease and cannot overlap a materialized
+collector. Other threads may track new young objects without publishing
+a side node in that branch.
+
+The proof cut requires valid exact allocator side-word resolution, stable
+object-slab mapping, shard serialization and platform acquire/release
+semantics. The full-cycle block lifetime contract is separate from the
+object's counted owner. No arbitrary C extension code or allocator cache
+implementation is proved by this projection.
+"""
+from __future__ import annotations
+from pcc.proof.runtime import Bool,Data,Nat
+from dataclasses import dataclass
+
+
+class Publication(Data):
+    pass
+
+
+@dataclass(frozen=True)
+class Slot(Publication):
+    initialized: Bool
+    published: Bool
+    names_object: Bool
+    block_alive: Bool
+
+
+def private_node() -> Publication:
+    return Slot(True,False,True,True)
+
+
+def release_publish(state: Publication) -> Publication:
+    return Slot(state.initialized,state.initialized,state.names_object,state.block_alive)
+
+
+def release_remove_index(state: Publication) -> Publication:
+    return Slot(state.initialized,False,state.names_object,state.block_alive)
+
+
+def release_clear_identity(state: Publication) -> Publication:
+    return Slot(state.initialized,state.published,False,state.block_alive)
+
+
+def acquires_index(state: Publication) -> Bool:
+    return state.published
+
+
+def hold_result(matches: Bool,immortal: Bool,count: Nat) -> Nat:
+    return (2 if immortal else (0 if count==0 else 1)) if matches else 0
+
+
+def held_count(count: Nat,result: Nat) -> Nat:
+    return count+1 if result==1 else count
+
+
+class PhaseBits(Data):
+    pass
+
+
+@dataclass(frozen=True)
+class Bits(PhaseBits):
+    view: Bool
+    reached: Bool
+    grouped: Bool
+    packed: Bool
+
+
+def mark_reached(bits: PhaseBits) -> PhaseBits:
+    return Bits(bits.view,True,bits.grouped,bits.packed)
+
+
+def mark_grouped(bits: PhaseBits) -> PhaseBits:
+    return Bits(bits.view,bits.reached,True,bits.packed)
+
+
+def mark_packed(bits: PhaseBits) -> PhaseBits:
+    return Bits(bits.view,bits.reached,bits.grouped,True)
+
+
+def eligible(live: Bool,tracked: Bool,young: Bool) -> Bool:
+    # The LIVE test precedes and gates the header flag checks.
+    return live and tracked and not young
+'''
+
+
+if __name__=="__main__":
+    sys.stdout.write(translate())

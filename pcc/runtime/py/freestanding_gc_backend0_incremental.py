@@ -285,8 +285,8 @@ def _hold(node, obj) -> i64:
     shard: i64 = pcc_gc_tracked_shard_index(obj)
     pcc_gc_tracked_shard_lock(shard)
     held: i64 = 0
-    if ptr_eq(load_ptr(node, _NODE_OBJECT), obj) != 0:
-        if (load_i32(obj, 12) & _IMMORTAL) != 0:
+    if ptr_eq(int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire")), obj) != 0:
+        if (atomic_load_i32(obj, 12, "acquire") & _IMMORTAL) != 0:
             held = 2
         else:
             count: i64 = atomic_load_i64(obj, 0, "acquire")
@@ -422,9 +422,9 @@ def _add(state, obj) -> None:
         block = fresh
     used: i64 = load_i64(block, _BLOCK_COUNT)
     node = ptr_add(block, _BLOCK_FIRST + used * _NODE_BYTES)
-    store_ptr(node, _NODE_OBJECT, obj)
-    store_i64(node, _NODE_GC_REFS, load_i64(obj, 0))
-    store_i32(node, _NODE_BITS, _FULL_VIEW)
+    atomic_store_i64(node, _NODE_OBJECT, ptr_diff(obj, null()), "release")
+    store_i64(node, _NODE_GC_REFS, atomic_load_i64(obj, 0, "acquire"))
+    atomic_store_i32(node, _NODE_BITS, _FULL_VIEW, "release")
     store_i32(node, _NODE_SHARD, 0)
     store_ptr(node, _NODE_PREV, null())
     store_ptr(node, _NODE_GRAY_NEXT, null())
@@ -470,13 +470,13 @@ def _build(state, deadline: i64, concurrent: i64) -> i64:
                 # takes this lock, and a new object in the cell is young.
                 shard: i64 = pcc_gc_tracked_shard_index(obj)
                 pcc_gc_tracked_shard_lock(shard)
-                flags: i64 = load_i32(obj, 12)
-                if (
-                    pcc_gc_granule_is_object_start(obj) == 1
-                    and (flags & _TRACKED) != 0
-                    and (flags & young) == 0
-                ):
-                    _add(state, obj)
+                # Validate the current LIVE publication before reading
+                # header words. A tracked object cannot untrack and
+                # retire while its shard is owned by this reader.
+                if pcc_gc_granule_is_object_start(obj) == 1:
+                    flags: i64 = atomic_load_i32(obj, 12, "acquire")
+                    if (flags & _TRACKED) != 0 and (flags & young) == 0:
+                        _add(state, obj)
                 pcc_gc_tracked_shard_unlock(shard)
             else:
                 _add(state, obj)
@@ -498,7 +498,7 @@ def _subtract_slot(slot, role: i64, context) -> None:
     if ptr_is_null(context) != 0:
         concurrent = 0
     node = _find(child, concurrent)
-    if ptr_is_null(node) == 0 and (load_i32(node, _NODE_BITS) & _FULL_VIEW) != 0:
+    if ptr_is_null(node) == 0 and (atomic_load_i32(node, _NODE_BITS, "acquire") & _FULL_VIEW) != 0:
         store_i64(node, _NODE_GC_REFS, load_i64(node, _NODE_GC_REFS) - 1)
 
 
@@ -507,7 +507,7 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
     """Visit one slice of the node's current slots; return the next ordinal
     or _SLOT_DONE. Reacquire all object ownership for each slice. The
     visitor subtracts (marking 0), marks (1) or groups (2)."""
-    obj = load_ptr(node, _NODE_OBJECT)
+    obj = int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire"))
     if ptr_is_null(obj) != 0:
         return _SLOT_DONE
     context = null()
@@ -592,7 +592,7 @@ def _subtract(state, deadline: i64, concurrent: i64) -> i64:
 
 @c_abi_export("pcc_gc_backend0_full_reach")
 def _reach(state, node) -> None:
-    store_i32(node, _NODE_BITS, load_i32(node, _NODE_BITS) | _FULL_REACHED)
+    atomic_store_i32(node, _NODE_BITS, atomic_load_i32(node, _NODE_BITS, "acquire") | _FULL_REACHED, "release")
     # The node is already owned by a cycle block. One link per reached
     # node suffices, even when a single object reaches the entire heap.
     store_ptr(node, _NODE_GRAY_NEXT, load_ptr(state, _STATE_GRAY))
@@ -610,7 +610,7 @@ def _mark_child(o, concurrent: i64) -> None:
     node = _find(o, concurrent)
     if ptr_is_null(node) != 0:
         return
-    bits: i64 = load_i32(node, _NODE_BITS)
+    bits: i64 = atomic_load_i32(node, _NODE_BITS, "acquire")
     if (bits & _FULL_VIEW) != 0 and (bits & _FULL_REACHED) == 0:
         _reach(state, node)
 
@@ -644,11 +644,11 @@ def _rooted(node, obj, concurrent: i64) -> i64:
         shard = pcc_gc_tracked_shard_index(obj)
         pcc_gc_tracked_shard_lock(shard)
     rooted: i64 = 0
-    if ptr_eq(load_ptr(node, _NODE_OBJECT), obj) != 0:
+    if ptr_eq(int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire")), obj) != 0:
         if (
             load_i64(node, _NODE_GC_REFS) > 0
-            or load_i64(obj, 0) == 0
-            or (load_i32(obj, 12) & _PINNED) != 0
+            or atomic_load_i64(obj, 0, "acquire") == 0
+            or (atomic_load_i32(obj, 12, "acquire") & _PINNED) != 0
         ):
             rooted = 1
     if concurrent != 0:
@@ -685,8 +685,8 @@ def _mark(state, deadline: i64, concurrent: i64) -> i64:
             index: i64 = load_i64(state, _STATE_INDEX)
             if index < load_i64(block, _BLOCK_COUNT):
                 node = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
-                obj = load_ptr(node, _NODE_OBJECT)
-                if ptr_is_null(obj) == 0 and (load_i32(node, _NODE_BITS) & _FULL_REACHED) == 0:
+                obj = int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire"))
+                if ptr_is_null(obj) == 0 and (atomic_load_i32(node, _NODE_BITS, "acquire") & _FULL_REACHED) == 0:
                     if _rooted(node, obj, concurrent) != 0:
                         _reach(state, node)
                 store_i64(state, _STATE_INDEX, index + 1)
@@ -731,9 +731,9 @@ def _group_root(node):
 @c_abi_export("pcc_gc_backend0_full_group_start")
 def _group_start(node) -> None:
     """A node seen for the first time is a group of its own."""
-    bits: i64 = load_i32(node, _NODE_BITS)
+    bits: i64 = atomic_load_i32(node, _NODE_BITS, "acquire")
     if (bits & _FULL_GROUPED) == 0:
-        store_i32(node, _NODE_BITS, bits | _FULL_GROUPED)
+        atomic_store_i32(node, _NODE_BITS, bits | _FULL_GROUPED, "release")
         store_ptr(node, _NODE_PARENT, node)
         store_ptr(node, _NODE_RING, node)
 
@@ -764,7 +764,7 @@ def _group_slot(slot, role: i64, context) -> None:
     node = _find(child, concurrent)
     if ptr_is_null(node) != 0:
         return
-    if (load_i32(node, _NODE_BITS) & (_FULL_VIEW | _FULL_REACHED)) == _FULL_VIEW:
+    if (atomic_load_i32(node, _NODE_BITS, "acquire") & (_FULL_VIEW | _FULL_REACHED)) == _FULL_VIEW:
         _group_start(node)
         _group_join(load_ptr(global_load_ptr("pcc_gc_full_state"), _STATE_MARK_NODE), node)
 
@@ -780,7 +780,7 @@ def _group(state, deadline: i64, concurrent: i64) -> i64:
         while index < count:
             node = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
             next_slot: i64 = _SLOT_DONE
-            if (load_i32(node, _NODE_BITS) & _FULL_REACHED) == 0 and ptr_is_null(load_ptr(node, _NODE_OBJECT)) == 0:
+            if (atomic_load_i32(node, _NODE_BITS, "acquire") & _FULL_REACHED) == 0 and ptr_is_null(int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire"))) == 0:
                 _group_start(node)
                 store_ptr(state, _STATE_MARK_NODE, node)
                 next_slot = _scan(state, node, load_i64(state, _STATE_SLOT_CURSOR), 2, concurrent)
@@ -817,24 +817,24 @@ def _sweep(state, deadline: i64, concurrent: i64) -> i64:
         count: i64 = load_i64(block, _BLOCK_COUNT)
         while index < count:
             node = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
-            obj = load_ptr(node, _NODE_OBJECT)
-            grouped: i64 = load_i32(node, _NODE_BITS) & _FULL_GROUPED
+            obj = int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire"))
+            grouped: i64 = atomic_load_i32(node, _NODE_BITS, "acquire") & _FULL_GROUPED
             if ptr_is_null(obj) == 0:
                 live: i64 = 1
                 if concurrent != 0:
                     shard: i64 = pcc_gc_tracked_shard_index(obj)
                     pcc_gc_tracked_shard_lock(shard)
-                    if ptr_eq(load_ptr(node, _NODE_OBJECT), obj) != 0:
+                    if ptr_eq(int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire")), obj) != 0:
                         py_gc_index_remove(obj)
-                        store_ptr(node, _NODE_OBJECT, null())
+                        atomic_store_i64(node, _NODE_OBJECT, 0, "release")
                     else:
                         live = 0
                     pcc_gc_tracked_shard_unlock(shard)
                 else:
                     py_gc_index_remove(obj)
-                    store_ptr(node, _NODE_OBJECT, null())
+                    atomic_store_i64(node, _NODE_OBJECT, 0, "release")
                 if live != 0 and grouped != 0:
-                    store_ptr(node, _NODE_OBJECT, obj)
+                    atomic_store_i64(node, _NODE_OBJECT, ptr_diff(obj, null()), "release")
             if grouped != 0:
                 # A dead node too: the ring of its group passes through it.
                 saved = saved + 1
@@ -901,8 +901,8 @@ def _pack(state, deadline: i64) -> i64:
         node = load_ptr(state, _STATE_RING)
         block = load_ptr(state, _STATE_BLOCK)
         if ptr_is_null(node) == 0:
-            store_i32(node, _NODE_BITS, load_i32(node, _NODE_BITS) | _FULL_PACKED)
-            obj = load_ptr(node, _NODE_OBJECT)
+            atomic_store_i32(node, _NODE_BITS, atomic_load_i32(node, _NODE_BITS, "acquire") | _FULL_PACKED, "release")
+            obj = int_to_ptr(atomic_load_i64(node, _NODE_OBJECT, "acquire"))
             if ptr_is_null(obj) == 0:
                 _pack_one(state, obj)
             following = load_ptr(node, _NODE_RING)
@@ -916,7 +916,7 @@ def _pack(state, deadline: i64) -> i64:
             index: i64 = load_i64(state, _STATE_INDEX)
             if index < load_i64(block, _BLOCK_COUNT):
                 first = ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES)
-                if (load_i32(first, _NODE_BITS) & (_FULL_GROUPED | _FULL_PACKED)) == _FULL_GROUPED:
+                if (atomic_load_i32(first, _NODE_BITS, "acquire") & (_FULL_GROUPED | _FULL_PACKED)) == _FULL_GROUPED:
                     store_ptr(state, _STATE_RING, first)
                     store_ptr(state, _STATE_RING_FIRST, first)
                 store_i64(state, _STATE_INDEX, index + 1)
@@ -1083,7 +1083,7 @@ def pcc_gc_backend0_full_abort() -> None:
     while ptr_is_null(block) == 0:
         count: i64 = load_i64(block, _BLOCK_COUNT)
         while index < count:
-            obj = load_ptr(ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES), _NODE_OBJECT)
+            obj = int_to_ptr(atomic_load_i64(ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES), _NODE_OBJECT, "acquire"))
             if ptr_is_null(obj) == 0:
                 py_gc_index_remove(obj)
             index = index + 1

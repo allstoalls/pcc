@@ -1040,10 +1040,10 @@ def py_gc_untrack(obj: c_ptr) -> None:
             outside = 1
         if outside != 0:
             atomic_rmw_i32("sub", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel")
-    elif (load_i32(node, _NODE_REACHABLE) & _FULL_VIEW) != 0:
-        # The node stays in its cycle's block; without an object every pass
-        # of the cycle skips it.
-        store_ptr(node, _NODE_OBJECT, null())
+    elif (atomic_load_i32(node, _NODE_REACHABLE, "acquire") & _FULL_VIEW) != 0:
+        # The node stays in its cycle's block. The collector may read its
+        # identity and set other phase bits outside this shard.
+        atomic_store_i64(node, _NODE_OBJECT, 0, "release")
         atomic_rmw_i32("sub", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel")
     else:
         pcc_gc_default_unlink_tracked_node(node)

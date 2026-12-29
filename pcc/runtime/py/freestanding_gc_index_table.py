@@ -1139,7 +1139,7 @@ def pcc_gc_managed_pointer_index_enumerate_slice(
 def py_gc_index_find(obj: c_ptr) -> c_ptr:
     side = pcc_allocator_object_side_slot(obj, 0)
     if ptr_is_null(side) == 0:
-        return load_ptr(side, 0)
+        return int_to_ptr(atomic_load_i64(side, 0, "acquire"))
     # Not an object cell, or its slab never tracked anything: in the latter
     # case its shard hash table cannot hold the key either and the probe misses.
     cells = pcc_gc_tracked_primary_index_cells(obj)
@@ -1157,12 +1157,14 @@ def py_gc_index_insert(obj: c_ptr, node: c_ptr) -> i64:
         return -1
     side = pcc_allocator_object_side_slot(obj, 1)
     if ptr_is_null(side) == 0:
-        if ptr_is_null(load_ptr(side, 0)) == 0:
+        if atomic_load_i64(side, 0, "acquire") != 0:
             return 0
         # A side word uses NULL for "not tracked", so it cannot hold one.
         if ptr_is_null(node):
             return -1
-        store_ptr(side, 0, node)
+        # A concurrent full-view reader can acquire this published word
+        # without the shard. Its node's block outlives that reader.
+        atomic_store_i64(side, 0, ptr_diff(node, null()), "release")
         return 1
     # An object cell whose slab side array could not be mapped fails like a
     # hash growth failure; it must never land in the hash table, where
@@ -1187,8 +1189,8 @@ def py_gc_index_insert(obj: c_ptr, node: c_ptr) -> i64:
 def py_gc_index_remove(obj: c_ptr) -> c_ptr:
     side = pcc_allocator_object_side_slot(obj, 0)
     if ptr_is_null(side) == 0:
-        node = load_ptr(side, 0)
-        store_ptr(side, 0, null())
+        node = int_to_ptr(atomic_load_i64(side, 0, "acquire"))
+        atomic_store_i64(side, 0, 0, "release")
         return node
     cells = pcc_gc_tracked_primary_index_cells(obj)
     return pcc_gc_index_py_remove(

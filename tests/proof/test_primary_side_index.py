@@ -23,9 +23,9 @@ def test_mismatched_index_source_is_not_admitted(tmp_path):
     insert = extract.function(tree, "py_gc_index_insert")
     branch = insert.body[2]
     store = branch.body[2]
-    assert ast.unparse(store) == "store_ptr(side, 0, node)"
+    assert ast.dump(store,include_attributes=False) == ast.dump(ast.parse('atomic_store_i64(side, 0, ptr_diff(node, null()), "release")').body[0],include_attributes=False)
     # A text-only alternative is not a source projection of the actual write.
-    branch.body[2] = ast.parse("store_ptr(side, 0, obj)").body[0]
+    branch.body[2] = ast.parse('atomic_store_i64(side, 0, ptr_diff(obj, null()), "release")').body[0]
     copy = tmp_path / "unaccepted_index.py"
     copy.write_text(ast.unparse(tree) + "\n")
     with pytest.raises(ValueError, match="actual py_gc_index_insert side branch"):
