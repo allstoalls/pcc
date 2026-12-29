@@ -552,15 +552,8 @@ typedef struct PyType_Spec {
 #define Py_GT 4
 #define Py_GE 5
 
-/* PyThread lock surface (numpy npy_import.h uses it for one-time init locks). */
-typedef void *PyThread_type_lock;
-#define WAIT_LOCK 1
-#define NOWAIT_LOCK 0
 typedef enum PyLockStatus { PY_LOCK_FAILURE = 0, PY_LOCK_ACQUIRED = 1, PY_LOCK_INTR } PyLockStatus;
-PyThread_type_lock PyThread_allocate_lock(void);
-void PyThread_free_lock(PyThread_type_lock lock);
-int PyThread_acquire_lock(PyThread_type_lock lock, int waitflag);
-void PyThread_release_lock(PyThread_type_lock lock);
+#include "pythread.h"
 
 /* Object access macros, mapped to pcc shim functions (pcc's header uses
  * refcount/type_tag, not CPython's ob_refcnt/ob_type; the shim runtime maps
@@ -762,6 +755,7 @@ PyObject *PyType_FromModuleAndSpec(
     PyObject *bases
 );
 PyObject *PyType_GetModule(PyTypeObject *type);
+void *PyType_GetModuleState(PyTypeObject *type);
 PyObject *PyType_GetModuleByDef(PyTypeObject *type, PyModuleDef *def);
 PyObject *PyType_GenericNew(PyTypeObject *type, PyObject *args, PyObject *kwds);
 PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);

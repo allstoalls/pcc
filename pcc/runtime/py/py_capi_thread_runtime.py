@@ -1,4 +1,4 @@
-"""pcc-Python owners for the PyThread locks, Py_FatalError and PyList_SetSlice.
+"""pcc-Python owners for PyThread locks and TSS, Py_FatalError and PyList_SetSlice.
 
 A PyThread lock is one byte of raw memory with the protocol of PyMutex. It
 belongs to no thread, so any thread can release it.
@@ -7,6 +7,8 @@ Owned surface (stable C ABI names):
 
   PyThread_allocate_lock, PyThread_free_lock, PyThread_acquire_lock,
   PyThread_acquire_lock_timed, PyThread_release_lock,
+  PyThread_tss_alloc, PyThread_tss_free, PyThread_tss_create, PyThread_tss_delete,
+  PyThread_tss_get, PyThread_tss_set, PyThread_tss_is_created,
   PyThread_get_thread_ident, Py_FatalError, PyList_SetSlice
 """
 
@@ -14,13 +16,26 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_cas_i32,
+    atomic_cas_i64,
     atomic_clear,
+    atomic_load_i32,
+    atomic_load_i64,
+    atomic_rmw_i64,
+    atomic_store_i32,
     atomic_test_and_set,
     cstr,
+    define_global_null_ptr_array,
+    define_thread_local_i64_block,
     frame_address,
+    global_addr,
+    load_i64,
+    load_ptr,
     null,
     ptr_is_null,
+    store_i64,
     store_i8,
+    store_ptr,
     strlen,
 )
 
@@ -95,6 +110,88 @@ def PyThread_release_lock(lock) -> None:
 @c_abi_typed_export("PyThread_get_thread_ident", "i64", ())
 def PyThread_get_thread_ident() -> int:
     return pcc_current_thread_id()
+
+
+# PEP 539. A process has 128 key slots. Each odd generation is a live
+# allocation and the following even generation releases the slot. The TLS
+# pair (generation, borrowed pointer) belongs to the native thread. Deleting
+# a key invalidates every thread's value without visiting other threads or
+# freeing extension-owned memory.
+define_global_null_ptr_array("pcc_tss_generations", 128)
+define_thread_local_i64_block("pcc_tss_values", 256)
+
+
+@c_abi_typed_export("PyThread_tss_alloc", "ptr", ())
+def PyThread_tss_alloc() -> c_ptr:
+    key = PyMem_RawMalloc(16)
+    if not ptr_is_null(key):
+        store_i64(key, 0, 0)
+        store_i64(key, 8, 0)
+    return key
+
+
+@c_abi_typed_export("PyThread_tss_is_created", "i32", ("ptr",))
+def PyThread_tss_is_created(key) -> int:
+    return 1 if atomic_load_i32(key, 0, "acquire") == 1 else 0
+
+
+@c_abi_typed_export("PyThread_tss_create", "i32", ("ptr",))
+def PyThread_tss_create(key) -> int:
+    # Reserve this key before assigning a slot. Concurrent creators of the
+    # same key must observe the same completed allocation.
+    state: int = atomic_cas_i32(key, 0, 0, -1, "acq_rel", "acquire")
+    while state != 0:
+        if state == 1:
+            return 0
+        state = atomic_cas_i32(key, 0, 0, -1, "acq_rel", "acquire")
+    slots = global_addr("pcc_tss_generations")
+    offset: int = 0
+    while offset < 128 * 8:
+        generation: int = atomic_load_i64(slots, offset, "acquire")
+        if (generation & 1) == 0:
+            if atomic_cas_i64(slots, offset, generation, generation + 1, "acq_rel", "acquire") == generation:
+                store_i64(key, 8, offset)
+                atomic_store_i32(key, 0, 1, "release")
+                return 0
+        offset += 8
+    atomic_store_i32(key, 0, 0, "release")
+    return -1
+
+
+@c_abi_typed_export("PyThread_tss_delete", "void", ("ptr",))
+def PyThread_tss_delete(key) -> None:
+    if atomic_cas_i32(key, 0, 1, -1, "acq_rel", "acquire") == 1:
+        atomic_rmw_i64("add", global_addr("pcc_tss_generations"), load_i64(key, 8), 1, "acq_rel")
+        atomic_store_i32(key, 0, 0, "release")
+
+
+@c_abi_typed_export("PyThread_tss_free", "void", ("ptr",))
+def PyThread_tss_free(key) -> None:
+    if not ptr_is_null(key):
+        PyThread_tss_delete(key)
+        PyMem_RawFree(key)
+
+
+@c_abi_typed_export("PyThread_tss_get", "ptr", ("ptr",))
+def PyThread_tss_get(key) -> c_ptr:
+    if not PyThread_tss_is_created(key):
+        return null()
+    offset: int = load_i64(key, 8)
+    values = global_addr("pcc_tss_values")
+    if load_i64(values, offset * 2) != atomic_load_i64(global_addr("pcc_tss_generations"), offset, "acquire"):
+        return null()
+    return load_ptr(values, offset * 2 + 8)
+
+
+@c_abi_typed_export("PyThread_tss_set", "i32", ("ptr", "ptr"))
+def PyThread_tss_set(key, value) -> int:
+    if not PyThread_tss_is_created(key):
+        return -1
+    offset: int = load_i64(key, 8)
+    values = global_addr("pcc_tss_values")
+    store_i64(values, offset * 2, atomic_load_i64(global_addr("pcc_tss_generations"), offset, "acquire"))
+    store_ptr(values, offset * 2 + 8, value)
+    return 0
 
 
 @c_abi_typed_export("Py_FatalError", "void", ("ptr",))

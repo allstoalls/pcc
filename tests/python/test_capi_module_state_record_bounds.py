@@ -272,10 +272,12 @@ def test_root_visitor_reads_every_next_and_definition_and_traverse_context():
     assert seen == expected
 
 
-def test_type_module_by_definition_reads_the_registered_definition_field():
+@pytest.mark.parametrize("has_state", [True, False])
+def test_type_module_by_definition_reads_the_registered_definition_field(has_state):
     memory = _Memory()
     definition, module = memory.definition(), object()
-    assert memory.register(module, definition, _Block(16)) == 0
+    state = _Block(16) if has_state else None
+    assert memory.register(module, definition, state) == 0
     type_obj, table, count = _Block(400), _Block(8), _Block(8)
     memory.store(type_obj, 392, memory.ns["PY_TYPE_CEXT_TAG_BASE"])
     memory.store(table, 0, module)
@@ -284,6 +286,12 @@ def test_type_module_by_definition_reads_the_registered_definition_field():
     # The registry's first chunk, as pcc_capi_cext_type_module_slot finds it.
     memory.ns["pcc_capi_cext_type_module_slot"] = lambda index: memory.add(table, index * 8)
     assert memory.ns["PyType_GetModuleByDef"](type_obj, definition) is module
+    assert memory.ns["PyType_GetModuleState"](type_obj) is state
+    assert not memory.errors
+    memory.ns["_type_error"] = memory.errors.append
+    memory.store(table, 0, None)
+    assert memory.ns["PyType_GetModuleState"](type_obj) is None
+    assert memory.errors == ["type has no associated module"]
 
 
 def test_registration_publishes_type_and_module_in_separate_steps():

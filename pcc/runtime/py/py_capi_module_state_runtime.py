@@ -29,7 +29,7 @@ Owned surface (stable C ABI names):
   pcc_capi_register_module_state, pcc_capi_find_module_state,
   pcc_capi_state_attach_module,
   PyModule_Create2, PyModule_GetState, PyModule_GetDef, PyState_FindModule,
-  PyType_FromModuleAndSpec, PyType_GetModule, PyType_GetModuleByDef
+  PyType_FromModuleAndSpec, PyType_GetModule, PyType_GetModuleState, PyType_GetModuleByDef
 """
 
 __pcc_runtime_port__ = True
@@ -300,6 +300,14 @@ def PyType_GetModule(type_obj) -> c_ptr:
         _type_error(cstr("type has no associated module"))
         return null()
     return module
+
+
+@c_abi_typed_export("PyType_GetModuleState", "ptr", ("ptr",))
+def PyType_GetModuleState(type_obj) -> c_ptr:
+    module = PyType_GetModule(type_obj)
+    if ptr_is_null(module):
+        return null()
+    return PyModule_GetState(module)
 
 
 @c_abi_typed_export("PyType_GetModuleByDef", "ptr", ("ptr", "ptr"))

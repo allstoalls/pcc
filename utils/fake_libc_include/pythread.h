@@ -1,7 +1,6 @@
 /* pcc fake-libc CPython pythread.h: the PyThread lock + TSS API surface that
  * numpy's Cython-generated modules (numpy.random _philox/bit_generator/...) and
- * a few _core files reference. Declarations only — the no-libpython runtime
- * provides/no-ops the implementations. Part of the pcc C-API include set copied
+ * a few _core files reference. Part of the pcc C-API include set copied
  * into the per-build pcc-capi-include dir (see build_exec _PCC_CAPI_HEADERS). */
 #ifndef Py_PYTHREAD_H
 #define Py_PYTHREAD_H
@@ -30,10 +29,11 @@ void PyThread_release_lock(PyThread_type_lock);
 size_t PyThread_get_stacksize(void);
 int PyThread_set_stacksize(size_t);
 
-/* Thread Specific Storage (TSS) API. */
+/* Thread Specific Storage. The key is opaque to callers. Its slot offset
+ * occupies the second eight-byte word on every PCC target, including LLP64. */
 typedef struct _Py_tss_t {
     int _is_initialized;
-    unsigned long _key;
+    unsigned long long _key;
 } Py_tss_t;
 
 #define Py_tss_NEEDS_INIT {0}
