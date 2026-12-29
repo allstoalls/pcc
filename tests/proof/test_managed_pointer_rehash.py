@@ -137,3 +137,20 @@ def test_actual_private_rehash_matches_deterministic_slots(keys):
     assert sorted(k for k in fresh if k)==sorted(keys)
     saved=fresh[:];events.clear();env["calloc"]=lambda *_:0
     assert env["_managed_pointer_rehash"](new_cap)==-1 and not events and fresh==saved
+
+
+def test_rehash_registry_independent_certificate(tmp_path):
+    cert=tmp_path / "rehash-registry.cert"
+    for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"managed_pointer_rehash_registry.py")],
+                 ["-m","pcc.proof.recheck",str(cert)]):
+        r=subprocess.run([sys.executable,*args],capture_output=True,text=True,timeout=180)
+        assert r.returncode==0,(r.stdout,r.stderr)
+
+
+def test_rehash_registry_cannot_assert_duplicate_live_identity():
+    body=(PROOF / "managed_pointer_rehash_registry.py").read_text()
+    old="rehashed_words(limit,keys,bits,new_home,i)==rehashed_words(limit,keys,bits,new_home,j),False]"
+    assert body.count(old)==1
+    with pytest.raises(CheckError):
+        Session()._check_source("<duplicate post-rehash key>","pcc.proof.managed_pointer_rehash_registry",
+                                body.replace(old,old.replace("False]","True]")))

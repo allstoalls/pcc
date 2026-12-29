@@ -319,6 +319,22 @@ int main(void) {
        pcc_py_gc_managed_pointer_count!=before+2 ||
        !pcc_gc_managed_pointer_index_contains(roots[0]) ||
        !pcc_gc_managed_pointer_index_contains(roots[1])) return 15;
+    /* Validate the fully copied table before a subsequent insertion. Every
+       new resident has its own canonical probe slot, and every old resident
+       remains present. Equality of counts excludes invented residents. */
+    PyObject **copied=pcc_py_gc_managed_pointer_slots;
+    int64_t copied_cap=pcc_py_gc_managed_pointer_cap;
+    int64_t copied_count=0;
+    for(int64_t i=0;i<copied_cap;++i) {
+        if(!copied[i]) continue;
+        if(pcc_gc_managed_pointer_find_slot(copied,copied_cap,copied[i])!=i) return 28;
+        ++copied_count;
+    }
+    if(copied_count!=residents) return 29;
+    for(int64_t i=0;i<residents;++i) {
+        int64_t found=pcc_gc_managed_pointer_find_slot(copied,copied_cap,old_residents[i]);
+        if(found<0 || found>=copied_cap || copied[found]!=old_residents[i]) return 30;
+    }
     pcc_py_gc_minor_graph_unlock();
     if(pcc_resume_world()!=0) return 16;
     pcc_gc_store_root_take(&roots[2],py_tuple_new(4096));
