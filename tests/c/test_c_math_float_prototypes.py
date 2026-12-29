@@ -50,3 +50,15 @@ def test_strtof_returns_a_float(tmp_path, header, host_compiler):
     )
     assert done.returncode == 0, done.stderr
     assert re.search(r"call float (?:\([^)]*\) )?@strtof\(", output.read_text())
+
+
+@pytest.mark.parametrize("target", ("x86_64-pc-windows-msvc", "wasm64-unknown-unknown"))
+def test_long_double_functions_are_declared_where_the_type_is_double(tmp_path, target):
+    source, output = tmp_path / "round.c", tmp_path / "round.ll"
+    source.write_text("#include <math.h>\nint down(long double x) { return (int)floorl(sqrtl(x)); }\n")
+    done = subprocess.run(
+        [sys.executable, "-m", "pcc", "--target", target, f"--emit-llvm={output}", str(source)],
+        cwd=ROOT, capture_output=True, text=True, timeout=120,
+    )
+    assert (done.returncode, done.stderr) == (0, "")
+    assert re.search(r"call double (?:\([^)]*\) )?@floorl\(", output.read_text())

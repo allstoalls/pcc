@@ -16,7 +16,7 @@ from .windows_jump_functions import JUMP_FUNCTIONS, jump_object
 
 _KERNEL32 = frozenset("""
 FormatMessageW ExitProcess GetCurrentProcess GetCurrentProcessId GetCurrentThreadId GetProcessHandleCount GetHandleInformation
-VirtualAlloc VirtualFree VirtualProtect GetSystemInfo GetNativeSystemInfo
+VirtualAlloc VirtualFree VirtualProtect VirtualUnlock GetSystemInfo GetNativeSystemInfo
 GetProcessHeap HeapAlloc HeapReAlloc HeapFree GetLastError SetLastError
 GetStdHandle SetStdHandle ReadFile WriteFile CloseHandle CreateFileW LockFileEx UnlockFileEx
 DeleteFileW MoveFileExW CreateSymbolicLinkW CreateDirectoryW RemoveDirectoryW GetFileAttributesW

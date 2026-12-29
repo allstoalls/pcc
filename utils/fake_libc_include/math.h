@@ -132,7 +132,7 @@ double cbrt(double x);
  * implicit-int path and lose its result; a function that nobody supplies
  * fails at link time instead. The long double forms need libSystem, or a
  * target whose long double is double. */
-#if defined(__APPLE__) || defined(__wasm64__)
+#if defined(__APPLE__) || defined(__wasm64__) || defined(_WIN32)
 #define __PCC_MATH_LONG(...) __VA_ARGS__
 #else
 #define __PCC_MATH_LONG(...)
@@ -208,7 +208,7 @@ double nan(const char *payload);
 float nanf(const char *payload);
 double fma(double x, double y, double z);
 float fmaf(float x, float y, float z);
-#if defined(__APPLE__) || defined(__wasm64__)
+#if defined(__APPLE__) || defined(__wasm64__) || defined(_WIN32)
 long double frexpl(long double x, int *exponent);
 long double ldexpl(long double x, int n);
 long double modfl(long double x, long double *integral);

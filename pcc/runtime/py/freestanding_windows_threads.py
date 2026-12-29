@@ -11,7 +11,7 @@ from pcc.unsafe import (
     malloc, free, null, ptr_is_null, load_ptr, load_i64, store_ptr, store_i64,
     function_addr, call_ptr1, call_void_ptr0, call_void_ptr1, atomic_cas_i32, atomic_load_i32, atomic_rmw_i64, atomic_store_i32,
     define_global_i64, define_global_null_ptr_array, define_thread_local_ptr_null, global_addr, load_i32, ptr_to_int,
-    stack_alloc, store_i32,
+    store_i32,
 )
 
 __pcc_freestanding__ = True
@@ -34,12 +34,11 @@ WakeAllConditionVariable = extern("WakeAllConditionVariable", (c_ptr,), c_void)
 Sleep = extern("Sleep", (c_int,), c_void)
 GetLastError = extern("GetLastError", (), c_int)
 GetCurrentThreadId = extern("GetCurrentThreadId", (), c_int)
+end_thread_objects = extern("pcc_thread_objects_end", (), c_void)
 wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 
 # The record of this thread, which is null in one that pthread_create did not start.
 define_thread_local_ptr_null("pcc_windows_thread_record")
-# This thread's thread_local objects of C++: {next, destructor, object}, last first.
-define_thread_local_ptr_null("pcc_windows_thread_objects")
 # This thread's values of pthread keys, 128 pointers once it has one.
 define_thread_local_ptr_null("pcc_windows_thread_values")
 define_global_null_ptr_array("pcc_windows_key_destructors", 128)
@@ -50,16 +49,6 @@ define_global_i64("pcc_windows_key_count", 0)
 def release_record(record: c_ptr) -> None:
     if atomic_rmw_i64("add", record, 32, -1, "acq_rel") == 1:
         free(record)
-
-
-@c_abi_export("pcc_windows_thread_objects_end")
-def thread_objects_end() -> None:
-    head = global_addr("pcc_windows_thread_objects")
-    while not ptr_is_null(load_ptr(head, 0)):
-        node = load_ptr(head, 0)
-        store_ptr(head, 0, load_ptr(node, 0))
-        call_void_ptr1(load_ptr(node, 8), load_ptr(node, 16))
-        free(node)
 
 
 @c_abi_export("pcc_windows_thread_values_end")
@@ -84,20 +73,6 @@ def thread_values_end() -> None:
         turn = turn + 1
     store_ptr(global_addr("pcc_windows_thread_values"), 0, null())
     free(values)
-
-
-@c_abi_typed_export("__cxa_thread_atexit_impl", "i32", ("ptr", "ptr", "ptr"))
-def thread_atexit(destructor: c_ptr, value: c_ptr, library: c_ptr) -> i64:
-    """End a thread_local object of C++ with its thread, or before static objects."""
-    node = malloc(24)
-    if ptr_is_null(node):
-        return -1
-    head = global_addr("pcc_windows_thread_objects")
-    store_ptr(node, 0, load_ptr(head, 0))
-    store_ptr(node, 8, destructor)
-    store_ptr(node, 16, value)
-    store_ptr(head, 0, node)
-    return 0
 
 
 @c_abi_typed_export("pthread_self", "ptr", ())
@@ -224,7 +199,7 @@ def thread_entry(record: c_ptr) -> i64:
     store_ptr(global_addr("pcc_windows_thread_record"), 0, record)
     result = call_ptr1(load_ptr(record, 8), load_ptr(record, 16))
     store_ptr(record, 24, result)
-    thread_objects_end()
+    end_thread_objects()
     thread_values_end()
     release_record(record)
     return 0

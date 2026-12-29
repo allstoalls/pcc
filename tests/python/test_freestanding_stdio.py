@@ -831,6 +831,33 @@ int main(void) {
     assert run.returncode == 0, run.stdout + run.stderr
 
 
+def test_owned_fopen_x_makes_a_new_file_only(tmp_path):
+    """C11 7.21.5.3: "wx" fails when the file exists."""
+    _build_stdio_object(tmp_path)
+    _build_allocator_object(tmp_path)
+    harness = tmp_path / "stdio_exclusive_harness.c"
+    executable = tmp_path / "stdio_exclusive_harness"
+    harness.write_text(
+        r"""
+typedef void FILE;
+FILE *fopen(const char *path, const char *mode);
+int fclose(FILE *stream);
+
+int main(int argc, char **argv) {
+    FILE *stream = fopen(argv[1], "wbx");
+    if (!stream || fclose(stream) != 0) return 1;
+    if (fopen(argv[1], "wx") != (FILE *)0) return 2;
+    return fopen(argv[1], "rx") != (FILE *)0;
+}
+""",
+        encoding="utf-8",
+    )
+    link = link_c_harness(harness, executable, defines=())
+    assert link.returncode == 0, link.stdout + link.stderr
+    run = subprocess.run([str(executable), str(tmp_path / "new")], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_self_backend_owns_popen_pipe_and_wait_status(tmp_path):
     obj = _build_stdio_self_object(tmp_path)
     harness = tmp_path / "stdio_self_popen_harness.c"

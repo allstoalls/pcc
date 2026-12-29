@@ -122,6 +122,7 @@ PLATFORM_MACHINE_ABIS = {
     'TryAcquireSRWLockExclusive': ('(c_ptr,)', 'c_uint8'),
     'VirtualAlloc': ('(c_ptr,c_int64,c_int,c_int)', 'c_ptr'),
     'VirtualFree': ('(c_ptr,c_int64,c_int)', 'c_int'),
+    'VirtualUnlock': ('(c_ptr,c_int64)', 'c_int'),
     'WSAGetLastError': ('()', 'c_int'),
     'WSAPoll': ('(c_ptr,c_int,c_int)', 'c_int'),
     'WSAStartup': ('(c_int,c_ptr)', 'c_int'),
@@ -380,7 +381,7 @@ PLATFORM_MACHINE_ABIS = {
     "AcquireSRWLockShared": ("(c_ptr,)", "c_void"),
     "TryAcquireSRWLockShared": ("(c_ptr,)", "c_uint8"),
     "ReleaseSRWLockShared": ("(c_ptr,)", "c_void"),
-    "pcc_windows_thread_objects_end": ("()", "c_void"),
+    "pcc_thread_objects_end": ("()", "c_void"),
 }
 
 # What the C library of the targets without a system library (wasm64, Windows)

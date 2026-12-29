@@ -19,6 +19,7 @@ __pcc_freestanding__ = True
 
 allocate_tls = extern("pcc_linux_allocate_tls", (c_ptr,), c_ptr)
 clone_start = extern("pcc_linux_thread_spawn", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+end_thread_objects = extern("pcc_thread_objects_end", (), c_void)
 exit_free = extern("pcc_linux_thread_exit_free", (c_ptr, c_int64, c_ptr, c_int64), c_void)
 
 
@@ -47,6 +48,7 @@ def dispose(record: c_ptr) -> None:
 @c_abi_export("pcc_linux_thread_entry")
 def thread_entry(record: c_ptr) -> c_ptr:
     result = call_ptr1(load_ptr(record, 56), load_ptr(record, 64))
+    end_thread_objects()
     store_ptr(record, 8, result)
     if atomic_rmw_i64("sub", record, 72, 1, "acq_rel") == 1:
         # Detached and still on this stack: stop the kernel from writing the

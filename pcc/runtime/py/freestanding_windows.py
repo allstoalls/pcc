@@ -26,6 +26,7 @@ from pcc.unsafe import (
 __pcc_freestanding__ = True
 
 VirtualAlloc = extern("VirtualAlloc", (c_ptr, c_int64, c_int, c_int), c_ptr)
+VirtualUnlock = extern("VirtualUnlock", (c_ptr, c_int64), c_int)
 VirtualFree = extern("VirtualFree", (c_ptr, c_int64, c_int), c_int)
 GetLastError = extern("GetLastError", (), c_int)
 FormatMessageW = extern("FormatMessageW", (c_int, c_ptr, c_int, c_int, c_ptr, c_int, c_ptr), c_int)
@@ -35,7 +36,6 @@ platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 errno_from_windows = extern("pcc_errno_from_windows", (c_int64,), c_int64)
 errno_note_system = extern("pcc_errno_note_system", (c_int64, c_int64, c_ptr), c_void)
-end_thread_objects = extern("pcc_windows_thread_objects_end", (), c_void)
 GetStdHandle = extern("GetStdHandle", (c_int,), c_ptr)
 ReadFile = extern("ReadFile", (c_ptr, c_ptr, c_int, c_ptr, c_ptr), c_int)
 WriteFile = extern("WriteFile", (c_ptr, c_ptr, c_int, c_ptr, c_ptr), c_int)
@@ -102,6 +102,8 @@ define_global_i64("pcc_c_atexit_reserve_used", 0)
 define_global_ptr_null("pcc_c_atexit_head")
 define_global_i32("pcc_c_atexit_lock", 0)
 define_global_i32("pcc_c_exit_started", 0)
+# What ``exit`` calls before the registered handlers.
+define_global_ptr_null("pcc_c_exit_first")
 
 
 @c_abi_export("pcc_win_error")
@@ -359,6 +361,9 @@ def page_discard(ptr: c_ptr, size: i64) -> i64:
     # stays committed and read/write.
     if ptr_is_null(VirtualAlloc(ptr, size, 524288, 4)) != 0:
         return error()
+    # The pages stay resident until the system wants them. Unlocking pages
+    # that are not locked takes them out of the working set; it fails for that.
+    VirtualUnlock(ptr, size)
     return 0
 
 
@@ -1095,6 +1100,12 @@ def _run_exit_callbacks() -> None:
         call_void_ptr0(callback)
 
 
+@c_abi_export("pcc_c_run_first_at_exit")
+def run_first_at_exit(function: c_ptr) -> None:
+    """Have ``exit`` call a function before the registered handlers."""
+    store_ptr(global_addr("pcc_c_exit_first"), 0, function)
+
+
 @c_abi_typed_export("exit", "void", ("i32",))
 def exit_c(status: i64) -> None:
     # A second/recursive exit is outside this C lifecycle contract; ensure it
@@ -1102,8 +1113,9 @@ def exit_c(status: i64) -> None:
     if atomic_cas_i32(global_addr("pcc_c_exit_started"), 0, 0, 1,
                       "acq_rel", "acquire") != 0:
         immediate_exit(status)
-    # C++ ends the thread_local objects of this thread before those of static storage.
-    end_thread_objects()
+    first = load_ptr(global_addr("pcc_c_exit_first"), 0)
+    if not ptr_is_null(first):
+        call_void_ptr0(first)
     _run_exit_callbacks()
     # The owned PE linker supplies these bounds, including for empty arrays.
     # Both direct exit and return from C main reach this same finalizer path.

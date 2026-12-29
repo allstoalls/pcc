@@ -8,9 +8,8 @@ References: POSIX.1-2017; Linux system calls (host.mjs).
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_void_ptr0, call_void_ptr1, define_global_i64, define_global_null_ptr_array, define_global_ptr_null, free,
-    function_addr, global_addr, load_i32, load_i64, load_ptr, malloc, memcpy, memset, null, ptr_add, ptr_is_null,
-    store_i32, store_i64, store_i8, store_ptr, strlen, syscall6,
+    call_void_ptr0, define_global_i64, define_global_null_ptr_array, free, global_addr, load_i32,
+    load_i64, load_ptr, malloc, memcpy, memset, null, ptr_add, ptr_is_null, store_i32, store_i64, store_i8, store_ptr, strlen, syscall6,
 )
 
 __pcc_freestanding__ = True
@@ -20,11 +19,9 @@ set_errno = extern("pcc_errno_set", (c_int32,), c_void)
 directory_open = extern("pcc_linux_directory_open", (c_ptr,), c_ptr)
 directory_next = extern("pcc_linux_directory_next", (c_ptr,), c_ptr)
 directory_close = extern("pcc_linux_directory_close", (c_ptr,), c_int64)
-run_first_at_exit = extern("pcc_c_run_first_at_exit", (c_ptr,), c_void)
 
 define_global_null_ptr_array("pcc_wasm64_thread_values", 128)
 define_global_i64("pcc_wasm64_thread_keys", 0)
-define_global_ptr_null("pcc_wasm64_thread_exit_head")
 
 
 @c_abi_export("pcc_wasm64_status")
@@ -176,31 +173,6 @@ def system(command: c_ptr) -> i64:
 
 
 # Thread objects of a program with one thread
-
-
-@c_abi_export("pcc_wasm64_thread_objects_end")
-def thread_objects_end() -> None:
-    head = global_addr("pcc_wasm64_thread_exit_head")
-    while not ptr_is_null(load_ptr(head, 0)):
-        node = load_ptr(head, 0)
-        store_ptr(head, 0, load_ptr(node, 0))
-        call_void_ptr1(load_ptr(node, 8), load_ptr(node, 16))
-        free(node)
-
-
-@c_abi_typed_export("__cxa_thread_atexit_impl", "i32", ("ptr", "ptr", "ptr"))
-def thread_atexit(destructor: c_ptr, value: c_ptr, library: c_ptr) -> i64:
-    """End a thread_local object: before any object of static storage ends."""
-    node = malloc(24)
-    if ptr_is_null(node):
-        return -1
-    head = global_addr("pcc_wasm64_thread_exit_head")
-    store_ptr(node, 0, load_ptr(head, 0))
-    store_ptr(node, 8, destructor)
-    store_ptr(node, 16, value)
-    store_ptr(head, 0, node)
-    run_first_at_exit(function_addr("pcc_wasm64_thread_objects_end"))
-    return 0
 
 
 @c_abi_typed_export("pthread_self", "i64", ())

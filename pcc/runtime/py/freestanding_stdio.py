@@ -243,6 +243,9 @@ def pcc_stdio_open_path(path, mode) -> i64:
             close_on_exec: i64 = 1
         elif marker == 43:
             access: i64 = 2
+        elif marker == 120 and first == 119:
+            # C11: "wx" makes a new file and fails when there is one.
+            disposition: i64 = 3
         elif marker != 98 and marker != 116:
             pcc_errno_set(22)
             return -1
@@ -1829,8 +1832,8 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                 narrow: i64 = 8
                 offset = offset + 1
                 conversion = load_i8(format, offset)
-        elif conversion == 76 and load_i8(target_platform_machine(), 0) == 119:
-            # wasm64: ``long double`` is ``double`` there.
+        elif conversion == 76 and (load_i8(target_platform_machine(), 0) == 119 or load_i8(target_sys_platform(), 0) == 119):
+            # wasm64 and win32: ``long double`` is ``double`` there.
             offset = offset + 1
             conversion = load_i8(format, offset)
 

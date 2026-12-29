@@ -21,6 +21,7 @@ __pcc_builtin_functions__ = True
 # each result in an ordinary local until the pending exception is checked.
 _getpid = extern("pcc_platform_getpid", (), c_int64)
 _process_exit = extern("pcc_platform_exit", (c_int64,), c_void)
+_process_abort = extern("pcc_platform_abort", (), c_void)
 _isatty = extern("isatty", (c_int,), c_int)
 _fd_integer = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
@@ -649,6 +650,11 @@ def strerror(code, /):
     if _error_pending():
         raise
     return message
+
+
+def abort():
+    """End the process at once as a failure, without any cleanup."""
+    _process_abort()
 
 
 def _exit(status, /):
