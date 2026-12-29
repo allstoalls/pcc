@@ -30,7 +30,9 @@ def _launch(compiler, out, width):
     from pcc.frontends.python.worker_process_pool import run_resource_worker_processes
 
     budget = int(os.environ["PCC_WORKER_TREE_BUDGET_BYTES"])
-    direct = os.environ["PCC_DIRECT_INDEXED_SIDECAR"] == "0"
+    mode = os.environ["PCC_DIRECT_INDEXED_SIDECAR"]
+    require(mode in ("0", "1", "with-pco"), "unknown worker route")
+    direct = mode != "1"
     manifests = sorted(out.glob("worker_*.manifest"))
     commands = [shlex.join([str(compiler), "--pcc-python-multi-codegen-worker", str(p)]) for p in manifests]
     tasks = resource_tasks_for_commands(commands)
@@ -67,7 +69,7 @@ def _stage(out, modules):
         manifest.with_suffix(".bytes").write_text(str(item["pidx"].stat().st_size))
 
 
-def _products(out, modules, direct, width):
+def _products(out, modules, direct, width, retain):
     identity, rows = read_workers(out / "stderr", len(modules), width=width)
     route = "indexed-native-sections" if direct else "indexed-deferred-sidecar"
     require(identity["routes"] == {route: len(modules)} and "worker_window" in identity,
@@ -77,8 +79,8 @@ def _products(out, modules, direct, width):
         name = item["name"]
         require(rows[name]["index"] == int(item["index"]) and rows[name]["fallback_records"] == 0,
                 "module index or fallback count differs")
-        artifact = routes.check_result(out / item["index"], item, direct)
-        if not direct:
+        artifact = routes.check_result(out / item["index"], item, direct and not retain)
+        if not direct or retain:
             indexed[name] = trials.sha(artifact)
         obj = artifact.with_suffix(".pco")
         require(obj.is_file() and not obj.is_symlink(), "expected regular packed output")
@@ -91,7 +93,8 @@ def _measure(compiler, template, modules, out, direct, width, rss_limit, timeout
     _stage(out, modules)
     clock = out / "time"
     env = {k: v for k, v in template.items() if k.startswith("PCC_") and not k.startswith("PCC_WORKER_TREE_")}
-    require(env.get("PCC_DIRECT_INDEXED_SIDECAR") == ("0" if direct else "1")
+    retain = env.get("PCC_DIRECT_INDEXED_SIDECAR") == "with-pco"
+    require(env.get("PCC_DIRECT_INDEXED_SIDECAR") in (("0", "with-pco") if direct else ("1",))
             and env.get("PCC_PYTHON_IR_PASSES") == "off"
             and env.get("PCC_PY_FRONTEND_WORKER_TIMING") == "1"
             and env.get("PCC_PY_FRONTEND_IR_CACHE") == env.get("PCC_SELF_BACKEND_OBJECT_CACHE") == "0",
@@ -114,13 +117,13 @@ def _measure(compiler, template, modules, out, direct, width, rss_limit, timeout
         load = host.window(before, host.sample(), os.cpu_count())
     require(tree["status"] == "COMPLETE" and tree["returncode"] == 0
             and not tree.get("post_exit_cleanup_pids"), "worker pool failed")
-    products = _products(out, modules, direct, width)
+    products = _products(out, modules, direct, width, retain)
     metrics = ab.parse_time_output(clock.read_text())
     return dict(**products, **metrics, elapsed_s=metrics["wall_s"],
                 tree_rss_bytes=tree["peak_tree_rss_bytes"]), load
 
 
-def compare(compiler, control, receipt, manifests, out, *, width=6, pairs=5,
+def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, pairs=5,
             timeout=1800, rss_limit=12 << 30, replay=None):
     """Use an independently built identical compiler for the split control."""
     from pcc.frontends.python.pipeline_frontend_workers import read_worker_manifest
@@ -135,14 +138,19 @@ def compare(compiler, control, receipt, manifests, out, *, width=6, pairs=5,
             and all(m["manifest"].read_text().splitlines()[2:-1] == common
                     and context["module_names"][int(m["index"])] == m["name"] for m in modules),
             "expected distinct modules from one frozen context")
-    compilers = dict(base=compiler, control=control, trial=compiler)
+    compilers = dict(base=compiler, control=control, trial=trial or compiler)
+    retain = trial is not None
+    modes = dict(base="1", control="1", trial="with-pco" if retain else "0")
 
     def identity():
-        for p in (compiler, control):
+        for p in set(compilers.values()):
             routes.check_native_linkage(p)
         hashes = routes.seal(compiler, receipt, modules)
         require(not compiler.samefile(control) and hashes[str(compiler)] == trials.sha(control),
                 "expected a distinct byte-identical control compiler")
+        if retain:
+            require(trial.is_absolute() and trials.sha(trial) != hashes[str(compiler)],
+                    "expected a different candidate compiler")
         marks = modules[0]["ast"].parent / "replaced_definitions.json"
         for p in [*map(Path, context["src_paths"]), *([marks] if marks.exists() else [])]:
             hashes[str(p)] = trials.sha(p)
@@ -152,7 +160,8 @@ def compare(compiler, control, receipt, manifests, out, *, width=6, pairs=5,
             hashes[str(p)] = trials.sha(p)
         for name in (__file__, routes.__file__, sampler.__file__, ab.__file__):
             hashes[str(name)] = trials.sha(name)
-        return dict(arms={a: dict(image=str(p), direct=a == "trial") for a, p in compilers.items()},
+        return dict(arms={a: dict(image=str(p), sha256=trials.sha(p), mode=modes[a])
+                          for a, p in compilers.items()},
                     inputs=hashes, rss_limit=rss_limit,
                     modules=[m["name"] for m in modules],
                     objects={m["name"]: hashes[str(m["pco"])] for m in modules},
@@ -164,8 +173,9 @@ def compare(compiler, control, receipt, manifests, out, *, width=6, pairs=5,
     for arm, p in compilers.items():
         _, templates[arm] = routes.prepare_replay(
             compiler=p, manifest=manifests[0], stage_receipt=receipt,
-            output_dir=out / arm, native_object=1, direct_pco=arm == "trial",
+            output_dir=out / arm, native_object=1, direct_pco=modes[arm] == "0",
         )
+        templates[arm]["PCC_DIRECT_INDEXED_SIDECAR"] = modes[arm]
 
     def checked():
         require(identity() == frozen, "parallel worker inputs changed")
@@ -175,7 +185,8 @@ def compare(compiler, control, receipt, manifests, out, *, width=6, pairs=5,
         return _measure(compilers[arm], templates[arm], modules, path, arm == "trial",
                         width, rss_limit, timeout)
 
-    args = argparse.Namespace(case="pool", workers=width, factor="native direct packed output",
+    factor = "native packing with retained index" if retain else "native direct packed output"
+    args = argparse.Namespace(case="pool", workers=width, factor=factor,
                               rounds=1, pairs=pairs, timeout=timeout, output=out / "study", replay=replay)
     return trials.run(args, checked, measure)
 
@@ -187,6 +198,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--control", type=Path, required=True)
+    parser.add_argument("--trial", type=Path, help="native compiler producing both artifacts in one process")
     parser.add_argument("--stage-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pairs", type=int, default=5)
@@ -196,7 +208,8 @@ def main():
     parser.add_argument("manifests", type=Path, nargs="+")
     args = parser.parse_args()
     report = compare(args.compiler, args.control, args.stage_receipt, args.manifests, args.output,
-                     width=args.width, pairs=args.pairs, timeout=args.timeout, replay=args.replay)
+                     trial=args.trial, width=args.width, pairs=args.pairs, timeout=args.timeout,
+                     replay=args.replay)
     print(report["result"])
 
 

@@ -10,8 +10,8 @@ from scripts.research import compare_codegen_pools as pools
 from tests.python.test_codegen_route_trials import frozen
 
 
-@pytest.mark.parametrize("direct", [False, True])
-def test_staging_preserves_the_original_and_charges_both_phases(tmp_path, monkeypatch, direct):
+@pytest.mark.parametrize("mode", ["1", "0", "with-pco"])
+def test_staging_preserves_the_original_and_charges_both_phases(tmp_path, monkeypatch, mode):
     from pcc.frontends.python import deferred_frontend_schedule as model, worker_process_pool as pool
 
     module = frozen(tmp_path)
@@ -24,7 +24,8 @@ def test_staging_preserves_the_original_and_charges_both_phases(tmp_path, monkey
     pools._stage(out, [module])
     monkeypatch.setenv("PCC_WORKER_TREE_STATE_PATH", str(tmp_path / "tree"))
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(12 << 30))
-    monkeypatch.setenv("PCC_DIRECT_INDEXED_SIDECAR", "0" if direct else "1")
+    monkeypatch.setenv("PCC_DIRECT_INDEXED_SIDECAR", mode)
+    direct = mode != "1"
     compiler = tmp_path / "pcc 1"
     captured = []
 
@@ -52,7 +53,8 @@ def test_staging_preserves_the_original_and_charges_both_phases(tmp_path, monkey
     assert captured and original == manifest.read_bytes()
 
 
-def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retained", [False, True])
+def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monkeypatch, retained):
     module = frozen(tmp_path)
     source = tmp_path / "logic.py"
     source.write_text("pass\n")
@@ -65,6 +67,9 @@ def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monk
     for compiler in (base, control):
         compiler.write_bytes(b"compiler")
         compiler.chmod(0o755)
+    trial = tmp_path / "trial"
+    trial.write_bytes(b"new compiler")
+    trial.chmod(0o755)
     monkeypatch.setattr(pools.sys, "platform", "darwin")
     monkeypatch.setattr(pools.trials.platform, "platform", lambda: "test")
     monkeypatch.setattr(pools.routes, "check_native_linkage", lambda _: [])
@@ -73,21 +78,23 @@ def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monk
     seen = []
 
     def measure(compiler, env, modules, path, direct, width, cap, timeout):
-        assert compiler == (control if path.name == "control" else base)
+        expected = dict(base=base, control=control, trial=trial if retained else base)
+        assert compiler == expected[path.name]
         assert direct == (path.name == "trial")
-        assert env["PCC_DIRECT_INDEXED_SIDECAR"] == ("0" if direct else "1")
+        assert env["PCC_DIRECT_INDEXED_SIDECAR"] == (("with-pco" if retained else "0") if direct else "1")
         seen.append(path.name)
         n = 1 if direct else 2
         window = dict(attempts={"retire": n}, capacity=dict(launches=n, width=width))
         return dict(elapsed_s=1 if direct else 2, cpu_s=3, instructions=5, max_rss_bytes=4,
                     tree_rss_bytes=5, direct=direct, window=window, fallback_records=0,
                     objects={module["name"]: pools.trials.sha(module["pco"])},
-                    pidx={} if direct else {module["name"]: pools.trials.sha(module["pidx"])}), {
+                    pidx={} if direct and not retained else {module["name"]: pools.trials.sha(module["pidx"])}), {
                         "background_percent": 1,
                     }
 
     monkeypatch.setattr(pools, "_measure", measure)
-    report = pools.compare(base, control, receipt, [manifest], tmp_path / "good")
+    report = pools.compare(base, control, receipt, [manifest], tmp_path / "good",
+                           trial=trial if retained else None)
     assert len(seen) == 18 and pools.trials.audit(report)["selected"] == "trial"
     for arm, field, bad in (("base", "direct", True), ("trial", "fallback_records", 1),
                             ("control", "objects", {}), ("control", "pidx", {}),
@@ -100,6 +107,13 @@ def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monk
     rows[0]["rows"]["base"]["window"]["capacity"]["launches"] = 1
     with pytest.raises(ValueError, match="admission"):
         pools.trials.evaluate(report["plan"], rows)
+    if retained:
+        rows = deepcopy(report["attempts"])
+        rows[0]["rows"]["trial"]["pidx"] = {}
+        with pytest.raises(ValueError, match="pool outputs"):
+            pools.trials.evaluate(report["plan"], rows)
+        with pytest.raises(ValueError, match="different candidate"):
+            pools.compare(base, control, receipt, [manifest], tmp_path / "same", trial=control)
     control.write_text("different")
     for duplicate in (control, base):
         with pytest.raises(ValueError, match="byte-identical"):

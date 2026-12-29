@@ -559,8 +559,10 @@ uv run --frozen python -m scripts.research.compare_codegen_pools \
 ```
 
 This screen runs the CPython admission controller with native workers.
-Both split arms reproduce PIDX and PCO. The trial uses pcc1 to emit the
-same PCO directly. It reserves the combined frontend and emission floors
+Both split arms reproduce PIDX and PCO. The default trial uses pcc1 to emit
+the same PCO directly. To check a compiler that produces both artifacts in
+one process, add `--trial "$NEW/pcc1"`. That trial must also reproduce the
+original PIDX. Both trials reserve the combined frontend and emission floors
 using the retained PIDX size. The measured command includes scheduling
 and waited workers. Check elapsed time, peak memory, checked artifacts
 and launches in `study/report.json`. This experiment excludes the actual

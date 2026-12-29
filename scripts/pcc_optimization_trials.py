@@ -101,8 +101,15 @@ def _check_work(plan, arm, row):
         direct = arm == "trial"
         objects = plan["objects"]
         n = len(objects)
+        arms = plan["arms"]
+        base, control, trial = [arms[k] for k in ("base", "control", "trial")]
+        require(base["image"] != control["image"] and base["sha256"] == control["sha256"]
+                and base["mode"] == control["mode"] == "1"
+                and ((trial["mode"] == "0" and trial["sha256"] == base["sha256"])
+                     or (trial["mode"] == "with-pco" and trial["sha256"] != base["sha256"])),
+                "invalid pool compiler or policy")
         require(n and row["direct"] is direct and row["fallback_records"] == 0
-                and row["pidx"] == ({} if direct else plan["pidx"])
+                and row["pidx"] == ({} if arms[arm]["mode"] == "0" else plan["pidx"])
                 and objects.keys() == plan["pidx"].keys()
                 and all(re.fullmatch(r"[0-9a-f]{64}", digest)
                         for mapping in (objects, plan["pidx"]) for digest in mapping.values()),
