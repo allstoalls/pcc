@@ -419,7 +419,7 @@ def _win32_ver(version, csd, ptype):
     except OSError:
         pass
 
-    # Fall back to a combination of sys.getwindowsversion and "ver"
+    # Fall back to sys.getwindowsversion
     try:
         from sys import getwindowsversion
     except ImportError:
@@ -427,12 +427,10 @@ def _win32_ver(version, csd, ptype):
 
     winver = getwindowsversion()
     is_client = (getattr(winver, 'product_type', 1) == 1)
-    try:
-        version = _syscmd_ver()[2]
-        major, minor, build = map(int, version.split('.'))
-    except ValueError:
-        major, minor, build = winver.platform_version or winver[:3]
-        version = '{0}.{1}.{2}'.format(major, minor, build)
+    # CPython runs the "ver" command here. pcc's platform_version comes from
+    # RtlGetVersion, which has the same number whatever the program declares.
+    major, minor, build = winver.platform_version
+    version = '{0}.{1}.{2}'.format(major, minor, build)
 
     # getwindowsversion() reflect the compatibility mode Python is
     # running under, and so the service pack value is only going to be

@@ -251,7 +251,7 @@ def _initial_config_vars():
         # Where zoneinfo looks for the system's time zones.
         "TZPATH": "" if sys.platform == "win32" else (
             "/usr/share/zoneinfo:/usr/lib/zoneinfo:/usr/share/lib/zoneinfo:/etc/zoneinfo"),
-        "platlibdir": "lib",
+        "platlibdir": "DLLs" if sys.platform == "win32" else "lib",
         "abiflags": "",
         "ABIFLAGS": "",
         "implementation": "Python",

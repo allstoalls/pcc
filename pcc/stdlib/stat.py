@@ -3,6 +3,8 @@
 Suggested usage: from stat import *
 """
 
+import sys as _sys
+
 # Indices for stat struct members in the tuple returned by os.stat()
 
 ST_MODE  = 0
@@ -203,6 +205,12 @@ FILE_ATTRIBUTE_SPARSE_FILE = 512
 FILE_ATTRIBUTE_SYSTEM = 4
 FILE_ATTRIBUTE_TEMPORARY = 256
 FILE_ATTRIBUTE_VIRTUAL = 65536
+
+# CPython's _stat has these only on Windows.
+if _sys.platform == "win32":
+    IO_REPARSE_TAG_SYMLINK = 0xA000000C
+    IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003
+    IO_REPARSE_TAG_APPEXECLINK = 0x8000001B
 
 
 # Linux STATX_ATTR constants for interpreting os.statx()'s

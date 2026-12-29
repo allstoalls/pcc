@@ -1,8 +1,9 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
-#if defined(__linux__)
-/* The kernel's numbers for x86-64 and AArch64. The other targets' defaults
+#if defined(__linux__) || defined(_WIN32)
+/* The kernel's numbers for x86-64 and AArch64. The runtime has them on Windows
+ * as well, where the C library is pcc's own. The other targets' defaults
  * below apply only to names this block does not define. */
 #ifndef EAGAIN
 #define EAGAIN 11

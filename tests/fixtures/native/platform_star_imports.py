@@ -30,3 +30,4 @@ def base():
 show()
 print(platform_star_provider.base(), platform_star_provider.LEVEL, hasattr(platform_star_provider, "_base"))
 print("_base" in globals(), platform_star_provider.level())
+print("gone" in globals(), hasattr(platform_star_provider, "gone"))

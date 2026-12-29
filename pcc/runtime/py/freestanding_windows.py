@@ -139,8 +139,25 @@ def error_text(code: i64, output: c_ptr, capacity: i64) -> i64:
         if load_i8(wide, count * 2 - 1) != 0 or (last > 32 and last != 46):
             break
         count = count - 1
-    if count <= 0 or capacity <= 1:
+    if capacity < 32:
         return -1
+    if count <= 0:
+        # CPython's words for a code without a text.
+        prefix = cstr("Windows Error 0x")
+        length: i64 = 0
+        while length < 16:
+            store_i8(output, length, load_i8(prefix, length))
+            length = length + 1
+        shift: i64 = 28
+        while shift > 0 and ((code >> shift) & 15) == 0:
+            shift = shift - 4
+        while shift >= 0:
+            digit: i64 = (code >> shift) & 15
+            store_i8(output, length, digit + 48 if digit < 10 else digit + 87)
+            length = length + 1
+            shift = shift - 4
+        store_i8(output, length, 0)
+        return 0
     size: i64 = WideCharToMultiByte(65001, 0, wide, count, output, capacity - 1, null(), null())
     if size <= 0:
         return -1

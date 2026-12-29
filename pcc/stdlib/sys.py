@@ -139,7 +139,7 @@ float_repr_style = "short"
 maxunicode = 1114111
 api_version = 1013
 abiflags = ""
-platlibdir = "lib"
+platlibdir = "DLLs" if _native_sys.platform == "win32" else "lib"
 copyright = (
     "Copyright (c) 2001 Python Software Foundation.\nAll Rights Reserved.\n\n"
     "Copyright (c) 2000 BeOpen.com.\nAll Rights Reserved.\n\n"

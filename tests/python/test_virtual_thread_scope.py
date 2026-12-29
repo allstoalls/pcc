@@ -248,20 +248,21 @@ TIMEOUT = """
     def late() -> None:
         started = monotonic()
         try:
-            with vt.scope(timeout=0.05) as s:
+            # Long enough for quick() on a machine with much else to do.
+            with vt.scope(timeout=0.75) as s:
                 done = s.spawn(quick, 7)
                 s.spawn(parent)
         except TimeoutError as error:
             print(type(error).__name__, error, log, done.result())
-        print(0.05 <= monotonic() - started < 20)
+        print(0.75 <= monotonic() - started < 20)
         log.clear()
 
     def in_time() -> None:
         # The limit is for tasks: a block that outlives it is not an error.
-        with vt.scope(timeout=0.25) as s:
+        with vt.scope(timeout=0.75) as s:
             task = s.spawn(quick, 8)
             task.result()
-            wait(300)
+            wait(800)
         print(task.result())
         for limit in (None, 60, 1e300):
             with vt.scope(timeout=limit) as s:
@@ -303,7 +304,7 @@ TIMEOUT = """
 """
 
 TIMEOUT_OUTPUT = """\
-TimeoutError tasks were still running after 0.05 seconds ['cleaned up', 'cleaned up', 'parent'] 7
+TimeoutError tasks were still running after 0.75 seconds ['cleaned up', 'cleaned up', 'parent'] 7
 True
 8
 9

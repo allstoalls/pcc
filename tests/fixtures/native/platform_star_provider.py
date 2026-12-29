@@ -10,3 +10,12 @@ else:
 
 def level():
     return LEVEL
+
+
+def gone():
+    return 1
+
+
+# A star import skips a name that its module has deleted.
+if len(_sys.argv) < 99:
+    del gone

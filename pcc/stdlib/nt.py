@@ -577,14 +577,12 @@ def _os_error(number, filename=None):
 
 def _windows_error(code, filename=None):
     buffer = stack_alloc(1024)
-    if _system_text(code, buffer, 1024) < 0:
-        message = "Windows Error 0x" + hex(code)[2:]
-    else:
-        message = _new_text(buffer, strlen(buffer))
-        if _error_pending():
-            raise
+    _system_text(code, buffer, 1024)
+    message = _new_text(buffer, strlen(buffer))
+    if _error_pending():
+        raise
     # OSError takes its errno from the code.
-    raise OSError(0, message, filename, code)
+    raise OSError(0, message, filename, code, None)
 
 
 def getcwd():

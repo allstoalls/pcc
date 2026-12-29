@@ -1735,14 +1735,12 @@ class NativeModuleAliasMixin:
         shadowed = self._import_fallback_shadowed_names(stmt)
         for attr_name, as_name in stmt.names:
             if attr_name == "*":
-                published: list[tuple[str, Optional[str]]] = []
-                variables: list[str] = []
+                # Another statement assigns these names too, so the module
+                # reads its own variable, not the provider's.
+                shared: list[str] = []
                 for export_name, export_info in _native_star_export_items(exports):
                     if self._star_name_is_variable(export_name, export_info):
-                        if export_info.get("kind") == "module_global":
-                            variables.append(export_name)
-                        else:
-                            published.append((export_name, None))
+                        shared.append(export_name)
                         continue
                     bound = self._bind_native_cross_module_export(
                         local_name=export_name,
@@ -1764,15 +1762,11 @@ class NativeModuleAliasMixin:
                         self._fill_star_import_from_namespace(export_name, src_module)
                     elif (bound and export_name in self._module_globals
                             and not compile_time_export(export_info)):
-                        published.append((export_name, None))
+                        shared.append(export_name)
                 if self.builder is not None:
                     self._emit_compiled_module_import_star(src_module)
-                    if published:
-                        # Another statement assigns these names too, so the
-                        # module reads its own variable, not the provider's.
-                        self._emit_compiled_module_import_from(src_module, published)
-                    for variable in variables:
-                        self._import_star_variable(variable, src_module)
+                    for name in shared:
+                        self._import_star_variable(name, src_module)
                 continue
             local_name = as_name or attr_name
             info = exports.get(attr_name)
@@ -1866,9 +1860,9 @@ class NativeModuleAliasMixin:
                 return
 
     def _import_star_variable(self, name: str, src_module: str) -> None:
-        """Import a variable that a star import binds and the module assigns
-        too. The provider may have left it unbound, as in one branch of an
-        ``if``; the star import then skips it."""
+        """Import a name that a star import binds and the module assigns too.
+        The provider may have left it unbound, as in one branch of an ``if``,
+        or deleted it; the star import then skips it."""
         builder = self.builder
         value = builder.call(
             self.runtime["py_module_attr_get"],

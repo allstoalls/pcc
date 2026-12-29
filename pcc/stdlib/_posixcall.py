@@ -76,11 +76,9 @@ def error_number(number):
 def _windows_error(code):
     """OSError for a code of Windows, which gives it its errno and its text."""
     text = stack_alloc(1024)
-    if _system_text(code, text, 1024) < 0:
-        words = message(code)
-    else:
-        words = new_bytes(text, strlen(text)).decode("utf-8", "replace")
-    return OSError(0, words, None, code)
+    _system_text(code, text, 1024)
+    words = new_bytes(text, strlen(text)).decode("utf-8", "replace")
+    return OSError(0, words, None, code, None)
 
 
 def fail(result, filename=None, filename2=None):
