@@ -35,6 +35,18 @@ PROGRAMS = {
 }
 
 
+def run_where_possible(program, target):
+    """The finished process, or None where this host cannot run the target."""
+    if target == WASM64:
+        if UNAVAILABLE:
+            pytest.fail(UNAVAILABLE)
+        return run_script(program)
+    if target == host_target_triple():
+        return subprocess.run([str(program)], capture_output=True, text=True, timeout=60)
+    assert program.stat().st_size > 0
+    return None
+
+
 @pytest.mark.parametrize("target", PROGRAM_TARGETS)
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_program_of_a_language_for_a_target(name, target, tmp_path, capfd):
@@ -44,13 +56,21 @@ def test_program_of_a_language_for_a_target(name, target, tmp_path, capfd):
     program = tmp_path / ("program" + {WASM64: ".mjs", WINDOWS: ".exe"}.get(target, ""))
     status = cli_main(["--target", target, str(source), "-o", str(program)])
     assert status == 0, capfd.readouterr().err[-3000:]
-    if target == WASM64:
-        if UNAVAILABLE:
-            pytest.fail(UNAVAILABLE)
-        ran = run_script(program)
-    elif target == host_target_triple():
-        ran = subprocess.run([str(program)], capture_output=True, text=True, timeout=60)
-    else:
-        assert program.stat().st_size > 0
-        return
-    assert (ran.returncode, ran.stdout, ran.stderr) == (0, output, errors)
+    ran = run_where_possible(program, target)
+    if ran is not None:
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, output, errors)
+
+
+@pytest.mark.parametrize("target", PROGRAM_TARGETS)
+def test_an_object_of_a_target_links_into_a_program(target, tmp_path, capfd):
+    library, main, compiled = tmp_path / "library.c", tmp_path / "main.c", tmp_path / "library.o"
+    library.write_text("int seen = 5;\nint twice(int number) { seen++; return number * 2; }\n")
+    main.write_text("#include <stdio.h>\nextern int seen;\nint twice(int);\n"
+                    "int main(void) { int result = twice(21); printf(\"%d %d\\n\", result, seen); return 3; }\n")
+    program = tmp_path / ("program" + {WASM64: ".mjs", WINDOWS: ".exe"}.get(target, ""))
+    assert cli_main(["--target", target, "--emit-obj", str(compiled), str(library)]) == 0, capfd.readouterr().err[-3000:]
+    status = cli_main(["--target", target, str(main), "--link-arg", str(compiled), "-o", str(program)])
+    assert status == 0, capfd.readouterr().err[-3000:]
+    ran = run_where_possible(program, target)
+    if ran is not None:
+        assert (ran.returncode, ran.stdout, ran.stderr) == (3, "42 6\n", "")
