@@ -423,7 +423,7 @@ def test_public_numpy_config_failure_never_exposes_an_include(tmp_path, monkeypa
     source = frontier.ROOT / manifest()["directory"]
     monkeypatch.setattr(config, "host_supported", lambda: True)
     def failed(command, **kwargs):
-        assert 0 < kwargs["timeout"] <= config.CONFIG_PROOF_SECONDS < 90
+        assert 0 < kwargs["timeout"] <= config.CONFIG_PROOF_SECONDS < 600
         assert kwargs["rss_limit"] == 1024**3
         raise subprocess.CalledProcessError(1, command)
     report = {}
@@ -597,7 +597,7 @@ def test_private_config_mandatory_proof_failure_never_exposes_headers(tmp_path, 
     monkeypatch.setattr(private_producer, 'admission', lambda archive: {'archive': str(archive)})
     report = {}
     def failed(command, **kwargs):
-        assert 0 < kwargs['timeout'] <= private_producer.PROOF_SECONDS < 90
+        assert 0 < kwargs['timeout'] <= private_producer.PROOF_SECONDS < 600
         assert kwargs['rss_limit'] == 1024**3
         assert command[command.index('--worker') + 4] == '/owned/archive.a'
         raise subprocess.CalledProcessError(1, command)

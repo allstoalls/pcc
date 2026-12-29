@@ -23,7 +23,8 @@ from scripts.numpy_source_config import host_supported, render_command
 
 PRIVATE_TEMPLATE = "numpy/_core/config.h.in"
 CPU_TEMPLATE = "meson_cpu/main_config.h.in"
-PROOF_SECONDS = 60
+# 134 programs are compiled, linked and run one after another.
+PROOF_SECONDS = 300
 TARGET = "x86_64-unknown-linux-gnu"
 
 

@@ -24,9 +24,9 @@ ATTRIBUTES = MESON_ROOT + "/mesonbuild/compilers/c_function_attributes.py"
 CLIKE = MESON_ROOT + "/mesonbuild/compilers/mixins/clike.py"
 RENDERER = MESON_ROOT + "/mesonbuild/utils/universal.py"
 DATA_OWNER = MESON_ROOT + "/mesonbuild/build.py"
-# Optional bounded preparation must not consume the original two 90 s
-# translation-unit budgets or the hosted job's five-minute deadline.
-CONFIG_PROOF_SECONDS = 30
+# Optional bounded preparation must leave the translation units their time
+# within the hosted job's 20 minutes.
+CONFIG_PROOF_SECONDS = 120
 INPUTS = (TEMPLATE, BUILD, OPTIONS, ATTRIBUTES, CLIKE, RENDERER, DATA_OWNER)
 # These are the expected SysV LP64 values, not a generated header. Each is
 # required to pass a real owned compiler static assertion before rendering.

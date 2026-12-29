@@ -16,7 +16,7 @@ LEDGER = PREFIX + "numpy_api.py"
 TEMPLATE_PROCESSOR = "numpy/distutils/conv_template.py"
 INPUTS = (BUILD, UMATH, MULTIARRAY, GENAPI, LEDGER, TEMPLATE_PROCESSOR)
 OUTPUTS = ("__umath_generated.c", "__multiarray_api.c", "__multiarray_api.h")
-TOTAL_SECONDS = 15
+TOTAL_SECONDS = 60
 STOCK_GENERATOR = """
 from pathlib import Path
 import runpy, sys

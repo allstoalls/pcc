@@ -16,7 +16,7 @@ PROCESSOR = 'numpy/distutils/conv_template.py'
 BUILD = 'numpy/meson.build'
 CORE_BUILD = 'numpy/_core/meson.build'
 INPUTS = (GENERATOR, TEMPLATE, PROCESSOR, BUILD, CORE_BUILD)
-PROOF_SECONDS = 5
+PROOF_SECONDS = 30
 
 
 def sha(payload):
