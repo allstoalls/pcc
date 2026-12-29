@@ -1,14 +1,17 @@
 """Regular expressions: <regex>, N4659 [re].
 
 The grammar is the one of ECMAScript with the classes of POSIX, in the "C" locale. The rows compare with the
-reference library, except where that library differs from ECMAScript (test_the_grammar_of_ecmascript).
+reference library profiles, except where those libraries differ from ECMAScript (test_the_grammar_of_ecmascript).
 """
+import functools
+import subprocess
+
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
-    RECORDER, REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+    RECORDER, REFERENCE, REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -259,11 +262,40 @@ int cpp_test_entry() {
     assert run_owned_cpp(units(source), tmp_path, monkeypatch) == 63
 
 
+# The mixed grammar, error-category, and flag rows have different exact
+# results in libstdc++ and the Darwin reference library. The unchanged source
+# was independently replayed on GCC 14/libstdc++ and the Linux ARM64 reference
+# compiler produced these same four values. Do not modify the PCC oracle or
+# accept either result interchangeably: bind the reference to its own headers.
+_LIBSTDCXX_REFERENCE = {
+    'patterns': 286109,
+    'wrong-patterns': 66293181,
+    'error-codes': 288567,
+    'flags': 844240350,
+}
+
+
+@functools.lru_cache(maxsize=None)
+def reference_regex_library():
+    macros = subprocess.run([REFERENCE, '-std=c++20', '-dM', '-E', '-x', 'c++', '-'],
+                            input='#include <regex>\n', capture_output=True, text=True, timeout=60)
+    assert macros.returncode == 0, macros.stderr
+    names = {line.split()[1] for line in macros.stdout.splitlines()
+             if line.startswith('#define ')}
+    if '__GLIBCXX__' in names and '_LIBCPP_VERSION' not in names:
+        return 'libstdc++'
+    if '_LIBCPP_VERSION' in names and '__GLIBCXX__' not in names:
+        return 'libc++'
+    raise AssertionError("unrecognized C++ regex reference library")
+
+
 @pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
-    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
+def test_reference_compiler_matches_its_library_profile(name, expected, source, tmp_path):
+    library = reference_regex_library()
+    reference_expected = _LIBSTDCXX_REFERENCE.get(name, expected) if library == 'libstdc++' else expected
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == reference_expected
 
 
 @pytest.mark.parametrize('source', INVALID)
