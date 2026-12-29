@@ -92,7 +92,7 @@ def install_wheel_payload(source: str, site: str, name: str):
     # this distribution, for both the linkage check and later reinstalls.
     files = []
     for member in members:
-        files.append(os.path.join(site, member))
+        files.append(os.path.join(site, member.replace("/", os.sep)))
     return root, paths, files
 
 
