@@ -34,13 +34,26 @@ PREVIOUS_MERGE_FLAGS = '            type=section_type,\n            flags=raw[2]
 
 
 # setjmp and longjmp for programs that name them.
+DIVISION_OWNER_SHA256 = '56de3373c71f866f3aacdc652fcc6588099e3817b34e7b07a1f5fa13058440d9'
+DIVISION_CALL = '    if "div" in undefined or "ldiv" in undefined or "lldiv" in undefined or "imaxdiv" in undefined:\n        from .c_library_names import division_object\n        objects.append(parse_relocatable(division_object(\n            ("aarch64" if machine == EM_AARCH64 else "x86_64") + "-unknown-linux-gnu")))\n        definitions, undefined = _global_state(objects)\n'
 JUMP_OWNER_SHA256 = 'aab150f4d471d9b19e7c6b97b46ca0dd4ea42ddce74c7618a85f6dc93ca8de1e'
 JUMP_IMPORT = 'from .linux_jump_intrinsics import JUMP_FUNCTIONS, jump_object\n'
 JUMP_CALL = '    if not undefined.isdisjoint(JUMP_FUNCTIONS):\n        # The functions share labels, so a program that has its own version of\n        # one of them must bring all that it uses.\n        objects.append(jump_object(machine == EM_AARCH64))\n        definitions, undefined = _global_state(objects)\n'
 
 
+def without_divisions(source):
+    """Restore the exact owner from before the link supplied div."""
+    if DIVISION_CALL not in source:
+        return source
+    assert hashlib.sha256(source.encode()).hexdigest() == DIVISION_OWNER_SHA256
+    source = source.replace(DIVISION_CALL, "")
+    assert hashlib.sha256(source.encode()).hexdigest() == JUMP_OWNER_SHA256
+    return source
+
+
 def without_jump_functions(source):
     """Restore the exact owner from before the link supplied setjmp."""
+    source = without_divisions(source)
     if JUMP_IMPORT not in source:
         return source
     assert hashlib.sha256(source.encode()).hexdigest() == JUMP_OWNER_SHA256

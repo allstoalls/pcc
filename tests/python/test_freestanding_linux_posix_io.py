@@ -149,7 +149,12 @@ def test_linux_server_socket_leaves_keep_the_kernel_contract(name, x86_64, aarch
 
 
 def test_network_byte_order():
-    owner, _, _ = _model("x86_64", 0)
+    tree = ast.parse((ROOT / "pcc/runtime/py/freestanding_c_library.py").read_text())
+    names = {"i64": int, "c_abi_typed_export": lambda *args: lambda function: function}
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in (
+        "htons_c", "ntohs_c", "htonl_c", "ntohl_c")]
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "freestanding_c_library", "exec"), names)
+    owner = SimpleNamespace(**names)
     for swap in (owner.htons_c, owner.ntohs_c):
         assert [swap(value) for value in (0, 0x50, 0x1234, 0xffff)] == [0, 0x5000, 0x3412, 0xffff]
     for swap in (owner.htonl_c, owner.ntohl_c):

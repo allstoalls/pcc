@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import pytest
 from tests.elf_direct_rela_preimage import (
+    DIVISION_CALL, DIVISION_OWNER_SHA256, without_divisions,
     JUMP_CALL, JUMP_IMPORT, JUMP_OWNER_SHA256, without_jump_functions,
     ARCHIVE_OWNER_SHA256, ARCHIVE_PARAMETER, PREVIOUS_ARCHIVE_PARAMETER,
     LIBRARY_CALL, LIBRARY_COPIES, LIBRARY_OWNER_SHA256, PROPERTY_NOTE, without_library_copies,
@@ -22,8 +23,18 @@ def _live_owner():
     return (Path(__file__).resolve().parents[1] / "pcc/backend/elf_x86_64.py").read_text()
 
 
-def test_jump_functions_restore_the_exact_previous_owner():
+def test_divisions_restore_the_exact_previous_owner():
     live = _live_owner()
+    assert hashlib.sha256(live.encode()).hexdigest() == DIVISION_OWNER_SHA256
+    previous = without_divisions(live)
+    assert hashlib.sha256(previous.encode()).hexdigest() == JUMP_OWNER_SHA256
+    assert without_divisions(previous) == previous
+    with pytest.raises(AssertionError):
+        without_divisions(live + "# drift\n")
+
+
+def test_jump_functions_restore_the_exact_previous_owner():
+    live = without_divisions(_live_owner())
     assert hashlib.sha256(live.encode()).hexdigest() == JUMP_OWNER_SHA256
     previous = without_jump_functions(live)
     assert hashlib.sha256(previous.encode()).hexdigest() == LIBRARY_OWNER_SHA256

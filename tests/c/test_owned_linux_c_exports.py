@@ -316,7 +316,8 @@ def _exit_model(memory, *functions, **bindings):
     return _model("freestanding_linux_libc", _EXIT_HANDLERS + functions,
                   **memory.bindings(), _EXIT_NODE=40, _EXIT_RESERVE=32,
                   _atexit_acquire=memory.acquire, _atexit_release=memory.release,
-                  call_void_ptr1=lambda callback, argument: callback(argument), **bindings)
+                  **{"call_void_ptr1": lambda callback, argument: callback(argument),
+                     "call_void_ptr0": lambda callback: callback(), **bindings})
 
 
 def test_atexit_reserve_failure_and_callback_registration_during_teardown():

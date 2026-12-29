@@ -617,8 +617,8 @@ entry:
     assert ".type tls_zero, @object" in asm_text
     assert "  .long 37" in asm_text
     assert "  .zero 8" in asm_text
-    assert "tls_init@gottpoff[rip]" in asm_text
-    assert "tls_zero@gottpoff[rip]" in asm_text
+    assert "fs:tls_init@TPOFF" in asm_text
+    assert "tls_zero@TPOFF" in asm_text
     assert "QWORD PTR fs:0" in asm_text
     assert "__tls_get_addr" not in asm_text
     assert "lea rax, tls_zero[rip]" not in asm_text
@@ -641,7 +641,7 @@ entry:
     assert '.size flags, 8' in assembly
     assert 'flags:\n  .byte 45\n  .zero 3\n  .long 42' in assembly
     assert 'empty:\n  .zero 8' in assembly
-    assert 'flags@gottpoff[rip]' in assembly
+    assert 'flags@TPOFF' in assembly
 
 
 def test_x86_64_tls_weak_odr_definitions_and_integer_arrays():
@@ -660,7 +660,7 @@ entry:
     assert 'count:\n  .long 7' in assembly
     assert 'state:\n  .long 0\n  .long 4\n  .long -1' in assembly
     assert 'empty:\n  .zero 32' in assembly
-    assert 'state@gottpoff[rip]' in assembly
+    assert 'state@TPOFF' in assembly
 
 
 def test_x86_64_tls_numbers_and_nested_records():
@@ -1953,6 +1953,7 @@ def test_self_backend_target_registry_lists_current_target_identities():
         "self-x86_64-linux-v0",
         "self-aarch64-linux-v0",
         "self-x86_64-windows-v0",
+        "self-wasm64-v0",
     }
 
 
