@@ -28,6 +28,28 @@ stages and validates a toolchain on macOS and Linux before it activates one. On
 Windows, install the wheel. An installation receipt describes the source it was
 built from, not the current checkout.
 
+### Install pcc1 from source
+
+On macOS and Linux, the following command builds `pcc1`, has it rebuild
+itself and compiles a test program before installing `~/.local/bin/pcc1`.
+
+```bash
+uv run python scripts/install_pcc1_toolchain.py --from-source .
+```
+
+The installer refuses to replace an existing command. To upgrade, stage
+the new toolchain first. Replace `INSTALLATION` in the second command
+with the path printed by the first.
+
+```bash
+uv run python scripts/install_pcc1_toolchain.py --from-source . --stage-only
+uv run python scripts/install_pcc1_toolchain.py --activate INSTALLATION
+```
+
+The switch is atomic and keeps the previous version. Use the printed
+transaction with `--rollback` to switch back. Use `--promote` to require
+complete validation results before switching.
+
 ### One installed compiler for multiple projects
 
 `pcc-gateway` and `pcc-gui` use **`~/.local/bin/pcc1` through PATH**. This is the
@@ -1289,7 +1311,7 @@ barriers and shuffles. Kernels lower through the canonical
 route `Kernel IR → validate_kernel() → TIRx-compatible freeze → Metal finalize →
 launch package`, not ad-hoc AST-to-Metal translation.
 
-The README has a complete [program with a kernel](../README.md#gpu-kernels).
+The [GPU example](examples.md#gpu-kernels) shows how Python handles an error in a kernel.
 
 The `pcc.kernel_ir` library API builds kernel modules directly for shapes the
 decorator subset does not cover (tiled/simdgroup GEMM, split-K with atomics,
@@ -1339,6 +1361,26 @@ reuse and comparison. Its `--help` was executed against this source. Help and
 source support for `--stage`, `--from-stage`, `--out-dir` and `--reuse-stage1`
 do not establish that those builds complete on every platform. Full bootstrap
 is substantial qualification work, not part of the minimal Python example.
+
+By default the [bootstrap driver](../scripts/bootstrap.py) stops when two successive
+compiler binaries match byte for byte. If pcc2 differs from pcc1, pcc2
+must build an identical pcc3. [Local runs](status.md#release-candidate)
+on macOS arm64 and Linux arm64 reproduced pcc1 at Stage2.
+
+In a [macOS arm64 run at `c8bfcece5`](https://github.com/allstoalls/pcc/issues/200#issuecomment-8157579936),
+Stage1 took 682.028 seconds and Stage2 took 722.779 seconds. The two
+binaries matched and linked only libSystem. Stage3 did not run. The
+[performance target](https://github.com/allstoalls/pcc/issues/200) is for
+Stage2 to take no longer than Stage1. Four-platform validation is still open.
+
+To build just Stage1 from a checkout, run the following command. It writes
+`build/bootstrap/pcc1` on macOS and Linux.
+
+```bash
+uv run python scripts/bootstrap.py --stage 1 --out-dir build/bootstrap
+```
+
+For a compiler on your `PATH`, use the [source installer](#install-pcc1-from-source).
 
 A Stage1 artifact must first compile and execute the maintained native controls.
 Only then can Stage2/Stage3 and a fixed point be claimed. No such complete
@@ -1545,6 +1587,20 @@ The [design book](../books/) covers the compiler and runtime in Chinese
 and English, with 20 chapters and two appendices per edition. Its chapters
 on multiple collectors document earlier designs. See
 [project intent](project-intent.md) for the current collector contract.
+
+## Related projects
+
+These experimental projects develop applications for pcc and the libraries
+those applications need. One goal is an offline coding agent with a native
+interface, network services and local model inference.
+
+| Project | What it provides |
+|---|---|
+| [pcc-llm](https://github.com/allstoalls/pcc-llm) | Local inference for llama2.c models on Apple silicon GPUs |
+| [pcc-gateway](https://github.com/allstoalls/pcc-gateway) | HTTP/1.1 gateway and web framework built on virtual threads |
+| [pcc-gui](https://github.com/allstoalls/pcc-gui) | Declarative desktop GUI framework for macOS on Apple silicon |
+| [harness](https://github.com/allstoalls/harness) | Python translation of DeepSeek Harness, currently a preview of its welcome screen |
+| [pcc-js](https://github.com/allstoalls/pcc-js), [pcc-node](https://github.com/allstoalls/pcc-node), [pcc-web](https://github.com/allstoalls/pcc-web), [pcc-electron](https://github.com/allstoalls/pcc-electron) | JavaScript, Node, browser and Electron behavior in Python, used by harness |
 
 ## Development
 
