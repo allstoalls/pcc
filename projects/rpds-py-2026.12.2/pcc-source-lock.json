@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "rpds-py-2026.12.2",
+  "languages": [
+    "Rust",
+    "Python"
+  ],
+  "repository": "https://github.com/crate-py/rpds",
+  "version": "2026.12.2",
+  "license": "MIT",
+  "prebuilt": [],
+  "archives": [
+    {
+      "url": "https://files.pythonhosted.org/packages/df/04/a77c9b884034402146cfca306ee4d350f2d42551f21a4b8a31a51755f740/rpds_py-2026.12.2.tar.gz",
+      "sha256": "25ef24f80492d603a231817ccbbb31c89807cc871b4cc092f326eb16d2682f81"
+    }
+  ],
+  "omitted": [],
+  "files": 30,
+  "total_bytes": 308766,
+  "digest": "6f11f64af2aec2c2a6405b6cee9a3fa58bea36a9c48db00c28a073b1ab03beb2"
+}

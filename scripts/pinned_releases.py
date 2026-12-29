@@ -29,6 +29,41 @@ ADDED = ("PCC-README.md", "pcc-source-lock.json")
 OMITTED = (".gitattributes", "AGENTS.md", "agents.md", "CLAUDE.md")
 
 RELEASES = {
+    "asyncpg-0.32.0": {
+        "languages": ["Cython", "C", "Python"], "repository": "https://github.com/MagicStack/asyncpg",
+        "version": "0.32.0", "license": "Apache-2.0",
+        "archives": [("https://files.pythonhosted.org/packages/80/4e/59dc964f962f09e3ed472e5d2d3ba670a41a2be25080dc62ab3db507ff5e/asyncpg-0.32.0.tar.gz",
+                      "45e64e56714d888330b884aad1dfb363d0bf43fb343e3d1a8968525f3bade478")],
+        "prebuilt": [],
+    },
+    "rpds-py-2026.12.2": {
+        "languages": ["Rust", "Python"], "repository": "https://github.com/crate-py/rpds",
+        "version": "2026.12.2", "license": "MIT",
+        "archives": [("https://files.pythonhosted.org/packages/df/04/a77c9b884034402146cfca306ee4d350f2d42551f21a4b8a31a51755f740/rpds_py-2026.12.2.tar.gz",
+                      "25ef24f80492d603a231817ccbbb31c89807cc871b4cc092f326eb16d2682f81")],
+        "prebuilt": [],
+    },
+    "jiter-0.19.0": {
+        "languages": ["Rust", "Python"], "repository": "https://github.com/pydantic/jiter",
+        "version": "0.19.0", "license": "MIT",
+        "archives": [("https://files.pythonhosted.org/packages/67/de/8dfd06a2153d8ab6a83a8ca8f8ae3ff860ce2fe324ee6a5d05294b621c2a/jiter-0.19.0.tar.gz",
+                      "ba3064f8be276d7cfb83c2fb85c858be533da2c2f80f9b048c3781b45a57a195")],
+        "prebuilt": [],
+    },
+    "pydantic-core-2.50.5": {
+        "languages": ["Rust", "Python"], "repository": "https://github.com/pydantic/pydantic",
+        "version": "2.50.5", "license": "MIT",
+        "archives": [("https://files.pythonhosted.org/packages/fb/63/0ceb815a7762576027ce388544c573d440574f95afb1302a2496b96db548/pydantic_core-2.50.5.tar.gz",
+                      "1e740886083ff95530d694e6a3f09ed914bcf92a496d16acd307c6c3484fc36d")],
+        "prebuilt": [],
+    },
+    "grpcio-1.86.1": {
+        "languages": ["Cython", "C++", "C", "Python"], "repository": "https://github.com/grpc/grpc",
+        "version": "1.86.1", "license": "Apache-2.0",
+        "archives": [("https://files.pythonhosted.org/packages/2a/74/da73092a5af63c4b799df7c4062f6523b1a0a934fccdede1cbc2c0445a31/grpcio-1.86.1.tar.gz",
+                      "46458eb6eb1e12552f14fd6ef2d69cab1829828072553d41feb0ba4ec0128ce8")],
+        "prebuilt": [],
+    },
     "ftlc-0.4.28": {
         "languages": ["C++", "C"], "repository": "https://github.com/rysana-os/ftlc", "tag": "0.4.28",
         "revision": "17864652475cad8da4daf2b5b71571fd75eecd27",

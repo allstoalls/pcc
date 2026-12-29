@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "jiter-0.19.0",
+  "languages": [
+    "Rust",
+    "Python"
+  ],
+  "repository": "https://github.com/pydantic/jiter",
+  "version": "0.19.0",
+  "license": "MIT",
+  "prebuilt": [],
+  "archives": [
+    {
+      "url": "https://files.pythonhosted.org/packages/67/de/8dfd06a2153d8ab6a83a8ca8f8ae3ff860ce2fe324ee6a5d05294b621c2a/jiter-0.19.0.tar.gz",
+      "sha256": "ba3064f8be276d7cfb83c2fb85c858be533da2c2f80f9b048c3781b45a57a195"
+    }
+  ],
+  "omitted": [],
+  "files": 71,
+  "total_bytes": 1145720,
+  "digest": "4a1ceb42c0b1c9861e7c8833f5a38c9e1a5dfda9cf473097ae3b1ffe58591694"
+}

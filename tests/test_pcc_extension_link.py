@@ -3,11 +3,13 @@
 https://docs.python.org/3/c-api/extension-modules.html#initialization-function
 """
 import os
+import shutil
 import subprocess
 import sys
 
 import pytest
 
+from pcc.package.metadata import current_platform_tag
 from pcc.package.schema import darwin_extension_name, pcc_native_extension_suffix
 from scripts.bootstrap_parity import native_environment
 from scripts.verify_nolibpython import check_native_linkage, linked_libraries
@@ -46,13 +48,10 @@ PyMODINIT_FUNC PyInit_probe(void) { return PyModule_Create(&module); }
 """
 
 
-@pytest.mark.integration
-@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
-@pytest.mark.parametrize("compiler", ["pcc0", "pcc1"])
-def test_compiler_links_and_loads_its_own_extension(tmp_path, pcc_runtime_archive, compiler):
-    from pcc.package.metadata import current_platform_tag
-
-    env = native_environment(dict(os.environ, PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive)), tmp_path)
+def _extension_driver(tmp_path, pcc_runtime_archive, compiler, monkeypatch):
+    # The object linker and compile_run_assert_no_libpython must use the same runtime.
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    env = native_environment(os.environ, tmp_path)
     command = [sys.executable, "-m", "pcc"]
     if compiler == "pcc1":
         compiler = pcc1_binary().resolve(strict=True)
@@ -66,15 +65,27 @@ def test_compiler_links_and_loads_its_own_extension(tmp_path, pcc_runtime_archiv
         if rejected:
             assert result.returncode != 0 and rejected in result.stderr, result
         else:
-            assert result.returncode == 0, result.stderr
+            assert result.returncode == 0, (args, result.stderr)
 
+    return compiler, run
+
+
+def _compile_object(run, source, obj, *include_dirs):
+    includes = (REPO / "utils/fake_libc_include", REPO / "pcc/runtime/include", *include_dirs)
+    run("--backend=self", "--no-cache", "--emit-obj", str(obj),
+        *(f"--cpp-arg=-I{path}" for path in includes), str(source))
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+@pytest.mark.parametrize("compiler", ["pcc0", "pcc1"])
+def test_compiler_links_and_loads_its_own_extension(tmp_path, pcc_runtime_archive, compiler, monkeypatch):
+    compiler, run = _extension_driver(tmp_path, pcc_runtime_archive, compiler, monkeypatch)
     first, second = tmp_path / "module.o", tmp_path / "helper.o"
     for obj, text in ((first, SOURCE), (second, "int answer(void) { return 42; }")):
         source = obj.with_suffix(".c")
         source.write_text(text)
-        run("--no-cache", "--emit-obj", str(obj),
-            f"--cpp-arg=-I{REPO / 'utils/fake_libc_include'}",
-            f"--cpp-arg=-I{REPO / 'pcc/runtime/include'}", str(source))
+        _compile_object(run, source, obj)
     site = tmp_path / "site"
     site.mkdir()
     suffix = pcc_native_extension_suffix(current_platform_tag())
@@ -90,4 +101,81 @@ def test_compiler_links_and_loads_its_own_extension(tmp_path, pcc_runtime_archiv
     compile_run_assert_no_libpython(
         compiler, tmp_path, driver_src="import probe\ndef value():\n    return probe.get()\nprint(value())\n",
         compile_site=str(site), expected_stdout="42", expected_extensions=(image.resolve(),),
+    )
+
+
+PROTOBUF = REPO / "projects/protobuf-5.29.6"
+UPB_DRIVER = r"""
+from google._upb import _message
+
+def check():
+    pool = _message.DescriptorPool()
+    # FileDescriptorProto with field 1 (name) set to the ten bytes "test.proto".
+    descriptor = pool.AddSerializedFile(b"\x0a\x0atest.proto")
+    print(_message._IS_UPB, descriptor.name, pool.FindFileByName("test.proto") is descriptor)
+
+check()
+"""
+
+
+def _upb_sources():
+    # Mirror the four globs of the pinned setup.py without executing setuptools.
+    patterns = ("google/protobuf/*.c", "python/*.c", "upb/**/*.c", "utf8_range/*.c")
+    sources = [path for pattern in patterns for path in sorted(PROTOBUF.glob(pattern))]
+    assert len(sources) == len(set(sources)) == 73
+    return sources
+
+
+def test_protobuf_upb_source_set():
+    sources = _upb_sources()
+    assert set(sources) == set(PROTOBUF.rglob("*.c"))
+    assert PROTOBUF / "python/protobuf.c" in sources
+
+
+def _stage_protobuf_site(site):
+    # setup.py declares google as a namespace package. The wheel installs
+    # google/protobuf and google/_upb without the source tree's google/__init__.py.
+    for source in (PROTOBUF / "google/protobuf").rglob("*.py"):
+        target = site / source.relative_to(PROTOBUF)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    package = site / "google/_upb"
+    package.mkdir()
+    return package
+
+
+def test_protobuf_installs_the_python_modules_in_a_shared_namespace(tmp_path):
+    package = _stage_protobuf_site(tmp_path)
+    assert not (package.parent / "__init__.py").exists()
+    assert not (package / "__init__.py").exists()
+    assert len(list(tmp_path.rglob("*.py"))) == 55
+    for module in ("message.py", "internal/enum_type_wrapper.py"):
+        relative = "google/protobuf/" + module
+        assert (tmp_path / relative).read_bytes() == (PROTOBUF / relative).read_bytes()
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+@pytest.mark.parametrize("compiler", ["pcc0", "pcc1"])
+def test_protobuf_upb_link_and_import(tmp_path, pcc_runtime_archive, compiler, monkeypatch):
+    compiler, run = _extension_driver(tmp_path, pcc_runtime_archive, compiler, monkeypatch)
+    objects = []
+    for source in _upb_sources():
+        obj = tmp_path / "objects" / source.relative_to(PROTOBUF).with_suffix(".o")
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        _compile_object(run, source, obj, PROTOBUF, PROTOBUF / "utf8_range")
+        objects.append(obj)
+
+    site = tmp_path / "site"
+    package = _stage_protobuf_site(site)
+    image = package / ("_message" + pcc_native_extension_suffix(current_platform_tag()))
+    run("--backend=self", "--emit-shared", str(image),
+        *(f"--link-arg={path}" for path in objects[1:]), str(objects[0]))
+    assert linked_libraries(image.read_bytes()) == ["/usr/lib/libSystem.B.dylib"]
+    # The namespace packages google and google._upb have no initializer.
+    # PathFinder needs the installed directory on the program's search path.
+    compile_run_assert_no_libpython(
+        compiler, tmp_path, driver_src=UPB_DRIVER, label="google._upb._message",
+        compile_site=str(site), runtime_site=str(site),
+        expected_stdout="1 test.proto True", expected_extensions=(image.resolve(),),
     )

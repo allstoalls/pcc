@@ -4,6 +4,13 @@ datasketches-*/** -text -whitespace
 # Same for the pinned protobuf 5.29.6 sdist, the upb extension's sources.
 protobuf-*/** -text -whitespace
 # Same for the whole releases of scripts/pinned_releases.py.
+asyncpg-*/** -text -whitespace
+# Seven equals signs underline headings in the upstream reStructuredText.
+asyncpg-*/docs/**/*.rst conflict-marker-size=32
+rpds-py-*/** -text -whitespace
+jiter-*/** -text -whitespace
+pydantic-core-*/** -text -whitespace
+grpcio-*/** -text -whitespace
 ftlc-*/** -text -whitespace
 spark-*/** -text -whitespace
 ChezScheme-*/** -text -whitespace

@@ -185,13 +185,30 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
   (`tests/test_datasketches_projects.py`, `scripts/datasketches_*`).
 - `projects/python-proxy`: `tests/python/test_project_python_proxy.py` and the
   pure-Python service replacement gate.
-- `projects/protobuf-5.29.6`: protobuf's Python sdist. Its upb extension
-  (`google._upb._message`, built from `python/`, `upb/` and `utf8_range/`) is
-  the real C extension the no-libpython C API is checked against; no test reads
-  it yet.
 - Drivers: `projects/test_lz4_main.c`, `projects/test_openssl_main.c`,
   `projects/test_pcre_main.c`, `projects/test_postgres_main.c`,
   `projects/test_postgres_query_main.c`, `projects/test_readline_main.c`,
   `projects/test_readline_history_main.c`, `projects/test_sqlite_main.c`,
   `projects/test_zlib_main.c`, `projects/test_zstd_main.c` are the `main`
   programs of the tests named above.
+
+### Python extension project priorities
+
+| Order | Source distributions | Sources | First acceptance check |
+| --- | --- | --- | --- |
+| 1 | `projects/protobuf-5.29.6` | C | Link all 73 units into `google._upb._message` and load a file descriptor through that extension. |
+| 2 | `projects/asyncpg-0.32.0` | Cython and C | Build both protocol modules and the C record type. The driver needs all three. |
+| 3 | `projects/orjson-3.13.0` → `projects/rpds-py-2026.12.2` → `projects/jiter-0.19.0` → `projects/pydantic-core-2.50.5` | Rust | Start with orjson's C API bindings, then exercise PyO3 and the JSON parser version locked by pydantic-core. |
+| 4 | `projects/grpcio-1.86.1` | Cython and C++ | Link `grpc._cython.cygrpc` with its C++ core and open a loopback channel. |
+
+`scripts/pinned_releases.py` records the five new PyPI source distributions.
+`tests/test_pinned_releases.py` checks their bytes in Git.
+`tests/test_python_extension_projects.py` checks the Cython source lists,
+Cargo manifests and jiter dependency without running upstream build scripts.
+The generated C and C++ files shipped in the distributions are references
+for Cython regeneration. These source checks do not qualify a native import.
+
+On macOS arm64, `test_protobuf_upb_link_and_import` in
+`tests/test_pcc_extension_link.py` runs each compiler through the public
+object and shared library commands. It checks the loaded image path, absence
+of libpython and descriptor identity after lookup by filename.
