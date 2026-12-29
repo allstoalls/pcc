@@ -93,11 +93,13 @@ def test_float_int_arg_already_native():
     body = _fn_body(ir_text, "_f")
     assert body is not None
     assert "py_cpy_" not in body
-    # Function arguments are boxed Python ints. Converting through
-    # py_float_to_f64 preserves bignum semantics; unbox-to-i64+sitofp would
-    # silently truncate large Python ints.
-    assert "py_float_to_f64" in body
+    # The float builtin now uses the owned value protocol. Its integer
+    # branch reaches _int_to_double, not a narrowing i64 unbox, and
+    # conversion errors must propagate before returning the native double.
+    conversion = body.index("@py_float_value_of")
+    assert body.index("@py_err_occurred", conversion) > conversion
     assert "py_int_to_i64" not in body
+    assert "sitofp" not in body
 
 
 def test_float_inf_emits_native_constant():
