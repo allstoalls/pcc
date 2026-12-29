@@ -1231,6 +1231,16 @@ def batch_continuation(batch):
     return True, "completed test-failure session" if code else "completed pytest session"
 
 
+def obligations_left(unrun):
+    """Of the tests that did not run, those that CI is to run.
+
+    A project that its frontend cannot compile yet stays in the receipt. Its
+    gate is the same in every job, so it says nothing about this one.
+    """
+    from scripts.ci_pytest_coverage import NOT_RUN_IN_CI, UNFINISHED
+    return [row for row in unrun if NOT_RUN_IN_CI.get(row["nodeid"]) != UNFINISHED]
+
+
 def campaign_status(receipt):
     statuses = [row["status"] for batch in receipt["batches"] for row in batch["outcomes"]]
     session_failed = any(batch["returncode"] != 0 or batch["pytest_exitstatus"] != 0 or
@@ -1239,7 +1249,7 @@ def campaign_status(receipt):
                          for batch in receipt["batches"])
     if session_failed or "FAIL" in statuses:
         return "FAIL"
-    if (receipt["unrun"] or receipt.get("unattempted") or receipt.get("collection_pending_modules") or
+    if (obligations_left(receipt["unrun"]) or receipt.get("unattempted") or receipt.get("collection_pending_modules") or
             any(status != "PASS" for status in statuses)):
         return "INCOMPLETE_UNRUN"
     if receipt.get("coverage", {}).get("transfers"):

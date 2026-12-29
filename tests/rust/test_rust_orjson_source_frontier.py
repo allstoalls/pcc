@@ -453,7 +453,7 @@ def test_shared_guard_keeps_strict_projects_red_and_bounded_jobs_fail_closed(
         assert invocation["environment_overrides"]["PCC_SOURCE_FRONTIER_WORKER"] == "1"
         support.save(output / "frontier.json", {"terminal": True})
         support.save(output / "guard/result.json", {
-            "status": guard_status, "timeout_s": 90, "max_tree_rss_bytes": RSS_BYTES,
+            "status": guard_status, "timeout_s": ci_validation_run.TIMEOUT, "max_tree_rss_bytes": RSS_BYTES,
             "returncode": worker_exit, "peak_tree_rss_bytes": 1024,
         })
         return SimpleNamespace(returncode=worker_exit)

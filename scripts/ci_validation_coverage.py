@@ -260,7 +260,8 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root, *, r
     require(status in {'PASS', 'NOT_APPLICABLE', 'PLATFORM_COVERAGE_PENDING'}, 'campaign did not complete: ' + status)
     require(receipt.get('status') == status, 'producer status differs from recomputed status')
     outcomes = {row['nodeid']: row for result in results for row in result['outcomes']}
-    require(set(outcomes) == local and all(row['status'] == 'PASS' for row in outcomes.values()),
+    # What is unrun here are only the declared unfinished projects.
+    require(set(outcomes) == local - {row['canonical_nodeid'] for row in unrun} and all(row['status'] == 'PASS' for row in outcomes.values()),
             'local obligations lack complete PASS')
     return {'rows': rows, 'partition': partition, 'outcomes': outcomes, 'artifact': artifact.name}
 

@@ -368,7 +368,7 @@ def test_modeled_two_owner_pass_uses_real_summary_functions(tmp_path, monkeypatc
     result = join(data)
     assert result['status'] == 'PASS', result
     owned = [row for row in result['obligations'] if row['platform'] == 'macos-arm64']
-    assert len(owned) == 6 and all(row['lane'] == 'ordinary' and row['tools'] == [] for row in owned)
+    assert len(owned) == 5 and all(row['lane'] == 'ordinary' and row['tools'] == [] for row in owned)
     assert all(row['evidence']['full_phase'] for row in owned)
     linux = [row for row in result['obligations'] if row['platform'] == 'linux-x86_64']
     assert len(linux) == 11 and sum(row['lane'] == 'ordinary' for row in linux) == 9
@@ -603,7 +603,7 @@ def test_consistent_owner_deselection_remains_unresolved(tmp_path, monkeypatch):
     assert result['status'] == 'FAIL'
     assert any('INCOMPLETE_UNRUN' in error for error in result['errors'])
     receipt = json.loads((data['directories'][('ordinary', 'macos-arm64')] / 'receipt.json').read_text())
-    assert receipt['status'] == 'INCOMPLETE_UNRUN' and len(receipt['unrun']) == 6
+    assert receipt['status'] == 'INCOMPLETE_UNRUN' and len(receipt['unrun']) == 5
 
 
 @pytest.mark.parametrize('fault', ['missing-owner', 'duplicate', 'unknown', 'sha', 'run_id', 'run_attempt',

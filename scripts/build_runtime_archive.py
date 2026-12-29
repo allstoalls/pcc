@@ -87,6 +87,9 @@ def host_shortage() -> str:
 
 
 def guarded_command(out: Path, timeout: float, max_rss_gib: float, target: str = "") -> list[str]:
+    if sys.platform == "win32":
+        # The watchdog tells processes apart by what only Unix systems report.
+        return build_command(target)
     return [
         sys.executable, str(ROOT / "scripts" / "run_process_tree_sample.py"),
         "--no-performance-lock", "--cwd", str(ROOT), "--timeout", str(timeout),
@@ -125,7 +128,7 @@ def main(argv=None) -> int:
         for name in LOGS:
             (out / name).unlink(missing_ok=True)
         code = subprocess.call(guarded_command(out, args.timeout, args.max_rss_gib, args.target), cwd=ROOT,
-                               env=build_environment(allow_build=True))
+                               env=build_environment(allow_build=True), timeout=args.timeout + 300)
     print(f"build exit {code} after {time.monotonic() - started:.0f} s", flush=True)
     archive = current_archive(args.target) if code == 0 else ""
     if not archive:

@@ -990,6 +990,16 @@ def test_complete_pytest_owner_transfers_a_test_and_a_gap_without_owner_stays_un
     assert run.campaign_status(dict(receipt, unrun=[], lane_count=1)) == "PLATFORM_COVERAGE_PENDING"
 
 
+def test_a_declared_unfinished_project_does_not_fail_its_source_job():
+    from scripts.ci_pytest_coverage import NOT_RUN_IN_CI, UNFINISHED
+    projects = [node for node, reason in NOT_RUN_IN_CI.items() if reason == UNFINISHED]
+    assert projects
+    passed = [dict(returncode=0, pytest_exitstatus=0, pytest_testsfailed=0, outcomes=[dict(nodeid="a", status="PASS")])]
+    receipt = dict(batches=passed, unrun=[dict(nodeid=node) for node in projects], lane_count=2, coverage={})
+    assert run.campaign_status(receipt) == "PASS"
+    assert run.campaign_status(dict(receipt, unrun=[dict(nodeid="tests/other.py::test")])) == "INCOMPLETE_UNRUN"
+
+
 def test_complete_pytest_owner_cannot_take_a_test_this_lane_runs():
     rows = [dict(row("here"), lane="ordinary")]
     with pytest.raises(ValueError, match="complete pytest owner of a test this lane can run"):

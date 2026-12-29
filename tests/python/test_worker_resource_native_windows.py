@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = ROOT / "pcc/runtime/py/freestanding_windows_rss.py"
 PLATFORM = ROOT / "pcc/runtime/py/freestanding_platform_rss.py"
 ERRORS = ROOT / "pcc/runtime/py/freestanding_windows.py"
+ERRNO = ERRORS.with_name("freestanding_errno.py")
 DIRECTORY = ROOT / "pcc/runtime/py/freestanding_windows_directory.py"
 POLICY = ROOT / "pcc/frontends/python/worker_resource_plan.py"
 
@@ -75,6 +76,9 @@ class Model:
             "RtlNtStatusToDosError": self.status_to_dos_error,
             "CloseHandle": self.close, "GetLastError": self.get_last_error,
         }
+        _definitions(ERRNO, {"pcc_errno_from_windows"}, self.namespace)
+        self.namespace["errno_from_windows"] = self.namespace["pcc_errno_from_windows"]
+        self.namespace["note_error"] = lambda code, number: None
         _definitions(ERRORS, {"error", "error_code"}, self.namespace)
         _definitions(DIRECTORY, {"tempdir_component_valid", "tempdir_dos_leaf_valid"}, self.namespace)
         self.namespace["component_valid"] = self.namespace["tempdir_component_valid"]
@@ -423,7 +427,7 @@ def test_native_windows_rename_machine_imports_require_exact_raw_signatures(symb
 
 
 @pytest.mark.parametrize("attributes", [1024, 1024 | 128])
-@pytest.mark.parametrize("close_error,cleanup", [(0, 0), (6, 9), (0xffffffff, 5)])
+@pytest.mark.parametrize("close_error,cleanup", [(0, 0), (6, 9), (0xffffffff, 22)])
 def test_native_windows_source_reparse_is_rejected_on_same_handle(attributes, close_error, cleanup):
     model = Model(source_attributes=attributes, close_error=close_error)
     assert model.run(detailed=True) == (40 * 65536 + cleanup if close_error else -40)
@@ -434,8 +438,8 @@ def test_native_windows_source_reparse_is_rejected_on_same_handle(attributes, cl
     assert not any(event[0] == "nt_error" for event in model.events)
 
 
-@pytest.mark.parametrize("code,primary", [(5, 13), (32, 13), (50, 5), (0x80000005, 5), (0xffffffff, 5)])
-@pytest.mark.parametrize("close_error,cleanup", [(0, 0), (6, 9), (0xffffffff, 5)])
+@pytest.mark.parametrize("code,primary", [(5, 13), (32, 13), (50, 22), (0x80000005, 22), (0xffffffff, 22)])
+@pytest.mark.parametrize("close_error,cleanup", [(0, 0), (6, 9), (0xffffffff, 22)])
 def test_native_windows_source_query_failure_preserves_both_errors(code, primary, close_error, cleanup):
     model = Model(information_error=code, close_error=close_error)
     assert model.run(detailed=True) == (primary * 65536 + cleanup if close_error else -primary)
@@ -446,7 +450,7 @@ def test_native_windows_source_query_failure_preserves_both_errors(code, primary
 
 
 @pytest.mark.parametrize("site", ["open", "rename"])
-@pytest.mark.parametrize("code,expected", [(2, 2), (5, 13), (32, 13), (33, 13), (50, 5), (87, 22), (4395, 40)])
+@pytest.mark.parametrize("code,expected", [(2, 2), (5, 13), (32, 13), (33, 13), (50, 22), (87, 22), (4395, 22)])
 def test_native_windows_primary_error_survives_clobbering_cleanup(site, code, expected):
     model = Model(**{site + "_error": code})
     assert model.run() == -expected
@@ -457,7 +461,7 @@ def test_native_windows_primary_error_survives_clobbering_cleanup(site, code, ex
         assert not any(event[0] == "rename" for event in model.events)
 
 
-@pytest.mark.parametrize("rename_error,primary", [(0, 0), (5, 13), (50, 5)])
+@pytest.mark.parametrize("rename_error,primary", [(0, 0), (5, 13), (50, 22)])
 @pytest.mark.parametrize("close_error,cleanup", [(6, 9), (5, 13)])
 def test_native_windows_close_failure_carries_commit_and_both_errors(rename_error, primary, close_error, cleanup):
     model = Model(rename_error=rename_error, close_error=close_error)
@@ -721,7 +725,7 @@ def test_actual_dispatch_ir_projects_strings_without_leases_and_original_posix_c
 @pytest.mark.parametrize("code", [5, 32, 33, 0x80000005, 0xffffffff])
 def test_detailed_errors_keep_original_dword_and_failure_stage(site, stage, code):
     model = Model(**{site + "_error": code})
-    expected = -13 if code in (5, 32, 33) else -5
+    expected = -13 if code in (5, 32, 33) else -22  # EINVAL, as in CPython
     assert model.run(detailed=True) == expected
     assert model.diagnostic == (stage, code, 0)
     assert not model.committed
@@ -734,7 +738,7 @@ def test_detailed_errors_keep_original_dword_and_failure_stage(site, stage, code
 def test_detailed_close_error_never_overwrites_primary_or_commit(primary, cleanup):
     model = Model(rename_error=primary, close_error=cleanup)
     primary_errno = 13 if primary else 0
-    cleanup_errno = 9 if cleanup == 6 else 5 if cleanup == 0xffffffff else 13
+    cleanup_errno = 9 if cleanup == 6 else 22 if cleanup == 0xffffffff else 13
     assert model.run(detailed=True) == primary_errno * 65536 + cleanup_errno
     assert model.diagnostic == (6 if primary else 7, primary, cleanup)
     assert model.committed is (primary == 0)
