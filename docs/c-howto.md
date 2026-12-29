@@ -6,22 +6,9 @@ the [README](../README.md#install) for setup.
 
 ## 1. One file
 
-Save the following program as `hello.c`.
-
-```c
-#include <stdio.h>
-
-int add(int a, int b) { return a + b; }
-
-int main(void) {
-    printf("%d\n", add(20, 22));
-    return 0;
-}
-```
-
 ```bash
 uv run pcc hello.c -o hello_c
-./hello_c              # 42
+./hello_c
 ```
 
 ## 2. A directory of C files
