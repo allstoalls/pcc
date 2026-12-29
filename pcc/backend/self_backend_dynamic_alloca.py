@@ -39,6 +39,7 @@ STACK_SAVE_INTRINSIC = "llvm.stacksave"
 STACK_RESTORE_INTRINSIC = "llvm.stackrestore"
 X86_DYNAMIC_ARRAY = "llvm.pcc.x86.dynamic.array"
 _X86_DYNAMIC_ARRAY_DECL = "declare ptr @" + X86_DYNAMIC_ARRAY + "(i64, i64, i64)"
+_LIFETIME_OPTION = "!pcc.alloca.function_lifetime "
 _DYNAMIC_ALLOCA_DECLARATION = "declare ptr @" + DYNAMIC_ALLOCA_INTRINSIC + "(i64, i64)"
 
 
@@ -200,7 +201,9 @@ def _rewrite_alloca_line(line: str, marker: str, checked_sysv_x86: bool = False,
         tail = tail + ", " + item
         if item.startswith("align ") and _is_int_literal(item[len("align "):].strip()):
             align = int(item[len("align "):].strip())
-    if _is_int_literal(count):
+    # The lifetime proof also marks an allocation that may run more than once,
+    # such as alloca() in a loop. One fixed slot would join its results.
+    if _is_int_literal(count) and not any([item.startswith(_LIFETIME_OPTION) for item in items[1:]]):
         elements = int(count)
         if elements < 1:
             elements = 1
@@ -237,12 +240,11 @@ def _sysv_counted_array_line(indent, result, marker, element_type, count_type, c
     # rejection rather than inferring that promise from absence.
     proof = None
     plain = []
-    prefix = "!pcc.alloca.function_lifetime "
     for option in options:
-        if option.startswith(prefix):
+        if option.startswith(_LIFETIME_OPTION):
             if proof is not None:
                 raise BackendUnavailable("x86_64 dynamic alloca has duplicate function-lifetime proof")
-            proof = option[len(prefix):]
+            proof = option[len(_LIFETIME_OPTION):]
         else:
             plain.append(option)
     if not proof_ids.get(proof, False):
@@ -266,7 +268,9 @@ def _sysv_counted_array_line(indent, result, marker, element_type, count_type, c
     stride = _derived(result, marker + "stride")
     lines = [indent + end + " = getelementptr " + element_type + ", ptr null, i64 1",
              indent + stride + " = ptrtoint ptr " + end + " to i64"]
-    if count_type != "i64":
+    if _is_int_literal(count):
+        count = str(int(count) & ((1 << int(count_type[1:])) - 1))
+    elif count_type != "i64":
         unsigned = _derived(result, marker + "count")
         lines.append(indent + unsigned + " = zext " + count_type + " " + count + " to i64")
         count = unsigned

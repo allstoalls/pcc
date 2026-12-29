@@ -7143,7 +7143,14 @@ class CCodeGenerator(
         if not isinstance(getattr(size_val, "type", None), ir.IntType):
             size_val = self._implicit_convert(size_val, int64_t)
 
-        return self.builder.alloca(int8_t, size=size_val, name="builtinalloca"), None
+        # The entry block runs once, so a known size gets one fixed slot there.
+        # Elsewhere every call needs storage of its own until the function
+        # returns. Both are aligned to 16 bytes.
+        if isinstance(size_val, ir.Constant) and self.builder.block is self.function.entry_basic_block:
+            size = int(size_val.value) & ((1 << size_val.type.width) - 1)
+            slot = self.builder.alloca(ir.ArrayType(ir.IntType(128), max(1, (size + 15) // 16)), name="builtinalloca")
+            return self.builder.bitcast(slot, voidptr_t, name="builtinalloca.address"), None
+        return self.builder.alloca_function_lifetime(int8_t, size_val, "builtinalloca"), None
 
     def _codegen_builtin_frame_address(self, node):
         if not node.args or not node.args.exprs:

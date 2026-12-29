@@ -229,8 +229,8 @@ def _parse_alloca_slot(line: str) -> tuple[str, str] | None:
         return None
 
     operands = _split_top_level_commas(rhs[len("alloca "):])
-    if not operands:
-        return None
+    if not operands or len(operands) > 1 and re.match(r"i\d+ ", operands[1]):
+        return None  # a counted allocation is an array, not one slot
     return result_name, operands[0]
 
 

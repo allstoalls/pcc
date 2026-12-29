@@ -677,7 +677,10 @@ class CDeclarationLoweringMixin:
                         lifetime = id(node) in plan.lifetime
                         if plan.restores and not lifetime:
                             self._restore_vla_stack(self._vla_stack_base)
-                        if (plan.restores or lifetime) and is_x86_64_linux_triple(self.module.triple):
+                        # A known length needs one fixed slot: the array is
+                        # never alive twice in one activation.
+                        if ((plan.restores or lifetime) and not isinstance(dynamic_dim_val, ir.Constant)
+                                and is_x86_64_linux_triple(self.module.triple)):
                             var_addr = self.builder.alloca_function_lifetime(
                                 elem_ir_type, dynamic_dim_val, node.name,
                             )

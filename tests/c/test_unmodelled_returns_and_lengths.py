@@ -6,7 +6,7 @@ import pytest
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, _compile_preprocessed_translation_unit_artifact
 
 TARGETS = ["arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/native/builtin_setjmp.c"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/native"
 
 
 def _ir(source, target):
@@ -54,6 +54,22 @@ def test_a_length_may_be_the_only_use_of_an_extern_object():
     assert "[8 x i8]" in text
 
 
-def test_variables_keep_their_values_across_builtin_jumps(capfd):
-    assert CEvaluator().evaluate(FIXTURE.read_text()) == 0
-    assert capfd.readouterr().out == "3 9 77 99 5\n"
+@pytest.mark.parametrize("name, expected", [
+    ("builtin_setjmp", "3 9 77 99 5\n"), ("alloca_each_call", "12345685 1000 0\n"),
+])
+def test_programs_print_what_gcc_prints(capfd, name, expected):
+    assert CEvaluator().evaluate((FIXTURES / (name + ".c")).read_text()) == 0
+    assert capfd.readouterr().out == expected
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("source", [
+    "void use(char *); void f(int n) { for (int i = 0; i < n; i++) use(__builtin_alloca(16)); }",
+    "void use(char *); void f(int n) { use(__builtin_alloca(n)); }",
+    "void use(char *); void f(void) { use(__builtin_alloca(24)); }",
+    "void use(int *); void f(void) { int n = 4; int v[n]; use(v); }",
+    "void use(int *); void f(int n) { for (int i = 1; i < n; i++) { int v[i]; use(v); } }",
+])
+def test_every_target_lowers_stack_storage_of_unknown_size(target, source):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    assert emit_owned_object(_ir(source, target), target)
