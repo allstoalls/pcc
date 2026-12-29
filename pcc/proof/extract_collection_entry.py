@@ -182,6 +182,45 @@ def late_handoff_valid(tree, collect):
     )
 
 
+def raw_handoff_valid(tree, collect):
+    """Recognize the additional bounded callback window, including all depth tokens."""
+    helper = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
+                   and n.name == "_settle_value_only_clear"), None)
+    if helper is None or len(helper.body) != 2:
+        return False
+    loop = helper.body[1]
+    if not isinstance(loop, ast.While) or plain(loop.test) != "i < count":
+        return False
+    # Only the exact held-record call may be made while both leases are absent.
+    windows = [n for n in ast.walk(loop) if isinstance(n, ast.If) and
+               any(plain(s) == OPENS for s in n.body)]
+    if len(windows) != 1:
+        return False
+    seq = [plain(s) for s in windows[0].body]
+    wanted = [
+        "_close_deferred_drops(deferred_drops)",
+        "table_depth: i64 = pcc_gc_default_table_release_held()", OPENS,
+        "pcc_capi_clear_cext_object(load_ptr(record, _CALLBACK_OBJECT))",
+        CLOSES, "pcc_gc_default_table_reacquire_held(table_depth)",
+        "_open_deferred_drops(deferred_drops)",
+        "_revalidate_callback_holds(records, unreachable, count)",
+        "pcc_gc_backend0_cext_edge_mode(1)", "_recheck_batch(unreachable, count)",
+        "pcc_gc_backend0_cext_edge_mode(0)",
+    ]
+    if seq[-len(wanted):] != wanted or plain(loop.body[-1]) != "i = i + 1":
+        return False
+    if sum(isinstance(n, ast.Name) and n.id in PROTOCOL_NAMES for n in ast.walk(helper)) != 4:
+        return False
+    expected = "_settle_value_only_clear(callback_holds, unreachable, count, deferred_drops)"
+    outer = [s for s in collect.body if isinstance(s, ast.If) and plain(s.test) == "raw_seen != 0"]
+    calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+             and n.func.id == "_settle_value_only_clear"]
+    return (len(outer) == len(calls) == 1 and plain(calls[0]) == expected and
+            [plain(s) for s in outer[0].body] == [
+                "if ptr_is_null(callback_holds) != 0:\n    callback_holds = _capture_callback_holds(unreachable, count)",
+                expected, "finalized = 1"])
+
+
 def translate(root=RUNTIME):
     trees = {}
     for name in sorted(os.listdir(root)):
@@ -200,7 +239,7 @@ def translate(root=RUNTIME):
     after = texts[stopped + 1 + gives_way:begin] if begin > stopped >= 0 else ["?"]
     begins_stopped = stops_first and after == [TIME, "pcc_gc_reclaim_retired_index_tables()", "pcc_gc_default_table_lock()"]
     ends, quiet_window = collection_paths(body[begin + 1:]) if begin >= 0 else (False, False)
-    quiet_window = quiet_window and late_handoff_valid(trees[SOURCE], collect)
+    quiet_window = quiet_window and late_handoff_valid(trees[SOURCE], collect) and raw_handoff_valid(trees[SOURCE], collect)
     others = only_known_addresses(trees, body[0] if body else None)
     parts = [HEADER, ENTERS.format(answer="not collecting" if gives_way else "True")]
     for title, text, value in (

@@ -11,7 +11,8 @@ from pcc.proof.extract_primary_side_index import function
 ROOT=Path(extract.RUNTIME)
 FILES={
     "freestanding_gc_backend0_collector.py":{
-        "_collect":"8330eb061bde45b2a2e333cf06f895d17fac0df2d89d8ee5ae86610aea1bb3bd",
+        "_collect":"10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4",
+        "_settle_value_only_clear": "43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279",
     },
     "py_obj_gc.py":{
         "_tracked_snapshot_enter":"6d0d739211f22f15806dbac397b9639622533bb9bc9e871da2436de33187d83f",

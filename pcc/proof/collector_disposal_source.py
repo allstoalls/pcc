@@ -62,7 +62,12 @@ rest of it:
             pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
             pcc_resume_world()
             return 0
+        pcc_gc_backend0_cext_edge_mode(1)
         _recompute_reachability()
+        raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
+        if raw_seen != 0 and _raw_clear_admitted() == 0:
+            _recompute_reachability()
+            raw_seen = 0
         count = collect_select(tracked, unreachable)
         collect_flag(count, unreachable)
         user_code = collect_hold(count, unreachable)
@@ -88,6 +93,11 @@ rest of it:
             pcc_gc_default_table_reacquire_held(table_depth)
             _open_deferred_drops(deferred_drops)
             _revalidate_callback_holds(callback_holds, unreachable, count)
+            finalized = 1
+        if raw_seen != 0:
+            if ptr_is_null(callback_holds) != 0:
+                callback_holds = _capture_callback_holds(unreachable, count)
+            _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops)
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:
             _recheck_batch(unreachable, count)

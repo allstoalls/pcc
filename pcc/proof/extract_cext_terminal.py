@@ -12,7 +12,8 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
-        "_collect": "8330eb061bde45b2a2e333cf06f895d17fac0df2d89d8ee5ae86610aea1bb3bd",
+        "_collect": "10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4",
+        "_settle_value_only_clear": "43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279",
         "_mark_cext_survivor": "f93c7667e5e3b1c51da153f516b789242fa06fc98d081ab0a1ff4151b05706bc",
         "_release_survivor": "37f017c3413448b3ff23f59a77b35daa2eb7306a48dd83f918884dd4a718de69",
     },

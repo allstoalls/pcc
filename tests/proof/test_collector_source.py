@@ -409,6 +409,9 @@ class Machine:
         return self.load(p, offset, Count).count
 
     def load_i32(self, p, offset):
+        # Explicit premise of this differential: final slot-only verdict.
+        if p == "pcc_gc0_cext_edge_mode" and offset == 0:
+            return 0
         found = self.load(p, offset, State, Count)
         return number(found.flags) if isinstance(found, State) else found.count
 
@@ -483,6 +486,8 @@ class Machine:
 def functions(name, names, loops=()):
     path = Path(extract.RUNTIME) / name
     tree = ast.parse(path.read_text())
+    if name == "freestanding_gc_backend0_slots.py":
+        names = (*names, "_readonly_edges", "_subtract_value", "_mark_value")
     found = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
     tree.body = [
         item for item in tree.body if isinstance(item, (ast.Assign, ast.AnnAssign)) and isinstance(item.value, ast.Constant)
@@ -493,7 +498,9 @@ def functions(name, names, loops=()):
 CODE = [functions(name, names) for name, names in (*extract.SOURCES, *extract.DISPOSAL)]
 CODE.append(functions("freestanding_gc_sweep_slots.py", ("pcc_gc_backend0_direct_dispose_tag",)))
 CODE.append(functions(extract.LOOPS_OF[0], extract.LOOPS_OF[1:2], extract.LOOPS_OF[2]))
-EXPORTED = {"_mark_root_slot": "pcc_gc_backend0_mark_root_slot"}
+EXPORTED = {"_mark_root_slot": "pcc_gc_backend0_mark_root_slot",
+            "_subtract_value": "pcc_gc_backend0_subtract_value",
+            "_mark_value": "pcc_gc_backend0_mark_value"}
 SYMBOLS = (
     "pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_gc_backend0_subset_pairs",
     "pcc_gc_scheduler_root_head", "pcc_gc_backend3_oldify_suspended", "pcc_gc_backend0_subset_count", "py_gc_head",

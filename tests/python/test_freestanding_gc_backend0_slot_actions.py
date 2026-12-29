@@ -22,6 +22,10 @@ CLEAR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_sweep_slots.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 
 OWNED_SYMBOLS = {
+    "pcc_gc_backend0_cext_edge_mode",
+    "pcc_gc_backend0_readonly_edges",
+    "pcc_gc_backend0_subtract_value",
+    "pcc_gc_backend0_mark_value",
     "pcc_gc_backend0_node_in_collection",
     "pcc_gc_backend0_is_unreachable",
     "pcc_gc_backend0_mark_reachable",
@@ -29,7 +33,9 @@ OWNED_SYMBOLS = {
     "pcc_gc_backend0_subtract_slot",
     "pcc_gc_backend0_visit_subtract",
 }
+OWNED_TLS = {"pcc_gc0_cext_edge_mode", "pcc_gc0_cext_edge_seen"}
 RAW_FUNCTION_IMPORTS = {
+    "pcc_gc_visit_object_readonly_edges",
     # The iterative mark's worklist moves to the heap once it fills.
     "free",
     "malloc",
@@ -117,7 +123,7 @@ def test_backend0_slot_actions_have_exact_raw_object_closure(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking"}
+    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_capi_cext_type_count"}
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30
@@ -128,7 +134,7 @@ def test_backend0_slot_actions_have_exact_raw_object_closure(
         for line in symbols_result.stdout.splitlines()
         if line.strip() and " U " not in line
     }
-    assert defined == OWNED_SYMBOLS
+    assert defined == OWNED_SYMBOLS | OWNED_TLS
 
 
 def _link_cycle_harness(tmp_path: Path, name: str, archive: Path) -> Path:

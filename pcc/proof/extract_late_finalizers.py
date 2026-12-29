@@ -11,7 +11,8 @@ from pcc.proof.extract_primary_side_index import function
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
-        "_collect": "8330eb061bde45b2a2e333cf06f895d17fac0df2d89d8ee5ae86610aea1bb3bd",
+        "_collect": "10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4",
+        "_settle_value_only_clear": "43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279",
         "_pending_finalizer_index": "947276899ceee36d87236a25f4d94170a88566f5b55fe90423bf2e9fd160dae3",
         "_settle_late_finalizers": "8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe",
         "_maybe_finalize_unreachable": "ba575563acd486131170658d7f65579d97bf4190762124628eedb46c6a520b81",
@@ -19,9 +20,9 @@ FILES = {
         "_recheck_batch": "a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49",
     },
     "freestanding_gc_backend0_slots.py": {
-        "pcc_gc_backend0_mark_reachable": "c7f0ece29dcb99ab1f60faa1fd458762c7f269a025133399c45c10487c7389a0",
+        "pcc_gc_backend0_mark_reachable": "374c4294184fb0a9437b0f2eb2633de94831c8b74e81a1ee64ffba8ab3e891c9",
         "_in_collection": "a73a3b15525532321886a8fcf43f30de74c45417702e0cc6935238642d1d7330",
-        "pcc_gc_backend0_mark_slot": "cae6ea4830ff70b36b10b05baeea0047805406667d7d2be8eb99cf253319a840",
+        "pcc_gc_backend0_mark_slot": "ff5bbbb1958e2d0edf7d0bd2a02cce8b12d4c38f38b3221ece0541711dbbac83",
     },
     "py_dunder.py": {
         "py_user_del_pending": "fc69c9e924c52b08f5677104c4ca798f5e643852a813e32fdf72f9f2a44da9a8",

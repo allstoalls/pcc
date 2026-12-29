@@ -874,7 +874,10 @@ def test_file_disposal_closes_before_storage_release():
 
 def test_exact_incremental_and_introspection_consume_the_same_slot_layout():
     assert "pcc_gc_visit_object_slots(" in _body(RUNTIME_DIR/"py/py_obj_gc.py","_append_referents_to")
-    assert "pcc_gc_visit_object_slots(" in _body(STRICT_BACKEND0_SLOTS,"pcc_gc_backend0_visit_subtract")
+    assert "_readonly_edges(" in _body(STRICT_BACKEND0_SLOTS,"pcc_gc_backend0_visit_subtract")
+    dispatch = _body(STRICT_BACKEND0_SLOTS,"_readonly_edges")
+    assert "pcc_gc_visit_object_slots(" in dispatch
+    assert "pcc_gc_visit_object_readonly_edges(" in dispatch
     assert "pcc_gc_visit_object_slots(" in _body(STRICT_SWEEP_SLOTS,"pcc_gc_backend0_clear_referents")
     inc = _body(RUNTIME_DIR/"py/freestanding_gc_backend0_incremental.py","_scan")
     assert "pcc_gc_visit_object_slots_slice(" in inc and "pcc_gc_visit_object_slots(" in inc
@@ -917,7 +920,8 @@ def test_pcc_python_backend0_cycle_collector_reuses_slot_helpers_source():
     assert "role == 3" in subtract_body
     assert "pcc_gc_load_ptr(" in subtract_body
     assert "role == 3" in mark_body
-    assert "pcc_gc_backend0_mark_reachable(" in mark_body
+    assert "_mark_value(pcc_gc_load_ptr(null(), slot), context)" in mark_body
+    assert "pcc_gc_backend0_mark_reachable(" in _body(STRICT_BACKEND0_SLOTS,"_mark_value")
     assert "role != 1" in clear_body
     assert "py_decref(child)" in clear_body
 

@@ -16,6 +16,9 @@ STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
 MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 OWNED_SYMBOLS = {
+    "pcc_gc_backend0_ignore_value_edge",
+    "pcc_gc_backend0_raw_clear_admitted",
+    "pcc_gc_backend0_settle_value_only_clear",
     "pcc_gc_backend0_open_deferred_drops",
     "pcc_gc_backend0_close_deferred_drops",
     "pcc_gc_defer_last_drop",
@@ -48,6 +51,11 @@ OWNED_SYMBOLS = {
 }
 OWNED_TLS = {"pcc_gc_deferred_drop_scope"}
 RAW_IMPORTS = {
+    "pcc_capi_cext_clear_pending",
+    "pcc_capi_clear_cext_object",
+    "pcc_capi_visit_cext_object_edges",
+    "pcc_gc_backend0_cext_edge_mode",
+    "pcc_gc_backend0_is_unreachable",
     "pcc_thread_owns_stopped_world",
     "pcc_class_del_defined_count",
     "pcc_gc_tracking_young_bit",

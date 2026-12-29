@@ -1,6 +1,7 @@
 """Source-bound phase bridge: actual cut orchestration, not a whole GC proof."""
 from pathlib import Path
 import ast
+import re
 from itertools import product
 
 import pytest
@@ -36,9 +37,14 @@ def changed(tmp_path, old, new):
     # Choose the actual top-level orchestration, not the separately bound
     # per-record retry helper which now also releases these leases.
     prefix, body = text.split('@c_abi_export("pcc_gc_backend0_collect_impl")', 1)
-    if old in body:
-        assert body.count(old) == 1, old
-        body = body.replace(old, new)
+    # A deeper raw-value branch now has its own capture; a mutation
+    # starting with explicit indentation must target the exact source row.
+    pattern = r"^" + re.escape(old) if old.startswith(" ") else re.escape(old)
+    matches = list(re.finditer(pattern, body, re.MULTILINE))
+    if matches:
+        assert len(matches) == 1, old
+        start,end = matches[0].span()
+        body = body[:start]+new+body[end:]
     else:
         assert prefix.count(old) == 1, old
         prefix = prefix.replace(old, new)

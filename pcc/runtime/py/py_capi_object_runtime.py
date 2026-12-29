@@ -39,6 +39,7 @@ from pcc.extern import (
 from pcc.unsafe import (
     atomic_rmw_i32,
     call_void_ptr1,
+    call_i64_ptr1,
     cstr,
     is_tagged_int,
     load_i32,
@@ -497,6 +498,41 @@ def pcc_capi_finalize_cext_object(op) -> int:
         py_incref(saved)
         py_tls_exc_set(null())
     call_void_ptr1(_cext_finalizer(op), op)
+    py_clear_exception()
+    if not ptr_is_null(saved):
+        py_tls_exc_set(saved)
+        py_decref(saved)
+    return 1
+
+
+@c_abi_typed_export("pcc_capi_cext_clear_pending", "i64", ("ptr",))
+def pcc_capi_cext_clear_pending(op) -> int:
+    if _cext_object(op) == 0:
+        return 0
+    type_obj = load_ptr(op, 16)
+    if ptr_is_null(type_obj):
+        return 0
+    return 0 if ptr_is_null(load_ptr(type_obj, 200)) else 1
+
+
+@c_abi_typed_export("pcc_capi_clear_cext_object", "i64", ("ptr",))
+def pcc_capi_clear_cext_object(op) -> int:
+    """Call tp_clear with a real collector hold and no GC leases.
+
+    The caller revalidates the current graph after this arbitrary callback.
+    A missing or incomplete clear is not permission to free an object.
+    """
+    if pcc_capi_cext_clear_pending(op) == 0:
+        return 0
+    type_obj = load_ptr(op, 16)
+    clear = load_ptr(type_obj, 200)
+    if ptr_is_null(clear):
+        return 0
+    saved = py_current_exception()
+    if not ptr_is_null(saved):
+        py_incref(saved)
+        py_tls_exc_set(null())
+    call_i64_ptr1(clear, op)
     py_clear_exception()
     if not ptr_is_null(saved):
         py_tls_exc_set(saved)

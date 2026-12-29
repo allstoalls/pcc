@@ -21,6 +21,7 @@ OBJ_GC_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 
 OWNED_SYMBOLS = {
+    "pcc_gc_visit_object_readonly_edges",
     "pcc_gc_memoryview_initialize_owned_buffer",
     "pcc_gc_memoryview_refresh_owned_buffer",
     "pcc_gc_memoryview_write_owned_buffer",
@@ -36,6 +37,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_object_slots_has_no_pointer_slots",
 }
 RAW_FUNCTION_IMPORTS = {
+    "pcc_capi_visit_cext_object_edges",
     "pcc_capi_is_cext_type_tag",
     "pcc_capi_visit_cext_object_slots_i64",
     "pcc_gc_described_visit_slots_slice",
@@ -231,6 +233,13 @@ int64_t pcc_capi_is_cext_type_tag(int64_t tag) {
     return 0;
 }
 
+/* These isolated tests exercise the writable visitor, never value-mode.
+ * Refuse a wrong traversal rather than silently faking a value edge. */
+int32_t pcc_capi_visit_cext_object_edges(void *object, void *visitor, void *context) {
+    (void)object; (void)visitor; (void)context;
+    extern void abort(void);
+    abort();
+}
 int32_t pcc_capi_visit_cext_object_slots_i64(
     void *object, void *visitor, void *context
 ) {
@@ -312,6 +321,13 @@ int64_t pcc_capi_is_cext_type_tag(int64_t tag) {
     return 0;
 }
 
+/* These isolated tests exercise the writable visitor, never value-mode.
+ * Refuse a wrong traversal rather than silently faking a value edge. */
+int32_t pcc_capi_visit_cext_object_edges(void *object, void *visitor, void *context) {
+    (void)object; (void)visitor; (void)context;
+    extern void abort(void);
+    abort();
+}
 int32_t pcc_capi_visit_cext_object_slots_i64(
     void *object, void *visitor, void *context
 ) {
@@ -404,6 +420,13 @@ int64_t pcc_capi_is_cext_type_tag(int64_t tag) {
     return 0;
 }
 
+/* These isolated tests exercise the writable visitor, never value-mode.
+ * Refuse a wrong traversal rather than silently faking a value edge. */
+int32_t pcc_capi_visit_cext_object_edges(void *object, void *visitor, void *context) {
+    (void)object; (void)visitor; (void)context;
+    extern void abort(void);
+    abort();
+}
 int32_t pcc_capi_visit_cext_object_slots_i64(
     void *object, void *visitor, void *context
 ) {
@@ -571,6 +594,13 @@ int64_t pcc_capi_is_cext_type_tag(int64_t tag) {
     return tag == 500;
 }
 
+/* These isolated tests exercise the writable visitor, never value-mode.
+ * Refuse a wrong traversal rather than silently faking a value edge. */
+int32_t pcc_capi_visit_cext_object_edges(void *object, void *visitor, void *context) {
+    (void)object; (void)visitor; (void)context;
+    extern void abort(void);
+    abort();
+}
 int32_t pcc_capi_visit_cext_object_slots_i64(
     void *object,
     void (*visitor)(void *, int64_t, void *),

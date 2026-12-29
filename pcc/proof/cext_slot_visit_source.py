@@ -1,4 +1,4 @@
-"""Supported extension slot adapter and current omission.
+"""Supported extension writable-slot adapter and deliberate omission.
 
 Py_VISIT uses pcc_capi_visit_slot with the actual field address.
 When its visit pointer equals the extension sentinel and both
@@ -12,8 +12,9 @@ so a temporary local slot cannot stand in for a real field.
 The projection presupposes synchronous, valid extension code and
 distinct owning fields, with their actual counted references.
 It does not establish arbitrary tp_traverse completeness or
-termination. The direct-value omission is a real completeness
-gap, not full C-extension GC qualification.
+termination. The slot-only direct-value omission is intentional: read-only value
+adapters and scoped clear callbacks have separate contracts. This
+is not full C-extension GC qualification.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Bool

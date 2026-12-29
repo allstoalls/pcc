@@ -33,6 +33,9 @@ pcc_capi_visit_cext_object_slots_i64 = extern(
     (c_ptr, c_ptr, c_ptr),
     c_int32
 )
+pcc_capi_visit_cext_object_edges = extern(
+    "pcc_capi_visit_cext_object_edges", (c_ptr, c_ptr, c_ptr), c_int32
+)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_described_visit_slots_slice = extern("pcc_gc_described_visit_slots_slice", (c_ptr,c_int64,c_int64,c_ptr,c_ptr,c_ptr), c_int64)
 
@@ -894,3 +897,21 @@ def pcc_gc_visit_object_slots(o, visitor, context) -> i64:
     if cext_handled != 0:
         return cext_handled
     return 0
+
+
+@c_abi_export("pcc_gc_visit_object_readonly_edges")
+def pcc_gc_visit_object_readonly_edges(o, slot_visitor, value_visitor, context) -> i64:
+    """Read-only discovery: own-layout slots, or counted C-extension values.
+
+    The value callback never receives a field address. The return value 2
+    means at least one addressless C-extension visit was observed.
+    """
+    if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    state = stack_alloc(16)
+    handled: i64 = pcc_gc_visit_object_slots_slice(
+        o, 0, 9223372036854775807, slot_visitor, context, state
+    )
+    if handled != 0:
+        return handled
+    return pcc_capi_visit_cext_object_edges(o, value_visitor, context)

@@ -38,7 +38,8 @@ FILES={
         'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
     },
     'freestanding_gc_backend0_collector.py': {
-        '_collect': '8330eb061bde45b2a2e333cf06f895d17fac0df2d89d8ee5ae86610aea1bb3bd',
+        '_collect': '10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4',
+        "_settle_value_only_clear": "43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279",
         '_settle_late_finalizers': '8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
         '_drain_deferred_drops': 'ab361e26b386da7a47d11e17179d3756bd41c6f3574e97632c5a915a057b9507',
@@ -171,7 +172,11 @@ pays for the entry scan; failed sweep marks the log lost and selects
 whole allocator/index enumeration. Sieve and exact verdict each
 perform their own visits; charge physical positions and probes. The
 late-finalizer loop permits at most N additional whole-batch rechecks;
-its cost must charge each resumed callback and fresh graph. Deferred
+its cost must charge each resumed callback and fresh graph. The raw-value
+C-extension branch separately permits at most N clear attempts and N
+value-graph rechecks, plus a final ordinary verdict. Each candidate also
+checks the current unreachable roster, so charge up to N such scans; no
+constant-time or hard-pause claim applies to those callbacks. Deferred
 release records use 16 bytes of payload per transferred actual counted
 owner and one private drain per record (allocator overhead and CAS
 contention are separate, as are arbitrary callbacks).

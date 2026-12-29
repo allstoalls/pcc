@@ -1,6 +1,7 @@
 """Source-bound GC0 hold/callback/finalize/recheck/clear orchestration.
 
-Entry/exit phase facts are conditional. The selected batch, exclusive
+Entry/exit phase facts are conditional on raw_seen = 0 (the slot-only path).
+The value-only clear path has a distinct scope proof in cext_clear_scope. The selected batch, exclusive
 collector ownership, actual successful hold and platform lock/world calls,
 accurate pending/weak counts, correct callback/predicate/disposal
 implementations and rechecked memory are premises, not conclusions.
@@ -98,7 +99,7 @@ def weak_is_safe(n: Nat, user: Bool, depth: Int) -> Eq[accepted(schedule(suc(n),
 
 
 def every_source_schedule(weak: Nat, user: Bool, depth: Int) -> Eq[accepted(schedule(weak, user, depth), Begin()), True]:
-    """A nonnegative weak count and accurate held-loop bit cover all paths."""
+    """A nonnegative weak count and accurate held-loop bit cover all slot-only paths."""
     match weak:
         case 0:
             match user:

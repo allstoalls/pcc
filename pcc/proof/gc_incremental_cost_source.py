@@ -44,7 +44,11 @@ pays for the entry scan; failed sweep marks the log lost and selects
 whole allocator/index enumeration. Sieve and exact verdict each
 perform their own visits; charge physical positions and probes. The
 late-finalizer loop permits at most N additional whole-batch rechecks;
-its cost must charge each resumed callback and fresh graph. Deferred
+its cost must charge each resumed callback and fresh graph. The raw-value
+C-extension branch separately permits at most N clear attempts and N
+value-graph rechecks, plus a final ordinary verdict. Each candidate also
+checks the current unreachable roster, so charge up to N such scans; no
+constant-time or hard-pause claim applies to those callbacks. Deferred
 release records use 16 bytes of payload per transferred actual counted
 owner and one private drain per record (allocator overhead and CAS
 contention are separate, as are arbitrary callbacks).

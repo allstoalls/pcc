@@ -70,6 +70,7 @@ class LateWeakrefCollection(WeakBatch):
             pcc_gc_tracked_materialize=lambda: 0,
             py_user_del_pending=lambda obj: int(obj in self.finalizers and not self.load(obj, 12) & 4),
             pcc_capi_cext_finalize_pending=lambda obj: 0,
+            pcc_gc_backend0_cext_edge_mode=lambda enabled: 0,  # no extension values in this model
             pcc_thread_world_release_held=self.release_for_user_code,
             pcc_thread_world_reacquire_held=self.reacquire_after_user_code,
             pcc_gc_tracked_dematerialize=lambda owned: None,

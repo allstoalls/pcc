@@ -6,6 +6,7 @@ pcc_capi_visit_cext_object_slot_ref sentinel block of the removed py_capi_shim.c
 The freestanding GC drives these to walk C-extension object slots.
 
 PccCapiObjectSlotVisitCtx: visit@0 (fn ptr), ctx@8.
+Read-only edge context: same initial words, plus direct_seen@16.
 visitproc: int(*)(PyObject*, void*); traverseproc: int(*)(PyObject*, visitproc, void*);
 PyObjSlotVisitor: void(*)(PyObject**, int32_t, void*).
 
@@ -26,6 +27,7 @@ from pcc.unsafe import (
     call_i64_ptr2,
     call_i64_ptr3,
     call_void_ptr_i64_ptr,
+    call_void_ptr2,
     function_addr,
     global_addr,
     is_tagged_int,
@@ -38,6 +40,7 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
     store_ptr,
+    store_i64,
 )
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -46,6 +49,17 @@ pcc_capi_cext_type_at = extern("pcc_capi_cext_type_at", (c_int64,), c_ptr)
 
 @c_abi_typed_export("pcc_capi_visit_cext_object_slot_ref", "i32", ("ptr", "ptr"))
 def pcc_capi_visit_cext_object_slot_ref(obj, arg) -> int:
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_visit_cext_object_edge_ref", "i32", ("ptr", "ptr"))
+def pcc_capi_visit_cext_object_edge_ref(obj, arg) -> int:
+    # Explicit read-only value callback. This sentinel never accepts a
+    # writable field visitor, and its context has its own direct-seen word.
+    if ptr_is_null(obj) or ptr_is_null(arg) or ptr_is_null(load_ptr(arg, 0)):
+        return 0
+    store_i64(arg, 16, 1)
+    call_void_ptr2(load_ptr(arg, 0), obj, load_ptr(arg, 8))
     return 0
 
 
@@ -61,14 +75,20 @@ def pcc_capi_visit_slot(slot, visit, arg) -> int:
             load_ptr(visit_ctx, 0), slot, (1), load_ptr(visit_ctx, 8)
         )
         return 0
+    if ptr_eq(visit, function_addr("pcc_capi_visit_cext_object_edge_ref")):
+        if ptr_is_null(arg) or ptr_is_null(load_ptr(arg, 0)):
+            return 0
+        obj = pcc_gc_load_ptr(null(), slot)
+        if not ptr_is_null(obj):
+            call_void_ptr2(load_ptr(arg, 0), obj, load_ptr(arg, 8))
+        return 0
     obj = pcc_gc_load_ptr(null(), slot)
     if ptr_is_null(obj):
         return 0
     return call_i64_ptr2(visit, obj, arg)
 
 
-@c_abi_typed_export("pcc_capi_visit_cext_object_slots", "i32", ("ptr", "ptr", "ptr"))
-def pcc_capi_visit_cext_object_slots(o, visit, ctx) -> int:
+def _visit_cext(o, visit, ctx, edge_mode: int) -> int:
     if ptr_is_null(o) or is_tagged_int(o) or ptr_is_null(visit):
         return 0
     tag: int = load_i32(o, 8)
@@ -82,16 +102,37 @@ def pcc_capi_visit_cext_object_slots(o, visit, ctx) -> int:
     traverse = load_ptr(type_obj, (192))
     if ptr_is_null(traverse):
         return 1
-    visit_ctx = stack_alloc(16)
+    visit_ctx = stack_alloc(24)
     store_ptr(visit_ctx, 0, visit)
     store_ptr(visit_ctx, 8, ctx)
-    call_i64_ptr3(
-        traverse,
-        o,
-        function_addr("pcc_capi_visit_cext_object_slot_ref"),
-        visit_ctx,
-    )
+    store_i64(visit_ctx, 16, 0)
+    sentinel = function_addr("pcc_capi_visit_cext_object_slot_ref")
+    if edge_mode != 0:
+        sentinel = function_addr("pcc_capi_visit_cext_object_edge_ref")
+    call_i64_ptr3(traverse, o, sentinel, visit_ctx)
+    # 2 only for the read-only edge enumeration: at least one direct,
+    # addressless value was observed. Slot-only API retains 0/1 results.
+    if edge_mode != 0 and load_i64(visit_ctx, 16) != 0:
+        return 2
     return 1
+
+
+@c_abi_typed_export("pcc_capi_visit_cext_object_slots", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_visit_cext_object_slots(o, visit, ctx) -> int:
+    # Writable slot visitor: an addressless direct visit remains omitted.
+    return _visit_cext(o, visit, ctx, 0)
+
+
+@c_abi_typed_export("pcc_capi_visit_cext_object_edges", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_visit_cext_object_edges(o, visit, ctx) -> int:
+    """Read-only callback void(child, ctx); accepts direct and slot visits.
+
+    Never pass this callback an address, and never use it to clear a
+    reference. The owning field remains the extension's responsibility.
+    Return 2 when a direct (addressless) value was seen, 1 for a handled
+    extension with slot-only traversal, 0 when not handled.
+    """
+    return _visit_cext(o, visit, ctx, 1)
 
 
 @c_abi_typed_export(

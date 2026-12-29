@@ -17,7 +17,7 @@ GLOBALS={
     "pcc_gc_young_handover_blocks":"define_global_ptr_null",
 }
 FINGERPRINTS={'freestanding_gc_backend0_collector.py': {'pcc_gc_backend0_is_weak_candidate': '4a2601ecb0f236dd3451f365689a415c0c626be300a49ca2d33bf3626d019fcc',
-                                           '_collect': '8330eb061bde45b2a2e333cf06f895d17fac0df2d89d8ee5ae86610aea1bb3bd'},
+                                           '_collect': '10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4'},
  'freestanding_gc_backend0_incremental.py': {'_mark': '493c57b82e5a46789c88d35d7f143f069f9f7b13757f6f66f746706cc0ef14cd',
                                              '_awaits_verdict': '1d1dbe92b0df7754d30331d8bd40fbde315acdc33affb7aea5b3e43249d07590',
                                              '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab',
@@ -27,7 +27,7 @@ FINGERPRINTS={'freestanding_gc_backend0_collector.py': {'pcc_gc_backend0_is_weak
                                              '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
                                              '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
                                              '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b'},
- 'freestanding_gc_backend0_slots.py': {'pcc_gc_backend0_mark_reachable': 'c7f0ece29dcb99ab1f60faa1fd458762c7f269a025133399c45c10487c7389a0'},
+ 'freestanding_gc_backend0_slots.py': {'pcc_gc_backend0_mark_reachable': '374c4294184fb0a9437b0f2eb2633de94831c8b74e81a1ee64ffba8ab3e891c9'},
  'freestanding_gc_permanent.py': {'_change': '19232b6a1ea5d2d0b54867dac12300f1631954d31ae6a9f0fb8b05f2926134b3'},
  'freestanding_gc_pressure.py': {'_pressure_allowed': '6d60fa65eef2d8aff86ffa85d05e9efa62a53514a1a54d68ed078beeaccecd6d'},
  'freestanding_gc_tracking.py': {'_flag_only_tracking': '6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5',

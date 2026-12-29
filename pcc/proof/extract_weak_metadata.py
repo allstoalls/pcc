@@ -17,9 +17,12 @@ SLOT_HASHES = {
     "_visit_weakref_slots": "2b0090d113f9c1440d7122cb523aaa5acbae2edf843c07d31378d0130982f2a6",
 }
 MARK_HASHES = {
-    "pcc_gc_backend0_subtract_slot": "e5f020e46552fbd2ef51e6c0cbd5e73d5cd25ce40fee3140a8fe5dd924695ee7",
-    "pcc_gc_backend0_mark_slot": "cae6ea4830ff70b36b10b05baeea0047805406667d7d2be8eb99cf253319a840",
-    "pcc_gc_backend0_visit_subtract": "902cdb6f3157e3f18489e9e86b7aec4d5cd6f778192d453d4eb2271cab506302",
+    "_subtract_value": "695ed90dc08f1d54cd6b577f26e0a6fb2e179c4972f9e819ac9f992658d9ae70",
+    "_mark_value": "981cbd8e8f51caf0dc5fbdfd7d9dfb7527276b7afc1c1a9a337d3b63436842b5",
+    "_readonly_edges": "27ce3499b3260b803de4fce2cfe210cf6bd0ed338545600b7f374a84a814c2d7",
+    "pcc_gc_backend0_subtract_slot": "4056b102444e9e417f8377dc6c9fe32559318aa15b9e72bd7dc7476a2dde61c0",
+    "pcc_gc_backend0_mark_slot": "ff5bbbb1958e2d0edf7d0bd2a02cce8b12d4c38f38b3221ece0541711dbbac83",
+    "pcc_gc_backend0_visit_subtract": "58e70a145fcd0b93145e623cc9b870b0b1abd4eb71e1d5f1a035b83fe2e4021f",
 }
 
 

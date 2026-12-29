@@ -9,9 +9,10 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
 HEADER=ROOT.parents[2]/"utils/fake_libc_include/Python.h"
-PINS={'py_capi_visit_runtime.py': {'pcc_capi_visit_cext_object_slot_ref': '427e9850cce1ef1e1c52d7d41b21900285a841a079e69d800c5d2f71572bb0a6',
-                              'pcc_capi_visit_slot': '01e182607e4d049d8d0eebf2e0f94bfd8650e8b0bc820439cfbc58f0c89ef27e',
-                              'pcc_capi_visit_cext_object_slots': '6c5c5892b9018d7d5e9fa23dcd4ac5e9b11565e8d302589dd52f587cc28d99c3',
+PINS={'py_capi_visit_runtime.py': {'_visit_cext': 'e73f8fc9fccc0c78098334c1963e1d306be4f831ccac631ce5fb16a7c2261c2e',
+                              'pcc_capi_visit_cext_object_slot_ref': '427e9850cce1ef1e1c52d7d41b21900285a841a079e69d800c5d2f71572bb0a6',
+                              'pcc_capi_visit_slot': '6bf1e20a1a745d5a7dd9122fc4ef61ded4d2592d2d824ffa1b8648f0e44d6960',
+                              'pcc_capi_visit_cext_object_slots': '0c38e049fe9ed60064599abd7626d1bcdd0728d5f89b59c12df2dc40fae63bc1',
                               'pcc_capi_visit_cext_object_slot_i64_adapter': '0e7d59feffa91aeb3fc0dab1ae1d26a0950797f2aeecd5ac4c33438a8f586271',
                               'pcc_capi_visit_cext_object_slots_i64': '25aee20f411e5b29df75e5854eba9d02ee78bef5eb360464ebfc8fd49d071b93'},
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots': '876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7',
@@ -39,7 +40,7 @@ def translate(root=ROOT,header=HEADER):
     ).body[0])
     if sum(normalized(s)==decl for s in objects.body)!=1:
         raise ValueError("changed visitor bridge ABI")
-    return '''"""Supported extension slot adapter and current omission.
+    return '''"""Supported extension writable-slot adapter and deliberate omission.
 
 Py_VISIT uses pcc_capi_visit_slot with the actual field address.
 When its visit pointer equals the extension sentinel and both
@@ -53,8 +54,9 @@ so a temporary local slot cannot stand in for a real field.
 The projection presupposes synchronous, valid extension code and
 distinct owning fields, with their actual counted references.
 It does not establish arbitrary tp_traverse completeness or
-termination. The direct-value omission is a real completeness
-gap, not full C-extension GC qualification.
+termination. The slot-only direct-value omission is intentional: read-only value
+adapters and scoped clear callbacks have separate contracts. This
+is not full C-extension GC qualification.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Bool

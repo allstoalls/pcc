@@ -223,6 +223,51 @@ def offsets(names):
     return [(one.asname or one.name, known[one.name]) for one in names if one.name in known]
 
 
+def slot_mode_functions(found):
+    """Project the explicit mode-zero path, not the value-only discovery pass.
+
+    Value helpers are inlined from the actual source; the dispatcher is
+    restricted to its exact mode-zero branch. The separate C extension
+    clear-scope extractor binds the mode transitions and callback boundary.
+    """
+    dispatch = found["_readonly_edges"]
+    expected = ast.parse("def f(o, slot_visitor, value_visitor, context):\n"
+                         "    if load_i32(global_addr('pcc_gc0_cext_edge_mode'), 0) != 0:\n"
+                         "        handled: i64 = pcc_gc_visit_object_readonly_edges(o, slot_visitor, value_visitor, context)\n"
+                         "        if handled == 2:\n"
+                         "            store_i32(global_addr('pcc_gc0_cext_edge_seen'), 0, 1)\n"
+                         "    else:\n"
+                         "        pcc_gc_visit_object_slots(o, slot_visitor, context)").body[0]
+    if ast.dump(ast.Module(body=dispatch.body, type_ignores=[])) != ast.dump(ast.Module(body=expected.body, type_ignores=[])):
+        raise Unsupported(dispatch, "changed read-only edge dispatcher")
+    for action in ("subtract", "mark"):
+        wrapper = found[f"pcc_gc_backend0_{action}_slot"]
+        helper = found[f"_{action}_value"]
+        call = wrapper.body[-1]
+        if ast.unparse(call) != f"_{action}_value(pcc_gc_load_ptr(null(), slot), context)":
+            raise Unsupported(call, "changed slot-to-value adapter")
+        if [a.arg for a in helper.args.args] != ["child", "context"]:
+            raise Unsupported(helper, "changed value helper signature")
+        wrapper.body[-1:] = [ast.parse("child = pcc_gc_load_ptr(null(), slot)").body[0], *helper.body]
+    class SlotsOnly(ast.NodeTransformer):
+        def visit_Call(self, node):
+            if named(node.func) == "_readonly_edges":
+                if len(node.args) != 4:
+                    raise Unsupported(node, "changed readonly call arity")
+                for action in ("subtract", "mark"):
+                    slot = f"pcc_gc_backend0_{action}_slot"
+                    value = f"pcc_gc_backend0_{action}_value"
+                    if ast.unparse(node.args[1]) == f"function_addr({slot!r})" and ast.unparse(node.args[2]) == f"function_addr({value!r})":
+                        return ast.copy_location(ast.Call(ast.Name("pcc_gc_visit_object_slots", ast.Load()),
+                            [node.args[0], ast.Name(slot, ast.Load()), node.args[3]], []), node)
+                raise Unsupported(node, "changed readonly visitor")
+            return self.generic_visit(node)
+    for name in ("pcc_gc_backend0_subtract_slot", "pcc_gc_backend0_visit_subtract",
+                 "pcc_gc_backend0_mark_slot", "pcc_gc_backend0_mark_reachable"):
+        SlotsOnly().visit(found[name])
+    return found
+
+
 class Module:
     """The constants of one source file and the functions written so far."""
 
@@ -242,7 +287,10 @@ class Module:
             for name, value in offsets(item.names)
         }
         self.constants.update(numbers(tree))
-        return {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
+        found = {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
+        if os.path.basename(path) == "freestanding_gc_backend0_slots.py":
+            return slot_mode_functions(found)
+        return found
 
     def read(self, path, names):
         found = self.parse(path)

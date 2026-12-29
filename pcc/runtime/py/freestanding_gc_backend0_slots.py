@@ -4,7 +4,9 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i32,
+    define_thread_local_i32,
     free,
+    function_addr,
     global_addr,
     is_tagged_int,
     load_i32,
@@ -30,6 +32,35 @@ pcc_gc_visit_object_slots = extern(
     "pcc_gc_visit_object_slots", (c_ptr, c_ptr, c_ptr), c_int64
 )
 py_gc_index_find = extern("py_gc_index_find", (c_ptr,), c_ptr)
+
+pcc_gc_visit_object_readonly_edges = extern(
+    "pcc_gc_visit_object_readonly_edges", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
+)
+define_thread_local_i32("pcc_gc0_cext_edge_mode", 0)
+define_thread_local_i32("pcc_gc0_cext_edge_seen", 0)
+
+
+@c_abi_export("pcc_gc_backend0_cext_edge_mode")
+def pcc_gc_backend0_cext_edge_mode(enabled: i64) -> i64:
+    # Exact collector's read-only pass only. Disable before user code.
+    seen: i64 = load_i32(global_addr("pcc_gc0_cext_edge_seen"), 0)
+    if enabled != 0 and atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire") <= 0:
+        enabled = 0
+    store_i32(global_addr("pcc_gc0_cext_edge_mode"), 0, enabled)
+    store_i32(global_addr("pcc_gc0_cext_edge_seen"), 0, 0)
+    return seen
+
+
+@c_abi_export("pcc_gc_backend0_readonly_edges")
+def _readonly_edges(o: c_ptr, slot_visitor: c_ptr, value_visitor: c_ptr, context: c_ptr) -> None:
+    if load_i32(global_addr("pcc_gc0_cext_edge_mode"), 0) != 0:
+        handled: i64 = pcc_gc_visit_object_readonly_edges(o, slot_visitor, value_visitor, context)
+        if handled == 2:
+            store_i32(global_addr("pcc_gc0_cext_edge_seen"), 0, 1)
+    else:
+        pcc_gc_visit_object_slots(o, slot_visitor, context)
+
+
 
 
 # Reachability bit 0 is the existing mark; bit 2 identifies this collector's
@@ -67,11 +98,8 @@ def pcc_gc_backend0_is_unreachable(o) -> i64:
     return 0
 
 
-@c_abi_export("pcc_gc_backend0_subtract_slot")
-def pcc_gc_backend0_subtract_slot(slot, role: i64, context) -> None:
-    if role == 3:  # borrowed update-only metadata is not a graph edge
-        return
-    child = pcc_gc_load_ptr(null(), slot)
+@c_abi_export("pcc_gc_backend0_subtract_value")
+def _subtract_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
     node = py_gc_index_find(child)
@@ -79,11 +107,18 @@ def pcc_gc_backend0_subtract_slot(slot, role: i64, context) -> None:
         store_i64(node, 8, load_i64(node, 8) - 1)
 
 
+@c_abi_export("pcc_gc_backend0_subtract_slot")
+def pcc_gc_backend0_subtract_slot(slot, role: i64, context) -> None:
+    if role == 3:  # borrowed update-only metadata is not a graph edge
+        return
+    _subtract_value(pcc_gc_load_ptr(null(), slot), context)
+
+
 @c_abi_export("pcc_gc_backend0_visit_subtract")
 def pcc_gc_backend0_visit_subtract(o) -> None:
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
-    pcc_gc_visit_object_slots(o, pcc_gc_backend0_subtract_slot, null())
+    _readonly_edges(o, function_addr("pcc_gc_backend0_subtract_slot"), function_addr("pcc_gc_backend0_subtract_value"), null())
 
 
 # Mark worklist in pcc_gc_backend0_mark_reachable's frame: marked objects
@@ -118,13 +153,13 @@ def pcc_gc_backend0_mark_reachable(o) -> None:
     store_i64(worklist, _MARK_COUNT, 0)
     store_i64(worklist, _MARK_CAPACITY, _MARK_INLINE_CAPACITY)
     store_ptr(worklist, _MARK_INLINE, inline)
-    pcc_gc_visit_object_slots(o, pcc_gc_backend0_mark_slot, worklist)
+    _readonly_edges(o, function_addr("pcc_gc_backend0_mark_slot"), function_addr("pcc_gc_backend0_mark_value"), worklist)
     count: i64 = load_i64(worklist, _MARK_COUNT)
     while count > 0:
         count = count - 1
         store_i64(worklist, _MARK_COUNT, count)
         item = load_ptr(load_ptr(worklist, _MARK_ITEMS), count * 8)
-        pcc_gc_visit_object_slots(item, pcc_gc_backend0_mark_slot, worklist)
+        _readonly_edges(item, function_addr("pcc_gc_backend0_mark_slot"), function_addr("pcc_gc_backend0_mark_value"), worklist)
         count = load_i64(worklist, _MARK_COUNT)
     items = load_ptr(worklist, _MARK_ITEMS)
     if ptr_eq(items, inline) == 0:
@@ -135,7 +170,11 @@ def pcc_gc_backend0_mark_reachable(o) -> None:
 def pcc_gc_backend0_mark_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
-    child = pcc_gc_load_ptr(null(), slot)
+    _mark_value(pcc_gc_load_ptr(null(), slot), context)
+
+
+@c_abi_export("pcc_gc_backend0_mark_value")
+def _mark_value(child, context) -> None:
     if ptr_is_null(context) != 0:
         pcc_gc_backend0_mark_reachable(child)
         return
@@ -151,7 +190,7 @@ def pcc_gc_backend0_mark_slot(slot, role: i64, context) -> None:
         grown = malloc(capacity * 16)
         if ptr_is_null(grown) != 0:
             # No room to defer it: scan it now, as the recursive walk did.
-            pcc_gc_visit_object_slots(child, pcc_gc_backend0_mark_slot, context)
+            _readonly_edges(child, function_addr("pcc_gc_backend0_mark_slot"), function_addr("pcc_gc_backend0_mark_value"), context)
             return
         items = load_ptr(context, _MARK_ITEMS)
         memmove(grown, items, capacity * 8)

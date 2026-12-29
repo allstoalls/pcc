@@ -2489,6 +2489,11 @@ def _cross_object_signatures_part_10():
         ("c_ptr", "c_ptr", "c_ptr"),
         "c_int32",
     ),
+    "pcc_capi_visit_cext_object_edges": (("c_ptr", "c_ptr", "c_ptr"), "c_int32"),
+    "pcc_gc_visit_object_readonly_edges": (
+        ("c_ptr", "c_ptr", "c_ptr", "c_ptr"), "c_int64",
+    ),
+
     "pcc_gc_promote_cached_frame_slot": (
         ("c_ptr", "c_int64", "c_ptr", "c_int64"),
         "c_void",
@@ -2720,6 +2725,10 @@ def _cross_object_signatures_part_15():
     "py_gen_finalize_pending": (("c_ptr",), "c_int64"),
     # Extension objects' tp_finalize runs in that same window.
     "pcc_capi_cext_finalize_pending": (("c_ptr",), "c_int64"),
+    "pcc_capi_cext_clear_pending": (("c_ptr",), "c_int64"),
+    "pcc_capi_clear_cext_object": (("c_ptr",), "c_int64"),
+    "pcc_gc_backend0_cext_edge_mode": (("c_int64",), "c_int64"),
+
     "pcc_capi_finalize_cext_object": (("c_ptr",), "c_int64"),
     "py_weakref_queue_gc0_batch": (("c_ptr", "c_ptr", "c_int64"), "c_int64"),
     "py_weakref_run_queued_callbacks": (("c_ptr", "c_int64"), "c_void"),
