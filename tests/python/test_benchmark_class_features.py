@@ -5,6 +5,8 @@ import runpy
 
 import pytest
 
+from benchmarks.python import feature_costs
+
 
 ROOT = Path(__file__).resolve().parents[2]
 FEATURES = ROOT / "benchmarks" / "python" / "features"
@@ -50,7 +52,13 @@ def test_class_case_inventory_and_results(workload, capsys):
         })
     }
     cases = workload["CASES"]
-    assert set(cases) == set(ROUND) == supported
+    # The bytearray subclass benchmark is deliberately owned by mutable_binary
+    # so it can be compared directly with plain bytearray and writable views.
+    bytearray_feature = "python.classes.builtin-container-bases"
+    assert bytearray_feature in feature_costs.groups()["mutable_binary"]
+    assert set(cases) == set(ROUND)
+    assert supported == set(cases) | {bytearray_feature}
+    assert bytearray_feature not in cases
     for feature, (operation, expected) in cases.items():
         assert expected == sum(ROUND[feature](i) for i in range(64)), feature
         for count in (0, 1, 2, 7, 64):
@@ -82,3 +90,17 @@ def test_each_class_creation_runs_the_descriptor_hooks(workload, monkeypatch):
     assert workload["class_hooks"](3) == 39
     assert [name for owner, name in names] == ["score"] * 3
     assert len({owner for owner, name in names}) == 3
+
+
+
+def test_bytearray_class_case_in_its_mutable_binary_group():
+    cases = runpy.run_path(str(FEATURES / "mutable_binary.py"))["CASES"]
+    assert set(cases) == {"core.bytearray.append", "python.classes.builtin-container-bases",
+                          "core.bytearray.subclass-view"}
+    for name, (operation, recorded) in cases.items():
+        extra = 1 if name == "core.bytearray.subclass-view" else 0
+        assert recorded == sum(97 + (i & 255) for i in range(64)) + extra
+        for count in (0, 1, 2, 7, 64, 257):
+            result = operation(count)
+            assert type(result) is int
+            assert result == sum(97 + (i & 255) for i in range(count)) + extra

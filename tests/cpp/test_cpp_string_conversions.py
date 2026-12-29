@@ -12,7 +12,8 @@ from tests.cpp.darwin_execution import (
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
-LIBRARY = TRAPPING_LIBRARY + '.globl __errno_location\n__errno_location:\n  ud2\n.globl strtod\nstrtod:\n  ud2\n.globl strtof\nstrtof:\n  ud2\n.globl strtol\nstrtol:\n  ud2\n.globl strtold\nstrtold:\n  ud2\n.globl strtoll\nstrtoll:\n  ud2\n.globl strtoul\nstrtoul:\n  ud2\n.globl strtoull\nstrtoull:\n  ud2\n.globl wcstod\nwcstod:\n  ud2\n.globl wcstol\nwcstol:\n  ud2\n.globl wcstoul\nwcstoul:\n  ud2\n'
+# __errno_location is already provided by the common trapping library.
+LIBRARY = TRAPPING_LIBRARY + '.globl strtod\nstrtod:\n  ud2\n.globl strtof\nstrtof:\n  ud2\n.globl strtol\nstrtol:\n  ud2\n.globl strtold\nstrtold:\n  ud2\n.globl strtoll\nstrtoll:\n  ud2\n.globl strtoul\nstrtoul:\n  ud2\n.globl strtoull\nstrtoull:\n  ud2\n.globl wcstod\nwcstod:\n  ud2\n.globl wcstol\nwcstol:\n  ud2\n.globl wcstoul\nwcstoul:\n  ud2\n'
 PROGRAMS = (
     ('numbers-views-and-errors', 557139845, r'''
 #include <cerrno>
