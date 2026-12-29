@@ -157,6 +157,7 @@ class Layer1InitMixin:
         self._function_root_groups: dict = {}
         self._fn_err_exit_gc_root_slots: dict[str, list] = {}
         self._fn_err_exit_owned_slots: dict[str, list] = {}
+        self._fn_err_exit_operands: dict[str, dict] = {}
         self._fn_err_exit_finish_blocks: dict[str, ir.Block] = {}
         self._fn_err_exit_for_target_slots: dict[str, list] = {}
         self._fn_valueclass_payload_root_slots: dict[str, list] = {}

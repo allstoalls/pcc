@@ -1256,9 +1256,10 @@ class ExceptionLoweringMixin:
             resume = self.builder._block
             self.builder.position_at_end(err_bb)
             self._emit_error_releases(release_on_error)
-            self._emit_failure_report(
-                text, self._error_site_span(span), True,
+            self.builder.call(
+                self.runtime["py_attribute_error_if_unset"], [self._pooled_cstr_ptr(text, ".exc.msg")],
             )
+            self._branch_with_exception(span)
             self.builder.position_at_end(resume)
             return
         ok_bb = self.current_function.append_basic_block(
@@ -1306,6 +1307,19 @@ class ExceptionLoweringMixin:
             span,
         )
         self.builder.position_at_end(ok_bb)
+
+    def _branch_with_exception(self, span: Optional[SourceSpan]) -> None:
+        """End a block of the direct form, in which an exception is pending:
+        it leaves for the error target of this place, whose shared landing
+        records the frame."""
+        target = self._current_try_err_block()
+        if target is None:
+            target = self._ensure_fn_err_exit()
+        span = None if self._stands_for_c_code() else self._error_site_span(span)
+        if span is not None:
+            target, slot, payload = self._direct_frame_landing(target, span)
+            self.builder.store(ir.Constant(_I32, payload), slot)
+        self.builder.branch(target)
 
     def _emit_error_releases(self, values: tuple[ir.Value, ...]) -> None:
         for value in values:

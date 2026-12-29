@@ -1369,6 +1369,7 @@ def _runtime_signatures_part_31():
         [_PYOBJ, _CSTR, _CSTR, _CSTR, _I32, _I64],
         False,
     ),
+    "py_attribute_error_if_unset": (_VOID, [_CSTR], False),
     "py_runtime_error_if_unset": (_PYOBJ, [_CSTR, _CSTR], False),
     "py_exc_print_unhandled": (_VOID, [_PYOBJ], False),
     # The text of an uncaught exception, for library modules that do not

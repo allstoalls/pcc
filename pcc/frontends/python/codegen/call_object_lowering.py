@@ -741,7 +741,7 @@ class CallObjectLoweringMixin:
         name: str = "",
         private_destination: bool = False,
     ):
-        """Transfer roots, specializing only exclusively owned scalar cells.
+        """Transfer the owner of ``source`` to the empty ``destination``; a status.
 
         Lexical operand roots are fresh stack cells whose addresses are not
         exposed to program writers. Persistent/generator slots and arbitrary
@@ -762,6 +762,15 @@ class CallObjectLoweringMixin:
         if not source_private or not destination_private or destination is source:
             return self.builder.call(runtime_move, arguments, name=name)
 
+        if self.builder._direct_indexed_no_text:
+            # Two different stack cells of this activation, the second empty:
+            # the collector neither moves an object nor reads a stack cell, so
+            # the owner goes from one to the other with nothing to refuse
+            # (pcc/proof/slot_owners.py).
+            value = self.builder.load(source, name=self._fresh("root.move.word"))
+            self.builder.store(value, destination)
+            self.builder.store(ir.Constant(value.type, None), source)
+            return ir.Constant(_I64, 0)
         # This peek never dereferences an object. A heap pointer may become
         # stale while the fallback parks: only the authoritative slot addresses
         # go to that path. NULL/tagged words cannot be rewritten by a collector.
@@ -879,6 +888,10 @@ class CallObjectLoweringMixin:
                 plain_lifo = False
         if not root_owners and not lease_owners:
             return target
+        if plain_lifo and not lease_owners and self._fn_err_exit_empties_operands(target):
+            for slot, _flag, _lifo in root_owners:
+                self._fn_err_exit_empty_operand(slot)
+            return target
         # Share only this function's identical cleanup program. Keep all
         # identity-key owners alive in the value: IR Values do not define a
         # suitable structural equality, and bare ids can otherwise be reused.
@@ -983,6 +996,33 @@ class CallObjectLoweringMixin:
             cleanup, tuple(root_owners), target, lease_owners, entry,
         )
         return cleanup
+
+    def _fn_err_exit_empties_operands(self, target) -> bool:
+        """Whether ``target`` is the error exit of a function that ends there.
+
+        An operand cell is null from the function's entry on, except while it
+        owns a value. So the exit can empty every cell that a function has,
+        once, and an edge to it needs no program of its own for the cells that
+        are in use where it starts. The text form has a collector frame for
+        each cell, which its own edge leaves; a generator keeps its cells."""
+        function = self.current_function
+        return (self.builder._direct_indexed_no_text and not getattr(self, "_generator_ctx_stack", ())
+                and self._fn_err_exit_blocks.get(function.name) is target)
+
+    def _fn_err_exit_empty_operand(self, slot) -> None:
+        """Let the function's error exit empty ``slot``, before the cells and
+        names that were there earlier, as the edges' own programs do."""
+        function = self.current_function
+        emptied = self._fn_err_exit_operands.setdefault(function.name, {})
+        if id(slot) in emptied:
+            return
+        emptied[id(slot)] = slot
+        saved_block = self.builder._block
+        saved_position = self.builder._pos
+        self.builder.position_before(self._fn_err_exit_blocks[function.name]._instrs[0])
+        self.builder.call(self._roots_cleanup_helper(1), [self._as_gc_ptr(slot)])
+        self.builder.position_at_end(saved_block)
+        self.builder._pos = saved_position
 
     def _slot_call_status_report_helper(self) -> ir.Function:
         return self._failure_report_helper(False)
@@ -1094,6 +1134,12 @@ class CallObjectLoweringMixin:
     def _slot_call_check_status(self, status, operation: str, span=None) -> None:
         if _is_known_success(status):
             return
+        if (span is not None and self.builder._direct_indexed_no_text and not self._stands_for_c_code()
+                and not class_frame_follows(self)):
+            # The operation has raised. Where one has not, the landing that
+            # records the frame raises (py_exc_append_current_frame).
+            self._emit_post_call_err_check(span, error_status=status)
+            return
         failed = self.builder.icmp_signed("<", status, ir.Constant(_I64, 0))
         error = self.current_function.append_basic_block(self._fresh("call.slot.error"))
         ready = self.builder._block
@@ -1145,6 +1191,13 @@ class CallObjectLoweringMixin:
                 private = False
             if any(entry[0] is slot for entry in self._module_globals.values()):
                 private = False
+        if private and self.builder._direct_indexed_no_text:
+            # The collector moves nothing: a counted reference is the copy, and
+            # the destination, which is empty, refuses none (slot_owners.py).
+            value = self.builder.load(source, name=self._fresh("call.slot.copy.local"))
+            self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(value)])
+            self.builder.store(value, destination)
+            return
         if private:
             # This operation exposes only slots, never a raw object address.
             # Its later binder owns the address lease; copying a private root

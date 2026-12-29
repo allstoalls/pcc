@@ -468,6 +468,9 @@ def py_exc_append_current_frame(site: c_ptr, index: int) -> None:
     """Record where the current exception leaves a function. ``site`` is the
     function's constant {name, file, lines, sources, carets} record; the last
     three are module tables that ``index``, the raise site, selects from."""
+    if py_err_occurred() == 0:
+        # An operation has answered that it failed, and has not raised.
+        py_raise_owned(py_exc_new(7, cstr("an operation failed without an exception")))
     py_exc_append_frame_carets(
         py_current_exception(),
         load_ptr(site, 0),
@@ -476,6 +479,14 @@ def py_exc_append_current_frame(site: c_ptr, index: int) -> None:
         load_i32(load_ptr(site, 16), index * 4),
         load_i64(load_ptr(site, 32), index * 8),
     )
+
+
+@c_abi_export("py_attribute_error_if_unset")
+def py_attribute_error_if_unset(message: c_ptr) -> None:
+    """Raise AttributeError(message) for a lookup that found nothing and has
+    raised nothing itself."""
+    if py_err_occurred() == 0:
+        py_raise_owned(py_exc_new(6, message))  # PY_EXC_ATTRIBUTEERROR
 
 
 @c_abi_export("py_runtime_error_if_unset")

@@ -818,6 +818,9 @@ def _part_69(out):
 def _part_70(out):
     _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True), ('module_name', 'pos', True)))
     _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
+    _append_method(out, '_branch_with_exception', (('self', 'pos', False), ('span', 'pos', False)))
+    _append_method(out, '_fn_err_exit_empties_operands', (('self', 'pos', False), ('target', 'pos', False)))
+    _append_method(out, '_fn_err_exit_empty_operand', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_call_is_int_builtin', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_stands_for_c_code', (('self', 'pos', False),))
 

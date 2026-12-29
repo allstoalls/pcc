@@ -44,22 +44,51 @@ def _operand_kernel(tmp_path, monkeypatch, body):
     return next(fn.indexed_kernel for fn in prepared.functions if fn.name.endswith("_chain"))
 
 
+def _blocks(kernel, prefix):
+    return sum(name.startswith(prefix) for name in kernel.block_names)
+
+
 def test_sibling_statements_share_only_retired_operand_storage(tmp_path, monkeypatch):
-    statement = "    x = f(f(x), f(x))\n"
-    single = _operand_kernel(tmp_path, monkeypatch, statement)
-    repeated = _operand_kernel(tmp_path, monkeypatch, statement * 16)
+    statement = "        x = f(f(x), f(x))\n"
+    single, repeated = (
+        _operand_kernel(tmp_path, monkeypatch,
+                        "    try:\n" + statement * count + "    except ValueError:\n        x = f\n")
+        for count in (1, 16)
+    )
     for prefix in ("call.slot.cleanup.", "err.frame.land."):
-        count = sum(name.startswith(prefix) for name in single.block_names)
-        assert count > 0
-        assert sum(name.startswith(prefix) for name in repeated.block_names) == count
+        assert _blocks(single, prefix) > 0
+        assert _blocks(repeated, prefix) == _blocks(single, prefix)
+
+
+def test_the_error_exit_empties_the_operand_cells_of_every_call(tmp_path, monkeypatch):
+    """Where nothing catches the error, no edge has a program of its own."""
+    statement = "    x = f(f(x), f(x))\n"
+    single, repeated = (
+        _operand_kernel(tmp_path, monkeypatch, statement * count) for count in (1, 16)
+    )
+    for kernel in (single, repeated):
+        assert _blocks(kernel, "call.slot.cleanup.") == 0
+        assert _blocks(kernel, "err.frame.land.") == 1
 
 
 def test_direct_attribute_and_status_checks_keep_the_hot_block(tmp_path, monkeypatch):
     kernel = _operand_kernel(tmp_path, monkeypatch, "    x = f(x.attr)\n    x = x.attr\n")
-    assert any(name.startswith("call.slot.error.") for name in kernel.block_names)
     assert any(name.startswith("attr.attr.err.") for name in kernel.block_names)
     assert not any(name.startswith(("attr.attr.ok.", "attr.attr.raise.", "attr.attr.propagate.",
-                                    "call.slot.ready.")) for name in kernel.block_names)
+                                    "call.slot.ready.", "call.slot.error.")) for name in kernel.block_names)
+
+
+def _callees(kernel):
+    return [kernel.call_texts[kernel.call_header(call_id).second].lstrip("@")
+            for call_id in range(len(kernel.call_scalars) // 8)]
+
+
+def test_operands_that_move_between_cells_are_not_checked(tmp_path, monkeypatch):
+    """A move or a copy between two cells of one call cannot fail."""
+    kernel = _operand_kernel(tmp_path, monkeypatch, "    y = [x]\n    x = f(y, f(y, x))\n")
+    callees = _callees(kernel)
+    assert "py_incref" in callees
+    assert not {"pcc_gc_root_move", "pcc_gc_root_copy_local"} & set(callees)
 
 
 def test_inline_edge_conditions_reuse_slots_across_call_sites(tmp_path, monkeypatch):
@@ -158,7 +187,7 @@ def test_payload_free_edges_skip_lookup_only_after_verification(tmp_path, monkey
     from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH, IndexedFunctionKernel
     from pcc.backend.self_backend_verify import _verify_inline_error_edge_shape
 
-    kernel = _operand_kernel(tmp_path, monkeypatch, "    x = f(f(x), f(x))\n")
+    kernel = _operand_kernel(tmp_path, monkeypatch, "    x = f(f(x), f(x))\n    del x.attr\n")
     func = SimpleNamespace(name="chain", aarch64_fused_branch_values=set())
     edges = range(len(kernel.error_edge_scalars) // INLINE_ERROR_EDGE_WIDTH)
     direct = next(e for e in edges if kernel.inline_error_edge_payload(e) == -1)

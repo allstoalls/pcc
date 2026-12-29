@@ -48,7 +48,11 @@ def consume(*arguments):
     raise AssertionError("entered callee")
 
 def probe(callee):
-    return callee(make(), fail(), **{})
+    # The error goes to a handler: a function's own error exit empties all of its operands.
+    try:
+        return callee(make(), fail(), **{})
+    except KeyError:
+        raise
 
 def produce():
     try:

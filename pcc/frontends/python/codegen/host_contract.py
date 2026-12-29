@@ -128,6 +128,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_fn_gc_root_exit_sites",
     "_shared_return_exits",
     "_fn_err_exit_gc_root_slots",
+    "_fn_err_exit_operands",
     "_fn_err_exit_owned_slots",
     "_fn_err_exit_finish_blocks",
     "_fn_valueclass_payload_root_slots",
@@ -874,6 +875,9 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_failure_report",
     "_emit_attribute_failure",
     "_emit_error_releases",
+    "_branch_with_exception",
+    "_fn_err_exit_empties_operands",
+    "_fn_err_exit_empty_operand",
     "_call_is_int_builtin",
     "_stands_for_c_code",
 )

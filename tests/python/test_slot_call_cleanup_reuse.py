@@ -25,6 +25,7 @@ class Recorder(CallObjectLoweringMixin):
         self.events = []
         self.current_function = SimpleNamespace(append_basic_block=self.new_block)
         self.builder = SimpleNamespace(
+            _direct_indexed_no_text=False,
             _block=IdentityOnly(), position_at_end=self.position,
             call=lambda fn, args: self.events.append((fn, tuple(args))),
             branch=lambda target: self.events.append(("branch", target)),

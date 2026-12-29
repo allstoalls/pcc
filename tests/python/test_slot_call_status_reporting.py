@@ -9,7 +9,6 @@ import re
 
 import pytest
 
-from pcc.frontends.python.codegen import exception_lowering
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_ast import FuncDef, Module, SourceSpan
@@ -463,38 +462,28 @@ def test_real_caller_roots_and_generator_flags_pass_precise_stackmaps(target, bo
 
 @pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
                                     "aarch64-apple-darwin", "x86_64-pc-windows-msvc"])
-def test_direct_no_text_helper_capture_verifies_and_emits_all_targets(monkeypatch, target):
+def test_a_failed_status_takes_the_error_edge_of_the_direct_form(monkeypatch, target):
+    """The text form asks the shared helper to report a failed status. The
+    direct form leaves on the edge that every failed operation takes, whose
+    landing records the frame; without a place in the source it still asks."""
     from pcc.backend.self_backend_verify import verify_parsed_module
-    from pcc.backend.self_backend_parse import parse_self_backend_module
     from pcc.backend.target_objects import emit_indexed_assembly, encode_assembly_object
 
-    text_owner, _ = _sites(spans=(None, SourceSpan("source.py", 1, 0, 1, 2)))
-    text_owner.module.triple = target
-    parsed = parse_self_backend_module(str(text_owner.module))
-    verify_parsed_module(parsed)
-    expected = encode_assembly_object(emit_indexed_assembly(parsed), target)
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
-
-    def direct_assembly():
-        owner, _ = _sites(spans=(None, SourceSpan("source.py", 1, 0, 1, 2)))
+    span = SourceSpan("source.py", 1, 0, 1, 2)
+    for spans, reports in (((span, span), 0), ((None, span), 1)):
+        owner, _ = _sites(spans=spans)
         owner.module.triple = target
         direct = owner.module.direct_indexed_module()
         assert owner.module._direct_indexed_fallback_records == 0
         records = [r for f in owner.module.functions for b in f.blocks for r in b.instructions]
         assert records and all(r._direct_record_id >= 0 and not r.text for r in records)
         verify_parsed_module(direct)
-        kernel = next(f for f in direct.functions if f.name == "probe").indexed_kernel
-        spans = [kernel.inline_error_edge_span(block) for block in range(len(kernel.block_names))]
-        return emit_indexed_assembly(direct), sum(span.second for span in spans)
-
-    # Only a module without text ends a status check in an exceptional edge of
-    # its block. With the explicit branches of the text it gives the same bytes.
-    inline, edges = direct_assembly()
-    assert edges == 2
-    assert encode_assembly_object(inline, target)
-    monkeypatch.setattr(exception_lowering, "IRBuilder_try_inline_error_edge", lambda *_args: False)
-    explicit, edges = direct_assembly()
-    assert edges == 0
-    assert encode_assembly_object(explicit, target) == expected
+        kernel = next(f.indexed_kernel for f in direct.functions if f.name == "probe")
+        assert sum(name.startswith("call.slot.error.") for name in kernel.block_names) == reports
+        assert (_KEY in owner.runtime) == bool(reports)
+        # Each status check ends in an exceptional edge of its block.
+        assert sum(kernel.inline_error_edge_span(block).second for block in range(len(kernel.block_names))) == 2
+        assert encode_assembly_object(emit_indexed_assembly(direct), target)

@@ -47,7 +47,7 @@ class CleanupModel(CallObjectLoweringMixin):
         self.builder = SimpleNamespace(
             _block="entry", position_at_end=self.position, call=self.call,
             branch=lambda target: self.events.append(("branch", target)),
-            store=self.store_flag,
+            store=self.store_flag, _direct_indexed_no_text=False,
         )
         self.current_function = SimpleNamespace(append_basic_block=lambda label: label)
         self.module = SimpleNamespace(globals={"py_tls_exc_swap_slot": "py_tls_exc_swap_slot"})
@@ -620,7 +620,12 @@ TWO_ROOT_PROGRAM = textwrap.dedent('''\
     def probe(callee):
         # Unpacking requires an argument tuple. fail() raises before the
         # empty mapping is evaluated, while the first argument is owned.
-        return callee(make(), fail(), **{})
+        # The error goes to a handler: a function's own error exit empties
+        # all of its operands.
+        try:
+            return callee(make(), fail(), **{})
+        except KeyError:
+            raise
 
     def main():
         try:
