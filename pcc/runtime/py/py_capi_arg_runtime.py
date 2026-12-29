@@ -35,6 +35,7 @@ from pcc.extern import (
     c_double,
     c_int32,
     c_int64,
+    c_long,
     c_ptr,
     c_void,
     extern,
@@ -63,6 +64,7 @@ from pcc.unsafe import (
     store_i8,
     store_ptr,
     strlen,
+    target_sys_platform,
     va_arg_ptr,
     va_cursor,
     va_end,
@@ -104,11 +106,11 @@ PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
 PyErr_WarnEx = extern("PyErr_WarnEx", (c_ptr, c_ptr, c_int64), c_int32)
 PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
 PyIndex_Check = extern("PyIndex_Check", (c_ptr,), c_int32)
-PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
-PyLong_AsLongAndOverflow = extern("PyLong_AsLongAndOverflow", (c_ptr, c_ptr), c_int64)
+PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_long)
+PyLong_AsLongLongAndOverflow = extern("PyLong_AsLongLongAndOverflow", (c_ptr, c_ptr), c_int64)
 PyLong_AsLongLong = extern("PyLong_AsLongLong", (c_ptr,), c_int64)
 PyLong_AsSsize_t = extern("PyLong_AsSsize_t", (c_ptr,), c_int64)
-PyLong_AsUnsignedLong = extern("PyLong_AsUnsignedLong", (c_ptr,), c_int64)
+PyLong_AsUnsignedLongLong = extern("PyLong_AsUnsignedLongLong", (c_ptr,), c_int64)
 PyLong_AsUnsignedLongLongMask = extern("PyLong_AsUnsignedLongLongMask", (c_ptr,), c_int64)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
@@ -337,11 +339,11 @@ def _masked(arg, code: int, out, state) -> int:
         bits = 8
     elif code == 72:
         bits = 16
-    elif code == 73:
-        bits = 32
+    elif code == 73 or (code == 107 and load_i8(target_sys_platform(), 0) == 119):
+        bits = 32  # an unsigned long, too, on Windows
     overflow = stack_alloc(4)
     store_i32(overflow, 0, 0)
-    value: int = PyLong_AsLongAndOverflow(arg, overflow)
+    value: int = PyLong_AsLongLongAndOverflow(arg, overflow)
     if value == -1 and py_err_occurred() != 0:
         return _pending(state)
     side: int = load_i32(overflow, 0)
@@ -349,7 +351,7 @@ def _masked(arg, code: int, out, state) -> int:
     if side < 0 or (side > 0 and bits < 64):
         lost = 1
     elif side > 0:
-        PyLong_AsUnsignedLong(arg)
+        PyLong_AsUnsignedLongLong(arg)
         if py_err_occurred() != 0:
             PyErr_Clear()
             lost = 1
@@ -412,7 +414,7 @@ def _convert_int(arg, code: int, out, state) -> int:
     elif code == 104:
         store_i8(out, 0, value & 255)  # little-endian
         store_i8(out, 1, (value >> 8) & 255)
-    elif code == 105:
+    elif code == 105 or (code == 108 and load_i8(target_sys_platform(), 0) == 119):
         store_i32(out, 0, value)
     else:
         store_i64(out, 0, value)

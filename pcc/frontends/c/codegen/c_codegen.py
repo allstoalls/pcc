@@ -77,6 +77,7 @@ from pcc.frontends.c.codegen.c_libc_declarations import (
     BUILTIN_LIBRARY_FUNCTIONS,
     CHECKED_BUILTIN_SIZE_ARGUMENTS,
     LIBC_FUNCTIONS,
+    libc_signature,
     _FILE_ptr,
     _LEGACY_LIBC_FUNCTIONS,
     _libc_registry_ir_type,
@@ -1808,7 +1809,7 @@ class CCodeGenerator(
             self.define(name, (None, existing))
             self._declared_libc.add(name)
             return
-        ret_type, param_types, var_arg = signature or LIBC_FUNCTIONS[name]
+        ret_type, param_types, var_arg = signature or libc_signature(name, str(self.module.triple))
         fnty = ir.FunctionType(ret_type, param_types, var_arg=var_arg)
         try:
             func = ir.Function(self.module, fnty, name=name)
@@ -6393,11 +6394,12 @@ class CCodeGenerator(
                 return self._codegen_builtin_overflow(node, "mul", predicate=True)
             if callee in {"abs", "__builtin_abs"}:
                 return self._codegen_builtin_abs(node, int32_t)
+            if callee in {"labs", "__builtin_labs"}:
+                width = builtin_scalar_layout(["long"], self.module.triple).size * 8
+                return self._codegen_builtin_abs(node, ir.IntType(width))
             if callee in {
-                "labs",
                 "llabs",
                 "imaxabs",
-                "__builtin_labs",
                 "__builtin_llabs",
                 "__builtin_imaxabs",
             }:

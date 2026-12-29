@@ -107,7 +107,7 @@ strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 PyBool_FromLong = extern("PyBool_FromLong", (c_int64,), c_ptr)
 PyNumber_AsSsize_t = extern("PyNumber_AsSsize_t", (c_ptr, c_ptr), c_int64)
 PyNumber_Index = extern("PyNumber_Index", (c_ptr,), c_ptr)
-PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+PyLong_AsLongLong = extern("PyLong_AsLongLong", (c_ptr,), c_int64)
 PyErr_WriteUnraisable = extern("PyErr_WriteUnraisable", (c_ptr,), c_void)
 PyErr_SetNone = extern("PyErr_SetNone", (c_ptr,), c_void)
 PySeqIter_New = extern("PySeqIter_New", (c_ptr,), c_ptr)
@@ -677,7 +677,7 @@ def pcc_capi_slot_hash(o) -> int:
             _type_error(cstr("__hash__ method should return an integer"))
         return -1
     _drop(value)
-    result: int = PyLong_AsLong(index)
+    result: int = PyLong_AsLongLong(index)
     if result == -1 and py_err_occurred() != 0:
         # The hash of an int that does not fit is the hash of the int.
         py_clear_exception()

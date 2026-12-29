@@ -72,8 +72,8 @@ pcc_stdio_set_buffering = extern("pcc_stdio_set_buffering", (c_ptr, c_int64), c_
 fread = extern("fread", (c_ptr, c_size_t, c_size_t, c_ptr), c_size_t)
 # LP64 targets (aarch64-darwin / x86_64-linux): C ``long`` is 64-bit, so
 # fseek/ftell take/return c_int64 here.
-fseek = extern("fseek", (c_ptr, c_int64, c_int32), c_int32)
-ftell = extern("ftell", (c_ptr,), c_int64)
+fseeko = extern("fseeko", (c_ptr, c_int64, c_int32), c_int32)
+ftello = extern("ftello", (c_ptr,), c_int64)
 fwrite = extern("fwrite", (c_ptr, c_size_t, c_size_t, c_ptr), c_size_t)
 fileno = extern("fileno", (c_ptr,), c_int32)
 isatty = extern("isatty", (c_int32,), c_int32)
@@ -1485,7 +1485,7 @@ def _file_synchronize(file) -> int:
         return 0
     if seek_file(fileno(load_ptr(file, 16)), 0, 1) < 0:
         return 0
-    if fseek(load_ptr(file, 16), 0 - waiting, 1) != 0:
+    if fseeko(load_ptr(file, 16), 0 - waiting, 1) != 0:
         return _file_raise_errno(pcc_errno_get(), null())
     state = load_ptr(file, 40)
     store_i64(state, _FILE_POSITION, 0)
@@ -1540,7 +1540,7 @@ def _file_skip_signature(file, state) -> None:
 def _file_write_signature(file) -> int:
     """Start an empty stream with the signature; -1 with the error set."""
     fp = load_ptr(file, 16)
-    position: int = ftell(fp)
+    position: int = ftello(fp)
     if position == 0 and _file_mode_has(load_ptr(file, _FILE_OPENED), 97) != 0:
         # An appending file starts writing at its end.
         position = seek_file(fileno(fp), 0, 2)
@@ -2629,12 +2629,12 @@ def _file_seek_stream(f, offset: int, whence: int):
             return null()
         offset = position
         whence = 0
-    if fseek(fp, offset, whence) != 0:
+    if fseeko(fp, offset, whence) != 0:
         _file_raise_errno(pcc_errno_get(), null())
         return null()
     _file_clear_decoder(f)
     _file_clear_decoder(source)
-    return py_int_from_i64(ftell(fp))
+    return py_int_from_i64(ftello(fp))
 
 
 def _file_text_seek(f, offset: int, whence: int):
@@ -2702,7 +2702,7 @@ def py_file_tell(file):
         else:
             _file_raise_errno(code, null())
         return null()
-    pos: int = ftell(fp) - _file_ahead(_file_source(f))
+    pos: int = ftello(fp) - _file_ahead(_file_source(f))
     state = load_ptr(f, 40)
     if _file_binary(f) == 0 and ptr_is_null(state) == 0:
         pos = load_i64(state, _FILE_LOGICAL_OFFSET)

@@ -50,6 +50,11 @@ class ExternScaffoldMixin:
         "c_rawptr": _CSTR,  # raw address result marker (typed int)
     }
 
+    def _extern_ctype_ir(self, name: str) -> ir.Type:
+        if name == "c_long" and self._target_sys_platform_text() == "win32":
+            return _I32
+        return self._EXTERN_CTYPE_IR[name]
+
     def _maybe_register_extern_assign(self, stmt: "Assign") -> bool:
         """If the RHS is a call to the imported ``extern`` factory,
         record the decl and suppress runtime emission. Returns True if
@@ -99,8 +104,8 @@ class ExternScaffoldMixin:
         ):
             return self._emit_gc_backend_query(symbol)
         # Build / get the declared function.
-        param_tys = [self._EXTERN_CTYPE_IR[n] for n in argtype_names]
-        ret_ty = self._EXTERN_CTYPE_IR[restype_name]
+        param_tys = [self._extern_ctype_ir(n) for n in argtype_names]
+        ret_ty = self._extern_ctype_ir(restype_name)
         fnty = ir.FunctionType(ret_ty, param_tys, var_arg=variadic)
         fn = self.module.globals.get(symbol)
         if not isinstance(fn, ir.Function):
@@ -146,7 +151,7 @@ class ExternScaffoldMixin:
                 object_roots.append((root, owned))
                 object_arg_indices.append((len(object_roots) - 1, i))
             elif i < len(argtype_names):
-                want = self._EXTERN_CTYPE_IR[argtype_names[i]]
+                want = self._extern_ctype_ir(argtype_names[i])
                 if (
                     self._raw_addresses_are_ints()
                     and (isinstance(want, ir.IntType) or argtype_names[i] == "c_ptr")
@@ -384,11 +389,11 @@ class ExternScaffoldMixin:
         user code. c_obj results stay rooted through every argument cleanup.
         """
         symbol, ctypes, restype, variadic = decl
-        ret_ty = self._EXTERN_CTYPE_IR[restype]
+        ret_ty = self._extern_ctype_ir(restype)
         fn = self.module.globals.get(symbol)
         if not isinstance(fn, ir.Function):
             fn = ir.Function(self.module, ir.FunctionType(
-                ret_ty, [self._EXTERN_CTYPE_IR[name] for name in ctypes], var_arg=variadic
+                ret_ty, [self._extern_ctype_ir(name) for name in ctypes], var_arg=variadic
             ), name=symbol)
             fn.linkage = "external"
         roots = []
@@ -442,7 +447,7 @@ class ExternScaffoldMixin:
                 elif ctype == "c_obj":
                     projections.append((index, root, value, ctype))
                 elif ctype is not None:
-                    value = self._coerce_to_extern(value, expr.ty, self._EXTERN_CTYPE_IR[ctype], ctype)
+                    value = self._coerce_to_extern(value, expr.ty, self._extern_ctype_ir(ctype), ctype)
                     if root is not None and ctype in ("c_ptr", "c_rawptr"):
                         projections.append((index, root, value, ctype))
             finally:

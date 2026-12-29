@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
 from pcc.frontends.c.c_libc_registry import LibcSignature, iter_signatures
 from pcc.ir.compat import ir_c as ir
 
@@ -401,6 +402,32 @@ _LEGACY_LIBC_FUNCTIONS = {
 # Public lowered map. Declarative signatures are merged below only after a
 # source guard proves they do not retain a shadow entry in this legacy table.
 LIBC_FUNCTIONS = dict(_LEGACY_LIBC_FUNCTIONS)
+
+# Where a signature above says 64 bits for a C ``long``: -1 is the result, then
+# the parameters from 0. Windows has 32-bit longs.
+_LONG_POSITIONS = {
+    "atol": (-1,),
+    "fseek": (1,),
+    "ftell": (-1,),
+    "labs": (-1, 0),
+    "scalbln": (1,),
+    "strtol": (-1,),
+    "strtoul": (-1,),
+    "sysconf": (-1,),
+}
+
+
+def libc_signature(name, target_triple):
+    """The result, parameters and variadic flag of a library function."""
+    result, parameters, variadic = LIBC_FUNCTIONS[name]
+    positions = _LONG_POSITIONS.get(name, ())
+    if positions and is_x86_64_windows_triple(target_triple):
+        parameters = [int32_t if index in positions else ty
+                      for index, ty in enumerate(parameters)]
+        if -1 in positions:
+            result = int32_t
+    return result, parameters, variadic
+
 
 # Functions that only a ``__builtin_`` spelling declares without a header. A
 # plain call of these names keeps C's rules for an undeclared function.

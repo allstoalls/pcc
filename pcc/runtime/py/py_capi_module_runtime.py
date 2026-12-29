@@ -169,7 +169,7 @@ def PyModule_AddType(module, type_obj) -> int:
     return PyModule_AddObjectRef(module, name, type_obj)
 
 
-@c_abi_typed_export("PyModule_AddIntConstant", "i32", ("ptr", "ptr", "i64"))
+@c_abi_typed_export("PyModule_AddIntConstant", "i32", ("ptr", "ptr", "long"))
 def PyModule_AddIntConstant(module, name, value: int) -> int:
     obj = PyLong_FromLong(value)
     if ptr_is_null(obj):

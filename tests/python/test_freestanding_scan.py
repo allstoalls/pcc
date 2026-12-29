@@ -36,8 +36,8 @@ def test_scan_private_abi_is_exact():
     source=SOURCE.read_text()
     allowed=freestanding_allowed_external_symbols(source)
     assert {"pcc_strtoint_parse", "pcc_numeric_scan_double"} <= allowed
-    wrong=source.replace('(c_ptr, c_ptr, c_int64, c_int64), c_int64',
-                         '(c_ptr, c_ptr, c_int32, c_int64), c_int64')
+    wrong=source.replace('(c_ptr, c_ptr, c_int64, c_int64, c_int64), c_int64',
+                         '(c_ptr, c_ptr, c_int32, c_int64, c_int64), c_int64')
     assert "pcc_strtoint_parse" not in freestanding_allowed_external_symbols(wrong)
     public=source.replace('"pcc_numeric_scan_double"', '"strtod"')
     assert "strtod" not in freestanding_allowed_external_symbols(public)

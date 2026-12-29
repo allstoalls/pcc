@@ -18,7 +18,7 @@ from pcc.unsafe import (
 
 __pcc_freestanding__ = True
 
-_scan_integer = extern("pcc_strtoint_parse", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
+_scan_integer = extern("pcc_strtoint_parse", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_int64)
 _scan_strtod = extern("pcc_numeric_scan_double", (c_ptr, c_ptr), c_double)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 
@@ -200,7 +200,7 @@ def _scan_string(text, format, cursor) -> i64:
         number: i64 = 0
         fraction: float = 0.0
         if integer != 0:
-            number = _scan_integer(source, end, base, 1 - signed)
+            number = _scan_integer(source, end, base, 1 - signed, 0)
         elif floating != 0:
             fraction = _scan_strtod(source, end)
         used: i64 = ptr_diff(load_ptr(end, 0), source)

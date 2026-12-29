@@ -26,7 +26,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_STR,
 )
 
-from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_long, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i64,
     atomic_store_i64,
@@ -245,7 +245,7 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
-PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_long)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
 py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_int64)

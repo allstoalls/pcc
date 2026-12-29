@@ -157,7 +157,7 @@ PLATFORM_MACHINE_ABIS = {
     'pcc_time_format_floor_mod': ('(c_int64,c_int64)', 'c_int64'),
     'pcc_time_posix_zone': ('(c_ptr,c_int64,c_ptr)', 'c_int64'),
     'strcmp': ('(c_ptr,c_ptr)', 'c_int32'),
-    'strtol': ('(c_ptr,c_ptr,c_int32)', 'c_int64'),
+    'strtol': ('(c_ptr,c_ptr,c_int32)', 'c_long'),
     'strtoll': ('(c_ptr,c_ptr,c_int32)', 'c_int64'),
     'pcc_win_error': ('()', 'c_int64'),
     'pcc_win_error_code': ('(c_int64,)', 'c_int64'),

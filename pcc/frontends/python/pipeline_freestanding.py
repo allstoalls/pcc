@@ -382,7 +382,7 @@ def freestanding_allowed_external_symbols(source: str) -> set[str]:
         # An asynchronous signal handler saves and restores errno.
         "pcc_errno_get": ("()", "c_int32"),
         # Owned numeric conversion services used by the C-locale scanner.
-        "pcc_strtoint_parse": ("(c_ptr,c_ptr,c_int64,c_int64)", "c_int64"),
+        "pcc_strtoint_parse": ("(c_ptr,c_ptr,c_int64,c_int64,c_int64)", "c_int64"),
         "pcc_numeric_scan_double": ("(c_ptr,c_ptr)", "c_double"),
         # Private owned numeric services writing two f64 values into the
         # caller's 16-byte raw buffer. The exact PCC symbols are implemented

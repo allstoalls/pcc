@@ -90,6 +90,7 @@ from pcc.unsafe import (
     va_start,
     wrapping_mul_i64,
     write,
+    target_sys_platform,
 )
 
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
@@ -1219,8 +1220,9 @@ def _format_message(message, message_cap: int, format, cursor) -> int:
         if first == 108 and second == 108:  # 'll'
             length = 2
             p = ptr_add(p, 2)
-        elif first == 108:  # 'l'
-            length = 1
+        elif first == 108:  # 'l': 32 bits, like an int, on Windows
+            if load_i8(target_sys_platform(), 0) != 119:
+                length = 1
             p = ptr_add(p, 1)
         elif first == 122:  # 'z'
             length = 3

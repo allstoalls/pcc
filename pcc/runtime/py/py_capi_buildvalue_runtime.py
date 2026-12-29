@@ -291,7 +291,7 @@ def _build_one(p_ptr, cursor) -> c_ptr:
     if code == 76:  # 'L'
         return PyLong_FromLongLong(va_arg_i64(cursor))
     if code == 110:  # 'n'
-        return PyLong_FromLong(va_arg_i64(cursor))
+        return PyLong_FromLongLong(va_arg_i64(cursor))
     if code == 107:  # 'k'
         return PyLong_FromUnsignedLong(va_arg_i64(cursor))
     if code == 75:  # 'K'

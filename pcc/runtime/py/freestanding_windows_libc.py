@@ -5,7 +5,7 @@ Those shared with Linux are in freestanding_libc_common.py.
 
 from pcc import i64
 from pcc.extern import (
-    c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern,
+    c_abi_export, c_abi_typed_export, c_int32, c_long, c_ptr, c_void, extern,
 )
 from pcc.unsafe import f32_copysign, f32_floor, f32_sqrt, null
 
@@ -14,7 +14,7 @@ __pcc_freestanding__ = True
 pcc_errno_location = extern("pcc_errno_location", (), c_ptr)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
-strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
+strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_long)
 
 
 @c_abi_export("abort")

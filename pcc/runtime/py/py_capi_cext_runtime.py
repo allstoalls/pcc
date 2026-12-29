@@ -65,7 +65,7 @@ from pcc.runtime.py.py_abi_constants import (
 )
 
 from pcc import i64
-from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_long, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i32,
     atomic_load_i64,
@@ -109,6 +109,7 @@ from pcc.unsafe import (
     store_i8,
     store_ptr,
     strlen,
+    target_sys_platform,
 )
 
 
@@ -171,7 +172,9 @@ pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 PyBool_FromLong = extern("PyBool_FromLong", (c_int64,), c_ptr)
 PyFloat_FromDouble = extern("PyFloat_FromDouble", (c_double,), c_ptr)
 PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
+PyLong_FromLongLong = extern("PyLong_FromLongLong", (c_int64,), c_ptr)
 PyLong_FromUnsignedLong = extern("PyLong_FromUnsignedLong", (c_int64,), c_ptr)
+PyLong_FromUnsignedLongLong = extern("PyLong_FromUnsignedLongLong", (c_int64,), c_ptr)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 PyUnicode_FromStringAndSize = extern("PyUnicode_FromStringAndSize", (c_ptr, c_int64), c_ptr)
 PyObject_HashNotImplemented = extern("PyObject_HashNotImplemented", (c_ptr,), c_int64)
@@ -1373,7 +1376,8 @@ py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_member_get = extern("pcc_capi_member_get", (c_ptr, c_ptr), c_ptr)
 pcc_capi_object_dict_slot = extern("pcc_capi_object_dict_slot", (c_ptr, c_ptr), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
-PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_long)
+PyLong_AsLongLong = extern("PyLong_AsLongLong", (c_ptr,), c_int64)
 PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
 pcc_capi_raise_joined = extern(
     "pcc_capi_raise_joined", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_void
@@ -1596,6 +1600,13 @@ def pcc_capi_object_dict_slot(o, type_obj) -> c_ptr:
 # LONGLONG=17 ULONGLONG=18 PYSSIZET=19 NONE=20
 
 
+def _long_is_narrow() -> int:
+    """1 where a C long has 32 bits: Windows."""
+    if load_i8(target_sys_platform(), 0) == 119:
+        return 1
+    return 0
+
+
 @c_abi_typed_export("pcc_capi_member_get", "ptr", ("ptr", "ptr"))
 def pcc_capi_member_get(o, member) -> c_ptr:
     member_type: int = load_i32(member, 8)
@@ -1606,6 +1617,8 @@ def pcc_capi_member_get(o, member) -> c_ptr:
     if member_type == 1:  # T_INT
         return PyLong_FromLong(load_i32(address, 0))
     if member_type == 2:  # T_LONG
+        if _long_is_narrow() != 0:
+            return PyLong_FromLong(load_i32(address, 0))
         return PyLong_FromLong(load_i64(address, 0))
     if member_type == 3:  # T_FLOAT
         return PyFloat_FromDouble(_f32_bits_to_f64(load_i32(address, 0)))
@@ -1638,6 +1651,8 @@ def pcc_capi_member_get(o, member) -> c_ptr:
     if member_type == 11:  # T_UINT (u32 zero-extends into i64)
         return PyLong_FromUnsignedLong(load_i32(address, 0) & 0xFFFFFFFF)
     if member_type == 12:  # T_ULONG
+        if _long_is_narrow() != 0:
+            return PyLong_FromUnsignedLong(load_i32(address, 0))
         return PyLong_FromUnsignedLong(load_i64(address, 0))
     if member_type == 13:  # T_STRING_INPLACE
         return PyUnicode_FromString(address)
@@ -1645,11 +1660,11 @@ def pcc_capi_member_get(o, member) -> c_ptr:
         v: int = load_i8(address, 0)
         return PyBool_FromLong(1 if v != 0 else 0)
     if member_type == 17:  # T_LONGLONG
-        return PyLong_FromLong(load_i64(address, 0))
+        return PyLong_FromLongLong(load_i64(address, 0))
     if member_type == 18:  # T_ULONGLONG
-        return PyLong_FromUnsignedLong(load_i64(address, 0))
+        return PyLong_FromUnsignedLongLong(load_i64(address, 0))
     if member_type == 19:  # T_PYSSIZET
-        return PyLong_FromLong(load_i64(address, 0))
+        return PyLong_FromLongLong(load_i64(address, 0))
     if member_type == 20:  # T_NONE
         return _none()
     _unknown_member(member)
@@ -1720,9 +1735,16 @@ def pcc_capi_member_set(o, member, value) -> int:
         return 0
     if member_type == 11 or member_type == 12 or member_type == 18:
         return _member_set_unsigned(address, member_type, value)
-    number: int = PyLong_AsLong(value)
+    number: int = 0
+    if member_type == 17 or member_type == 19:
+        number = PyLong_AsLongLong(value)
+    else:
+        number = PyLong_AsLong(value)
     if number == -1 and py_err_occurred() != 0:
         return -1
+    if member_type == 2 and _long_is_narrow() != 0:
+        store_i32(address, 0, number)
+        return 0
     if member_type == 2 or member_type == 17 or member_type == 19:  # LONG, LONGLONG, PYSSIZET
         store_i64(address, 0, number)
         return 0
@@ -1758,7 +1780,7 @@ def _member_set_unsigned(address, member_type: int, value) -> int:
     warning."""
     overflow = stack_alloc(8)
     store_i32(overflow, 0, 0)
-    number: int = PyLong_AsLongAndOverflow(value, overflow)
+    number: int = PyLong_AsLongLongAndOverflow(value, overflow)
     if number == -1 and py_err_occurred() != 0:
         return -1
     beyond: int = load_i32(overflow, 0)
@@ -1766,13 +1788,18 @@ def _member_set_unsigned(address, member_type: int, value) -> int:
         py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C long")))  # OverflowError
         return -1
     if beyond == 1:
-        number = PyLong_AsUnsignedLong(value)
+        number = PyLong_AsUnsignedLongLong(value)
         if py_err_occurred() != 0:
             return -1
     if member_type == 11:
         store_i32(address, 0, number & 4294967295)
         if beyond == 1 or number > 4294967295:
             return _member_warning(cstr("Truncation of value to unsigned int"))
+    elif member_type == 12 and _long_is_narrow() != 0:
+        if beyond == 1 or number > 4294967295 or number < -2147483648:
+            py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C long")))
+            return -1
+        store_i32(address, 0, number & 4294967295)
     else:
         store_i64(address, 0, number)
     if beyond == 0 and number < 0:
@@ -1782,8 +1809,8 @@ def _member_set_unsigned(address, member_type: int, value) -> int:
 
 PyErr_WarnEx = extern("PyErr_WarnEx", (c_ptr, c_ptr, c_int64), c_int32)
 PyUnicode_AsUTF8AndSize = extern("PyUnicode_AsUTF8AndSize", (c_ptr, c_ptr), c_ptr)
-PyLong_AsLongAndOverflow = extern("PyLong_AsLongAndOverflow", (c_ptr, c_ptr), c_int64)
-PyLong_AsUnsignedLong = extern("PyLong_AsUnsignedLong", (c_ptr,), c_int64)
+PyLong_AsLongLongAndOverflow = extern("PyLong_AsLongLongAndOverflow", (c_ptr, c_ptr), c_int64)
+PyLong_AsUnsignedLongLong = extern("PyLong_AsUnsignedLongLong", (c_ptr,), c_int64)
 
 
 def _f32_bits_to_f64(bits: int) -> float:

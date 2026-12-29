@@ -794,8 +794,8 @@ def _seek_error(position: i64) -> None:
         pcc_errno_set(0 - position)
 
 
-@c_abi_typed_export("fseek", "i32", ("ptr", "i64", "i32"))
-def fseek(stream, offset: i64, whence: i64) -> i64:
+@c_abi_typed_export("fseeko", "i32", ("ptr", "i64", "i32"))
+def fseeko(stream, offset: i64, whence: i64) -> i64:
     if ptr_is_null(stream) or load_i64(
         stream, abi_constant("stdio.file.magic_offset")
     ) != abi_constant("stdio.file.magic"):
@@ -882,8 +882,13 @@ def fseek(stream, offset: i64, whence: i64) -> i64:
     return 0
 
 
-@c_abi_typed_export("ftell", "i64", ("ptr",))
-def ftell(stream) -> i64:
+@c_abi_typed_export("fseek", "i32", ("ptr", "long", "i32"))
+def fseek(stream, offset: i64, whence: i64) -> i64:
+    return fseeko(stream, offset, whence)
+
+
+@c_abi_typed_export("ftello", "i64", ("ptr",))
+def ftello(stream) -> i64:
     if ptr_is_null(stream) or load_i64(
         stream, abi_constant("stdio.file.magic_offset")
     ) != abi_constant("stdio.file.magic"):
@@ -925,6 +930,15 @@ def ftell(stream) -> i64:
         position = position + buffered
     if position > 0 and (flags & abi_constant("stdio.flag.pushback_present")) != 0:
         position = position - 1
+    return position
+
+
+@c_abi_typed_export("ftell", "long", ("ptr",))
+def ftell(stream) -> i64:
+    position: i64 = ftello(stream)
+    if position > 2147483647 and load_i8(target_sys_platform(), 0) == 119:
+        pcc_errno_set(132)  # EOVERFLOW: a long has 32 bits on Windows
+        return -1
     return position
 
 

@@ -1462,8 +1462,8 @@ def PyComplex_AsCComplex(obj) -> complex:
 # pcc-Python freestanding libc layer, so Linux acquires no host scanner.
 
 pcc_strtod = extern("strtod", (c_ptr, c_ptr), c_double)
-strtol_c = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
-strtoul_c = extern("strtoul", (c_ptr, c_ptr, c_int32), c_int64)
+strtol_c = extern("strtol", (c_ptr, c_ptr, c_int32), c_long)
+strtoul_c = extern("strtoul", (c_ptr, c_ptr, c_int32), c_long)
 
 
 pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
@@ -1574,12 +1574,12 @@ def PyGILState_Check() -> int:
     return 1
 
 
-@c_abi_typed_export("PyOS_strtol", "i64", ("ptr", "ptr", "i32"))
+@c_abi_typed_export("PyOS_strtol", "long", ("ptr", "ptr", "i32"))
 def PyOS_strtol(text, endptr, base: int) -> int:
     return strtol_c(text, endptr, base)
 
 
-@c_abi_typed_export("PyOS_strtoul", "i64", ("ptr", "ptr", "i32"))
+@c_abi_typed_export("PyOS_strtoul", "long", ("ptr", "ptr", "i32"))
 def PyOS_strtoul(text, endptr, base: int) -> int:
     return strtoul_c(text, endptr, base)
 

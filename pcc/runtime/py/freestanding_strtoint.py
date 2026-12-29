@@ -14,6 +14,7 @@ from pcc.unsafe import (
     ptr_add,
     ptr_is_null,
     store_ptr,
+    target_sys_platform,
     unsigned_div_i64,
     unsigned_greater_i64,
     unsigned_rem_i64,
@@ -55,7 +56,7 @@ def _store_end(endptr, value) -> None:
 
 
 @c_abi_export("pcc_strtoint_parse")
-def _parse(text, endptr, base: i64, unsigned_mode: i64) -> i64:
+def _parse(text, endptr, base: i64, unsigned_mode: i64, narrow: i64) -> i64:
     original = text
     if ptr_is_null(text):
         _store_end(endptr, null())
@@ -98,6 +99,10 @@ def _parse(text, endptr, base: i64, unsigned_mode: i64) -> i64:
         limit: i64 = 9223372036854775807
         if negative != 0:
             limit: i64 = -9223372036854775808
+    if narrow != 0:
+        limit: i64 = 4294967295
+        if unsigned_mode == 0:
+            limit: i64 = 2147483647 + negative
     cutoff: i64 = unsigned_div_i64(limit, base)
     cutlim: i64 = unsigned_rem_i64(limit, base)
     value: i64 = 0
@@ -125,6 +130,8 @@ def _parse(text, endptr, base: i64, unsigned_mode: i64) -> i64:
         pcc_errno_set(34)  # ERANGE
         if unsigned_mode != 0:
             return -1
+        if narrow != 0:
+            return -2147483648 if negative != 0 else 2147483647
         if negative != 0:
             return -9223372036854775808
         return 9223372036854775807
@@ -133,21 +140,28 @@ def _parse(text, endptr, base: i64, unsigned_mode: i64) -> i64:
     return value
 
 
-@c_abi_typed_export("strtol", "i64", ("ptr", "ptr", "i32"))
+@c_abi_export("pcc_strtoint_long_is_narrow")
+def _long_is_narrow() -> i64:
+    if load_i8(target_sys_platform(), 0) == 119:  # a long has 32 bits on Windows
+        return 1
+    return 0
+
+
+@c_abi_typed_export("strtol", "long", ("ptr", "ptr", "i32"))
 def strtol(text, endptr, base: i64) -> i64:
-    return _parse(text, endptr, base, 0)
+    return _parse(text, endptr, base, 0, _long_is_narrow())
 
 
-@c_abi_typed_export("strtoul", "i64", ("ptr", "ptr", "i32"))
+@c_abi_typed_export("strtoul", "long", ("ptr", "ptr", "i32"))
 def strtoul(text, endptr, base: i64) -> i64:
-    return _parse(text, endptr, base, 1)
+    return _parse(text, endptr, base, 1, _long_is_narrow())
 
 
 @c_abi_typed_export("strtoll", "i64", ("ptr", "ptr", "i32"))
 def strtoll(text, endptr, base: i64) -> i64:
-    return _parse(text, endptr, base, 0)
+    return _parse(text, endptr, base, 0, 0)
 
 
 @c_abi_typed_export("strtoull", "i64", ("ptr", "ptr", "i32"))
 def strtoull(text, endptr, base: i64) -> i64:
-    return _parse(text, endptr, base, 1)
+    return _parse(text, endptr, base, 1, 0)

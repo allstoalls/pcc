@@ -24,6 +24,7 @@ from pcc.unsafe import (
     load_f64,
     load_i32,
     load_i64,
+    load_i8,
     null,
     ptr_eq,
     ptr_is_null,
@@ -31,6 +32,7 @@ from pcc.unsafe import (
     stack_alloc,
     store_i32,
     store_i64,
+    target_sys_platform,
     unsigned_greater_i64,
     untag_int,
     wrapping_mul_i64,
@@ -126,6 +128,23 @@ def _int_view_i64(view, overflow) -> int:
         store_i32(overflow, 0, direction)
         return -1
     return value
+
+
+def _long_is_narrow() -> int:
+    """1 where a C long has 32 bits: Windows."""
+    if load_i8(target_sys_platform(), 0) == 119:
+        return 1
+    return 0
+
+
+def _beyond_long(value: int) -> int:
+    """-1 or 1 when a C long cannot hold ``value``, else 0."""
+    if _long_is_narrow() != 0:
+        if value < -2147483648:
+            return -1
+        if value > 2147483647:
+            return 1
+    return 0
 
 
 def _index_i64(obj, overflow) -> int:
@@ -224,7 +243,7 @@ def _unsigned_i64(obj, mask: int, negative, too_large) -> int:
     return load_i64(output, 0)
 
 
-@c_abi_typed_export("PyBool_FromLong", "ptr", ("i64",))
+@c_abi_typed_export("PyBool_FromLong", "ptr", ("long",))
 def PyBool_FromLong(value: int):
     result = py_bool_from_bit(value != 0)
     py_incref(result)
@@ -311,7 +330,7 @@ def PyFloat_CheckExact(obj) -> int:
     return 0
 
 
-@c_abi_typed_export("PyLong_FromLong", "ptr", ("i64",))
+@c_abi_typed_export("PyLong_FromLong", "ptr", ("long",))
 def PyLong_FromLong(value: int):
     return py_int_from_i64(value)
 
@@ -341,9 +360,13 @@ def PyLong_FromDouble(value: float):
     return py_int_from_f64_exact(value)
 
 
-@c_abi_typed_export("PyLong_AsLong", "i64", ("ptr",))
+@c_abi_typed_export("PyLong_AsLong", "long", ("ptr",))
 def PyLong_AsLong(obj) -> int:
-    return _signed_i64(obj, cstr("Python int too large to convert to C long"))
+    value: int = _signed_i64(obj, cstr("Python int too large to convert to C long"))
+    if _beyond_long(value) != 0:
+        _raise_scalar(15, cstr("Python int too large to convert to C long"))
+        return -1
+    return value
 
 
 @c_abi_typed_export("PyLong_AsInt", "i32", ("ptr",))
@@ -379,12 +402,17 @@ def PyLong_AsInt64(obj, output) -> int:
     return 0
 
 
-@c_abi_typed_export("PyLong_AsLongAndOverflow", "i64", ("ptr", "ptr"))
+@c_abi_typed_export("PyLong_AsLongAndOverflow", "long", ("ptr", "ptr"))
 def PyLong_AsLongAndOverflow(obj, overflow) -> int:
     direction = stack_alloc(4)
     value: int = _index_i64(obj, direction)
+    side: int = load_i32(direction, 0)
+    if side == 0:
+        side = _beyond_long(value)
+        if side != 0:
+            value = -1
     if not ptr_is_null(overflow):
-        store_i32(overflow, 0, load_i32(direction, 0))
+        store_i32(overflow, 0, side)
     return value
 
 
@@ -395,7 +423,11 @@ def PyLong_AsLongLong(obj) -> int:
 
 @c_abi_typed_export("PyLong_AsLongLongAndOverflow", "i64", ("ptr", "ptr"))
 def PyLong_AsLongLongAndOverflow(obj, overflow) -> int:
-    return PyLong_AsLongAndOverflow(obj, overflow)
+    direction = stack_alloc(4)
+    value: int = _index_i64(obj, direction)
+    if not ptr_is_null(overflow):
+        store_i32(overflow, 0, load_i32(direction, 0))
+    return value
 
 
 @c_abi_typed_export("PyLong_AsDouble", "f64", ("ptr",))
@@ -467,8 +499,10 @@ def PyLong_IsZero(obj) -> int:
     return 0
 
 
-@c_abi_typed_export("PyLong_FromUnsignedLong", "ptr", ("u64",))
+@c_abi_typed_export("PyLong_FromUnsignedLong", "ptr", ("long",))
 def PyLong_FromUnsignedLong(value: int):
+    if _long_is_narrow() != 0:
+        return _unsigned_object(value & 0xFFFFFFFF)
     return _unsigned_object(value)
 
 
@@ -528,12 +562,17 @@ def PyLong_AsUInt64(obj, output) -> int:
     return 0
 
 
-@c_abi_typed_export("PyLong_AsUnsignedLong", "u64", ("ptr",))
+@c_abi_typed_export("PyLong_AsUnsignedLong", "long", ("ptr",))
 def PyLong_AsUnsignedLong(obj) -> int:
-    return _unsigned_i64(
+    value: int = _unsigned_i64(
         obj, 0, cstr("can't convert negative value to unsigned int"),
         cstr("Python int too large to convert to C unsigned long"),
     )
+    if _long_is_narrow() != 0 and (value < 0 or value > 0xFFFFFFFF):
+        if value != -1 or py_err_occurred() == 0:
+            _raise_scalar(15, cstr("Python int too large to convert to C unsigned long"))
+        return -1
+    return value
 
 
 @c_abi_typed_export("PyLong_AsUnsignedLongLong", "u64", ("ptr",))

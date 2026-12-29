@@ -17,7 +17,7 @@ connect copysign copysignf copysignl cos cosf cosh creal crealf creall csin
 csinh ctan ctanh difftime erf erfc exit exp exp2 explicit_bzero expm1 fabs
 fabsf fclose feclearexcept feraiseexcept ferror fetestexcept fflush fgetc
 fgets fileno floor floorf floorl fmod fmodf fmodl fopen fprintf fputs fread
-frexp fseek ftell fwrite getc getenv getpeername getsockname getsockopt htonl
+frexp fseek fseeko ftell ftello fwrite getc getenv getpeername getsockname getsockopt htonl
 htons hypot isalnum isalpha isblank iscntrl isdigit isgraph islower isprint
 ispunct isspace isupper iswalnum iswalpha iswcntrl iswdigit iswgraph iswlower
 iswprint iswspace iswupper isxdigit labs ldexp listen llabs localeconv

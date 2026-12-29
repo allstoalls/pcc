@@ -85,7 +85,7 @@ c_uint64 = _CType("uint64", "i64")
 
 # Convenience aliases matching typical platform sizes.
 c_int = c_int32
-c_long = c_int64
+c_long = c_int64  # 32 bits wide in code for Windows
 c_size_t = c_uint64
 
 c_float = _CType("float", "float")
@@ -199,7 +199,8 @@ def c_abi_typed_export(symbol: str, restype: str, argtypes: tuple[str, ...]):
 
     ``restype`` and ``argtypes`` use LLVM-sized names (``void``, ``ptr``,
     ``i8``/``i16``/``i32``/``i64``, ``f32`` and ``f64``), plus recursive
-    structural aggregates such as ``{f64,f64}``.  This is intended for
+    structural aggregates such as ``{f64,f64}``.  ``long`` is the C type: 32
+    bits wide on Windows and 64 elsewhere.  This is intended for
     runtime ABI surfaces whose C representation differs from Python's native
     lanes; codegen consumes the literal signature from the decorator.
     """

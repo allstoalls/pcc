@@ -2026,7 +2026,9 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "va_cursor":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             ap = self._unsafe_ptr_arg(expr.args[0])
-            if self._target_sys_platform_text() == "darwin":
+            # These two platforms pass the list itself, a pointer to the next
+            # argument. The Linux ones pass the address of the list's record.
+            if self._target_sys_platform_text() in ("darwin", "win32"):
                 slot = self.builder.alloca(
                     _CSTR,
                     name=self._fresh("unsafe.va.fixed.slot"),

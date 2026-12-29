@@ -32,6 +32,7 @@ from pcc.extern import (
     c_abi_typed_export,
     c_int32,
     c_int64,
+    c_long,
     c_ptr,
     c_void,
     extern,
@@ -85,7 +86,7 @@ py_obj_isinstance = extern("py_obj_isinstance", (c_ptr, c_ptr), c_int64)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
 PyLong_Check = extern("PyLong_Check", (c_ptr,), c_int32)
-PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_int64)
+PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_long)
 PyObject_Free = extern("PyObject_Free", (c_ptr,), c_void)
 
 

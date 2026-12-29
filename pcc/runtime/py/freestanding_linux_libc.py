@@ -7,6 +7,7 @@ from pcc.extern import (
     c_abi_variadic_export,
     c_int32,
     c_int64,
+    c_long,
     c_ptr,
     c_void,
     extern,
@@ -32,7 +33,7 @@ pcc_platform_cpu_count = extern("pcc_platform_cpu_count", (), c_int64)
 pcc_errno_location = extern("pcc_errno_location", (), c_ptr)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 c_fflush = extern("fflush", (c_ptr,), c_int32)
-strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_int64)
+strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_long)
 errno_c_locale_message = extern("pcc_errno_linux_c_locale_message", (c_int32,), c_ptr)
 
 # An exit handler: the next node, the function, its argument, the library that

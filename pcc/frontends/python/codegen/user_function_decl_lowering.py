@@ -28,6 +28,9 @@ def _typed_export_ir_type(name: str, module) -> ir.Type:
             from pcc.ir.compat import set_struct_body
             set_struct_body(pair, [scalar, scalar])
         return pair
+    if name == "long":
+        from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
+        return ir.IntType(32 if is_x86_64_windows_triple(str(module.triple)) else 64)
     return _typed_c_abi_ir_type(name)
 
 

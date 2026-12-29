@@ -21,7 +21,7 @@ _NAMES = """
     csinf csinh csinhf ctan ctanf ctanh ctanhf difftime dlclose dlerror dlopen dlsym endpwent
     erf erfc exit exp exp2 explicit_bzero expm1 fabs fabsf fchmod fchown fclose fcntl fdopen
     feof ferror fflush fgetc fgets fileno floor fmod fmodf fnmatch fopen fork fprintf fputc
-    fputs fread free freopen frexp fscanf fseek fstat fsync ftell ftruncate fwrite getauxval
+    fputs fread free freopen frexp fscanf fseek fseeko fstat fsync ftell ftello ftruncate fwrite getauxval
     getc getcwd getenv geteuid getpagesize getpeername getpid getpwuid getrlimit getrusage
     getsockname getsockopt gettimeofday getuid htonl htons hypot isalnum isalpha isatty isblank
     iscntrl isdigit isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
