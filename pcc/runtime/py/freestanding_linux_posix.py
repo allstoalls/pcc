@@ -74,6 +74,8 @@ def _aarch64_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
         return syscall6(72, a, b, c, d, limit, 0)
     if number == 232:  # epoll_wait: epoll_pwait without a signal mask
         return syscall6(22, a, b, c, d, 0, 8)
+    if number == 56:  # clone, whose other operands a copy of the process leaves 0
+        return syscall6(220, a, 0, 0, 0, 0, 0)
     if number == 57:  # fork: clone with SIGCHLD alone keeps stack and TLS
         return syscall6(220, 17, 0, 0, 0, 0, 0)
     if number == 111:  # getpgrp

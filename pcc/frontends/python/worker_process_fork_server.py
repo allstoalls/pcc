@@ -27,24 +27,8 @@ import subprocess
 import sys
 import time
 
-_WORKER_MODES = (
-    "--pcc-python-multi-codegen-worker",
-    "--pcc-self-backend-emit-worker",
-    "--pcc-self-backend-emit-batch-worker",
-    "--pcc-self-backend-indexed-emit-worker",
-    "--pcc-self-backend-split-worker",
-)
-# What differs between the workers of one compile, or is set by the command
-# after its server has started. No module reads one of these while it is
-# imported; any other difference takes a new server.
-_WORKER_ENV = frozenset((
-    "PCC_WORKER_RESOURCE_REPORT", "PCC_WORKER_RESOURCE_TOKEN",
-    "PCC_WORKER_POOL_ADMISSION_STATE", "PCC_INDEXED_HANDOFF_SEAL_SHA256",
-    "PCC_PY_FRONTEND_JOBS", "PCC_PACKAGE_SITE",
-    "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
-))
-_GUARD_ENV = "PCC_WORKER_TREE_STATE_PATH"
-_OFF_ENV = "PCC_HOST_FORK_WORKERS"
+from pcc.frontends.python.worker_process_template import GUARD_ENV, WORKER_ENV, WORKER_MODES, switched_off
+
 _PACKAGE_PARENT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _server = None
 
@@ -186,12 +170,12 @@ class _Server:
 
 def _forks_workers(env):
     return (sys.implementation.name == "cpython" and hasattr(os, "fork")
-            and hasattr(socket, "send_fds") and not env.get(_GUARD_ENV)
-            and env.get(_OFF_ENV, "").strip().lower() not in ("0", "false", "no", "off"))
+            and hasattr(socket, "send_fds") and not env.get(GUARD_ENV)
+            and not switched_off(env))
 
 
 def _shared_env(env):
-    return {name: value for name, value in env.items() if name not in _WORKER_ENV}
+    return {name: value for name, value in env.items() if name not in WORKER_ENV}
 
 
 def start_server():
@@ -216,7 +200,7 @@ def fork_worker(argv, env):
     fresh interpreter: another command, a guarded build or another host."""
     global _server
     if (not _forks_workers(env) or len(argv) < 5 or argv[0] != sys.executable
-            or list(argv[1:3]) != ["-m", "pcc"] or argv[3] not in _WORKER_MODES):
+            or list(argv[1:3]) != ["-m", "pcc"] or argv[3] not in WORKER_MODES):
         return None
     shared = _shared_env(env)
     if _server is not None and _server.owner != os.getpid():

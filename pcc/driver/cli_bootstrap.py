@@ -175,12 +175,31 @@ def _bootstrap_run_logged(args, output_path: str, *, tool_dir: str = "", errors:
 
 def _start_compiler_workers() -> None:
     """Let the host's worker server import the compiler during the rest of
-    this command. See ``cli_launcher.start_compiler_workers``."""
+    this command. See ``cli_launcher.start_compiler_workers``. A native
+    compiler makes the process that its workers are copies of."""
     import sys as execution_runtime
     if execution_runtime.implementation.name != "pcc":
         from pcc.frontends.python.worker_process_fork_server import start_server
 
         start_server()
+    else:
+        from pcc.frontends.python.pipeline_frontend_workers import own_worker_prefixes
+        from pcc.frontends.python.worker_process_template import start_template
+
+        start_template([prefix[0] for prefix in own_worker_prefixes()], _import_worker_modules, bootstrap_cli_main)
+
+
+def _import_worker_modules() -> None:
+    """Run the first lines of the modules that a native compiler's workers use."""
+    import pcc.frontends.python.pipeline
+    import pcc.frontends.python.pipeline_frontend_metadata_worker
+    import pcc.frontends.python.type_infer
+    import pcc.frontends.python.codegen.layer1
+    import pcc.ir.optimization.mem2reg
+    import pcc.ir.optimization.indexed_slots
+    import pcc.backend.self_backend_dispatch
+    import pcc.backend.self_backend_targets
+    import pcc.backend.self_backend_prepare
 
 
 def _end_compiler_workers() -> None:
@@ -195,6 +214,10 @@ def _end_compiler_workers() -> None:
         workers = execution_runtime.modules.get("pcc.frontends.python.worker_process_fork_server")
         if workers is not None:
             workers.close_server()
+    else:
+        from pcc.frontends.python.worker_process_template import end_template
+
+        end_template()
 
 
 def _native_python_launcher(argv0: str) -> str:
@@ -10310,6 +10333,8 @@ def _bootstrap_cli_main_impl(
         finally:
             _remove_bootstrap_run_tempdir(td)
 
+    if sys.implementation.name == "pcc":  # The host's launcher has started its own.
+        _start_compiler_workers()
     if emit_llvm is not None:
         if emit_llvm == _DEFAULT_EMIT_LL:
             ll_out = output_path if output_path else path[:-3] + ".ll"

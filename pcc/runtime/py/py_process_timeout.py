@@ -15,7 +15,9 @@ from pcc.unsafe import (
     memset,
     null,
     open_readonly,
+    ptr_add,
     ptr_is_null,
+    read,
     seek_file,
     stack_alloc,
     store_i32,
@@ -24,9 +26,16 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
     unsigned_div_i64,
+    write,
 )
 
 
+pcc_posix_call = extern(
+    "pcc_posix_call",
+    (c_int64, c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_int64
+)
+py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
+py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
@@ -187,6 +196,89 @@ def py_subprocess_run_timeout(
     return -124
 
 
+def _spec_number(spec, index: int) -> int:
+    py_index = py_int_from_i64(index)
+    item = py_obj_getitem(spec, py_index)
+    py_decref(py_index)
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    number: int = py_int_to_i64(item, overflow)
+    py_decref(item)
+    return number
+
+
+def _copied_worker(spec) -> int:
+    """A worker that the template of this command copies from itself.
+
+    ``spec`` has the request for one, the descriptor that takes it and the one
+    that answers with the id of the new process. The process is a child of
+    this one. -1 when the template is gone or could not make one.
+    """
+    two = py_int_from_i64(2)
+    request = py_obj_getitem(spec, two)
+    py_decref(two)
+    data = py_bytes_data_ptr(request)
+    size: int = py_bytes_len(request)
+    done: int = 0
+    while done < size:
+        wrote: int = write(_spec_number(spec, 3), ptr_add(data, done), size - done)
+        if wrote > 0:
+            done += wrote
+        elif wrote != -4:  # EINTR
+            break
+    py_decref(request)
+    if done < size:
+        return -1
+    answer = stack_alloc(8)
+    done = 0
+    while done < 8:
+        got: int = read(_spec_number(spec, 4), ptr_add(answer, done), 8 - done)
+        if got > 0:
+            done += got
+        elif got != -4:
+            return -1
+    pid = load_i64(answer, 0)
+    if pid <= 0:
+        return -1
+    # The process does this too. Until one of the two has, a signal to its
+    # group would reach nobody.
+    pcc_posix_call(109, pid, pid, 0, 0, 0, 0)
+    return pid
+
+
+def _spawn_worker_spec(specs, index: int) -> int:
+    """Start a worker in a process group of its own; its id, or below 1."""
+    py_index = py_int_from_i64(index)
+    spec = py_obj_getitem(specs, py_index)
+    py_decref(py_index)
+    if ptr_is_null(spec) != 0:
+        return -1
+    pid = -1
+    if py_obj_len(spec) == 5:
+        pid = _copied_worker(spec)
+        if pid > 0:
+            py_decref(spec)
+            return pid
+    zero = py_int_from_i64(0)
+    one = py_int_from_i64(1)
+    argv = py_obj_getitem(spec, zero)
+    env = py_obj_getitem(spec, one)
+    py_decref(zero)
+    py_decref(one)
+    argc = py_obj_len(argv)
+    envc = py_obj_len(env)
+    items = _build_exec_argv(argv)
+    envp = _build_exec_argv(env)
+    if ptr_is_null(items) == 0 and ptr_is_null(envp) == 0:
+        pid = platform_spawnp(items, envp, 0)
+    _free_exec_argv(items, argc)
+    _free_exec_argv(envp, envc)
+    py_decref(argv)
+    py_decref(env)
+    py_decref(spec)
+    return pid
+
+
 @c_abi_export("pcc_worker_process_pool")
 def pcc_worker_process_pool(specs, width: int) -> int:
     """Run argv/env-vector pairs with bounded concurrency and group cleanup.
@@ -239,27 +331,7 @@ def pcc_worker_process_pool(specs, width: int) -> int:
         while next_index < count and live < width:
             while load_i64(slots, slot * 16) != 0:
                 slot += 1
-            py_index = py_int_from_i64(next_index)
-            spec = py_obj_getitem(specs, py_index)
-            py_decref(py_index)
-            zero = py_int_from_i64(0)
-            one = py_int_from_i64(1)
-            argv = py_obj_getitem(spec, zero)
-            env = py_obj_getitem(spec, one)
-            py_decref(zero)
-            py_decref(one)
-            argc = py_obj_len(argv)
-            envc = py_obj_len(env)
-            items = _build_exec_argv(argv)
-            envp = _build_exec_argv(env)
-            pid = -1
-            if ptr_is_null(items) == 0 and ptr_is_null(envp) == 0:
-                pid = platform_spawnp(items, envp, 0)
-            _free_exec_argv(items, argc)
-            _free_exec_argv(envp, envc)
-            py_decref(argv)
-            py_decref(env)
-            py_decref(spec)
+            pid = _spawn_worker_spec(specs, next_index)
             if pid <= 0:
                 failure = ((next_index + 1) << 32) | 127
                 break
@@ -384,27 +456,7 @@ def pcc_weighted_worker_process_pool(
             slot = 0
             while load_i64(slots, slot * 24) != 0:
                 slot += 1
-            py_index = py_int_from_i64(selected)
-            spec = py_obj_getitem(specs, py_index)
-            py_decref(py_index)
-            zero = py_int_from_i64(0)
-            one = py_int_from_i64(1)
-            argv = py_obj_getitem(spec, zero)
-            env = py_obj_getitem(spec, one)
-            py_decref(zero)
-            py_decref(one)
-            argc = py_obj_len(argv)
-            envc = py_obj_len(env)
-            items = _build_exec_argv(argv)
-            envp = _build_exec_argv(env)
-            pid = -1
-            if ptr_is_null(items) == 0 and ptr_is_null(envp) == 0:
-                pid = platform_spawnp(items, envp, 0)
-            _free_exec_argv(items, argc)
-            _free_exec_argv(envp, envc)
-            py_decref(argv)
-            py_decref(env)
-            py_decref(spec)
+            pid = _spawn_worker_spec(specs, selected)
             if pid <= 0:
                 failure = ((selected + 1) << 32) | 127
                 break
@@ -438,33 +490,6 @@ def pcc_weighted_worker_process_pool(
     free(reservations)
     free(slots)
     return failure
-
-
-def _spawn_worker_spec(specs, index: int) -> int:
-    py_index = py_int_from_i64(index)
-    spec = py_obj_getitem(specs, py_index)
-    py_decref(py_index)
-    if ptr_is_null(spec) != 0:
-        return -1
-    zero = py_int_from_i64(0)
-    one = py_int_from_i64(1)
-    argv = py_obj_getitem(spec, zero)
-    env = py_obj_getitem(spec, one)
-    py_decref(zero)
-    py_decref(one)
-    argc = py_obj_len(argv)
-    envc = py_obj_len(env)
-    items = _build_exec_argv(argv)
-    envp = _build_exec_argv(env)
-    pid = -1
-    if ptr_is_null(items) == 0 and ptr_is_null(envp) == 0:
-        pid = platform_spawnp(items, envp, 0)
-    _free_exec_argv(items, argc)
-    _free_exec_argv(envp, envc)
-    py_decref(argv)
-    py_decref(env)
-    py_decref(spec)
-    return pid
 
 
 @c_abi_export("pcc_worker_process_start")

@@ -117,6 +117,7 @@ def _start_program(paths, arguments, environment, steps=(), report=-1):
 _live_threads = extern("pcc_thread_live_count", (), c_int64)
 _collector_state = extern("pcc_gc_cycle_full_counter", (c_int64,), c_int64)
 _fork_process = extern("pcc_posix_fork", (), c_int64)
+_fork_process_beside = extern("pcc_posix_fork_beside", (), c_int64)
 _signals_after_fork = extern("py_signal_after_fork", (), c_void)
 _imports_after_fork = extern("py_compiled_imports_after_fork", (), c_void)
 _virtual_threads_after_fork = extern("py_virtual_thread_after_fork", (), c_void)
@@ -728,7 +729,7 @@ def _run_fork_hooks(hooks):
             _sys.excepthook(type(error), error, error.__traceback__)
 
 
-def _fork(name=None, terminal=None):
+def _fork(name=None, terminal=None, beside=False):
     """fork() for the function ``name``, which warns when other threads run.
     The child has ``terminal`` before it runs any code of the program.
 
@@ -739,7 +740,7 @@ def _fork(name=None, terminal=None):
     _run_fork_hooks(_before_fork)
     # The collector's own thread is not the program's.
     threads = _live_threads() - _collector_state(5)
-    pid = _fork_process()
+    pid = _fork_process_beside() if beside else _fork_process()
     if pid == 0:
         _signals_after_fork()
         _imports_after_fork()
@@ -754,6 +755,12 @@ def _fork(name=None, terminal=None):
             _warn(DeprecationWarning, f"This process (pid={getpid()}) is multi-threaded, use of {name}() "
                                       "may lead to deadlocks in the child.")
     return _k.check(pid)
+
+
+def _fork_beside():
+    """Fork a process whose parent is the parent of this one. OSError where
+    the system makes none."""
+    return _fork(beside=True)
 
 
 def fork():

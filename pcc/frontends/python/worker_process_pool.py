@@ -72,7 +72,8 @@ def _default_resource_observations(tasks):
     return owner.history if owner is not None else _RESOURCE_OBSERVATIONS
 
 
-def _command_spec(command):
+def _command_parts(command):
+    """The arguments of a worker's command and its environment."""
     argv = shlex.split(command)
     env = dict(os.environ)
     while argv:
@@ -90,16 +91,32 @@ def _command_spec(command):
     if sys.implementation.name == "cpython":
         env = {key: value for key, value in env.items()
                if key.upper() != "PCC_WORKER_ADMISSION_LOG"}
+    return argv, env
+
+
+def _command_spec(command):
+    argv, env = _command_parts(command)
     return argv, [key + "=" + value for key, value in env.items()]
 
 
-def _start_resource_worker(specs, index):
+def _pool_specs(commands):
     if sys.implementation.name == "pcc":
-        pid = _native_worker_start(specs, index)
+        from pcc.frontends.python.worker_process_template import worker_spec
+
+        return [worker_spec(*_command_parts(command)) for command in commands]
+    return [_command_spec(command) for command in commands]
+
+
+def _start_resource_worker(specs, index):
+    argv, vector = specs[index]
+    if sys.implementation.name == "pcc":
+        from pcc.frontends.python.worker_process_template import worker_spec
+
+        env = dict(item.split("=", 1) for item in vector)
+        pid = _native_worker_start([worker_spec(argv, env)], 0)
         if pid > 0:
             _NATIVE_LIVE_WORKERS.add(pid)
         return pid
-    argv, vector = specs[index]
     env = dict(item.split("=", 1) for item in vector)
     if sys.platform == "win32" and sys.implementation.name == "cpython":
         base = str(getattr(sys, "_base_executable", "") or "")
@@ -916,7 +933,7 @@ def _host_pool(specs, width):
 
 
 def run_worker_processes(commands, width):
-    specs = [_command_spec(command) for command in commands]
+    specs = _pool_specs(commands)
     if sys.implementation.name == "pcc":
         result = _native_pool(specs, width)
     else:
@@ -947,7 +964,7 @@ def run_weighted_worker_processes(commands, reservations, width, budget):
         raise ValueError("worker command/reservation inventory mismatch")
     if budget <= 0 or any(weight <= 0 for weight in reservations):
         raise ValueError("weighted worker reservations require positive bytes")
-    specs = [_command_spec(command) for command in commands]
+    specs = _pool_specs(commands)
     if sys.implementation.name == "pcc":
         result = _native_weighted_pool(specs, reservations, width, budget)
     else:
@@ -999,8 +1016,8 @@ def run_chained_worker_processes(commands, reservations, followups,
     floor = tuple(int(value) for value in followup_floor)
     if len(floor) != 3 or any(value < 0 for value in floor):
         raise ValueError("follow-up floor must be (base, per_mb, cap)")
-    specs = [_command_spec(command) for command in commands]
-    followup_specs = [_command_spec(command) for command in followups]
+    specs = _pool_specs(commands)
+    followup_specs = _pool_specs(followups)
     paths = [str(path) for path in followup_paths]
     if sys.implementation.name == "pcc":
         result = _native_chained_pool(

@@ -75,8 +75,8 @@ def package(tmp_path, monkeypatch):
         for parent in path.relative_to(root).parents:
             if str(parent) != ".":
                 (root / parent / "__init__.py").touch()
-    (root / "pcc/frontends/python/worker_process_fork_server.py").write_text(
-        Path(fork_server.__file__).read_text())
+    for name in ("worker_process_fork_server.py", "worker_process_template.py"):
+        (root / "pcc/frontends/python" / name).write_text(Path(fork_server.__file__).with_name(name).read_text())
     (root / "pcc/__main__.py").write_text(ENTRY)
     monkeypatch.setattr(fork_server, "_PACKAGE_PARENT", str(root))
     monkeypatch.chdir(root)
@@ -422,7 +422,7 @@ kind.__getitem__ = note
 server._import_compiler()
 from pcc.ir.compat import ir
 import threading
-print(sorted(read & server._WORKER_ENV), threading.active_count(), len(ir.global_context.identified_types))
+print(sorted(read & server.WORKER_ENV), threading.active_count(), len(ir.global_context.identified_types))
 '''], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "[] 1 0\n"

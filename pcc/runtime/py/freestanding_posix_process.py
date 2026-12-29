@@ -3,7 +3,8 @@
 A process of ``pcc_posix_fork_exec`` runs only the code of this module between
 fork and exec: it takes no lock, allocates nothing and touches no managed
 object. ``pcc.stdlib.posix`` prepares every string and vector before the fork.
-``pcc_posix_fork`` makes one that goes on as the program.
+``pcc_posix_fork`` makes one that goes on as the program, and
+``pcc_posix_fork_beside`` one that is a child of this process's parent.
 
 A child step is eight 64-bit words: the number of a ``pcc_posix_call``
 operation, its operands a to d, the address of the text that reports a failure
@@ -46,6 +47,18 @@ def pcc_posix_fork() -> i64:
     the new process."""
     pcc_thread_fork_prepare()
     pid: i64 = pcc_posix_call(57, 0, 0, 0, 0, 0, 0)
+    pcc_thread_fork_finish(pid)
+    return pid
+
+
+@c_abi_export("pcc_posix_fork_beside")
+def pcc_posix_fork_beside() -> i64:
+    """As ``pcc_posix_fork``, but the new process is a child of this one's
+    parent, which waits for it. Only Linux makes one; elsewhere the answer is
+    a negative errno."""
+    pcc_thread_fork_prepare()
+    # clone(CLONE_PARENT | SIGCHLD): this stack and this thread's storage.
+    pid: i64 = pcc_posix_call(56, 32785, 0, 0, 0, 0, 0)
     pcc_thread_fork_finish(pid)
     return pid
 
