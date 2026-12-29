@@ -63,7 +63,8 @@ def streams():
     for kind in (socketserver.TCPServer, socketserver.ThreadingTCPServer):
         server = kind(("127.0.0.1", 0), Echo)
         print(kind.__name__, server.fileno() == server.socket.fileno(), server.address_family,
-              server.request_queue_size,
+              # The C headers CPython was built with choose the number: 128 or 4096.
+              server.request_queue_size == socket.SOMAXCONN,
               server.allow_reuse_address, server.timeout, server.RequestHandlerClass.__name__)
         print(served(server, lambda address: ask(address, b"one\n", b"two\n")))
     with tempfile.TemporaryDirectory() as folder:
