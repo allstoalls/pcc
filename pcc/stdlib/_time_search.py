@@ -68,3 +68,13 @@ def seconds(year, month, day, hour, minute, second, saving, zone=zone_at):
         distance += _STEP
     # The zone has no other flag: one hour of daylight saving time.
     return nearest - 3600 if wanted else nearest + 3600
+
+
+def _mktime(record):
+    """The seconds since the epoch of a struct tm in local time."""
+    return seconds(load_i32(record, 20) + 1900, load_i32(record, 16), load_i32(record, 12), load_i32(record, 8),
+                   load_i32(record, 4), load_i32(record, 0), load_i32(record, 32))
+
+
+def _read_zone():
+    """localtime_r reads TZ at each call."""

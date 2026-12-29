@@ -2,7 +2,8 @@
 
 Owned Linux and Windows links use no host C library, so
 ``pcc/runtime/py/freestanding_libc_common.py`` provides these there; Darwin
-programs take them from the system library.
+programs use a mix of runtime and system services. All three targets
+share the sort and search implementation in freestanding_sort.py.
 """
 
 import pytest

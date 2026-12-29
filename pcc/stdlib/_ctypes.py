@@ -78,8 +78,10 @@ _dlopen, _dlclose = _libc_function(b"dlopen\0"), _libc_function(b"dlclose\0")
 _dlsym, _dlerror = _libc_function(b"dlsym\0"), _libc_function(b"dlerror\0")
 
 
-_memmove_addr = _libc_function(b"memmove\0")
-_memset_addr = _libc_function(b"memset\0")
+_owned_memmove = extern("pcc_memmove_address", (), c_rawptr)
+_owned_memset = extern("pcc_memset_address", (), c_rawptr)
+_memmove_addr = ptr_to_int(_owned_memmove())
+_memset_addr = ptr_to_int(_owned_memset())
 
 
 # ---- memory ----------------------------------------------------------------

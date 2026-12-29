@@ -551,10 +551,44 @@ def _decimal_fast(text, end_pointer, negative: i64, result) -> i64:
 
 @c_abi_export("pcc_numeric_decimal")
 def _decimal(text, original, end_pointer, negative: i64) -> float:
-    # Double-precision specialization of musl's decfloat scanner.  Base-1e9
+    return _decimal_value(text, original, end_pointer, negative, 0)
+
+
+@c_abi_export("pcc_numeric_round_binary32")
+def _round_binary32(mantissa: i64, width: i64, exponent: i64, sticky: i64, negative: i64) -> float:
+    # The scanners keep 53 (decimal) or 32 (hex) leading bits, then
+    # the nonzero tail. Round once to 24 bits, even at an exact midpoint.
+    # Narrowing a *rounded* double would lose the tail near those points.
+    shift: i64 = width - 24
+    if exponent + shift < -149:
+        shift = -149 - exponent
+    if shift > width:
+        return _math_underflow(negative)
+    unit: i64 = logical_shift_left_i64(1, shift)
+    discarded: i64 = mantissa & (unit - 1)
+    half: i64 = logical_shift_right_i64(unit, 1)
+    rounded: i64 = logical_shift_right_i64(mantissa, shift)
+    if discarded > half or (discarded == half and (sticky != 0 or (rounded & 1) != 0)):
+        rounded = rounded + 1
+    if rounded == 0:
+        return _math_underflow(negative)
+    scale: i64 = exponent + shift
+    if scale > 104 or (scale == 104 and rounded == 16777216):
+        return _math_overflow(negative)
+    if rounded < 8388608 and (discarded != 0 or sticky != 0):
+        pcc_errno_set(34)  # ERANGE for an inexact subnormal.
+    value: float = pcc_scalbn(i64_to_float(rounded), scale)
+    if negative != 0:
+        return 0.0 - value
+    return value
+
+
+@c_abi_export("pcc_numeric_decimal_value")
+def _decimal_value(text, original, end_pointer, negative: i64, single: i64) -> float:
+    # Multi-precision specialization of musl's decfloat scanner. Base-1e9
     # limbs retain the complete significant input (with sticky truncation only
     # after 1116 decimal digits), then binary scaling and an explicit tail
-    # choose the correctly rounded binary64 result.
+    # choose the correctly rounded result at the requested precision.
     limbs = stack_alloc(1024)
     cursor = text
     digit_groups: i64 = 0
@@ -810,6 +844,15 @@ def _decimal(text, original, end_pointer, negative: i64) -> float:
             load_i64(limbs, index * 8)
         )
         assembled_count = assembled_count + 1
+    if single != 0:
+        sticky: i64 = 0
+        index = (first + 2) & 127
+        while index != after_last:
+            if load_i64(limbs, index * 8) != 0:
+                sticky = 1
+                break
+            index = (index + 1) & 127
+        return _round_binary32(float_to_i64(assembled), 53, binary_exponent, sticky, negative)
     if negative != 0:
         assembled = 0.0 - assembled
 
@@ -868,6 +911,11 @@ def _decimal(text, original, end_pointer, negative: i64) -> float:
 
 @c_abi_export("pcc_numeric_hexadecimal")
 def _hexadecimal(text, end_pointer, negative: i64) -> float:
+    return _hexadecimal_value(text, end_pointer, negative, 0)
+
+
+@c_abi_export("pcc_numeric_hexadecimal_value")
+def _hexadecimal_value(text, end_pointer, negative: i64, single: i64) -> float:
     cursor = text
     significand: i64 = 0
     fraction: float = 0.0
@@ -967,6 +1015,11 @@ def _hexadecimal(text, end_pointer, negative: i64) -> float:
             fraction = fraction + fraction
         binary_exponent = binary_exponent - 1
 
+    if single != 0:
+        sticky: i64 = 0
+        if fraction != 0.0:
+            sticky = 1
+        return _round_binary32(significand, 32, binary_exponent, sticky, negative)
     precision_bits: i64 = 53
     available_bits: i64 = 32 + binary_exponent + 1074
     if precision_bits > available_bits:
@@ -994,6 +1047,16 @@ def _hexadecimal(text, end_pointer, negative: i64) -> float:
 
 @c_abi_export("strtod")
 def pcc_strtod(text, end_pointer) -> float:
+    return _scan_float(text, end_pointer, 0)
+
+
+@c_abi_typed_export("strtof", "f32", ("ptr", "ptr"))
+def pcc_strtof(text, end_pointer) -> float:
+    return f32_narrow(_scan_float(text, end_pointer, 1))
+
+
+@c_abi_export("pcc_numeric_scan_float")
+def _scan_float(text, end_pointer, single: i64) -> float:
     original = text
     if ptr_is_null(text) != 0:
         if ptr_is_null(end_pointer) == 0:
@@ -1053,7 +1116,9 @@ def pcc_strtod(text, end_pointer) -> float:
             load_i8(hexadecimal_start, 0) == 46
             and _digit_value(load_i8(hexadecimal_start, 1)) >= 0
         ):
-            return _hexadecimal(hexadecimal_start, end_pointer, negative)
+            return _hexadecimal_value(hexadecimal_start, end_pointer, negative, single)
+    if single != 0:
+        return _decimal_value(number_start, original, end_pointer, negative, single)
     fast_result = stack_alloc(8)
     if _decimal_fast(number_start, end_pointer, negative, fast_result) != 0:
         return load_f64(fast_result, 0)

@@ -205,7 +205,7 @@ def _pointer_object():
         relocations=(
             obj.Relocation(0, "_main", spec.ARM64_RELOC_UNSIGNED, False, 3),
             obj.Relocation(8, "_counter", spec.ARM64_RELOC_UNSIGNED, False, 3),
-            obj.Relocation(16, "_puts", spec.ARM64_RELOC_UNSIGNED, False, 3),
+            obj.Relocation(16, "_read", spec.ARM64_RELOC_UNSIGNED, False, 3),
         ),
     )
     tls = obj.Section(
@@ -221,14 +221,14 @@ def _pointer_object():
         ),
     )
     return NativeObject.from_sections(
-        (text, data, tls, descriptor), undefined=("_puts", "__tlv_bootstrap"),
+        (text, data, tls, descriptor), undefined=("_read", "__tlv_bootstrap"),
     )
 
 
 @pytest.mark.parametrize("packed", (False, True))
 @pytest.mark.parametrize("source_view", (False, True))
 def test_real_merge_and_signed_image_match_for_data_tls_and_chains(monkeypatch, packed, source_view):
-    monkeypatch.setattr(executable, "_libsystem_exports_symbol", lambda name: name in ("_puts", "__tlv_bootstrap"))
+    monkeypatch.setattr(executable, "_libsystem_exports_symbol", lambda name: name in ("_read", "__tlv_bootstrap"))
 
     def inputs():
         value = _pointer_object()

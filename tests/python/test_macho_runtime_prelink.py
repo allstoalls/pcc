@@ -35,11 +35,11 @@ _rt_print:
   stp x29, x30, [sp, #-16]!
   adrp x8, _rt_count@PAGE
   ldr x9, [x8, _rt_count@PAGEOFF]
-  adrp x10, ___stderrp@GOTPAGE
-  ldr x10, [x10, ___stderrp@GOTPAGEOFF]
+  adrp x10, _environ@GOTPAGE
+  ldr x10, [x10, _environ@GOTPAGEOFF]
   adrp x11, _rt_table@GOTPAGE
   ldr x11, [x11, _rt_table@GOTPAGEOFF]
-  bl _strlen
+  bl _getpid
   bl rt_local
   bl _rt_helper
   ldp x29, x30, [sp], #16
@@ -61,7 +61,7 @@ _rt_count:
 .globl _rt_table
 _rt_table:
   .quad _rt_print
-  .quad _strlen
+  .quad _getpid
   .quad _rt_name
 """
 
@@ -74,7 +74,7 @@ _rt_helper:
   add x0, x0, _rt_words@PAGEOFF
   adrp x1, _program_table@GOTPAGE
   ldr x1, [x1, _program_table@GOTPAGEOFF]
-  b _free
+  b _close
 .section __DATA,__const
 .p2align 3
 _rt_words:
@@ -124,7 +124,7 @@ def _program(const_bytes=0, data_bytes=0, body="", references=("_rt_print",), sc
 .globl _main
 _main:
   stp x29, x30, [sp, #-16]!
-{calls}  bl _strlen
+{calls}  bl _getpid
   bl program_local
   mov w0, #0
   ldp x29, x30, [sp], #16
@@ -140,7 +140,7 @@ _program_hook:
 _program_table:
   .quad _rt_count
   .quad _program_hook
-  .quad _malloc
+  .quad _open
 """
     if data_bytes:
         source += "program_tail:\n" + "  .byte 3\n" * data_bytes

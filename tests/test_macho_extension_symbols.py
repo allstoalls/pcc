@@ -165,7 +165,7 @@ def _shared_object():
                 symbols=(TextSymbol("_extension_entry", 0),),
                 relocations=(
                     Relocation(0, "_host_api", spec.ARM64_RELOC_BRANCH26, True),
-                    Relocation(4, "_puts", spec.ARM64_RELOC_BRANCH26, True),
+                    Relocation(4, "_read", spec.ARM64_RELOC_BRANCH26, True),
                 ),
             ),
             Section(
@@ -177,7 +177,7 @@ def _shared_object():
                 ),
             ),
         ],
-        undefined=("_host_api", "_host_data", "_host_optional", "_puts"),
+        undefined=("_host_api", "_host_data", "_host_optional", "_read"),
         weak_undefined=("_host_optional",),
     )
 
@@ -186,15 +186,47 @@ def _shared_image(objects, **kwargs):
     with patch.object(macho_shared.platform, "system", return_value="Darwin"), \
             patch.object(macho_shared.platform, "machine", return_value="arm64"), \
             patch.object(macho_shared, "_libsystem_exports_symbol",
-                         side_effect=lambda name: name == "_puts"), \
+                         side_effect=lambda name: name == "_read"), \
             patch.object(macho_exec, "_libsystem_exports_symbol",
-                         side_effect=lambda name: name == "_puts"):
+                         side_effect=lambda name: name == "_read"):
         return macho_shared.link_shared_library(
             objects, target=_TARGET, identity="extension-symbol-test", **kwargs,
         )
 
 
 class ExtensionSymbolTests(unittest.TestCase):
+    def test_extension_imports_use_the_programs_c_library(self):
+        from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY, extension_exports
+
+        exports = extension_exports(("_PyLong_FromLong",))
+        self.assertEqual(len(exports), len(set(exports)))
+        self.assertIn("_PyLong_FromLong", exports)
+        for name in ("_strrchr", "_malloc", "_free", "_qsort", "_strtof", "_puts"):
+            with self.subTest(name=name):
+                self.assertIn(name, exports)
+                image = _shared_image([_unit("_PyInit_example", name)],
+                                      export_symbols=("_PyInit_example",))
+                self.assertEqual(_imports(image)[name][:2], (-1, False))
+        self.assertNotIn("___error", DARWIN_C_LIBRARY)
+        # A standalone dylib has no PCC interpreter to supply its C library.
+        with self.assertRaisesRegex(BackendUnavailable, "_puts"):
+            _shared_image([_unit("_example", "_puts")])
+
+    def test_libsystem_exports_are_not_permission_to_import(self):
+        from pcc.backend.darwin_platform_abi import DARWIN_SYSTEM_ABI
+        from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY
+
+        self.assertTrue(DARWIN_SYSTEM_ABI.isdisjoint(DARWIN_C_LIBRARY))
+        with patch.object(macho_exec, "_libsystem_exports_symbol", return_value=True):
+            for name in ("_malloc", "_strlen", "_strftime", "_localtime_r", "_strdup", "_strerror_r", "_mktime", "_tzset"):
+                with self.subTest(name=name), self.assertRaisesRegex(LinkError, name):
+                    macho_exec.link_executable([_unit("_main", name)])
+            for name in ("_read", "_open", "_pthread_create", "_dlopen"):
+                self.assertEqual(_imports(macho_exec.link_executable([_unit("_main", name)]))[name][0], 1)
+        for name in ("_strdup", "_strerror_r", "_setlocale", "_wcscoll"):
+            with self.subTest(name=name), self.assertRaisesRegex(BackendUnavailable, name):
+                _shared_image([_unit("_PyInit_demo", name)], export_symbols=("_PyInit_demo",))
+
     def assertSignature(self, image):
         signature = parse_signature(image)
         self.assertEqual(signature.dataoff + signature.datasize, len(image))
@@ -473,7 +505,7 @@ class ExtensionSymbolTests(unittest.TestCase):
         imports = _imports(image)
         self.assertEqual({name: row[:2] for name, row in imports.items()}, {
             "_host_api": (-1, False), "_host_data": (-1, False),
-            "_host_optional": (-1, True), "_puts": (1, False),
+            "_host_optional": (-1, True), "_read": (1, False),
         })
         symbols = {row["name"]: row for row in obj.symbols()}
         for name, (ordinal, weak, _) in imports.items():

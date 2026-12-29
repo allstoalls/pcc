@@ -91,7 +91,7 @@ class SharedRuntimeContractTests(unittest.TestCase):
             importlib.reload(macho_shared)
 
     def test_defined_and_weak_symbols_do_not_query_provider(self):
-        merged = _object(undefined=("_optional",), weak_undefined=("_optional",))
+        merged = _object(undefined=("_open",), weak_undefined=("_open",))
         resolver = Mock(side_effect=AssertionError("unexpected provider query"))
         with patch.object(macho_shared, "_libsystem_exports_symbol", resolver):
             self.assertIsNone(macho_shared._check_imports(merged))
@@ -101,16 +101,16 @@ class SharedRuntimeContractTests(unittest.TestCase):
         self.assertIs(macho_shared._libsystem_exports_symbol,
                       macho_exec._libsystem_exports_symbol)
         merged = _object(
-            undefined=("_puts", "malloc", "_optional"),
-            weak_undefined=("_optional",),
+            undefined=("_read", "_mmap", "_open"),
+            weak_undefined=("_open",),
         )
         resolver = Mock(return_value=True)
         with patch.object(macho_shared, "_libsystem_exports_symbol", resolver):
             self.assertIsNone(macho_shared._check_imports(merged))
-        self.assertEqual(resolver.call_args_list, [call("_puts"), call("malloc")])
+        self.assertEqual(resolver.call_args_list, [call("_mmap"), call("_read")])
 
     def test_missing_strong_symbol_still_rejected(self):
-        for name in ("_missing_provider", "_PyLong_FromLong"):
+        for name in ("_missing_provider", "_PyLong_FromLong", "_read"):
             with self.subTest(name=name):
                 merged = _object(undefined=(name,))
                 resolver = Mock(return_value=False)
@@ -119,10 +119,13 @@ class SharedRuntimeContractTests(unittest.TestCase):
                         macho_shared._check_imports(merged)
                 self.assertIn("unsupported libSystem import: " + name,
                               str(caught.exception))
-                resolver.assert_called_once_with(name)
+                if name == "_read":
+                    resolver.assert_called_once_with(name)
+                else:
+                    resolver.assert_not_called()
 
     def test_provider_memory_error_is_not_swallowed(self):
-        merged = _object(undefined=("_puts",))
+        merged = _object(undefined=("_read",))
         error = MemoryError("symbol name allocation failed")
         with patch.object(macho_shared, "_libsystem_exports_symbol",
                           side_effect=error):
@@ -131,7 +134,7 @@ class SharedRuntimeContractTests(unittest.TestCase):
         self.assertIs(caught.exception, error)
 
     def test_provider_link_error_is_not_swallowed(self):
-        merged = _object(undefined=("_puts",))
+        merged = _object(undefined=("_read",))
         error = LinkError("target library unavailable")
         with patch.object(macho_shared, "_libsystem_exports_symbol",
                           side_effect=error):

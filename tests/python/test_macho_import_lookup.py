@@ -20,27 +20,27 @@ from pcc.backend.native_object import (
 )
 
 
-_IMPORTS = ["_abs", "_getpid", "_optional", "_puts"]
+_IMPORTS = ["_access", "_getpid", "_open", "_read"]
 _ASSEMBLY = """\
 .section __TEXT,__text,regular,pure_instructions
 .globl _main
 _main:
-  bl _puts
+  bl _read
   bl _getpid
-  bl _abs
-  bl _optional
-  bl _puts
+  bl _access
+  bl _open
+  bl _read
   bl _helper
-  adrp x9, _puts@GOTPAGE
-  ldr x9, [x9, _puts@GOTPAGEOFF]
+  adrp x9, _read@GOTPAGE
+  ldr x9, [x9, _read@GOTPAGEOFF]
   ret
 _helper:
   ret
 .section __DATA,__data
 .p2align 3
-  .quad _puts+7
+  .quad _read+7
   .quad _getpid
-  .quad _optional
+  .quad _open
   .quad _helper
 """
 
@@ -50,7 +50,7 @@ def _input(representation, *, unreferenced=False):
     if unreferenced:
         undefined.append("_unreferenced")
     obj = NativeObject.from_sections(
-        sections, undefined=undefined, weak_undefined=("_optional",),
+        sections, undefined=undefined, weak_undefined=("_open",),
     )
     if representation == "raw":
         return obj.to_macho()
@@ -115,7 +115,7 @@ def test_import_lookup_preserves_image(
 
     monkeypatch.setattr(macho_exec, "_libsystem_exports_symbol", provider)
     image = _link(representation, source_view)
-    assert looked_up == ["_abs", "_getpid", "_puts"]
+    assert looked_up == ["_access", "_getpid", "_read"]
     assert image == _link("native", False)
     imports = [
         symbol for symbol in spec.parse_object(image).symbols()
@@ -123,7 +123,7 @@ def test_import_lookup_preserves_image(
     ]
     assert [symbol["name"] for symbol in imports] == _IMPORTS
     assert [symbol["name"] for symbol in imports
-            if symbol["n_desc"] & spec.N_WEAK_REF] == ["_optional"]
+            if symbol["n_desc"] & spec.N_WEAK_REF] == ["_open"]
     assert parse_signature(image).identifier == b"pcc-linked"
     record_property("image_sha256", hashlib.sha256(image).hexdigest())
 
@@ -137,7 +137,7 @@ def test_import_lookup_preserves_errors(
 
     def provider(name):
         looked_up.append(name)
-        return name == "_puts"
+        return name == "_read"
 
     monkeypatch.setattr(macho_exec, "_libsystem_exports_symbol", provider)
     with pytest.raises(LinkError) as error:
@@ -150,8 +150,8 @@ def test_import_lookup_preserves_errors(
         assert looked_up == []
     else:
         assert str(error.value) == (
-            "undefined Mach-O symbol(s): '_abs', '_getpid' "
+            "undefined Mach-O symbol(s): '_access', '_getpid' "
             "(not exported by /usr/lib/libSystem.B.dylib)"
         )
-        assert looked_up == ["_abs", "_getpid", "_puts"]
+        assert looked_up == ["_access", "_getpid", "_read"]
     record_property("link_error", str(error.value))
