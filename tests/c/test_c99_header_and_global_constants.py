@@ -306,6 +306,31 @@ def test_initialized_slot_address_survives_linking():
     assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+def test_darwin_byte_order_conversions_preserve_width_and_evaluate_once():
+    from tests.owned_c_execution import compile_and_run_owned_c
+
+    source = r"""
+    #include <libkern/OSByteOrder.h>
+    #include <libkern/OSByteOrder.h>
+    #if _BYTE_ORDER != _LITTLE_ENDIAN || _BIG_ENDIAN == _LITTLE_ENDIAN
+    #error Unexpected Darwin byte order
+    #endif
+    int main(void) {
+        uint32_t value = 0x12345678;
+        if (OSSwapHostToBigInt32(value++) != 0x78563412U || value != 0x12345679U) return 1;
+        if (OSSwapBigToHostInt16(0x12abU) != 0xab12U || sizeof(OSSwapInt16(value)) != 2) return 2;
+        if (OSSwapLittleToHostInt16(0x123456U) != 0x3456U) return 3;
+        uint64_t wide = 0x1122334455667788ULL;
+        if (OSSwapHostToBigInt64(wide) != 0x8877665544332211ULL) return 4;
+        if (OSSwapHostToLittleInt64(wide) != wide) return 5;
+        return 0;
+    }
+    """
+    run = compile_and_run_owned_c(source)
+    assert (run.returncode, run.stdout, run.stderr) == (0, "", "")
+
+
 @pytest.mark.parametrize("declaration", [
     "static int bad = __builtin_pcc_initializer_address();",
     "static long long bad = __builtin_pcc_initializer_address(1);",
