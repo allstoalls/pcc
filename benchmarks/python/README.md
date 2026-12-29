@@ -72,6 +72,33 @@ method. All three pass the same integers to `Base.score`. Compare their
 timings within each engine. An optimizer can fuse a lookup and call, so a
 difference alone cannot establish how many objects were allocated.
 
+## Use the compiler from a measured self build
+
+Under the same lock and process-tree guard, point to a completed
+[two-stage observation](../../docs/development-tools.md#measure-the-ordinary-self-build).
+Use a new output directory for each command.
+
+```sh
+uv run --frozen python -m benchmarks.python.self_hosted --pair "$PAIR/pair-1" \
+  --out "$OUT/programs" --program objects --program strings
+uv run --frozen python -m benchmarks.python.self_hosted --pair "$PAIR/pair-1" \
+  --out "$OUT/features" --group primitives --group classes
+```
+
+The reader verifies the frozen source and runtime, the native compiler
+hash and linkage, matching IR counts and zero fallback. It checks inputs
+again before marking `comparison.json` complete. Each program must compile
+to identical bytes with both drivers and match CPython on every launch.
+Wall time and CPU time use the median of five launches after warmup.
+Maximum RSS includes all five measured launches. Compare process CPU
+only when the reference clock resolves a positive duration.
+
+The group option runs the ordinary feature harness with 16 batches.
+Keep the group reports for the execution report below. The background
+CPU observation covers program launches or the entire group including
+compilation. Busy observations can locate gaps. They cannot establish
+that a compiler or runtime change improved performance.
+
 ## Execution report
 
 Use one frozen suite and compiler for all ordinary groups. Render the full
