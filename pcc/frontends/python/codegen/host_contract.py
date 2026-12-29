@@ -316,7 +316,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_coerce",
     "_collect_explicit_global_names",
     "_container_store_temp_needs_release",
-    "_import_from_module_for_local_name",
+    "_qualified_import_for_local_name",
     "_local_slot_decl_type",
     "_local_slot_ir_type",
     "_pcc_pointer_source_needs_pin",

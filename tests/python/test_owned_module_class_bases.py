@@ -1,15 +1,10 @@
 """Class bases bound to names of compiler-owned modules.
 
-Imports from compiler-owned modules (threading's locks, typing, enum, ...)
-bind names whose uses dedicated lowering implements; most have no native
-class. A class statement naming one as a base (Python Language Reference 8.8,
-class definitions) used to drop the base silently, so ``class Worker(Lock)``
-compiled into a plain class whose ``acquire`` did not exist, and
-``class Pair(NamedTuple)`` lost its fields. Lowering now rejects such a base
-with a stable diagnostic (specs/features/python.json,
-python.classes.owned-module-bases). The names class lowering itself owns stay
-accepted: Enum and IntEnum, typing's Generic and Protocol markers, and
-abc.ABC and abc.ABCMeta.
+Class definitions (Python Language Reference 8.8) must keep the base
+provided by the import. A compiled provider can supply an initializer
+or reject a subclass at run time. A name with no class and no dedicated
+lowering keeps its diagnostic (specs/features/python.json,
+python.classes.owned-module-bases).
 """
 import os
 import subprocess
@@ -120,6 +115,43 @@ def test_qualified_owned_markers_run_natively(tmp_path, pcc_runtime_archive):
     environment.pop("LC_ALL", None)
     result = subprocess.run([str(binary)], env=environment, capture_output=True, text=True, timeout=20)
     assert (result.returncode, result.stdout, result.stderr) == (0, MARKER_OUTPUT, "")
+
+
+@pytest.mark.integration
+def test_threading_bases_keep_provider_initialization_and_rejection(tmp_path, pcc_runtime_archive):
+    from scripts.verify_nolibpython import check_native_linkage
+
+    source = tmp_path / "event_bases.py"
+    source.write_text('''import threading
+from threading import Event as Ready
+
+class Signal(Ready):
+    def ready(self):
+        return self.is_set()
+
+class Other(threading.Event):
+    pass
+
+first = Signal()
+second = Other()
+print(Signal.__bases__ == Other.__bases__ == (Ready,), first.ready(), second.is_set())
+first.set()
+print(first.ready(), first.wait(0), second.is_set())
+first.clear()
+print(first.ready())
+try:
+    class Invalid(threading.Lock):
+        pass
+except TypeError as error:
+    print(type(error).__name__, error)
+''')
+    binary = tmp_path / "event_bases"
+    expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, timeout=20, check=True)
+    compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
+                   runtime_archive=str(pcc_runtime_archive))
+    check_native_linkage(binary)
+    result = subprocess.run([str(binary)], env=dict(os.environ, PATH=""), capture_output=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, expected.stderr)
 
 
 @pytest.mark.integration

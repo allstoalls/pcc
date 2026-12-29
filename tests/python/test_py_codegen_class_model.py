@@ -210,6 +210,23 @@ def test_resolve_method_mro_does_not_cache_misses():
     assert not getattr(probe, "_method_mro_cache", {})
 
 
+def test_inherited_method_uses_imported_export_even_when_provider_defines_the_alias():
+    from pcc.frontends.python.py_ast import DynType, ImportFrom
+
+    probe = _ClassExportProbe()
+    probe.ast_module.body = (ImportFrom(None, "pkg.child", (("Child", "Alias"),)),)
+    exports = probe._native_module_exports["pkg.child"]
+    exports["Alias"] = dict(exports["Child"], class_name="Alias")
+    probe.class_lowering.classes["Derived"] = SimpleNamespace(
+        methods={}, field_names=[], binds_attribute=lambda name: False, dynamic_layout=False,
+        bases_ast=(Name(span=None, ty=DynType("dyn"), ident="Alias"),),
+    )
+
+    owner = probe._resolve_method_mro("Derived", "build")
+    assert owner.name == "pkg.child.Child"
+    assert probe.class_lowering.declared == [("pkg.child", "Child", "pkg.child.Child")]
+
+
 def test_cached_dispatch_sees_completed_extern_bases_and_new_methods():
     from pcc.frontends.python.codegen.class_gen import ClassInfo, ClassLowering
 

@@ -817,7 +817,7 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A class whose single-inheritance chain ends at a base bound by a CPython-backed import calls super().__init__(...) as Base.__init__(receiver, ...): native class creation leaves that base out of the native MRO, so the next __init__ is the base's own and the call takes the explicit call's CPython path. Strict no-libpython compilation turns the method into the same fail-closed stub, so a standalone pcc --python-library compile of a package module whose sibling import is unresolved now succeeds; the closed-world build binds the sibling's native class and runs its initializer. Several bases stay an explicit error; a threading.Lock base is rejected by python.classes.owned-module-bases, and a base bound by assignment is a run-time base (python.classes.module-runtime-bases) whose super() follows the run-time MRO. Host-pcc0 IR obligations, a standalone library compile and a closed-world native program matched with CPython are present; native-pcc1 acceptance is unrecorded.",
+      "scope": "A class whose single-inheritance chain ends at a base bound by a CPython-backed import calls super().__init__(...) as Base.__init__(receiver, ...): native class creation leaves that base out of the native MRO, so the next __init__ is the base's own and the call takes the explicit call's CPython path. Strict no-libpython compilation turns the method into the same fail-closed stub, so a standalone pcc --python-library compile of a package module whose sibling import is unresolved now succeeds; the closed-world build binds the sibling's native class and runs its initializer. A base bound by assignment is a run-time base (python.classes.module-runtime-bases) whose super() follows the run-time MRO. Host-pcc0 IR obligations, a standalone library compile and a closed-world native program matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
         "source_revision": "sha256:26c288395b98144e55fedf043f4f0a32d76c930b93fdfa4f380b8b89fc234c86",
@@ -911,11 +911,13 @@
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "A base naming a compiler-owned module value without a native class, such as threading.Lock, threading.Event, typing.TypedDict or enum.Flag, is rejected explicitly instead of silently dropping the base. A typing.NamedTuple base next to another base retains this diagnostic. This restriction does not apply to Enum and IntEnum, typing's Generic and Protocol markers, the runtime classes abc.ABC and abc.ABCMeta or the classes of a compiled provider such as threading.Thread and threading.local.",
+      "scope": "A base naming a compiler-owned value without a native class or dedicated lowering, such as threading.get_ident, retains an explicit diagnostic. This also applies to typing.NamedTuple alongside another base. Compiled providers supply classes such as threading.Event, threading.Thread, threading.local and enum.Flag. An imported alias keeps the provider's original class and inherited initializer. Subclassing threading.Lock raises a catchable TypeError at class creation. Separate lowering handles typing.TypedDict, typing.Generic, typing.Protocol, abc.ABC and abc.ABCMeta.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_owned_module_class_bases.py::test_owned_module_name_without_a_native_class_is_rejected",
         "tests/python/test_owned_module_class_bases.py::test_class_lowering_owned_names_and_user_classes_still_lower",
+        "tests/python/test_owned_module_class_bases.py::test_threading_bases_keep_provider_initialization_and_rejection",
+        "tests/python/test_py_codegen_class_model.py::test_inherited_method_uses_imported_export_even_when_provider_defines_the_alias",
         "tests/python/test_owned_module_class_bases.py::test_compile_time_only_provider_class_base_is_rejected",
         "tests/python/test_owned_module_class_bases.py::test_abcmeta_subclass_keeps_its_base_and_abstract_class_semantics"
       ],

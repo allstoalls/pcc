@@ -62,7 +62,7 @@ def _part_1(out):
     _append_method(out, '_coerce', (('self', 'pos', False), ('v', 'pos', False), ('from_ty', 'pos', False), ('to_ty', 'pos', False), ('source_expr', 'pos', True)))
     _append_method(out, '_collect_explicit_global_names', (('self', 'pos', False), ('stmts', 'pos', False)))
     _append_method(out, '_container_store_temp_needs_release', (('self', 'pos', False), ('expr', 'pos', False), ('value_ty', 'pos', False), ('is_cpy', 'pos', False), ('value', 'pos', True)))
-    _append_method(out, '_import_from_module_for_local_name', (('self', 'pos', False), ('local_name', 'pos', False)))
+    _append_method(out, '_qualified_import_for_local_name', (('self', 'pos', False), ('local_name', 'pos', False)))
     _append_method(out, '_local_slot_decl_type', (('self', 'pos', False), ('ident', 'pos', False), ('ty', 'pos', False)))
     _append_method(out, '_local_slot_ir_type', (('self', 'pos', False), ('ident', 'pos', False), ('ty', 'pos', False)))
 

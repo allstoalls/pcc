@@ -619,8 +619,8 @@ class ClassModelLoweringMixin:
             return None
         return owner_info, desc_info
 
-    def _import_from_module_for_local_name(self, local_name: str):
-        """The module a ``from X import <local_name>`` bound, if any.
+    def _qualified_import_for_local_name(self, local_name: str):
+        """The qualified export a module-level ``from`` import bound, if any.
 
         Cross-module class lookup is keyed by bare class name, so without this
         the first module in the export table that happens to define the name
@@ -654,7 +654,9 @@ class ClassModelLoweringMixin:
                     pair = stmt.names[j]
                     j += 1
                     bound = pair[1] or pair[0]
-                    cache[bound] = module
+                    # The alias names the binding here, not an export of the
+                    # provider. It may even name a different class there.
+                    cache[bound] = module + "." + pair[0]
             self._import_from_module_cache = cache
         return cache.get(local_name, None)
 
@@ -706,16 +708,13 @@ class ClassModelLoweringMixin:
                             # import binding. Qualify it so a same-named
                             # export from another module cannot win the scan.
                             # Inferred bare hints still keep the wide scan.
-                            bound = self._import_from_module_for_local_name(
+                            qualified = self._qualified_import_for_local_name(
                                 base_expr.ident
                             )
                             if queue is None:
                                 queue = []
                                 visited = {cname}
-                            if bound is not None:
-                                queue.append(bound + "." + base_expr.ident)
-                            else:
-                                queue.append(base_expr.ident)
+                            queue.append(qualified or base_expr.ident)
                 else:
                     # 2. Try cross-module lookup if local fails. Handle both
                     # short names and qualified names (mod.Class).
