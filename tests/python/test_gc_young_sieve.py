@@ -39,7 +39,8 @@ class Heap:
             ptr_add=lambda p, n: p + n, int_to_ptr=lambda n: n, global_addr=self.address, function_addr=self.function,
             global_load_ptr=lambda name: self.load(self.address(name), 0), malloc=self.malloc, free=self.owned.remove,
             stack_alloc=self.reserve, atomic_load_i64=lambda p, o, order: self.load(p, o),
-            pcc_gc_load_ptr=lambda owner, slot: self.load(slot, 0), pcc_gc_visit_object_slots=self.visit,
+            atomic_load_i32=lambda p,o,order:self.load(p,o),
+            pcc_gc_load_ptr=lambda owner, slot: self.load(slot, 0), pcc_gc_visit_object_readonly_edges=self.readonly_visit,
             pcc_gc_granule_is_object_start=lambda p: 1 if p in self.slots and p not in self.outside_cells else -1,
             pcc_gc_managed_pointer_index_contains=lambda p: int(p in self.outside_cells),
             pcc_gc_materialize_one=self.materialize, pcc_gc_middle_note=self.noted.append, pcc_gc_middle_drop=self.drop)
@@ -86,6 +87,16 @@ class Heap:
             visitor(slot, role, context)
         return 1
 
+    def readonly_visit(self,obj,visitor,value_visitor,context):
+        for number,(role,child) in enumerate(self.slots[obj]):
+            if role==-1:
+                value_visitor(child,context)
+            else:
+                slot=obj+64+number*8
+                self.store(slot,0,child)
+                visitor(slot,role,context)
+        return 2 if any(role==-1 for role,_ in self.slots[obj]) else 1
+
     def materialize(self, obj):
         if self.fail_node:
             return -1
@@ -131,7 +142,7 @@ def graph(chance, rejoin):
     for obj in young + middle + old:
         for _ in range(chance.choice((0, 1, 1, 2, 3))):
             child = chance.choice(everything)
-            heap.slots[obj].append((0, child))
+            heap.slots[obj].append((-1 if len(heap.slots[obj]) % 2 == 0 else 0, child))
             counts[child] += 1
         heap.slots[obj] += chance.sample([(0, 0), (0, 41), (3, chance.choice(everything))], chance.randrange(3))
     for obj in everything:

@@ -354,3 +354,9 @@ def extra_terminal_record_cost(records: Nat) -> Eq[pending_release_payload(recor
 def late_recheck_cost_bound(nodes: Nat,retries: Nat,max_recheck: Nat,finite: Eq[retries<=nodes,True]) -> Eq[
         late_retry_work(retries,max_recheck)<=max_recheck*nodes,True]:
     return mul_mono_right(max_recheck,retries,nodes,finite)
+
+def metered_stop_request_bound(base:Nat,extensions:Nat,requests:Nat,actual:Nat,
+        counted:Eq[actual,base+requests],bound:Eq[requests<=3*extensions,True])->Eq[
+        actual<=base+3*extensions,True]:
+    """Separate stopped requests from ordinary physical slot chunks."""
+    return linear(counted,bound)

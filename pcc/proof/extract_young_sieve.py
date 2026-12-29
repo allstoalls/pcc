@@ -9,7 +9,7 @@ word for word, and takes the numbers from the module. What it says about them:
 
 - the objects are numbers, and ``word`` is the word at ``_SIZE_WORD`` of each;
 - ``flags`` holds for an address that is a live cell with the flags that
-  ``_gather`` asks for, and what the walk over a slot finds is a child without
+  ``_gather`` asks for, and what the readonly walk (actual slot or counted reported value) finds is a child without
   them when it is null, a small integer or borrowed (role 3);
 - ``size`` is the word that an item keeps, so ``_restore`` writes ``size`` back;
 - the loops of ``_rescue`` take the items in turn and empty the stack after
@@ -26,7 +26,10 @@ WANTED = '''
 def _subtract_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
-    child = pcc_gc_load_ptr(null(), slot)
+    _subtract_value(pcc_gc_load_ptr(null(), slot), context)
+
+
+def _subtract_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
     if load_i32(child, 12) & load_i64(context, _YOUNG) == 0:
@@ -42,7 +45,10 @@ def _subtract_slot(slot, role: i64, context) -> None:
 def _rescue_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
-    child = pcc_gc_load_ptr(null(), slot)
+    _rescue_value(pcc_gc_load_ptr(null(), slot), context)
+
+
+def _rescue_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
     if load_i32(child, 12) & load_i64(context, _YOUNG) == 0:
@@ -99,24 +105,26 @@ def _gather(addresses, used: i64, rejoin: i64, items, context) -> i64:
 
 def _subtract(items, count: i64, context) -> None:
     visitor = function_addr('pcc_gc_sieve_subtract_slot')
+    value_visitor = function_addr('pcc_gc_sieve_subtract_value')
     index: i64 = 0
     while index < count:
-        pcc_gc_visit_object_slots(load_ptr(items, index * _ITEM_BYTES), visitor, context)
+        pcc_gc_visit_object_readonly_edges(load_ptr(items, index * _ITEM_BYTES), visitor, value_visitor, context)
         index = index + 1
 
 
 def _rescue(items, count: i64, context) -> None:
     visitor = function_addr('pcc_gc_sieve_rescue_slot')
+    value_visitor = function_addr('pcc_gc_sieve_rescue_value')
     index: i64 = 0
     while index < count and load_i64(context, _LEFT) > 0:
         obj = load_ptr(items, index * _ITEM_BYTES)
         outside: i64 = load_i64(obj, _SIZE_WORD) - _NONE
         if outside > 0 and outside <= _MANY:
-            pcc_gc_visit_object_slots(obj, visitor, context)
+            pcc_gc_visit_object_readonly_edges(obj, visitor, value_visitor, context)
             stacked: i64 = load_i64(context, _STACKED)
             while stacked > 0:
                 store_i64(context, _STACKED, stacked - 1)
-                pcc_gc_visit_object_slots(load_ptr(load_ptr(context, _STACK), (stacked - 1) * 8), visitor, context)
+                pcc_gc_visit_object_readonly_edges(load_ptr(load_ptr(context, _STACK), (stacked - 1) * 8), visitor, value_visitor, context)
                 stacked = load_i64(context, _STACKED)
         index = index + 1
 

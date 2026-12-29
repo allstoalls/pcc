@@ -105,9 +105,7 @@ py_gc_index_find = extern("py_gc_index_find", (c_ptr,), c_ptr)
 py_gc_index_insert = extern("py_gc_index_insert", (c_ptr, c_ptr), c_int64)
 py_gc_index_remove = extern("py_gc_index_remove", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_visit_object_slots = extern(
-    "pcc_gc_visit_object_slots", (c_ptr, c_ptr, c_ptr), c_int64
-)
+pcc_capi_visit_cext_object_edges = extern("pcc_capi_visit_cext_object_edges", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_gc_visit_object_slots_slice = extern(
     "pcc_gc_visit_object_slots_slice",
     (c_ptr, c_int64, c_int64, c_ptr, c_ptr, c_ptr), c_int64
@@ -236,6 +234,7 @@ _PHASE_DEMOTE: i64 = 7
 _BATCH: i64 = 64
 _SLOT_BATCH: i64 = 128
 _SLOT_DONE: i64 = -1
+_SLOT_NEEDS_STOP: i64 = -2
 _SLOT_SLICE_CURSOR: i64 = 0
 _SLOT_SLICE_BYTES: i64 = 16
 # Outcome of a pass: out of time, complete, or at a step that needs the
@@ -491,7 +490,11 @@ def _build(state, deadline: i64, concurrent: i64) -> i64:
 def _subtract_slot(slot, role: i64, context) -> None:
     if role == 3:  # borrowed update-only metadata is not a graph edge
         return
-    child = pcc_gc_load_ptr(null(), slot)
+    _subtract_value(pcc_gc_load_ptr(null(), slot), context)
+
+
+@c_abi_export("pcc_gc_backend0_full_subtract_value")
+def _subtract_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
     concurrent: i64 = 1
@@ -523,7 +526,8 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
         if pcc_capi_is_cext_type_tag(tag) != 0:
             if held == 1:
                 _release(obj)
-            return _SLOT_DONE
+            # Preserve the identity and cursor for a stopped turn.
+            return _SLOT_NEEDS_STOP
         if (
             tag == abi_constant("object.type.list")
             or tag == abi_constant("object.type.dict")
@@ -536,10 +540,13 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             locked = 1
 
     visitor = function_addr("pcc_gc_backend0_full_subtract_slot")
+    value_visitor = function_addr("pcc_gc_backend0_full_subtract_value")
     if marking == 1:
         visitor = function_addr("pcc_gc_backend0_full_mark_slot")
+        value_visitor = function_addr("pcc_gc_backend0_full_mark_value")
     elif marking == 2:
         visitor = function_addr("pcc_gc_backend0_full_group_slot")
+        value_visitor = function_addr("pcc_gc_backend0_full_group_value")
     slice_out = stack_alloc(_SLOT_SLICE_BYTES)
     handled: i64 = pcc_gc_visit_object_slots_slice(
         obj, cursor, _SLOT_BATCH, visitor, context, slice_out
@@ -550,7 +557,7 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
     elif concurrent == 0:
         # A C extension's traverse callback has no resumable ABI. Keep its
         # existing stopped traversal; do not run it on the background worker.
-        pcc_gc_visit_object_slots(obj, visitor, null())
+        pcc_capi_visit_cext_object_edges(obj, value_visitor, null())
     if locked != 0:
         pcc_container_unlock(obj)
     if held == 1:
@@ -571,6 +578,12 @@ def _subtract(state, deadline: i64, concurrent: i64) -> i64:
                 state, ptr_add(block, _BLOCK_FIRST + index * _NODE_BYTES),
                 cursor, 0, concurrent
             )
+            if next_slot == _SLOT_NEEDS_STOP:
+                units = units + 1
+                _work(((units - 1) & 31) + 1)
+                store_ptr(state, _STATE_BLOCK, block)
+                store_i64(state, _STATE_INDEX, index)
+                return _PASS_NEEDS_STOP
             if next_slot == _SLOT_DONE:
                 store_i64(state, _STATE_SLOT_CURSOR, 0)
                 index = index + 1
@@ -627,10 +640,15 @@ def pcc_gc_backend0_full_mark(o) -> None:
 def _mark_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
+    _mark_value(pcc_gc_load_ptr(null(), slot), context)
+
+
+@c_abi_export("pcc_gc_backend0_full_mark_value")
+def _mark_value(child, context) -> None:
     concurrent: i64 = 1
     if ptr_is_null(context) != 0:
         concurrent = 0
-    _mark_child(pcc_gc_load_ptr(null(), slot), concurrent)
+    _mark_child(child, concurrent)
 
 
 @c_abi_export("pcc_gc_backend0_full_rooted")
@@ -675,7 +693,10 @@ def _mark(state, deadline: i64, concurrent: i64) -> i64:
                 scanning = load_ptr(state, _STATE_GRAY)
                 store_ptr(state, _STATE_GRAY, load_ptr(scanning, _NODE_GRAY_NEXT))
             next_slot = _scan(state, scanning, load_i64(state, _STATE_SLOT_CURSOR), 1, concurrent)
-            if next_slot == _SLOT_DONE:
+            if next_slot == _SLOT_NEEDS_STOP:
+                store_ptr(state, _STATE_MARK_NODE, scanning)
+                outcome = _PASS_NEEDS_STOP
+            elif next_slot == _SLOT_DONE:
                 store_ptr(state, _STATE_MARK_NODE, null())
                 store_i64(state, _STATE_SLOT_CURSOR, 0)
             else:
@@ -755,7 +776,11 @@ def _group_join(first, second) -> None:
 def _group_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
-    child = pcc_gc_load_ptr(null(), slot)
+    _group_value(pcc_gc_load_ptr(null(), slot), context)
+
+
+@c_abi_export("pcc_gc_backend0_full_group_value")
+def _group_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
     concurrent: i64 = 1
@@ -784,6 +809,12 @@ def _group(state, deadline: i64, concurrent: i64) -> i64:
                 _group_start(node)
                 store_ptr(state, _STATE_MARK_NODE, node)
                 next_slot = _scan(state, node, load_i64(state, _STATE_SLOT_CURSOR), 2, concurrent)
+            if next_slot == _SLOT_NEEDS_STOP:
+                units = units + 1
+                _work(((units - 1) & 31) + 1)
+                store_ptr(state, _STATE_BLOCK, block)
+                store_i64(state, _STATE_INDEX, index)
+                return _PASS_NEEDS_STOP
             if next_slot == _SLOT_DONE:
                 store_i64(state, _STATE_SLOT_CURSOR, 0)
                 index = index + 1

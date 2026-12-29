@@ -398,3 +398,66 @@ show why physical slots, connected-piece shape, root scans, lost log,
 rechecks and scheduling must remain separate cost parameters. The timing
 repair measures the actual supported stop segments; it does not enforce
 the 100 µs target.
+
+### Automatic extension stop-request cost
+
+The stopped-only extension scan has a distinct request outcome. In a
+stable, successful full view with C extension nodes and at most three
+scanning passes per node (subtract, mark, group), each concurrent
+extension encounter requests a stopped turn before consuming the scan.
+The source-bound stop/resume theorem retains its identity and cursor;
+the incremental counter charges the request as one additional unit.
+Thus, if the ordinary bound is B and the stable request count is Q,
+
+    Q <= 3*C ; actual_meter <= B + Q <= B + 3*C.
+
+The bound is for meter units, not elapsed time. In-flight graph changes,
+restarts, repeated external mutations, opaque traversal costs and OS
+stop/lock delay stay explicit premises/parameters. In particular a
+non-resumable C traversal is not constrained by the 128-slot slice size
+or the configured soft time budget. Young collection still charges its
+actual candidate inventory and traversal; the direct-value callback
+does not add another roster loop.
+
+On the same Linux x86-64 environment we ran five fresh-process alternating
+AB/BA pairs per case (21 full and 11 generation shapes, 320 observations)
+against the exact prior source-current archive
+`0b6d94da4fb2e54debfd94c03d54dd8dfedad887bab36d089171c610a584c9fc`
+(A) and new archive
+`60ec5996c86647b6b87b1219f2df3277864b12d6f63b449c2f58a57b38892b82`
+(B). Every process completed and the number retired agreed in every pair.
+A further six alternating A/A pairs per six representative shapes
+(72 observations) measured same-binary variability. Raw records:
+[AB](evidence/gc/gc-cext-auto-ab.jsonl),
+[AA](evidence/gc/gc-cext-auto-aa.jsonl); A/A arm labels both use A.
+The corpus is the original [full](../benchmarks/c/gc_incremental_cost.c)
+and [generational](../benchmarks/c/gc_generational_cost.c) benchmarks,
+SHA-256 respectively
+`787acabb3f4997e4dd6e65757fd62ca9078ef4651f2f5c5144e819004b3d9219`,
+`51e1512eb144798a33ebbabf35cb18fc2c7d849ea5c588bbfd5f8b3255152478`.
+
+Selected medians of paired B/A ratios (not ratio of medians), with A/A
+median absolute deviation from unity:
+
+| Shape | CPU B/A | CPU A/A variation | max STW B/A | max STW A/A variation |
+|---|---:|---:|---:|---:|
+| Full 2k pairs, degree 2, 100 us | 0.728 | 29.8% | 0.809 | 62.7% |
+| Full 16k pairs, degree 2, 100 us | 1.067 | 7.8% | 1.185 | 42.2% |
+| Full 2k pairs, degree 128, 100 us | 1.029 | 8.3% | 1.005 | 10.6% |
+| Concurrent 16k, observer present, 100 us | 0.965 | 29.9% | 1.252 | 64.2% |
+| Young 4k, old 16k | 1.013 | 6.2% | 1.010 | 6.8% |
+| Lost log 70k young, 64k old | 0.879 | 9.9% | 0.870 | 10.1% |
+
+All 21 full shapes had median paired work ratio 1.000 (small differences
+from scheduling are possible). These controls do not establish a reliable
+general speed gain or regression. One small young shape (1k young, 16k old)
+had CPU paired ratio 1.401 without a matching same-shape A/A control; it
+cannot establish performance neutrality either. The measurements retain
+the lost-log and large-object pause limitations and do not turn the
+configured budget into a hard wall-clock guarantee.
+
+Binary SHA-256 (A full, A young, B full, B young):
+`79cc7e928eadbad8ae3f7dfd42cb3bce5f3754a68eb4aca5c739db49c4d0064b`,
+`166da14c245460060d670a240884d0b3b8ad0899f0c445f4c5b6531b0aa874fc`,
+`709ce354df39e5bf5c973fc65a61705c9e7a15cfadeb6e9eaeffa468b0c2910f`,
+`fefedd034e4724d32c80cbff57029ee962b7657974fd624408b7e6edd3ab2298`.

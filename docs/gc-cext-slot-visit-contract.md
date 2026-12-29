@@ -299,3 +299,46 @@ The [native regression source](../tests/python/test_gc_cext_weak_finalizer_nativ
 contains the expanded witness, and the independent weak-batch source
 tests check that repeated silent passes retain their open-window token
 and perform no heap allocation or callback ownership transfer.
+
+### Automatic young and full collection: stopped-only direct-value traversal
+
+The ordinary full collector previously treated an extension encountered by
+the concurrent scanner as finished. The stopped fallback and young sieve
+also used the writable-slot visitor, which cannot represent an addressless
+`tp_traverse` value. This left the automatic collection paths inconsistent
+with the manual collector. The full scanner now returns a distinct stop
+request, retaining the current block/index/slot ordinal in subtract/group
+and retaining the already popped gray node in mark. The worker's existing
+stopped turn resumes that same scan; the extension callback reports its
+values to the corresponding ordinary graph operation. The young sieve
+uses the read-only edge visitor, with the same subtract/rescue value
+operations for both report kinds. No writable address is fabricated.
+
+The [source-bound stop/resume certificate](../pcc/proof/gc_cext_stop_resume.py)
+checks the cursor preservation, completed-step transition and stable-view
+stop-request count. Mutation controls reject treating the request as done,
+dropping the gray identity, and omitting the worker stop. The theorem is
+conditional on the existing worker ownership/stop contracts, stable view,
+and valid terminating extension traversal; it is not a proof of all
+third-party callbacks or all heap transitions.
+
+Linux x86-64, parent `44b4027e5a60e95cf54bb59239cd4ad481372c0e`:
+53 proof/source regressions, 5 separate sieve controls, 5 stop/resume
+controls (some overlap the proof suite), and 10 selected native cases
+passed. The stop/resume certificate has 207 independently rechecked
+declarations; the updated incremental cost certificate has 496.
+The [automatic native witness](../tests/python/test_gc_cext_auto_value_native.py)
+was executed three times using the same fresh source-current runtime:
+each run collected an otherwise unreachable directly reported self-cycle
+in young, stopped old, and concurrent old collection (one clear and one
+retirement per case). The concurrent case observes worker activity and
+checks that traversal occurs with the world stopped. A separately rooted
+extension directly reports a cyclic list: both stay usable with the root
+present, then both are collected after dropping it (two objects, one
+extension clear/retirement). The clear callback checks that neither a
+world stop nor a no-park section covers it. These are positive and
+retention controls, not arbitrary-extension coverage.
+
+Source-current runtime archive SHA-256:
+`60ec5996c86647b6b87b1219f2df3277864b12d6f63b449c2f58a57b38892b82`.
+See [cost matrix](gc-incremental-cost-proof.md#automatic-extension-stop-request-cost).
