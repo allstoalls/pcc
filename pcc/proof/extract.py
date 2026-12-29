@@ -558,6 +558,8 @@ class Function:
             return self.kind(node.body, env) or self.kind(node.orelse, env)
         if isinstance(node, ast.Call):
             name = node.func.id
+            if name == "atomic_load_i32" and len(node.args) == 3 and ast.literal_eval(node.args[2]) == "acquire":
+                return LOADS["load_i32"]
             if name in LOADS:
                 return LOADS[name]
             if name in ("ptr_is_null", "ptr_eq", "is_tagged_int", "pcc_gc_backend0_direct_dispose_tag"):
@@ -574,7 +576,7 @@ class Function:
 
     def number(self, node):
         """Whether ``node`` loads a 32-bit word by itself, which may then be a number."""
-        return isinstance(node, ast.Call) and node.func.id == "load_i32"
+        return isinstance(node, ast.Call) and node.func.id in ("load_i32", "atomic_load_i32")
 
     def literal(self, node):
         """The value of a constant expression, or None."""
@@ -711,6 +713,10 @@ class Function:
 
     def call(self, node, env, then):
         name, args = node.func.id, node.args
+        # In an exclusive snapshot, an acquire load has the same word
+        # projection; the source admission proof establishes synchronization.
+        if name == "atomic_load_i32" and len(args) == 3 and ast.literal_eval(args[2]) == "acquire":
+            name, args = "load_i32", args[:2]
         if name in LOADS:
             t = self.temporary()
             return self.place(args[0], args[1], env, lambda p, o: (

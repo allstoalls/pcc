@@ -12,7 +12,7 @@ from pcc.proof.session import CheckError, Session
 RUNTIME = Path(extract_collection_entry.RUNTIME)
 PROOF = Path(collection_entry_source.__file__).parent
 COLLECTOR = extract_collection_entry.SOURCE
-GIVES_WAY = """    if load_i32(collecting_slot, 0) != 0:
+GIVES_WAY = """    if atomic_load_i32(collecting_slot, 0, "acquire") != 0:
         # This thread asked for the stop while another collection had the
         # world stopped, and got it where that one lets its finalizers run.
         # The table and its batch belong to that collection until it ends.
@@ -136,18 +136,18 @@ def check_with_facts(source):
     (COLLECTOR, "    collection_stw_start: i64 = pcc_platform_monotonic_us()\n",
      "    pcc_resume_world()\n    pcc_stop_the_world()\n    collection_stw_start: i64 = pcc_platform_monotonic_us()\n",
      "begins_with_the_world_stopped"),
-    (COLLECTOR, "    store_i32(collecting_slot, 0, 1)\n", "", "begins_with_the_world_stopped"),
+    (COLLECTOR, "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n", "", "begins_with_the_world_stopped"),
     (COLLECTOR, "        depth: i64 = pcc_thread_world_release_held()\n",
-     "        store_i32(collecting_slot, 0, 0)\n        depth: i64 = pcc_thread_world_release_held()\n", "ends_before_the_world_runs"),
+     "        atomic_store_i32(collecting_slot, 0, 0, \"release\")\n        depth: i64 = pcc_thread_world_release_held()\n", "ends_before_the_world_runs"),
     (COLLECTOR, "    pcc_thread_world_reacquire_held(depth)\n",
-     "    store_i32(collecting_slot, 0, 1)\n        pcc_thread_world_reacquire_held(depth)\n", "keeps_it_while_finalizers_run"),
+     "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n        pcc_thread_world_reacquire_held(depth)\n", "keeps_it_while_finalizers_run"),
     (COLLECTOR, '@c_abi_export("pcc_gc_backend0_collect_impl")',
      'def again():\n    other = global_addr("py_gc_collecting")\n    store_i32(other, 0, 0)\n\n'
      '@c_abi_export("pcc_gc_backend0_collect_impl")', "nobody_else_writes"),
-    (COLLECTOR, "    store_i32(collecting_slot, 0, 1)\n",
-     "    store_i32(collecting_slot, 0, 1)\n    pcc_resume_world()\n", "ends_before_the_world_runs"),
-    (COLLECTOR, "    store_i32(collecting_slot, 0, 1)\n",
-     "    store_i32(collecting_slot, 0, 1)\n    slot = collecting_slot\n    store_i32(slot, 0, 0)\n",
+    (COLLECTOR, "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n",
+     "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n    pcc_resume_world()\n", "ends_before_the_world_runs"),
+    (COLLECTOR, "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n",
+     "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n    slot = collecting_slot\n    store_i32(slot, 0, 0)\n",
      "ends_before_the_world_runs"),
     (COLLECTOR, "    pcc_resume_world()\n    # Private metadata",
      "    # Private metadata", "ends_before_the_world_runs"),

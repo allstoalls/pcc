@@ -18,23 +18,23 @@ rest of it:
     @c_abi_export('pcc_gc_backend0_collect_impl')
     def _collect(pairs, candidate_count: i64) -> i64:
         collecting_slot = global_addr('py_gc_collecting')
-        if load_i32(collecting_slot, 0) != 0:
+        if atomic_load_i32(collecting_slot, 0, 'acquire') != 0:
             return 0
         stw: i64 = pcc_stop_the_world()
         while stw != 0:
             pcc_thread_safepoint()
             stw = pcc_stop_the_world()
-        if load_i32(collecting_slot, 0) != 0:
+        if atomic_load_i32(collecting_slot, 0, 'acquire') != 0:
             pcc_resume_world()
             return 0
         collection_stw_start: i64 = pcc_platform_monotonic_us()
         pcc_gc_reclaim_retired_index_tables()
         pcc_gc_default_table_lock()
-        store_i32(collecting_slot, 0, 1)
+        atomic_store_i32(collecting_slot, 0, 1, 'release')
         materialized: i64 = 0
         materialization_owned: i64 = 0
         if ptr_is_null(pairs) != 0:
-            if load_i32(global_addr('pcc_gc_tracking_flag_mode'), 0) != 0 and load_i32(global_addr('pcc_gc_tracking_materialized'), 0) == 0:
+            if load_i32(global_addr('pcc_gc_tracking_flag_mode'), 0) != 0 and atomic_load_i32(global_addr('pcc_gc_tracking_materialized'), 0, 'acquire') == 0:
                 materialization_owned = 1
             materialized = pcc_gc_tracked_materialize()
             if materialized < 0:
@@ -47,7 +47,7 @@ rest of it:
             tracked = _prepare_subset(pairs, candidate_count)
         if materialized < 0 or tracked <= 0:
             _finish_subset()
-            store_i32(collecting_slot, 0, 0)
+            atomic_store_i32(collecting_slot, 0, 0, 'release')
             pcc_gc_tracked_dematerialize(materialization_owned)
             pcc_gc_default_table_unlock()
             pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
@@ -56,7 +56,7 @@ rest of it:
         unreachable = malloc(tracked * 8)
         if ptr_is_null(unreachable):
             _finish_subset()
-            store_i32(collecting_slot, 0, 0)
+            atomic_store_i32(collecting_slot, 0, 0, 'release')
             pcc_gc_tracked_dematerialize(materialization_owned)
             pcc_gc_default_table_unlock()
             pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
@@ -105,7 +105,7 @@ rest of it:
         collected, survivor_count = collect_free(i, count, unreachable, collected, survivors)
         survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)
         _finish_subset()
-        store_i32(collecting_slot, 0, 0)
+        atomic_store_i32(collecting_slot, 0, 0, 'release')
         pcc_gc_tracked_dematerialize(materialization_owned)
         _close_deferred_drops(deferred_drops)
         pcc_gc_default_table_unlock()

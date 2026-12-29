@@ -1923,7 +1923,7 @@ def _gc_maybe_auto_collect() -> None:
         pcc_gc_backend0_full_drain_releases()
     stepped: int = 0
     if (atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0
-            and load_i32(global_addr("py_gc_collecting"), 0) == 0):
+            and atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0):
         stepped = _gc_full_turn()
     if atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") != 0:
         # A young view must not decide on only part of the full candidates.
@@ -1937,7 +1937,7 @@ def _gc_maybe_auto_collect() -> None:
     )
     if _gc_automatic_collection_enabled() == 0:
         return
-    if load_i32(global_addr("py_gc_collecting"), 0) != 0:
+    if atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") != 0:
         return
     # Generational pacing of the fused collector: a young collection
     # examines the containers tracked since the last collection, and every
@@ -1978,7 +1978,7 @@ def _gc_maybe_auto_collect() -> None:
         pieces: int = 1
         while (completed != 0 and pieces < 4
                 and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0
-                and load_i32(global_addr("py_gc_collecting"), 0) == 0
+                and atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0
                 and _gc_automatic_collection_enabled() != 0
                 and _gc_full_turn() == 2):
             atomic_store_i32(global_addr("pcc_gc_full_finished"), 0, 0, "release")
@@ -2201,7 +2201,7 @@ def pcc_gc_collect(reason: int) -> int:
     # G-P3: time backend 0's explicit cycle collect (its only
     # pause-like window) so pause telemetry covers all backends.
     # A collection a finalizer asks for does nothing and is not counted.
-    counted: int = 1 if load_i32(global_addr("py_gc_collecting"), 0) == 0 else 0
+    counted: int = 1 if atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0 else 0
     pcc_gc_tracked_count_flush()
     candidates: int = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire")
     if reason != 2 and pcc_gc_young_requested() != 0:

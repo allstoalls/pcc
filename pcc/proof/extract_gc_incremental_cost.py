@@ -33,12 +33,12 @@ FILES={
         'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
         '_start': '7415803c251fc35833b0c2373493a36d9567c6e67fcb0c1cc8d7360657e4c4b4',
         '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
-        '_stop': '2135d1c306989bbb7d8465cf4ce121bd3aa93679045f3c02f9e1a9680bd06018',
-        '_concurrent_batch': '4616d414073d6e7104d5951b6d8b7da494aa384f5b5172a90bdb0e3f5d7b92b6',
+        '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
+        '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
         'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
     },
     'freestanding_gc_backend0_collector.py': {
-        '_collect': 'bb158f5d2558273aad72dd8758e2aa1bbe37dbb3c7d24ce0ca8981b57f899402',
+        '_collect': 'bef46ad715e381942e5a0a6a1569bfefce25efbb8c3c9d909f6248913275c585',
         '_settle_late_finalizers': '8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
         '_drain_deferred_drops': 'ab361e26b386da7a47d11e17179d3756bd41c6f3574e97632c5a915a057b9507',
@@ -79,7 +79,7 @@ FILES={
     },
     'py_obj.py': {
         '_gc_full_turn': 'f41f9af6cba460e0c0ff76411012dc94f447b535985f166fb71d8ab5298872b0',
-        '_gc_maybe_auto_collect': '682632cc1e6e6b57aab5dc26bf9f91f468b95292a679a923b83ddd95d7eac1d1',
+        '_gc_maybe_auto_collect': '1f6a37c678fce42b8bcf85a492930bae1334741845beedae0811cbab89fb8049',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
     },
 }

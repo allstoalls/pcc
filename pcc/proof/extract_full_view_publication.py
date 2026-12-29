@@ -29,8 +29,8 @@ FILES={
         '_pack': 'd530203d1c01d701fb7d9a9924b9620cbe37fa5ab442b816850f7fc0f1b948f1',
         'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
         '_start': '7415803c251fc35833b0c2373493a36d9567c6e67fcb0c1cc8d7360657e4c4b4',
-        '_concurrent_batch': '4616d414073d6e7104d5951b6d8b7da494aa384f5b5172a90bdb0e3f5d7b92b6',
-        '_stop': '2135d1c306989bbb7d8465cf4ce121bd3aa93679045f3c02f9e1a9680bd06018',
+        '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
+        '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
     },
     'freestanding_gc_index_table.py': {
         'py_gc_index_find': '02c248be01546acc1fa7237f22d2dbcab80231f48274518aeebcd402dd535b4d',
@@ -48,7 +48,7 @@ FILES={
         'pcc_gc_granule_is_object_start': '46e46dfb9939f634b43700fc4aa81ff7011985efef88d66c474258358a4fee50',
         'pcc_allocator_trim_objects': '6f49a50df1092140cd43f9a139b7cb0dbafbde1aa45f00094d5d2a0fdc5eebe7',
         '_recarve_object_slab_locked': '70fb01856e7db37bec5586fdf12ec4dd06fd0e52d091ab64d6e4ba5c5f29e61b',
-        'pcc_allocator_object_side_slot': '29fe8f0255c8005292800754407a00c58e687b6cbdde997740058a133a93c5b3',
+        'pcc_allocator_object_side_slot': '34e8f8ff8bf3dad3dc2a1b68e118ea85d8a2a1711adcd15845a3d7dc94b28627',
         '_object_side_slot_general': '4bb3dc9d80d056b8334dd40c6984364608133149e01a67f7b31a2f6310cc9f08',
     },
 }

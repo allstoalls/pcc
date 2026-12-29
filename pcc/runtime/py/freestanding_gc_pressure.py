@@ -110,7 +110,7 @@ def _pressure_allowed() -> i64:
         return 0
     if atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire") <= 0:
         return 0
-    if load_i32(global_addr("py_gc_collecting"), 0) != 0:
+    if atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") != 0:
         return 0
     return pcc_thread_gc_pressure_safe()
 

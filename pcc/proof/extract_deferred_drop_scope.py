@@ -12,7 +12,8 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
-        "_collect": "bb158f5d2558273aad72dd8758e2aa1bbe37dbb3c7d24ce0ca8981b57f899402",
+        "_settle_late_finalizers": "8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe",
+        "_collect": "bef46ad715e381942e5a0a6a1569bfefce25efbb8c3c9d909f6248913275c585",
         "_open_deferred_drops": "134dd7cdeb514a33306ec625683c884f2260aa5bc1020e0aaab389760f27e454",
         "_close_deferred_drops": "24838e019678169cd2f74ca45fa06dd36f62a19a16b5122fa74e3c599bf802c7",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",
@@ -24,7 +25,7 @@ FILES = {
         "_py_decref_checked_tail": "b1b0c8480d5df4946a04875002414928cd1cf0edc4c0f51d7eb9aaa2d91c0710",
         "_release_known_counted": "549c1e1ec6ea1992bf60e74fa375911f6105bb2aab524531c925326cd922edc4",
         "_end_alone": "de01bd11baedb83fc72621792889713b23414ececdf7d75998116fde444cc625",
-        "_gc_maybe_auto_collect": "682632cc1e6e6b57aab5dc26bf9f91f468b95292a679a923b83ddd95d7eac1d1",
+        "_gc_maybe_auto_collect": "1f6a37c678fce42b8bcf85a492930bae1334741845beedae0811cbab89fb8049",
     },
 }
 

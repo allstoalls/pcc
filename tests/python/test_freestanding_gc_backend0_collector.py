@@ -201,7 +201,7 @@ def test_backend0_collector_preserves_ordering_and_graph_contract():
         "pcc_gc_default_table_lock()"
     )
     assert collect.index("pcc_gc_default_table_lock()") < collect.index(
-        'store_i32(collecting_slot, 0, 1)'
+        'atomic_store_i32(collecting_slot, 0, 1, "release")'
     )
     assert "pcc_gc_backend0_visit_subtract(" in strict
     assert "pcc_gc_backend0_mark_reachable(" in strict
@@ -223,8 +223,8 @@ def test_backend0_collector_preserves_ordering_and_graph_contract():
     assert "pcc_gc_default_drain_deferred_nodes()" not in collect
     # Wrong-backend candidate calls leave before publishing collecting. The
     # admitted cleanup paths clear collecting before releasing either lock.
-    admitted = collect[collect.index('store_i32(collecting_slot, 0, 1)'):]
-    assert admitted.index('store_i32(collecting_slot, 0, 0)') < admitted.index(
+    admitted = collect[collect.index('atomic_store_i32(collecting_slot, 0, 1, "release")'):]
+    assert admitted.index('atomic_store_i32(collecting_slot, 0, 0, "release")') < admitted.index(
         "pcc_gc_default_table_unlock()"
     )
     assert admitted.index("pcc_gc_default_table_unlock()") < admitted.index(

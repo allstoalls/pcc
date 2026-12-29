@@ -10,6 +10,8 @@ extern int64_t pcc_gc_backend0_full_counter(int64_t);
 extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern int32_t pcc_gc_young_log_lost;
+extern int32_t pcc_gc_full_handover_active;
+extern void *pcc_gc_young_handover_blocks;
 extern int32_t pcc_gc_full_slice_pending;
 extern int32_t pcc_gc_backend4_auto_step_pending;
 /* pcc_gc_backend0_full_counter(3) reports the internal phase ordinal. */
@@ -148,9 +150,11 @@ int main(int argc, char **argv) {
     const int grouped = strcmp(mode, "grouped") == 0;
     const int mixed_log = strcmp(mode, "mixed-log") == 0;
     const int racing = strcmp(mode, "racing-young") == 0;
+    const int linked_abort = strcmp(mode, "linked-abort") == 0;
+    const int linked = linked_abort || strcmp(mode, "linked-racing") == 0;
     const int disabled = strcmp(mode, "disabled") == 0;
     const int abort_sweep = strcmp(mode, "abort-sweep") == 0;
-    const int slices = abort_sweep || racing || disabled || strcmp(mode, "sliced") == 0;
+    const int slices = abort_sweep || racing || linked || disabled || strcmp(mode, "sliced") == 0;
     int n = atoi(argv[1]);
     py_gc_init();
     py_gc_disable();
@@ -181,6 +185,7 @@ int main(int argc, char **argv) {
     int64_t handover = 0;
     int demote_steps = 0;
     int sweep_steps = 0;
+    int observed_linked = 0;
     while (pcc_gc_backend0_full_counter(3) != 0 && count < 100000) {
         int64_t phase = pcc_gc_backend0_full_counter(3);
         int64_t before = pcc_gc_telemetry(PCC_GC_COUNTER_COLLECTION_STW_SUM_US);
@@ -202,6 +207,29 @@ int main(int argc, char **argv) {
             py_decref(next);
             return py_gc_collect() != 1 || py_gc_get_count(0) != 0;
         }
+        if (linked && !observed_linked &&
+            pcc_gc_backend0_full_counter(3) == HANDOVER_PHASE &&
+            __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) != 0 &&
+            pcc_gc_young_handover_blocks != NULL) {
+            void *first = pcc_gc_young_handover_blocks;
+            pcc_gc_young_request_set(1);
+            int64_t reclaim = py_gc_collect();
+            pcc_gc_young_request_set(0);
+            if (reclaim != 0 || py_gc_get_count(0) != n + 1 ||
+                pcc_gc_young_handover_blocks != first ||
+                __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) == 0)
+                return 21;
+            observed_linked = 1;
+            puts("linked incomplete piece survived young read/reset");
+            if (linked_abort) {
+                if (py_gc_collect() != n + 1 || py_gc_get_count(0) != 0 ||
+                    pcc_gc_backend0_full_counter(3) != 0 ||
+                    pcc_gc_young_handover_blocks != NULL ||
+                    __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) != 0)
+                    return 22;
+                return py_gc_collect() != 0;
+            }
+        }
         if (phase == HANDOVER_PHASE) {
             demote_steps++;
             if (slices && pcc_gc_backend0_full_counter(3) == HANDOVER_PHASE && demote_steps == 1) {
@@ -219,7 +247,7 @@ int main(int argc, char **argv) {
                 }
                 if (disabled) {
                     py_gc_disable();
-                } else if (!racing) {
+                } else if (!racing && !linked) {
                     /* Normal admission should advance without collecting a partial batch. */
                     pcc_gc_full_slice_pending = 0;
                     pcc_gc_backend4_auto_step_pending = 1;
@@ -233,7 +261,7 @@ int main(int argc, char **argv) {
     }
     printf("demote steps %d\n", demote_steps);
     if (slices && demote_steps <= 1) return 14;
-    if (abort_sweep) return 15;
+    if (abort_sweep || linked_abort || (linked && !observed_linked)) return 15;
     if (disabled) {
         if (py_gc_get_count(0) != n + 1) return 16;
         py_gc_enable();
@@ -261,6 +289,9 @@ int main(int argc, char **argv) {
         (long long)handover, (long long)confirmation, (long long)demoted, lost,
         (long long)reclaimed, (long long)py_gc_get_count(0));
     const int64_t expected = (int64_t)n + 1 + (grouped ? ((int64_t)n + 255) / 256 : 0);
+    if (linked && (pcc_gc_young_handover_blocks != NULL ||
+        __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) != 0 ||
+        py_gc_collect() != 0)) return 23;
     return pcc_gc_backend0_full_counter(0) != 1 || demoted != expected
         || lost != 0 || before_reclaim != expected + mixed_log
         || reclaimed != expected + mixed_log || py_gc_get_count(0) != 0;

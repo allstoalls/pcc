@@ -3,6 +3,7 @@
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     free,
     global_addr,
     is_tagged_int,
@@ -100,7 +101,7 @@ _MARK_INLINE_CAPACITY = 64
 def pcc_gc_backend0_mark_reachable(o) -> None:
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
-    if load_i32(global_addr("pcc_gc_full_marking"), 0) != 0:
+    if atomic_load_i32(global_addr("pcc_gc_full_marking"), 0, "acquire") != 0:
         # The mark pass of a full collection in bounded stops scans the
         # runtime's roots through this entry.
         pcc_gc_backend0_full_mark(o)

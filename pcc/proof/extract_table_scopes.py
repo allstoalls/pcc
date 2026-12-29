@@ -11,10 +11,10 @@ from pcc.proof.extract_primary_side_index import function
 ROOT=Path(extract.RUNTIME)
 FILES={
     "freestanding_gc_backend0_collector.py":{
-        "_collect":"bb158f5d2558273aad72dd8758e2aa1bbe37dbb3c7d24ce0ca8981b57f899402",
+        "_collect":"bef46ad715e381942e5a0a6a1569bfefce25efbb8c3c9d909f6248913275c585",
     },
     "py_obj_gc.py":{
-        "_tracked_snapshot_enter":"35a0ae2f71df1671e24e6e50e7f3d87cc5328934b5990d23b8a2af9e9e7662a8",
+        "_tracked_snapshot_enter":"364c39fc5684ae241b4bfea28820a9118eac62e5ee1d0bdbc237eaa0dceacdae",
         "_tracked_snapshot_leave":"8a05a548760d143eeaf3e8acdce12860f4910437d924fbecfbb36abfee266235",
         "py_gc_get_objects":"d42695c5d6f41d2e0e8f27343e1940040597850e56aaa53e707897eb17e7f18f",
     },
@@ -33,7 +33,7 @@ FILES={
         "py_gc_get_freeze_count":"9dba02a9be7fa72c55b31d5f93e4b7609e4d5e948a206eb4abc6a5c4eecf64af",
     },
     "freestanding_gc_backend0_incremental.py":{
-        "_stop":"2135d1c306989bbb7d8465cf4ce121bd3aa93679045f3c02f9e1a9680bd06018",
+        "_stop":"8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
     },
 }
 DIRECT={

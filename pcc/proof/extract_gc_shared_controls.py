@@ -29,8 +29,8 @@ FILES={
         'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
         '_start': '7415803c251fc35833b0c2373493a36d9567c6e67fcb0c1cc8d7360657e4c4b4',
         '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
-        '_stop': '2135d1c306989bbb7d8465cf4ce121bd3aa93679045f3c02f9e1a9680bd06018',
-        '_concurrent_batch': '4616d414073d6e7104d5951b6d8b7da494aa384f5b5172a90bdb0e3f5d7b92b6',
+        '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
+        '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
         'pcc_gc_backend0_full_worker_main': '1a0db43908f6e8ccaa4bcfb3e30fa15ff376af657d28ebef98d239b7b497f3dc',
         'pcc_gc_backend0_full_begin': '78e49ab9350f83fb4bbc6d3b6a40e31ab88d23334f0a88a5cb77e059381d1159',
         'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
@@ -49,7 +49,7 @@ FILES={
         '_change': '3abe6d7ccb4ac7eb1c3ce83cf84d1974ecf8a30af6beab354d775e7f9e1a3413',
     },
     'freestanding_gc_pressure.py': {
-        '_pressure_allowed': 'ad09b474cfda2e5f6ead5afbfb77c57621317b35f1c441b2a437272f7e439d12',
+        '_pressure_allowed': '6d60fa65eef2d8aff86ffa85d05e9efa62a53514a1a54d68ed078beeaccecd6d',
     },
     'freestanding_gc_tracking.py': {
         '_young_log_pace_full': 'ca5a709fd72b69d26be2693bb8a5204e7b1afbf29759095be815e39c5fc042ed',
@@ -61,7 +61,7 @@ FILES={
         '_gc_automatic_collection_enabled': '8e5630212888ec81911845f543c4888dd81c6a71342ffc69461c6f17c7eab9ac',
         '_gc_verdict_generation': '0bdc10392ee22e8a351de7b56286818d63590afb2ca61a63e3a6949534175c3c',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
-        '_gc_maybe_auto_collect': '682632cc1e6e6b57aab5dc26bf9f91f468b95292a679a923b83ddd95d7eac1d1',
+        '_gc_maybe_auto_collect': '1f6a37c678fce42b8bcf85a492930bae1334741845beedae0811cbab89fb8049',
     },
 }
 

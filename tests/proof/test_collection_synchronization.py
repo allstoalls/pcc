@@ -22,8 +22,8 @@ def test_synchronization_sources_are_current():
 
 @pytest.mark.parametrize("file,old,new", [
     ("freestanding_gc_backend0_incremental.py",
-     'and load_i32(global_addr("py_gc_collecting"), 0) == 0',
-     'and load_i32(global_addr("py_gc_collecting"), 0) != 0'),
+     'and atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0',
+     'and atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") != 0'),
     ("freestanding_gc_backend0_incremental.py", "outcome = _advance(pcc_platform_monotonic_us() + budget, 1)",
      "outcome = _advance(pcc_platform_monotonic_us() + budget, 0)"),
     ("freestanding_thread_kernel_pthread.py", "store_i64(state_slot, 0, state + 16777217)",

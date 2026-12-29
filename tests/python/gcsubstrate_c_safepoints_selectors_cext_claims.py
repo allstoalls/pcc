@@ -307,7 +307,7 @@ def test_refcount_cycle_gc_collect_wraps_stw_gate_in_c_and_pcc_python_runtime():
     assert "pcc_gc_default_table_unlock()" in py_body
     assert "pcc_resume_world()" in py_body
     assert py_body.index("pcc_gc_default_table_lock()") < py_body.index(
-        'store_i32(collecting_slot, 0, 1)'
+        'atomic_store_i32(collecting_slot, 0, 1, "release")'
     )
     assert py_body.rindex("pcc_gc_default_table_unlock()") < py_body.rindex(
         "pcc_resume_world()"

@@ -331,7 +331,7 @@ def _tracked_snapshot_enter() -> int:
     # Flag-only tracking builds the tracked list for this cold snapshot.
     acquired: int = 0
     if (load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0) != 0
-            and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0):
+            and atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") == 0):
         acquired = 1
     materialized: int = pcc_gc_tracked_materialize()
     if materialized < 0:

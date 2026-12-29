@@ -20,14 +20,14 @@ RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SOURCE = "freestanding_gc_backend0_collector.py"
 WORD = "py_gc_collecting"
 SLOT = f"collecting_slot = global_addr('{WORD}')"
-READ = "load_i32(collecting_slot, 0) != 0"
+READ = "atomic_load_i32(collecting_slot, 0, 'acquire') != 0"
 STOPPED = [
     "stw: i64 = pcc_stop_the_world()",
     "while stw != 0:\n    pcc_thread_safepoint()\n    stw = pcc_stop_the_world()",
 ]
 GIVES_WAY = f"if {READ}:\n    pcc_resume_world()\n    return 0"
-BEGINS = "store_i32(collecting_slot, 0, 1)"
-ENDS = "store_i32(collecting_slot, 0, 0)"
+BEGINS = "atomic_store_i32(collecting_slot, 0, 1, 'release')"
+ENDS = "atomic_store_i32(collecting_slot, 0, 0, 'release')"
 RESUME = "pcc_resume_world()"
 TIME = "collection_stw_start: i64 = pcc_platform_monotonic_us()"
 OPENS = "depth: i64 = pcc_thread_world_release_held()"
@@ -135,9 +135,9 @@ def only_known_addresses(trees, binding):
     allowed.update(s.value.args[0] for s in state.body if plain(s) == definition)
     for tree in trees.values():
         for node in ast.walk(tree):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load_i32"
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "atomic_load_i32"
                     and node.args and isinstance(node.args[0], ast.Call)
-                    and plain(node) == f"load_i32(global_addr('{WORD}'), 0)"):
+                    and plain(node) == f"atomic_load_i32(global_addr('{WORD}'), 0, 'acquire')"):
                 allowed.add(node.args[0].args[0])
             if isinstance(node, ast.Constant) and node.value == WORD and node not in allowed:
                 return False

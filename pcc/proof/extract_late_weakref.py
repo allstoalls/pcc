@@ -16,7 +16,7 @@ FINGERPRINTS = {
     "_invalidate_layer_snapshot": "4c5300a13a529c38d9aff3d3d53d8fd286988521ea0083f78d426fb6d6796d2b",
     "_target_directory_link_locked": "4569ee6c8a55135433815da52ef3cf503d197db4fbad04d28050ade20211e22d",
 }
-CANDIDATE = "434403636c2c96bf14806888ffd50ea2c913c51eee9cb2720f716cc73732a12c"
+CANDIDATE = "4a2601ecb0f236dd3451f365689a415c0c626be300a49ca2d33bf3626d019fcc"
 
 
 def verify_body(tree, name, digest):

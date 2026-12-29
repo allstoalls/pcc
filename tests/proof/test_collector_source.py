@@ -11,6 +11,7 @@ import shutil
 import pytest
 
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CEXT_TAG_BASE
 from pcc.proof import collector_disposal_source as disposal
 from pcc.proof import collector_source as translated
 from pcc.proof import extract
@@ -344,7 +345,7 @@ class Machine:
             "c_abi_export": lambda _: lambda function: function,
             "i64": int,
             **{name: getattr(self, name) for name in (
-                "load_i64", "load_i32", "load_ptr", "store_i64", "store_i32", "store_ptr", "ptr_add", "global_addr",
+                "load_i64", "load_i32", "atomic_load_i32", "load_ptr", "store_i64", "store_i32", "atomic_store_i32", "store_ptr", "ptr_add", "global_addr",
                 "pcc_gc_load_ptr", "py_gc_index_find", "pcc_gc_visit_object_slots", "stack_alloc", "malloc", "free",
                 "memmove", "function_addr", "pcc_thread_visit_native_root_frames",
             )},
@@ -361,6 +362,7 @@ class Machine:
             "py_weakref_invalidate": lambda _: None,
             "pcc_gc_clear_container_metadata": lambda _, tag: None,
             "abi_constant": ABI_CONSTANTS.__getitem__,
+            "PY_TYPE_CEXT_TAG_BASE": PY_TYPE_CEXT_TAG_BASE,
             "_dealloc_unreachable": self.dispose,
             **dict.fromkeys(
                 ("pcc_gc_default_unlink_tracked_node", "py_gc_index_remove", "pcc_gc_note_object_freeing"), lambda _: None,
@@ -410,6 +412,11 @@ class Machine:
         found = self.load(p, offset, State, Count)
         return number(found.flags) if isinstance(found, State) else found.count
 
+    def atomic_load_i32(self, p, offset, order):
+        # This source/translation oracle runs an exclusive snapshot.
+        assert order == "acquire"
+        return self.load_i32(p, offset)
+
     def load_ptr(self, p, offset):
         return self.load(p, offset, Link).target
 
@@ -418,6 +425,10 @@ class Machine:
 
     def store_i32(self, p, offset, value):
         self.store(p, offset, State(flags(value)))
+
+    def atomic_store_i32(self, p, offset, value, order):
+        assert order == "release"
+        self.store_i32(p, offset, value)
 
     def store_ptr(self, p, offset, value):
         self.store(p, offset, Link(value))
@@ -480,6 +491,7 @@ def functions(name, names, loops=()):
 
 
 CODE = [functions(name, names) for name, names in (*extract.SOURCES, *extract.DISPOSAL)]
+CODE.append(functions("freestanding_gc_sweep_slots.py", ("pcc_gc_backend0_direct_dispose_tag",)))
 CODE.append(functions(extract.LOOPS_OF[0], extract.LOOPS_OF[1:2], extract.LOOPS_OF[2]))
 EXPORTED = {"_mark_root_slot": "pcc_gc_backend0_mark_root_slot"}
 SYMBOLS = (

@@ -1203,8 +1203,8 @@ def _stop(begin: i64) -> i64:
     # A collection whose finalizers run (world resumed, py_gc_collecting
     # set) owns the tracked table's nodes: the cycle waits for its end.
     if (
-        load_i32(global_addr("py_gc_collecting"), 0) != 0
-        or load_i32(global_addr("pcc_gc_tracking_materialized"), 0) != 0
+        atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") != 0
+        or atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") != 0
     ):
         if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
             result = 1
@@ -1242,8 +1242,8 @@ def _concurrent_batch() -> i64:
     outcome: i64 = 0
     if (
         atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0
-        and load_i32(global_addr("py_gc_collecting"), 0) == 0
-        and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0
+        and atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0
+        and atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") == 0
         and (atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != _PHASE_DEMOTE
              or _awaits_verdict(global_load_ptr("pcc_gc_full_state")) == 0)
     ):
